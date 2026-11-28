@@ -18,6 +18,7 @@
 #                       toolchain to fall back on.
 #   --base <dir>        REQUIRED. The card, already mounted as <dir>/{root,log}.
 #   --dry-run           Print every resolved absolute path and change nothing.
+#   --board <board>     rw20 (default) or rpi4: adds that board's group of the provision plan.
 #   --no-<group>        Skip one group of the provision plan (see --help).
 #   --arm-check=skip    Proceed with UNVERIFIED binaries when the ARM objdump is
 #                       absent. Read what it prints before you use it.
@@ -72,6 +73,7 @@ BUNDLE=""
 BASE=""
 DRY=""
 NO_PROV_GROUPS=""
+BOARD="rw20"
 ARM_CHECK="require"
 # Set when the ARM gate could not judge everything it was given, so the closing
 # summary reports it as a caveat rather than under a green tick.
@@ -99,6 +101,8 @@ needs no network. A unit in service is updated with provision.sh.
   --base <dir>       The card, already mounted as <dir>/{root,log}
                      (REQUIRED). p3 must carry our root's marker, etc/arca-rootfs.
   --dry-run          Resolve and print everything, change nothing.
+  --board <board>    The board the card is for: $ARCA_BOARDS (default rw20). Its board
+                     group of the provision plan, if it has one, is installed too.
   --no-<group>       Skip one group of the provision plan. Groups:
                      $(arca_provision_optional_groups)
                      --no-mdns leaves <name>.local unresolvable. The reason for each
@@ -111,8 +115,7 @@ Refused with an error, being retired with the card-update path: --no-clean,
 --keep-<group>, --delete-factory, --unattended, --disk, --release, --ssh-auth=*,
 --sshd-only.
 
-p1 holds mlo, u-boot.bin, ctrlblock.bin and uImage-system, and is never mounted
-or written.
+p1 holds the boot files, and is never mounted or written.
 USAGE
     exit 1
 }
@@ -129,6 +132,8 @@ while [[ $# -gt 0 ]]; do
         --bundle)         BUNDLE="${2:-}"; [[ -n "$BUNDLE" ]] || { echo "--bundle needs a value"; usage; }; shift 2 ;;
         --base)           BASE="${2:-}";   [[ -n "$BASE" ]]   || { echo "--base needs a value"; usage; };   shift 2 ;;
         --dry-run)        DRY=1; shift ;;
+        --board)          BOARD="${2:-}"; arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS"; exit 1; }; shift 2 ;;
+        --board=*)        BOARD="${1#--board=}"; arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS"; exit 1; }; shift ;;
         --arm-check=skip) ARM_CHECK="skip"; shift ;;
         --no-clean)       retired "$1" "This script never cleans: it installs into our own root, which carries no vendor stack." ;;
         --keep-*|--delete-factory)
@@ -365,6 +370,9 @@ for g in $(arca_provision_optional_groups); do
     esac
 done
 [[ -n "$NO_PROV_GROUPS" ]] && info "Skipping:$NO_PROV_GROUPS"
+BOARD_GROUPS=$(arca_provision_board_groups "$BOARD") || err "no provision groups for board '$BOARD'"
+[[ -z "$BOARD_GROUPS" ]] || PROV_GROUPS="$PROV_GROUPS $BOARD_GROUPS"
+info "Board: $BOARD"
 
 PROV_PLAN="$TMPROOT/provision.plan"
 [[ -n "$TMPROOT" ]] || { TMPROOT=$(mktemp -d /tmp/arca-bundle.XXXXXX); PROV_PLAN="$TMPROOT/provision.plan"; }
@@ -594,8 +602,13 @@ echo "    1. it comes up as a launcher grid, not a black screen"
 echo "    2. ssh root@$(head -1 "$BASE/root/etc/hostname" 2>/dev/null | tr -d ' \t\r\n').local   (or find it in the DHCP leases)"
 echo "    3. tap a game; it plays and exiting returns to the grid"
 echo "    4. sound: Control Panel -> Audio, or Tap-a-Theremin"
-echo "    5. touch: Control Panel -> Display -> CALIBRATE TOUCH — the one step"
-echo "       that still needs the panel, because it is per-unit."
+if [[ "$BOARD" == rpi4 ]]; then
+    echo "    5. display: HDMI fills the screen; on the 7\" DSI panel touch follows the finger"
+    echo "       (Control Panel -> Display -> CALIBRATE TOUCH if it does not)."
+else
+    echo "    5. touch: Control Panel -> Display -> CALIBRATE TOUCH — the one step"
+    echo "       that still needs the panel, because it is per-unit."
+fi
 echo ""
 # USB host mode lives entirely on p3 — the usb-group boot scripts and the
 # controller modules — so a bundle delivers it outright.
@@ -608,7 +621,8 @@ case " $NO_PROV_GROUPS " in
     *)
         echo "    6. USB: plug an Xbox controller in and check it appears —"
         echo "         lsusb   and   ls /dev/input"
-        echo "       The budget is 100 mA, so a controller needs a POWERED hub."
+        [[ "$BOARD" == rpi4 ]] \
+            || echo "       The budget is 100 mA, so a controller needs a POWERED hub."
         ;;
 esac
 echo ""

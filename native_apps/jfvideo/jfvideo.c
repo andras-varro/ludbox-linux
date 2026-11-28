@@ -362,9 +362,7 @@ int main(int argc, char *argv[])
     fb_swap(&fb);
     TouchInput touch;
     if (touch_init(&touch, touch_device) < 0) {
-        fprintf(stderr, JF_APP_BIN ": cannot open touch %s\n", touch_device);
-        fb_close(&fb);
-        return 1;
+        fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     touch_set_screen_size(&touch, fb.width, fb.height);
 

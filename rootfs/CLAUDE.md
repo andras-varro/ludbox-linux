@@ -18,21 +18,21 @@ Everything that builds the **root filesystem we boot instead of the vendor's Yoc
   may carry `sdiv` (Cortex-A8 has none). Gate the target tree with `native_apps/check-arm-safe.sh`.
 - **The root is p3, the last partition, so it can grow** (`root=/dev/mmcblk0p3` is compiled into U-Boot; an older `u-boot.img` is refused by `arca_uboot_root_ok`). **The image carries nothing of the vendor's and is the same for every unit:**
   `make-card-image.sh` writes the partition table itself from `ARCA_LAYOUT` in `lib/arca-identify.sh` (p1 boot, p2 log 1 GiB, p3 root 512 MiB; identical on every
-  card; `/home/root/data` is a plain directory on p3, so a reflash wipes it), formats p1 and puts on it only `MLO` (first), `u-boot.img`, `uImage-system`,
+  card; `/home/root/data` is a plain directory on p3, so a reflash wipes it), formats p1 and puts on it (rw20) only `MLO` (first), `u-boot.img`, `uImage-system`,
   `uImage-fallback` (a second copy of the same kernel) and `uEnv.txt`. Inputs are `--mlo`/`--uboot` (from `uboot/build.sh`) and `--kernel`
-  (from `kernel/build-image.sh`): `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`. Recovery is "reimage the card", and so is an upgrade: **units are re-flashed, never migrated** (operator ruling 2026-10-12), so nothing carries in-place upgrade code; a new kernel or new drivers ship as an image.
+  (from `kernel/build-image.sh`): `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`. Recovery is "reimage the card", and so is an upgrade: **units are re-flashed, never migrated** (operator ruling 2026-10-12), so nothing carries in-place upgrade code; a new kernel or new drivers ship as an image. **`make-card-image.sh --board rpi4` builds the Raspberry Pi 4 card** from `--kernel-out` (`kernel/rpi4/build-image.sh`) and `--firmware` instead of the rw20 inputs; the board overlay goes in through the provision plan's `rpi4` group (the one source for card and `provision.sh`) and `board_overlay_check` compares it with p3. The pack is `rootfs/board/rpi4/` (its `README.md`); `lib/arca-board.sh` reaches the image as `/usr/lib/arca/arca-board.sh` through `post-build.sh`, and `check-rootfs.sh` requires it. Pi firmware blobs come from `rpi4/firmware.list`, never from `kernel/3rdparty/`, and `provision.sh` installs none. [unverified: no Pi card has booted]
 - **Our links:** `rcS.d` `S01mountall` `S01seedrng` `S02alignment` `S03udev` `S04hostname` `S05sysctl`
   `S04firstboot-hostname` `S06watchdog` `S07growroot` `S07syslog` `S08networking`; `rc5.d` `S02dbus-1` `S09sshd` `S20hwclock.sh` `S30avahi-daemon`
   (all linked by `rootfs/board/arca/post-build.sh`). `/usr/sbin/set-hostname` is an overlay file (`overlay/usr/sbin/set-hostname`, mode 0755 set by the
   same script). **sshd generates an ed25519 host key only** (`overlay/etc/init.d/sshd`; `post-build.sh` removes the
   RSA key and links ed25519 into `/home/root/data/ssh`, on p3): measured on `.188`, `ssh-keyscan` offers only `ssh-ed25519`, and the first-boot generation took
-  ~1 min with `seedrng: uninitialized urandom read` in dmesg before `crng init done` — the wait is entropy [inferred].
+  ~1 min with `seedrng: uninitialized urandom read` in dmesg before `crng init done` — the wait is entropy [inferred]. The links are the same on a Pi, where `S20hwclock.sh` exits 0 (no RTC).
 - **The product name is `rootfs/board/arca/os-release`**, the one source for the device's `/etc/os-release`, `lib/product.sh` and `native_apps/common/product.c`. Buildroot's target-finalize writes its own (`NAME=Buildroot`) before it copies the overlay and runs the post-build hook (Makefile, 2025.02), so `post-build.sh` installs ours last; `check-rootfs.sh` refuses a tar that still says Buildroot. `ID=arca` stays an identifier.
 - **The source offer (GPL-2.0 §3(a)):** `make-source-offer.sh` builds the offer tar outside the repo; `check-source-offer.sh` verifies it and maps every ELF, `.ko`
   and p1 file on an image to a source; `source-map.tsv` is that map for what Buildroot did not install (⚠️ **a new binary on the card needs a row there**, or the
   checker fails); `package-hashes/` replaces a package's own hash file. ⚠️ **A `.hash` under `BR2_GLOBAL_PATCH_DIR` does NOT fix the `linux-headers` `legal-info`
   abort**, because it is checked together with the stock file; `external.mk` overrides `LINUX_HEADERS_HASH_FILES` and `LINUX_HEADERS_LICENSE_FILES` instead, and
-  `build-rootfs.sh` gates it (measured: the pre-change tree exits 2).
+  `build-rootfs.sh` gates it (measured: the pre-change tree exits 2). A Pi card's `zImage`, DTBs, overlays and `lib/modules/6.12.61-v7l` map to the component `linux-rpi`, its three p1 firmware files to `rpi-firmware`.
 
 - **Root's login shell is `/bin/bash`**, set by `rootfs/board/arca/post-build.sh` (the Buildroot skeleton gives `/bin/sh`,
   BusyBox ash); the prompt comes from the overlay's `/etc/profile.d/prompt.sh`. Measured on `.188`.

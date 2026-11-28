@@ -16,6 +16,7 @@
 /* What the message conditions look at.  Add a field per new condition. */
 typedef struct {
     bool calibrated;     /* /etc/touch_calibration.conf exists */
+    bool no_touch;       /* no touchscreen on this unit: nothing to calibrate */
 } StatusCtx;
 
 /* One message: shown while active() is true; a tap or Enter on it launches

@@ -11,19 +11,22 @@
 # `ssh` and `scp` first on PATH, runs the REAL script against them, and reads the
 # one log every fake call appends to. The fake ssh answers just enough for
 # the arca-backup engine to succeed (an item list, an export path, a small archive
-# for the fake scp to hand back); everything else it records and accepts.
+# for the fake scp to hand back) and for the board read (FAKE_COMPAT, a RoomWizard's
+# compatible list unless set); everything else it records and accepts.
 #
 #   A  a full run: the backup fetch precedes the first write; no vendor-clean plan
 #      is ever sent; disable-steelcase.sh is never run; the reboot is the last remote command
 #      and happens once; an archive was produced.
-#   B  --dry-run: prints the provision plan, makes no remote call but the SSH probe,
-#      takes no backup.
+#   B  --dry-run: prints the provision plan, makes no remote call but the SSH probe and the
+#      board read, takes no backup.
 #   C  negative control: the backup fails (the fake engine reports an error) -> provision
 #      aborts non-zero before any write, and never reboots.
 #   D  --status is read-only: no backup, no write, no reboot.
 #   E  the clean and sshd-policy vocabulary is gone (sshd_config is the root overlay's alone): each removed option is refused, with no
 #      remote call at all.
 #   F  harness witness: the fakes were reached.
+#   G  the board: an rpi4 unit gets the rpi4 group (its inittab), a rw20 unit does not, and a
+#      unit whose device tree names no known board is refused before the backup and any write.
 #
 # ⚠️ The archive lands in the repo's backups/ (provision.sh's destination, gitignored). This
 # test snapshots that directory and removes only what it created.
@@ -31,7 +34,7 @@
 
 set -u
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PROVISION="$REPO_DIR/provision.sh"
+PROVISION="${PROVISION_SH:-$REPO_DIR/provision.sh}"   # PROVISION_SH grades another copy (it must sit in the repo root)
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 PASS=0; FAIL=0
@@ -84,6 +87,7 @@ case "$cmd" in
     *"arca-backup export "*) set -- $cmd; while [ "$1" != export ]; do shift; done
         echo "exported $2/ludbox-backup-rwtest-20260101-0000.tar.gz" ;;
     "ls /opt/arca/backup.d/"*) ;;
+    "cat /proc/device-tree/compatible") printf '%b' "${FAKE_COMPAT-ti,omap3-rw20\0ti,omap3\0}" ;;
     *) [ -t 0 ] || cat > /dev/null ;;
 esac
 exit 0
@@ -152,7 +156,7 @@ run dry 192.168.50.99 --dry-run
 [ "$RC" -eq 0 ]; chk "B1 exits 0"
 ! grep -q "arca-backup" "$TMP/dry.log"; chk "B2 no backup fetch"
 [ -z "$(first_write dry)" ]; chk "B3 no write of any kind"
-[ "$(grep -vcP "^SSH\ttrue$" "$TMP/dry.log")" -eq 0 ]; chk "B4 the only remote call is the SSH probe"
+[ "$(grep -vcP "^SSH\t(true|cat /proc/device-tree/compatible)$" "$TMP/dry.log")" -eq 0 ]; chk "B4 the only remote calls are the SSH probe and the board read"
 grep -q "Provision plan" "$TMP/dry.out"; chk "B5 it prints the provision plan"
 grep -qE "^ *install" "$TMP/dry.out"; chk "B6 it prints plan records (an install line)"
 
@@ -192,10 +196,43 @@ echo "F. harness witness"
 # ═══════════════════════════════════════════════════════════════════════════
 grep -q "^SSH" "$TMP/full.log" && grep -q "^SCP" "$TMP/full.log"; chk "F1 the full run reached the fake ssh and scp"
 
-# 9 (A) + 6 (B) + 4 (C) + 4 (D) + 18 (E) + 1 (F) = 42. A suite that runs nothing
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "G. the board decides its own group"
+# ═══════════════════════════════════════════════════════════════════════════
+PI_COMPAT='raspberrypi,4-model-b\0brcm,bcm2711\0'
+FAKE_COMPAT="$PI_COMPAT" run pidry 192.168.50.99 --dry-run
+[ "$RC" -eq 0 ]; chk "G1 an rpi4 dry run exits 0"
+grep -q "Board: rpi4" "$TMP/pidry.out"; chk "G2 it names the board it read"
+grep -qP "^ *install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc/inittab$" "$TMP/pidry.out"; chk "G3 its plan installs the Pi inittab"
+grep -q "Board: rw20" "$TMP/dry.out"; chk "G4 the rw20 dry run names its board"
+! grep -qP "\t/etc/inittab\t" "$TMP/dry.out"; chk "G5 and its plan has no inittab record"
+grep -qP "^ *install\t0644\t/usr/lib/arca/arca-board.sh\tlib/arca-board.sh$" "$TMP/dry.out" \
+    && grep -qP "^ *install\t0644\t/usr/lib/arca/arca-board.sh\tlib/arca-board.sh$" "$TMP/pidry.out"
+chk "G6 both boards' plans install the board helper"
+FAKE_COMPAT="$PI_COMPAT" run pifull 192.168.50.99
+[ "$RC" -eq 0 ]; chk "G7 an rpi4 full run exits 0"
+grep -qP "^SCP\t.*/rootfs/board/rpi4/overlay/etc/inittab root@192\.168\.50\.99:/etc/inittab$" "$TMP/pifull.log"; chk "G8 it pushes the Pi inittab to /etc/inittab"
+! grep -qP "^SCP\t.*/rootfs/board/rpi4/" "$TMP/full.log"; chk "G9 the rw20 full run pushes nothing of the Pi's"
+grep -qP "^SCP\t.*/lib/arca-board\.sh .*:/usr/lib/arca/arca-board\.sh$" "$TMP/full.log"; chk "G10 the rw20 full run pushes the board helper"
+# The pifull archive goes for the reason A's does: a later run must not fail on its name.
+for f in "$BK"/*; do
+    [ -e "$f" ] || continue
+    grep -qxF "${f##*/}" "$TMP/backups.before" || rm -f "$f"
+done
+FAKE_COMPAT='brcm,bcm2711\0' run unk 192.168.50.99
+[ "$RC" -ne 0 ]; chk "G11 a device tree naming no known board is refused"
+grep -q "no known board in the compatible list 'brcm,bcm2711" "$TMP/unk.out"; chk "G12 with the list it read"
+! grep -q "arca-backup" "$TMP/unk.log" && [ -z "$(first_write unk)" ]; chk "G13 before the backup and before any write"
+FAKE_COMPAT='' run nocompat 192.168.50.99
+[ "$RC" -ne 0 ] && ! grep -q "arca-backup" "$TMP/nocompat.log" && [ -z "$(first_write nocompat)" ]
+chk "G14 an empty compatible answer is refused the same way"
+grep -qP "^SSH\tcat /proc/device-tree/compatible$" "$TMP/unk.log"; chk "G15 the board was read on the device (witness for G11-G14)"
+
+# 10 (A) + 6 (B) + 4 (C) + 4 (D) + 18 (E) + 1 (F) + 15 (G) = 58. A suite that runs nothing
 # reports success.
 TOTAL=$((PASS + FAIL))
-MIN_CASES=43
+MIN_CASES=58
 echo ""
 echo "  $PASS passed, $FAIL failed"
 if [ "$TOTAL" -lt "$MIN_CASES" ]; then

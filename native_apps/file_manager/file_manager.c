@@ -1200,9 +1200,7 @@ int main(int argc, char *argv[]) {
     fb_swap(&fb);
     TouchInput touch;
     if (touch_init(&touch, touch_device) < 0) {
-        fprintf(stderr, "file_manager: cannot open touch %s\n", touch_device);
-        fb_close(&fb);
-        return 1;
+        fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     touch_set_screen_size(&touch, fb.width, fb.height);
 
@@ -1396,10 +1394,11 @@ int main(int argc, char *argv[]) {
                 do { w = waitpid(pid, &cst, 0); } while (w == -1 && errno == EINTR);
             }
             fb_set_bpp(fb_device, 32);                  /* the child may have left 16 bpp */
-            if (fb_init(&fb, fb_device) < 0 || touch_init(&touch, touch_device) < 0) {
-                fprintf(stderr, "file_manager: cannot reopen the screen or touch after OPEN\n");
+            if (fb_init(&fb, fb_device) < 0) {
+                fprintf(stderr, "file_manager: cannot reopen the screen after OPEN\n");
                 break;
             }
+            touch_init(&touch, touch_device);
             touch_set_screen_size(&touch, fb.width, fb.height);
             touch_drain_events(&touch);
             gamepad_init(&gp);

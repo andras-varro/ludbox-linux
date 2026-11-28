@@ -1,7 +1,10 @@
 #!/bin/sh
 # Configure the TWL4030 HiFi path. The speaker amplifier (gpio_12) is driven high by a
 # gpio-hog in kernel/dts/rw20.dts: the sysfs number of that line is not 12 on 7.3.4
-# (global base 512), so an export of 12 fails.
+# (global base 512), so an export of 12 fails. rw20 only: these are TWL4030 controls.
+# shellcheck source=/dev/null
+. "${ARCA_BOARD_LIB:-/usr/lib/arca/arca-board.sh}"
+arca_board_only rw20 audio-enable || { [ $? -eq 1 ] && exit 0; exit 1; }
 amixer -c 0 cset name="HandsfreeL Mux" AudioL1  > /dev/null 2>&1
 amixer -c 0 cset name="HandsfreeR Mux" AudioR1  > /dev/null 2>&1
 amixer -c 0 cset name="HandsfreeL Switch" on    > /dev/null 2>&1

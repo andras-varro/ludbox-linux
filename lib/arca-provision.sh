@@ -48,12 +48,31 @@
 # p3/p2 is the offline executor's job.
 
 ARCA_PROVISION_TYPES="install link link-opt unlink"
-ARCA_PROVISION_GROUPS_ALL="base mdns usb bluetooth backup"
+ARCA_PROVISION_GROUPS_ALL="base mdns usb bluetooth backup rpi4"
 ARCA_PROVISION_GROUPS_DEFAULT="base mdns usb bluetooth backup"
 ARCA_PROVISION_GROUPS_OPTIONAL="mdns usb bluetooth backup"
+# A board group is named after its board (lib/arca-board.sh) and is enabled by the board the plan is
+# for, never by a flag. rw20 has none: the base group is the RoomWizard's.
+ARCA_PROVISION_GROUPS_BOARD="rpi4"
+
+# shellcheck source=/dev/null
+. "$(dirname "${BASH_SOURCE[0]:-$0}")/arca-board.sh"
 
 arca_provision_default_groups()  { echo "$ARCA_PROVISION_GROUPS_DEFAULT"; }
 arca_provision_optional_groups() { echo "$ARCA_PROVISION_GROUPS_OPTIONAL"; }
+
+# arca_provision_board_groups BOARD: the board groups BOARD's plan adds (possibly none). An unknown
+# board is refused.
+arca_provision_board_groups() {
+    if ! arca_board_known "${1:-}"; then
+        echo "arca_provision_board_groups: '${1:-}' is not a board ($ARCA_BOARDS)" >&2
+        return 1
+    fi
+    case " $ARCA_PROVISION_GROUPS_BOARD " in
+        *" $1 "*) echo "$1" ;;
+    esac
+    return 0
+}
 
 # ---------------------------------------------------------------------------
 # arca_provision_rules_file
@@ -282,6 +301,29 @@ arca_provision_plan_component() {
     fi
 
     _arca_provision_emit "$file" "$group"
+}
+
+# ---------------------------------------------------------------------------
+# arca_provision_plan_board FILE BOARD
+#
+# Compile ONLY the board group of BOARD (arca_provision_board_groups), for the card-image builder
+# when it installs no bundle: the board's own files belong on the card even then. A board with no
+# group gives an empty plan; an unknown board is refused.
+# ---------------------------------------------------------------------------
+arca_provision_plan_board() {
+    local file="$1" board="$2" groups
+
+    [ -f "$file" ] || { echo "arca_provision_plan_board: no such file: $file" >&2; return 1; }
+    groups=$(arca_provision_board_groups "$board") || return 1
+
+    if ! arca_provision_validate "$file" >/dev/null; then
+        echo "arca_provision_plan_board: $file does not validate:" >&2
+        arca_provision_validate "$file" >&2
+        return 1
+    fi
+
+    [ -n "$groups" ] || return 0
+    _arca_provision_emit "$file" "$groups"
 }
 
 # ---------------------------------------------------------------------------

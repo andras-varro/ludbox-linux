@@ -26,11 +26,18 @@ typedef struct {
     void (*fill)(uint16_t rgb565);   /* whole screen, both pages (loading screen) */
     void (*close)(void);
 } VideoBackend;
-extern const VideoBackend video_sw, video_overlay;
+extern const VideoBackend video_sw, video_overlay, video_fbdev;
 extern double vstat_conv, vstat_present, vstat_wait;   /* seconds, accumulated */
 extern unsigned vstat_vsync_waits;
 void video_dst_rect(unsigned w, unsigned h, float aspect, int integer,
                     unsigned *x, unsigned *y, unsigned *dw, unsigned *dh);
+/* retro_scale.c: no device access */
+void video_fit_rect(unsigned pw, unsigned ph, unsigned w, unsigned h, float aspect, int integer,
+                    unsigned *x, unsigned *y, unsigned *dw, unsigned *dh);
+void video_build_map(unsigned *map, unsigned dn, unsigned sn);
+int  video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw, unsigned dh,
+                        const unsigned *xmap, const unsigned *ymap,
+                        const void *src, size_t pitch, int fmt);
 int  fb0_open(void);       /* shared: fd of /dev/fb0, 16bpp 2-page mode */
 void fb0_restore(void);
 void vsync_guard(double pan_time);   /* returns once a vsync happened after pan_time */

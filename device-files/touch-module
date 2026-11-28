@@ -3,7 +3,10 @@
 # On the vendor kernel the built-in panjit_ts already owns the controller at 2-0003, so the
 # gate below is "is that I2C client unbound", not a kernel-version test: the .ko is built
 # against our image's tree and a vendor unit has no reason to load it.
-# Before S99arca-app, whose launcher exits without /dev/input/touchscreen0.
+# Before S99arca-app, whose launcher exits without /dev/input/touchscreen0. rw20 only.
+# shellcheck source=/dev/null
+. "${ARCA_BOARD_LIB:-/usr/lib/arca/arca-board.sh}"
+arca_board_only rw20 touch-module || { [ $? -eq 1 ] && exit 0; exit 1; }
 
 KO=/lib/modules/$(uname -r)/extra/cy8ctmg120_ts.ko
 CLIENT=/sys/bus/i2c/devices/2-0003

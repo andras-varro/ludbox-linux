@@ -2,6 +2,8 @@
 # make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--uenv <file>] [--modules <dir>]
 #                    (--modules-tree <dir> | --no-modules)
 #                    [--bundle <b> | --no-bundle] <rootfs.tar> <out.img>
+# make-card-image.sh --board rpi4 --kernel-out <dir> [--firmware <dir>]
+#                    [--bundle <b> | --no-bundle] <rootfs.tar> <out.img>
 #
 # Builds a whole SD-card IMAGE FILE for an Arca, from nothing but our own parts: one kind of
 # image, generic and publishable, with no file of the vendor's on it and nothing of any unit's.
@@ -50,6 +52,17 @@
 # over them: the boot scripts, their links and every component's files go in, and that
 # script's own verify pass checks them. It asks nothing and cleans nothing: the tree is
 # ours, with no vendor stack. p1 is not mounted by that step.
+#
+# --board rpi4 builds the same three partitions for a Raspberry Pi 4 (the default board is rw20, the
+# RoomWizard, and everything above describes it). p1 then holds the GPU firmware and its licence from
+# rootfs/board/rpi4/firmware.list (each file checked against its pinned sha256 in --firmware, the
+# directory rootfs/board/rpi4/fetch-firmware.sh fills), config.txt and cmdline.txt from
+# rootfs/board/rpi4/boot, and the zImage, the DTBs and overlays/ of kernel/rpi4/build-image.sh's out
+# directory (--kernel-out). cmdline.txt must name the root role as root=. p3 gets the rootfs, that
+# out directory's module tree (depmod runs on it), the p3 entries of firmware.list (Wi-Fi and
+# Bluetooth firmware, their licence files) and the rpi4 board group of the provision plan, the
+# files of rootfs/board/rpi4/overlay: through commission-offline.sh --board rpi4 with a bundle, and
+# through the same offline executor without one.
 set -u
 
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -60,7 +73,18 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
                           [--modules <dir>] (--modules-tree <dir> | --no-modules)
                           [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
                           [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
+       make-card-image.sh --board rpi4 --kernel-out <dir> [--firmware <dir>]
+                          [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
+                          [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
 
+  --board <board>  the board the card is for: rw20 (default, the RoomWizard) or rpi4 (Raspberry Pi 4).
+                   --mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules
+                   are rw20's; --kernel-out and --firmware are rpi4's
+  --kernel-out <d> rpi4: the out directory of kernel/rpi4/build-image.sh (zImage, dtbs/, overlays/,
+                   modules/lib/modules/<release>, kernel.release). Required for rpi4
+  --firmware <dir> rpi4: the files of rootfs/board/rpi4/firmware.list, each named by its sha256
+                   (rootfs/board/rpi4/fetch-firmware.sh; default ~/arca-rpi4-dl/firmware of the
+                   invoking user)
   --mlo <file>     the SPL (MLO) from uboot/build.sh; becomes p1/MLO, written first
   --uboot <file>   u-boot.img from uboot/build.sh (a legacy uImage); becomes p1/u-boot.img. Refused
                    unless it boots root=/dev/mmcblk0p3 (rebuild it with uboot/build.sh)
@@ -111,10 +135,19 @@ UENV=""
 LEGAL=""
 SOURCE_TAG=""
 SOURCE_URL=""
+BOARD="rw20"
+KOUT=""
+FIRMWARE=""
 need_val() { [ "$1" -ge 2 ] || { usage >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
+        --board) need_val $#; BOARD="$2"; shift 2 ;;
+        --board=*) BOARD="${1#--board=}"; shift ;;
+        --kernel-out) need_val $#; KOUT="$2"; shift 2 ;;
+        --kernel-out=*) KOUT="${1#--kernel-out=}"; shift ;;
+        --firmware) need_val $#; FIRMWARE="$2"; shift 2 ;;
+        --firmware=*) FIRMWARE="${1#--firmware=}"; shift ;;
         --mlo) need_val $#; MLO="$2"; shift 2 ;;
         --mlo=*) MLO="${1#--mlo=}"; shift ;;
         --uboot) need_val $#; UBOOT="$2"; shift 2 ;;
@@ -143,21 +176,41 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ $# -eq 2 ] || { usage >&2; exit 2; }
-if [ -z "$MLO" ] || [ -z "$UBOOT" ] || [ -z "$KERNEL" ]; then
-    echo "--mlo, --uboot and --kernel are all required" >&2; usage >&2; exit 2
-fi
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck disable=SC1090,SC1091
+. "$SCRIPT_DIR/../lib/arca-board.sh" || die "cannot source arca-board.sh"
+arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS" >&2; exit 2; }
+case "$BOARD" in
+    rw20)
+        if [ -n "$KOUT$FIRMWARE" ]; then
+            echo "--kernel-out and --firmware are for --board rpi4" >&2; exit 2
+        fi
+        if [ -z "$MLO" ] || [ -z "$UBOOT" ] || [ -z "$KERNEL" ]; then
+            echo "--mlo, --uboot and --kernel are all required" >&2; usage >&2; exit 2
+        fi
+        ;;
+    rpi4)
+        if [ -n "$MLO$UBOOT$KERNEL$UENV$MODDIR$MODTREE" ] || [ "$NO_MODULES" -eq 1 ]; then
+            echo "--mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules are for --board rw20; rpi4 takes its kernel, DTBs, overlays and modules from --kernel-out" >&2
+            exit 2
+        fi
+        [ -n "$KOUT" ] || { echo "--board rpi4 needs --kernel-out <dir>, the out directory of kernel/rpi4/build-image.sh" >&2; exit 2; }
+        ;;
+    *) echo "no card recipe for board $BOARD" >&2; exit 2 ;;
+esac
 [ "$NO_BUNDLE" -eq 0 ] || [ -z "$BUNDLE" ] || { echo "--bundle and --no-bundle exclude each other" >&2; exit 2; }
 [ "$NO_MODULES" -eq 0 ] || [ -z "$MODTREE" ] || { echo "--modules-tree and --no-modules exclude each other" >&2; exit 2; }
-if [ "$NO_MODULES" -eq 0 ]; then
+if [ "$BOARD" = rw20 ] && [ "$NO_MODULES" -eq 0 ]; then
     [ -n "$MODTREE" ] || { echo "FAIL: no --modules-tree: a card without the in-tree modules has no Bluetooth, Xbox pad, USB audio or USB storage (pass --modules-tree <out>/modules from kernel/build-image.sh, or --no-modules to build it that way)" >&2; exit 2; }
 fi
 ROOTTAR="$1"; OUT="$2"
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-[ -n "$UENV" ] || UENV="$SCRIPT_DIR/../uboot/uEnv.txt"
-if [ -z "$MODDIR" ]; then
-    UHOME=$HOME
-    if [ -n "${SUDO_USER:-}" ]; then UHOME=$(getent passwd "$SUDO_USER" | cut -d: -f6); fi
-    MODDIR="$UHOME/rw-kmods"
+UHOME=$HOME
+if [ -n "${SUDO_USER:-}" ]; then UHOME=$(getent passwd "$SUDO_USER" | cut -d: -f6); fi
+if [ "$BOARD" = rw20 ]; then
+    [ -n "$UENV" ] || UENV="$SCRIPT_DIR/../uboot/uEnv.txt"
+    [ -n "$MODDIR" ] || MODDIR="$UHOME/rw-kmods"
+else
+    [ -n "$FIRMWARE" ] || FIRMWARE="$UHOME/arca-rpi4-dl/firmware"
 fi
 # The licence arguments are checked here, ahead of the root check, so a refusal does not depend on
 # who runs the script. An explicit --legal-info that is not a legal-info tree is refused; the
@@ -180,21 +233,76 @@ case "$SOURCE_TAG" in *[!A-Za-z0-9._-]*) die "--source-tag may contain only lett
 # block-device loop and the root check, so a refusal does not depend on who runs the script.
 # shellcheck disable=SC1090,SC1091
 . "$SCRIPT_DIR/../lib/arca-identify.sh" || die "cannot source arca-identify.sh"
-arca_uboot_root_ok "$UBOOT" || die "--uboot $UBOOT does not boot the root partition of this card layout (above); no image was written"
-if [ -f "$UENV" ] && grep -Eq '^[[:space:]]*bootargs=' "$UENV"; then
-    ROOT_PART=""
-    for r in $ARCA_PART_ROLES; do [ "${r#*:}" = "root" ] && ROOT_PART="${r%%:*}"; done
-    UENV_ROOT=$(grep -E '^[[:space:]]*bootargs=' "$UENV" | grep -o 'root=/dev/mmcblk0p[0-9]*' | head -1)
-    if [ -z "$ROOT_PART" ] || [ "$UENV_ROOT" != "root=/dev/mmcblk0p$ROOT_PART" ]; then
-        die "--uenv $UENV has an uncommented bootargs= whose root= is [${UENV_ROOT:-none}], not root=/dev/mmcblk0p${ROOT_PART:-?}; comment the line out or fix it (no image was written)"
+ROOT_PART=""
+for r in $ARCA_PART_ROLES; do [ "${r#*:}" = "root" ] && ROOT_PART="${r%%:*}"; done
+[ -n "$ROOT_PART" ] || die "ARCA_PART_ROLES names no root partition"
+if [ "$BOARD" = rw20 ]; then
+    arca_uboot_root_ok "$UBOOT" || die "--uboot $UBOOT does not boot the root partition of this card layout (above); no image was written"
+    if [ -f "$UENV" ] && grep -Eq '^[[:space:]]*bootargs=' "$UENV"; then
+        UENV_ROOT=$(grep -E '^[[:space:]]*bootargs=' "$UENV" | grep -o 'root=/dev/mmcblk0p[0-9]*' | head -1)
+        if [ "$UENV_ROOT" != "root=/dev/mmcblk0p$ROOT_PART" ]; then
+            die "--uenv $UENV has an uncommented bootargs= whose root= is [${UENV_ROOT:-none}], not root=/dev/mmcblk0p$ROOT_PART; comment the line out or fix it (no image was written)"
+        fi
     fi
+else
+    # The Pi firmware hands the kernel the first line of cmdline.txt and nothing else.
+    PIBOOT="$SCRIPT_DIR/board/rpi4/boot"
+    [ "$(wc -l < "$PIBOOT/cmdline.txt")" -eq 1 ] || die "$PIBOOT/cmdline.txt is not exactly one line"
+    PI_ROOT=$(tr ' ' '\n' < "$PIBOOT/cmdline.txt" | grep '^root=')
+    [ "$PI_ROOT" = "root=/dev/mmcblk0p$ROOT_PART" ] \
+        || die "$PIBOOT/cmdline.txt has [${PI_ROOT:-no root=}], not root=/dev/mmcblk0p$ROOT_PART (no image was written)"
 fi
 
-for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV"; do
-    [ ! -b "$a" ] || die "$a is a block device; this script only writes an image file"
+for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV" "$KOUT" "$FIRMWARE"; do
+    [ -z "$a" ] || [ ! -b "$a" ] || die "$a is a block device; this script only writes an image file"
 done
 MODSRC=""
-if [ "$NO_MODULES" -eq 0 ]; then
+# The DTBs of the boards lib/arca-board.sh maps to rpi4; any other board's DTB stays off p1.
+PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb"
+if [ "$BOARD" = rpi4 ]; then
+    # kernel/rpi4/build-image.sh's out directory; checked ahead of the root check (no root needed).
+    [ -s "$KOUT/kernel.release" ] || die "--kernel-out $KOUT has no kernel.release: not the out directory of kernel/rpi4/build-image.sh"
+    KVER=$(cat "$KOUT/kernel.release")
+    case "$KVER" in ''|*[!A-Za-z0-9._+-]*) die "--kernel-out $KOUT: kernel.release [$KVER] is not a kernel release" ;; esac
+    # An ARM zImage carries the magic 0x016f2818 at offset 0x24.
+    [ -s "$KOUT/zImage" ] || die "no $KOUT/zImage"
+    [ "$(od -An -tx1 -j 36 -N 4 "$KOUT/zImage" | tr -d ' \n')" = "18286f01" ] || die "$KOUT/zImage is not an ARM zImage (bad magic)"
+    for d in $PI_DTBS; do
+        [ -s "$KOUT/dtbs/$d" ] || die "--kernel-out $KOUT has no dtbs/$d"
+    done
+    # The firmware applies rpi-ft5406 itself when the DSI display is there; that is the touch.
+    [ -s "$KOUT/overlays/rpi-ft5406.dtbo" ] || die "--kernel-out $KOUT has no overlays/rpi-ft5406.dtbo"
+    MODSRC="$KOUT/modules/lib/modules/$KVER"
+    [ -d "$MODSRC/kernel" ] || die "--kernel-out $KOUT holds no $KVER module tree (no modules/lib/modules/$KVER/kernel)"
+    for m in btusb.ko xpad.ko usb-storage.ko snd-usb-audio.ko snd-bcm2835.ko brcmfmac.ko hci_uart.ko; do
+        [ -n "$(find "$MODSRC/kernel" -name "$m" -print -quit)" ] || die "--kernel-out $MODSRC has no $m: not a complete kernel/rpi4/build-image.sh module tree"
+    done
+    # firmware.list: <dest> <sha256> <url>; dest p1:<name> or p3:<absolute path>. Every file is
+    # checked against its pin here, before any image exists.
+    FW_LIST="$SCRIPT_DIR/board/rpi4/firmware.list"
+    [ -d "$FIRMWARE" ] || die "no firmware directory $FIRMWARE (run rootfs/board/rpi4/fetch-firmware.sh)"
+    FW_P1=""; FW_P3=""
+    while read -r dest sha url extra; do
+        case "$dest" in ''|'#'*) continue ;; esac
+        if [ -z "$url" ] || [ -n "$extra" ] || ! printf '%s' "$sha" | grep -Eqx '[0-9a-f]{64}'; then
+            die "$FW_LIST: malformed line for $dest"
+        fi
+        case "$dest" in
+            p1:*/*|p1:) die "$FW_LIST: $dest is not a file name on p1" ;;
+            p1:*) FW_P1="$FW_P1 ${dest#p1:}=$sha" ;;
+            p3:*/../*|p3:*/..) die "$FW_LIST: $dest leaves the root" ;;
+            p3:/?*) FW_P3="$FW_P3 ${dest#p3:}=$sha" ;;
+            *) die "$FW_LIST: $dest is neither p1:<name> nor p3:/<path>" ;;
+        esac
+        [ -f "$FIRMWARE/$sha" ] || die "no $FIRMWARE/$sha for $dest (run rootfs/board/rpi4/fetch-firmware.sh)"
+        [ "$(sha256sum "$FIRMWARE/$sha" | cut -d' ' -f1)" = "$sha" ] || die "$FIRMWARE/$sha does not hash to its pin ($dest)"
+    done < "$FW_LIST"
+    case " $FW_P1 " in *" start4.elf="*) ;; *) die "$FW_LIST puts no start4.elf on p1" ;; esac
+    case " $FW_P1 " in *" fixup4.dat="*) ;; *) die "$FW_LIST puts no fixup4.dat on p1" ;; esac
+    DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
+    [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
+fi
+if [ "$BOARD" = rw20 ] && [ "$NO_MODULES" -eq 0 ]; then
     # build-image.sh leaves <out>/modules/lib/modules/<release>; accept that, lib/modules/<release>
     # under it, or the release directory itself. Checked ahead of the root check (no root needed).
     for c in "$MODTREE" "$MODTREE/$KVER" "$MODTREE/lib/modules/$KVER"; do
@@ -215,14 +323,16 @@ case "$OUTABS" in
 esac
 [ ! -e "$OUTABS" ] || [ -f "$OUTABS" ] || die "$OUTABS exists and is not a regular file"
 [ -f "$ROOTTAR" ] || die "no rootfs tar $ROOTTAR"
-[ -f "$MODDIR/cy8ctmg120_ts.ko" ] || die "no $MODDIR/cy8ctmg120_ts.ko (build with kernel/build-modules.sh --out <dir>, or pass --modules)"
-[ -s "$MLO" ] || die "no MLO $MLO"
-[ -f "$UENV" ] || die "no uEnv.txt $UENV"
-# u-boot.img and the kernel are legacy uImages: magic 0x27051956 in the first four bytes.
-for f in "$UBOOT" "$KERNEL"; do
-    [ -s "$f" ] || die "no $f"
-    [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "27051956" ] || die "$f is not a uImage (bad magic)"
-done
+if [ "$BOARD" = rw20 ]; then
+    [ -f "$MODDIR/cy8ctmg120_ts.ko" ] || die "no $MODDIR/cy8ctmg120_ts.ko (build with kernel/build-modules.sh --out <dir>, or pass --modules)"
+    [ -s "$MLO" ] || die "no MLO $MLO"
+    [ -f "$UENV" ] || die "no uEnv.txt $UENV"
+    # u-boot.img and the kernel are legacy uImages: magic 0x27051956 in the first four bytes.
+    for f in "$UBOOT" "$KERNEL"; do
+        [ -s "$f" ] || die "no $f"
+        [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "27051956" ] || die "$f is not a uImage (bad magic)"
+    done
+fi
 for t in sfdisk losetup mke2fs e2fsck fsck.vfat mkfs.vfat truncate; do
     command -v "$t" > /dev/null || die "$t not installed"
 done
@@ -261,6 +371,27 @@ fi
 . "$SCRIPT_DIR/../lib/product.sh" || die "cannot source product.sh"
 # shellcheck disable=SC1090,SC1091
 . "$SCRIPT_DIR/../lib/arca-state.sh" || die "cannot source arca-state.sh"
+# Without a bundle, the board's group of the provision plan (if it has one) is installed here, with
+# the offline executor commission-offline.sh uses; compiled now, before any image exists.
+BOARD_PLAN=""
+if [ "$NO_BUNDLE" -eq 1 ]; then
+    # shellcheck disable=SC1090,SC1091
+    . "$SCRIPT_DIR/../lib/arca-provision.sh" || die "cannot source arca-provision.sh"
+    BOARD_PLAN=$(arca_provision_plan_board "$SCRIPT_DIR/../device-files/provision-rules.conf" "$BOARD") \
+        || die "could not compile the $BOARD board group of the provision plan"
+fi
+
+# board_overlay_check <root> — every file of rootfs/board/<board>/overlay is on the card, byte for byte.
+board_overlay_check() {
+    local ov="$SCRIPT_DIR/board/$BOARD/overlay" f n=0
+    [ "$BOARD" != rw20 ] || return 0
+    while IFS= read -r f; do
+        cmp -s "$ov/$f" "$1/$f" || { echo "FAIL: $f of the $BOARD board overlay is not on the card" >&2; return 1; }
+        n=$((n + 1))
+    done < <(cd "$ov" && find . -type f | sed 's|^\./||')
+    [ "$n" -gt 0 ] || { echo "FAIL: the $BOARD board overlay $ov has no file" >&2; return 1; }
+    echo "board overlay:   $n file(s) of rootfs/board/$BOARD/overlay on p3"
+}
 
 # The partition table is ARCA_LAYOUT (lib/arca-identify.sh, sourced above): <n>:<start>:<size>:<type>,
 # 512-byte sectors, three primaries, identical on every card. Nothing is restated here. The image
@@ -375,13 +506,33 @@ P1DEV=$(arca_part_dev "$LOOP" 1)
 mkfs.vfat -F 32 -n ARCABOOT -i 41524331 "$P1DEV" > /dev/null || die "mkfs.vfat $P1DEV"
 mkdir "$MNT/p" || die "mkdir mnt"
 mount -t vfat "$P1DEV" "$MNT/p" || die "mount p1"
-# MLO first: the boot ROM reads it from the root directory of the first FAT partition.
-P1_WANT="MLO u-boot.img uImage-system uImage-fallback uEnv.txt"
-cp "$MLO" "$MNT/p/MLO" || die "copy MLO"
-cp "$UBOOT" "$MNT/p/u-boot.img" || die "copy u-boot.img"
-cp "$KERNEL" "$MNT/p/uImage-system" || die "copy uImage-system"
-cp "$KERNEL" "$MNT/p/uImage-fallback" || die "copy uImage-fallback"
-cp "$UENV" "$MNT/p/uEnv.txt" || die "copy uEnv.txt"
+if [ "$BOARD" = rw20 ]; then
+    # MLO first: the boot ROM reads it from the root directory of the first FAT partition.
+    P1_WANT="MLO u-boot.img uImage-system uImage-fallback uEnv.txt"
+    cp "$MLO" "$MNT/p/MLO" || die "copy MLO"
+    cp "$UBOOT" "$MNT/p/u-boot.img" || die "copy u-boot.img"
+    cp "$KERNEL" "$MNT/p/uImage-system" || die "copy uImage-system"
+    cp "$KERNEL" "$MNT/p/uImage-fallback" || die "copy uImage-fallback"
+    cp "$UENV" "$MNT/p/uEnv.txt" || die "copy uEnv.txt"
+else
+    P1_WANT=""
+    for e in $FW_P1; do
+        cp "$FIRMWARE/${e#*=}" "$MNT/p/${e%%=*}" || die "copy ${e%%=*}"
+        [ "$(sha256sum "$MNT/p/${e%%=*}" | cut -d' ' -f1)" = "${e#*=}" ] || die "p1/${e%%=*} does not hash to its pin"
+        P1_WANT="$P1_WANT ${e%%=*}"
+    done
+    cp "$PIBOOT/config.txt" "$MNT/p/config.txt" || die "copy config.txt"
+    cp "$PIBOOT/cmdline.txt" "$MNT/p/cmdline.txt" || die "copy cmdline.txt"
+    cp "$KOUT/zImage" "$MNT/p/zImage" || die "copy zImage"
+    P1_WANT="$P1_WANT config.txt cmdline.txt zImage"
+    for d in $PI_DTBS; do
+        cp "$KOUT/dtbs/$d" "$MNT/p/$d" || die "copy $d"
+        P1_WANT="$P1_WANT $d"
+    done
+    cp -r "$KOUT/overlays" "$MNT/p/overlays" || die "copy overlays"
+    diff -r "$KOUT/overlays" "$MNT/p/overlays" > /dev/null || die "p1/overlays differs from $KOUT/overlays"
+    P1_WANT="${P1_WANT# } overlays"
+fi
 sync
 echo "p1 final listing:"
 ls -la "$MNT/p"
@@ -463,14 +614,16 @@ fill() {   # fill <partnum> <rootfs tar>
             (cd "$MODSRC" && tar --owner=0 --group=0 --exclude=./build --exclude=./source -cf - .) \
                 | tar -xpf - -C "$MNT/p/lib/modules/$KVER" --no-same-owner || die "install the module tree $MODSRC"
         fi
-        mkdir -p "$EXTRA" || die "mkdir $EXTRA"
         NKO=0
-        for ko in "$MODDIR"/*.ko; do
-            [ -f "$ko" ] || continue
-            install -m 0644 -o 0 -g 0 "$ko" "$EXTRA/" || die "install $ko"
-            NKO=$((NKO + 1))
-        done
-        [ -f "$EXTRA/cy8ctmg120_ts.ko" ] || die "cy8ctmg120_ts.ko did not land in p3"
+        if [ "$BOARD" = rw20 ]; then
+            mkdir -p "$EXTRA" || die "mkdir $EXTRA"
+            for ko in "$MODDIR"/*.ko; do
+                [ -f "$ko" ] || continue
+                install -m 0644 -o 0 -g 0 "$ko" "$EXTRA/" || die "install $ko"
+                NKO=$((NKO + 1))
+            done
+            [ -f "$EXTRA/cy8ctmg120_ts.ko" ] || die "cy8ctmg120_ts.ko did not land in p3"
+        fi
         if [ "$NO_MODULES" -eq 0 ]; then
             # After the extra/ copy, so modules.dep names the touch driver too.
             "$DEPMOD" -b "$MNT/p" "$KVER" || die "depmod -b $MNT/p $KVER failed"
@@ -481,7 +634,22 @@ fill() {   # fill <partnum> <rootfs tar>
             umount "$MNT/p"; rm -f "$OUTABS"
             die "could not install the licence documents; the image is deleted"
         fi
-        echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; $NKO kernel modules in /lib/modules/$KVER/extra"
+        # After the licence documents, which make the directory the firmware licence files go in.
+        NFW=0
+        for e in $FW_P3; do
+            t="$MNT/p${e%%=*}"
+            if [ -e "$t" ] || [ -L "$t" ]; then
+                umount "$MNT/p"; rm -f "$OUTABS"
+                die "the rootfs tar already has ${e%%=*}; firmware.list may not replace a file of it (the image is deleted)"
+            fi
+            install -D -m 0644 -o 0 -g 0 "$FIRMWARE/${e#*=}" "$t" || die "install ${e%%=*}"
+            NFW=$((NFW + 1))
+        done
+        if [ "$BOARD" = rw20 ]; then
+            echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; $NKO kernel modules in /lib/modules/$KVER/extra"
+        else
+            echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; the $KVER module tree; $NFW firmware files"
+        fi
         if ! ssh_scan "$MNT/p"; then
             umount "$MNT/p"; rm -f "$OUTABS"
             die "SSH key material on the image; the image is deleted"
@@ -502,7 +670,7 @@ if [ "$NO_BUNDLE" -eq 0 ]; then
         mkdir -p "$MNT/base/${rp%%:*}" || die "mkdir base"
         mount "$(arca_part_dev "$LOOP" "${rp#*:}")" "$MNT/base/${rp%%:*}" || die "mount p${rp#*:} as ${rp%%:*}"
     done
-    if ! bash "$SCRIPT_DIR/commission-offline.sh" --bundle "$BUNDLE" \
+    if ! bash "$SCRIPT_DIR/commission-offline.sh" --bundle "$BUNDLE" --board "$BOARD" \
             --base "$MNT/base" < /dev/null; then
         rm -f "$OUTABS"
         die "commission-offline.sh failed (above); the image is deleted, write nothing"
@@ -514,6 +682,21 @@ if [ "$NO_BUNDLE" -eq 0 ]; then
     fi
     # The tarball check let the links to provision-installed scripts dangle; on the finished tree none may.
     bash "$SCRIPT_DIR/check-rootfs.sh" --tree "$MNT/base/root" || { rm -f "$OUTABS"; die "an rc link on the finished image does not resolve (above); the image is deleted"; }
+    board_overlay_check "$MNT/base/root" || { rm -f "$OUTABS"; die "the image is deleted"; }
+    for r in root log; do umount "$MNT/base/$r" || die "umount base/$r"; done
+elif [ -n "$BOARD_PLAN" ]; then
+    echo "== installing the $BOARD board group of the provision plan"
+    for rp in root:3 log:2; do
+        mkdir -p "$MNT/base/${rp%%:*}" || die "mkdir base"
+        mount "$(arca_part_dev "$LOOP" "${rp#*:}")" "$MNT/base/${rp%%:*}" || die "mount p${rp#*:} as ${rp%%:*}"
+    done
+    printf '%s\n' "$BOARD_PLAN" > "$MNT/board.plan" || die "write the board plan"
+    if ! arca_provision_apply_offline "$MNT/base" "$MNT/board.plan" "$SCRIPT_DIR/.."; then
+        rm -f "$OUTABS"
+        die "the $BOARD board group did not install (above); the image is deleted"
+    fi
+    sync
+    board_overlay_check "$MNT/base/root" || { rm -f "$OUTABS"; die "the image is deleted"; }
     for r in root log; do umount "$MNT/base/$r" || die "umount base/$r"; done
 fi
 
@@ -541,7 +724,8 @@ echo "== table check after the fill"
 echo
 echo "==================== SUMMARY ===================="
 echo "image:           $OUTABS"
-echo "size:            $(stat -c %s "$OUTABS") bytes apparent ($DISK_SECT sectors), $(du -h "$OUTABS" | awk '{print $1}') allocated"
+echo "board:           $BOARD"
+echo "size:           $(stat -c %s "$OUTABS") bytes apparent ($DISK_SECT sectors), $(du -h "$OUTABS" | awk '{print $1}') allocated"
 echo "rootfs tar:      $ROOTTAR ($(stat -c %y "$ROOTTAR"))"
 echo "p1:              $P1_WANT"
 echo "fsck:            $([ "$FSCK_BAD" -eq 0 ] && echo 'p1, p2, p3 clean' || echo 'PROBLEMS, see above')"

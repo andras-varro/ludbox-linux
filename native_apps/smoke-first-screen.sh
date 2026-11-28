@@ -97,7 +97,7 @@ smoke_targets() {
     echo "app_launcher|/opt/arca/app_launcher|"
     # shellcheck source=app-manifests.sh
     . "$SMOKE_NATIVE_DIR/app-manifests.sh"
-    while IFS="|" read -r base _ exec _ args; do
+    while IFS="|" read -r base _ exec _ args _; do
         [ -n "$base" ] || continue
         mode=$(smoke_argmode "$args"); argv=""
         for w in $mode; do

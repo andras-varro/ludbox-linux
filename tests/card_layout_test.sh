@@ -30,6 +30,14 @@
 #        is the control for the p6 one (it gets past the refusal and dies at the NEXT stage:
 #        "run as root", or, as root, "no rootfs tar" -- the tar never exists, so this suite
 #        cannot start a build even when run as root).
+#   C3 --board: an unknown board and the options of the other board are refused, exit 2; for
+#        --board rpi4, an incomplete --kernel-out (kernel.release, zImage magic, a DTB, the touch
+#        overlay, a module, the module tree of that release), a firmware directory whose blobs
+#        are missing or do not match their pins, a malformed firmware.list and a cmdline.txt
+#        that does not boot p3 are each refused before the root check, with no image. The
+#        list, cmdline and blob cases run a copy of the script in a fixture tree with three
+#        small fixture blobs; complete fixture inputs are the control. A second control runs
+#        the shipped list over the downloaded blobs when they are there (skipped otherwise).
 #   D  sfdisk on SPARSE FILES (needs sfdisk; skipped, labelled, when it is absent): the
 #        table arca_layout_sfdisk_script prints, written by sfdisk, reads back as the
 #        literal oracle rows and is accepted by arca_is_card_disk; negative controls: the
@@ -37,12 +45,15 @@
 #        accepted, p2 start +2 is rejected, a table truncated to two entries is rejected.
 #
 # WHAT IT CANNOT SEE: the loop-device half of make-card-image.sh (losetup, mke2fs, the fill,
-# the bundle install, fsck) needs root and is checked only by building a real image.
+# the bundle install, fsck) needs root and is checked only by building a real image; for
+# --board rpi4 that is the p1 copy, the firmware and module install on p3, the board group of
+# the provision plan and the overlay check, and whether a Pi boots the card at all.
 #
 # Environment knobs (both for the sabotage sweep): MCI=<path> grades another copy of
 # make-card-image.sh (its lib/ is found beside it: <dir>/../lib), ARCA_IDENTIFY_LIB=<path>
 # another arca-identify.sh for the in-process cases. CARD_LAYOUT_NO_SFDISK=1 behaves as if
-# sfdisk were absent (to measure the lower floor).
+# sfdisk were absent (to measure the lower floor). ARCA_RPI4_FIRMWARE=<dir> is the downloaded
+# Pi firmware (default ~/arca-rpi4-dl/firmware).
 
 set -u
 
@@ -127,7 +138,7 @@ done
 if grep -qF "mke2fs -F -q -t \"\$1\" -b 4096" "$MCI"; then ok "mkext passes -b 4096 (the default flips to 1 KiB below 512 MiB)"; else bad "mkext does not pass -b 4096"; fi
 if grep -qF 'root:3 log:2' "$MCI" && ! grep -qF 'data:2' "$MCI"; then ok "the bundle mounts are root:3 and log:2, with no data mount"; else bad "the bundle mounts are not exactly root:3 log:2"; fi
 
-UB_CALL=$(grep -n '^arca_uboot_root_ok ' "$MCI" | head -1 | cut -d: -f1)
+UB_CALL=$(grep -nE '^[[:space:]]*arca_uboot_root_ok ' "$MCI" | head -1 | cut -d: -f1)
 ID_LINE=$(grep -nF 'id -u)" -eq 0' "$MCI" | head -1 | cut -d: -f1)
 BLK_LINE=$(grep -n 'is a block device' "$MCI" | head -1 | cut -d: -f1)
 if [ -n "$UB_CALL" ] && [ -n "$ID_LINE" ] && [ "$UB_CALL" -lt "$ID_LINE" ]; then
@@ -257,6 +268,118 @@ if command -v depmod > /dev/null 2>&1 || command -v /sbin/depmod > /dev/null 2>&
     if passes_refusal; then ok "a complete --modules-tree (lib/modules/7.3.4 under it) passes (control)"; else bad "full tree: rc $DRC: $(cat "$TMP/err")"; fi
 else
     skipped "complete --modules-tree control" "depmod not installed"
+fi
+
+echo ""
+echo "C3. make-card-image.sh --board rpi4 refuses an incomplete Pi boot chain"
+# refuses_with <rc> <text> <label>: the last drive exited <rc>, said <text> on stderr, and made no image.
+refuses_with() { if [ "$DRC" -eq "$1" ] && grep -qF -- "$2" "$TMP/err" && [ ! -e "$NEVER" ]; then ok "$3"; else bad "$3: rc $DRC: $(cat "$TMP/err")"; fi; }
+HAVE_DEPMOD=no
+if command -v depmod > /dev/null 2>&1 || command -v /sbin/depmod > /dev/null 2>&1; then HAVE_DEPMOD=yes; fi
+
+# KO: a complete fixture --kernel-out (the layout of kernel/rpi4/build-image.sh's out directory).
+KO="$TMP/kout"; KR=6.12.0-fixture
+mkdir -p "$KO/dtbs" "$KO/overlays" "$KO/modules/lib/modules/$KR/kernel/drivers"
+echo "$KR" > "$KO/kernel.release"
+# An ARM zImage carries 0x016f2818 at offset 0x24, little-endian.
+{ head -c 36 /dev/zero; printf '\030\050\157\001'; head -c 24 /dev/zero; } > "$KO/zImage"
+for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
+echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
+for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
+kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
+
+# PT: a copy of the script beside the libs it sources and the shipped Pi boot pack, with a
+# firmware.list over three small fixture blobs, so the control needs no download.
+MCID="$(cd "$(dirname "$MCI")" && pwd)"
+PT="$TMP/pitree"; PMCI="$PT/rootfs/make-card-image.sh"; PFW="$PT/rootfs/board/rpi4/firmware.list"
+mkdir -p "$PT/rootfs/board/rpi4/boot" "$PT/lib"
+cp "$MCI" "$PMCI"
+cp "$MCID/../lib/arca-board.sh" "$MCID/../lib/arca-identify.sh" "$PT/lib/"
+cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$PT/rootfs/board/rpi4/boot/"
+FWF="$TMP/fwfix"; mkdir -p "$FWF"
+fwblob() { local s; printf '%s\n' "$1" > "$TMP/blob"; s=$(sha256sum "$TMP/blob" | cut -d' ' -f1); mv "$TMP/blob" "$FWF/$s"; echo "$s"; }
+S_START=$(fwblob start4); S_FIXUP=$(fwblob fixup4); S_BT=$(fwblob bt)
+U=https://example.invalid/blob
+P1START="p1:start4.elf $S_START $U"; P1FIXUP="p1:fixup4.dat $S_FIXUP $U"; P3BT="p3:/lib/firmware/brcm/BCM4345C0.hcd $S_BT $U"
+fwlist() { printf '%s\n' "# fixture" "$@" > "$PFW"; }
+fwlist "$P1START" "$P1FIXUP" "$P3BT"
+# pi <args...>: the fixture tree's copy, for --board rpi4.
+pi() { rm -f "$NEVER"; bash "$PMCI" --board rpi4 "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
+
+drive_raw --board x86 a.tar "$NEVER"; refuses_with 2 "--board takes one of: rw20 rpi4" "an unknown --board is refused (exit 2), naming the boards"
+drive_raw --board "rw20 rpi4" a.tar "$NEVER"; refuses_with 2 "--board takes one of" "a --board of two words is refused"
+drive_raw --board rpi4 a.tar "$NEVER"; refuses_with 2 "needs --kernel-out" "--board rpi4 without --kernel-out is refused"
+drive_raw --board=rpi4 a.tar "$NEVER"; refuses_with 2 "needs --kernel-out" "--board=rpi4 is the same option"
+drive_raw --board rpi4 --kernel-out "$KO" --mlo m a.tar "$NEVER"; refuses_with 2 "are for --board rw20" "--board rpi4 with --mlo is refused"
+drive_raw --board rpi4 --kernel-out "$KO" --no-modules a.tar "$NEVER"; refuses_with 2 "are for --board rw20" "--board rpi4 with --no-modules is refused"
+drive_raw --board rpi4 --kernel-out "$KO" --modules-tree "$MT/full" a.tar "$NEVER"; refuses_with 2 "are for --board rw20" "--board rpi4 with --modules-tree is refused"
+# shellcheck disable=SC2086
+drive $COMMON --kernel-out "$KO" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --kernel-out is refused"
+# shellcheck disable=SC2086
+drive $COMMON --board rw20 --firmware "$FWF" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "--board rw20 with --firmware is refused"
+
+if [ "$HAVE_DEPMOD" = yes ]; then
+    pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+    if passes_refusal; then ok "a complete --kernel-out and pinned firmware pass the Pi checks (control)"; else bad "complete Pi inputs: rc $DRC: $(cat "$TMP/err")"; fi
+else
+    skipped "complete Pi inputs control" "depmod not installed"
+fi
+kocase; rm "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no kernel.release" "a --kernel-out without kernel.release is refused"
+kocase; echo 'not/a release' > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is not a kernel release" "a kernel.release that is no release string is refused"
+kocase; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko2/zImage"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is not an ARM zImage" "a zImage without the ARM magic is refused"
+kocase; rm "$TMP/ko2/dtbs/bcm2711-rpi-400.dtb"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no dtbs/bcm2711-rpi-400.dtb" "a --kernel-out without the Pi 400 DTB is refused"
+kocase; rm "$TMP/ko2/overlays/rpi-ft5406.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no overlays/rpi-ft5406.dtbo" "a --kernel-out without the touch overlay is refused"
+kocase; rm "$TMP/ko2/modules/lib/modules/$KR/kernel/drivers/brcmfmac.ko"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no brcmfmac.ko" "a module tree without brcmfmac.ko is refused"
+kocase; echo 6.12.0-other > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "holds no 6.12.0-other module tree" "a module tree for another release than kernel.release is refused"
+
+pi --kernel-out "$KO" --firmware "$TMP/no-such-fw" a.tar "$NEVER"
+refuses_with 1 "no firmware directory" "a missing --firmware directory is refused"
+rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; echo tampered > "$TMP/fw2/$S_BT"; pi --kernel-out "$KO" --firmware "$TMP/fw2" a.tar "$NEVER"
+refuses_with 1 "does not hash to its pin" "a blob whose bytes do not match its pin is refused"
+rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; rm "$TMP/fw2/$S_FIXUP"; pi --kernel-out "$KO" --firmware "$TMP/fw2" a.tar "$NEVER"
+refuses_with 1 "no $TMP/fw2/$S_FIXUP for p1:fixup4.dat" "a pinned blob absent from --firmware is refused"
+drive_raw --board rpi4 --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "for p1:start4.elf (run rootfs/board/rpi4/fetch-firmware.sh)" "the shipped firmware.list over a directory without its blobs is refused"
+
+fwlist "$P1START" "$P1FIXUP" "p1:overlays/x.dtbo $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is not a file name on p1" "a p1: destination with a directory is refused"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/../etc/shadow $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "leaves the root" "a p3: destination with .. is refused"
+fwlist "$P1START" "$P1FIXUP" "p3:lib/firmware/x $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is neither p1:<name> nor p3:/<path>" "a relative p3: destination is refused"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x ${S_BT%?} $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "malformed line for p3:/lib/firmware/x" "a pin of 63 hex digits is refused"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x $S_BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "malformed line for p3:/lib/firmware/x" "a line without its URL is refused"
+fwlist "$P1START" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "puts no fixup4.dat on p1" "a list without fixup4.dat is refused"
+fwlist "$P1START" "$P1FIXUP" "$P3BT"
+
+CMDL="$PT/rootfs/board/rpi4/boot/cmdline.txt"; cp "$CMDL" "$TMP/cmdline.keep"
+sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "not root=/dev/mmcblk0p3" "a cmdline.txt booting p2 is refused"
+sed 's| root=/dev/mmcblk0p3||' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has [no root=]" "a cmdline.txt without root= is refused"
+{ cat "$TMP/cmdline.keep"; echo "quiet"; } > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is not exactly one line" "a cmdline.txt of two lines is refused (the firmware reads the first)"
+cp "$TMP/cmdline.keep" "$CMDL"
+
+# The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
+RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"
+if [ ! -d "$RFW" ]; then
+    skipped "shipped firmware.list control" "$RFW not present (rootfs/board/rpi4/fetch-firmware.sh)"
+elif [ "$HAVE_DEPMOD" = no ]; then
+    skipped "shipped firmware.list control" "depmod not installed"
+else
+    drive_raw --board rpi4 --kernel-out "$KO" --firmware "$RFW" a.tar "$NEVER"
+    if passes_refusal; then ok "the shipped firmware.list and cmdline.txt pass against the downloaded blobs (control)"; else bad "shipped list over $RFW: rc $DRC: $(cat "$TMP/err")"; fi
 fi
 
 # ── D. sfdisk on sparse files ───────────────────────────────────────────────
@@ -403,8 +526,8 @@ echo "  $PASS passed, $FAIL failed, $SKIP skipped"
 # A harness that runs nothing reports success. Counted by RUNNING the file (the real u-boot.img
 # case is skippable and not counted): MIN_FULL with sfdisk, MIN_NOSFDISK without it, because
 # otherwise fixing a missing tool just trades a skip for a red harness error.
-MIN_FULL=65
-MIN_NOSFDISK=52
+MIN_FULL=94
+MIN_NOSFDISK=81
 MIN_CASES=$MIN_FULL
 [ "$HAVE_SFDISK" = no ] && MIN_CASES=$MIN_NOSFDISK
 if [ "$TOTAL" -lt "$MIN_CASES" ]; then

@@ -27,6 +27,7 @@
 #include "../common/touch_input.h"
 #include "../common/touch_calib.h"
 #include "../common/hardware.h"
+#include "../common/board.h"
 #include "../common/common.h"
 #include "../common/config.h"
 #include "../common/icon_grid.h"
@@ -104,7 +105,7 @@ typedef enum {
  * taking its label and icon from the page (one name, one home); every page
  * named here is loaded, laid out and reset through it.  A page's icon NULL =
  * the grid's letter tile. */
-static const CpPage *const home_pages[] = {
+static const CpPage *const all_home_pages[] = {
     &cp_audio_page,
     &cp_display_page,
     &cp_led_page,
@@ -119,7 +120,23 @@ static const CpPage *const home_pages[] = {
     &cp_log_page,
     &cp_info_page,
 };
-#define HOME_PAGE_COUNT ((int)(sizeof(home_pages) / sizeof(home_pages[0])))
+#define HOME_PAGE_MAX ((int)(sizeof(all_home_pages) / sizeof(all_home_pages[0])))
+
+/* The pages this board shows: all_home_pages minus the rw20-only ones, filled by
+ * home_pages_select() before anything reads them. */
+static const CpPage *home_pages[sizeof(all_home_pages) / sizeof(all_home_pages[0])];
+static int home_page_count;
+#define HOME_PAGE_COUNT home_page_count
+
+static void home_pages_select(void) {
+    bool rw20 = board_profile() == BOARD_RW20;
+    home_page_count = 0;
+    for (int i = 0; i < HOME_PAGE_MAX; i++) {
+        if (rw20 || !all_home_pages[i]->rw20_only) {
+            home_pages[home_page_count++] = all_home_pages[i];
+        }
+    }
+}
 
 typedef struct {
     const CpPage *page;               /* the open page; NULL = the home grid */
@@ -368,7 +385,7 @@ static void handle_page_bar_input(AppState *state, int tx, int ty,
 /* ── Home grid ─────────────────────────────────────────────────────────────── */
 
 static IconGrid  home_grid;
-static uint32_t *home_icons[HOME_PAGE_COUNT];
+static uint32_t *home_icons[HOME_PAGE_MAX];
 static int       home_press = -2;   /* tile index pressed, -1 = exit X, -2 = none */
 /* Home's selection and ring: the launcher's model (icon_grid_focus_frame).
  * Its `shown` mirrors focus_shown while home is the view. */
@@ -979,6 +996,7 @@ int main(int argc, char *argv[]) {
      * all.  Every page's layout receipt is exactly that shape.
      * ../CLAUDE.md → App lifecycle carries the measurement. */
     setvbuf(stdout, NULL, _IOLBF, 0);
+    home_pages_select();
 
     /* Command-line page: `control_panel <page>` opens that page directly (a documented
      * user feature, native_apps/README.md; start the applet on a page over
@@ -991,7 +1009,7 @@ int main(int argc, char *argv[]) {
     for (int a = 1; a < argc; a++)
         if (argv[a][0] != '/') { page_arg = argv[a]; break; }
     if (page_arg) {
-        const char *names[HOME_PAGE_COUNT];
+        const char *names[HOME_PAGE_MAX];
         for (int i = 0; i < HOME_PAGE_COUNT; i++) names[i] = home_pages[i]->name;
         bool list = !strcmp(page_arg, "--help") || !strcmp(page_arg, "--list-pages");
         int idx = list ? -1 : cp_page_find(names, HOME_PAGE_COUNT, page_arg);
@@ -1032,9 +1050,7 @@ int main(int argc, char *argv[]) {
 
     TouchInput touch;
     if (touch_init(&touch, TOUCH_DEVICE) < 0) {
-        fprintf(stderr, "control_panel: failed to init touch input\n");
-        fb_close(&fb);
-        return 1;
+        fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     g_touch = &touch;
 

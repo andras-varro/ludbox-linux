@@ -267,9 +267,11 @@ int main(int argc, char **argv)
     int ai = 1;
     if (argc > 2 && !strcmp(argv[1], "-v")) { vname = argv[2]; ai = 3; }
     if (argc - ai < 1) {
-        fprintf(stderr, "usage: retro [-v sw|overlay] <core.so> [content|-]\n"); return 2;
+        fprintf(stderr, "usage: retro [-v sw|overlay|fbdev] <core.so> [content|-]\n"); return 2;
     }
     if (vname && !strcmp(vname, "overlay")) vb = &video_overlay;
+    else if (vname && !strcmp(vname, "fbdev")) vb = &video_fbdev;
+    else if (!vname && access("/sys/module/omapdss", F_OK) != 0) vb = &video_fbdev;   /* no OMAP display subsystem: the plane ioctls of sw and overlay do not exist */
     const char *core = argv[ai], *content = argc - ai > 1 ? argv[ai + 1] : "-";
     if (getenv("RETRO_SYS")) sysdir = getenv("RETRO_SYS");
     if (getenv("RETRO_SAVES")) savedir = getenv("RETRO_SAVES");

@@ -89,7 +89,7 @@ BIOS or firmware a core loads from disk (the FDS BIOS for NES, a real Kickstart 
 ## 4. Display
 
 An emulator hands over a full frame per `retro_run`. The panel is 800x480 at 60.05 Hz ([display](../SYSTEM_ANALYSIS.md#32-display)).
-A system's `.sys` `video=` key picks `sw` (software scale into fb0) or `overlay` (DSS overlay, hardware scaling, always filtered).
+A system's `.sys` `video=` key picks `sw` (software scale into fb0), `overlay` (DSS overlay, hardware scaling, always filtered) or `fbdev`. `fbdev` draws into whatever framebuffer `/dev/fb0` is, with no OMAP plane ioctl: the frame is scaled nearest-neighbour (integer where it fits), aspect-correct and centred (`native_apps/retro/retro_scale.c`; 2- and 4-byte pixels, other depths refused). It is the default when `/sys/module/omapdss` is absent, so it is the path on a Raspberry Pi 4 [unverified on a Pi]; `sw` and `overlay` need the OMAP display subsystem.
 
 Measured on `.115` with `tools/fb_bench.c` (120 frames per line, fb0 mapped write-combined):
 
@@ -182,7 +182,7 @@ per line (`#` lines ignored). The picker lists the playlist as one game and **hi
 | `exts` | content extensions, comma separated, no dot, case-insensitive; a `.m3u` is one game and hides the files it lists | none (required) |
 | `opts` | core options `key=value,key=value`, passed as `RETRO_OPTS` | none |
 | `roms` | content directory; a subfolder is one game | `<data>/roms/<id>` |
-| `video` | `sw` or `overlay`, passed as `retro -v` | frontend default |
+| `video` | `sw`, `overlay` or `fbdev`, passed as `retro -v` | `fbdev` where `/sys/module/omapdss` is absent, else the frontend default |
 | `nogame` | label of a first list entry that starts the core with no content, for cores that run without one | none |
 
 A `.opt` file takes `key=value` and RetroArch's own `key = "value"` form; `#` starts a comment line. Option files are device data and never go in the repo.

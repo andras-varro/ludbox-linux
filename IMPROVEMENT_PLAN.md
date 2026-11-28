@@ -27,7 +27,7 @@ Device facts live there; this file holds only what we intend to *do* about them.
 
 ## Needs a human at the panel
 
-**Nothing is outstanding.** Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
+**One request is outstanding: the first Raspberry Pi 4 boot (F171)**, which needs a Pi with a TV and the DSI panel rather than a RoomWizard. Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
 constraints*); what still needs a human is what an eye or a finger judges, and panel time is the project's scarce
 resource: price the check before requesting it, group requests into **one checklist**, split an item when
 only part of it is gated, and record the answer with the confidence it was given — "I think it works" is a
@@ -37,7 +37,43 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ## Correctness and verification
 
-No open bugs.
+### B78. A key or pad-button press released within one poll is lost — open, confirmed 2026-11-26 in QEMU
+
+`latch_key()` and the pad path in `common/gamepad.c` store the button's level, and `compute_edges()` derives `pressed` from that
+level once per poll, so a press and its release read in the same poll leave no edge. **The mouse left button already has the
+rule** (`mouse_left_down_ev`: a down event that ends released within the poll is a whole click); keys and pad buttons do not.
+Measured in QEMU `raspi2b` on the rpi4 image: `sendkey right` (press and release about 10 ms apart in a raw evdev capture) does
+nothing in the launcher, `sendkey right 300` moves the ring. [inferred] A loop idling at `FRAME_DELAY_IDLE_US` (`common/common.h`,
+100 ms) can drop a quick tap by hand the same way on either board; not measured with a finger. **Done when** a per-button
+down-event bit reports `pressed` and `released` for a press that ends within the poll, with a host regression that feeds a press
+and its release into one poll and fails on the current source.
+
+### B79. Hints name a touch gesture on a board without touch — open, confirmed 2026-11-26 in QEMU
+
+An rpi4 card on HDMI is driven by pad or keyboard and `touch_present()` (`common/touch_input.h`) is false, but hints still ask
+for a tap: Clock's `TAP FOR MENU` (`clock/clock.c`; any key opens the menu, measured in QEMU), and Brick Breaker's
+`TAP TO LAUNCH BALL` has the same shape in the source [unverified on screen]. `grep -n '"[^"]*TAP' native_apps/*/*.c` lists the candidates; a hint that names an on-screen button
+(`TAP SCAN`) still reads right with a focus ring. **Done when** every gesture hint is chosen by `touch_present()`.
+
+### B80. The host gate fails on a clean Ubuntu 24.04 host — open, confirmed 2026-11-26
+
+Measured in Ubuntu 24.04 WSL2 (util-linux `sfdisk` 2.39.3, `arm-linux-gnueabihf-gcc` 13.3.0, `shellcheck` 0.9.0) on an unchanged
+clone, each failure reproduced alone:
+
+- `tests/check_arm_safe_test.sh` prints only "fixture build failed (clean)": the fixture compile (`-mthumb -march=armv7-a`,
+  stderr discarded) fails with `'-mfloat-abi=hard': selected architecture lacks an FPU`, because the armhf compiler defaults to
+  hard float and `armv7-a` names no FPU. Fix: `-mfloat-abi=soft` (or `-mfpu=vfpv3-d16`) on both fixture lines, and keep stderr.
+  The `idiv` fixture after it has not run on this host.
+- `tests/card_layout_test.sh` "p2 start +2 sectors is rejected" and "p3 start +2 sectors is rejected": the shifted partition
+  keeps its size, so the table overlaps and runs past the image, and `sfdisk` refuses to write it (`No free sectors available`).
+  Fix: shrink the shifted partition by the same two sectors, so only its start is wrong.
+- `tests/arca_identify_test.sh` exits 2: its "p2 moved" case skips on the same refusal, and `MIN_CASES` drops only when `sfdisk`
+  is absent. The card_layout fix clears it. ⚠️ **While a harness error stands, phase 2 of `tests/run-all.sh` returns without a
+  word**, so on such a host the full gate grades no C regression; `./tests/run-all.sh --only=ctests` runs them.
+- The shellcheck ratchet baseline matches 0.7.0, and 0.9.0 reports file/code pairs over it on unchanged files. Fix: pin the
+  version in `setup-build-env.sh`, or record it with the baseline.
+
+**Done when** `./tests/run-all.sh` on a fresh 24.04 host fails only on what the tree changed.
 
 ## Features
 
@@ -83,6 +119,24 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
 
+### F171. Raspberry Pi 4: first boot on hardware — open, not run on a Pi
+
+`rootfs/make-card-image.sh --board rpi4` builds the card, and its userland is smoke-tested in QEMU `raspi2b` only: board
+detection, growroot to the end of the card, the launcher and Clock by keyboard. QEMU covers neither the Pi firmware stage nor the
+SoC's display, touch, audio, radio or watchdog, and the full `rcS` boot does not finish there [inferred: the watchdog fires under
+TCG]. Unverified on hardware: HDMI scaling and aspect, the DSI panel and its touch, which PCM `audio_out` picks for HDMI and the
+jack, Ethernet, a Bluetooth pad, growroot on a real card, the Shutdown tile, a watchdog reset. **Done when** one Pi 4 has booted
+the image on HDMI and on the DSI panel with each of those checked, and the measured facts are in their homes: `SYSTEM_ANALYSIS.md`
+and `HARDWARE.md` describe the rw20 only.
+
+### F172. Wi-Fi on the Pi 4 — open, not designed
+
+The rpi4 card carries the `brcmfmac43455` firmware and the kernel builds `CONFIG_BRCMFMAC=m` (`kernel/rpi4/arca.config`), but
+there is no Wi-Fi client: `rootfs/configs/arca_defconfig` selects no `wpa_supplicant` and nothing configures `wlan0` (grep of
+`rootfs/`). Open: where the network name and key come from (a file on p1 written before the first boot, or a Control Panel page),
+and how a package only the Pi uses stays off the rw20, which has no radio. **Done when** a Pi joins a WPA2 network from a setting
+made without SSH, by a path the operator chose.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.
@@ -94,6 +148,19 @@ Recorded so they are not lost; none has an owner or a design.
 - Ambient sound or white-noise generator on `common/audio_gen.c`.
 
 ## Structural and cleanup
+
+### D19. A Pi 4 card cannot be published yet — open
+
+Both gaps are on the release path only; the card builds without them.
+
+- `rootfs/make-source-offer.sh` emits neither `linux-rpi` nor `rpi-firmware`, the components `rootfs/source-map.tsv` maps a Pi
+  card's kernel, modules and p1 firmware to, so the offer for a Pi card is not assembled ([`LICENSE.md`](LICENSE.md), the Pi
+  kernel paragraph). Fix: add both components to `make-source-offer.sh`, and check the result with `check-source-offer.sh`.
+- The licence of p3 `/lib/firmware/brcm/brcmfmac43455-sdio.txt` is an open question in `LICENSE.md`'s Pi firmware table:
+  `debian/copyright` in `RPi-Distro/firmware-nonfree` gives it to Cypress by one glob and lists the upstream NVRAM files as GPL-2.
+  Fix: settle it from that package's history and record the answer there.
+
+**Done when** `check-source-offer.sh` passes a Pi card's offer and `LICENSE.md` holds no open question for the Pi card.
 
 ### C10. Make a deep game state reachable without playing to it — open
 

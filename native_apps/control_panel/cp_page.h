@@ -59,6 +59,10 @@ typedef struct CpPage {
      * AFTER config_clear(cfg). */
     void (*reset_defaults)(Config *cfg);
 
+    /* Hardware this page drives exists only on the rw20 board (LED class nodes,
+     * the musb controller); the home grid omits it on any other board. */
+    bool rw20_only;
+
     /* Optional.  Asked once per main-loop iteration while the page is open:
      * true while it holds something input() must service at the active frame
      * rate (an open audio stream, which FRAME_DELAY_IDLE_US would starve), and

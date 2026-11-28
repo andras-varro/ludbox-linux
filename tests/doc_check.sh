@@ -932,6 +932,8 @@ group_c() {
 # other document holds them) and native_apps/CLAUDE.md 783 -> 786 for the rotation.h row and the rotation model that replaced the portrait.mode text.
 # 2026-11-26: README.md 167 -> 172 for the emulator paragraph in the intro (which systems the Retro app runs, which are build-from-source,
 # no ROMs shipped), asked for by the operator for the now-public repo; the full core table stays in retro/README.md.
+# 2026-11-26: DEVELOPING.md 208 -> 213 for the Raspberry Pi 4 delivery section (kernel/rpi4/build-image.sh, fetch-firmware.sh,
+# make-card-image.sh --board rpi4); no other document holds the walkthrough, and the board details stay in rootfs/board/rpi4/README.md.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -941,7 +943,7 @@ ceilings() {
 1362	IMPROVEMENT_PLAN.md
 224	HARDWARE.md
 172	README.md
-208	DEVELOPING.md
+213	DEVELOPING.md
 342	CLAUDE.md
 786	native_apps/CLAUDE.md
 232	lib/CLAUDE.md

@@ -119,7 +119,14 @@ typedef struct {
 #define TOUCH_KNOT_HI(dim) (((dim) * 3) / 4)
 
 // Initialize touch input
+// Initialize touch input.  Returns -1 when the device cannot be opened, but the
+// struct is then fully initialised with fd == -1: polling reports no touch, and
+// every caller may carry on from the gamepad or keyboard.  A board with no
+// touchscreen is a supported configuration, not an error.
 int touch_init(TouchInput *touch, const char *device);
+
+// Whether a touch device is open.
+bool touch_present(const TouchInput *touch);
 
 // Close touch input
 void touch_close(TouchInput *touch);

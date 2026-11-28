@@ -85,7 +85,10 @@ build_zlib() {
         "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz"
     
     cd "${SRC_DIR}/zlib-${ZLIB_VERSION}"
-    
+
+    # Ubuntu 24.04's cross compilers predefine _TIME_BITS=64; zlib 1.2.13's gzguts.h undefines
+    # _FILE_OFFSET_BITS, and glibc rejects _TIME_BITS=64 without it. zlib's API carries no time_t.
+    CFLAGS="-O3 -U_TIME_BITS" \
     CC="${CROSS_COMPILE}gcc" \
     AR="${CROSS_COMPILE}ar" \
     RANLIB="${CROSS_COMPILE}ranlib" \

@@ -26,7 +26,8 @@ Types `install` / `link` / `link-opt` / `unlink`. Every column means one thing f
 the explicit not-applicable and an *empty* field is an error.
 
 - **Every `install` record has a `device-files/` source** — that is the check that a new file is in the
-  right place.
+  right place. Two deviations, both deliberate: the `base` record of `/usr/lib/arca/arca-board.sh` has its source in `lib/arca-board.sh` (the image carries the same file through `rootfs/board/arca/post-build.sh`, and the record keeps a running unit's copy in step with the scripts that source it), and the `rpi4` group's sources are in `rootfs/board/rpi4/overlay/` (the Pi inittab).
+- **`audio-enable`, `touch-module` and the image's `hwclock.sh` source `arca-board.sh`** and exit 0 on another known board, 1 on an unknown one; `rpi4` is a board group that only a Pi unit or card gets (`lib/CLAUDE.md`). The Bluetooth group is board-neutral: `btusb` loads on any board and idles without a dongle.
 - ⚠️ **A `link` source must be RELATIVE** — `../init.d/time-sync`, never `/etc/init.d/time-sync`. An
   absolute symlink target is correct on a running device and *dangling on a mounted card*, and a
   dangling `rc5.d` link is skipped in silence at boot. It is the one defect this file could introduce

@@ -1,0 +1,29 @@
+# Raspberry Pi 4 firmware configuration for Arca, on p1 (rootfs/make-card-image.sh --board rpi4).
+# The firmware picks bcm2711-rpi-4-b.dtb, -400.dtb or -cm4.dtb from p1 by itself.
+
+# Our 32-bit kernel from kernel/rpi4/build-image.sh.
+arm_64bit=0
+kernel=zImage
+
+# The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the
+# display and the kernel gets /dev/fb0 at the size of the rw20 panel. The 7-inch DSI display shows it
+# when attached, HDMI otherwise. framebuffer_ignore_alpha: the apps write XRGB8888 with a zero top byte.
+display_default_lcd=1
+framebuffer_width=800
+framebuffer_height=480
+framebuffer_depth=32
+framebuffer_ignore_alpha=1
+disable_overscan=1
+# The firmware polls the DSI display's touch controller and adds the rpi-ft5406 node for
+# raspberrypi-ts when that display is present.
+
+# snd_bcm2835: the headphone jack and HDMI (the parameter adds snd_bcm2835.enable_headphones=1 and
+# snd_bcm2835.enable_hdmi=1 to the kernel command line).
+dtparam=audio=on
+
+# The hardware watchdog /sbin/watchdog feeds (rcS.d/S06watchdog). On by default, stated here.
+dtparam=watchdog=on
+
+# Serial console on the mini UART, GPIO 14/15 (ttyS0, cmdline.txt and /etc/inittab). The PL011 stays
+# with the on-board Bluetooth, which the kernel attaches itself (krnbt, on by default).
+enable_uart=1

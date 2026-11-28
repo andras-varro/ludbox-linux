@@ -1011,9 +1011,7 @@ int main(int argc, char *argv[]) {
     }
     
     if (touch_init(&touch, touch_device) < 0) {
-        fprintf(stderr, "Failed to initialize touch input\n");
-        fb_close(&fb);
-        return 1;
+        fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     // Immersive: no on-screen buttons; a second finger is hidden from the
     // touch controls and a two-finger hold opens the pause dialog

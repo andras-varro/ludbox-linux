@@ -126,6 +126,15 @@ A publish is refused without its source offer: `./release.sh --tag <tag> --sourc
 `ludbox-source-<tag>.tar`, its `.sha256` and the images under one tag. `--image` needs it too. The offer (`rootfs/make-source-offer.sh`) is
 assembled after the host gate and before the component builds; `--stage-only --source-offer` makes a development offer (`--allow-dev`: dirty tree or unpushed commit accepted; the name gets `-dev` only on a dirty tree).
 
+### Delivering a unit on a Raspberry Pi 4 (board `rpi4`)
+
+The same three-partition card, one shared userland, a different boot pack; `rootfs/board/rpi4/README.md` lists the pack and its firmware licences. **No card built this way has booted on a Pi yet**: everything below is built and checked on the host, and what the unit then does (display, touch, audio, Wi-Fi, Bluetooth) is designed, not observed.
+
+- **`kernel/rpi4/build-image.sh`** (WSL; `--work`, `--out`, `--dl` move the trees and are refused under `/mnt`) downloads the `raspberrypi/linux` tarball pinned by commit and sha256 in `kernel/rpi4/linux.hash`, builds `bcm2711_defconfig` plus `kernel/rpi4/arca.config` for 32-bit ARM in `~/rpi4-kbuild`, asserts release `6.12.61-v7l` and the modules the device scripts load, and leaves `zImage`, `dtbs/` (4 Model B, 400, CM4), `overlays/`, `modules/lib/modules/<release>`, `kernel.release` and `config` in the out directory.
+- **`rootfs/board/rpi4/fetch-firmware.sh [--dir <dir>]`** downloads every `firmware.list` URL to `<dir>/<sha256>` (default `~/arca-rpi4-dl/firmware`, refused under `/mnt`), checks the hash before moving the file into place, keeps a file that already has the right hash, and stops on a malformed line, a failed download or a mismatch.
+- **`rootfs/make-card-image.sh --board rw20|rpi4`** (default `rw20`): `--board rpi4` needs `--kernel-out <dir>` and takes `--firmware <dir>`, and refuses the rw20 inputs (`--mlo`, `--uboot`, `--kernel`, `--uenv`, `--modules`, `--modules-tree`, `--no-modules`); `--board rw20` refuses the two Pi ones. Before an image is written it checks the out directory, every `firmware.list` entry and hash, and that `cmdline.txt` is one line naming the root partition. p1 gets `start4.elf`, `fixup4.dat`, `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the three DTBs and `overlays/`, and the listing must match exactly; p3 gets the rootfs, the Pi module tree (`depmod` run on it) and the p3 firmware files, then the `rpi4` provision group, through `commission-offline.sh --board rpi4` with a bundle or `arca_provision_apply_offline` with `--no-bundle`. `board_overlay_check` then compares each `rootfs/board/rpi4/overlay` file with p3 and deletes the image on a mismatch. The loop-mounted half has not run on a real rootfs tar.
+- **`rootfs/commission-offline.sh --board <board>`** adds that board's provision group to the plan it installs. **`provision.sh`** reads `/proc/device-tree/compatible` over SSH, refuses an unknown or empty board before any write, and prints `Board:`.
+
 ### Installing from a published release — no cross-compiler
 
 Every other mode builds, so every other mode needs the ARM cross-compilers. Someone handed a device
@@ -184,7 +193,8 @@ arca-linux/
 │   ├── arca-provision.sh        # provision-rules.conf -> a plan
 │   ├── arca-ssh.sh              # The one "can I reach this device" gate
 │   ├── arca-release.sh          # Resolve + fetch + verify a published release
-│   └── arca-bundle.sh           # The release-bundle layout, both directions
+│   ├── arca-bundle.sh           # The release-bundle layout, both directions
+│   └── arca-board.sh            # Which board (rw20 or rpi4), from /proc/device-tree/compatible
 ├── device-files/                # Installed onto the device verbatim
 │   ├── arca-app                 # App respawn loop; arcamond = init for the history daemon
 │   ├── xpad-modules             # modprobe the controller modules (S89); usb-storage-modules (S88): sticks
@@ -218,7 +228,7 @@ System setup is done once by `provision.sh` — no duplication across projects.
 
 ### Plug-in file formats
 
-**`.app` manifest.** `app_launcher` scans `/opt/arca/apps/*.app` and renders them as a touch grid. The format is INI: `name=`, `exec=`, `icon=` (PPM P6), `args=` (one of `fb,touch` / `fb` / `touch` / `none`).
+**`.app` manifest.** `app_launcher` scans `/opt/arca/apps/*.app` and renders them as a touch grid. The format is INI: `name=`, `exec=`, `icon=` (PPM P6), `args=` (one of `fb,touch` / `fb` / `touch` / `none`), and optionally `requires=touch` (the launcher hides the app on a unit with no touchscreen; `native_apps/app-manifests.sh` writes it only when set).
 **Each component's deploy script writes its own manifests and icons** — that is how projects plug into the launcher with no central registry.
 
 **Backup item.** `/opt/arca/backup.d/<id>.item` (`<id>` is `[a-z0-9_-]+`) says what part of the state one component owns: INI like the manifest, `name=` (shown in the UI), `paths=` (space separated, relative to `/`, no whitespace

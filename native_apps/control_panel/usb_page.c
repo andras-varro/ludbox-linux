@@ -399,4 +399,5 @@ const CpPage cp_usb_page = {
     .input          = usb_page_input,
     .focusables     = usb_page_focusables,
     .run_fullscreen = usb_page_run_fullscreen,
+    .rw20_only      = true,
 };

@@ -27,11 +27,15 @@
 #     exec=/opt/games/snake
 #     icon=/opt/arca/icons/snake.ppm
 #     args=fb,touch
+#     requires=touch
 #
 # `args` is one of fb,touch / fb / touch / none — or empty, which control_panel
 # uses to say "take no argument at all".
 #
-# One record per line below: basename|name|exec|icon|args
+# `requires` is optional and written only when set: `touch` hides the app on a unit
+# with no touchscreen.
+#
+# One record per line below: basename|name|exec|icon|args[|requires]
 # The separator is `|` because a display name legitimately contains a space
 # ("Brick Breaker", "Office Runner") and must not be split on it.
 
@@ -43,7 +47,7 @@ brick_breaker|Brick Breaker|/opt/games/brick_breaker|/opt/arca/icons/brick_break
 samegame|SameGame|/opt/games/samegame|/opt/arca/icons/samegame.ppm|fb,touch
 frogger|Frogger|/opt/games/frogger|/opt/arca/icons/frogger.ppm|fb,touch
 platformer|Office Runner|/opt/games/platformer|/opt/arca/icons/platformer.ppm|fb,touch
-theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch
+theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch|touch
 terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch
 file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch
 ludfin|Ludfin|/opt/games/ludfin|/opt/arca/icons/ludfin.ppm|fb,touch
@@ -78,17 +82,18 @@ ARCA_APP_MANIFESTS_RETIRED='hardware_test hardware_config calibrate usb_test har
 # DECLARED in the bundle manifest and applied by whoever installs them.
 # ---------------------------------------------------------------------------
 arca_write_app_manifests() {
-    local dir="$1" line base name exec icon args
+    local dir="$1" line base name exec icon args requires
     [ -n "$dir" ] || { echo "arca_write_app_manifests: no directory given" >&2; return 1; }
     mkdir -p "$dir" || return 1
 
-    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS='|' read -r base name exec icon args; do
+    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS="|" read -r base name exec icon args requires; do
         [ -n "$base" ] || continue
         {
             printf 'name=%s\n' "$name"
             printf 'exec=%s\n' "$exec"
             printf 'icon=%s\n' "$icon"
             printf 'args=%s\n' "$args"
+            [ -z "$requires" ] || printf 'requires=%s\n' "$requires"
         } > "$dir/$base.app"
     done
 

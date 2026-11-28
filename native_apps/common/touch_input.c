@@ -183,14 +183,13 @@ static void mt_clear(TouchInput *touch);
 
 int touch_init(TouchInput *touch, const char *device) {
     touch->fd = open(device, O_RDONLY | O_NONBLOCK);
-    if (touch->fd == -1) {
-        perror("Error opening touch device");
-        LIB_LOG(LOG_LEVEL_ERROR, "ERROR: Failed to open %s, fd=%d", device, touch->fd);
-        return -1;
-    }
-
     touch_note = touch_announced ? LOG_LEVEL_DEBUG : LOG_LEVEL_INFO;
-    LIB_LOG(touch_note, "Touch device opened successfully: %s (fd=%d)", device, touch->fd);
+    if (touch->fd == -1) {
+        LIB_LOG(touch_announced ? LOG_LEVEL_DEBUG : LOG_LEVEL_WARN,
+                "No touch device at %s (%s): running without touch", device, strerror(errno));
+    } else {
+        LIB_LOG(touch_note, "Touch device opened successfully: %s (fd=%d)", device, touch->fd);
+    }
 
     touch->state.x = 0;
     touch->state.y = 0;
@@ -210,7 +209,7 @@ int touch_init(TouchInput *touch, const char *device) {
     // raw→screen mapping (works out of the box on this panel); calibration
     // replaces it with a measured curve.
     struct input_absinfo abs_x, abs_y;
-    if (ioctl(touch->fd, EVIOCGABS(ABS_X), &abs_x) == 0 &&
+    if (touch->fd >= 0 && ioctl(touch->fd, EVIOCGABS(ABS_X), &abs_x) == 0 &&
         ioctl(touch->fd, EVIOCGABS(ABS_Y), &abs_y) == 0) {
         touch->raw_min_x = abs_x.minimum;
         touch->raw_max_x = abs_x.maximum;
@@ -221,7 +220,9 @@ int touch_init(TouchInput *touch, const char *device) {
     } else {
         touch->raw_min_x = 0; touch->raw_max_x = 4095;
         touch->raw_min_y = 0; touch->raw_max_y = 4095;
-        LIB_LOG(LOG_LEVEL_WARN, "Touch EVIOCGABS failed, using default 0-4095 range");
+        if (touch->fd >= 0) {
+            LIB_LOG(LOG_LEVEL_WARN, "Touch EVIOCGABS failed, using default 0-4095 range");
+        }
     }
     // Keep the hardware range: loading a calibration overwrites raw_min/raw_max
     // with the curve's endpoints, which legitimately fall OUTSIDE what the sensor
@@ -270,7 +271,7 @@ int touch_init(TouchInput *touch, const char *device) {
     }
 
     // Auto-load calibration so all apps get the measured range (if calibrated).
-    if (touch_load_calibration(touch, TOUCH_CALIB_FILE) == 0) {
+    if (touch->fd >= 0 && touch_load_calibration(touch, TOUCH_CALIB_FILE) == 0) {
         touch_enable_calibration(touch, true);
         LIB_LOG(touch_note, "Touch auto-loaded calibration from %s", TOUCH_CALIB_FILE);
     }
@@ -282,7 +283,7 @@ int touch_init(TouchInput *touch, const char *device) {
     LIB_LOG(touch_note, "Touch input initialized: %s", device);
     touch_announced = true;
     touch_note = LOG_LEVEL_INFO;   // explicit calls after init still report
-    return 0;
+    return touch->fd >= 0 ? 0 : -1;
 }
 
 void touch_set_screen_size(TouchInput *touch, int width, int height) {
@@ -315,6 +316,10 @@ void touch_set_viewport(TouchInput *touch, int panel_w, int panel_h,
     publish_safe_area(touch);
 }
 
+bool touch_present(const TouchInput *touch) {
+    return touch->fd >= 0;
+}
+
 void touch_close(TouchInput *touch) {
     if (touch->fd != -1) {
         close(touch->fd);
@@ -324,6 +329,9 @@ void touch_close(TouchInput *touch) {
 static void touch_resync(TouchInput *touch);
 
 int touch_wait_for_press_raw(TouchInput *touch, int *raw_x, int *raw_y) {
+    if (touch->fd < 0) {
+        return -1;
+    }
     // Wait for a touch press event (blocking), returning RAW hardware coords.
     //
     // CRITICAL: Linux input events arrive in this order:
@@ -852,6 +860,9 @@ void touch_set_edge_reach(TouchInput *touch,
 }
 
 void touch_drain_events(TouchInput *touch) {
+    if (touch->fd < 0) {
+        return;
+    }
     // Read and discard all pending events (call after reopening the device so
     // stale events don't trigger a spurious press in a menu).
     struct input_event ev;

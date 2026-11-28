@@ -1,5 +1,8 @@
 /* retro video backends: "sw" (NN scale to RGB565 in RAM, one copy into fb0's
- * back page, pan) and "overlay" (native-size RGB565 into fb1, DSS vid1 scales).
+ * back page, pan) and "overlay" (native-size RGB565 into fb1, DSS vid1
+ * scales) and "fbdev"
+ * (any framebuffer without the OMAP plane ioctls: nearest scale into the shared
+ * Framebuffer back buffer, fb_swap presents).
  * fb0 runs 16bpp with yres_virtual 960 (32bpp gets no second page, measured).
  * A pan is latched by the DSS at the next vsync (shadow registers + GO bit:
  * inferred from the omapfb driver, not measured), so present() pans at once and
@@ -105,13 +108,7 @@ static int pan0(unsigned page)
 void video_dst_rect(unsigned w, unsigned h, float aspect, int integer,
                     unsigned *x, unsigned *y, unsigned *dw, unsigned *dh)
 {
-    if (aspect <= 0.01f) aspect = (float)w / (float)h;
-    unsigned H = PH, k = PH / h;
-    if (integer && k >= 1 && k * h * 10 >= PH * 9) H = k * h;
-    unsigned W = (unsigned)(H * aspect + 0.5f);
-    if (W > PW) { W = PW; H = (unsigned)(PW / aspect + 0.5f); if (H > PH) H = PH; }
-    W &= ~1u;
-    *dw = W; *dh = H; *x = ((PW - W) / 2) & ~1u; *y = (PH - H) / 2;
+    video_fit_rect(PW, PH, w, h, aspect, integer, x, y, dw, dh);
 }
 
 static inline void row_to_565(uint16_t *d, const void *s, unsigned w, int fmt)
@@ -363,5 +360,65 @@ static void ov_close(void)
 }
 
 const VideoBackend video_overlay = { "overlay", ov_init, ov_frame, ov_present, fb0_fill, ov_close };
+
+/* ---- fbdev backend: any framebuffer, no OMAP plane ioctls ---- */
+static Framebuffer gfb;
+static int gfb_open;
+static unsigned *g_xmap, *g_ymap;
+static unsigned g_w, g_h, g_x, g_y, g_dw, g_dh;
+static float g_aspect;
+
+static int gfb_init(void)
+{
+    fb_set_bpp("/dev/fb0", 32);
+    if (fb_init(&gfb, "/dev/fb0") < 0) { fprintf(stderr, "retro: cannot open /dev/fb0\n"); return -1; }
+    gfb_open = 1;
+    g_xmap = malloc(gfb.width * sizeof *g_xmap); g_ymap = malloc(gfb.height * sizeof *g_ymap);
+    fb_clear(&gfb, 0); fb_swap(&gfb);
+    return g_xmap && g_ymap ? 0 : -1;
+}
+
+static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, int fmt, float aspect)
+{
+    double t0 = now_s();
+    if (!gfb_open || w == 0 || h == 0 || w > 4096 || h > 4096) return;
+    if (w != g_w || h != g_h || aspect != g_aspect) {
+        g_w = w; g_h = h; g_aspect = aspect;
+        video_fit_rect(gfb.width, gfb.height, w, h, aspect, 1, &g_x, &g_y, &g_dw, &g_dh);
+        video_build_map(g_xmap, g_dw, w); video_build_map(g_ymap, g_dh, h);
+        fb_clear(&gfb, 0);
+        fprintf(stderr, "retro: video %ux%u -> %ux%u at %u,%u (fbdev)\n", w, h, g_dw, g_dh, g_x, g_y);
+    }
+    unsigned char *dst = (unsigned char *)gfb.back_buffer +
+        ((size_t)g_y * gfb.width + g_x) * gfb.bytes_per_pixel;
+    video_blit_nearest(dst, (size_t)gfb.width * gfb.bytes_per_pixel, gfb.bytes_per_pixel,
+                       g_dw, g_dh, g_xmap, g_ymap, data, pitch, fmt);
+    vstat_conv += now_s() - t0;
+}
+
+static void gfb_present(void)
+{
+    if (!gfb_open) return;
+    double t0 = now_s();
+    fb_swap(&gfb);
+    vstat_present += now_s() - t0;
+}
+
+static void gfb_fill(uint16_t c)
+{
+    if (!gfb_open) return;
+    unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+    fb_clear(&gfb, RGB((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)));
+    fb_swap(&gfb);
+    g_w = 0;
+}
+
+static void gfb_close(void)
+{
+    if (gfb_open) { fb_clear(&gfb, 0); fb_swap(&gfb); fb_close(&gfb); gfb_open = 0; }
+    free(g_xmap); free(g_ymap); g_xmap = g_ymap = NULL;
+}
+
+const VideoBackend video_fbdev = { "fbdev", gfb_init, gfb_frame, gfb_present, gfb_fill, gfb_close };
 
 void video_row565(uint16_t *d, const void *s, unsigned w, int fmt) { row_to_565(d, s, w, fmt); }

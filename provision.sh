@@ -27,7 +27,8 @@
 #      /etc/init.d/arca-app, the audio-enable + time-sync boot scripts, avahi
 #      (mDNS), the USB host-mode scripts and their boot links (--no-usb skips), the
 #      Bluetooth boot script and dbus policy (--no-bluetooth skips), the backup engine and
-#      its item files (--no-backup skips; native_apps/build-and-deploy.sh installs them too)
+#      its item files (--no-backup skips; native_apps/build-and-deploy.sh installs them too),
+#      and the board group of the board the unit's device tree names (rpi4: its inittab)
 #   2. Applies kernel/sysctl security settings (ASLR, no ip_forward, etc.)
 #   3. Reboots the device
 #
@@ -362,6 +363,13 @@ if ! PCHECK="$(arca_provision_validate "$PROV_RULES" "$REPO_ROOT")"; then
     err "device-files/provision-rules.conf does not validate — refusing to provision"
 fi
 
+# The board decides its own group; a unit whose device tree names no known board is refused
+# before anything is written.
+BOARD=$(ssh -n "$DEVICE" cat /proc/device-tree/compatible | arca_board_from_compatible) \
+    || err "could not tell the board of $DEVICE from its /proc/device-tree/compatible"
+BOARD_GROUPS=$(arca_provision_board_groups "$BOARD") || err "no provision groups for board '$BOARD'"
+info "Board: $BOARD"
+
 PROV_GROUPS="base"
 for _g in $(arca_provision_optional_groups); do
     case " $NO_PROV_GROUPS " in
@@ -369,6 +377,7 @@ for _g in $(arca_provision_optional_groups); do
         *) PROV_GROUPS="$PROV_GROUPS $_g" ;;
     esac
 done
+[[ -z "$BOARD_GROUPS" ]] || PROV_GROUPS="$PROV_GROUPS $BOARD_GROUPS"
 [[ -n "$NO_PROV_GROUPS" ]] && info "Skipping:$NO_PROV_GROUPS"
 
 PROV_PLAN=$(mktemp)
@@ -380,7 +389,8 @@ info "Provision plan: $(arca_provision_plan_summary "$PROV_PLAN")"
 #
 # The resolved records this run WOULD apply (install / link / unlink / ...), one per
 # line, from the same compiler the real run uses. No backup is taken, nothing is
-# copied, the device is not rebooted: the only remote call so far is the SSH probe.
+# copied, the device is not rebooted: the only remote calls so far are the SSH probe and the
+# board read.
 if [[ "$DRY_RUN" == "--dry-run" ]]; then
     echo ""
     sed 's/^/    /' "$PROV_PLAN"

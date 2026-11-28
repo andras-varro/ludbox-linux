@@ -1,5 +1,6 @@
 #include "framebuffer.h"
 #include "hardware.h"
+#include "board.h"
 #include "font.h"
 #include "utf8.h"
 #include <stdio.h>
@@ -148,6 +149,10 @@ void fb_load_bezel(void) {
     screen_bezel_bottom = FB_BEZEL_BOTTOM_DEFAULT;
     screen_bezel_left   = FB_BEZEL_LEFT_DEFAULT;
     screen_bezel_right  = FB_BEZEL_RIGHT_DEFAULT;
+    if (board_profile() == BOARD_RPI4) {
+        // No plastic bezel on an HDMI display or the Pi DSI panel.
+        screen_bezel_top = screen_bezel_bottom = screen_bezel_left = screen_bezel_right = 0;
+    }
 
     FILE *f = fopen("/etc/touch_calibration.conf", "r");
     if (!f) {

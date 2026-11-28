@@ -14,6 +14,7 @@ source `arca-bundle.sh` on the *write* side while the image installer (`rootfs/c
 | `arca-identify.sh` | the card layout (`ARCA_LAYOUT`), which disk is a card, which partition holds which tree, and the offline path guards (`arca_offline_path`, `arca_offline_base_ok`) |
 | `arca-provision.sh` | compile `provision-rules.conf` to an install plan, and generate the online executor |
 | `arca-bundle.sh` | the release-bundle layout |
+| `arca-board.sh` | which board this is: `ARCA_BOARDS`, `arca_board_known`, `arca_board_from_compatible` (stdin, NUL- or newline-separated, the first known string decides), `arca_board` (`ARCA_BOARD_COMPAT` overrides the path), `arca_board_only WANT LABEL` (0 on the wanted board, 1 with a skip line elsewhere, 2 on an unknown one). Sourced by the device scripts and the host tools; its C twin is `native_apps/common/board.c`, and `tests/arca_board_test.sh` holds the two tables equal |
 | `arca-release.sh` | fetch a published release — **the one library here that opens a socket** |
 | `arca-ssh.sh` | the one answer to "can I reach this device" |
 | `arca-state.sh` | the SSH-key deny list the card-image builder applies; `rootfs/` sources it, `tests/arca_state_test.sh` covers it |
@@ -135,6 +136,7 @@ offline.
   FILE GROUP` compiles one optional group's records for `usb_host/build-and-deploy.sh` (`usb`) `bluetooth/build-and-deploy.sh` (`bluetooth`) and `native_apps/build-and-deploy.sh` (`backup`) — a separate
   entry point rather than a flag on `arca_provision_plan`, and it refuses `base`, so an install
   path cannot reach a base-less plan by mistyping a group list.
+- **A board group is never enabled by a flag.** `rpi4` is `ARCA_PROVISION_GROUPS_BOARD`; `arca_provision_board_groups BOARD` names the group of a board and `arca_provision_plan_board RULES BOARD` compiles only that group (what `make-card-image.sh --no-bundle` applies). `provision.sh` and `rootfs/commission-offline.sh --board` add the group of the board they target.
 
 ## Bundles: one layout, declared modes, no configs
 
@@ -214,7 +216,7 @@ over a path. It installs nothing and never touches a device. `arca-bundle.sh` st
 ## `provision.sh`: the developer's update of a running unit
 
 A user flashes an image; this is for a unit already running our root. `./provision.sh <ip|host>`:
-SSH gate, plan compiled from `device-files/provision-rules.conf`, `--dry-run` prints it and exits, then
+SSH gate, the unit's board read from its `/proc/device-tree/compatible` (an unknown or empty one is refused before any write), plan compiled from `device-files/provision-rules.conf` plus that board's group, `--dry-run` prints it and exits, then
 step 0 (below; **a failed backup aborts the run**), install, sysctl, reboot. It deletes no software and never
 writes p1. `--status` (md5s the deployed scripts against the repo's: `matches repo` or `DRIFTED` per file) and
 `--hostname NAME` (stages and runs the overlay's `set-hostname` over SSH) never back up or reboot; the second

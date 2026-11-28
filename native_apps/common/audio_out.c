@@ -2,6 +2,7 @@
 #include "audio_eq.h"
 #include "audio_enh.h"
 #include "config.h"
+#include "board.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -707,9 +708,10 @@ AudioOutErr audio_out_alsa_classify(int err)
  * audio.c (which sets the preference and logs the path), and ScummVM's mixer —
  * and the ALSA backend is the only part inside that guard, so a host build with
  * no libasound must still link the resolution.  That is also what lets
- * tests/audio_out_test.c drive it with no sound card present.  The OSS nodes
- * are still what is resolved: /dev/dspN existing is how a card is seen, and
- * audio_out_device_pcm() maps the node to its ALSA PCM.
+ * tests/audio_out_test.c drive it with no sound card present.  What is resolved
+ * is a path-space name (/dev/dsp, /dev/dsp1), not a node that must exist: card
+ * presence comes from /proc/asound/cards, and audio_out_device_pcm() maps each
+ * name to its ALSA PCM.
  *
  * ⚠️ The preference is a file-static, not a field on AudioOut.  audio.c sets
  * it before audio_open(), and audio_open() memsets the struct — a field would
@@ -717,8 +719,8 @@ AudioOutErr audio_out_alsa_classify(int err)
  * process is a fact about the hardware, so one static is the honest shape.
  */
 
-#define AUDIO_DEV_ONBOARD "/dev/dsp"      /* TWL4030, the panel speaker */
-#define AUDIO_DEV_USB     "/dev/dsp1"     /* ALSA card 1, a USB DAC     */
+#define AUDIO_DEV_ONBOARD "/dev/dsp"      /* the board's own card (TWL4030, bcm2835) */
+#define AUDIO_DEV_USB     "/dev/dsp1"     /* the USB-Audio card                      */
 /* Not a node: the path-space name of the Bluetooth A2DP sink, which BlueALSA
  * serves as an ALSA PCM with no OSS node behind it.  audio_out_device_pcm()
  * maps it; nothing ever open()s it. */
@@ -801,9 +803,158 @@ const char *audio_out_device_pref(void)
     return audio_dev_pref;
 }
 
+/* ── ALSA card enumeration and the per-board PCM names ───────────────────────
+ * /proc/asound/cards lists one entry per card: a head line "N [id]: driver - name"
+ * and an indented description line.  Card numbers are not stable across boards or
+ * plug order, so a PCM is named from what is enumerated, and
+ * /etc/audio_pcm.conf (keys onboard_pcm, usb_pcm, onboard_cards) overrides it. */
+
+static char probe_cards_path[256] = AUDIO_CARDS_PATH;
+static char probe_conf_path[256]  = AUDIO_PCM_CONF_PATH;
+
+void audio_out_set_probe_paths(const char *cards, const char *conf)
+{
+    snprintf(probe_cards_path, sizeof(probe_cards_path), "%s", cards ? cards : AUDIO_CARDS_PATH);
+    snprintf(probe_conf_path, sizeof(probe_conf_path), "%s", conf ? conf : AUDIO_PCM_CONF_PATH);
+}
+
+static bool contains_nocase(const char *hay, size_t hay_len, const char *needle)
+{
+    size_t nl = strlen(needle);
+    if (nl == 0) {
+        return false;
+    }
+    for (size_t i = 0; i + nl <= hay_len; i++) {
+        if (strncasecmp(hay + i, needle, nl) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Calls fn(card, entry, entry_len, arg) per card; stops when it returns true. */
+static int cards_scan(const char *text, bool (*fn)(const char *, size_t, const void *), const void *arg)
+{
+    if (!text) {
+        return -1;
+    }
+    int card = -1;
+    const char *start = NULL;
+    const char *p = text;
+    for (;;) {
+        const char *eol = strchr(p, '\n');
+        size_t len = eol ? (size_t)(eol - p) : strlen(p);
+        const char *q = p;
+        while (q < p + len && *q == ' ') {
+            q++;
+        }
+        bool head = q < p + len && *q >= '0' && *q <= '9';
+        if (head) {
+            if (start && fn(start, (size_t)(p - start), arg)) {
+                return card;
+            }
+            card = atoi(q);
+            start = p;
+        }
+        if (!eol) {
+            break;
+        }
+        p = eol + 1;
+    }
+    if (start && fn(start, strlen(start), arg)) {
+        return card;
+    }
+    return -1;
+}
+
+static bool entry_matches(const char *e, size_t n, const void *arg)
+{
+    return contains_nocase(e, n, (const char *)arg);
+}
+
+int audio_out_card_find(const char *cards_text, const char *wanted)
+{
+    if (!wanted || !*wanted) {
+        return -1;
+    }
+    return cards_scan(cards_text, entry_matches, wanted);
+}
+
+int audio_out_usb_card(const char *cards_text)
+{
+    return audio_out_card_find(cards_text, "]: USB-Audio");
+}
+
+static bool read_small(const char *path, char *buf, size_t n)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        return false;
+    }
+    size_t got = fread(buf, 1, n - 1, f);
+    buf[got] = '\0';
+    fclose(f);
+    return true;
+}
+
+const char *audio_out_pcm_select(BoardId board, const char *cards_text, const char *fixed,
+                                 const char *onboard_cards, bool usb, char *buf, size_t n)
+{
+    if (fixed && *fixed) {
+        snprintf(buf, n, "%s", fixed);
+        return buf;
+    }
+    int card = -1;
+    if (usb) {
+        card = audio_out_usb_card(cards_text);
+        if (card < 0) {
+            card = 1;
+        }
+    } else if (board == BOARD_RPI4) {
+        char list[CONFIG_VAL_LEN];
+        snprintf(list, sizeof(list), "%s", onboard_cards ? onboard_cards : "HDMI,Headphones");
+        for (char *save = NULL, *tok = strtok_r(list, ",", &save); tok && card < 0;
+             tok = strtok_r(NULL, ",", &save)) {
+            card = audio_out_card_find(cards_text, tok);
+        }
+        if (card < 0) {
+            static bool said = false;
+            if (!said) {
+                fprintf(stderr, "audio_out: no onboard card matches the preference list, using card 0\n");
+                said = true;
+            }
+            card = 0;
+        }
+    } else {
+        card = 0;
+    }
+    snprintf(buf, n, "plughw:%d,0", card);
+    return buf;
+}
+
+static const char *pcm_resolved(bool usb)
+{
+    static char onboard_buf[48], usb_buf[48];
+    char text[4096];
+    Config conf;
+    config_init_path(&conf, probe_conf_path);
+    config_load(&conf);
+    if (!read_small(probe_cards_path, text, sizeof(text))) {
+        text[0] = '\0';
+    }
+    return audio_out_pcm_select(board_profile(), text,
+                                config_get(&conf, usb ? "usb_pcm" : "onboard_pcm", ""),
+                                config_get(&conf, "onboard_cards", "HDMI,Headphones"), usb,
+                                usb ? usb_buf : onboard_buf, sizeof(onboard_buf));
+}
+
 bool audio_out_usb_present(void)
 {
-    return access(AUDIO_DEV_USB, W_OK) == 0;
+    char text[4096];
+    if (!read_small(probe_cards_path, text, sizeof(text))) {
+        return false;
+    }
+    return audio_out_usb_card(text) >= 0;
 }
 
 /** Say a fallback from an explicit request once per process, not per resolve. */
@@ -1152,11 +1303,11 @@ const char *audio_out_device_path(void)
  * fallback it has. */
 const char *audio_out_device_pcm(const char *path)
 {
-    if (path && strcmp(path, AUDIO_DEV_USB) == 0) return "plughw:1,0";
+    if (path && strcmp(path, AUDIO_DEV_USB) == 0) return pcm_resolved(true);
     if (path && strcmp(path, AUDIO_DEV_BT_PIN) == 0)
         return bt_pin_pcm[0] ? bt_pin_pcm : AUDIO_BT_PCM;
     if (path && strcmp(path, AUDIO_DEV_BT)  == 0) return AUDIO_BT_PCM;
-    return "plughw:0,0";
+    return pcm_resolved(false);
 }
 
 bool audio_out_device_is_onboard(void)

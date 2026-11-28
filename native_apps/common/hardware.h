@@ -37,6 +37,15 @@ typedef struct {
 int hw_init(void);
 
 /**
+ * True when this board has a backlight node.  Without one, hw_set_backlight*()
+ * fail and screen blanking is a no-op.
+ */
+bool hw_backlight_present(void);
+
+/** Prefix every sysfs path with PREFIX (NULL = none) and forget what was probed. Tests only. */
+void hw_set_sysfs_prefix(const char *prefix);
+
+/**
  * Reload hardware configuration from disk.
  * Call this after config may have changed (e.g., after a child process exits
  * that may have modified the config file).

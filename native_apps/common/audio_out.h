@@ -83,6 +83,7 @@
 #include "audio_eq.h"
 #include "audio_enh.h"
 #include "audio_tap.h"
+#include "board.h"
 
 /* ── Constants ──────────────────────────────────────────────────────────── */
 
@@ -594,6 +595,24 @@ int  audio_out_choice_next(int shown, bool usb_present, bool bt_present);
  *  `plughw`, not `hw`, so a rate or channel count the card lacks is converted
  *  rather than refused. */
 const char *audio_out_device_pcm(const char *path);
+
+#define AUDIO_CARDS_PATH    "/proc/asound/cards"
+#define AUDIO_PCM_CONF_PATH "/etc/audio_pcm.conf"
+
+/** Where the card list and the PCM override file are read from; NULL restores a default. */
+void audio_out_set_probe_paths(const char *cards, const char *conf);
+/** Card number whose /proc/asound/cards entry contains `wanted` (case-insensitive,
+ *  id, driver or name), or -1. */
+int  audio_out_card_find(const char *cards_text, const char *wanted);
+/** Card number of the first USB-Audio card, or -1. */
+int  audio_out_usb_card(const char *cards_text);
+/** The plughw PCM for the onboard or the USB device on `board`.  A non-empty
+ *  `fixed` (the onboard_pcm / usb_pcm key) is returned as it is; `onboard_cards`
+ *  (comma list, NULL for "HDMI,Headphones") ranks the Raspberry Pi cards.  rw20
+ *  keeps plughw:0,0 and plughw:1,0.  Plain strings and no Config: ScummVM includes
+ *  this header, and there "config.h" is ScummVM's own, with the same guard. */
+const char *audio_out_pcm_select(BoardId board, const char *cards_text, const char *fixed,
+                                 const char *onboard_cards, bool usb, char *buf, size_t n);
 
 /** Whether `audio_out_device_path()` currently resolves to the panel speaker.
  *  The speaker amplifier (GPIO12) is switched on from boot by a gpio-hog in

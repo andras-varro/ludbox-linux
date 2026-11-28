@@ -173,8 +173,8 @@ misparses. When in doubt, over-deploy — the failure mode is silent.
 | an app's own source, `common/common.c`, `common/gamepad.c`, `common/pointer.c` | `native_apps` |
 | `common/audio.c`, `common/audio_wav.c`, `common/audio_bed.c`, `common/audio.h` | `native_apps` only — **measured**: neither `vnc_client` (`Makefile` `SRCS`) nor ScummVM links `audio.o`; ScummVM reaches the device half through `audio_out.o` and never the mix-bus client layer |
 | `common/logger.c`, `common/ui_focus.c`, `common/product.c` | `native_apps` + `vnc_client` — **measured** for `ui_focus.c`, and the same for `product.c`: `vnc_client/Makefile` `SRCS` links them, `configure.patch` does not name them |
-| `common/framebuffer.c`, `common/touch_input.c`, `common/hardware.c`, `common/config.c`, `common/input_scan.c`, `common/overtemp.h`, `common/blank_decide.h` (read by `hardware.c`), `native_apps/sysmon/mon_ring.h` (both read by `framebuffer.c`) | **all three** — `./deploy-all.sh <ip>`; ScummVM is the slow one. ⚠️ **Measured from `scummvm-arca/backend-files/configure.patch`, which is the list** — it appends each of these `.o` to ScummVM's `OBJS`, so a header in that chain counts too |
-| `common/audio_out.c`, `common/audio_gen.c` (+ `audio_out.h`, `audio_gen.h`) | `native_apps` + **ScummVM** — ⚠️ **two, not three: measured 2026-09-09**, `vnc_client/Makefile`'s `SRCS` names neither, and no `audio_out` symbol appears anywhere in that tree. They are on ScummVM's `OBJS` via `configure.patch`, which is why the row above cannot speak for them |
+| `common/framebuffer.c`, `common/touch_input.c`, `common/hardware.c`, `common/board.c`, `common/config.c`, `common/input_scan.c`, `common/overtemp.h`, `common/blank_decide.h` (read by `hardware.c`), `native_apps/sysmon/mon_ring.h` (both read by `framebuffer.c`) | **all three** — `./deploy-all.sh <ip>`; ScummVM is the slow one. ⚠️ **Measured from `scummvm-arca/backend-files/configure.patch`, which is the list** — it appends each of these `.o` to ScummVM's `OBJS`, so a header in that chain counts too |
+| `common/audio_out.c`, `common/audio_gen.c` (+ `audio_out.h`, `audio_gen.h`) | `native_apps` + **ScummVM** (it also reads `/etc/audio_pcm.conf`) — ⚠️ **two, not three: measured 2026-09-09**, `vnc_client/Makefile`'s `SRCS` names neither, and no `audio_out` symbol appears anywhere in that tree. They are on ScummVM's `OBJS` via `configure.patch`, which is why the row above cannot speak for them |
 | anything in `device-files/` (`arca-app`, the rules files, …) | neither — **only** `./provision.sh <ip>`, which ends in a reboot (or a new `make-card-image.sh` image, offline) |
 | the four **`usb`-group** device files (`xpad-modules`, `usb-audio-modules`, `usb-storage-modules`, `arca-storage`) | either of the above, **or** `cd usb_host && ./build-and-deploy.sh <ip>` — it installs the `usb` group itself and, unlike them, needs no reboot. Same for the **`bluetooth`** group (`bluetooth`, `bluetooth.conf`, `bluetooth-main.conf`, `bluetooth-input.conf`) with `cd bluetooth && ./build-and-deploy.sh <ip>`, and the **`backup`** group (`arca-backup`, `backup.d/*.item`) with `cd native_apps && ./build-and-deploy.sh <ip>` |
 
@@ -287,7 +287,7 @@ tool-level traps rather than device facts, and each has cost real time.
   nowhere else. ⚠️ **ScummVM and `vnc_client` each link their own `touch_input.o`, so redeploy every
   component after changing that file or the config format** — a stale binary does not error: its
   4-number `sscanf` succeeds on the first four of the eight values and touch silently collapses.
-  Extend the config with keyword-tagged trailing lines; **never change line 1's field count.**
+  Extend the config with keyword-tagged trailing lines; **never change line 1's field count.** The bezel default is rw20-only (zero on a Raspberry Pi 4, `board_id`).
   Authoring rules: `native_apps/CLAUDE.md` → *Touch model*.
 - **Don't probe I2C bus 1.** `pv02_app 5` (the vendor light-sensor factory test) can hang the bus, and
   **bus 1 carries the PMIC** — `SYSTEM_ANALYSIS.md#39-i2c`. There is no light sensor to find.
@@ -371,7 +371,7 @@ Format, and the backup item files that plug into `arca-backup` the same way: `DE
 **native_apps shared C library (`native_apps/common/`)** — every game and tool links these:
 `framebuffer.c` (double-buffered 800×480, bpp-aware primitives), `gamepad.c` (**the** unified input
 abstraction across touch + USB keyboard + mouse + Xbox pad — new apps should use this rather than
-reading evdev directly), `touch_input.c`, `touch_calib.c`, `hardware.c`, `common.c`, `ui_layout.c`,
+reading evdev directly), `touch_input.c`, `touch_calib.c`, `hardware.c`, `board.c` (board identity from `/proc/device-tree/compatible`), `common.c`, `ui_layout.c`,
 `audio.c`, `audio_gen.c`, `config.c`, `keyboard.c`, `highscore.c`, `ppm.c`, `logger.c`, `ui_focus.c`, `pointer.c`, `start_menu.c`. The
 per-function table and what never to do instead: `native_apps/CLAUDE.md`.
 
@@ -384,5 +384,5 @@ It shares the Cortex-A8 / OSS fixes through that library.
   `/opt/arca/icons/` — PPM icons · `/opt/arca/default-app` — boot target
 - `/dev/fb0` (framebuffer) · `/dev/input/event*` (evdev) ·
   `/sys/class/leds/{red_led,green_led,backlight}/brightness` (0–100)
-- `/dev/dsp` (OSS audio, the amp, GPIO12, is held HIGH by a DT gpio-hog) · `/dev/watchdog` (60 s HW)
+- `/dev/dsp`, `/dev/dsp1` (path-space names the audio resolver maps to ALSA PCMs; on rw20 the amp, GPIO12, is held HIGH by a DT gpio-hog) · `/dev/watchdog` (60 s HW)
 - `/etc/touch_calibration.conf` (touch curve + bezel) · `/etc/input_config.conf` (input mapping)

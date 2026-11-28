@@ -123,6 +123,10 @@ IMAGE_VERSION=$(git -C "$REPO_ROOT" describe --tags --match 'v[0-9]*' --always -
 printf 'VERSION_ID="%s"\n' "$IMAGE_VERSION" >> "$TARGET/usr/lib/os-release"
 grep -q '^VERSION_ID="[^"]\{1,\}"$' "$TARGET/etc/os-release" || { echo "post-build: VERSION_ID not written" >&2; exit 1; }
 
+# The board helper, at the path the board-gated boot scripts source it from (hwclock.sh here, the
+# RoomWizard-only device files from the provision rules).
+install -D -m 0644 "$REPO_ROOT/lib/arca-board.sh" "$TARGET/usr/lib/arca/arca-board.sh"
+
 # Root: home on the card's tree, bash as the login shell (the skeleton gives BusyBox
 # ash via /bin/sh), password locked (key-only login).
 sed -i 's|^root:\([^:]*\):0:0:root:[^:]*:[^:]*$|root:\1:0:0:root:/home/root:/bin/bash|' "$TARGET/etc/passwd"

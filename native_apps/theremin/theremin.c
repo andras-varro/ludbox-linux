@@ -25,7 +25,7 @@
  *     theremin/theremin.c \
  *     common/audio.c common/audio_gen.c common/audio_out.c common/audio_wav.c \
  *     common/config.c common/touch_input.c common/framebuffer.c \
- *     common/hardware.c common/common.c \
+ *     common/hardware.c common/board.c common/common.c \
  *     -o build/theremin -lm -Larm-deps-softfp/usr/lib -lasound
  */
 
@@ -257,7 +257,7 @@ int main(int argc, char *argv[])
 
     TouchInput touch;
     if (touch_init(&touch, touch_dev) < 0) {
-        LOG_ERROR(&logger, "Cannot open touch: %s", touch_dev);
+        LOG_ERROR(&logger, "Tap-a-Theremin needs a touchscreen (cannot open %s)", touch_dev);
         fb_close(&fb); return 1;
     }
     touch_set_screen_size(&touch, screen_base_width, screen_base_height);

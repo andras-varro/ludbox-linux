@@ -809,6 +809,43 @@ fi
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""
+echo "J. board groups: enabled by the board, never by a flag"
+# ═══════════════════════════════════════════════════════════════════════════
+PI_INITTAB="$(printf 'install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc/inittab')"
+J=$(arca_provision_board_groups rw20); JRC=$?
+assert_eq "0:" "$JRC:$J" "J1 rw20 has no board group"
+J=$(arca_provision_board_groups rpi4); JRC=$?
+assert_eq "0:rpi4" "$JRC:$J" "J2 rpi4's board group is rpi4"
+for b in x86 "" "rw20 rpi4" RPI4; do
+    if arca_provision_board_groups "$b" >/dev/null 2>&1; then
+        bad "J3 '$b' is refused as a board"
+    else
+        ok "J3 '$b' is refused as a board"
+    fi
+done
+J=$(arca_provision_plan_board "$RULES" rpi4); JRC=$?
+assert_eq "0:$PI_INITTAB" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab at 0644"
+J=$(arca_provision_plan_board "$RULES" rw20); JRC=$?
+assert_eq "0:" "$JRC:$J" "J5 the rw20 board plan is empty"
+if arca_provision_plan_board "$RULES" x86 >/dev/null 2>&1; then
+    bad "J6 a board plan for an unknown board is refused"
+else
+    ok "J6 a board plan for an unknown board is refused"
+fi
+absent "$PI_INITTAB" "$PLAN_ALL" "J7 the default plan carries no board record"
+if arca_provision_plan_component "$RULES" rpi4 >/dev/null 2>&1; then
+    bad "J8 rpi4 is not an optional group (no component and no --no-rpi4 reaches it)"
+else
+    ok "J8 rpi4 is not an optional group (no component and no --no-rpi4 reaches it)"
+fi
+expect "$(printf 'install\t0644\t/usr/lib/arca/arca-board.sh\tlib/arca-board.sh')" \
+    "$PLAN_ALL" "J9 the default plan installs the board helper the gated scripts source"
+J=$(arca_provision_plan "$RULES" "$(arca_provision_default_groups) rpi4"); JRC=$?
+assert_eq "0:1" "$JRC:$(printf '%s\n' "$J" | grep -cxF "$PI_INITTAB")" \
+    "J10 the default groups plus the board group compile, with the inittab once"
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
 echo "════════════════════════════════════════"
 TOTAL=$((PASS + FAIL))
 echo "  $PASS passed, $FAIL failed, $TOTAL total"

@@ -222,6 +222,7 @@ $CC "${WARN[@]}" -O2 -c common/font.c           -o build/font.o
 step " 2/40" "touch_input";  $CC "${WARN[@]}" -O2 -c common/touch_input.c    -o build/touch_input.o
 step " 3/40" "touch_calib";  $CC "${WARN[@]}" -O2 -c common/touch_calib.c    -o build/touch_calib.o
 step " 4/40" "hardware";     $CC "${WARN[@]}" -O2 -c common/hardware.c        -o build/hardware.o
+                $CC "${WARN[@]}" -O2 -c common/board.c           -o build/board.o
 step " 5/40" "common";       $CC "${WARN[@]}" -O2 -c common/common.c          -o build/common.o
 step " 6/40" "highscore";    $CC "${WARN[@]}" -O2 -c common/highscore.c       -o build/highscore.o
 step " 7/40" "keyboard";     $CC "${WARN[@]}" -O2 -c common/keyboard.c        -o build/keyboard.o
@@ -268,7 +269,7 @@ step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o
 # (gamepad.o), so every binary naming COMMON_OBJ also names GAMEPAD_OBJ.
 GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_slots.o build/start_menu.o)
 
-COMMON_OBJ=(build/framebuffer.o build/font.o build/touch_input.o build/hardware.o
+COMMON_OBJ=(build/framebuffer.o build/font.o build/touch_input.o build/hardware.o build/board.o
             build/common.o build/highscore.o build/keyboard.o build/pointer.o
             build/audio.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/audio_out.o
             build/audio_wav.o build/audio_bed.o build/config.o)
@@ -358,7 +359,7 @@ $CC "${WARN[@]}" -O2 -I. tests/audio_mix_test.c "${COMMON_OBJ[@]}" "${GAMEPAD_OB
 # From common/ it links only hardware.c (+ config.c), for the over-temperature
 # red LED; it opens no framebuffer or input.
 step "32/40" "arcamond"
-$CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_load.c control_panel/soc_temp.c common/hardware.c common/config.c -o build/arcamond
+$CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_load.c control_panel/soc_temp.c common/hardware.c common/board.c common/config.c -o build/arcamond
 
 # The terminal: /bin/login in a pty, drawn with libvterm.  The one binary with
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
@@ -384,7 +385,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared jfvideo/jfvideo.c common
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
+$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
 
 # retro_picker: the launcher-side list of installed cores and their content; it execs /opt/games/retro.
 step "38/40" "retro_picker"

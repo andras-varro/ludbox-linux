@@ -710,9 +710,7 @@ int main(int argc, char *argv[]) {
     
     // Initialize touch input
     if (touch_init(&touch, touch_device) < 0) {
-        fprintf(stderr, "Failed to initialize touch input\n");
-        fb_close(&fb);
-        return 1;
+        fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     
     // Set screen size for coordinate scaling

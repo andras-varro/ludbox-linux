@@ -3,7 +3,7 @@
 #include "common/hour12.h"
 #include <stdio.h>
 
-static bool not_calibrated(const StatusCtx *ctx) { return !ctx->calibrated; }
+static bool not_calibrated(const StatusCtx *ctx) { return !ctx->calibrated && !ctx->no_touch; }
 
 /* The message table: first active entry wins, so order is priority.  Without
  * a calibration file the raw touch mapping is uncorrected, and the touch wizard

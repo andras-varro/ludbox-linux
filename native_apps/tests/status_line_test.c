@@ -32,6 +32,8 @@ int main(void) {
     CHECK(m != NULL && strcmp(m->exec, "/opt/games/control_panel") == 0 &&
           strcmp(m->page, "input") == 0, "A: action must open control_panel input");
     CHECK(status_msg_pick(&cal) == NULL, "A: calibrated unit shows no message");
+    StatusCtx no_touch = { .calibrated = false, .no_touch = true };
+    CHECK(status_msg_pick(&no_touch) == NULL, "A: a unit with no touchscreen shows no message");
 
     /* B — CPU percent from two samples */
     CpuSnap p = status_cpu_snap("cpu  1000 0 500 40000 10 0 5 0 0 0\n", "581.75 487.42\n");

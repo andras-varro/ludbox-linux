@@ -10,6 +10,7 @@
  *   exec=/opt/games/snake
  *   icon=/opt/arca/icons/snake.ppm   (optional — PPM P6 format)
  *   args=fb,touch                           (optional — default: fb,touch)
+ *   requires=touch                          (optional — hide the app on a unit without a touchscreen)
  *
  * Recognized args values:
  *   fb,touch  — pass framebuffer and touch device paths (default)
@@ -36,6 +37,7 @@
 #include "common/status_line.h"
 #include "common/top_bar.h"
 #include "common/product.h"
+#include "common/board.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,6 +119,7 @@ typedef struct {
     char      exec_path[256];
     char      icon_path[256];
     ArgMode   args;
+    bool      needs_touch;      /* manifest requires=touch: unusable without a touchscreen */
     uint32_t *icon_pixels;      /* Loaded & scaled to ICON_GRID_ICON_SIZE², or NULL */
     uint32_t  icon_color;       /* Auto-assigned colour for letter tile   */
 } AppEntry;
@@ -165,7 +168,10 @@ static bool status_refresh(Launcher *l, uint32_t now_ms, bool *info_only) {
     if (!top_bar_info_due(&l->bar, now_ms)) return false;
     bool text_changed = top_bar_info_sample(&l->bar);
 
-    l->status_ctx.calibrated = (access("/etc/touch_calibration.conf", F_OK) == 0);
+    /* The Pi touch panel is a straight line over its own range: nothing to calibrate. */
+    l->status_ctx.calibrated = (access("/etc/touch_calibration.conf", F_OK) == 0) ||
+                               board_profile() == BOARD_RPI4;
+    l->status_ctx.no_touch = !touch_present(&l->touch);
     const StatusMsg *msg = status_msg_pick(&l->status_ctx);
 
     bool changed = text_changed || msg != l->msg;
@@ -203,6 +209,11 @@ static ArgMode parse_args(const char *s) {
     return m ? m : ARG_FB_TOUCH;
 }
 
+/* An app that needs a touchscreen has no place on a unit without one. */
+static bool app_usable(const AppEntry *app, bool has_touch) {
+    return has_touch || !app->needs_touch;
+}
+
 static int load_manifest(const char *path, AppEntry *app) {
     FILE *f = fopen(path, "r");
     if (!f) return -1;
@@ -229,6 +240,8 @@ static int load_manifest(const char *path, AppEntry *app) {
             strncpy(app->icon_path, val, sizeof(app->icon_path) - 1);
         else if (strcmp(key, "args") == 0)
             app->args = parse_args(val);
+        else if (strcmp(key, "requires") == 0)
+            app->needs_touch = (strstr(val, "touch") != NULL);
     }
     fclose(f);
 
@@ -280,6 +293,10 @@ static int scan_apps(Launcher *l) {
 
         AppEntry app;
         if (load_manifest(path, &app) == 0) {
+            if (!app_usable(&app, touch_present(&l->touch))) {
+                LOG_INFO(&l->logger, "Hidden (needs touch): %s", app.name);
+                continue;
+            }
             load_icon(&app);
             l->apps[l->app_count++] = app;
             LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.name, app.exec_path);
@@ -541,10 +558,9 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
     compute_grid_layout(l);
 
     /* Re-acquire touch */
-    if (touch_init(&l->touch, touch_dev) == 0) {
-        touch_set_screen_size(&l->touch, l->fb.width, l->fb.height);
-        touch_drain_events(&l->touch);  /* Discard stale events from child */
-    }
+    touch_init(&l->touch, touch_dev);   /* no touchscreen is a supported unit */
+    touch_set_screen_size(&l->touch, l->fb.width, l->fb.height);
+    touch_drain_events(&l->touch);       /* Discard stale events from child */
 
     /* Re-init gamepad after child exits */
     gamepad_init(&l->gamepad);
@@ -765,10 +781,7 @@ int main(int argc, char *argv[]) {
 
     /* Touch */
     if (touch_init(&launcher.touch, touch_dev) != 0) {
-        LOG_ERROR(&launcher.logger, "Failed to initialise touch input");
-        fb_close(&launcher.fb);
-        logger_close(&launcher.logger);
-        return 1;
+        LOG_WARN(&launcher.logger, "No touch input: running from the gamepad and keyboard");
     }
     touch_set_screen_size(&launcher.touch,
                           launcher.fb.width, launcher.fb.height);

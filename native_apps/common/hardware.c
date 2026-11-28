@@ -1,5 +1,6 @@
 #include "hardware.h"
 #include "config.h"
+#include "board.h"
 #include "blank_decide.h"
 #include <time.h>
 #include <stdio.h>
@@ -9,10 +10,6 @@
 #include <fcntl.h>
 #include <errno.h>
 
-// Sysfs paths for hardware control
-#define RED_LED_PATH       "/sys/class/leds/red_led/brightness"
-#define GREEN_LED_PATH     "/sys/class/leds/green_led/brightness"
-#define BACKLIGHT_PATH     "/sys/class/leds/backlight/brightness"
 
 /* ── Config cache ───────────────────────────────────────────────────────── */
 
@@ -69,93 +66,167 @@ static int hw_unscale_brightness(int raw, int pct) {
     return (v > 100) ? 100 : v;
 }
 
-// Internal helper to write brightness value to sysfs
-static int write_brightness(const char *path, uint8_t brightness) {
-    // Clamp brightness to 0-100
-    if (brightness > 100) {
-        brightness = 100;
+/* Sysfs nodes per board.  A node is the first candidate that exists; none found
+ * is logged once and every later call on it fails quietly.  A node with no
+ * candidates on a board (the rpi4 LEDs) is absent by design: writes succeed as
+ * a no-op and reads report 0.  The rpi4 backlight names are the kernel's
+ * backlight class for the official DSI panel [unverified on a unit]; its range is
+ * max_brightness, mapped from the 0-100 the API speaks. */
+typedef enum { NODE_RED, NODE_GREEN, NODE_BACKLIGHT, NODE_COUNT } HwNode;
+
+static const char *const rw20_red[]   = { "/sys/class/leds/red_led/brightness", NULL };
+static const char *const rw20_green[] = { "/sys/class/leds/green_led/brightness", NULL };
+static const char *const rw20_bl[]    = { "/sys/class/leds/backlight/brightness", NULL };
+static const char *const rpi4_bl[]    = { "/sys/class/backlight/rpi_backlight/brightness",
+                                          "/sys/class/backlight/10-0045/brightness",
+                                          "/sys/class/backlight/backlight/brightness", NULL };
+static const char *const none_nodes[] = { NULL };
+
+static const char *const *node_candidates(HwNode n) {
+    if (board_profile() == BOARD_RPI4) {
+        return n == NODE_BACKLIGHT ? rpi4_bl : none_nodes;
     }
-    
+    return n == NODE_RED ? rw20_red : n == NODE_GREEN ? rw20_green : rw20_bl;
+}
+
+static const char *node_label[NODE_COUNT] = { "red LED", "green LED", "backlight" };
+
+static char        sysfs_prefix[128] = "";
+static char        node_path_buf[NODE_COUNT][256];
+static int         node_max[NODE_COUNT];
+static bool        node_probed[NODE_COUNT];
+static bool        node_found[NODE_COUNT];
+
+void hw_set_sysfs_prefix(const char *prefix) {
+    snprintf(sysfs_prefix, sizeof(sysfs_prefix), "%s", prefix ? prefix : "");
+    memset(node_probed, 0, sizeof(node_probed));
+    memset(node_found, 0, sizeof(node_found));
+}
+
+static void node_probe(HwNode n) {
+    if (node_probed[n]) {
+        return;
+    }
+    node_probed[n] = true;
+    node_max[n] = 100;
+    const char *const *c = node_candidates(n);
+    if (c[0] == NULL) {
+        return;
+    }
+    for (; *c != NULL; c++) {
+        snprintf(node_path_buf[n], sizeof(node_path_buf[n]), "%s%s", sysfs_prefix, *c);
+        if (access(node_path_buf[n], W_OK) == 0) {
+            node_found[n] = true;
+            if (board_profile() == BOARD_RPI4 && n == NODE_BACKLIGHT) {
+                char mp[256];
+                snprintf(mp, sizeof(mp), "%s", node_path_buf[n]);
+                char *slash = strrchr(mp, '/');
+                if (slash != NULL) {
+                    snprintf(slash + 1, sizeof(mp) - (size_t)(slash + 1 - mp), "max_brightness");
+                    FILE *f = fopen(mp, "r");
+                    int m = 0;
+                    if (f != NULL) {
+                        if (fscanf(f, "%d", &m) != 1) {
+                            m = 0;
+                        }
+                        fclose(f);
+                    }
+                    if (m > 0) {
+                        node_max[n] = m;
+                    }
+                }
+            }
+            return;
+        }
+    }
+    fprintf(stderr, "hardware: no %s node on this board (first tried %s%s)\n",
+            node_label[n], sysfs_prefix, node_candidates(n)[0]);
+}
+
+/* True when the board has this node by design (a candidate list exists). */
+static bool node_expected(HwNode n) {
+    return node_candidates(n)[0] != NULL;
+}
+
+/* Resolved path, or NULL when absent. */
+static const char *node_path(HwNode n) {
+    node_probe(n);
+    return node_found[n] ? node_path_buf[n] : NULL;
+}
+
+bool hw_backlight_present(void) {
+    return node_path(NODE_BACKLIGHT) != NULL;
+}
+
+static int node_write(HwNode n, uint8_t pct) {
+    const char *path = node_path(n);
+    if (path == NULL) {
+        return node_expected(n) ? -1 : 0;
+    }
+    if (pct > 100) {
+        pct = 100;
+    }
     int fd = open(path, O_WRONLY);
     if (fd < 0) {
         fprintf(stderr, "Error opening %s: %s\n", path, strerror(errno));
         return -1;
     }
-    
-    char buf[8];
-    int len = snprintf(buf, sizeof(buf), "%d", brightness);
-    
-    ssize_t written = write(fd, buf, len);
+    char buf[12];
+    int len = snprintf(buf, sizeof(buf), "%d", (int)pct * node_max[n] / 100);
+    ssize_t written = write(fd, buf, (size_t)len);
     close(fd);
-    
     if (written < 0) {
         fprintf(stderr, "Error writing to %s: %s\n", path, strerror(errno));
         return -1;
     }
-    
     return 0;
 }
 
-// Internal helper to read brightness value from sysfs
-static int read_brightness(const char *path) {
+/* 0-100, or -1 when unreadable; an absent-by-design node reads 0. */
+static int node_read(HwNode n) {
+    const char *path = node_path(n);
+    if (path == NULL) {
+        return node_expected(n) ? -1 : 0;
+    }
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         fprintf(stderr, "Error opening %s: %s\n", path, strerror(errno));
         return -1;
     }
-    
-    char buf[8];
+    char buf[12];
     ssize_t bytes_read = read(fd, buf, sizeof(buf) - 1);
     close(fd);
-    
     if (bytes_read < 0) {
         fprintf(stderr, "Error reading from %s: %s\n", path, strerror(errno));
         return -1;
     }
-    
     buf[bytes_read] = '\0';
-    return atoi(buf);
+    int raw = atoi(buf);
+    return node_max[n] == 100 ? raw : (raw * 100 + node_max[n] / 2) / node_max[n];
 }
 
-// Get path for LED
-static const char* get_led_path(LEDColor led) {
+static int led_node(LEDColor led) {
     switch (led) {
         case LED_RED:
-            return RED_LED_PATH;
+            return NODE_RED;
         case LED_GREEN:
-            return GREEN_LED_PATH;
+            return NODE_GREEN;
         default:
-            return NULL;
+            return -1;
     }
 }
 
 int hw_init(void) {
-    // Test access to all hardware control paths
-    int errors = 0;
-    
-    // Test red LED
-    if (access(RED_LED_PATH, W_OK) != 0) {
-        fprintf(stderr, "Warning: Cannot access red LED at %s\n", RED_LED_PATH);
-        errors++;
+    int missing = 0;
+    for (int n = 0; n < NODE_COUNT; n++) {
+        if (node_expected((HwNode)n) && node_path((HwNode)n) == NULL) {
+            missing++;
+        }
     }
-    
-    // Test green LED
-    if (access(GREEN_LED_PATH, W_OK) != 0) {
-        fprintf(stderr, "Warning: Cannot access green LED at %s\n", GREEN_LED_PATH);
-        errors++;
-    }
-    
-    // Test backlight
-    if (access(BACKLIGHT_PATH, W_OK) != 0) {
-        fprintf(stderr, "Warning: Cannot access backlight at %s\n", BACKLIGHT_PATH);
-        errors++;
-    }
-    
-    if (errors > 0) {
-        fprintf(stderr, "Hardware control initialization completed with %d warnings\n", errors);
+    if (missing > 0) {
+        fprintf(stderr, "Hardware control initialization completed with %d warnings\n", missing);
         fprintf(stderr, "Note: Root privileges may be required for hardware access\n");
     }
-    
     return 0;  // Return success even with warnings
 }
 
@@ -164,24 +235,23 @@ int hw_set_led(LEDColor led, uint8_t brightness) {
     if (!hw_led_enabled) return 0;  /* LEDs disabled by config */
     brightness = hw_scale_brightness(brightness, hw_led_brightness_pct);
 
-    const char *path = get_led_path(led);
-    if (path == NULL) {
+    int n = led_node(led);
+    if (n < 0) {
         fprintf(stderr, "Error: Invalid LED color\n");
         return -1;
     }
-    
-    return write_brightness(path, brightness);
+    return node_write((HwNode)n, brightness);
 }
 
 int hw_get_led(LEDColor led) {
-    const char *path = get_led_path(led);
-    if (path == NULL) {
+    int n = led_node(led);
+    if (n < 0) {
         fprintf(stderr, "Error: Invalid LED color\n");
         return -1;
     }
 
     hw_load_config();
-    return hw_unscale_brightness(read_brightness(path), hw_led_brightness_pct);
+    return hw_unscale_brightness(node_read((HwNode)n), hw_led_brightness_pct);
 }
 
 int hw_set_red_led(uint8_t brightness) {
@@ -219,8 +289,8 @@ int hw_get_led_state(LEDState *state) {
 
 int hw_leds_off(void) {
     /* Always write 0 — cleanup must work regardless of config */
-    int ret1 = write_brightness(RED_LED_PATH, 0);
-    int ret2 = write_brightness(GREEN_LED_PATH, 0);
+    int ret1 = node_write(NODE_RED, 0);
+    int ret2 = node_write(NODE_GREEN, 0);
     return (ret1 < 0 || ret2 < 0) ? -1 : 0;
 }
 
@@ -228,19 +298,19 @@ int hw_set_backlight(uint8_t brightness) {
     hw_load_config();
     brightness = hw_scale_brightness(brightness, hw_backlight_brightness_pct);
 
-    return write_brightness(BACKLIGHT_PATH, brightness);
+    return node_write(NODE_BACKLIGHT, brightness);
 }
 
 int hw_set_backlight_raw(uint8_t brightness) {
     /* Deliberately unscaled — see the header.  Used by the settings sliders,
      * which are choosing the scale factor itself, so hw_set_backlight() would
      * apply the previous factor on top and preview the wrong brightness. */
-    return write_brightness(BACKLIGHT_PATH, brightness);
+    return node_write(NODE_BACKLIGHT, brightness);
 }
 
 int hw_get_backlight(void) {
     hw_load_config();
-    return hw_unscale_brightness(read_brightness(BACKLIGHT_PATH),
+    return hw_unscale_brightness(node_read(NODE_BACKLIGHT),
                                  hw_backlight_brightness_pct);
 }
 
@@ -362,10 +432,13 @@ static long long blank_now_ms(void) {
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Quiet read of the raw duty cycle; -1 when unreadable. */
+/* Quiet read of the backlight level; -1 when unreadable or absent. */
 static int blank_raw_backlight(void) {
-    char buf[8];
-    int fd = open(BACKLIGHT_PATH, O_RDONLY);
+    if (!hw_backlight_present()) {
+        return -1;
+    }
+    char buf[12];
+    int fd = open(node_path(NODE_BACKLIGHT), O_RDONLY);
     if (fd < 0) return -1;
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     close(fd);
@@ -388,7 +461,13 @@ static void blank_resume(long long now) {
 }
 
 static void blank_apply(BlankAction a) {
+    /* A board with no backlight node (HDMI) cannot dim the panel: blanking is a
+     * no-op there and blank_dark stays false, so no wake is ever owed.  FBIOBLANK
+     * would need an fb handle this file does not own. */
     if (a == BLANK_DO_BLANK) {
+        if (!hw_backlight_present()) {
+            return;
+        }
         hw_set_backlight_raw(0);
         blank_dark = true;
     } else if (a == BLANK_DO_WAKE || a == BLANK_WAKE_SWALLOW) {
