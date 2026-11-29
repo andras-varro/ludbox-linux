@@ -791,7 +791,7 @@ ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
 
     const ButtonState *b = in->buttons;
     int pick = -1;
-    if (b[BTN_ID_PAUSE].pressed || b[BTN_ID_BACK].pressed)
+    if (b[BTN_ID_PAUSE].pressed || b[BTN_ID_BACK].pressed || b[BTN_ID_CANCEL].pressed)
         pick = cancel;
     else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed)
         pick = dlg->focus;

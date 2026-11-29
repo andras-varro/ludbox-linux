@@ -7,6 +7,9 @@
  *   arca_tap hold X Y MS
  *   arca_tap swipe X1 Y1 X2 Y2 [MS]
  *   arca_tap drag X1 Y1 X2 Y2 HOLD [MS]   press, stay still HOLD ms, then travel
+ *   arca_tap key NAME[,NAME...]   keyboard or pad presses: up down left right enter esc
+ *                             tab space backspace a b x y lb rb start select (no daemon;
+ *                             a throwaway uinput keyboard/pad, shown to the app for ~2.5 s first)
  *   arca_tap status | stop
  *
  * Why a daemon and a re-pointed link: every app opens exactly ONE touch node,
@@ -220,6 +223,102 @@ static int uinput_create(char *node, size_t node_len) {
     }
     if (!node[0]) { ioctl(fd, UI_DEV_DESTROY); close(fd); return -1; }
     return fd;
+}
+
+
+/* ---- key mode: a throwaway keyboard and pad ------------------------------- */
+
+typedef struct { const char *name; int code; bool pad; } KeyAlias;
+static const KeyAlias k_aliases[] = {
+    { "up", KEY_UP, false },       { "down", KEY_DOWN, false },
+    { "left", KEY_LEFT, false },   { "right", KEY_RIGHT, false },
+    { "enter", KEY_ENTER, false }, { "esc", KEY_ESC, false },
+    { "tab", KEY_TAB, false },     { "space", KEY_SPACE, false },
+    { "backspace", KEY_BACKSPACE, false },
+    { "a", BTN_SOUTH, true },  { "b", BTN_EAST, true },
+    { "x", BTN_WEST, true },   { "y", BTN_NORTH, true },
+    { "lb", BTN_TL, true },    { "rb", BTN_TR, true },
+    { "start", BTN_START, true }, { "select", BTN_SELECT, true },
+};
+
+/* A virtual keyboard (the 26 letters make input_scan class it as one) or a
+ * pad (ABS_X/ABS_Y plus BTN_SOUTH). Returns the uinput fd, or -1. */
+static int vdev_create(bool pad) {
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) return -1;
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_EVBIT, EV_SYN);
+    struct uinput_user_dev ud;
+    memset(&ud, 0, sizeof(ud));
+    if (pad) {
+        ioctl(fd, UI_SET_EVBIT, EV_ABS);
+        for (int i = 0; i < (int)(sizeof(k_aliases) / sizeof(k_aliases[0])); i++)
+            if (k_aliases[i].pad) ioctl(fd, UI_SET_KEYBIT, k_aliases[i].code);
+        int axes[] = { ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y };
+        for (int i = 0; i < 4; i++) {
+            ioctl(fd, UI_SET_ABSBIT, axes[i]);
+            ud.absmin[axes[i]] = i < 2 ? -32768 : -1;
+            ud.absmax[axes[i]] = i < 2 ? 32767 : 1;
+        }
+        snprintf(ud.name, sizeof(ud.name), "arca-tap virtual pad");
+    } else {
+        for (int k = 1; k < 128; k++) ioctl(fd, UI_SET_KEYBIT, k);   /* every plain key: letters included */
+        snprintf(ud.name, sizeof(ud.name), "arca-tap virtual keyboard");
+    }
+    ud.id.bustype = BUS_VIRTUAL;
+    if (write(fd, &ud, sizeof(ud)) != (ssize_t)sizeof(ud) || ioctl(fd, UI_DEV_CREATE) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* arca_tap key NAME[,NAME...]  (or several arguments). Needs no daemon: the
+ * devices exist only for this call. Apps notice a new node on their 1 s device
+ * check, so wait for that, send, then let the last release land. */
+static int cmd_key(int argc, char **argv) {
+    int codes[32], is_pad[32], n = 0;
+    for (int i = 2; i < argc; i++) {
+        char buf[160];
+        snprintf(buf, sizeof(buf), "%s", argv[i]);
+        for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
+            bool found = false;
+            for (int a = 0; a < (int)(sizeof(k_aliases) / sizeof(k_aliases[0])); a++)
+                if (strcmp(t, k_aliases[a].name) == 0 && n < 32) {
+                    codes[n] = k_aliases[a].code;  is_pad[n] = k_aliases[a].pad;  n++;  found = true;
+                }
+            if (!found) {
+                fprintf(stderr, "arca_tap: unknown key '%s'\n", t);
+                return 1;
+            }
+        }
+    }
+    if (n == 0) return fail("usage: arca_tap key NAME[,NAME...]  names: up down left right enter esc tab space backspace a b x y lb rb start select");
+    if (!enabled_now()) return fail("REMOTE TAP is off: switch it on in Control Panel > Input");
+    bool want_pad = false, want_kb = false;
+    for (int i = 0; i < n; i++) { if (is_pad[i]) want_pad = true; else want_kb = true; }
+    int kb = want_kb ? vdev_create(false) : -1;
+    int pd = want_pad ? vdev_create(true) : -1;
+    if ((want_kb && kb < 0) || (want_pad && pd < 0)) {
+        if (kb >= 0) close(kb);
+        if (pd >= 0) close(pd);
+        return fail("cannot create the virtual device (is uinput loaded?)");
+    }
+    usleep(2500000);   /* the app's device check runs every second */
+    for (int i = 0; i < n; i++) {
+        int fd = is_pad[i] ? pd : kb;
+        emit(fd, EV_KEY, codes[i], 1);
+        emit(fd, EV_SYN, SYN_REPORT, 0);
+        usleep(120000);
+        emit(fd, EV_KEY, codes[i], 0);
+        emit(fd, EV_SYN, SYN_REPORT, 0);
+        usleep(350000);
+    }
+    usleep(300000);
+    if (kb >= 0) { ioctl(kb, UI_DEV_DESTROY); close(kb); }
+    if (pd >= 0) { ioctl(pd, UI_DEV_DESTROY); close(pd); }
+    return 0;
 }
 
 /* ---- commands the daemon runs ---------------------------------------------- */
@@ -462,6 +561,7 @@ int main(int argc, char **argv) {
     if (argc < 2) return fail("usage: arca_tap start | stop | status | tap X Y | hold X Y MS | swipe X1 Y1 X2 Y2 [MS] | drag X1 Y1 X2 Y2 HOLD [MS]");
     const char *v = argv[1];
     if (strcmp(v, "daemon") == 0) return daemon_main();
+    if (strcmp(v, "key") == 0) return cmd_key(argc, argv);
     if ((strcmp(v, "start") == 0 || strcmp(v, "stop") == 0) && !running_from_copy()) {
         if (strcmp(v, "start") == 0) {
             if (!enabled_now()) return fail("REMOTE TAP is off: switch it on in Control Panel > Input first");

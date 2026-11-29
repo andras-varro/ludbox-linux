@@ -668,7 +668,7 @@ ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y
 
 // Pad / keyboard on an open dialog, edge-triggered on `.pressed`: D-pad /
 // arrows move the focus, A / Space / Enter press the focused button, and
-// Start / Esc or Select / Backspace answer `cancel` (the caller's safe answer,
+// Start / Esc, pad B or Select / Backspace answer `cancel` (the caller's safe answer,
 // e.g. RESUME).  A dialog with no focus adopts button 0, so the frame shows.
 // Hides the dialog on an answer, like modal_dialog_update().  Call both.
 ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,

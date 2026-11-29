@@ -64,6 +64,14 @@ int main(void) {
     in = press(BTN_ID_BACK);
     CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_BTN0, "BACK answers cancel");
 
+    /* Pad B latches RUN and CANCEL together; it backs out like Esc. */
+    open_dialog(&d, 2);
+    modal_dialog_set_focus(&d, 1);
+    in = press(BTN_ID_CANCEL);
+    in.buttons[BTN_ID_RUN].pressed = true;
+    CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_BTN0 && !d.active,
+          "pad B answers cancel, not the focus");
+
     /* Three stacked buttons (brick_breaker): DOWN steps, UP wraps. */
     open_dialog(&d, 3);
     in = press(BTN_ID_DOWN);
