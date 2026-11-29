@@ -73,7 +73,7 @@ done
 OUT_DIR="${OUT_DIR:-${WORK_DIR}/out}"
 KERNEL_DIR="${WORK_DIR}/linux-${KERNEL_COMMIT}"
 KERNEL_TARBALL="${DL_DIR}/linux-${KERNEL_COMMIT}.tar.gz"
-KMAKE=(make -C "$KERNEL_DIR" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE")
+KMAKE=(make -C "$KERNEL_DIR" "ARCH=$ARCH" "CROSS_COMPILE=$CROSS_COMPILE")
 
 echo "[0/6] Checking prerequisites..."
 missing=0
