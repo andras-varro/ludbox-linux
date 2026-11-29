@@ -219,7 +219,9 @@ arca_ssh_keygen() {
 
     mkdir -p "$ssh_dir" || return 1
     chmod 700 "$ssh_dir" || return 1
-    ssh-keygen -t ed25519 -N '' -C "arca-$(id -un)@$(hostname 2>/dev/null || echo host)" \
+    # A fixed comment: the key goes onto every unit's authorized_keys and into
+    # backups, so it must not carry the builder's user or host name.
+    ssh-keygen -t ed25519 -N '' -C "arca-deploy" \
         -f "$key" >/dev/null 2>&1 || {
         arca_ssh_say "arca_ssh_keygen: ssh-keygen failed"
         return 1

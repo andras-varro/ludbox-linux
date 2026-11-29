@@ -660,6 +660,9 @@ else
     else
         bad "F9 the key is ed25519"
     fi
+    GEN_COMMENT=$(awk '{print $3}' "$GEN_HOME/.ssh/id_ed25519.pub" 2>/dev/null)
+    assert_eq "arca-deploy" "$GEN_COMMENT" \
+        "F9b the key comment is fixed, naming no user or host"
     # ⚠️ No passphrase, tested by USING it: `ssh-keygen -y` reads the private key and
     # would prompt (and, with stdin closed, fail) if one were set. Grepping the file
     # for "ENCRYPTED" would pass against a key with an empty-string passphrase.
