@@ -244,7 +244,14 @@ static void seed_mouse_buttons(int fd, bool *btn) {
     btn[2] = input_caps_test(keys, BTN_MIDDLE);
 }
 
-static void latch_key(bool *latched, int code, bool down);
+static void latch_key(bool *latched, bool *down_ev, int code, bool down);
+
+/* Sets a button's level; a down also marks it for this poll (down_ev may be
+ * NULL where the caller is a snapshot, not an event). */
+static void set_latch(bool *latched, bool *down_ev, int id, bool down) {
+    latched[id] = down;
+    if (down && down_ev) down_ev[id] = true;
+}
 
 /* The same, for the latched buttons, after a rescan has reopened every node:
  * each device's levels go into its own slot's bucket.  Only ever ORs a level
@@ -266,7 +273,7 @@ static void seed_latched_levels(GamepadManager *gm) {
         memset(keys, 0, sizeof(keys));
         if (fd < 0 || ioctl(fd, EVIOCGKEY(sizeof(keys)), keys) < 0) continue;
         for (int code = 0; code <= KEY_MAX; code++)
-            if (input_caps_test(keys, code)) latch_key(latched, code, true);
+            if (input_caps_test(keys, code)) latch_key(latched, NULL, code, true);
     }
 
     for (int p = 0; p < GAMEPAD_MAX_PADS; p++) {
@@ -789,6 +796,7 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
     GamepadButtonMap *m = &gm->button_map;
     int b = bucket_of(gm->pad_slot[p]);
     bool *latched = gm->held_latched[b];
+    bool *down_ev = gm->held_down_ev[b];
     int *axis = gm->bucket_axis[b];
     InputSynDrop sd = { false, false };
 
@@ -827,13 +835,13 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
                 axis[3] = pad_axis_value(gm, p, code, ev.value);
             /* D-pad horizontal */
             else if (code == m->hat_x_axis) {
-                latched[BTN_ID_LEFT]  = (ev.value < 0);
-                latched[BTN_ID_RIGHT] = (ev.value > 0);
+                set_latch(latched, down_ev, BTN_ID_LEFT, ev.value < 0);
+                set_latch(latched, down_ev, BTN_ID_RIGHT, ev.value > 0);
             }
             /* D-pad vertical */
             else if (code == m->hat_y_axis) {
-                latched[BTN_ID_UP]   = (ev.value < 0);
-                latched[BTN_ID_DOWN] = (ev.value > 0);
+                set_latch(latched, down_ev, BTN_ID_UP, ev.value < 0);
+                set_latch(latched, down_ev, BTN_ID_DOWN, ev.value > 0);
             }
         } else if (ev.type == EV_KEY) {
             bool down = (ev.value != 0);
@@ -843,19 +851,19 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
             int code = input_pad_key((InputPadLayout)gm->pad_layout[p], ev.code);
 
             if (code == m->btn_jump)
-                latched[BTN_ID_JUMP] = down;
+                set_latch(latched, down_ev, BTN_ID_JUMP, down);
             else if (code == m->btn_run)
-                { latched[BTN_ID_RUN] = down; latched[BTN_ID_CANCEL] = down; }
+                { set_latch(latched, down_ev, BTN_ID_RUN, down); set_latch(latched, down_ev, BTN_ID_CANCEL, down); }
             else if (code == m->btn_action)
-                latched[BTN_ID_ACTION] = down;
+                set_latch(latched, down_ev, BTN_ID_ACTION, down);
             else if (code == m->btn_pause)
-                latched[BTN_ID_PAUSE] = down;
+                set_latch(latched, down_ev, BTN_ID_PAUSE, down);
             else if (code == m->btn_back)
-                latched[BTN_ID_BACK] = down;
+                set_latch(latched, down_ev, BTN_ID_BACK, down);
             else if (code == BTN_TR)
-                latched[BTN_ID_NEXT] = down;
+                set_latch(latched, down_ev, BTN_ID_NEXT, down);
             else if (code == BTN_TL)
-                latched[BTN_ID_PREV] = down;
+                set_latch(latched, down_ev, BTN_ID_PREV, down);
         }
     }
     if (read_gone(r)) {
@@ -916,54 +924,54 @@ static void merge_stick_dpad(int lx, int ly, bool *derived) {
 
 /* ── Read keyboard events (each keyboard into its own slot's latches) ───── */
 /* down: value 1 = press, 2 = repeat, 0 = release */
-static void latch_key(bool *latched, int code, bool down) {
+static void latch_key(bool *latched, bool *down_ev, int code, bool down) {
     switch (code) {
         case KEY_UP:
         case KEY_W:
-            latched[BTN_ID_UP] = down;
+            set_latch(latched, down_ev, BTN_ID_UP, down);
             break;
         case KEY_DOWN:
         case KEY_S:
-            latched[BTN_ID_DOWN] = down;
+            set_latch(latched, down_ev, BTN_ID_DOWN, down);
             break;
         case KEY_LEFT:
         case KEY_A:
-            latched[BTN_ID_LEFT] = down;
+            set_latch(latched, down_ev, BTN_ID_LEFT, down);
             break;
         case KEY_RIGHT:
         case KEY_D:
-            latched[BTN_ID_RIGHT] = down;
+            set_latch(latched, down_ev, BTN_ID_RIGHT, down);
             break;
         case KEY_SPACE:
-            latched[BTN_ID_JUMP] = down;
+            set_latch(latched, down_ev, BTN_ID_JUMP, down);
             break;
         case KEY_LEFTSHIFT:
         case KEY_RIGHTSHIFT:
-            latched[BTN_ID_RUN] = down;
+            set_latch(latched, down_ev, BTN_ID_RUN, down);
             break;
         case KEY_ENTER:
-            latched[BTN_ID_ACTION] = down;
+            set_latch(latched, down_ev, BTN_ID_ACTION, down);
             break;
         case KEY_ESC:
-            latched[BTN_ID_PAUSE] = down;
+            set_latch(latched, down_ev, BTN_ID_PAUSE, down);
             break;
         case KEY_BACKSPACE:
-            latched[BTN_ID_BACK] = down;
+            set_latch(latched, down_ev, BTN_ID_BACK, down);
             break;
         case KEY_PAGEUP:
-            latched[BTN_ID_PGUP] = down;
+            set_latch(latched, down_ev, BTN_ID_PGUP, down);
             break;
         case KEY_PAGEDOWN:
-            latched[BTN_ID_PGDN] = down;
+            set_latch(latched, down_ev, BTN_ID_PGDN, down);
             break;
         case KEY_HOME:
-            latched[BTN_ID_HOME] = down;
+            set_latch(latched, down_ev, BTN_ID_HOME, down);
             break;
         case KEY_TAB:
-            latched[BTN_ID_NEXT] = down;
+            set_latch(latched, down_ev, BTN_ID_NEXT, down);
             break;
         case KEY_END:
-            latched[BTN_ID_END] = down;
+            set_latch(latched, down_ev, BTN_ID_END, down);
             break;
         default:
             break;
@@ -1064,15 +1072,15 @@ static void poll_media(GamepadManager *gm) {
  * keyboard: the typed-key queue and the latch.  In text entry a W/A/S/D/Space
  * press is a character, not a button; its release still goes through, so a key
  * held across the switch does not stay latched. */
-static void keyboard_key_event(GamepadManager *gm, bool *latched, int code, int value) {
+static void keyboard_key_event(GamepadManager *gm, bool *latched, bool *down_ev, int code, int value) {
     note_typed_key(gm, code, value);
     note_media_key(gm, code, value);
     if (!(gm->text_entry && value != 0 && text_shadowed_key(code)))
-        latch_key(latched, code, value != 0);
+        latch_key(latched, down_ev, code, value != 0);
 }
 
 /* True: SYN_DROPPED, the latches may be stale (see poll_gamepad). */
-static bool poll_keyboard_fd(GamepadManager *gm, int *fd, bool *latched) {
+static bool poll_keyboard_fd(GamepadManager *gm, int *fd, bool *latched, bool *down_ev) {
     struct input_event ev;
     InputSynDrop sd = { false, false };
     ssize_t r;
@@ -1085,7 +1093,7 @@ static bool poll_keyboard_fd(GamepadManager *gm, int *fd, bool *latched) {
                 continue;
             }
             hw_blank_keepalive();
-            keyboard_key_event(gm, latched, ev.code, ev.value);
+            keyboard_key_event(gm, latched, down_ev, ev.code, ev.value);
         }
     }
     if (read_gone(r)) {
@@ -1100,7 +1108,8 @@ static bool poll_keyboard(GamepadManager *gm) {
     for (int k = 0; k < gm->keyboard_count; k++)
         if (gm->keyboard_fds[k] >= 0)
             lost |= poll_keyboard_fd(gm, &gm->keyboard_fds[k],
-                                     gm->held_latched[bucket_of(gm->keyboard_slot[k])]);
+                                     gm->held_latched[bucket_of(gm->keyboard_slot[k])],
+                                     gm->held_down_ev[bucket_of(gm->keyboard_slot[k])]);
     return lost;
 }
 
@@ -1156,10 +1165,11 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
                     btn[2] = down;
                 else {
                     bool *lat = gm->held_latched[bucket_of(gm->mouse_slot[k])];
+                    bool *dev = gm->held_down_ev[bucket_of(gm->mouse_slot[k])];
                     if (gm->mouse_keys[k])   /* a keyboard+touchpad combo node */
-                        keyboard_key_event(gm, lat, ev.code, ev.value);
+                        keyboard_key_event(gm, lat, dev, ev.code, ev.value);
                     else
-                        latch_key(lat, ev.code, down);   /* its partner node's keys */
+                        latch_key(lat, dev, ev.code, down);   /* its partner node's keys */
                 }
             }
             /* SYN_REPORT ignored — we batch all events in the read loop */
@@ -1273,12 +1283,13 @@ static void poll_touch(GamepadManager *gm, bool *derived,
 }
 
 /* ── Edge detection (abstract buttons) ──────────────────────────────────── */
-static void compute_edges(bool *prev_held, InputState *state) {
+static void compute_edges(bool *prev_held, const bool *tapped, InputState *state) {
     for (int i = 0; i < BTN_ID_COUNT; i++) {
         bool now  = state->buttons[i].held;
         bool prev = prev_held[i];
-        state->buttons[i].pressed  = (now && !prev);
-        state->buttons[i].released = (!now && prev);
+        bool tap = tapped[i] && !now && !prev;   /* down and up within one poll */
+        state->buttons[i].pressed  = (now && !prev) || tap;
+        state->buttons[i].released = (!now && prev) || tap;
         prev_held[i] = now;
     }
 }
@@ -1324,7 +1335,7 @@ static void build_players(GamepadManager *gm) {
             ps->buttons[i].held = gm->held_latched[s][i] || derived[i];
         ps->axis_lx = axis[0]; ps->axis_ly = axis[1];
         ps->axis_rx = axis[2]; ps->axis_ry = axis[3];
-        compute_edges(gm->player_prev[s], ps);
+        compute_edges(gm->player_prev[s], gm->held_down_ev[s], ps);
     }
     for (int p = 0; p < GAMEPAD_MAX_PADS; p++)
         if (gm->pad_fds[p] >= 0 && gm->pad_slot[p] >= 0)
@@ -1347,6 +1358,7 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
 
     /* Read from each input source */
     hw_blank_poll();
+    memset(gm->held_down_ev, 0, sizeof(gm->held_down_ev));
     bool lost = poll_gamepads(gm);    /* latches keys/hat, updates the axes */
     for (int b = 0; b < GAMEPAD_BUCKETS; b++)       /* a held stick is activity */
         for (int i = 0; i < 4; i++)
@@ -1369,12 +1381,15 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
     /* Any device: every bucket's latches and stick, each stick merged into
      * the D-pad on its own (after poll_gamepads: needs this frame's axes). */
     bool latched[BTN_ID_COUNT];
+    bool tapped[BTN_ID_COUNT];
+    memset(tapped, 0, sizeof(tapped));
     memset(latched, 0, sizeof(latched));
     state->axis_lx = state->axis_ly = state->axis_rx = state->axis_ry = 0;
     for (int b = 0; b < GAMEPAD_BUCKETS; b++) {
         const int *axis = gm->bucket_axis[b];
         for (int i = 0; i < BTN_ID_COUNT; i++)
             latched[i] = latched[i] || gm->held_latched[b][i];
+        for (int i = 0; i < BTN_ID_COUNT; i++) tapped[i] = tapped[i] || gm->held_down_ev[b][i];
         merge_stick_dpad(axis[0], axis[1], derived);
         state->axis_lx = stronger(state->axis_lx, axis[0]);
         state->axis_ly = stronger(state->axis_ly, axis[1]);
@@ -1388,7 +1403,7 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
         state->buttons[i].held = latched[i] || derived[i];
 
     /* Compute pressed/released edges */
-    compute_edges(gm->prev_held, state);
+    compute_edges(gm->prev_held, tapped, state);
     compute_mouse_edges(gm, state);
     build_players(gm);
 }

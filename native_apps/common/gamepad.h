@@ -237,6 +237,11 @@ typedef struct {
      * deliberately NOT in here: they are rebuilt per frame, which is what
      * stops them latching. */
     bool held_latched[GAMEPAD_BUCKETS][BTN_ID_COUNT];
+    /* Per bucket, the buttons a down event latched during this poll.  A press
+     * and release both inside one poll leave the level unchanged at the poll
+     * boundary, so this is what gives such a tap its press and release.
+     * Cleared at the start of every gamepad_poll(). */
+    bool held_down_ev[GAMEPAD_BUCKETS][BTN_ID_COUNT];
     /* Each bucket's stick positions (lx, ly, rx, ry), kept across a rescan
      * (an unmoved stick sends no event on the reopened node) and zeroed while
      * no pad of that bucket is open. */

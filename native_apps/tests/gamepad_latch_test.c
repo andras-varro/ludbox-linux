@@ -474,11 +474,73 @@ static void test_two_mice_two_keyboards(void) {
     expect_bool("close actually closed the fds", close(m1b) < 0 && close(k0) < 0, true);
 }
 
+/* ═══ 9. A tap shorter than the poll interval is still one press and release ═══
+ * A key or pad button that goes down and up between two gamepad_poll() calls
+ * leaves no level to see; the press and the release must both come out, once,
+ * on that poll, and not again on the next. */
+static void tap_check(const InputState *st, const char *who) {
+    char what[96];
+    snprintf(what, sizeof(what), "%s tap: JUMP not held after the poll", who);
+    expect_bool(what, st->buttons[BTN_ID_JUMP].held, false);
+    snprintf(what, sizeof(what), "%s tap: JUMP pressed on that poll", who);
+    expect_bool(what, st->buttons[BTN_ID_JUMP].pressed, true);
+    snprintf(what, sizeof(what), "%s tap: JUMP released on that poll", who);
+    expect_bool(what, st->buttons[BTN_ID_JUMP].released, true);
+}
+
+static void test_quick_tap_in_one_poll(void) {
+    printf("\nA tap between two polls: pressed and released once, on that poll\n");
+
+    GamepadManager gm;
+    InputState st;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+
+    /* (a) a pad button: down and up both read in one poll */
+    int pfd = fake_fd();
+    gm.gamepad_fd = pfd;
+    feed(pfd, EV_KEY, BTN_SOUTH, 1);
+    feed(pfd, EV_KEY, BTN_SOUTH, 0);
+    rewind_fd(pfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    tap_check(&st, "pad");
+
+    gamepad_poll(&gm, &st, 0, 0, false);   /* nothing to read */
+    expect_bool("pad tap: no second press on the next poll", st.buttons[BTN_ID_JUMP].pressed, false);
+    expect_bool("pad tap: no second release on the next poll", st.buttons[BTN_ID_JUMP].released, false);
+
+    /* (b) a keyboard key, same shape */
+    int kfd = fake_fd();
+    gm.keyboard_fds[0] = kfd;
+    gm.keyboard_count = 1;
+    feed(kfd, EV_KEY, KEY_SPACE, 1);
+    feed(kfd, EV_KEY, KEY_SPACE, 0);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    tap_check(&st, "keyboard");
+
+    gamepad_poll(&gm, &st, 0, 0, false);   /* nothing to read */
+    expect_bool("keyboard tap: no second press on the next poll", st.buttons[BTN_ID_JUMP].pressed, false);
+    expect_bool("keyboard tap: no second release on the next poll", st.buttons[BTN_ID_JUMP].released, false);
+
+    /* (c) negative control: a press that is still held at the poll is a
+     * press with no release, and it stays held */
+    feed(kfd, EV_KEY, KEY_SPACE, 1);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("held key: JUMP held", st.buttons[BTN_ID_JUMP].held, true);
+    expect_bool("held key: JUMP pressed once", st.buttons[BTN_ID_JUMP].pressed, true);
+    expect_bool("held key: JUMP not released", st.buttons[BTN_ID_JUMP].released, false);
+
+    gamepad_close(&gm);
+}
+
 int main(void) {
     printf("gamepad held-state regression (latched events vs per-frame positions)\n");
 
     test_touch_region_releases();
     test_key_and_hat_latch();
+    test_quick_tap_in_one_poll();
     test_stick_releases();
     test_unplug_clears();
     test_sources_or_together();
