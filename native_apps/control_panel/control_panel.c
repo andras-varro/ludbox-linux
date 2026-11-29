@@ -507,6 +507,15 @@ static int focus_collect(AppState *state, UiRect *out, const void **ctx,
     return n;
 }
 
+/* The body focus a page's bar pane hands back to (-1: none yet this view). */
+static int page_body_from = -1;
+
+/* A page's first focus: the body's top-left, or the bar's when it has no body. */
+static int page_body_first(const UiRect *r, int n, int bar_n) {
+    return n > bar_n ? bar_n + ui_focus_first(r + bar_n, n - bar_n)
+                     : ui_focus_first(r, n);
+}
+
 static bool rect_eq(const UiRect *a, const UiRect *b) {
     return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
 }
@@ -546,10 +555,15 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
         focus_idx = confirm_dialog.focus;
         fire = activate;
     } else {
+        /* A page: the bar (BACK, the title drop-down) is r[0..bar_n), its own
+         * pane like home's; arrows stay in the pane they are in. */
+        int bar_n = focus_page_base;
+        bool has_body = n > bar_n;
         if (new_view) {                     /* a new page: start it fresh */
             focus_idx = -1;
+            page_body_from = -1;
             if (focus_shown)
-                focus_idx = ui_focus_first(r, n);
+                focus_idx = page_body_first(r, n, bar_n);
         } else if (focus_idx >= 0 &&
                    (focus_idx >= n || n != focus_n)) {
             /* The list grew or shrank (a device row came or went, a button
@@ -558,10 +572,25 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
              * somewhere else. */
             focus_idx = ui_focus_nearest(r, n, &focus_rect);
         }
-        if (dir >= 0 && n > 0) {
+        bool in_bar = focus_idx >= 0 && focus_idx < bar_n;
+        if ((pane != 0 || (bar_back && in_bar)) && n > 0) {
+            if (in_bar && has_body) {        /* bar -> where the body was left */
+                focus_idx = page_body_from >= bar_n && page_body_from < n
+                          ? page_body_from : page_body_first(r, n, bar_n);
+            } else if (!in_bar && pane != 0) {   /* body -> BACK */
+                if (focus_idx >= bar_n) page_body_from = focus_idx;
+                focus_idx = 0;
+            }
+            focus_shown = true;
+        } else if (dir >= 0 && n > 0) {
             if (!focus_shown || focus_idx < 0) {
                 focus_shown = true;
-                if (focus_idx < 0) focus_idx = ui_focus_first(r, n);
+                if (focus_idx < 0) focus_idx = page_body_first(r, n, bar_n);
+            } else if (in_bar) {
+                focus_idx = (dir == UI_DIR_DOWN && has_body)
+                          ? (page_body_from >= bar_n && page_body_from < n
+                             ? page_body_from : page_body_first(r, n, bar_n))
+                          : ui_focus_move(r, bar_n, focus_idx, (UiDir)dir);
             } else if ((dir == UI_DIR_LEFT || dir == UI_DIR_RIGHT) &&
                        state->page->focus_nudge &&
                        focus_idx >= focus_page_base &&
@@ -572,7 +601,8 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
                  * ring stays, the page repaints. */
                 state->page_dirty = true;
             } else {
-                focus_idx = ui_focus_move(r, n, focus_idx, (UiDir)dir);
+                focus_idx = bar_n + ui_focus_move(r + bar_n, n - bar_n,
+                                                  focus_idx - bar_n, (UiDir)dir);
             }
         }
         fire = activate && focus_shown;
@@ -1121,11 +1151,16 @@ int main(int argc, char *argv[]) {
                                            kb[BTN_ID_LEFT].pressed,
                                            kb[BTN_ID_RIGHT].pressed);
         bool key_act  = kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
-        bool key_back = kb[BTN_ID_BACK].pressed   || kb[BTN_ID_PAUSE].pressed;
+        bool key_back = kb[BTN_ID_BACK].pressed   || kb[BTN_ID_PAUSE].pressed
+                        || kb[BTN_ID_CANCEL].pressed;          /* pad B */
         int  key_pane = kb[BTN_ID_NEXT].pressed ? 1 : kb[BTN_ID_PREV].pressed ? -1 : 0;
-        /* On home the bar is a pane (LB/RB/Tab); Back there returns to the grid. */
-        bool bar_back = key_back && !state.page && state.confirm_action == CONFIRM_NONE
-                        && focus_shown && home_focus.sel < -1;
+        /* The bar is a pane (LB/RB/Tab) on home and on a page; Back with the
+         * ring in it returns to the grid / the page body instead of leaving. */
+        bool in_bar = !state.page ? home_focus.sel < -1
+                    : focus_ctx == state.page && focus_idx >= 0
+                      && focus_idx < focus_page_base && focus_n > focus_page_base;
+        bool bar_back = key_back && state.confirm_action == CONFIRM_NONE
+                        && focus_shown && in_bar;
         if (bar_back) key_back = false;
 
         /* The mouse: motion moves the arrow, a left click becomes this
