@@ -12,6 +12,9 @@ display_default_lcd=1
 # Always create the framebuffer, even when no display answers at power-on (a TV that is off or on another
 # input): without a display the firmware passes fbwidth=0 and there is no /dev/fb0 until the next boot.
 hdmi_force_hotplug=1
+# Screen blanking (common/hardware.c, no backlight node here) sends FB_BLANK_POWERDOWN: with this the
+# firmware switches HDMI off rather than showing black, so a TV can go to standby.
+hdmi_blanking=1
 framebuffer_width=800
 framebuffer_height=480
 framebuffer_depth=32

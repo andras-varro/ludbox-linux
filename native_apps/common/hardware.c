@@ -9,6 +9,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <sys/ioctl.h>
+#include <linux/fb.h>
 
 
 /* ── Config cache ───────────────────────────────────────────────────────── */
@@ -447,25 +449,41 @@ static int blank_raw_backlight(void) {
     return atoi(buf);
 }
 
+/* A board with no backlight node (HDMI: a Pi) blanks the display through the
+ * framebuffer instead: FB_BLANK_POWERDOWN, which the Pi firmware turns into
+ * HDMI off with hdmi_blanking=1 in config.txt.  A short-lived fd of our own,
+ * so no caller has to hand one in.  Never used where a backlight node exists
+ * (rw20), so that path is unchanged.  False when the ioctl is refused. */
+static bool blank_fb(bool dark) {
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return false;
+    int r = ioctl(fd, FBIOBLANK, dark ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK);
+    close(fd);
+    return r == 0;
+}
+
 static void blank_wake_panel(void) {
-    hw_set_backlight(100);          /* scaled by the configured level */
+    if (hw_backlight_present())
+        hw_set_backlight(100);      /* scaled by the configured level */
+    else
+        blank_fb(false);
     blank_dark = false;
 }
 
 /* A process starts with a lit panel: whatever blanked it before (a crashed app,
- * or the process that exited while we waited) is not this process's state. */
+ * or the process that exited while we waited) is not this process's state.
+ * Without a backlight the blank state cannot be read back, so unblank always. */
 static void blank_resume(long long now) {
     blank_last_in_ms = now;
-    if (blank_raw_backlight() == 0) blank_wake_panel();
+    if (!hw_backlight_present()) blank_fb(false);
+    else if (blank_raw_backlight() == 0) blank_wake_panel();
     blank_dark = false;
 }
 
 static void blank_apply(BlankAction a) {
-    /* A board with no backlight node (HDMI) cannot dim the panel: blanking is a
-     * no-op there and blank_dark stays false, so no wake is ever owed.  FBIOBLANK
-     * would need an fb handle this file does not own. */
     if (a == BLANK_DO_BLANK) {
         if (!hw_backlight_present()) {
+            if (blank_fb(true)) blank_dark = true;   /* refused: stay lit, owe no wake */
             return;
         }
         hw_set_backlight_raw(0);
