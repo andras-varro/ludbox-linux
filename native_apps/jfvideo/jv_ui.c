@@ -4,6 +4,7 @@
  * pad / keyboard (ui_zone pane cycle) reach one dispatch function, act().
  */
 #include "jv_ui.h"
+#include "focus_ring.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -752,8 +753,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
 
 static void ring(JvUi *ui, UiRect r)
 {
-    fb_draw_rect(ui->fb, r.x - 2, r.y - 2, r.w + 4, r.h + 4, RING);
-    fb_draw_rect(ui->fb, r.x - 3, r.y - 3, r.w + 6, r.h + 6, RING);
+    ui_focus_ring(ui->fb, r.x, r.y, r.w, r.h, 4, true);
 }
 
 static void draw_btn(JvUi *ui, UiRect r, const char *text, int scale, uint32_t bg)

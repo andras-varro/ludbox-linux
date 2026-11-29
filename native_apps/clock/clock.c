@@ -26,6 +26,7 @@
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/focus_ring.h"
 #include "../common/gamepad.h"
 #include "../common/pointer.h"
 #include "../common/start_menu.h"
@@ -254,9 +255,9 @@ static void alarm_draw(const AlarmLayout *L, int sel)
     centered("ALARM", SCREEN_VISIBLE_TOP + 10, 5, COLOR_WHITE);
     for (int i = 0; i < A_ROWS; i++) {
         const UiRect *r = &L->row[i];
-        uint32_t edge = (i == sel) ? RGB(255, 200, 60) : RGB(110, 110, 110);
+        uint32_t edge = RGB(110, 110, 110);
         fb_draw_rect(fb, r->x, r->y, r->w, r->h, edge);
-        if (i == sel) fb_draw_rect(fb, r->x + 1, r->y + 1, r->w - 2, r->h - 2, edge);
+        if (i == sel) ui_focus_ring(fb, r->x, r->y, r->w, r->h, 0, false);
         char t[40];
         if (i == A_TOGGLE) {
             snprintf(t, sizeof t, g_set.alarm_on ? "ALARM ON" : "ALARM OFF");
@@ -374,9 +375,9 @@ static void dimset_draw(const DimSetLayout *L, int sel, int start, int end)
     centered("DIM TIME", SCREEN_VISIBLE_TOP + 6, 5, COLOR_WHITE);
     for (int i = 0; i < N_ROWS; i++) {
         const UiRect *r = &L->row[i];
-        uint32_t edge = (i == sel) ? RGB(255, 200, 60) : RGB(110, 110, 110);
+        uint32_t edge = RGB(110, 110, 110);
         fb_draw_rect(fb, r->x, r->y, r->w, r->h, edge);
-        if (i == sel) fb_draw_rect(fb, r->x + 1, r->y + 1, r->w - 2, r->h - 2, edge);
+        if (i == sel) ui_focus_ring(fb, r->x, r->y, r->w, r->h, 0, false);
         char t[40];
         if (i == N_DONE) {
             fb_draw_text(fb, r->x + (r->w - text_measure_width("DONE", 3)) / 2, r->y + 14, "DONE", COLOR_WHITE, 3);
@@ -480,9 +481,9 @@ static void dim_draw(const UiRect row[D_ROWS], int sel)
     centered("NIGHT DIM", SCREEN_VISIBLE_TOP + 10, 5, COLOR_WHITE);
     for (int i = 0; i < D_ROWS; i++) {
         const UiRect *r = &row[i];
-        uint32_t edge = (i == sel) ? RGB(255, 200, 60) : RGB(110, 110, 110);
+        uint32_t edge = RGB(110, 110, 110);
         fb_draw_rect(fb, r->x, r->y, r->w, r->h, edge);
-        if (i == sel) fb_draw_rect(fb, r->x + 1, r->y + 1, r->w - 2, r->h - 2, edge);
+        if (i == sel) ui_focus_ring(fb, r->x, r->y, r->w, r->h, 0, false);
         uint32_t c = (i == dim_current_row()) ? RGB(110, 230, 120) : COLOR_WHITE;   /* the mode in force is green */
         fb_draw_text(fb, r->x + (r->w - text_measure_width(NAME[i], 3)) / 2, r->y + 16, NAME[i], c, 3);
     }

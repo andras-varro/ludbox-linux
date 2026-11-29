@@ -1,5 +1,6 @@
 /* eq_panel.c — the equaliser panel widget; see eq_panel.h.  Integer layout math only. */
 #include "eq_panel.h"
+#include "focus_ring.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -388,8 +389,7 @@ EqPanelEvent eq_panel_input(EqPanel *p, const TouchState *ts, const InputState *
 
 static void ring(Framebuffer *fb, UiRect r)
 {
-    fb_draw_rect(fb, r.x - 2, r.y - 2, r.w + 4, r.h + 4, COLOR_YELLOW);
-    fb_draw_rect(fb, r.x - 3, r.y - 3, r.w + 6, r.h + 6, COLOR_YELLOW);
+    ui_focus_ring(fb, r.x, r.y, r.w, r.h, 4, true);
 }
 
 static void draw_buttons(EqPanel *p, Framebuffer *fb)

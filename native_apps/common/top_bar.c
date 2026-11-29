@@ -3,6 +3,7 @@
 #include "status_line.h"
 #include "config.h"
 #include "icon_grid.h"
+#include "focus_ring.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -320,5 +321,7 @@ void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which) {
     if (which == TB_NONE) return;
     UiRect r = top_bar_ring_rect(L, which);
     if (r.w <= 0) return;
-    icon_grid_draw_ring_r(fb, r.x, r.y, r.w, r.h, TOP_BAR_RING_RADIUS);
+    /* inset mode: the ring lies inside r, clear of the screen edge */
+    ui_focus_ring(fb, r.x - FOCUS_RING_GAP, r.y - FOCUS_RING_GAP, r.w + 2 * FOCUS_RING_GAP,
+                  r.h + 2 * FOCUS_RING_GAP, TOP_BAR_RING_RADIUS, false);
 }

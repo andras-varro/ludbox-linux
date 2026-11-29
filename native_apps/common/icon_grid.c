@@ -4,6 +4,7 @@
  */
 #include "icon_grid.h"
 #include "common.h"
+#include "focus_ring.h"
 #include "ppm.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,6 @@
 #define TILE_BG         RGB(45, 45, 60)
 #define TILE_BORDER     RGB(70, 70, 90)
 #define TILE_HL_BG      RGB(65, 65, 85)
-#define TILE_SEL_BORDER RGB(0, 220, 255)
 #define LABEL_COLOR     RGB(220, 220, 220)
 #define DOT_ACTIVE      RGB(200, 200, 220)
 #define DOT_INACTIVE    RGB(80, 80, 100)
@@ -132,12 +132,7 @@ void icon_grid_draw_ring(Framebuffer *fb, int x, int y, int w, int h) {
 }
 
 void icon_grid_draw_ring_r(Framebuffer *fb, int x, int y, int w, int h, int radius) {
-    int bw = 3;
-    if (radius > (h >> 1)) radius = h >> 1;     /* a short widget: no corner overlap */
-    for (int b = 0; b < bw; b++)
-        fb_draw_rounded_rect(fb, x - bw + b, y - bw + b,
-                             w + 2 * (bw - b), h + 2 * (bw - b),
-                             radius + bw - b, TILE_SEL_BORDER);
+    ui_focus_ring(fb, x, y, w, h, radius, true);
 }
 
 void icon_grid_draw_selection(Framebuffer *fb, const IconGrid *g, int tx, int ty) {

@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "icons.h"
+#include "focus_ring.h"
 #include "jf_app.h"
 #include "jf_art.h"
 #include "jf_fmt_icon.h"
@@ -1428,8 +1429,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
 
 static void ring(JfUi *ui, UiRect r)
 {
-    fb_draw_rect(ui->fb, r.x - 2, r.y - 2, r.w + 4, r.h + 4, RING);
-    fb_draw_rect(ui->fb, r.x - 3, r.y - 3, r.w + 6, r.h + 6, RING);
+    ui_focus_ring(ui->fb, r.x, r.y, r.w, r.h, 4, true);
 }
 
 /* The header count.  The artist folder's list holds albums and then tracks from other artists' albums, and the server's total

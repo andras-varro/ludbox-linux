@@ -10,6 +10,7 @@
  */
 #include "start_menu.h"
 #include "common.h"
+#include "focus_ring.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -581,21 +582,18 @@ void start_menu_draw(StartMenu *m, Framebuffer *fb)
     if (m->instructions[0])
         sm_draw_block(fb, cx, m->inst_y, m->instructions, COLOR_WHITE, WELCOME_INST_SCALE);
 
-    int bw = text_measure_width(">", SM_ENTRY_SCALE);
     for (int i = 0; i < m->count; i++) {
         const UiRect *r = &m->rect[i];
         char s[96];
         sm_entry_text(&m->entries[i], s, sizeof(s));
         uint32_t col = m->entries[i].disabled ? SM_COLOR_GREY
                      : i == m->pressed        ? COLOR_CYAN
-                     : i == m->sel            ? BTN_COLOR_HIGHLIGHT
                      :                          COLOR_WHITE;
         int rcx = r->x + r->w / 2, rcy = r->y + r->h / 2;
         text_draw_centered(fb, rcx, rcy, s, col, SM_ENTRY_SCALE);
-        if (i == m->sel && m->shown && m->marker_on) {
+        if (i == m->sel && m->shown) {
             int half = text_measure_width(s, SM_ENTRY_SCALE) / 2;
-            text_draw_centered(fb, rcx - half - SM_BRACKET_GAP - bw / 2, rcy, ">", col, SM_ENTRY_SCALE);
-            text_draw_centered(fb, rcx + half + SM_BRACKET_GAP + bw / 2, rcy, "<", col, SM_ENTRY_SCALE);
+            ui_focus_ring(fb, rcx - half - SM_BRACKET_GAP, r->y, 2 * (half + SM_BRACKET_GAP), r->h, 8, false);
         }
     }
 

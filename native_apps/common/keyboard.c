@@ -9,6 +9,7 @@
 #include "common.h"
 #include "term_keymap.h"
 #include "pointer.h"
+#include "focus_ring.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -498,9 +499,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             if (gm) {
                 if (focus_shown) {
                     const Button *fbtn = (frow < 0) ? &btn_eye : (frow == rows) ? act_btn[fcol] : &letter_btns[frow][fcol];
-                    for (int k = 0; k < 3; k++)
-                        fb_draw_rect(fb, fbtn->x - k, fbtn->y - k,
-                                     fbtn->width + 2 * k, fbtn->height + 2 * k, COLOR_YELLOW);
+                    ui_focus_ring(fb, fbtn->x, fbtn->y, fbtn->width, fbtn->height, 4, false);
                 }
                 int hy = action_y + btn_h + 8;
                 if (hy + 10 <= SCREEN_VISIBLE_BOTTOM)

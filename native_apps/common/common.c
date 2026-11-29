@@ -3,6 +3,7 @@
  */
 
 #include "common.h"
+#include "focus_ring.h"
 /* For the high-score chime in gameover_update().  ⚠️ common.h itself must stay
  * free of this include — see its PER-FRAME SERVICE block. */
 #include "audio.h"
@@ -759,15 +760,12 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
         dlg->buttons[i].height = lay.button[i].h;
     }
 
-    /* The focused button — the one Enter presses — is drawn highlighted on a
-     * copy: writing visual_state here would fight button_update(), which sets
-     * it back to NORMAL each quiet frame and reports that as a change, and the
-     * dialog would repaint forever.  A pressed look wins over the focus look. */
-    for (int i = 0; i < n; i++) {
-        Button b = dlg->buttons[i];
-        if (i == dlg->focus && b.visual_state == BTN_STATE_NORMAL)
-            b.visual_state = BTN_STATE_HIGHLIGHTED;
-        button_draw(fb, &b);
+    /* The focused button — the one Enter presses — is drawn like the others
+     * plus the shared focus ring, inset because the buttons sit close. */
+    for (int i = 0; i < n; i++) button_draw(fb, &dlg->buttons[i]);
+    if (dlg->focus >= 0 && dlg->focus < n) {
+        const Button *fb_btn = &dlg->buttons[dlg->focus];
+        ui_focus_ring(fb, fb_btn->x, fb_btn->y, fb_btn->width, fb_btn->height, 0, false);
     }
 }
 

@@ -1,6 +1,7 @@
 /* list_view — see list_view.h.  The top half is pure; the drawing is last. */
 #include "list_view.h"
 #include "common.h"
+#include "focus_ring.h"
 #include "utf8.h"
 #include <stdlib.h>
 #include <string.h>
@@ -509,10 +510,11 @@ static void draw_row(Framebuffer *fb, const ListView *lv, int index, int x, int 
     bool cur = (index == lv->cursor);
     bool marked = lv_is_marked(lv, index);
     uint32_t fill = !cur ? LV_COLOR_ROW : lv->active ? LV_COLOR_CUR : LV_COLOR_CUR_OFF;
-    uint32_t edge = lv_row_edge_lit(lv, index) ? BTN_COLOR_HIGHLIGHT : LV_COLOR_ROW_BD;
+    uint32_t edge = LV_COLOR_ROW_BD;
     uint32_t ink = (r.flags & LV_ROW_DIM) ? LV_COLOR_DIM : marked ? LV_COLOR_MARK : COLOR_WHITE;
     fb_fill_rect(fb, x, y, w, h, fill);
     fb_draw_rect(fb, x, y, w, h, edge);
+    if (lv_row_edge_lit(lv, index)) ui_focus_ring(fb, x, y, w, h, 0, false);
     if (marked) fb_fill_rect(fb, x + 1, y + 1, 3, h - 2, LV_COLOR_MARK);
 
     int isz = lv->row_h - 8;

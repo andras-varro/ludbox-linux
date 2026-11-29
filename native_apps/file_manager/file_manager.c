@@ -28,6 +28,7 @@
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/focus_ring.h"
 #include "../common/gamepad.h"
 #include "../common/keyboard.h"
 #include "../common/config.h"
@@ -868,8 +869,7 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
     for (int i = 0; i < B_COUNT; i++) button_draw(fb, &btn[i]);
     if (bar_focus >= 0) {
         const Button *b = &btn[bar_focus];
-        fb_draw_rect(fb, b->x - 2, b->y - 2, b->width + 4, b->height + 4, BTN_COLOR_HIGHLIGHT);
-        fb_draw_rect(fb, b->x - 3, b->y - 3, b->width + 6, b->height + 6, BTN_COLOR_HIGHLIGHT);
+        ui_focus_ring(fb, b->x, b->y, b->width, b->height, 0, true);
     }
     modal_dialog_draw(&dlg, fb);
 }

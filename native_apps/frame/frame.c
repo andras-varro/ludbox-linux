@@ -31,6 +31,7 @@
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/focus_ring.h"
 #include "../common/gamepad.h"
 #include "../common/pointer.h"
 #include "../common/start_menu.h"
@@ -1126,10 +1127,8 @@ static void library_grid(int interval_s, bool shuffle)
                 const uint32_t *t = tiles + (size_t)s * FRAME_THUMB_W * FRAME_THUMB_H;
                 for (int r = 0; r < FRAME_THUMB_H; r++)
                     memcpy((uint32_t *)fb->back_buffer + (size_t)(y + r) * fb->width + x, t + (size_t)r * FRAME_THUMB_W, FRAME_THUMB_W * 4);
-                if (i == g.cursor) {
-                    fb_draw_rect(fb, x - 2, y - 2, FRAME_THUMB_W + 4, FRAME_THUMB_H + 4, COLOR_WHITE);
-                    fb_draw_rect(fb, x - 1, y - 1, FRAME_THUMB_W + 2, FRAME_THUMB_H + 2, COLOR_WHITE);
-                }
+                if (i == g.cursor)
+                    ui_focus_ring(fb, x, y, FRAME_THUMB_W, FRAME_THUMB_H, 0, true);
                 if (marks[i]) {
                     fb_draw_rect(fb, x, y, FRAME_THUMB_W, FRAME_THUMB_H, RGB(60, 200, 90));
                     fb_draw_rect(fb, x + 1, y + 1, FRAME_THUMB_W - 2, FRAME_THUMB_H - 2, RGB(60, 200, 90));
