@@ -998,7 +998,9 @@ static void library_grid(int interval_s, bool shuffle)
         const ButtonState *bt = g_in.buttons;
         int act = -1;                                   /* picture to open */
         bool do_delete = false, leave = false;
-        if (back_pressed()) { if (select) { select = false; frame_grid_clear_marks(&g); dirty = true; } else leave = true; }
+        /* Select / Backspace with pictures marked deletes them (a confirm follows); B, Esc and Start leave the marking. */
+        if (select && frame_grid_marked(&g) > 0 && bt[BTN_ID_BACK].pressed) do_delete = true;
+        else if (back_pressed()) { if (select) { select = false; frame_grid_clear_marks(&g); dirty = true; } else leave = true; }
         if (bt[BTN_ID_LEFT].pressed)  { frame_grid_move(&g, -1, 0); dirty = true; }
         if (bt[BTN_ID_RIGHT].pressed) { frame_grid_move(&g, 1, 0); dirty = true; }
         if (bt[BTN_ID_UP].pressed)    { frame_grid_move(&g, 0, -1); dirty = true; }
@@ -1034,7 +1036,6 @@ static void library_grid(int interval_s, bool shuffle)
             default: break;
             }
         }
-        if (bt[BTN_ID_PREV].pressed && select && frame_grid_marked(&g) > 0) do_delete = true;   /* pad LB, beside RB = SELECT */
         if (g_ts.pressed) touch_down = true;
         if (g_ts.released && touch_down) {
             touch_down = false;

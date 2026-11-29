@@ -535,6 +535,51 @@ static void test_quick_tap_in_one_poll(void) {
     gamepad_close(&gm);
 }
 
+static void test_tab_and_shift_tab(void) {
+    printf("\nTab = next pane, Shift+Tab = previous pane (PREV, not NEXT with RUN)\n");
+
+    GamepadManager gm;
+    InputState st;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+    int kfd = fake_fd();
+    gm.keyboard_fds[0] = kfd;
+    gm.keyboard_count = 1;
+
+    feed(kfd, EV_KEY, KEY_TAB, 1);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("Tab: NEXT pressed", st.buttons[BTN_ID_NEXT].pressed, true);
+    expect_bool("Tab: PREV not pressed", st.buttons[BTN_ID_PREV].pressed, false);
+
+    if (ftruncate(kfd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(kfd);
+    feed(kfd, EV_KEY, KEY_TAB, 0);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("Tab up: NEXT released", st.buttons[BTN_ID_NEXT].held, false);
+
+    if (ftruncate(kfd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(kfd);
+    feed(kfd, EV_KEY, KEY_LEFTSHIFT, 1);
+    feed(kfd, EV_KEY, KEY_TAB, 1);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("Shift+Tab: PREV pressed", st.buttons[BTN_ID_PREV].pressed, true);
+    expect_bool("Shift+Tab: NEXT not pressed", st.buttons[BTN_ID_NEXT].pressed, false);
+
+    if (ftruncate(kfd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(kfd);
+    feed(kfd, EV_KEY, KEY_LEFTSHIFT, 0);
+    feed(kfd, EV_KEY, KEY_TAB, 0);
+    rewind_fd(kfd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("Shift+Tab up: PREV released", st.buttons[BTN_ID_PREV].held, false);
+    expect_bool("Shift+Tab up: NEXT not held", st.buttons[BTN_ID_NEXT].held, false);
+
+    gamepad_close(&gm);
+}
+
 int main(void) {
     printf("gamepad held-state regression (latched events vs per-frame positions)\n");
 
@@ -547,6 +592,7 @@ int main(void) {
     test_mouse_bounds_follow_surface();
     test_bind_every_mouse_and_keyboard();
     test_two_mice_two_keyboards();
+    test_tab_and_shift_tab();
 
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "PASSED",
            fails, fails == 1 ? "" : "s");

@@ -514,7 +514,7 @@ static bool rect_eq(const UiRect *a, const UiRect *b) {
 /* After this frame's input: keep focus_idx valid for the current view, then
  * apply one arrow and/or one activation.  dir < 0 = no arrow.  real_press is
  * a real finger's press edge this frame, never the synthetic tap's. */
-static void focus_update(AppState *state, int dir, bool activate,
+static void focus_update(AppState *state, int dir, bool activate, int pane, bool bar_back,
                          bool real_press) {
     UiRect r[FOCUS_MAX];
     const void *ctx;
@@ -531,7 +531,7 @@ static void focus_update(AppState *state, int dir, bool activate,
         home_focus.shown = focus_shown;
         int act = icon_grid_focus_frame(&home_grid, HOME_PAGE_COUNT,
                                         &state->home_page, &home_focus,
-                                        real_press, dir, activate, false);
+                                        real_press, dir, activate, false, pane, bar_back);
         focus_shown = home_focus.shown;
         n = focus_collect(state, r, &ctx, &n_tiles);   /* the page may move */
         int sel = home_focus.sel;
@@ -1122,6 +1122,11 @@ int main(int argc, char *argv[]) {
                                            kb[BTN_ID_RIGHT].pressed);
         bool key_act  = kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
         bool key_back = kb[BTN_ID_BACK].pressed   || kb[BTN_ID_PAUSE].pressed;
+        int  key_pane = kb[BTN_ID_NEXT].pressed ? 1 : kb[BTN_ID_PREV].pressed ? -1 : 0;
+        /* On home the bar is a pane (LB/RB/Tab); Back there returns to the grid. */
+        bool bar_back = key_back && !state.page && state.confirm_action == CONFIRM_NONE
+                        && focus_shown && home_focus.sel < -1;
+        if (bar_back) key_back = false;
 
         /* The mouse: motion moves the arrow, a left click becomes this
          * frame's touch at it, so the home grid, the pages and the dialog all
@@ -1216,7 +1221,7 @@ int main(int argc, char *argv[]) {
 
         /* Focus follows the state input() just left: a new view, a list that
          * moved, then this frame's arrow and Enter/Space. */
-        focus_update(&state, key_dir, key_act, real_press);
+        focus_update(&state, key_dir, key_act, key_pane, bar_back, real_press);
 
         /* --- Detect visual state changes after input ---
          * ⚠️ Only a change repaints: a static screen must cost nothing (the

@@ -78,16 +78,14 @@ int  icon_grid_page_hit(int x, int page, int pages);
  * where the first key lands is the caller's choice. */
 int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d);
 
-/* As icon_grid_nav, plus the exit X (top_bar.h) as a stop above the
- * grid: Up from the top row of `page` goes to ICON_GRID_NAV_EXIT and records
- * the tile in *from; Down from the X returns to *from when it is on `page`,
- * else to the page's first tile; any other key on the X stays there.
- *
- * has_msg: the bar's message (top_bar.h) is showing, and is a second stop in
- * the bar's row, LEFT of the X: Left or Up from the X goes to
- * ICON_GRID_NAV_MSG; on it Right or Down return to the X and Left/Up stay.
- * It is a parameter, not a field, so a caller cannot leave it stale; with it
- * false everything is as before, and a selection still on the MSG falls to the X. */
+/* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own: ICON_GRID_NAV_EXIT
+ * (the X) and, with has_msg, ICON_GRID_NAV_MSG (the bar's message, LEFT of the X).
+ * Arrows on a tile never reach the bar (Up from the top row stays); the pane
+ * switch is icon_grid_focus_frame's.  Inside the bar Left/Right move between the
+ * message and the X (and stay at the ends), Down returns to *from when it is on
+ * `page`, else the page's first tile, any other key stays.  has_msg is a parameter,
+ * not a field, so a caller cannot leave it stale; a selection still on the MSG
+ * with it false falls to the X. */
 #define ICON_GRID_NAV_EXIT (-2)
 #define ICON_GRID_NAV_MSG  (-3)
 int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
@@ -125,10 +123,14 @@ int  icon_grid_focus_dir(bool up, bool down, bool left, bool right);
  * frame (see icon_grid_nav_exit); a selection on a message that has gone falls
  * back to the X, ring state kept.  Returns what Enter activates — an absolute
  * index, ICON_GRID_NAV_EXIT or ICON_GRID_NAV_MSG — and -1 for nothing; Enter
- * acts only on a ring that was already showing at the start of the frame. */
+ * acts only on a ring that was already showing at the start of the frame.
+ * pane: non-zero (LB/RB or Tab/Shift+Tab pressed) switches grid <-> bar, the
+ * ring shown at once and nothing else done that frame; back: Back pressed, which
+ * on the bar returns to the grid and is ignored elsewhere (the caller keeps
+ * its own meaning for it on the grid, so ask whether sel < -1 first). */
 int  icon_grid_focus_frame(const IconGrid *g, int count, int *page,
                            IconGridFocus *f, bool touch_press, int dir,
-                           bool enter, bool has_msg);
+                           bool enter, bool has_msg, int pane, bool back);
 
 /* Item idx was used (tapped or Entered): select it and show its page.  The
  * ring keeps its state — hidden after a tap, shown after Enter — so coming

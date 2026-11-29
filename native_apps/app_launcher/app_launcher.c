@@ -425,24 +425,30 @@ static void open_power_dialog(void) {
  */
 static int handle_gamepad_input(Launcher *l, bool touch_press) {
     InputState *inp = &l->input;
+    const ButtonState *b = inp->buttons;
 
-    /* BACK (Select / Backspace) and PAUSE (Start / Escape) mean "leave" in every
+    /* The bar (message, X) is a pane: LB/RB/Tab/Shift+Tab switch to it and
+     * back, and B/Esc/Select on it return to the grid.  On the grid BACK
+     * (Select / Backspace) and PAUSE (Start / Escape) mean "leave" in every
      * app; here leaving is the power dialog, as the X is. */
-    if (inp->buttons[BTN_ID_BACK].pressed || inp->buttons[BTN_ID_PAUSE].pressed) {
+    bool leave = b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed;
+    bool in_bar = l->focus.shown && l->focus.sel < -1;
+    bool bar_back = in_bar && (leave || b[BTN_ID_CANCEL].pressed);
+    if (leave && !bar_back) {
         open_power_dialog();
         return -1;
     }
 
-    const ButtonState *b = inp->buttons;
     int dir = icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
                                   b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed);
     bool enter = b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed;
+    int pane = b[BTN_ID_NEXT].pressed ? 1 : b[BTN_ID_PREV].pressed ? -1 : 0;
 
     /* The bar's message is a stop in the focus model beside the X (left of it);
      * whether it is showing is passed in each frame. */
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
                                     &l->focus, touch_press, dir, enter,
-                                    l->msg != NULL);
+                                    l->msg != NULL, pane, bar_back);
     if (act == ICON_GRID_NAV_MSG) return TOUCH_MESSAGE;   /* as a tap on it */
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
         open_power_dialog();

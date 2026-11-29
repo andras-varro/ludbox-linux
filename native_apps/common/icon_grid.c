@@ -206,22 +206,30 @@ int icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d) {
     }
 }
 
+/* The tile the bar hands back to: the one Up/pane-switch left from when it is on
+ * `page`, else the page's first; ICON_GRID_NAV_EXIT when the grid is empty. */
+static int grid_return(const IconGrid *g, int count, int page, int from) {
+    int base = page * g->per_page;
+    if (count <= 0) return ICON_GRID_NAV_EXIT;
+    if (from >= base && from < base + g->per_page && from < count) return from;
+    return base < count ? base : count - 1;
+}
+
+/* The bar is a pane of its own (icon_grid_focus_frame switches to it): arrows
+ * inside the grid never leave it, Up from the top row stays. */
 int icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
                        int *from, UiDir d, bool has_msg) {
-    int base = page * g->per_page;
     if (cur == ICON_GRID_NAV_MSG && !has_msg) cur = ICON_GRID_NAV_EXIT;
-    if (cur == ICON_GRID_NAV_MSG)
-        return (d == UI_DIR_RIGHT || d == UI_DIR_DOWN) ? ICON_GRID_NAV_EXIT : cur;
+    if (cur == ICON_GRID_NAV_MSG) {
+        if (d == UI_DIR_RIGHT) return ICON_GRID_NAV_EXIT;
+        return d == UI_DIR_DOWN ? grid_return(g, count, page, *from) : cur;
+    }
     if (cur == ICON_GRID_NAV_EXIT) {
-        if (has_msg && (d == UI_DIR_LEFT || d == UI_DIR_UP)) return ICON_GRID_NAV_MSG;
-        if (d != UI_DIR_DOWN) return cur;
-        int t = *from;
-        return (t >= base && t < base + g->per_page && t < count) ? t : base;
+        if (has_msg && d == UI_DIR_LEFT) return ICON_GRID_NAV_MSG;
+        return d == UI_DIR_DOWN ? grid_return(g, count, page, *from) : cur;
     }
-    if (d == UI_DIR_UP && cur >= base && cur < base + g->cols) {
-        *from = cur;
-        return ICON_GRID_NAV_EXIT;
-    }
+    int base = page * g->per_page;
+    if (d == UI_DIR_UP && cur >= base && cur < base + g->cols) return cur;
     return icon_grid_nav(g, count, cur, d);
 }
 
@@ -249,7 +257,7 @@ static int focus_anchor(const IconGrid *g, int count, int page, int slot) {
 
 int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
                           IconGridFocus *f, bool touch_press, int dir,
-                          bool enter, bool has_msg) {
+                          bool enter, bool has_msg, int pane, bool back) {
     int pages = icon_grid_pages(g, count);
     if (*page >= pages) *page = pages - 1;
     if (*page < 0) *page = 0;
@@ -266,6 +274,22 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
         f->sel = focus_anchor(g, count, *page, f->sel % g->per_page);
 
     bool seen = f->shown;
+
+    /* Pane switch (LB/RB, Tab): grid <-> bar, the ring shown at once; Back on the
+     * bar returns to the grid.  Either is the frame's one key, so no arrow. */
+    bool in_bar = f->sel < -1;
+    if (pane != 0 || (back && in_bar && f->shown)) {
+        if (in_bar) {
+            f->sel = grid_return(g, count, *page, f->exit_from);
+            if (f->sel >= 0) *page = f->sel / g->per_page;
+        } else if (pane != 0) {
+            if (f->sel >= 0) f->exit_from = f->sel;
+            f->sel = ICON_GRID_NAV_EXIT;
+        }
+        f->shown = true;
+        return -1;
+    }
+
     if (dir >= 0 || enter) {
         if (!f->shown) {
             f->shown = true;

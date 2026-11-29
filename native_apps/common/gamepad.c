@@ -968,7 +968,17 @@ static void latch_key(bool *latched, bool *down_ev, int code, bool down) {
             set_latch(latched, down_ev, BTN_ID_HOME, down);
             break;
         case KEY_TAB:
-            set_latch(latched, down_ev, BTN_ID_NEXT, down);
+            /* Shift+Tab is PREV, Tab is NEXT.  Shift is read from this slot's RUN
+             * latch (a keyboard's Shift sets RUN alone).  A release clears both,
+             * so Shift let go before Tab leaves nothing held. */
+            if (down && latched[BTN_ID_RUN]) {
+                set_latch(latched, down_ev, BTN_ID_PREV, true);
+            } else if (down) {
+                set_latch(latched, down_ev, BTN_ID_NEXT, true);
+            } else {
+                set_latch(latched, down_ev, BTN_ID_NEXT, false);
+                set_latch(latched, down_ev, BTN_ID_PREV, false);
+            }
             break;
         case KEY_END:
             set_latch(latched, down_ev, BTN_ID_END, down);
