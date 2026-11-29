@@ -269,9 +269,10 @@ int main(int argc, char **argv)
     if (argc - ai < 1) {
         fprintf(stderr, "usage: retro [-v sw|overlay|fbdev] <core.so> [content|-]\n"); return 2;
     }
-    if (vname && !strcmp(vname, "overlay")) vb = &video_overlay;
-    else if (vname && !strcmp(vname, "fbdev")) vb = &video_fbdev;
-    else if (!vname && access("/sys/module/omapdss", F_OK) != 0) vb = &video_fbdev;   /* no OMAP display subsystem: the plane ioctls of sw and overlay do not exist */
+    /* One decision: the OMAP backends need omapdss (plane ioctls on fb1); without it every request is fbdev. */
+    const char *vres = video_resolve(vname, access("/sys/module/omapdss", F_OK) == 0);
+    if (!strcmp(vres, "overlay")) vb = &video_overlay;
+    else if (!strcmp(vres, "fbdev")) vb = &video_fbdev;
     const char *core = argv[ai], *content = argc - ai > 1 ? argv[ai + 1] : "-";
     if (getenv("RETRO_SYS")) sysdir = getenv("RETRO_SYS");
     if (getenv("RETRO_SAVES")) savedir = getenv("RETRO_SAVES");

@@ -18,6 +18,14 @@ void video_fit_rect(unsigned pw, unsigned ph, unsigned w, unsigned h, float aspe
     *dw = W; *dh = H; *x = ((pw - W) / 2) & ~1u; *y = (ph - H) / 2;
 }
 
+const char *video_resolve(const char *name, int omap_present)
+{
+    if (!omap_present) return "fbdev";
+    if (name && !strcmp(name, "overlay")) return "overlay";
+    if (name && !strcmp(name, "fbdev")) return "fbdev";
+    return "sw";
+}
+
 /* map[i] = the source index nearest to the centre of destination pixel i. */
 void video_build_map(unsigned *map, unsigned dn, unsigned sn)
 {

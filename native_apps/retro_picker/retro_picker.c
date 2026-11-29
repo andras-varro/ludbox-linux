@@ -431,6 +431,11 @@ struct ofb_plane_p { uint32_t pos_x, pos_y; uint8_t enabled, channel_out, mirror
 
 static void retro_overlay_undo(const char *why)
 {
+    /* No OMAP display subsystem (retro ran its fbdev backend): there is no plane or scale_mode to undo. */
+    if (access("/sys/module/omapdss", F_OK) != 0) {
+        fprintf(stderr, "retro_picker: retro ended %s\n", why);
+        return;
+    }
     int fd1 = open("/dev/fb1", O_RDWR);
     if (fd1 >= 0) {
         struct ofb_plane_p pl;

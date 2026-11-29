@@ -9,6 +9,7 @@
  *   C  video_build_map: nearest source index, identity and 2x
  *   D  video_blit_nearest: 32bpp and 16bpp output from each source format
  *   E  an unsupported destination depth is rejected and writes nothing
+ *   F  video_resolve: the backend choice, with and without the OMAP display subsystem
  */
 #include "retro.h"
 
@@ -80,6 +81,15 @@ int main(void)
     memset(guard, 0xAB, sizeof guard);
     check(video_blit_nearest(guard, 16, 3, 4, 4, xm, ym, s32, 8, PF_XRGB8888) == -1 &&
           guard[0] == 0xABABABABu, "E1 depth 3 rejected, destination untouched");
+
+    /* F: video_resolve: rw20 (omapdss present) keeps its choices, a board without it is always fbdev */
+    check(!strcmp(video_resolve("overlay", 1), "overlay"), "F1 omap: overlay stays overlay");
+    check(!strcmp(video_resolve("fbdev", 1), "fbdev"), "F2 omap: fbdev stays fbdev");
+    check(!strcmp(video_resolve("sw", 1), "sw") && !strcmp(video_resolve(NULL, 1), "sw") &&
+          !strcmp(video_resolve("bogus", 1), "sw"), "F3 omap: sw, none and unknown are sw");
+    check(!strcmp(video_resolve("overlay", 0), "fbdev") && !strcmp(video_resolve("sw", 0), "fbdev") &&
+          !strcmp(video_resolve(NULL, 0), "fbdev") && !strcmp(video_resolve("fbdev", 0), "fbdev"),
+          "F4 no omap: every request is fbdev");
 
     printf("retro_scale_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
