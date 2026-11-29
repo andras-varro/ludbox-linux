@@ -213,6 +213,67 @@ int main(void) {
         expect("the next click still releases", t.released, 1);
     }
 
+    printf("[8] right stick: dead zone, curve, speed, sub-pixel accumulation\n");
+    {
+        float vx = 9, vy = 9;
+        pointer_stick_velocity(0, 0, &vx, &vy);
+        expect("centre: vx 0", (int)vx, 0);
+        pointer_stick_velocity(200, 0, &vx, &vy);
+        expect("on the dead-zone edge: 0", (int)vx, 0);
+        pointer_stick_velocity(140, 140, &vx, &vy);     /* magnitude ~198 */
+        expect("radial: a diagonal inside the zone is 0", (int)(vx * 100), 0);
+        pointer_stick_velocity(1000, 0, &vx, &vy);
+        expect("full right: ~800 px/s", (int)(vx + 0.5f), POINTER_STICK_MAX_SPEED);
+        expect("full right: vy 0", (int)vy, 0);
+        pointer_stick_velocity(0, -1000, &vx, &vy);
+        expect("full up: negative vy ~800", (int)(vy - 0.5f), -POINTER_STICK_MAX_SPEED);
+        pointer_stick_velocity(600, 0, &vx, &vy);       /* t = 0.5 -> quadratic 0.25 */
+        expect("half-way deflection is a quarter of max (curve)", (int)(vx + 0.5f),
+               POINTER_STICK_MAX_SPEED / 4);
+
+        pointer_model_init(&m, b);
+        in = none(); in.sx = 150; in.sy = 0; in.dt_ms = 33;
+        pointer_model_step(&m, &in, b);
+        expect("inside the dead zone: no motion", m.x, 400);
+        expect("inside the dead zone: stays hidden", m.shown, 0);
+
+        pointer_model_init(&m, b);
+        for (int i = 0; i < 30; i++) {                   /* 990 ms at ~30 fps */
+            in = none(); in.sx = 1000; in.dt_ms = 33;
+            pointer_model_step(&m, &in, b);
+        }
+        expect("full deflection ~1 s: >= 780 px of travel (clamped)", m.x, 789);
+        expect("full deflection shows the pointer", m.shown, 1);
+
+        pointer_model_init(&m, b);
+        in = none(); in.sx = 1000; in.dt_ms = 100;
+        pointer_model_step(&m, &in, b);
+        expect("full deflection 100 ms: 79 or 80 px", m.x - 400 >= 79 && m.x - 400 <= 80, 1);
+
+        /* ~12 px/s (t = 0.2 -> 0.04*800 = 32? use 260: t=.075, .0056*800=4.5 px/s):
+         * one 33 ms step is 0.15 px, so only the accumulator reaches 1 px. */
+        pointer_model_init(&m, b);
+        int first = -1;
+        for (int i = 0; i < 20; i++) {
+            in = none(); in.sx = 260; in.dt_ms = 33;
+            pointer_model_step(&m, &in, b);
+            if (first < 0 && m.x != 400) first = i;
+        }
+        expect("slow stick: first whole pixel arrives (accumulator)", first >= 1 && first <= 8, 1);
+        expect("slow stick: ~3 px in 20 steps", m.x - 400 >= 2 && m.x - 400 <= 4, 1);
+
+        pointer_model_init(&m, b);
+        in = none(); in.sx = -1000; in.dt_ms = 100;
+        pointer_model_step(&m, &in, b);
+        expect("negative motion", m.x < 400, 1);
+
+        pointer_model_init(&m, b);
+        in = none(); in.sx = 1000; in.dt_ms = 100; in.nav_key = true;
+        pointer_model_step(&m, &in, b);
+        expect("stick plus nav key: hidden", m.shown, 0);
+    }
+
+
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",
            fails, fails == 1 ? "" : "s");
     return fails ? 1 : 0;

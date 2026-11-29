@@ -4,6 +4,7 @@
 #include "pointer.h"
 #include "common.h"
 #include <string.h>
+#include <time.h>
 
 /* ── The model (pure) ───────────────────────────────────────────────────── */
 
@@ -13,12 +14,33 @@ static int clamp_axis(int v, int lo, int hi_excl) {
     return v;
 }
 
+/* Square root by Newton: this file is linked by hosts without -lm. */
+static float ptr_sqrt(float v) {
+    if (v <= 0.0f) return 0.0f;
+    float x = v > 1.0f ? v : 1.0f;
+    for (int i = 0; i < 24; i++) x = 0.5f * (x + v / x);
+    return x;
+}
+
+void pointer_stick_velocity(int sx, int sy, float *vx, float *vy) {
+    *vx = *vy = 0.0f;
+    float mag = ptr_sqrt((float)sx * (float)sx + (float)sy * (float)sy);
+    if (mag <= (float)POINTER_STICK_DEAD) return;
+    if (mag > 1000.0f) mag = 1000.0f;
+    float t = (mag - POINTER_STICK_DEAD) / (1000.0f - POINTER_STICK_DEAD);
+    float speed = (float)POINTER_STICK_MAX_SPEED * t * t;
+    float full = ptr_sqrt((float)sx * (float)sx + (float)sy * (float)sy);
+    *vx = speed * (float)sx / full;
+    *vy = speed * (float)sy / full;
+}
+
 void pointer_model_init(PointerModel *m, PointerBounds b) {
     m->x = b.left + (b.right - b.left) / 2;
     m->y = b.top  + (b.bottom - b.top) / 2;
     m->x = clamp_axis(m->x, b.left, b.right);
     m->y = clamp_axis(m->y, b.top, b.bottom);
     m->shown = false;
+    m->fx = m->fy = 0.0f;
     m->down  = false;
 }
 
@@ -26,11 +48,32 @@ PointerTouch pointer_model_step(PointerModel *m, const PointerInput *in,
                                 PointerBounds b) {
     PointerTouch t = { false, false, false };
 
+    /* The right stick: velocity times elapsed time, whole pixels now, the
+     * remainder kept so a slow push still arrives.  Back inside the dead zone
+     * the remainder is dropped, so a tap of the stick cannot creep later. */
+    int dx = in->dx, dy = in->dy;
+    {
+        float vx, vy;
+        pointer_stick_velocity(in->sx, in->sy, &vx, &vy);
+        if (vx == 0.0f && vy == 0.0f) {
+            m->fx = m->fy = 0.0f;
+        } else {
+            int dt = in->dt_ms < 0 ? 0 : in->dt_ms;
+            m->fx += vx * (float)dt * 0.001f;
+            m->fy += vy * (float)dt * 0.001f;
+            int wx = (int)m->fx, wy = (int)m->fy;       /* toward zero */
+            m->fx -= (float)wx;
+            m->fy -= (float)wy;
+            dx += wx;
+            dy += wy;
+        }
+    }
+
     /* Re-clamp every frame: the bounds are the live SCREEN_SAFE_*, which a
      * bezel change or a calibration moves under us. */
-    m->x = clamp_axis(m->x + in->dx, b.left, b.right);
-    m->y = clamp_axis(m->y + in->dy, b.top, b.bottom);
-    if (in->dx || in->dy) m->shown = true;
+    m->x = clamp_axis(m->x + dx, b.left, b.right);
+    m->y = clamp_axis(m->y + dy, b.top, b.bottom);
+    if (dx || dy) m->shown = true;
 
     if (in->touch_press) {
         /* A real finger wins: it hides the pointer, and a click it lands on
@@ -100,18 +143,38 @@ void pointer_init(Pointer *p) {
     pointer_model_init(&p->m, safe_bounds());
 }
 
+static uint32_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u) | 1u;
+}
+
 void pointer_update(Pointer *p, const InputState *in, bool touch_press,
                     bool nav_key, TouchState *ts) {
     PointerInput pi = { 0 };
     pi.dx            = in->mouse_dx;
     pi.dy            = in->mouse_dy;
-    pi.left_pressed  = in->mouse_left_pressed  != 0;
-    pi.left_released = in->mouse_left_released != 0;
-    pi.left_held     = in->mouse_left_held     != 0;
+    const ButtonState *rc = &in->buttons[BTN_ID_STICK_CLICK];   /* R3 = left button */
+    pi.left_pressed  = in->mouse_left_pressed  != 0 || rc->pressed;
+    pi.left_released = in->mouse_left_released != 0 || rc->released;
+    pi.left_held     = in->mouse_left_held     != 0 || rc->held;
+    pi.sx = in->axis_rx;
+    pi.sy = in->axis_ry;
+    uint32_t now = mono_ms();
+    uint32_t dt  = p->last_ms ? now - p->last_ms : 0;   /* wraps safely */
+    p->last_ms   = now;
+    pi.dt_ms     = dt > 50 ? 50 : (int)dt;     /* a long gap is not a jump */
+    float vx, vy;
+    pointer_stick_velocity(pi.sx, pi.sy, &vx, &vy);
+    p->stick_active = vx != 0.0f || vy != 0.0f;
     pi.touch_press   = touch_press;
     pi.nav_key       = nav_key;
     PointerTouch t = pointer_model_step(&p->m, &pi, safe_bounds());
     pointer_route_touch(&p->m, t, ts);
+}
+
+bool pointer_stick_active(const Pointer *p) {
+    return p->stick_active;
 }
 
 void pointer_drain(Pointer *p) {

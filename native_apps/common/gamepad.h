@@ -100,6 +100,7 @@ typedef enum {
     BTN_ID_NEXT,      /* Keyboard Tab, Gamepad RB (BTN_TR): next pane */
     BTN_ID_PREV,      /* Gamepad LB (BTN_TL), Keyboard Shift+Tab: previous pane */
     BTN_ID_CANCEL,    /* Gamepad B only (the pad sets RUN too; Keyboard Shift sets RUN alone): back in ui_zone cycle mode */
+    BTN_ID_STICK_CLICK, /* Gamepad R3 (BTN_THUMBR), fixed code: the pointer's left button (pointer.c); not in the config file */
     BTN_ID_COUNT
 } ButtonId;
 

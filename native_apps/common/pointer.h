@@ -13,6 +13,12 @@
  * that acts on a touch release over its own rect works with no code of its own.
  * A real finger always wins over the mouse.
  *
+ * The RIGHT analog stick drives the same pointer (radial dead zone 20 %, quadratic
+ * curve, 800 px/s at full deflection, scaled by elapsed time, sub-pixel
+ * remainder kept) and a right-stick click (R3, BTN_ID_STICK_CLICK) is the left
+ * button; the left stick and A do not touch it.  While the stick is deflected
+ * pointer_stick_active() is true and the caller keeps its loop at the active rate.
+ *
  * Drawing — the back buffer stays clean.  pointer_paint() draws the arrow into
  * the back buffer over a saved copy of what is under it, copies the old and
  * the new rectangle to the panel with fb_swap_rect(), and puts the saved pixels
@@ -42,6 +48,7 @@ typedef struct {
 
 typedef struct {
     int  x, y;          /* the hotspot (the arrow's tip), logical pixels */
+    float fx, fy;       /* sub-pixel remainder of the stick motion, in (-1, 1) */
     bool shown;
     bool down;          /* a left press went to the app; its release is owed */
 } PointerModel;
@@ -49,6 +56,8 @@ typedef struct {
 /* One frame of input for the model. */
 typedef struct {
     int  dx, dy;                        /* this poll's motion */
+    int  sx, sy;                        /* right stick, -1000..+1000 */
+    int  dt_ms;                         /* time since the previous step (stick only) */
     bool left_pressed, left_released, left_held;
     bool touch_press;                   /* a real finger went down */
     bool nav_key;                       /* an arrow, Enter or Back key */
@@ -58,6 +67,11 @@ typedef struct {
 typedef struct {
     bool pressed, released, held;
 } PointerTouch;
+
+/* Right-stick velocity in px/s (radial dead zone, quadratic curve); 0 inside the zone. */
+#define POINTER_STICK_DEAD      200
+#define POINTER_STICK_MAX_SPEED 800
+void pointer_stick_velocity(int sx, int sy, float *vx, float *vy);
 
 void pointer_model_init(PointerModel *m, PointerBounds b);
 PointerTouch pointer_model_step(PointerModel *m, const PointerInput *in,
@@ -77,6 +91,8 @@ typedef struct {
     PointerModel m;
     bool on_screen;             /* the panel shows it at (sx, sy) */
     int  sx, sy;
+    bool stick_active;          /* the right stick is out of its dead zone */
+    uint32_t last_ms;           /* previous pointer_update(), 0 = none yet */
     uint8_t under[POINTER_SPRITE_W * POINTER_SPRITE_H * 4];   /* save-under, raw pixels */
 } Pointer;
 
@@ -99,6 +115,10 @@ void pointer_update(Pointer *p, const InputState *in, bool touch_press,
  * as a held touch over the same button — which a rebuilt button takes as a
  * new press and starts the run again.  The position is kept. */
 void pointer_drain(Pointer *p);
+
+/* The right stick is deflected past its dead zone as of the last pointer_update():
+ * the caller keeps its loop at the active rate while this holds. */
+bool pointer_stick_active(const Pointer *p);
 
 /* The app has just fb_swap()ed a full frame, which the arrow is not in. */
 void pointer_invalidate(Pointer *p);

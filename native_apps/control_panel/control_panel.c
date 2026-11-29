@@ -1312,6 +1312,7 @@ int main(int argc, char *argv[]) {
          * paints the arrow itself): a still mouse draws nothing, a moving one
          * keeps the loop at the active rate. */
         bool ptr_moved = !needs_redraw && pointer_paint(&g_pointer, &fb);
+        ptr_moved = ptr_moved || pointer_stick_active(&g_pointer);   /* a held stick runs at the active rate */
         fb_overtemp_poll(&fb);   /* an idle page presents nothing */
         usleep((needs_redraw || page_busy || focus_tap.phase || ptr_moved)
                ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);

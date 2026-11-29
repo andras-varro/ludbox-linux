@@ -931,6 +931,7 @@ int main(int argc, char *argv[]) {
         }
         /* The arrow alone, with fb_swap_rect(): a still mouse draws nothing,
          * a moving one keeps the loop at the active rate. */
+        if (pointer_stick_active(&launcher.pointer)) drew_frame = true;   /* a held stick runs at the active rate */
         if (pointer_paint(&launcher.pointer, &launcher.fb))
             drew_frame = true;
         fb_overtemp_poll(&launcher.fb);   /* an idle screen presents nothing */

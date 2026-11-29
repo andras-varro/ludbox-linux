@@ -294,6 +294,7 @@ static void seed_latched_levels(GamepadManager *gm) {
                 { BTN_ID_BACK,   m->btn_back   },
                 { BTN_ID_NEXT,   BTN_TR        },   /* RB / LB: fixed codes, not in the config file */
                 { BTN_ID_PREV,   BTN_TL        },
+                { BTN_ID_STICK_CLICK, BTN_THUMBR },
                 { BTN_ID_CANCEL, m->btn_run    },   /* B also latches RUN: the pad_btns walk sets both */
             };
             for (int raw = 0; raw <= KEY_MAX; raw++) {
@@ -864,6 +865,8 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
                 set_latch(latched, down_ev, BTN_ID_NEXT, down);
             else if (code == BTN_TL)
                 set_latch(latched, down_ev, BTN_ID_PREV, down);
+            else if (code == BTN_THUMBR)
+                set_latch(latched, down_ev, BTN_ID_STICK_CLICK, down);
         }
     }
     if (read_gone(r)) {
