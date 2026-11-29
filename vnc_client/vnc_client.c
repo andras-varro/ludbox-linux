@@ -305,8 +305,7 @@ static rfbBool vnc_malloc_fb(rfbClient *client) {
         vnc_renderer_set_remote_size(&g_renderer, width, height);
 
         /* Update input handler's remote size for mouse clamping */
-        if (g_touch_ok)
-            vnc_input_set_remote_size(&g_input, width, height);
+        vnc_input_set_remote_size(&g_input, width, height);
 
         need_full_update = true;
     }
@@ -753,13 +752,12 @@ static int vnc_session(const char *host, int port, int attempt) {
                                  g_vnc_client->width, g_vnc_client->height);
 
     /* ── Initialize input handler ────────────────────────────── */
-    if (g_touch_ok) {
-        if (vnc_input_init(&g_input, &g_touch, &g_renderer, g_vnc_client) < 0) {
-            LOG_WARN(&g_logger, "Input handler init failed");
-        }
-        /* Pass remote desktop dimensions for USB mouse coordinate space */
-        vnc_input_set_remote_size(&g_input, g_vnc_client->width, g_vnc_client->height);
+    /* Always: USB input works without a touchscreen (g_touch.fd is -1 then). */
+    if (vnc_input_init(&g_input, &g_touch, &g_renderer, g_vnc_client) < 0) {
+        LOG_WARN(&g_logger, "Input handler init failed");
     }
+    /* Pass remote desktop dimensions for USB mouse coordinate space */
+    vnc_input_set_remote_size(&g_input, g_vnc_client->width, g_vnc_client->height);
 
     /* Brief "Connected" splash */
     vnc_renderer_clear_screen(&g_fb);
@@ -792,8 +790,10 @@ static int vnc_session(const char *host, int port, int attempt) {
             }
         }
 
-        /* Process touch input → VNC pointer events + exit gesture */
-        if (g_touch_ok) {
+        /* Touch, USB keyboard, mouse and pad → VNC events + exit gesture.
+         * Not gated on touch: a board without a touchscreen (a Pi) drives the
+         * session from USB alone, and touch_poll() on fd -1 reads nothing. */
+        {
             vnc_input_process(&g_input);
 
             if (vnc_input_exit_requested(&g_input)) {

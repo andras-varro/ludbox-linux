@@ -278,15 +278,18 @@ static int vdev_create(bool pad) {
  * devices exist only for this call. Apps notice a new node on their 1 s device
  * check, so wait for that, send, then let the last release land. */
 static int cmd_key(int argc, char **argv) {
-    int codes[32], is_pad[32], n = 0;
+    int codes[32], is_pad[32], hold_ms[32], n = 0;
     for (int i = 2; i < argc; i++) {
         char buf[160];
         snprintf(buf, sizeof(buf), "%s", argv[i]);
         for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) {
             bool found = false;
+            int ms = 120;                       /* NAME:MS holds the key MS ms */
+            char *colon = strchr(t, ':');
+            if (colon) { *colon = 0; ms = atoi(colon + 1); if (ms < 1 || ms > 30000) ms = 120; }
             for (int a = 0; a < (int)(sizeof(k_aliases) / sizeof(k_aliases[0])); a++)
                 if (strcmp(t, k_aliases[a].name) == 0 && n < 32) {
-                    codes[n] = k_aliases[a].code;  is_pad[n] = k_aliases[a].pad;  n++;  found = true;
+                    codes[n] = k_aliases[a].code;  is_pad[n] = k_aliases[a].pad;  hold_ms[n] = ms;  n++;  found = true;
                 }
             if (!found) {
                 fprintf(stderr, "arca_tap: unknown key '%s'\n", t);
@@ -294,7 +297,7 @@ static int cmd_key(int argc, char **argv) {
             }
         }
     }
-    if (n == 0) return fail("usage: arca_tap key NAME[,NAME...]  names: up down left right enter esc tab space backspace a b x y lb rb start select");
+    if (n == 0) return fail("usage: arca_tap key NAME[:MS][,NAME...]  (MS = hold, default 120)  names: up down left right enter esc tab space backspace a b x y lb rb start select");
     if (!enabled_now()) return fail("REMOTE TAP is off: switch it on in Control Panel > Input");
     bool want_pad = false, want_kb = false;
     for (int i = 0; i < n; i++) { if (is_pad[i]) want_pad = true; else want_kb = true; }
@@ -310,7 +313,7 @@ static int cmd_key(int argc, char **argv) {
         int fd = is_pad[i] ? pd : kb;
         emit(fd, EV_KEY, codes[i], 1);
         emit(fd, EV_SYN, SYN_REPORT, 0);
-        usleep(120000);
+        usleep((useconds_t)hold_ms[i] * 1000);
         emit(fd, EV_KEY, codes[i], 0);
         emit(fd, EV_SYN, SYN_REPORT, 0);
         usleep(350000);

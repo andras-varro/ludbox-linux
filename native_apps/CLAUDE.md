@@ -590,7 +590,7 @@ start menu with `start_menu_set_warning()` rather than shipping controls that do
 
 **Scripting touch.** `arca_tap` (`arca_tap/arca_tap.c`, header has the usage) drives the panel through a
 uinput virtual touchscreen: `arca_tap start` creates it, re-points `/dev/input/touchscreen0` at it and
-restarts the app; **`arca_tap key NAME[,NAME...]`** needs no daemon: it makes a throwaway uinput keyboard (`up down left right enter esc tab space backspace`) and pad (`a b x y lb rb start select`), waits 2.5 s for the app's 1 s device check, presses each key (120 ms down, 350 ms gap), destroys them; same `remote_tap` gate (measured on `.188`: `right` moved the launcher ring); `tap X Y`, `hold X Y MS` and `swipe X1 Y1 X2 Y2 [MS]` and `drag X1 Y1 X2 Y2 HOLD [MS]` (press, stay still HOLD ms, then travel: a long-press-then-drag) take **logical** pixels (a
+restarts the app; **`arca_tap key NAME[:MS][,NAME...]`** needs no daemon: it makes a throwaway uinput keyboard (`up down left right enter esc tab space backspace`) and pad (`a b x y lb rb start select`), waits 2.5 s for the app's 1 s device check, presses each key (120 ms down or `:MS`, e.g. `esc:3500` for a hold; 350 ms gap), destroys them; same `remote_tap` gate (measured on `.188`: `right` moved the launcher ring); `tap X Y`, `hold X Y MS` and `swipe X1 Y1 X2 Y2 [MS]` and `drag X1 Y1 X2 Y2 HOLD [MS]` (press, stay still HOLD ms, then travel: a long-press-then-drag) take **logical** pixels (a
 screenshot's); `stop` restores the link and restarts the app. Test-only: gated by the `remote_tap` key
 (Control Panel > Input > REMOTE TAP, or a `remote_tap=1` line in `/opt/games/arca_config.conf`),
 started on demand, never left running, no boot service. It needs the uinput device (`uinput.ko` ships
