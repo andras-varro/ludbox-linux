@@ -17,6 +17,8 @@ if [ -f /in/repo.bundle ]; then
     find /build/src -mindepth 1 -delete
     git clone -q /in/repo.bundle /build/src
     git -C /build/src checkout -q "${ARCA_COMMIT:?}"
+    # LFS-tracked files arrive as pointers in a bundle; run.sh sends the real content.
+    if [ -f /in/lfs.tar ]; then tar -xf /in/lfs.tar -C /build/src; fi
 fi
 # The time every embedded timestamp uses: the commit's, so two builds of one commit agree.
 if [ -d /build/src/.git ]; then

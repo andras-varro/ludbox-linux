@@ -64,6 +64,16 @@ git -C "$(win "$REPO")" update-ref refs/arca-build/head "$SHA"
 git -C "$(win "$REPO")" bundle create "$(win "$WORK")/repo.bundle" refs/arca-build/head >/dev/null 2>&1
 git -C "$(win "$REPO")" update-ref -d refs/arca-build/head
 
+# Git LFS content is not in a bundle: overlay the real files of the checkout (only those LFS
+# tracks and the build reads, not the photos) so a pointer file never reaches a package.
+git -C "$(win "$REPO")" lfs ls-files -n 2>/dev/null | grep -v -e '^HardwarePhotos/' -e '^beaglebone/' > "$WORK/lfs.lst" || true
+if [ -s "$WORK/lfs.lst" ]; then
+    while read -r f; do
+        if head -c 60 "$REPO/$f" | grep -q 'git-lfs.github.com'; then echo "LFS file not fetched on this host: $f" >&2; exit 2; fi
+    done < "$WORK/lfs.lst"
+    (cd "$REPO" && tar -cf "$WORK/lfs.tar" -T "$WORK/lfs.lst")
+fi
+
 if [ "$FRESH" -eq 1 ]; then
     for v in arca-src arca-br arca-kb arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
 fi

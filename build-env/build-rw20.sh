@@ -16,7 +16,14 @@ t0=$SECONDS
 
 stage_bundle() {
     log "bundle: release.sh --stage-only"
-    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
+    # wifi/ copies three binaries out of $BR_TARGET and runs check-arm-safe.sh on them, which cannot
+    # judge a stripped binary. The Buildroot target is stripped (defconfig), so hand wifi/ the
+    # unstripped originals (Buildroot's build and staging trees) in a scratch target tree.
+    local u=/build/br-unstripped br=/build/br-rw
+    rm -rf "$u"; mkdir -p "$u/usr/sbin" "$u/usr/lib"
+    cp -L "$br"/build/wpa_supplicant-*/wpa_supplicant/wpa_supplicant "$u/usr/sbin/"
+    cp -L "$br/staging/usr/lib/libnl-3.so.200" "$br/staging/usr/lib/libnl-genl-3.so.200" "$u/usr/lib/"
+    BR_TARGET="$u" bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
         --component native_apps --component vnc_client --component bluetooth \
         --component wifi --component usb_host
 }
