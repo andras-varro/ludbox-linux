@@ -7,19 +7,24 @@
  *
  *   cd native_apps && gcc -Wall -Wextra -Wno-unused-parameter -I common \
  *       -o build/pointer_test tests/pointer_test.c common/pointer.c \
- *       common/framebuffer.c common/font.c common/hardware.c common/config.c \
+ *       common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c \
  *       && ./build/pointer_test
  *
  * Group 1 is the start state, group 2 motion and the clamp to the bounds
  * (right/bottom exclusive), group 3 the show/hide rule, group 4 a bounds change
  * with no motion, group 5 the click edges, group 6 the routing into a
- * TouchState, group 7 pointer_drain() after a full-screen run.
+ * TouchState, group 7 pointer_drain() after a full-screen run, group 8 the right
+ * stick, group 9 what pointer_paint() presents on an in-memory surface: the old
+ * arrow erased after a partial present (pointer_repaint) and after a full one
+ * (pointer_invalidate), a covered still arrow drawn again, the back buffer
+ * never holding it.
  *
- * ⚠️ What it cannot see: anything drawn (the save-under and the two
- * fb_swap_rect() calls), whether each app passes the REAL finger press and its
+ * ⚠️ What it cannot see: whether each app calls pointer_repaint() after its own
+ * partial presents, whether each app passes the REAL finger press and its
  * nav keys, and whether gamepad.c's mouse_dx/dy match the cursor it moves.
  */
 #include "pointer.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,6 +35,35 @@ static void expect(const char *what, int got, int want) {
         printf("  FAIL %-56s got %d want %d\n", what, got, want);
         fails++;
     }
+}
+
+enum { SW = 64, SH = 48 };
+#define BG 0x00336699u
+static uint32_t front[SW * SH], back[SW * SH];
+
+/* Panel pixels that differ from the back buffer outside the arrow at (ax, ay). */
+static int stray(int ax, int ay) {
+    int n = 0;
+    for (int y = 0; y < SH; y++) {
+        for (int x = 0; x < SW; x++) {
+            const bool in = x >= ax && x < ax + POINTER_SPRITE_W &&
+                            y >= ay && y < ay + POINTER_SPRITE_H;
+            if (!in && front[y * SW + x] != back[y * SW + x]) {
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+static int dirty_back(void) {
+    int n = 0;
+    for (int i = 0; i < SW * SH; i++) {
+        if (back[i] != BG) {
+            n++;
+        }
+    }
+    return n;
 }
 
 static PointerInput none(void) {
@@ -271,6 +305,61 @@ int main(void) {
         in = none(); in.sx = 1000; in.dt_ms = 100; in.nav_key = true;
         pointer_model_step(&m, &in, b);
         expect("stick plus nav key: hidden", m.shown, 0);
+    }
+
+    /* 9. What reaches the panel, on an in-memory double-buffered surface: the
+     * front must equal the back everywhere except under the arrow, and the
+     * back must never hold it. */
+    {
+        Framebuffer fb;
+        memset(&fb, 0, sizeof(fb));
+        fb.width = SW;
+        fb.height = SH;
+        fb.bytes_per_pixel = 4;
+        fb.line_length = SW * 4;
+        fb.double_buffering = true;
+        fb.buffer = front;
+        fb.back_buffer = back;
+        fb.screen_size = fb.back_buffer_size = sizeof(back);
+        for (int i = 0; i < SW * SH; i++) {
+            back[i] = front[i] = BG;
+        }
+
+        Pointer p;
+        memset(&p, 0, sizeof(p));
+        p.m.shown = true;
+        p.m.x = 4;
+        p.m.y = 4;
+        expect("the first paint draws", pointer_paint(&p, &fb), 1);
+        expect("the tip is on the panel", (int)front[4 * SW + 4], (int)COLOR_BLACK);
+        expect("nothing else differs", stray(4, 4), 0);
+        expect("the back buffer stays clean", dirty_back(), 0);
+
+        /* A top-bar style patch away from the arrow, then a move. */
+        fb_swap_rect(&fb, 40, 0, 20, 10);
+        pointer_repaint(&p);
+        p.m.x = 30;
+        p.m.y = 20;
+        expect("the move after a patch paints", pointer_paint(&p, &fb), 1);
+        expect("... and erases the arrow it left", stray(30, 20), 0);
+        expect("... the tip at the new spot", (int)front[20 * SW + 30], (int)COLOR_BLACK);
+
+        /* A patch over the arrow with no move: drawn again. */
+        fb_swap_rect(&fb, 0, 0, 40, 30);
+        pointer_repaint(&p);
+        expect("a covered still arrow paints", pointer_paint(&p, &fb), 1);
+        expect("... the tip is back", (int)front[20 * SW + 30], (int)COLOR_BLACK);
+        expect("... nothing else differs", stray(30, 20), 0);
+        expect("one repaint is one paint", pointer_paint(&p, &fb), 0);
+
+        /* A full frame, then a move: the old arrow is already gone. */
+        fb_swap_rect(&fb, 0, 0, SW, SH);
+        pointer_invalidate(&p);
+        p.m.x = 10;
+        p.m.y = 12;
+        expect("the move after a full frame paints", pointer_paint(&p, &fb), 1);
+        expect("... nothing else differs", stray(10, 12), 0);
+        expect("the back buffer is still clean", dirty_back(), 0);
     }
 
 

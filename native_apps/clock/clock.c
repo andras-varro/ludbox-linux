@@ -856,7 +856,7 @@ int main(int argc, char *argv[])
         if (changed && seconds_only) {
             draw_seconds(ss);
             fb_swap_rect(&g_dev.fb, g_sec.x, g_sec.y, g_sec.w, g_sec.h);
-            pointer_invalidate(&g_dev.ptr);
+            pointer_repaint(&g_dev.ptr);
             snprintf(drawn_ss, sizeof drawn_ss, "%s", ss);
         } else if (changed) {
             draw_main(&t, status);

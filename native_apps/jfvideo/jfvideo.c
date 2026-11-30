@@ -521,7 +521,11 @@ int main(int argc, char *argv[])
             band_t = now;
         }
         if (redraw) {
-            pointer_invalidate(&ptr);
+            if (full) {
+                pointer_invalidate(&ptr);
+            } else {
+                pointer_repaint(&ptr);   /* the bands alone: the arrow may be on the panel outside them */
+            }
             pointer_paint(&ptr, &fb);
         }
         bool ptr_moved = !redraw && pointer_paint(&ptr, &fb);

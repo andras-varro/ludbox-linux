@@ -1244,7 +1244,7 @@ int main(int argc, char *argv[]) {
         /* The bar's CPU / clock text alone: patched into the drawing buffer and its rectangle presented (top_bar_info_present);
          * a pending frame, a dialog over the bar, or text that moves another section draws the whole frame. */
         if (top_bar_info_due(&bar, now) && top_bar_info_sample(&bar)) {
-            if (!needs_redraw && !dlg.active && top_bar_info_present(&fb, &bar, NULL)) pointer_invalidate(&ptr);
+            if (!needs_redraw && !dlg.active && top_bar_info_present(&fb, &bar, NULL)) pointer_repaint(&ptr);
             else needs_redraw = true;
         }
 

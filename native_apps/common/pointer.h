@@ -25,6 +25,9 @@
  * back.  So the back buffer never holds the arrow, an erase is a plain
  * fb_swap_rect() of the old rectangle, and a full repaint by the app needs only
  * pointer_invalidate() after its fb_swap() before the next pointer_paint().
+ * A partial present (a top-bar refresh, a band) takes pointer_repaint()
+ * instead: the arrow may still be on the panel outside the patch, and a
+ * forgotten arrow is never erased, so a moving mouse leaves pieces of it.
  * It assumes the back buffer equals the screen between frames, which is true of
  * any loop that draws only in its repaint step.  Nothing is drawn when nothing
  * moved, so an idle screen costs nothing.
@@ -91,6 +94,7 @@ typedef struct {
     PointerModel m;
     bool on_screen;             /* the panel shows it at (sx, sy) */
     int  sx, sy;
+    bool repaint;               /* a patch may have covered it: draw it again */
     bool stick_active;          /* the right stick is out of its dead zone */
     uint32_t last_ms;           /* previous pointer_update(), 0 = none yet */
     uint8_t under[POINTER_SPRITE_W * POINTER_SPRITE_H * 4];   /* save-under, raw pixels */
@@ -122,6 +126,11 @@ bool pointer_stick_active(const Pointer *p);
 
 /* The app has just fb_swap()ed a full frame, which the arrow is not in. */
 void pointer_invalidate(Pointer *p);
+
+/* The app has just presented part of the panel from the back buffer, which
+ * may have covered the arrow: the next pointer_paint() draws it again, and
+ * still erases it where it was. */
+void pointer_repaint(Pointer *p);
 
 /* Bring the panel up to date: erase, move or draw the arrow with
  * fb_swap_rect() of its rectangles only.  Returns whether it touched the

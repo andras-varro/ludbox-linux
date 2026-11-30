@@ -1151,7 +1151,7 @@ int main(int argc, char *argv[]) {
             if (!needs_redraw && !pick_up && state.confirm_action == CONFIRM_NONE &&
                 !(state.page && state.page_fullscreen) &&
                 top_bar_info_present(&fb, &bar, NULL)) {
-                pointer_invalidate(&g_pointer);   /* the patch lacks it */
+                pointer_repaint(&g_pointer);   /* the patch may have covered it */
                 pointer_paint(&g_pointer, &fb);
             } else {
                 needs_redraw = true;

@@ -651,7 +651,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         /* Only the bar's text changed: repaint just it; the full frame only when the text moved another section. */
         UiRect ir;
         if (ui->dirty || !top_bar_info_present(ui->fb, &ui->bar, &ir)) ui->dirty = true;
-        else if (ptr) { pointer_invalidate(ptr); pointer_paint(ptr, ui->fb); }
+        else if (ptr) { pointer_repaint(ptr); pointer_paint(ptr, ui->fb); }
     }
     if (c->screen == JV_SCR_DETAILS && c->detail_ready && strcmp(ui->detail_for, c->detail.it.b.id)) {
         build_lines(ui); lv_sync(&ui->lv); ui->dirty = true;

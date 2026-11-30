@@ -185,6 +185,10 @@ void pointer_invalidate(Pointer *p) {
     p->on_screen = false;
 }
 
+void pointer_repaint(Pointer *p) {
+    p->repaint = true;
+}
+
 /* The arrow's rectangle at (x,y), clipped to the surface.  False if empty. */
 static bool clip_rect(const Framebuffer *fb, int x, int y, int *w, int *h) {
     *w = POINTER_SPRITE_W;
@@ -212,7 +216,7 @@ bool pointer_paint(Pointer *p, Framebuffer *fb) {
         return false;
     const bool want = p->m.shown;
     if (!want && !p->on_screen) return false;
-    if (want && p->on_screen && p->sx == p->m.x && p->sy == p->m.y)
+    if (want && p->on_screen && !p->repaint && p->sx == p->m.x && p->sy == p->m.y)
         return false;
 
     int nw = 0, nh = 0;
@@ -238,6 +242,7 @@ bool pointer_paint(Pointer *p, Framebuffer *fb) {
         under_copy(p, fb, p->m.x, p->m.y, nw, nh, false);
     }
     p->on_screen = draw;
+    p->repaint = false;
     p->sx = p->m.x;
     p->sy = p->m.y;
     return true;

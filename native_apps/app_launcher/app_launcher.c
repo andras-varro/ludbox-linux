@@ -919,7 +919,7 @@ int main(int argc, char *argv[]) {
         if (status_refresh(&launcher, get_time_ms(), &info_only)) {
             if (info_only && !launcher.needs_redraw && !modal_dialog_is_active(&power_dialog) &&
                 top_bar_info_present(&launcher.fb, &launcher.bar, NULL))
-                pointer_invalidate(&launcher.pointer);
+                pointer_repaint(&launcher.pointer);
             else
                 launcher.needs_redraw = true;
         }
