@@ -292,6 +292,9 @@ void ArcaEventSource::loadGamepadAxisCalibration() {
 		// if the stick is not perfectly centered the cursor will drift.
 		// Same fix pattern as BUG-INPUT-003 in native_apps gamepad.c.
 		_gamepadAxisCenter = (info.minimum + info.maximum) / 2;
+		// Seed the axes at centre, not info.value: a stick held off-centre at open must not drift the cursor.
+		_gamepadAxisX = _gamepadAxisCenter;
+		_gamepadAxisY = _gamepadAxisCenter;
 		debug("Arca: gamepad axis range [%d..%d], center=%d (computed midpoint)",
 		      _gamepadAxisMin, _gamepadAxisMax, _gamepadAxisCenter);
 	}
