@@ -11,7 +11,7 @@ source rather than shipped. **No games, ROMs or BIOS images are included**; you 
 own. Details: [`retro/README.md`](retro/README.md).
 
 Everything runs on the display's own 600 MHz processor with no graphics chip, so expect
-simple games, not modern ones. No Wi-Fi is fitted; the unit uses its Ethernet cable,
+simple games, not modern ones. No Wi-Fi is fitted (a Raspberry Pi 4 unit has it: Control Panel, Wi-Fi); the unit uses its Ethernet cable,
 which is also its power (PoE).
 
 > **No warranty.** Opening the unit is feasible but takes care, and an inexperienced
@@ -104,6 +104,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 | LED | The two indicator LEDs: on or off, brightness, tests. |
 | USB | The devices on the USB port; RESCAN revives a port that came up dead. |
 | Bluetooth | Scan, pair, connect, remove; use a headset for audio. Needs a USB Bluetooth adapter, since the unit has no radio. Tested with the TRENDnet TWB-107UB; other adapters are [unverified]. |
+| Wi-Fi | Switch it on (needs a Wi-Fi adapter; shown off with NO WI-FI ADAPTER on the display unit), pick a network from the scanned list (a padlock marks a secured one) and CONNECT with its password on the masked on-screen keyboard (SHOW reveals it); DISCONNECT and FORGET. WPA2/WPA3 personal only. Off at first boot; RESET DEFAULTS keeps saved networks. |
 | Input | Touch calibration and diagnostics; keyboard, mouse and pad testers; which pad is player 1 to 4. |
 | Network | Gateway, DNS, and each interface's state, IP address and MAC. |
 | SSH | Remote login: mode, root login, root password, host name. |

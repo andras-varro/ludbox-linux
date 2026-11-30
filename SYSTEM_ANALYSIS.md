@@ -984,6 +984,8 @@ which is what `smsc911x` prints at probe (3.17 s, before any init script); `addr
 neither `/proc/cmdline` nor the DT carries one (`smsc911x_init_mac_address` falls back to the registers the
 EEPROM loaded).
 
+**Wi-Fi (Raspberry Pi 4 and 400 only; the display unit has no radio).** Three measured traps, on a Pi 400. (1) **Without `/lib/firmware/regulatory.db` cfg80211 stays in the world domain `00`**: a scan saw 13 networks, 23 with `US`; the rootfs ships it (`BR2_PACKAGE_WIRELESS_REGDB=y`) and `device-files/wifi` writes `country=` from the timezone. (2) **DHCP discovers sent in the first seconds after association are lost**: BusyBox `udhcpc` defaults gave a lease after 13-30 s; started once `operstate` is up with `-t 5 -T 1 -A 3` it is a steady 9 s. (3) **The Wi-Fi default route is re-added at metric 600** (`device-files/wifi-dhcp.script`), so the wired interface keeps the default route. The client is `wpa_supplicant` with the `nl80211` driver; the Control Panel page and component are described in `README.md` and `DEVELOPING.md`.
+
 **Power: 802.3af PoE only. There is no barrel jack.** The whole PD front end is on the main board:
 
 | Ref | Part | Role |

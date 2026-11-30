@@ -206,6 +206,7 @@ arca-linux/
 ├── scummvm-arca/                # ScummVM backend
 ├── usb_host/                    # USB host mode + Xbox controller modules
 ├── bluetooth/                   # BlueZ + btmon, BT modules (incl. rfcomm), RTL8761CU firmware, boot start; BlueALSA (a2dp-source, hfp-ag)
+├── wifi/                        # wpa_supplicant staged from the Buildroot target tree, the `wifi` device-file group (S92wifi, DHCP script)
 ├── uboot/                       # Our own mainline U-Boot v2026.10 board port (rw20-board.patch), build.sh and BUILD.md; host build only
 └── vnc_client/                  # VNC remote desktop viewer
 ```

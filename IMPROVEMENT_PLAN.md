@@ -129,14 +129,6 @@ jack, Ethernet, a Bluetooth pad, growroot on a real card, the Shutdown tile, a w
 the image on HDMI and on the DSI panel with each of those checked, and the measured facts are in their homes: `SYSTEM_ANALYSIS.md`
 and `HARDWARE.md` describe the rw20 only.
 
-### F172. Wi-Fi on the Pi 4 — open, not designed
-
-The rpi4 card carries the `brcmfmac43455` firmware and the kernel builds `CONFIG_BRCMFMAC=m` (`kernel/rpi4/arca.config`), but
-there is no Wi-Fi client: `rootfs/configs/arca_defconfig` selects no `wpa_supplicant` and nothing configures `wlan0` (grep of
-`rootfs/`). Open: where the network name and key come from (a file on p1 written before the first boot, or a Control Panel page),
-and how a package only the Pi uses stays off the rw20, which has no radio. **Done when** a Pi joins a WPA2 network from a setting
-made without SSH, by a path the operator chose.
-
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.
