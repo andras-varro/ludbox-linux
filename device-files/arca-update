@@ -105,7 +105,8 @@ cmd_run() {
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
     setstate backing-up "exporting settings"
-    ids=$("$BACKUP" items 2>/dev/null | awk -F'\t' '{print $1}')
+    # `items` prints "item <id> unit=... <name>" plus "note <id> <text>" lines (arca-backup header).
+    ids=$("$BACKUP" items 2>/dev/null | awk '$1 == "item" {print $2}')
     if [ -n "$ids" ]; then
         mkdir -p "$WORK/backup"
         # shellcheck disable=SC2086

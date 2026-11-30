@@ -24,7 +24,16 @@ cat > "$T/bin/sig" <<EX
 #!/bin/sh
 grep -q SIGOK "\$4"
 EX
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/backup"; printf '#!/bin/sh\ntouch "%s/rebooted"\n' "$T" > "$T/bin/reboot"
+# The fake prints the real `arca-backup items` shape (item/note lines, space-separated)
+# and records which ids `export` was handed.
+cat > "$T/bin/backup" <<EX
+#!/bin/sh
+case "\$1" in
+  items) printf 'item wifi unit=yes secret=yes reboot=no Wi-Fi\nnote wifi a note\nitem touch unit=yes secret=no reboot=no Touch\n' ;;
+  export) shift 2; echo "\$*" > "$T/exported" ;;
+esac
+EX
+printf '#!/bin/sh\ntouch "%s/rebooted"\n' "$T" > "$T/bin/reboot"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
 run() { ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
@@ -33,6 +42,7 @@ run() { ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WOR
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
 run run >/dev/null 2>&1; ok $? "run succeeds"
 [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "overlay file installed"
+[ "$(cat "$T/exported" 2>/dev/null)" = "wifi touch" ]; ok $? "backup exported every item id, and only ids"
 [ -f "$T/rebooted" ]; ok $? "rebooted"
 run status | grep -q 'state=rebooting'; ok $? "status says rebooting"
 run check | grep -q 'available=no'; ok $? "check: nothing available after applying"
