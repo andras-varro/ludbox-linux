@@ -100,4 +100,42 @@ void wifi_country_for_files(const char *tzfile, const char *zonetab, char out[3]
  * returns 1, or returns 0 when there is none. */
 int wifi_find_iface(const char *sysdir, char *out, size_t cap);
 
+
+/* ── Page helpers ───────────────────────────────────────────────────────── */
+
+#define WIFI_SAVED_MAX 16
+
+typedef struct {
+    int  id;                       /* wpa_supplicant network id */
+    char ssid[WIFI_SSID_MAX + 1];  /* decoded; empty for a hidden/blank entry */
+    int  current;                  /* flags column holds [CURRENT] */
+} WifiSaved;
+
+/* LIST_NETWORKS reply (header, then "id<TAB>ssid<TAB>bssid<TAB>flags") -> saved
+ * networks, at most max.  A malformed row is skipped.  Returns the count. */
+int wifi_parse_networks(const char *text, WifiSaved *out, int max);
+
+/* 1 for the classes v1 can connect to (open, WPA/WPA2-PSK, WPA3-SAE). */
+int wifi_sec_supported(WifiSec sec);
+
+/* The SET_NETWORK key_mgmt value ("NONE", "WPA-PSK WPA-PSK-SHA256 SAE", "SAE") and
+ * ieee80211w value (0 open, 1 PSK, 2 SAE) for a supported class; NULL / -1 else. */
+const char *wifi_key_mgmt(WifiSec sec);
+int wifi_ieee80211w(WifiSec sec);
+
+/* The right-hand text of a list row: "<tag> <bars>/4", tag being CONNECTED,
+ * UNSUPPORTED, SAVED, OPEN or empty (a secured, unsaved network). */
+void wifi_row_detail(const WifiNet *n, int connected, int saved, char *out, size_t cap);
+
+typedef enum {
+    WIFI_EV_OTHER,
+    WIFI_EV_SCAN_RESULTS,
+    WIFI_EV_CONNECTED,
+    WIFI_EV_WRONG_KEY,     /* CTRL-EVENT-SSID-TEMP-DISABLED ... reason=WRONG_KEY */
+    WIFI_EV_DISCONNECTED
+} WifiEvent;
+
+/* Classifies one unsolicited message (priority prefix already stripped). */
+WifiEvent wifi_event_kind(const char *ev);
+
 #endif

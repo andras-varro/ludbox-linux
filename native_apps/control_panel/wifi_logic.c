@@ -288,3 +288,88 @@ int wifi_find_iface(const char *sysdir, char *out, size_t cap)
     strcpy(out, best);
     return 1;
 }
+
+/* ── Page helpers ───────────────────────────────────────────────────────── */
+
+int wifi_parse_networks(const char *text, WifiSaved *out, int max)
+{
+    int n = 0;
+    const char *p = text;
+    int first = 1;
+    while (*p && n < max) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        const char *next = e ? e + 1 : p + len;
+        if (first) { first = 0; p = next; continue; }     /* the header line */
+        char line[512];
+        if (len >= sizeof line) len = sizeof line - 1;
+        memcpy(line, p, len);
+        line[len] = '\0';
+        p = next;
+        char *f[4];
+        int nf = 0;
+        char *q = line;
+        while (nf < 4) {
+            f[nf++] = q;
+            q = strchr(q, '\t');
+            if (!q) break;
+            *q++ = '\0';
+        }
+        if (nf < 2) continue;
+        char *end;
+        long id = strtol(f[0], &end, 10);
+        if (end == f[0] || *end || id < 0) continue;
+        WifiSaved *s = &out[n];
+        s->id = (int)id;
+        int o = wifi_ssid_unescape(f[1], strlen(f[1]), s->ssid, WIFI_SSID_MAX);
+        if (o < 0) continue;
+        s->ssid[o] = '\0';
+        s->current = nf >= 4 && strstr(f[3], "[CURRENT]") != NULL;
+        n++;
+    }
+    return n;
+}
+
+int wifi_sec_supported(WifiSec sec)
+{
+    return sec == WIFI_SEC_OPEN || sec == WIFI_SEC_PSK || sec == WIFI_SEC_SAE;
+}
+
+const char *wifi_key_mgmt(WifiSec sec)
+{
+    switch (sec) {
+    case WIFI_SEC_OPEN: return "NONE";
+    case WIFI_SEC_PSK:  return "WPA-PSK WPA-PSK-SHA256 SAE";
+    case WIFI_SEC_SAE:  return "SAE";
+    default:            return NULL;
+    }
+}
+
+int wifi_ieee80211w(WifiSec sec)
+{
+    switch (sec) {
+    case WIFI_SEC_OPEN: return 0;
+    case WIFI_SEC_PSK:  return 1;
+    case WIFI_SEC_SAE:  return 2;
+    default:            return -1;
+    }
+}
+
+void wifi_row_detail(const WifiNet *n, int connected, int saved, char *out, size_t cap)
+{
+    const char *tag = connected ? "CONNECTED"
+                    : !wifi_sec_supported(n->sec) ? "UNSUPPORTED"
+                    : saved ? "SAVED"
+                    : n->sec == WIFI_SEC_OPEN ? "OPEN" : "";
+    snprintf(out, cap, "%s%s%d/4", tag, tag[0] ? " " : "", wifi_signal_bars(n->signal_dbm));
+}
+
+WifiEvent wifi_event_kind(const char *ev)
+{
+    if (!strncmp(ev, "CTRL-EVENT-SCAN-RESULTS", 23)) return WIFI_EV_SCAN_RESULTS;
+    if (!strncmp(ev, "CTRL-EVENT-CONNECTED", 20)) return WIFI_EV_CONNECTED;
+    if (!strncmp(ev, "CTRL-EVENT-SSID-TEMP-DISABLED", 29) && strstr(ev, "reason=WRONG_KEY"))
+        return WIFI_EV_WRONG_KEY;
+    if (!strncmp(ev, "CTRL-EVENT-DISCONNECTED", 23)) return WIFI_EV_DISCONNECTED;
+    return WIFI_EV_OTHER;
+}

@@ -213,8 +213,56 @@ static void test_iface(void)
     CHECK(wifi_find_iface("wifi_logic_test.sys", name, sizeof name) == 0);
 }
 
+static void test_page_helpers(void)
+{
+    WifiSaved s[4];
+    const char *nets =
+        "network id / ssid / bssid / flags\n"
+        "0\tOffice\tany\t[CURRENT]\n"
+        "1\tCaf\\xc3\\xa9\tany\t\n"
+        "x\tBad\tany\t\n"                 /* non-numeric id: dropped */
+        "3\tLone\n";                      /* two fields: kept, not current */
+    int n = wifi_parse_networks(nets, s, 4);
+    CHECK(n == 3);
+    if (n == 3) {
+        CHECK(s[0].id == 0 && strcmp(s[0].ssid, "Office") == 0 && s[0].current);
+        CHECK(s[1].id == 1 && strcmp(s[1].ssid, "Caf\xc3\xa9") == 0 && !s[1].current);
+        CHECK(s[2].id == 3 && !s[2].current);
+    }
+    CHECK(wifi_parse_networks("", s, 4) == 0);
+    CHECK(wifi_parse_networks(nets, s, 1) == 1);
+
+    CHECK(wifi_sec_supported(WIFI_SEC_OPEN) && wifi_sec_supported(WIFI_SEC_PSK) &&
+          wifi_sec_supported(WIFI_SEC_SAE));
+    CHECK(!wifi_sec_supported(WIFI_SEC_WEP) && !wifi_sec_supported(WIFI_SEC_EAP) &&
+          !wifi_sec_supported(WIFI_SEC_OTHER));
+    CHECK(strcmp(wifi_key_mgmt(WIFI_SEC_OPEN), "NONE") == 0 && wifi_ieee80211w(WIFI_SEC_OPEN) == 0);
+    CHECK(strcmp(wifi_key_mgmt(WIFI_SEC_SAE), "SAE") == 0 && wifi_ieee80211w(WIFI_SEC_SAE) == 2);
+    CHECK(wifi_key_mgmt(WIFI_SEC_EAP) == NULL && wifi_ieee80211w(WIFI_SEC_EAP) == -1);
+
+    WifiNet w = { "x", -50, WIFI_SEC_PSK };
+    char d[40];
+    wifi_row_detail(&w, 1, 1, d, sizeof d);  CHECK(strcmp(d, "CONNECTED 4/4") == 0);
+    wifi_row_detail(&w, 0, 1, d, sizeof d);  CHECK(strcmp(d, "SAVED 4/4") == 0);
+    wifi_row_detail(&w, 0, 0, d, sizeof d);  CHECK(strcmp(d, "4/4") == 0);
+    w.signal_dbm = -90; w.sec = WIFI_SEC_OPEN;
+    wifi_row_detail(&w, 0, 0, d, sizeof d);  CHECK(strcmp(d, "OPEN 0/4") == 0);
+    w.sec = WIFI_SEC_EAP;
+    wifi_row_detail(&w, 0, 1, d, sizeof d);  CHECK(strcmp(d, "UNSUPPORTED 0/4") == 0);
+    wifi_row_detail(&w, 0, 0, d, 6);         CHECK(strlen(d) == 5);   /* truncates, terminated */
+
+    CHECK(wifi_event_kind("CTRL-EVENT-SCAN-RESULTS ") == WIFI_EV_SCAN_RESULTS);
+    CHECK(wifi_event_kind("CTRL-EVENT-CONNECTED - Connection to aa completed") == WIFI_EV_CONNECTED);
+    CHECK(wifi_event_kind("CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid=\"a\" auth_failures=1 duration=10 reason=WRONG_KEY")
+          == WIFI_EV_WRONG_KEY);
+    CHECK(wifi_event_kind("CTRL-EVENT-SSID-TEMP-DISABLED id=0 reason=CONN_FAILED") == WIFI_EV_OTHER);
+    CHECK(wifi_event_kind("CTRL-EVENT-DISCONNECTED bssid=aa reason=3") == WIFI_EV_DISCONNECTED);
+    CHECK(wifi_event_kind("WPS-AP-AVAILABLE") == WIFI_EV_OTHER);
+}
+
 int main(void)
 {
+    test_page_helpers();
     test_scan();
     test_bars();
     test_status();

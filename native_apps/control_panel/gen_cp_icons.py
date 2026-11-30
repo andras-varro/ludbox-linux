@@ -2,7 +2,7 @@
 """Generate the 96x96 PPM (P6) control-panel icons for control_panel.
 
 Outputs (written to icons/ next to this script, regardless of cwd):
-  cp_audio cp_display cp_led cp_usb cp_input cp_bluetooth
+  cp_audio cp_display cp_led cp_usb cp_input cp_bluetooth cp_wifi
   cp_network cp_ssh cp_monitor cp_log cp_info cp_backup cp_system  (.ppm)
 
 Run (WSL, needs PIL):  python3 gen_cp_icons.py
@@ -140,6 +140,14 @@ def bluetooth():
     return im
 
 
+def wifi():
+    im, d = base((40, 120, 60))
+    for r in (14, 26, 38):
+        arc(d, 48, 70, r, 225, 315, 6)
+    circ(d, 48, 70, 5, fill=WHITE)
+    return im
+
+
 def network():
     im, d = base((20, 140, 150))
     cx, cy, r = 48, 48, 32
@@ -228,6 +236,7 @@ def system():
 ICONS = [("cp_audio", audio), ("cp_display", display),
          ("cp_led", led), ("cp_usb", usb), ("cp_input", input_),
          ("cp_bluetooth", bluetooth),
+         ("cp_wifi", wifi),
          ("cp_network", network), ("cp_ssh", ssh), ("cp_monitor", monitor),
          ("cp_log", log), ("cp_info", info),
          ("cp_backup", backup), ("cp_system", system)]

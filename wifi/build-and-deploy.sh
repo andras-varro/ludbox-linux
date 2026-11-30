@@ -57,8 +57,8 @@ usage() {
     echo "                   manifest. No device needed."
     echo ""
     echo "  The artifacts are copied from the rootfs Buildroot target tree"
-    echo "  (\$BR_TARGET, default ~/br-rw/target). The init script, its rc5.d link, the DHCP"
-    echo "  wrapper and the backup item are device-files/provision-rules.conf's \`wifi\` group:"
+    echo "  (\$BR_TARGET, default ~/br-rw/target). The init script, its rc5.d link and the DHCP"
+    echo "  wrapper are device-files/provision-rules.conf's \`wifi\` group:"
     echo "  this script runs that plan, and ./provision.sh <ip> and commission-offline.sh"
     echo "  install it too, from the same records."
     exit 1
@@ -153,7 +153,7 @@ if [[ -n "$BUNDLE_DIR" ]]; then
         mode="${a%%|*}"; rest="${a#*|}"; src="${rest%%|*}"; dev="${rest#*|}"
         arca_bundle_add "$BUNDLE_DIR" wifi "$mode" "$src" "$dev" || err "staging failed: $dev"
     done
-    warn "The init script, DHCP wrapper and backup item are provision-rules.conf's, not the bundle's"
+    warn "The init script and DHCP wrapper are provision-rules.conf's, not the bundle's"
     ok "Staged $(arca_bundle_finish "$BUNDLE_DIR" wifi) file(s)"
     echo ""
     exit 0
@@ -167,7 +167,7 @@ fi
 
 # ── 3. the `wifi` group of the provision plan ───────────────────────────────
 # The same records and the same generated executor provision.sh uses.
-ts "[3/4] Init script, boot link, DHCP wrapper, backup item (provision-rules.conf, group wifi)"
+ts "[3/4] Init script, boot link, DHCP wrapper (provision-rules.conf, group wifi)"
 # shellcheck source=../lib/arca-identify.sh
 . "$REPO_ROOT/lib/arca-identify.sh"
 # shellcheck source=../lib/arca-provision.sh
@@ -189,7 +189,7 @@ ssh "$DEVICE" "cat > /tmp/arca-wifi-plan" < "$WIFI_PLAN"
 arca_provision_online_script | ssh "$DEVICE" "cat > /tmp/arca-wifi-provision.sh"
 ssh "$DEVICE" "sh /tmp/arca-wifi-provision.sh /tmp/arca-wifi-plan; rc=\$?; rm -f /tmp/arca-wifi-provision.sh /tmp/arca-wifi-plan; exit \$rc" \
     || err "the wifi provision step failed on the device"
-ok "init script, DHCP wrapper and backup item installed, S92wifi linked"
+ok "init script and DHCP wrapper installed, S92wifi linked"
 echo ""
 
 # ── 4. the built artifacts, then start it through the boot path ─────────────
