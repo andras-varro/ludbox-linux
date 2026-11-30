@@ -45,6 +45,9 @@ stage_kernel() {
     log "kernel: build-image.sh"
     bash kernel/build-image.sh --out "$OUT/kernel"
     rm -f "$OUT/kernel/vmlinux"
+    # build/ and source/ point into the work tree (dangling outside it; the image builder drops them),
+    # and a Windows copy-out cannot create symlinks
+    find "$OUT/kernel/modules" -type l -delete
 }
 stage_uboot() {
     log "uboot: build.sh"
