@@ -156,6 +156,10 @@
 #include "../common/framebuffer.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/gamepad.h"
+#include "../common/pointer.h"
+#include "../common/ui_focus.h"
+#include "../common/focus_ring.h"
 
 static volatile bool running = true;
 static void sig_handler(int s) { (void)s; running = false; }
@@ -275,6 +279,20 @@ typedef struct {
  * below, which is the only thing that can tell you the cap was hit. */
 #define MAX_PADS 27
 static Pad  pads[MAX_PADS];
+
+/* Pad / keyboard / mouse navigation.  Focus is an index over the focusable
+ * items: 0 is EXIT, 1 + i is pads[i]; -1 is nothing focused yet.  The ring is
+ * drawn by whichever routine paints the item, so a partial repaint of a pad
+ * keeps it.  The pointer is file-static for the same reason: present_rect() is
+ * where every partial present happens, and each one may have covered the arrow,
+ * so it tells the pointer there rather than at every call site. */
+static int      g_focus = -1;
+static Pointer  g_ptr;
+
+static void focus_ring_item(Framebuffer *fb, const Button *b)
+{
+    ui_focus_ring(fb, b->x, b->y, b->width, b->height, 0, false);
+}
 static int  pad_count = 0;
 
 static Pad *pad_add(Action act, const char *label, int x, int y, int w, int h,
@@ -486,12 +504,14 @@ static void present_rect(Framebuffer *fb, int x, int y, int w, int h)
                    + (size_t)(x + fb->view_x) * bpp,
                src + ((size_t)(y + r) * fb->width + (size_t)x) * bpp,
                (size_t)w * bpp);
+    pointer_repaint(&g_ptr);
 }
 
 static void repaint_pad(Framebuffer *fb, Pad *p)
 {
     uint32_t t0 = mono_us();
     button_draw(fb, &p->btn);
+    if (g_focus == 1 + (int)(p - pads)) focus_ring_item(fb, &p->btn);
     present_rect(fb, p->btn.x, p->btn.y, p->btn.width, p->btn.height);
     note_pad_us(t0);
 }
@@ -623,8 +643,12 @@ static void draw_screen(Framebuffer *fb, Button *exit_btn, const View *v,
 {
     fb_clear(fb, MIX_BG);
     draw_readout(fb, v, rate);
-    for (int i = 0; i < pad_count; i++) button_draw(fb, &pads[i].btn);
+    for (int i = 0; i < pad_count; i++) {
+        button_draw(fb, &pads[i].btn);
+        if (g_focus == 1 + i) focus_ring_item(fb, &pads[i].btn);
+    }
     draw_exit_button(fb, exit_btn);
+    if (g_focus == 0) focus_ring_item(fb, exit_btn);
 }
 
 /* DRAW PAD's readout refresh: clear and redraw only the readout band in the back
@@ -640,6 +664,7 @@ static void present_readout(Framebuffer *fb, Button *exit_btn, const View *v,
                  SCREEN_VISIBLE_WIDTH, h, MIX_BG);
     draw_readout(fb, v, rate);
     draw_exit_button(fb, exit_btn);
+    if (g_focus == 0) focus_ring_item(fb, exit_btn);
     present_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
                  SCREEN_VISIBLE_WIDTH, h);
     note_pad_us(t0);
@@ -700,6 +725,16 @@ int main(int argc, char *argv[])
         fb_close(&fb); audio_close(&audio); return 1;
     }
     touch_set_screen_size(&touch, screen_base_width, screen_base_height);
+
+    /* Pad, keyboard and mouse.  gamepad_init() and pointer_init() come after
+     * fb_init()/touch_init(): both read the screen size and the bezel. */
+    GamepadManager gm;
+    gamepad_init(&gm);
+    pointer_init(&g_ptr);
+    InputState in;
+    memset(&in, 0, sizeof in);
+    UiTap tap;
+    memset(&tap, 0, sizeof tap);
 
     Button exit_btn;
     button_init_full(&exit_btn, LAYOUT_EXIT_BTN_X, SCREEN_SAFE_TOP + 4,
@@ -813,6 +848,16 @@ int main(int argc, char *argv[])
      * adding a row needs to know. */
     fprintf(stderr, "mix: pads %d of %d\n", pad_count, MAX_PADS);
 
+    /* The focusable rectangles, in the same order as the focus index: EXIT, then
+     * every pad.  The layout never moves after this point, so the list is built
+     * once from the very Button rectangles the hit-test and the painters use. */
+    UiRect frects[MAX_PADS + 1];
+    int    fcount = 0;
+    frects[fcount++] = (UiRect){ exit_btn.x, exit_btn.y, exit_btn.width, exit_btn.height };
+    for (int i = 0; i < pad_count; i++)
+        frects[fcount++] = (UiRect){ pads[i].btn.x, pads[i].btn.y,
+                                     pads[i].btn.width, pads[i].btn.height };
+
     View v; memset(&v, 0, sizeof(v));
     snprintf(v.last, sizeof(v.last), "one never-reset stream");
     /* ⚠️ Start on the QUIETEST rung, not on the shipped default: the walk has to
@@ -849,6 +894,57 @@ int main(int argc, char *argv[])
         touch_poll(&touch);
         TouchState ts = touch_get_state(&touch);
         uint32_t   now = get_time_ms();
+
+        gamepad_poll(&gm, &in, 0, 0, false);
+        gamepad_tick(&gm, now);
+        const ButtonState *bt = in.buttons;
+        bool nav = bt[BTN_ID_UP].pressed   || bt[BTN_ID_DOWN].pressed  ||
+                   bt[BTN_ID_LEFT].pressed || bt[BTN_ID_RIGHT].pressed ||
+                   bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed ||
+                   bt[BTN_ID_BACK].pressed || bt[BTN_ID_PAUSE].pressed ||
+                   bt[BTN_ID_CANCEL].pressed;
+        /* A mouse click becomes a touch in ts, so the hit-tests below see it. */
+        pointer_update(&g_ptr, &in, ts.pressed, nav, &ts);
+
+        /* Esc, Backspace, pad B / Select / Start leave, like the EXIT button. */
+        if (bt[BTN_ID_BACK].pressed || bt[BTN_ID_PAUSE].pressed ||
+            bt[BTN_ID_CANCEL].pressed)
+            running = false;
+
+        /* Arrows and the D-pad move the focus; the first press of anything
+         * lands it on the top-left item without acting. */
+        {
+            int nf = g_focus;
+            if (bt[BTN_ID_UP].pressed)         nf = ui_focus_move(frects, fcount, nf, UI_DIR_UP);
+            else if (bt[BTN_ID_DOWN].pressed)  nf = ui_focus_move(frects, fcount, nf, UI_DIR_DOWN);
+            else if (bt[BTN_ID_LEFT].pressed)  nf = ui_focus_move(frects, fcount, nf, UI_DIR_LEFT);
+            else if (bt[BTN_ID_RIGHT].pressed) nf = ui_focus_move(frects, fcount, nf, UI_DIR_RIGHT);
+            else if ((bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) && g_focus < 0)
+                nf = ui_focus_first(frects, fcount);
+            else if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed)
+                ui_tap_begin(&tap, &frects[g_focus]);
+            if (nf != g_focus) {
+                int old = g_focus;
+                g_focus = nf;
+                /* Repaint only the two items: the ring moves without a full
+                 * frame, which DRAW PAD's A/B must not be given. */
+                for (int k = 0; k < 2; k++) {
+                    int idx = k ? g_focus : old;
+                    if (idx < 0) continue;
+                    if (idx == 0) {
+                        draw_exit_button(&fb, &exit_btn);
+                        if (g_focus == 0) focus_ring_item(&fb, &exit_btn);
+                        present_rect(&fb, exit_btn.x, exit_btn.y,
+                                     exit_btn.width, exit_btn.height);
+                    } else {
+                        repaint_pad(&fb, &pads[idx - 1]);
+                    }
+                }
+            }
+        }
+        /* A / Enter / Space: a synthetic tap at the focused centre, written into
+         * ts so the same button_check_tap code below runs. */
+        ui_tap_frame(&tap, ts.held, &ts.x, &ts.y, &ts.held, &ts.pressed, &ts.released);
 
         /* ⚠️ The stream holds only its LEAD — the measured one, ~139 ms here, not
          * the 80 ms AUDIO_PUMP_LEAD_MS asks for — so ANY iteration longer than that
@@ -1104,6 +1200,7 @@ int main(int argc, char *argv[])
             uint32_t t0 = mono_us();
             draw_screen(&fb, &exit_btn, &v, audio.sample_rate);
             fb_swap(&fb);
+            pointer_invalidate(&g_ptr);   /* the frame has no arrow in it */
             uint32_t d = mono_us() - t0;
             dstat.full_draws++;
             if (d > dstat.full_us_max) dstat.full_us_max = d;
@@ -1153,11 +1250,15 @@ int main(int argc, char *argv[])
             dstat.full_us_max = dstat.pad_us_max = 0;
         }
 
+        /* The arrow goes on last, after every present of this pass (a full
+         * frame invalidated it, a partial one asked for a repaint). */
+        pointer_paint(&g_ptr, &fb);
+
         /* ⚠️ audio_pump_active() must be in this decision.  The stream keeps only
          * one lead inside the device, so a loop that idles at 100 ms starves it
          * and you hear a gap — and the gap would look like a mixing defect
          * rather than a pacing one. */
-        usleep((drew || audio_pump_active(&audio)) ? FRAME_DELAY_ACTIVE_US
+        usleep((drew || audio_pump_active(&audio) || pointer_stick_active(&g_ptr)) ? FRAME_DELAY_ACTIVE_US
                                                    : FRAME_DELAY_IDLE_US);
     }
 
@@ -1165,6 +1266,7 @@ int main(int argc, char *argv[])
     hw_set_backlight(100);
     fb_fade_out(&fb);
     audio_close(&audio);
+    gamepad_close(&gm);
     touch_close(&touch);
     fb_clear(&fb, COLOR_BLACK);
     fb_swap(&fb);

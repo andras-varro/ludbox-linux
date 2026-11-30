@@ -82,6 +82,7 @@
 #include "../common/touch_input.h"
 #include "../common/touch_calib.h"
 #include "../common/common.h"
+#include "../common/focus_ring.h"
 
 #define LOG_PATH    "/tmp/touch_raw.tsv"
 #define CALIB_PATH  "/etc/touch_calibration.conf"
@@ -694,12 +695,61 @@ int main(int argc, char *argv[]) {
 
     for (int i = 0; i < 4; i++) { edge_raw[i] = -1; edge_done[i] = false; }
 
+
+    /* Pad and keyboard — NO pointer.c: this tool measures the digitiser with the
+     * calibration ignored, and a mouse click routed in as a touch would put a
+     * calibrated, bezel-shifted position into the very samples it records.
+     * Esc / pad B / Select / Start therefore leave (LIVE, SUMMARY) or step back
+     * (every other mode); in LIVE and SUMMARY the arrows and A select the buttons.
+     * Nothing from the pad reaches a measuring mode (TARGETS, BEZEL, SWEEP,
+     * INSET) except that exit, because a synthetic tap there would be recorded
+     * as a raw reading. */
+    GamepadManager gm;
+    gamepad_init(&gm);
+    InputState in;
+    memset(&in, 0, sizeof in);
+    UiTap tap;
+    memset(&tap, 0, sizeof tap);
+    int  focus = -1;                       /* LIVE only: index into live_r */
+    const Hit *live_h[4] = { &btn_exit, &btn_sweep, &btn_inset, &btn_targets };
+    UiRect live_r[4];
+    Mode focus_mode = MODE_LIVE;
+    const Hit *sum_h[2] = { &btn_done, &btn_apply };
+    UiRect sum_r[2];
+    for (int i = 0; i < 2; i++)
+        sum_r[i] = (UiRect){ sum_h[i]->x, sum_h[i]->y, sum_h[i]->w, sum_h[i]->h };
+    for (int i = 0; i < 4; i++)
+        live_r[i] = (UiRect){ live_h[i]->x, live_h[i]->y, live_h[i]->w, live_h[i]->h };
     now_ms();   /* set the baseline before the first log line */
 
     while (!g_stop) {
         uint32_t t = now_ms();
         touch_poll(&touch);
         TouchState st = touch_get_state(&touch);
+
+        /* Pad / keyboard.  `back` is the one edge that means "leave this screen"
+         * (Esc, Backspace, pad B / Select / Start). */
+        gamepad_poll(&gm, &in, 0, 0, false);
+        gamepad_tick(&gm, t);
+        const ButtonState *bt = in.buttons;
+        const bool back = bt[BTN_ID_BACK].pressed || bt[BTN_ID_PAUSE].pressed ||
+                          bt[BTN_ID_CANCEL].pressed;
+        const bool act  = bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed;
+        /* LIVE (four buttons) and SUMMARY (EXIT, APPLY FIT) are the only screens
+         * with buttons and no measurement; the focus restarts on a mode change. */
+        const UiRect *nav_r = (mode == MODE_SUMMARY) ? sum_r : live_r;
+        const int     nav_n = (mode == MODE_SUMMARY) ? 2 : 4;
+        if (mode != focus_mode) { focus = -1; focus_mode = mode; }
+        if ((mode == MODE_LIVE || mode == MODE_SUMMARY) && !modal_dialog_is_active(&dlg)) {
+            if (bt[BTN_ID_UP].pressed)         focus = ui_focus_move(nav_r, nav_n, focus, UI_DIR_UP);
+            else if (bt[BTN_ID_DOWN].pressed)  focus = ui_focus_move(nav_r, nav_n, focus, UI_DIR_DOWN);
+            else if (bt[BTN_ID_LEFT].pressed)  focus = ui_focus_move(nav_r, nav_n, focus, UI_DIR_LEFT);
+            else if (bt[BTN_ID_RIGHT].pressed) focus = ui_focus_move(nav_r, nav_n, focus, UI_DIR_RIGHT);
+            else if (act && focus < 0)         focus = ui_focus_first(nav_r, nav_n);
+            else if (act)                      ui_tap_begin(&tap, &nav_r[focus]);
+        } else {
+            tap.phase = 0;
+        }
 
         int raw_x = touch.last_x, raw_y = touch.last_y;
         /* Only meaningful while a finger is down: last_x/last_y start at 0 and
@@ -733,11 +783,19 @@ int main(int argc, char *argv[]) {
             last_px = st.x;     last_py = st.y;
         }
 
+        /* LIVE's synthetic tap overwrites st only here, AFTER the sample, extreme
+         * and log bookkeeping above, which read the real finger: the tap must not
+         * count as a measurement.  The hit-tests below see it as a press. */
+        if ((mode == MODE_LIVE || mode == MODE_SUMMARY) && !modal_dialog_is_active(&dlg))
+            ui_tap_frame(&tap, st.held, &st.x, &st.y, &st.held, &st.pressed, &st.released);
+
         bool debounced = (t - last_action_ms) > BTN_DEBOUNCE_MS;
 
         /* ---- modal takes all input while it is up ---- */
         if (modal_dialog_is_active(&dlg)) {
             ModalDialogAction a = modal_dialog_update(&dlg, st.x, st.y, st.pressed, t);
+            /* Pad / keyboard answers it too; Esc / B means CANCEL (button 1). */
+            if (a == MODAL_ACTION_NONE) a = modal_dialog_input(&dlg, &in, 1);
             if (a == MODAL_ACTION_BTN0) {
                 char bak[256] = "";
                 if (touch_calib_backup(CALIB_PATH, bak, sizeof(bak)) == 0) {
@@ -769,6 +827,7 @@ int main(int argc, char *argv[]) {
         }
         /* ---- LIVE ---- */
         else if (mode == MODE_LIVE) {
+            if (back) break;                    /* the EXIT button, by key */
             if (st.pressed && debounced) {
                 if (hit_test(&btn_exit, st.x, st.y)) break;
                 if (hit_test(&btn_targets, st.x, st.y)) {
@@ -794,6 +853,7 @@ int main(int argc, char *argv[]) {
          * itself, and demanding a clean lift inside the band threw away the end
          * of every stroke. */
         else if (mode == MODE_SWEEP) {
+            if (back) { mode = MODE_LIVE; last_action_ms = t; }   /* BACK, by key */
             if (sweep_e < 4 && st.held) {
                 bool relevant =
                     (sweep_e == 0 && st.y < H / 6) || (sweep_e == 1 && st.y > H * 5 / 6) ||
@@ -846,6 +906,7 @@ int main(int argc, char *argv[]) {
         }
         /* ---- INWARD STEP ---- */
         else if (mode == MODE_INSET) {
+            if (back) { mode = MODE_LIVE; last_action_ms = t; }   /* BACK, by key */
             if (st.pressed && debounced) {
                 if (hit_test(&btn_s_quit, st.x, st.y)) {
                     mode = MODE_LIVE;
@@ -908,6 +969,7 @@ int main(int argc, char *argv[]) {
         }
         /* ---- TARGETS (phase A) ---- */
         else if (mode == MODE_TARGETS) {
+            if (back) { mode = MODE_LIVE; last_action_ms = t; }   /* ABORT, by key */
             if (st.pressed && debounced && hit_test(&btn_abort, st.x, st.y)) {
                 mode = MODE_LIVE;
                 last_action_ms = t;
@@ -939,6 +1001,7 @@ int main(int argc, char *argv[]) {
         }
         /* ---- BEZEL PRESS (phase B) ---- */
         else if (mode == MODE_BEZEL) {
+            if (back) { mode = MODE_LIVE; last_action_ms = t; }   /* ABORT, by key */
             if (st.held) {
                 /* Only accept a press that is actually near the edge in
                  * question, so a stray tap on the NEXT button cannot pollute
@@ -1001,6 +1064,7 @@ int main(int argc, char *argv[]) {
         }
         /* ---- SUMMARY (phase C/D) ---- */
         else if (mode == MODE_SUMMARY) {
+            if (back) break;                    /* the EXIT button, by key */
             if (st.pressed && debounced) {
                 if (hit_test(&btn_done, st.x, st.y)) break;
                 if (hit_test(&btn_apply, st.x, st.y) && summary_ready) {
@@ -1074,6 +1138,9 @@ int main(int argc, char *argv[]) {
 
             draw_hit(&fb, &btn_done);
             draw_hit(&fb, &btn_apply);
+            if (focus >= 0)
+                ui_focus_ring(&fb, sum_r[focus].x, sum_r[focus].y,
+                              sum_r[focus].w, sum_r[focus].h, 0, false);
         } else {
             draw_reference(&fb, file_bez_t, file_bez_b);
 
@@ -1131,6 +1198,9 @@ int main(int argc, char *argv[]) {
                 draw_hit(&fb, &btn_sweep);
                 draw_hit(&fb, &btn_inset);
                 draw_hit(&fb, &btn_targets);
+                if (focus >= 0)
+                    ui_focus_ring(&fb, live_r[focus].x, live_r[focus].y,
+                                  live_r[focus].w, live_r[focus].h, 0, false);
             } else if (mode == MODE_SWEEP) {
                 if (sweep_e < 4) {
                     const TouchCalibSweep *s = &g_sweep[sweep_e];
@@ -1414,6 +1484,7 @@ int main(int argc, char *argv[]) {
            ext_rx_min, ext_rx_max, ext_ry_min, ext_ry_max);
     printf("touch_raw: log saved to %s\n", LOG_PATH);
 
+    gamepad_close(&gm);
     touch_close(&touch);
     fb_clear(&fb, COLOR_BLACK);
     fb_swap(&fb);
