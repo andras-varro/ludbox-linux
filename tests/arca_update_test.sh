@@ -34,11 +34,19 @@ case "\$1" in
 esac
 EX
 printf '#!/bin/sh\ntouch "%s/rebooted"\n' "$T" > "$T/bin/reboot"
+# The units' BusyBox tar has no -z (measured on both boards); this shim refuses it the same way,
+# so a `tar -xzf` in the subject fails here as it would on a device.
+REAL_TAR=$(command -v tar)
+cat > "$T/bin/tar" <<EX
+#!/bin/sh
+for a in "\$@"; do case "\$a" in --*) ;; -*z*) echo "tar: invalid option -- 'z'" >&2; exit 1 ;; esac; done
+exec "$REAL_TAR" "\$@"
+EX
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
-run() { ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
+run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
   ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY=/dev/null ARCA_UPDATE_BACKUP="$T/bin/backup" \
-  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" sh "$ROOT/device-files/arca-update" "$@"; }
+  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
 run run >/dev/null 2>&1; ok $? "run succeeds"
 [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "overlay file installed"

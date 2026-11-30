@@ -99,7 +99,9 @@ cmd_run() {
     setstate verifying "checking the signature"
     "$SIGTOOL" verify "$PUBKEY" "$WORK/asset.tar.gz" "$WORK/asset.sig" || { rm -f "$WORK/asset.tar.gz"; fail "signature refused: nothing was unpacked" 5; }
 
-    tar -xzf "$WORK/asset.tar.gz" -C "$WORK/stage" || fail "cannot unpack the asset" 6
+    # The units' BusyBox tar has no -z (measured on both boards), so gzip does the inflating.
+    # The pipeline's status is tar's; a damaged stream is caught by the md5 check below.
+    gzip -dc "$WORK/asset.tar.gz" | tar -xf - -C "$WORK/stage" || fail "cannot unpack the asset" 6
     rm -f "$WORK/asset.tar.gz"
     for f in plan executor.sh MANIFEST.md5; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh or MANIFEST.md5" 6; done
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
