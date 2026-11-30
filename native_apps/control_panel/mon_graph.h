@@ -9,8 +9,10 @@
 #define MON_GRAPH_H
 
 /* The temperature graph's fixed axis, millidegrees C.  Fixed rather than
- * auto-ranged so a bar's height means the same temperature on every visit. */
-#define MON_TEMP_AXIS_LO_MC  40000
+ * auto-ranged so a bar's height means the same temperature on every visit.
+ * The floor is low enough for a cool board: a Pi idles at 37-39 C, which a
+ * 40 C floor drew as nothing at all; an rw20 sits around 68 C. */
+#define MON_TEMP_AXIS_LO_MC  20000
 #define MON_TEMP_AXIS_HI_MC 100000
 
 /* v on the axis lo..hi as permille, clamped to 0..1000.  An empty or inverted

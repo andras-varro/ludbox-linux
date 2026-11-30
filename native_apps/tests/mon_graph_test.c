@@ -9,7 +9,7 @@
  *      exactly 0 and 1000 — the memory axis is 0..MemTotal, the temperature
  *      axis MON_TEMP_AXIS_LO_MC..MON_TEMP_AXIS_HI_MC;
  *   B  a value off either end clamps instead of drawing past the frame or
- *      going negative (a 30 C idle SoC, a 105 C one, used > total);
+ *      going negative (a 10 C reading, a 105 C one, used > total);
  *   C  an empty or inverted axis gives 0, so a missing MemTotal cannot divide
  *      by zero;
  *   D  a column is pm * ih / 1000 px, never taller than ih, never negative,
@@ -26,13 +26,14 @@ int main(void) {
     int r;
 
     /* A */
-    CHECK((r = mon_scale_pm(70000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 500, "A: 70 C mid-axis, got %d", r);
+    CHECK((r = mon_scale_pm(60000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 500, "A: 60 C mid-axis, got %d", r);
+    CHECK((r = mon_scale_pm(37000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) > 0, "A: a cool SoC (37 C, a Pi at idle) draws a bar, got %d", r);
     CHECK((r = mon_scale_pm(MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 0, "A: axis low end, got %d", r);
     CHECK((r = mon_scale_pm(MON_TEMP_AXIS_HI_MC, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 1000, "A: axis high end, got %d", r);
     CHECK((r = mon_scale_pm(57000, 0, 228000)) == 250, "A: a quarter of MemTotal, got %d", r);
 
     /* B */
-    CHECK((r = mon_scale_pm(30000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 0, "B: below axis, got %d", r);
+    CHECK((r = mon_scale_pm(10000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 0, "B: below axis, got %d", r);
     CHECK((r = mon_scale_pm(105000, MON_TEMP_AXIS_LO_MC, MON_TEMP_AXIS_HI_MC)) == 1000, "B: above axis, got %d", r);
     CHECK((r = mon_scale_pm(300000, 0, 228000)) == 1000, "B: used > total, got %d", r);
     CHECK((r = mon_scale_pm(-5, 0, 228000)) == 0, "B: negative, got %d", r);
