@@ -17,11 +17,12 @@ enum {
     CP_NEED_TOUCH     = 1,   /* measures or calibrates the touchscreen */
     CP_NEED_BACKLIGHT = 2,   /* a backlight node */
     CP_NEED_LEDS      = 4,   /* LED class nodes */
-    CP_NEED_VRFB      = 8    /* omapfb VRFB rotation */
+    CP_NEED_VRFB      = 8,   /* omapfb VRFB rotation */
+    CP_NEED_UPDATER   = 16   /* /usr/sbin/arca-update is installed (provisioned) */
 };
 
 typedef struct {
-    bool touch, backlight, leds, vrfb;
+    bool touch, backlight, leds, vrfb, updater;
 } CpCaps;
 
 /* True when every capability in `needs` is present. */
@@ -29,7 +30,8 @@ static inline bool cp_caps_have(const CpCaps *c, unsigned needs) {
     return (!(needs & CP_NEED_TOUCH)     || c->touch) &&
            (!(needs & CP_NEED_BACKLIGHT) || c->backlight) &&
            (!(needs & CP_NEED_LEDS)      || c->leds) &&
-           (!(needs & CP_NEED_VRFB)      || c->vrfb);
+           (!(needs & CP_NEED_VRFB)      || c->vrfb) &&
+           (!(needs & CP_NEED_UPDATER)   || c->updater);
 }
 
 /* Filters a table by its `needs` words: writes the indices of the entries this

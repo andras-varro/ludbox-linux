@@ -1,0 +1,63 @@
+/* Host test for control_panel/update_parse.c.  Build line:
+ *   cd native_apps && gcc -Wall -Wextra -I. -o /tmp/update_parse_test tests/update_parse_test.c control_panel/update_parse.c && /tmp/update_parse_test
+ *
+ *   A  status text: every state, message, ts, available
+ *   B  refusals: no state line, unknown state, empty, NULL (out left clean)
+ *   C  tolerance: CRLF, unknown keys, later line wins, long message cut
+ *   D  check output: available=yes|no, garbage, a prefix that is not the key
+ *   E  active / percent / label helpers
+ */
+#include "control_panel/update_parse.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails, total;
+#define CHECK(c) do { total++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+int main(void) {
+    UpStatus s;
+    const char *names[] = { "idle", "checking", "downloading", "verifying", "backing-up", "applying", "rebooting", "failed" };
+    UpState want[] = { UP_IDLE, UP_CHECKING, UP_DOWNLOADING, UP_VERIFYING, UP_BACKING_UP, UP_APPLYING, UP_REBOOTING, UP_FAILED };
+    for (int i = 0; i < 8; i++) {
+        char t[64];
+        snprintf(t, sizeof t, "state=%s\nts=5\n", names[i]);
+        CHECK(up_parse_status(t, &s) && s.state == want[i] && s.ts == 5 && s.available == -1);
+    }
+    CHECK(up_parse_status("state=idle\nmessage=up to date\nts=1700000000\navailable=yes\n", &s));
+    CHECK(strcmp(s.message, "up to date") == 0 && s.ts == 1700000000L && s.available == 1);
+    CHECK(up_parse_status("state=failed\nmessage=a=b c\navailable=no", &s) && strcmp(s.message, "a=b c") == 0 && s.available == 0);
+
+    CHECK(!up_parse_status("message=hi\nts=3\n", &s) && s.state == UP_UNKNOWN && s.message[0] == '\0' && s.ts == 0 && s.available == -1);
+    CHECK(!up_parse_status("state=bogus\nmessage=x\n", &s) && s.state == UP_UNKNOWN && s.message[0] == '\0');
+    CHECK(!up_parse_status("", &s));
+    CHECK(!up_parse_status(NULL, &s));
+    CHECK(!up_parse_status("state=idle extra\n", &s));
+
+    CHECK(up_parse_status("state=idle\r\nmessage=ok\r\navailable=no\r\n", &s) && strcmp(s.message, "ok") == 0 && s.available == 0);
+    CHECK(up_parse_status("junk\nfoo=bar\nstate=applying\n", &s) && s.state == UP_APPLYING);
+    CHECK(up_parse_status("state=checking\nstate=downloading\n", &s) && s.state == UP_DOWNLOADING);
+    char big[600] = "state=failed\nmessage=";
+    memset(big + strlen(big), 'x', 400);
+    strcpy(big + strlen(big), "\n");
+    CHECK(up_parse_status(big, &s) && strlen(s.message) == UP_MSG_MAX - 1);
+
+    CHECK(up_parse_available("available=yes\n") == 1);
+    CHECK(up_parse_available("available=no latest=3.2\n") == 0);
+    CHECK(up_parse_available("available=yes version=3.2") == 1);
+    CHECK(up_parse_available("") == -1);
+    CHECK(up_parse_available(NULL) == -1);
+    CHECK(up_parse_available("available=maybe\n") == -1);
+    CHECK(up_parse_available("available=yesterday\n") == -1);
+    CHECK(up_parse_available("xavailable=yes\n") == -1);
+    CHECK(up_parse_available("error: download failed\n") == -1);
+
+    CHECK(!up_state_active(UP_IDLE) && !up_state_active(UP_FAILED) && !up_state_active(UP_UNKNOWN));
+    CHECK(up_state_active(UP_CHECKING) && up_state_active(UP_DOWNLOADING) && up_state_active(UP_BACKING_UP) && up_state_active(UP_REBOOTING));
+    CHECK(strcmp(up_state_label(UP_BACKING_UP), "BACKING UP") == 0 && strcmp(up_state_label(UP_UNKNOWN), "UNKNOWN") == 0);
+    CHECK(up_state_percent(UP_IDLE) == 0 && up_state_percent(UP_DOWNLOADING) > up_state_percent(UP_CHECKING));
+    CHECK(up_state_percent(UP_REBOOTING) == 100);
+    CHECK(up_parse_status("state=done\n", &s) && s.state == UP_DONE && !up_state_active(UP_DONE));
+
+    printf("%d passed, %d failed\n", total - fails, fails);
+    return fails != 0;
+}

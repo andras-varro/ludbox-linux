@@ -143,6 +143,7 @@ CTEST_ROWS=(
     "audio_tone_test|-I.|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
     "bt_ctl_test|-I.|control_panel/bt_ctl.c"
     "wifi_logic_test|-I.|control_panel/wifi_logic.c"
+    "update_parse_test|-I.|control_panel/update_parse.c"
     "wifi_ctl_test|-I.|control_panel/wifi_ctl.c"
     "button_latch_test|-I common|common/common.c common/framebuffer.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c"
     "clock_monotonic_test|-I common|common/common.c common/framebuffer.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c"

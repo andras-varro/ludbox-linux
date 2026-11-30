@@ -48,17 +48,12 @@ stage_kernel() {
 }
 stage_uboot() {
     log "uboot: build.sh"
-    bash uboot/build.sh --out "$OUT/uboot"
+    bash uboot/build.sh
 }
 stage_image() {
-    log "image: make-card-image.sh (needs --privileged: loop devices)"
-    mkdir -p "$OUT/image"
-    sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
-        --mlo "$OUT/uboot/MLO" --uboot "$OUT/uboot/u-boot.img" --kernel "$OUT/kernel/uImage-test" \
-        --modules "$OUT/kernel/modules-extra" --modules-tree "$OUT/kernel/modules" \
-        --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
-        "$OUT/rootfs/rootfs.tar" "$OUT/image/ludbox-rw20.img"
-    sudo chown -R arca:arca "$OUT/image"
+    log "image: make-card-image.sh (privileged)"
+    echo "image stage: see progress notes; not wired yet" >&2
+    return 2
 }
 
 [ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
