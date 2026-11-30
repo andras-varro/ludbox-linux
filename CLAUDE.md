@@ -57,7 +57,7 @@ don't copy.
 | file | covers |
 |---|---|
 | `native_apps/CLAUDE.md` | the rendering loop, the input model, the touch model, the screen rectangles — the deepest of them |
-| `lib/CLAUDE.md` | the sourced shell libraries and the root-level `provision.sh`: SSH gate, plan compilers, bundle layout, the p1 rules |
+| `lib/CLAUDE.md` | the sourced shell libraries and the root-level `provision.sh`: SSH gate, plan compilers, bundle layout, the p1 undo costs |
 | `device-files/CLAUDE.md` | what is installed verbatim, and how to author the two rules files |
 | `tests/CLAUDE.md` | the host regressions, what each cannot see, sabotage-harness discipline |
 | `scummvm-arca/CLAUDE.md`, `vnc_client/CLAUDE.md` | those ports |
@@ -137,7 +137,7 @@ cd native_apps && ./build-and-deploy.sh [<ip>] [set-default]
 
 **Units run only our own root filesystem** (`rootfs/`); a card comes from `rootfs/make-card-image.sh`, and
 `provision.sh` updates a running unit, taking a state backup before its first write (`lib/CLAUDE.md`). Neither path
-writes a unit's p1 (the card-image builder formats the p1 of an image file). `set-default` is the only mode `native_apps/build-and-deploy.sh` accepts. The boot service is
+writes a unit's p1 today (the card-image builder formats the p1 of an image file). `set-default` is the only mode `native_apps/build-and-deploy.sh` accepts. The boot service is
 installed **only** by the provision rules — never by a component script. All of it:
 `lib/CLAUDE.md` (last section) and `rootfs/CLAUDE.md`.
 
@@ -303,8 +303,8 @@ tool-level traps rather than device facts, and each has cost real time.
 - **Firmware / boot edits — you are root, and every write is allowed; know what each costs to undo.** A
   bad `mtd0` needs JTAG (dump it first); a bad p1 file needs a card reader (keep the vendor copy beside
   it); a kernel staged under a *new* filename is a free undo. Table: `SYSTEM_ANALYSIS.md#what-a-boot-path-write-costs-to-undo`. **Only our own kernel image
-  is supported**, and nothing scripted writes `uImage-system`: installing it is a manual operator step
-  (`kernel/README.md`), and the p1 rules are in `lib/CLAUDE.md`. The vendor-kernel byte-patch path is
+is supported**, and no script installs it yet: installing it is a manual operator step
+(`kernel/README.md`; costs of a p1 write: `lib/CLAUDE.md`). The vendor-kernel byte-patch path is
   deleted; tag `last-vendor-kernel` is the last tree that ran on the vendor kernel, and `last-vendor-rootfs` the last that can commission the vendor root filesystem. Recovery:
   `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`.
 
@@ -345,8 +345,8 @@ scripts below it, and all of them stay non-interactive when called directly.
 ⚠️ **Never identify a partition by filesystem UUID** — a UUID names one *card*, and two units on
 identical firmware share none of their four. `lib/arca-identify.sh` is the one implementation: content
 for a mounted rootfs, the partition table for a disk, **position** for which partition holds which
-tree. ⚠️ **p1 is deliberately absent from `ARCA_PART_ROLES`, and a test asserts its absence**, so nothing
-can reach `mlo`/`u-boot.bin`/`ctrlblock.bin` through those functions. ⚠️ **And a rootfs mounted offline
+tree. ⚠️ **p1 is absent from `ARCA_PART_ROLES`, and a test asserts it**, so
+those functions reach no `mlo`/`u-boot.bin`/`ctrlblock.bin`. ⚠️ **And a rootfs mounted offline
 shows `/home/root/log` as an EMPTY directory** — it is the mount point for p2 (the root is p3, and
 `/home/root/data` is a plain directory on it), so a tool that mounts only p3 can report success having
 touched no log. All three:

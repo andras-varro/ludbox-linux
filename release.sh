@@ -44,7 +44,7 @@
 #
 # Everything it installs is on p3: its build artifacts are bundled like any
 # others, and its device scripts are device-files/provision-rules.conf's `usb`
-# group.  No installer writes p1.
+# group.  No installer writes p1 today.
 #
 # ── The source offer, and the card image ────────────────────────────────────
 #

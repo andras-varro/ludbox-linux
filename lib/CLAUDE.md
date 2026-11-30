@@ -72,9 +72,7 @@ tree (`ARCA_PART_ROLES` = p3 root, p2 log; `/home/root/data` is a plain director
 base, or one with `..`) on purpose — a base that selected the dev host's root would rewrite this host's
 `/etc/shadow`.
 
-⚠️ **p1 is deliberately absent from `ARCA_PART_ROLES`, and a test asserts its absence.** Nothing can
-reach `mlo`, `u-boot.bin` or `ctrlblock.bin` through those functions — a stronger guarantee than every
-caller remembering not to. The layout itself is `ARCA_LAYOUT` (`ARCA_LAYOUT_GROW=3` marks the one partition whose size is not pinned; `arca_uboot_root_ok` refuses a `u-boot.img` whose `root=` is not the root role); `tests/card_layout_test.sh` is its host test. No function in this directory mounts p1 at all.
+⚠️ **p1 is absent from `ARCA_PART_ROLES`, and a test asserts it.** `arca-identify.sh` therefore reaches no p1 file (`mlo`, `u-boot.bin`, `ctrlblock.bin`); a script that updates p1 does it through its own code, with the costs below. The layout itself is `ARCA_LAYOUT` (`ARCA_LAYOUT_GROW=3` marks the one partition whose size is not pinned; `arca_uboot_root_ok` refuses a `u-boot.img` whose `root=` is not the root role); `tests/card_layout_test.sh` is its host test. No function in this directory mounts p1 at all.
 
 ⚠️ **A rootfs mounted offline shows `/home/root/log` as an EMPTY directory** — it is the mount
 point for p2. An offline tool that mounts only p3 sees none of the logs, and would report success having touched
@@ -84,21 +82,19 @@ catches the mistake that makes every later path resolve under the wrong tree.
 
 Measurements: `SYSTEM_ANALYSIS.md#42-partitions`.
 
-## p1: nothing scripted writes it
+## p1: what writing it costs
 
 There is **no boot-time MD5 check** of the kernel and no signing — the only gate on `uImage-system` is
 its uImage header + data CRC, which `mkimage` writes when `kernel/build-image.sh` packages our image.
 U-Boot has no `saveenv`, so the environment cannot be persisted or corrupted.
-**No script here writes `/dev/mtd*`, `mlo`, `u-boot.bin` or `ctrlblock.bin` of a unit** — a scripted write lands on every unit it
-runs on; by hand, each is allowed, and its undo cost is `SYSTEM_ANALYSIS.md#what-a-boot-path-write-costs-to-undo`.
-The one exception is `rootfs/make-card-image.sh`, which formats and fills the p1 of an image **file** it created itself (it refuses a
-block device), with our own `MLO`, `u-boot.img` and kernel; no vendor file is ever copied.
-stage experimental kernels under a *new* filename.
+A script may write `/dev/mtd*`, `mlo`, `u-boot.bin`, `ctrlblock.bin` or `uImage-system` of a unit: a scripted write lands on every unit it
+runs on, so state each undo cost first (`SYSTEM_ANALYSIS.md#what-a-boot-path-write-costs-to-undo`); writing NAND (`mtd0`) is best avoided.
+Today `rootfs/make-card-image.sh` formats and fills the p1 of an image **file** it created itself (it refuses a
+block device), with our own `MLO`, `u-boot.img` and kernel; no vendor file is ever copied. Stage experimental kernels under a *new* filename.
 
-**Only our own kernel image is supported**, and no library or script here writes `uImage-system`:
-installing it is a manual operator step (`kernel/README.md`), preceded by a verified backup of the
-*running* image. The vendor-kernel byte patch that used to be this file's one writer is deleted; tag
-`last-vendor-kernel` is the last tree that carried it.
+**Only our own kernel image is supported.** No script installs it yet: installing it is a manual operator step
+(`kernel/README.md`), preceded by a verified backup of the *running* image. A script that does so takes that backup first and
+stages under a new name where it can. Tag `last-vendor-kernel` is the last tree that carried the deleted vendor-kernel byte patch.
 
 Observe all of the above and JTAG never comes up. Detail and recovery procedure:
 `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`.
@@ -217,8 +213,8 @@ over a path. It installs nothing and never touches a device. `arca-bundle.sh` st
 
 A user flashes an image; this is for a unit already running our root. `./provision.sh <ip|host>`:
 SSH gate, the unit's board read from its `/proc/device-tree/compatible` (an unknown or empty one is refused before any write), plan compiled from `device-files/provision-rules.conf` plus that board's group, `--dry-run` prints it and exits, then
-step 0 (below; **a failed backup aborts the run**), install, sysctl, reboot. It deletes no software and never
-writes p1. `--status` (md5s the deployed scripts against the repo's: `matches repo` or `DRIFTED` per file) and
+step 0 (below; **a failed backup aborts the run**), install, sysctl, reboot. It deletes no software and currently
+does not write p1. `--status` (md5s the deployed scripts against the repo's: `matches repo` or `DRIFTED` per file) and
 `--hostname NAME` (stages and runs the overlay's `set-hostname` over SSH) never back up or reboot; the second
 is what makes renaming a unit in service safe. `--no-<group>` skips one provision group. An unknown flag is
 refused, and `--ssh-auth` / `--sshd-only` by name: the overlay's key-only `sshd_config` is the only sshd

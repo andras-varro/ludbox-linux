@@ -6,7 +6,7 @@
 #
 # Every build exports the tag fresh with `git archive` and applies uboot/rw20-board.patch to that
 # copy, so a dirty source tree is never used. Writes MLO and u-boot.img to the output dir, and
-# nothing inside the repo. It never touches a device, and never writes p1 or any unit.
+# nothing inside the repo. It never touches a device, and writes no p1 or unit.
 
 set -euo pipefail
 

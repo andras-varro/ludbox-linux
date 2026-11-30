@@ -8,8 +8,8 @@
 # tree is compiled by the kernel tree's own scripts/dtc, so it needs nothing more.
 #
 # Produces: <out>/zImage-with-dtb, <out>/uImage-test, <out>/modules/ (modules_install tree) and <out>/modules-extra/
-# (our out-of-tree drivers). It never writes p1: installing the image as uImage-system is a manual
-# operator step (kernel/README.md), and nothing scripted writes it.
+# (our out-of-tree drivers). It does not write p1: installing the image as uImage-system is a manual
+# operator step today (kernel/README.md).
 
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail

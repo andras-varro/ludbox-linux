@@ -117,7 +117,7 @@ usage() {
     echo "  With no flags this UPDATES a unit that runs our own root: it backs the"
     echo "  unit's per-unit state up to this host (arca-backup, all items, to backups/), installs"
     echo "  the provision plan, applies sysctl and reboots. It deletes no software."
-    echo "  p1 is never written."
+    echo "  p1 is not written."
     echo ""
     echo "  <target>          Device IPv4 address, or a host name (e.g. rw09.local)"
     echo "  --status          Show device status only (no changes, no backup, no reboot)"

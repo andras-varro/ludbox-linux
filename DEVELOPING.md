@@ -170,8 +170,8 @@ This is the build/deploy loop, and what you want while writing code. The unit al
 ./deploy-all.sh <ip> vnc_client      # or one component;  --list  to see them
 ```
 
-⚠️ **Only our own kernel image is supported**; installing it is a manual step ([kernel/README.md](kernel/README.md)),
-and no script writes p1. `provision.sh` deletes no software. Its other flags:
+**Only our own kernel image is supported**; installing it is a manual step today ([kernel/README.md](kernel/README.md)),
+and `provision.sh` does not write p1. It deletes no software. Its other flags:
 
 ```bash
 ./provision.sh <ip> --dry-run        # print the plan; change nothing

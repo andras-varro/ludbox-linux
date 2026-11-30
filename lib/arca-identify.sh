@@ -204,10 +204,10 @@ arca_is_card_disk() {
 #     compiled in, with no saveenv to change it. So position is not merely
 #     convenient here, it is the device's own definition.
 #
-# p1 is deliberately NOT in this table. It carries mlo, u-boot.img and the
-# kernel; leaving it untouched is what keeps a power cycle a free undo
+# p1 is NOT in this table. It carries mlo, u-boot.img and the
+# kernel; leaving it untouched keeps a power cycle a free undo
 # (SYSTEM_ANALYSIS.md#47-recovery). A caller cannot reach p1 through this
-# table, which is a stronger guarantee than remembering not to.
+# table; a script that updates p1 does so through its own code.
 ARCA_PART_ROLES="3:root 2:log"
 
 # Where each role is mounted on a RUNNING device. Used to translate a

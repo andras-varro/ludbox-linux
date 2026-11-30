@@ -1724,7 +1724,7 @@ the partition table itself at the positions above, formats p1 the same way, and 
 `uImage-system`, `uImage-fallback` and `uEnv.txt` on it.
 
 Windows may add a `System Volume Information` directory to p1 when it writes a card. **It is ignored**: no boot stage reads it
-and nothing scripted writes p1 (`lib/CLAUDE.md`, *p1: nothing scripted writes it*).
+and no script writes p1 today (costs: `lib/CLAUDE.md`, *p1: what writing it costs*).
 
 > **Gotcha — the vendor's p6 is ext3, mounted by the ext4 driver.** U-Boot passes `rootfstype=ext4` and the ext4
 > driver happily mounts the ext3 filesystem. **Do not reformat a vendor root as ext4 in place.** The converse also fails: `mke2fs -t ext3 -O none` makes a journal-less (ext2) filesystem that the kernel refuses as ext3 with `EINVAL`.
@@ -1904,7 +1904,7 @@ Verified behaviour:
 
 ⚠️ **One deliberate exception, and it costs Layer 1 on that unit: our own kernel image.** `uImage-system`
 is the only file `bootcmd` will load and U-Boot has no `saveenv`, so a unit that boots our image by itself
-requires replacing that name in place — a manual operator step with a verified backup of the running
+requires replacing that name in place — a manual operator step today, always with a verified backup of the running
 image first ([kernel/README.md](kernel/README.md)). Copying that backup back is the undo while SSH
 answers; otherwise it is Layer 2.
 

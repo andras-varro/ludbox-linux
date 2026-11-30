@@ -115,7 +115,7 @@ Refused with an error, being retired with the card-update path: --no-clean,
 --keep-<group>, --delete-factory, --unattended, --disk, --release, --ssh-auth=*,
 --sshd-only.
 
-p1 holds the boot files, and is never mounted or written.
+p1 holds the boot files, and is not mounted or written here.
 USAGE
     exit 1
 }

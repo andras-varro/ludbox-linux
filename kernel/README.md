@@ -50,7 +50,7 @@ A full build was not run by this repo's gate; the patch set applying in order to
   `build-image.sh` generates the list in `<work>/initramfs/` and sets `CONFIG_INITRAMFS_SOURCE` to it (the config keeps it empty);
   busybox (stripped) and the glibc runtime are copied from the Buildroot target tree (`--initrd-root`, default `~/br-rw/target`),
   so no binary is committed. ⚠️ **Never put `root=/dev/mmcblk0p3` on the cmdline**: `growroot` would resize p3.
-- **Installing is a manual operator step** and nothing scripted writes `uImage-system` ([`lib/CLAUDE.md`](../lib/CLAUDE.md)). Stage the
+- **Installing is a manual operator step** and no script installs `uImage-system` yet (costs: [`lib/CLAUDE.md`](../lib/CLAUDE.md)). Stage the
   image on p1 under a **new** name; a kernel that loads and hangs does not fall back, so with `uEnv.txt` `kernel=`
   recovery is a card reader. The serial-prompt route is one-shot and undone by a power cycle. `build-image.sh` itself
   writes only `uImage-test`.

@@ -151,7 +151,7 @@ arca_provision_validate() {
             if (target == "/")     { printf "  line %d: target is \"/\"\n", NR; bad++ }
 
             # ⚠️ rc0.d and rc6.d are SHUTDOWN, not startup. Unreachable through this
-            # file by construction, the same guarantee as p1s absence from ARCA_PART_ROLES.
+            # file by construction, a guarantee of the same kind as a table that omits a name.
             if (target ~ /\/rc[06]\.d(\/|$)/) {
                 printf "  line %d: rc0.d and rc6.d are shutdown, not startup — no rule may name them: %s\n", NR, target
                 bad++

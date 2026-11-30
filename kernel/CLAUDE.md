@@ -20,7 +20,7 @@ Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
   review of the current list is pending (`README.md`).
 - ⚠️ **Modules load only on the image built by the same script and config**: vermagic is `7.3.4` (`LOCALVERSION_AUTO` off) and
   `MODVERSIONS` is on, so any change to a patch or the config means rebuilding every module.
-- ⚠️ **A kernel change is proven only by booting it**, and writing `uImage-system` is governed by the p1 rules in
+- ⚠️ **A kernel change is proven only by booting it**, and writing `uImage-system` has its undo costs in
   `lib/CLAUDE.md`. Take a verified backup of the *running* image first. `ssh … reboot` of a unit under test works and is
   authorised when the operator has named the unit; otherwise ask the operator to reboot and name the unit.
 - **Reading the vendor binary beats guessing.** The vendor kernel's `/proc/kallsyms` against our

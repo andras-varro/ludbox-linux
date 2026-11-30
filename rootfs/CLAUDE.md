@@ -69,7 +69,7 @@ file, so they cannot drift; `/etc/hostname` is the only home of the name. NAME i
 
 `rootfs/commission-offline.sh --bundle <tar.gz|dir> --base <dir>` installs a release bundle and the provision plan into the partitions
 `make-card-image.sh` mounted as `<base>/{root,log}`, which is its only caller. **It has no prompt, no clean and no disk scan:** it
-reads no terminal, needs no root of its own, mounts nothing and never writes p1; `lib/arca-identify.sh` refuses a `root` that lacks our
+reads no terminal, needs no root of its own, mounts nothing and writes no p1; `lib/arca-identify.sh` refuses a `root` that lacks our
 marker. The retired flags (`--no-clean`, `--keep-<group>`, `--delete-factory`, `--unattended`, `--disk`, `--release`, `--ssh-auth=*`,
 `--sshd-only`) are **refused by name with a non-zero exit** — a flag accepted and ignored reads as a choice honoured. Host name, password and
 ssh identity are not set here. **It verifies what it installed, on the card:** md5 of every installed file against the bundle manifest; `+x`
