@@ -1003,7 +1003,9 @@ printf 'UPDATE_REPO=acme/widget\nUPDATE_ASSET_STEM=%s-update\nUPDATE_BOARD=rw20\
 run_update() {
     local n="$1" pub="$2"
     mkdir -p "$E2E/$n/inst"
-    OUT_TXT=$(ARCA_UPDATE_CONF="$E2E/conf" ARCA_UPDATE_STATE_DIR="$E2E/$n/st" ARCA_UPDATE_WORK="$E2E/$n/w" \
+    # arca-update's global `sync` blocks on WSL's /mnt/c 9p mount; a no-op shim keeps the run off it.
+    mkdir -p "$E2E/$n/syncbin"; printf '#!/bin/sh\nexit 0\n' > "$E2E/$n/syncbin/sync"; chmod +x "$E2E/$n/syncbin/sync"
+    OUT_TXT=$(PATH="$E2E/$n/syncbin:$PATH" ARCA_UPDATE_CONF="$E2E/conf" ARCA_UPDATE_STATE_DIR="$E2E/$n/st" ARCA_UPDATE_WORK="$E2E/$n/w" \
         ARCA_UPDATE_ROOT="$E2E/$n/inst" ARCA_UPDATE_FETCH="$E2E/bin/fetch" ARCA_UPDATE_SIGTOOL="$VERIFY" \
         ARCA_UPDATE_PUBKEY="$pub" ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" \
         ARCA_UPDATE_APPLIED="$E2E/$n/applied" ARCA_UPDATE_BASE_URL=unused \

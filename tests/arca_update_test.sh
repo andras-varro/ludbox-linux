@@ -42,6 +42,8 @@ cat > "$T/bin/tar" <<EX
 for a in "\$@"; do case "\$a" in --*) ;; -*z*) echo "tar: invalid option -- 'z'" >&2; exit 1 ;; esac; done
 exec "$REAL_TAR" "\$@"
 EX
+# arca-update's `sync` is global: under WSL it blocks on the /mnt/c 9p mount, so the shim makes it a no-op here.
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
