@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #include "retro.h"
 #include "framebuffer.h"
+#include "hardware.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -333,6 +334,7 @@ static void ov_frame(const void *data, unsigned w, unsigned h, size_t pitch, int
 
 static void ov_present(void)
 {
+    hw_blank_poll();   /* fb_swap does this on the sw path; the overlay never reaches it, so it never blanked */
     if (!ov_ready) return;
     double t0 = now_s();
     if (ov_pages > 1) {
