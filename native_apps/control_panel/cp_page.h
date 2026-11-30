@@ -18,6 +18,7 @@
 #include "../common/config.h"
 #include "../common/ui_focus.h"
 #include "../common/gamepad.h"
+#include "../common/pointer.h"
 #include "../common/top_pick.h"
 #include "../common/list_view.h"
 #include <stdbool.h>
@@ -91,14 +92,17 @@ typedef struct CpPage {
      * here.  NULL = arrows only ever move the ring. */
     bool (*focus_nudge)(Config *cfg, int idx, int dir);
 
-    /* Optional.  For a page whose focusables() contain the VISIBLE rows of one
-     * ListView as consecutive entries: returns that list and writes into *first
-     * the index (in focusables()'s output, this frame) of its first visible row.
-     * Keyboard/pad UP on the first row, DOWN on the last, then scroll the list
-     * one row (cp_list_edge.h) instead of moving the ring, which stays on its
-     * slot.  NULL = no scrolling list.  Return NULL while the rows are not
-     * among the focusables. */
-    ListView *(*list)(int *first);
+    /* Optional.  For a page whose focusables() contain a ListView's rect
+     * (lv.rect) as ONE entry: returns that list and writes into *idx the
+     * entry's index in focusables()'s output this frame (the panel's own BACK
+     * is not counted).  While the ring is on that entry the list owns the
+     * arrows: UP/DOWN move its cursor and scroll it, and the page reads them
+     * through cp_list_keys() in lv_input().  UP on the first row and DOWN on
+     * the last still move the ring, so the arrow leaves the list.  Enter acts
+     * as lv_input's LV_EV_ACTIVATE, never as a synthetic centre tap.  The
+     * panel sets the list's active/ring_hidden look.  NULL = no scrolling
+     * list.  Return NULL while the list is not among the focusables. */
+    ListView *(*list)(int *idx);
 
     /* Optional.  The page's title is a drop-down (common/top_pick.h): returns
      * its TopPick and writes the title to show into *title (the current
@@ -147,6 +151,16 @@ void        cp_audio_set_output(Config *cfg, int choice, const char *bt_addr);
  * the player slots (the Input page's PLAYERS rows); a page never inits,
  * polls or closes it. */
 GamepadManager *cp_gamepad(void);
+
+/* The panel's one mouse arrow (common/pointer.h), for a full-screen test that
+ * runs its own loop and so must keep the arrow drawn and fed itself. */
+Pointer *cp_pointer(void);
+
+/* The pad's keys for the page's ListView this frame, or NULL while the ring is
+ * not on the list (CpPage.list).  A page passes it straight to lv_input(); NULL
+ * means a touch-only frame.  JUMP is folded into ACTION and an UP/DOWN that
+ * leaves the list at its first/last row is withheld (cp_list_nav.h). */
+const InputState *cp_list_keys(void);
 
 /* Posts msg on the page's status line — it takes the title bar's place for a
  * few seconds, green when ok, orange when not.  The panel repaints for it and

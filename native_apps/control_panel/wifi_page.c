@@ -156,7 +156,6 @@ static void wifi_layout(void) {
     list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - SCROLL_W - 6, list_h };
     if (lv_ready) lv.rect = list_rect;
     else { lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H); lv_ready = true; }
-    lv.active = false;                       /* taps select; pad and keys arrive as synthetic taps */
     int sh = list_h / 2 - 3;
     if (sh > BTN_H) sh = BTN_H;
     if (sh < 8) sh = 8;
@@ -459,6 +458,24 @@ static void wifi_draw(Framebuffer *fb) {
 }
 
 /* ── Input ──────────────────────────────────────────────────────────────── */
+/* CONNECT on network s: a saved one starts, an open one joins, a secured new
+ * one needs its password, which is a full-screen prompt.  True = that prompt
+ * is wanted (the page returns CP_PAGE_FULLSCREEN).  Shared by the CONNECT
+ * button and Enter on the list. */
+static bool do_connect(int s) {
+    snprintf(sel_ssid, sizeof sel_ssid, "%s", nets[s].ssid);
+    int id = find_saved(nets[s].ssid);
+    if (id >= 0) start_saved(id);
+    else if (nets[s].sec == WIFI_SEC_OPEN) start_new(nets[s].ssid, WIFI_SEC_OPEN, NULL);
+    else {
+        snprintf(pw_ssid, sizeof pw_ssid, "%s", nets[s].ssid);
+        pw_sec = nets[s].sec;
+        return true;
+    }
+    dirty = true;
+    return false;
+}
+
 
 static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     bool press = touching && !prev_touch, release = !touching && prev_touch;
@@ -509,11 +526,17 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
 
     if (lv_ready) {
         TouchState ts = { tx, ty, press, release, touching };
-        LvEvent e = lv_input(&lv, &ts, NULL, now);
+        const InputState *keys = cp_list_keys();
+        LvEvent e = lv_input(&lv, &ts, keys, now);
         if (e != LV_EV_NONE) dirty = true;
-        if (e == LV_EV_TAP || e == LV_EV_ACTIVATE) {
+        if (e != LV_EV_NONE) {            /* a tap, a key move and a fling all change the selection */
             int s = sel_index();
             if (s >= 0) snprintf(sel_ssid, sizeof sel_ssid, "%s", nets[s].ssid);
+            /* Enter on the focused list is CONNECT.  A second finger tap on the
+             * cursor row is also LV_EV_ACTIVATE (the list is lit for a touch-only
+             * user), but a tap only selects, so only a key connects. */
+            if (e == LV_EV_ACTIVATE && keys && s >= 0 && do_connect(s))
+                return CP_PAGE_FULLSCREEN;
         }
         if (lv.count > lv_visible_rows(&lv)) {
             if (button_update(&up_btn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); dirty = true; }
@@ -524,16 +547,7 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
     sync_widgets();
     int s = sel_index();
     if (button_update(&conn_btn, tx, ty, touching, now) && s >= 0) {
-        snprintf(sel_ssid, sizeof sel_ssid, "%s", nets[s].ssid);
-        int id = find_saved(nets[s].ssid);
-        if (id >= 0) start_saved(id);
-        else if (nets[s].sec == WIFI_SEC_OPEN) start_new(nets[s].ssid, WIFI_SEC_OPEN, NULL);
-        else {
-            snprintf(pw_ssid, sizeof pw_ssid, "%s", nets[s].ssid);
-            pw_sec = nets[s].sec;
-            return CP_PAGE_FULLSCREEN;
-        }
-        dirty = true;
+        if (do_connect(s)) return CP_PAGE_FULLSCREEN;
     }
     if (button_update(&disc_btn, tx, ty, touching, now)) {
         wifi_ctl_disconnect(&ctl);
@@ -565,36 +579,27 @@ static void wifi_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
 }
 
 /* Keyboard/pad focus: what wifi_input() would hit-test this frame — the switch
- * (when an adapter exists), SCAN, the visible rows, the scroll buttons while the
- * list scrolls, then CONNECT, DISCONNECT, FORGET.  A disabled widget is skipped
+ * (when an adapter exists), SCAN, the list (one target; the UP/DN buttons are
+ * touch-only), then CONNECT, DISCONNECT, FORGET.  A disabled widget is skipped
  * by its focus_add_* helper. */
 static int wifi_focusables(UiRect *out, int max) {
     int n = focus_add_toggle(out, 0, max, &sw_tg);
     n = focus_add_button(out, n, max, &scan_btn);
-    if (lv_ready) {
-        int vis = lv_visible_rows(&lv);
-        for (int i = 0; i < vis && lv.top + i < lv.count && n < max; i++)
-            out[n++] = (UiRect){ list_rect.x + LV_BORDER, list_rect.y + LV_BORDER + i * ROW_H,
-                                 list_rect.w - 2 * LV_BORDER - LV_BAR_W, ROW_H };
-        if (lv.count > vis) {
-            n = focus_add_button(out, n, max, &up_btn);
-            n = focus_add_button(out, n, max, &dn_btn);
-        }
-    }
+    if (lv_ready && lv.count > 0 && n < max) out[n++] = list_rect;   /* ONE target: the list owns its cursor */
     n = focus_add_button(out, n, max, &conn_btn);
     n = focus_add_button(out, n, max, &disc_btn);
     n = focus_add_button(out, n, max, &forget_btn);
     return n;
 }
 
-/* The rows follow the switch and SCAN in focusables(): count what those two
+/* The list follows the switch and SCAN in focusables(): count what those two
  * wrote this frame (cp_page.h CpPage.list). */
-static ListView *wifi_list(int *first) {
-    if (!lv_ready) return NULL;
+static ListView *wifi_list(int *idx) {
+    if (!lv_ready || lv.count <= 0) return NULL;
     UiRect scratch[2];
     int n = focus_add_toggle(scratch, 0, 2, &sw_tg);
     n = focus_add_button(scratch, n, 2, &scan_btn);
-    *first = n;
+    *idx = n;
     return &lv;
 }
 

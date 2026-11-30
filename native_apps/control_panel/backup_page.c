@@ -87,7 +87,6 @@ static bool   btn_b_shown;
 static int    hdr_y, info_y, list_y, btn_y, list_full_h;
 static UiRect list_rect;
 static bool   prev_touch;
-static int    last_x, last_y;
 
 #define ROW_H      30
 #define BTN_H      44
@@ -595,11 +594,6 @@ static void confirmed_reboot(Config *cfg) {
 
 /* ── Input ──────────────────────────────────────────────────────────────── */
 
-static bool in_list(int x, int y) {
-    return x >= list_rect.x && x < list_rect.x + list_rect.w &&
-           y >= list_rect.y && y < list_rect.y + list_rect.h;
-}
-
 /* A row was tapped (or focused and activated). */
 static CpPageResult row_tapped(int row) {
     if (view == V_ARCHIVES) {
@@ -643,25 +637,16 @@ static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uin
             }
         }
     }
-    int vis = lv_visible_rows(&lv);
 
     if (view != V_DONE) {
-        if (touching && !prev_touch && in_list(tx, ty)) lv_drag_begin(&lv.drag, ty);
-        if (touching) {
-            last_x = tx;
-            last_y = ty;
-            if (lv.drag.active) {
-                int d = lv_drag_move(&lv.drag, ty, ROW_H);
-                if (d) { lv.top = lv_clamp_top(lv.top + d, lv.count, vis); act = CP_PAGE_REDRAW; }
-            }
-        } else if (prev_touch && lv.drag.active) {
-            lv.drag.active = false;
-            if (!lv.drag.dragging && last_x < list_rect.x + list_rect.w - LV_BORDER - LV_BAR_W) {
-                int row = lv_hit_row(lv.top, last_y - list_rect.y - LV_BORDER, ROW_H, vis, lv.count);
-                if (row >= 0) { prev_touch = touching; return row_tapped(row); }
-            }
-        }
-        if (lv.count > vis) {
+        /* The list owns its cursor, scroll, drag, fling and the pad's keys
+         * (cp_list_keys()); a tap or Enter on a row is row_tapped. */
+        TouchState ts = { tx, ty, touching && !prev_touch, !touching && prev_touch, touching };
+        prev_touch = touching;
+        LvEvent e = lv_input(&lv, &ts, cp_list_keys(), now);
+        if (e != LV_EV_NONE) act = CP_PAGE_REDRAW;
+        if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && lv.cursor >= 0) return row_tapped(lv.cursor);
+        if (lv.count > lv_visible_rows(&lv)) {
             if (button_update(&btn_up, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); act = CP_PAGE_REDRAW; }
             if (button_update(&btn_dn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGDN); act = CP_PAGE_REDRAW; }
         }
@@ -704,31 +689,23 @@ static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uin
     return act;
 }
 
-/* Visible rows (a tap on one toggles its mark), the scroll buttons while the
- * list scrolls, then the action buttons — each at the rect the hit-test uses. */
+/* The list as ONE target (a tap or Enter on a row toggles its mark; the
+ * ListView owns the cursor, cp_page.h CpPage.list), then the action buttons,
+ * each at the rect the hit-test uses.  The UP/DN buttons are touch-only. */
 static int backup_focusables(UiRect *out, int max) {
     int n = 0;
-    if (view != V_DONE && pending == OP_NONE) {
-        int vis = lv_visible_rows(&lv);
-        for (int i = 0; i < vis && lv.top + i < lv.count && n < max; i++)
-            out[n++] = (UiRect){ list_rect.x + LV_BORDER,
-                                 list_rect.y + LV_BORDER + i * ROW_H,
-                                 list_rect.w - 2 * LV_BORDER - LV_BAR_W, ROW_H };
-        if (lv.count > vis) {
-            n = focus_add_button(out, n, max, &btn_up);
-            n = focus_add_button(out, n, max, &btn_dn);
-        }
-    }
+    if (view != V_DONE && pending == OP_NONE && lv.count > 0 && max > 0)
+        out[n++] = list_rect;
     if (view == V_IMPORT && pending == OP_NONE) n = focus_add_button(out, n, max, &btn_sel);
     n = focus_add_button(out, n, max, &btn_a);
     if (btn_b_shown) n = focus_add_button(out, n, max, &btn_b);
     return n;
 }
 
-/* The rows lead focusables() while the list is shown (cp_page.h CpPage.list). */
-static ListView *backup_list(int *first) {
-    if (view == V_DONE || pending != OP_NONE) return NULL;
-    *first = 0;
+/* The list leads focusables() while it is shown and not empty. */
+static ListView *backup_list(int *idx) {
+    if (view == V_DONE || pending != OP_NONE || lv.count <= 0) return NULL;
+    *idx = 0;
     return &lv;
 }
 

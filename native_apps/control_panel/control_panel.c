@@ -36,7 +36,7 @@
 #include "../common/ui_focus.h"
 #include "cp_ui.h"
 #include "cp_page.h"
-#include "cp_list_edge.h"
+#include "cp_list_nav.h"
 #include "touch_wizard.h"
 
 #include <stdio.h>
@@ -511,6 +511,68 @@ static int            focus_page_base;   /* index of a page's first focusable
 static UiTap          focus_tap;
 static Pointer        g_pointer;         /* the mouse arrow; a click is a touch */
 
+Pointer *cp_pointer(void) { return &g_pointer; }
+
+/* ── A page's scrolling list ──────────────────────────────────────────────
+ * A page whose focusables() holds a ListView's rect as ONE entry (CpPage.list)
+ * hands the arrows to that list while the ring is on it: the ListView owns its
+ * cursor and scroll, as in Ludfin's browse screens, instead of a frame that
+ * steps over the visible rows while the cursor never moves.  UP/DOWN reach the
+ * list through cp_list_keys(); at the first/last row they stay ring moves so
+ * the arrow still leaves (cp_list_nav.h).  Left/Right stay spatial. */
+static InputState g_list_in;
+static bool       g_list_keys;      /* g_list_in is this frame's list input */
+
+const InputState *cp_list_keys(void) { return g_list_keys ? &g_list_in : NULL; }
+
+/* The page's list, and whether the ring is on it now. */
+static ListView *list_focused(const AppState *state) {
+    if (!state->page || !state->page->list || !focus_shown ||
+        state->confirm_action != CONFIRM_NONE || focus_ctx != state->page)
+        return NULL;
+    int li = -1;
+    ListView *lv = state->page->list(&li);
+    return lv && li >= 0 && focus_idx == focus_page_base + li ? lv : NULL;
+}
+
+/* How the list is drawn: lit with the yellow cursor edge while the ring is on
+ * it; lit without the edge for a touch-only user (no ring shown); dimmed with
+ * the ring on another widget.  Called again after focus_update moves the ring,
+ * so the frame drawn next shows where it went. */
+static void list_look(const AppState *state) {
+    if (!state->page || !state->page->list) return;
+    int li = -1;
+    ListView *any = state->page->list(&li);
+    if (!any) return;
+    bool on = list_focused(state) != NULL;
+    any->active = on || !focus_shown;
+    any->ring_hidden = !on;
+}
+
+/* Once per frame, after the keys are read and BEFORE page->input(): when the
+ * ring is on the list, give it the pad's keys and take UP/DOWN (and Enter,
+ * Space, pad A/X) out of the panel's own key_dir/key_act, so neither also moves
+ * the ring or fires a centre tap on the list.  Judged on the cursor now, before
+ * input() moves it: see cp_list_nav.h. */
+static void list_prepare(AppState *state, int *key_dir, bool *key_act) {
+    g_list_keys = false;
+    list_look(state);
+    ListView *lv = list_focused(state);
+    if (!lv) return;
+    g_list_in = g_pad_in;
+    cp_list_fold_keys(&g_list_in);
+    if (*key_dir == UI_DIR_UP || *key_dir == UI_DIR_DOWN) {
+        ButtonState *b = &g_list_in.buttons[*key_dir == UI_DIR_UP ? BTN_ID_UP : BTN_ID_DOWN];
+        if (cp_list_leaves(lv->cursor, lv->count, *key_dir == UI_DIR_UP ? -1 : +1)) {
+            b->pressed = b->held = false;        /* stays a ring move */
+        } else {
+            *key_dir = -1;                       /* the list takes it */
+        }
+    }
+    *key_act = false;
+    g_list_keys = true;
+}
+
 /* The rects that take a tap in the current view, and the view's identity.
  * Home: the tiles of the shown page (n_tiles of them), then the exit X. */
 static int focus_collect(AppState *state, UiRect *out, const void **ctx,
@@ -551,19 +613,6 @@ static int page_body_from = -1;
 static int page_body_first(const UiRect *r, int n, int bar_n) {
     return n > bar_n ? bar_n + ui_focus_first(r + bar_n, n - bar_n)
                      : ui_focus_first(r, n);
-}
-
-/* UP/DOWN on a page with a scrolling list (CpPage.list): idx is the focused
- * widget's index among the page's focusables.  On the first/last drawn row the
- * list scrolls one row and this returns true; see cp_list_edge.h. */
-static bool focus_list_scroll(const CpPage *page, int idx, int dir) {
-    int first = 0;
-    ListView *lv = page->list(&first);
-    if (!lv) return false;
-    int top = cp_list_edge_top(idx - first, dir, lv->top, lv->count, lv_visible_rows(lv));
-    if (top == lv->top) return false;
-    lv->top = top;
-    return true;
 }
 
 static bool rect_eq(const UiRect *a, const UiRect *b) {
@@ -649,12 +698,6 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
                                                 dir == UI_DIR_LEFT ? -1 : +1)) {
                 /* The page stepped the focused widget (cp_page.h): the
                  * ring stays, the page repaints. */
-                state->page_dirty = true;
-            } else if ((dir == UI_DIR_UP || dir == UI_DIR_DOWN) && state->page->list &&
-                       focus_list_scroll(state->page, focus_idx - bar_n,
-                                         dir == UI_DIR_UP ? -1 : +1)) {
-                /* The ring was on the first/last row of a scrolling list and
-                 * the list moved one row (cp_page.h): the ring stays. */
                 state->page_dirty = true;
             } else {
                 focus_idx = bar_n + ui_focus_move(r + bar_n, n - bar_n,
@@ -1188,7 +1231,7 @@ int main(int argc, char *argv[]) {
                 state.confirm_action == CONFIRM_NONE && !pick_up) {
                 if (focus_bar != TB_NONE)
                     top_bar_draw_focus(&fb, &bar.L, focus_bar);
-                else
+                else if (!list_focused(&state))   /* a focused list draws its own edge */
                     icon_grid_draw_ring(&fb, focus_rect.x, focus_rect.y,
                                         focus_rect.w, focus_rect.h);
             }
@@ -1261,6 +1304,8 @@ int main(int argc, char *argv[]) {
         TopPick *pick = state.confirm_action == CONFIRM_NONE ? page_header(&state, &pick_head) : NULL;
         pick_up = pick && pick->up;
         if (pick_up) { key_back = false; key_dir = -1; key_act = false; }
+        if (pick_up) g_list_keys = false;      /* the popup has the keys */
+        else         list_prepare(&state, &key_dir, &key_act);
         if (!(ts.pressed || ts.held)) pick_swallow = false;
         if (pick_swallow) { touching = false; tx = ty = 0; }
 
@@ -1327,6 +1372,7 @@ int main(int argc, char *argv[]) {
         /* Focus follows the state input() just left: a new view, a list that
          * moved, then this frame's arrow and Enter/Space. */
         focus_update(&state, key_dir, key_act, key_pane, bar_back, real_press);
+        list_look(&state);
 
         /* --- Detect visual state changes after input ---
          * ⚠️ Only a change repaints: a static screen must cost nothing (the

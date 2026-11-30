@@ -38,7 +38,6 @@ static Button   btn_up, btn_dn;
 static UiRect   list_rect;
 static int      hdr_y;
 static bool     prev_touch;
-static int      last_x, last_y;
 
 /* ── The manifests ──────────────────────────────────────────────────────── */
 
@@ -122,7 +121,7 @@ static void apps_layout(void) {
     button_init_full(&btn_dn, CONTENT_RIGHT - SCROLL_W, y + h - sh, SCROLL_W, sh, "DN",
                      RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
     lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
-    lv.active = true;
+    lv.active = true;   /* until the panel says otherwise (list_look) */
     lv_ready = true;
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",
            list_rect.w, list_rect.h, n_rows, lv_visible_rows(&lv));
@@ -174,57 +173,35 @@ static void apps_reset_defaults(Config *cfg) {
     hidden = NULL;
 }
 
-static bool in_list(int x, int y) {
-    return x >= list_rect.x && x < list_rect.x + list_rect.w &&
-           y >= list_rect.y && y < list_rect.y + list_rect.h;
-}
-
 static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     if (!lv_ready) return CP_PAGE_IDLE;
     CpPageResult act = CP_PAGE_IDLE;
-    int vis = lv_visible_rows(&lv);
-    if (touching && !prev_touch && in_list(tx, ty)) lv_drag_begin(&lv.drag, ty);
-    if (touching) {
-        last_x = tx;
-        last_y = ty;
-        if (lv.drag.active) {
-            int d = lv_drag_move(&lv.drag, ty, ROW_H);
-            if (d) { lv.top = lv_clamp_top(lv.top + d, lv.count, vis); act = CP_PAGE_REDRAW; }
-        }
-    } else if (prev_touch && lv.drag.active) {
-        lv.drag.active = false;
-        if (!lv.drag.dragging && last_x < list_rect.x + list_rect.w - LV_BORDER - LV_BAR_W) {
-            int row = lv_hit_row(lv.top, last_y - list_rect.y - LV_BORDER, ROW_H, vis, lv.count);
-            if (row >= 0 && row < n_rows) { prev_touch = touching; lv_move_to(&lv, row); return toggle(cfg, row); }
-        }
-    }
-    if (lv.count > vis) {
+    TouchState ts = { tx, ty, touching && !prev_touch, !touching && prev_touch, touching };
+    prev_touch = touching;
+    /* The list owns its cursor, scroll, drag, fling and the pad's keys (cp_list_keys()). */
+    LvEvent e = lv_input(&lv, &ts, cp_list_keys(), now);
+    if (e != LV_EV_NONE) act = CP_PAGE_REDRAW;
+    if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && lv.cursor >= 0 && lv.cursor < n_rows)
+        return toggle(cfg, lv.cursor);
+    if (lv.count > lv_visible_rows(&lv)) {
         if (button_update(&btn_up, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); act = CP_PAGE_REDRAW; }
         if (button_update(&btn_dn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGDN); act = CP_PAGE_REDRAW; }
     }
-    prev_touch = touching;
     return act;
 }
 
-/* Visible rows (a tap toggles), then the scroll buttons while the list scrolls. */
+/* The list is ONE focus target: the ListView owns the cursor, so the pad's
+ * arrows scroll it (cp_page.h CpPage.list).  The UP/DN buttons stay touch-only:
+ * the pad has the list's own keys.  An empty list has nothing to focus. */
 static int apps_focusables(UiRect *out, int max) {
-    int n = 0;
-    if (!lv_ready) return 0;
-    int vis = lv_visible_rows(&lv);
-    for (int i = 0; i < vis && lv.top + i < lv.count && n < max; i++)
-        out[n++] = (UiRect){ list_rect.x + LV_BORDER, list_rect.y + LV_BORDER + i * ROW_H,
-                             list_rect.w - 2 * LV_BORDER - LV_BAR_W, ROW_H };
-    if (lv.count > vis) {
-        n = focus_add_button(out, n, max, &btn_up);
-        n = focus_add_button(out, n, max, &btn_dn);
-    }
-    return n;
+    if (!lv_ready || lv.count <= 0 || max < 1) return 0;
+    out[0] = list_rect;
+    return 1;
 }
 
-/* The rows are focusables() entries 0..; cp_page.h CpPage.list. */
-static ListView *apps_list(int *first) {
-    if (!lv_ready) return NULL;
-    *first = 0;
+static ListView *apps_list(int *idx) {
+    if (!lv_ready || lv.count <= 0) return NULL;
+    *idx = 0;
     return &lv;
 }
 
