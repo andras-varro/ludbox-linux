@@ -2145,7 +2145,7 @@ int main(int argc, char *argv[]) {
             draw_all();
             /* Last draw before the swap: the two-finger menu hint, first seconds of play */
             if (current_screen == SCREEN_PLAYING && !demo_on())
-                two_finger_hint_draw(&fb, get_time_ms() - play_start_ms);
+                two_finger_hint_draw(&fb, get_time_ms() - play_start_ms, touch_present(&touch));
             fb_swap(&fb);
         }
 

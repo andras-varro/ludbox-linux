@@ -761,7 +761,6 @@ static void draw_main(const ClockTime *t, const char *status)
     if (ap[0]) fb_draw_text(fb, sx, sy - text_measure_height(5) - 12, ap, RGB(255, 200, 60), 5);
     centered(dt, y + bigh + 30, 5, RGB(120, 200, 255));
     if (status[0]) centered(status, y + bigh + 30 + text_measure_height(5) + 24, 3, RGB(110, 230, 120));
-    centered("TAP FOR MENU", SCREEN_VISIBLE_BOTTOM - 30, 2, RGB(90, 90, 90));
 }
 
 static void build_status(char *out, size_t n)

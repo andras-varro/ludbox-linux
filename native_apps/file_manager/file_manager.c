@@ -859,7 +859,7 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y, cut, status_color, 2);
     } else {
         const char *hint = in && in->keyboard_connected
-            ? "TAB PANE  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  INS MARK  F9 RESCAN  F10 EXIT"
+            ? "TAB PANE  SHIFT MENU  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  INS MARK  F9 RESCAN  F10 EXIT"
             : in && in->gamepad_connected
             ? "PAD: DPAD MOVE / PANE   A MARK   X OPEN   SELECT UP   B BUTTON BAR   START EXIT"
             : "TAP A ROW, TAP AGAIN TO OPEN   TAP A HEADER FOR THE FOLDER LIST   DRAG TO SCROLL";

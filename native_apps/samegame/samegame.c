@@ -1437,7 +1437,7 @@ static void draw_game(void) {
 
     /* Last draw before the swap: the two-finger menu hint, first seconds of play */
     if (current_screen == SCREEN_PLAYING)
-        two_finger_hint_draw(&fb, get_time_ms() - play_start_ms);
+        two_finger_hint_draw(&fb, get_time_ms() - play_start_ms, touch_present(&touch));
 }
 
 /* ========================================================================== */

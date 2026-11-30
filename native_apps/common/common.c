@@ -129,8 +129,9 @@ void text_draw_centered(Framebuffer *fb, int center_x, int center_y,
     fb_draw_text(fb, x, y, text, color, scale);
 }
 
-void two_finger_hint_draw(Framebuffer *fb, uint32_t shown_ms) {
+void two_finger_hint_draw(Framebuffer *fb, uint32_t shown_ms, bool has_touch) {
     static const char *hint = "HOLD TWO FINGERS FOR THE MENU";
+    if (!has_touch) return;
     if (shown_ms >= TWO_FINGER_HINT_MS) return;
     int w = text_measure_width(hint, 2) + 32;
     int h = text_measure_height(2) + 24;
