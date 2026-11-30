@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-[ -n "$OUT" ] && [ $# -gt 0 ] || usage 2
+if [ -z "$OUT" ] || [ $# -eq 0 ]; then usage 2; fi
 case "$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")/" in
     "$REPO"/*) echo "--out is inside the repository: choose a directory outside it" >&2; exit 2 ;;
 esac
@@ -71,7 +71,7 @@ fi
 ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
       -v arca-kb:/build/rw-kbuild-73 -v arca-out:/build/out
-      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e GIT_LFS_SKIP_SMUDGE=1)
+      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e "GIT_LFS_SKIP_SMUDGE=1")
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 rc=0
 "$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-rw20.sh "$@" || rc=$?
