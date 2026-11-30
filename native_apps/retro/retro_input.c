@@ -25,7 +25,10 @@ static bool menu_req, menu_on;
 static uint8_t mq[16]; static int mq_n;     /* menu event queue */
 static uint16_t pm[2];                      /* pad bits (incl. left stick) last poll, for edges */
 static void mq_push(int e) { if (mq_n < 16) mq[mq_n++] = (uint8_t)e; }
-static double last_scan;
+/* Rescan only when the set of /dev/input nodes changes (input_scan.h): a blind 2 s rescan reopened
+ * every unwanted node (a USB keyboard's media-key interface) each time, and one open of a USB HID
+ * node costs ~55 ms on a Pi 400 (measured): 3+ frames late, dropped with their audio every 2 s. */
+static InputSigGate node_gate;
 static int mrx, mry, mx, my;              /* mouse: deltas gathering since the last poll, and the poll's */
 static uint8_t mbtn, mwh, mwhp;           /* buttons L|R<<1|M<<2; wheel up|down<<1 gathering, and the poll's */
 static int macy;                          /* menu: vertical mouse motion not yet turned into a step */
@@ -99,7 +102,7 @@ static void scan(void)
     }
 }
 
-void in_open(void) { kmap_init(); scan(); last_scan = now_s(); }
+void in_open(void) { kmap_init(); scan(); input_sig_gate_baseline(&node_gate, input_node_sig()); }
 
 static int jbit_of(int code)
 {
@@ -133,7 +136,7 @@ static void kbd_joy(unsigned rk, bool down)
 void in_poll(void)
 {
     double t = now_s();
-    if (t - last_scan > 2.0) { last_scan = t; scan(); }
+    if (input_sig_gate_poll(&node_gate, (uint32_t)(t * 1000.0))) { scan(); input_sig_gate_baseline(&node_gate, input_node_sig()); }
     for (int i = 0; i < nn; i++) {
         struct input_event ev[32];
         ssize_t r;
