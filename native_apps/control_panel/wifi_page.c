@@ -25,8 +25,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/types.h>
 
 #define WIFI_CTRL_DIR   "/var/run/wpa_supplicant"
+#define WIFI_DHCP_PID   "/var/run/udhcpc-%s.pid"   /* written by the wifi init script */
 #define WIFI_SYS_NET    "/sys/class/net"
 #define WIFI_INIT       "/etc/init.d/wifi"
 #define WIFI_NETS_MAX   24
@@ -267,6 +270,28 @@ static void connect_done(bool ok, const char *msg) {
     dirty = true;
 }
 
+/* After a connect started here, the DHCP client may hold the previous network's lease
+ * (24 h on a home router) or be in its retry pause: release it (SIGUSR2) now and ask
+ * again (SIGUSR1) on the next frame, which BusyBox udhcpc answers with a fresh discover.
+ * Two signals pending together arrive lowest number first, i.e. renew before release. */
+static long dhcp_renew_pid;
+
+static void dhcp_restart(void) {
+    char path[64];
+    snprintf(path, sizeof path, WIFI_DHCP_PID, iface);
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    long pid = 0;
+    if (fscanf(f, "%ld", &pid) == 1 && pid > 1 && kill((pid_t)pid, SIGUSR2) == 0)
+        dhcp_renew_pid = pid;
+    fclose(f);
+}
+
+static void dhcp_renew_step(void) {
+    if (dhcp_renew_pid > 1) kill((pid_t)dhcp_renew_pid, SIGUSR1);
+    dhcp_renew_pid = 0;
+}
+
 static void handle_event(const char *ev) {
     switch (wifi_event_kind(ev)) {
     case WIFI_EV_SCAN_RESULTS:
@@ -274,7 +299,7 @@ static void handle_event(const char *ev) {
         load_scan();
         break;
     case WIFI_EV_CONNECTED:
-        if (connecting) connect_done(true, "CONNECTED");
+        if (connecting) { dhcp_restart(); connect_done(true, "CONNECTED"); }
         else refresh_status();
         dirty = true;
         break;
@@ -453,6 +478,7 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
 
     if (have_iface && wifi_on && !ctl_up && (int32_t)(now - retry_ms) >= 0) try_open(now);
 
+    dhcp_renew_step();                      /* the SIGUSR1 half, one frame after SIGUSR2 */
     if (ctl_up) {
         char ev[WIFI_CTL_EVENT_LEN];
         for (int i = 0; i < 8 && ctl_up && wifi_ctl_poll_event(&ctl, ev, sizeof ev); i++)

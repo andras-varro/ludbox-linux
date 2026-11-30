@@ -112,8 +112,18 @@ bring_up() {
       || { log "wpa_supplicant failed on $iface"; return 1; }
   fi
   # udhcpc is a BusyBox applet (its /proc exe is busybox), so it is tracked by pid file.
+  # It starts once the link has associated (operstate up, at most 30 s): discovers sent
+  # before that are lost, and so are those of the next ~2 s (measured on a Pi 400), so it
+  # retries every second; with the stock 3 s spacing and 20 s pause a lease took 13-30 s.
+  # The Control Panel restarts it (SIGUSR2 then SIGUSR1) after every later connect.
   if ! pid_alive "$RUNDIR/udhcpc-$iface.pid"; then
-    udhcpc -b -i "$iface" -x "hostname:$(hostname)" -s "$DHCP_SCRIPT" -p "$RUNDIR/udhcpc-$iface.pid" >/dev/null 2>&1
+    (
+      n=0
+      while [ "$n" -lt 30 ] && [ "$(cat "/sys/class/net/$iface/operstate" 2>/dev/null)" != up ]; do
+        sleep 1; n=$((n + 1))
+      done
+      [ -n "$(exe_pids wpa_supplicant)" ] && udhcpc -b -t 5 -T 1 -A 3 -i "$iface" -x "hostname:$(hostname)" -s "$DHCP_SCRIPT" -p "$RUNDIR/udhcpc-$iface.pid" >/dev/null 2>&1
+    ) </dev/null >/dev/null 2>&1 &
   fi
   log "started on $iface"
 }
