@@ -515,12 +515,13 @@ static const char *const touch_all_labels[TOUCH_SLOTS] = {
     [TOUCH_SLOT_RESET] = "RESET GEOMETRY",
     [TOUCH_SLOT_RTAP]  = "REMOTE TAP",
 };
-/* RESET is the escape hatch from a bad calibration, so it reads as danger;
- * the diagnostic, the one tool with every layer of interpretation removed,
- * keeps its own colour. */
+/* RESET is the escape hatch from a bad calibration, so it reads as danger; the
+ * diagnostic, the one tool with every layer of interpretation removed, is the
+ * info blue: a muted purple read as a disabled button next to the grey REMOTE
+ * TAP, though it always worked. */
 static const uint32_t touch_all_colors[TOUCH_SLOTS] = {
     [TOUCH_SLOT_CALIB] = BTN_COLOR_PRIMARY,
-    [TOUCH_SLOT_DIAG]  = RGB(100, 60, 120),
+    [TOUCH_SLOT_DIAG]  = BTN_COLOR_INFO,       /* an enabled tool: blue, not the grey of REMOTE TAP while off */
     [TOUCH_SLOT_MULTI] = BTN_COLOR_PRIMARY,
     [TOUCH_SLOT_RESET] = BTN_COLOR_DANGER,
     [TOUCH_SLOT_RTAP]  = RGB(90, 90, 90),   /* grey = off; green while on, see input_sync_disabled() */

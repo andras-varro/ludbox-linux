@@ -1,6 +1,11 @@
 /* touch_wizard.c — see touch_wizard.h. */
 #include "touch_wizard.h"
 #include "cp_ui.h"
+#include "cp_page.h"
+#include "../common/gamepad.h"
+#include "../common/pointer.h"
+#include "../common/ui_focus.h"
+#include "../common/focus_ring.h"
 #include "../common/touch_calib.h"
 #include "../common/common.h"
 
@@ -129,6 +134,82 @@ static void wiz_draw_btn(Framebuffer *fb, const WizBtn *b) {
 
 static bool wiz_hit(const WizBtn *b, int x, int y) {
     return x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h;
+}
+
+static UiRect wiz_rect(const WizBtn *b) {
+    UiRect r = { b->x, b->y, b->w, b->h };
+    return r;
+}
+
+/* The CONFIRM step's one button, from the LIVE dimensions: the bezel changes
+ * the framebuffer's size when the trial mapping goes live, so a box computed at
+ * entry would sit in the wrong place. One function so the input pass, the
+ * render and the focus list cannot drift apart. */
+static WizBtn wiz_keep_btn(const Framebuffer *fb) {
+    const int cw = (int)fb->width, ch = (int)fb->height;
+    WizBtn keep = { cw / 2 - 150, ch / 2 + 10, 300, 70,
+                    "KEEP THESE", RGB(30, 110, 60) };
+    return keep;
+}
+
+/* Edge-stepper focus units. The pad picks a SIDE (a whole [-] value [+]), not
+ * one of its two buttons, and Left/Right then adjusts it; so the ring goes
+ * round the whole stepper. */
+#define WIZ_SIDE_N 4
+
+static UiRect wiz_stepper_rect(int cx, int cy) {
+    BezStepper s = bez_stepper_geom(cx, cy);
+    UiRect r = { s.minus_x, s.y, 2 * BEZ_BTN_W + BEZ_VAL_W, BEZ_BTN_H };
+    return r;
+}
+
+/* Up/Down order over the four sides, then the CANCEL / NEXT row. The four
+ * steppers sit in a cross (TOP above, BOTTOM below, LEFT and RIGHT either side
+ * of the centre), where a spatial search from TOP would stop at LEFT or RIGHT
+ * and never reach BOTTOM by Down alone, so the order is fixed instead:
+ * indices are bez_t, bez_b, bez_l, bez_r. */
+static const int WIZ_SIDE_ORDER[WIZ_SIDE_N] = { 0, 2, 3, 1 };
+
+/* The buttons a step can have, by pointer, so one function can list them for
+ * the input pass and the render. */
+typedef struct {
+    const WizBtn *cancel, *redo, *reset, *next, *sw_cancel, *sw_redo, *sw_next;
+} WizBtnSet;
+
+/* The focusable rects of the step the pad may drive, in focus order; returns
+ * the count (0 for TAP and REACH, which measure a finger and take no focus).
+ * EDGES: the four sides in WIZ_SIDE_ORDER, then CANCEL and NEXT. */
+static int wiz_focus_rects(WizStep step, bool fit_sane, const WizBtnSet *s,
+                           const Framebuffer *fb, int W, int H, UiRect *r) {
+    int n = 0;
+    if (step == WIZ_CHECK) {
+        r[n++] = wiz_rect(s->cancel);
+        r[n++] = wiz_rect(s->redo);
+        r[n++] = wiz_rect(s->reset);
+        if (fit_sane) r[n++] = wiz_rect(s->next);   /* hidden, so not focusable */
+    } else if (step == WIZ_EDGES) {
+        int cx[4], cy[4];
+        wiz_stepper_positions(W, H, cx, cy);
+        for (int i = 0; i < WIZ_SIDE_N; i++)
+            r[n++] = wiz_stepper_rect(cx[WIZ_SIDE_ORDER[i]], cy[WIZ_SIDE_ORDER[i]]);
+        r[n++] = wiz_rect(s->cancel);
+        r[n++] = wiz_rect(s->next);
+    } else if (step == WIZ_REPORT) {
+        r[n++] = wiz_rect(s->cancel);
+        r[n++] = wiz_rect(s->redo);
+        r[n++] = wiz_rect(s->next);
+    } else if (step == WIZ_CONFIRM) {
+        WizBtn keep = wiz_keep_btn(fb);
+        r[n++] = wiz_rect(&keep);
+    }
+    return n;
+}
+
+/* Where the ring first lands: the button that moves the wizard forward. */
+static int wiz_default_focus(WizStep step, int n) {
+    if (step == WIZ_EDGES || n <= 0) return 0;
+    if (step == WIZ_CHECK && n < 4) return 1;   /* no ACCEPT: REDO */
+    return n - 1;
 }
 
 /* Numbered 2 px ladder along one panel edge, plus the band the current margin
@@ -294,33 +375,154 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
     WizBtn b_sw_cancel = { 200, 258, 130, 54, "CANCEL", RGB(110, 40, 40) };
     WizBtn b_sw_redo   = { 340, 258, 130, 54, "REDO",   RGB(110, 80, 20) };
     WizBtn b_sw_next   = { 480, 258, 130, 54, "NEXT",   RGB(30, 110, 60) };
+    const WizBtnSet wset = { &b_cancel, &b_redo, &b_reset, &b_next,
+                             &b_sw_cancel, &b_sw_redo, &b_sw_next };
 
     touch_drain_events(touch);
+    pointer_drain(cp_pointer());
+    {   /* drop whatever the pad layer queued while something else owned it */
+        InputState discard;
+        gamepad_poll(cp_gamepad(), &discard, 0, 0, false);
+    }
+
+    /* Pad / keyboard / mouse. Only the steps that do NOT measure a finger take
+     * them: TAP and REACH record where a real finger lands against raw
+     * digitiser values, and a key or a mouse click has no raw value, so a
+     * synthetic touch there would be recorded as a stale position and corrupt
+     * the fit. Those two steps accept B / Esc (leave) and a mouse click on
+     * their buttons only. */
+    InputState pin;
+    memset(&pin, 0, sizeof(pin));
+    UiTap wtap = { 0, 0, 0 };
+    bool focus_shown = false;
+    int  focus = 0;                 /* index into this step's focus list */
+    WizStep focus_step = WIZ_EXIT;  /* the step `focus` belongs to */
+    uint32_t last_input = 0;        /* pad activity, for the idle timeout only */
+    uint32_t adj_next = 0;          /* auto-repeat: when a held Left/Right fires again */
+    bool adj_held = false;
 
     while (*running && step != WIZ_EXIT) {
         uint32_t now = get_time_ms();
         touch_poll(touch);
-        if (cp_key_back()) {   /* Esc / pad B / Select: leave, nothing applied */
+        gamepad_tick(cp_gamepad(), now);
+        gamepad_poll(cp_gamepad(), &pin, 0, 0, false);
+        if (pin.buttons[BTN_ID_BACK].pressed || pin.buttons[BTN_ID_PAUSE].pressed ||
+            pin.buttons[BTN_ID_CANCEL].pressed) {   /* Esc / pad B / Select: leave, nothing applied */
             snprintf(msg, sizeof(msg), "CANCELLED - NOTHING CHANGED");
             break;
         }
         TouchState st = touch_get_state(touch);
+        const bool real_down = st.pressed || st.held;   /* a finger, before the mouse */
         const int raw_x = touch->last_x, raw_y = touch->last_y;
+
+        bool nav = false;       /* any key that drives the focus ring */
+        for (int i = 0; i < BTN_ID_COUNT; i++)
+            if (pin.buttons[i].pressed) nav = true;
+        pointer_update(cp_pointer(), &pin, st.pressed, nav, &st);
+        if (st.pressed) focus_shown = false;   /* a finger or a click hides the ring */
+        /* A click, or the synthetic tap a key queued, is not a finger. */
+        bool syn_touch = false;
+        if (ui_tap_frame(&wtap, st.pressed || st.held, &st.x, &st.y,
+                         &syn_touch, &st.pressed, &st.released))
+            st.held = false;
+        const bool from_finger = real_down;
         bool press = st.pressed && (now - last_action) > BTN_DEBOUNCE_MS;
+        const bool measuring = (step == WIZ_TAP || step == WIZ_REACH);
+        /* A click may press a button in a measuring step but never be a sample. */
+        const bool sample_ok = from_finger;
+
+        if (step != focus_step) {
+            focus_step = step;
+            wtap.phase = 0;
+            focus = (step == WIZ_EDGES) ? 0 : -1;   /* -1: the step's default, below */
+        }
 
         /* Abandoned at any step: put everything back rather than leave a
-         * half-applied geometry on a wall-mounted screen. */
+         * half-applied geometry on a wall-mounted screen. The pad counts as
+         * activity, except during the CONFIRM countdown, which reverts on
+         * its own clock whatever is pressed. */
+        if (nav && step != WIZ_CONFIRM) last_input = now;
+        uint32_t idle_ref = (last_input > last_action && step != WIZ_CONFIRM)
+                          ? last_input : last_action;
         uint32_t idle_limit = (step == WIZ_CONFIRM) ? WIZ_CONFIRM_MS : WIZ_IDLE_MS;
-        if (now - last_action > idle_limit) {
+        if (now - idle_ref > idle_limit) {
             snprintf(msg, sizeof(msg), "TIMED OUT - NOTHING CHANGED");
             break;
+        }
+
+        /* ------------------------- keys ------------------------- */
+        if (!measuring) {
+            UiRect fr[10];
+            int fn = wiz_focus_rects(step, fit_sane, &wset, fb, W, H, fr);
+            const bool act = pin.buttons[BTN_ID_ACTION].pressed ||
+                             pin.buttons[BTN_ID_JUMP].pressed;
+            int dir = -1;
+            if (pin.buttons[BTN_ID_UP].pressed)         dir = UI_DIR_UP;
+            else if (pin.buttons[BTN_ID_DOWN].pressed)  dir = UI_DIR_DOWN;
+            else if (pin.buttons[BTN_ID_LEFT].pressed)  dir = UI_DIR_LEFT;
+            else if (pin.buttons[BTN_ID_RIGHT].pressed) dir = UI_DIR_RIGHT;
+            const bool lr_held = pin.buttons[BTN_ID_LEFT].held != pin.buttons[BTN_ID_RIGHT].held;
+
+            if (focus < 0 || focus >= fn) focus = wiz_default_focus(step, fn);
+
+            if (!focus_shown) {
+                /* The first key only shows the ring, so Enter cannot act on
+                 * something the operator has not seen. */
+                if (dir >= 0 || act || pin.buttons[BTN_ID_NEXT].pressed ||
+                    pin.buttons[BTN_ID_PREV].pressed)
+                    focus_shown = true;
+            } else if (step == WIZ_EDGES) {
+                int cx[4], cy[4];
+                wiz_stepper_positions(W, H, cx, cy);
+                const bool on_side = focus < WIZ_SIDE_N;
+                if (on_side) {
+                    /* focus is the position in WIZ_SIDE_ORDER; Left/Right
+                     * adjust the side through a synthetic tap on its [-] / [+],
+                     * so the hit code below is the only place a value changes. */
+                    int side = WIZ_SIDE_ORDER[focus];
+                    BezStepper s = bez_stepper_geom(cx[side], cy[side]);
+                    int lr = pin.buttons[BTN_ID_RIGHT].held ? +1 :
+                             pin.buttons[BTN_ID_LEFT].held  ? -1 : 0;
+                    bool fire = false;
+                    if (dir == UI_DIR_LEFT || dir == UI_DIR_RIGHT) {
+                        fire = true;
+                        adj_held = true;
+                        adj_next = now + 400;       /* first repeat after a pause */
+                    } else if (lr_held && adj_held && now >= adj_next) {
+                        fire = true;
+                        adj_next = now + BTN_DEBOUNCE_MS + 20;   /* not faster than the hit code's debounce */
+                    }
+                    if (!lr_held) adj_held = false;
+                    if (fire && wtap.phase == 0 && lr != 0) {
+                        UiRect t = { lr > 0 ? s.plus_x : s.minus_x, s.y, BEZ_BTN_W, BEZ_BTN_H };
+                        ui_tap_begin(&wtap, &t);
+                    }
+                    if (dir == UI_DIR_UP && focus > 0) focus--;
+                    else if (dir == UI_DIR_DOWN) focus++;   /* the 5th is CANCEL */
+                    if (act && wtap.phase == 0) {
+                        UiRect t = fr[WIZ_SIDE_N + 1];      /* ACCEPT */
+                        ui_tap_begin(&wtap, &t);
+                    }
+                } else {
+                    if (dir == UI_DIR_UP) focus = WIZ_SIDE_N - 1;
+                    else if (dir == UI_DIR_LEFT || dir == UI_DIR_RIGHT)
+                        focus = WIZ_SIDE_N + ui_focus_move(fr + WIZ_SIDE_N, 2,
+                                                           focus - WIZ_SIDE_N, (UiDir)dir);
+                    if (act && wtap.phase == 0) ui_tap_begin(&wtap, &fr[focus]);
+                }
+            } else {
+                if (dir >= 0) focus = ui_focus_move(fr, fn, focus, (UiDir)dir);
+                if (act && wtap.phase == 0) ui_tap_begin(&wtap, &fr[focus]);
+            }
+            if (focus >= fn) focus = fn - 1;
+            if (focus < 0) focus = 0;
         }
 
         /* ------------------------- input ------------------------- */
         if (step == WIZ_TAP) {
             if (press && wiz_hit(&b_abort, st.x, st.y)) {
                 break;
-            } else if (press) {
+            } else if (press && sample_ok) {
                 int dx = st.x - TOUCH_CALIB_TARGETS[tgt_i].px;
                 int dy = st.y - TOUCH_CALIB_TARGETS[tgt_i].py;
                 if (dx * dx + dy * dy <= WIZ_TAP_RADIUS * WIZ_TAP_RADIUS) {
@@ -408,7 +610,7 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
              * every stroke. All four edges are live at once — a stroke along the
              * top cannot produce samples in the bottom band, so there is no need
              * to walk the operator through them one at a time. */
-            if (st.held) {
+            if (st.held && sample_ok) {
                 const int band_x = W / WIZ_SWEEP_BAND_DIV;
                 const int band_y = H / WIZ_SWEEP_BAND_DIV;
                 if (st.y < band_y)
@@ -488,9 +690,7 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
         } else if (step == WIZ_CONFIRM) {
             /* Geometry changed under us, so the button box is recomputed from
              * the live dimensions rather than the entry-time ones. */
-            const int cw = (int)fb->width, ch = (int)fb->height;
-            WizBtn keep = { cw / 2 - 150, ch / 2 + 10, 300, 70,
-                            "KEEP THESE", RGB(30, 110, 60) };
+            WizBtn keep = wiz_keep_btn(fb);
             if (press && wiz_hit(&keep, st.x, st.y)) {
                 char bak[256] = "";
                 touch_calib_backup(CALIB_FILE, bak, sizeof(bak));
@@ -793,12 +993,35 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
             text_draw_centered(fb, cw / 2, 152, b,
                                left <= 5 ? COLOR_RED : COLOR_YELLOW, 3);
 
-            WizBtn keep = { cw / 2 - 150, ch / 2 + 10, 300, 70,
-                            "KEEP THESE", RGB(30, 110, 60) };
+            WizBtn keep = wiz_keep_btn(fb);
             wiz_draw_btn(fb, &keep);
         }
 
+        /* What the keys do, said on the screen that has them. */
+        if (step == WIZ_TAP) {
+            fb_draw_text(fb, 20, 84, "TAP WITH A FINGER - A KEY OR MOUSE CANNOT MEASURE IT. "
+                         "B / ESC LEAVES", COLOR_GRAY, 1);
+        } else if (step == WIZ_REACH) {
+            text_draw_centered(fb, W / 2, 232, "SWEEP WITH A FINGER. B / ESC LEAVES",
+                               COLOR_GRAY, 1);
+        } else if (step == WIZ_EDGES) {
+            fb_draw_text(fb, 150, 90,
+                         "PAD / KEYS: UP-DOWN PICKS A SIDE, LEFT-RIGHT MOVES IT 1 PX, "
+                         "A = NEXT, B = CANCEL", COLOR_GRAY, 1);
+        }
+
+        /* Focus ring, with the same ring every other page draws. */
+        if (focus_shown && step == focus_step && step != WIZ_TAP && step != WIZ_REACH) {
+            UiRect fr[10];
+            int fn = wiz_focus_rects(step, fit_sane, &wset, fb, W, H, fr);
+            if (focus >= 0 && focus < fn)
+                ui_focus_ring(fb, fr[focus].x, fr[focus].y, fr[focus].w, fr[focus].h,
+                              8, true);
+        }
+
         fb_swap(fb);
+        pointer_invalidate(cp_pointer());   /* the frame lacks the arrow */
+        pointer_paint(cp_pointer(), fb);
         usleep(FRAME_DELAY_ACTIVE_US);
     }
 
@@ -813,6 +1036,7 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
     }
     touch_set_screen_size(touch, (int)fb->width, (int)fb->height);
     touch_drain_events(touch);
+    pointer_drain(cp_pointer());
 
     if (msg[0]) {
         snprintf(out->msg, sizeof(out->msg), "%s", msg);
