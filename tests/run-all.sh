@@ -167,6 +167,7 @@ CTEST_ROWS=(
     "utf8_test|-I common|"
     "gamepad_announce_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "gamepad_latch_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "hidden_apps_test|-I common|"
     "gamepad_text_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "gamepad_rescan_hold_test|-I common|common/gamepad.c common/input_slots.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "gamepad_slots_test|-I common|common/gamepad.c common/input_slots.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # build-rw20.sh — the RW20 release build, run INSIDE the container (build-env/run.sh starts it).
-#   build-rw20.sh <stage>...      stages: rootfs bundle kernel uboot image all (rootfs FIRST: native_apps links OpenSSL from its staging dir)
+#   build-rw20.sh <stage>...      stages: bundle rootfs kernel uboot image all
 # Everything lands under /build/out (the only directory run.sh copies back):
 #   bundle/   release.sh --stage-only output (the offline bundle tarball)
 #   rootfs/   rootfs.tar and legal-info/ (Buildroot, rootfs/build-rootfs.sh)
@@ -45,7 +45,7 @@ stage_image() {
 [ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
 for s in "$@"; do
     case "$s" in
-        all) set -- rootfs bundle kernel uboot image; break ;;
+        all) set -- bundle rootfs kernel uboot image; break ;;
     esac
 done
 for s in "$@"; do

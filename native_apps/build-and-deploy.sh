@@ -147,7 +147,9 @@ info "Started — $(date '+%Y-%m-%d %H:%M:%S')"
 # prefix (arm-deps-softfp) and never deployed — the device's own libasound.so.2 is
 # the runtime.  A hard-float binary could not load that soft-float library at all.
 TC=arm-linux-gnueabi
-ARMFLAGS="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp"
+# The prefix maps keep the build host's checkout path out of __FILE__ and debug strings
+# (tests/leak_gate.sh scans release artifacts for host paths).
+ARMFLAGS="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp -ffile-prefix-map=$REPO_ROOT=. -fdebug-prefix-map=$REPO_ROOT=."
 ALSA_PREFIX="$SCRIPT_DIR/arm-deps-softfp"
 if [ ! -e "$ALSA_PREFIX/usr/lib/libasound.so" ]; then
     info "alsa-lib not built yet — running build-alsa-lib.sh"

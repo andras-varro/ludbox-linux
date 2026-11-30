@@ -584,7 +584,7 @@ else
 fi
 assert_eq "0" "$([ -d "$TMP/f-leak" ] && find "$TMP/f-leak" -type f | wc -l | tr -d ' ' || echo 0)" \
     "F2b and the staged bundle is removed"
-assert_eq "0" "$(ls "$TREE"/build/*.tar.gz 2>/dev/null | wc -l | tr -d ' ')" "F2c and so is the tarball"
+assert_eq "0" "$(find "$TREE/build" -maxdepth 1 -name '*.tar.gz' 2>/dev/null | wc -l | tr -d ' ')" "F2c and so is the tarball"
 
 : > "$LEAK_MARK"
 ARCA_STUB_LEAK_MARKER="$LEAK_MARK" ARCA_STUB_LEAK_RC=2 \
@@ -600,7 +600,7 @@ ARCA_STUB_LEAK_MARKER="$LEAK_MARK" \
     run_full "$TREE" --out "$TMP/f-pass" --skip-tests
 assert_eq "0" "$ST" "F4 a clean verdict lets the release stage (control for F1-F3)"
 assert_eq "check scan 1" "$(tr '\n' ' ' < "$LEAK_MARK" | sed 's/ $//')" "F4b preflight, then one scan of the one tarball"
-exists "$(ls "$TREE"/build/*.tar.gz | head -1)" "F4c and the tarball is kept"
+exists "$(find "$TREE/build" -maxdepth 1 -name '*.tar.gz' | head -1)" "F4c and the tarball is kept"
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""
