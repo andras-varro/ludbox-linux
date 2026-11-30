@@ -93,6 +93,27 @@ int main(void)
         remove(p);
     }
 
+    /* E3/E4: a calibration file WITH a margin line (an rw20 backup restored
+     * anywhere).  rw20 honours it; a Pi has no bezel, file or not. */
+    {
+        const char *p = "touch_optional_compat.bin", *cf = "touch_optional_calib.conf";
+        const char calib[] = "1 2 3 4\n14 11 0 0\n";
+        write_bytes(cf, calib, sizeof(calib) - 1);
+        fb_set_bezel_path(cf);
+        write_bytes(p, "ti,omap3-rw20\0", 14);
+        board_set_compat_path(p);
+        fb_load_bezel();
+        check(screen_bezel_top == 14 && screen_bezel_bottom == 11 &&
+              screen_bezel_left == 0 && screen_bezel_right == 0, "E3 rw20 honours the file's margins");
+        write_bytes(p, "raspberrypi,4-model-b\0", 22);
+        board_set_compat_path(p);
+        fb_load_bezel();
+        check(screen_bezel_top == 0 && screen_bezel_bottom == 0 &&
+              screen_bezel_left == 0 && screen_bezel_right == 0, "E4 rpi4 ignores an rw20 file's margins");
+        fb_set_bezel_path(NULL);
+        remove(p); remove(cf);
+    }
+
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

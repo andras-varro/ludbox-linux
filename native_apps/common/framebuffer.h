@@ -201,6 +201,8 @@ void fb_set_touch_inset(int top, int bottom, int left, int right);
 // Load bezel margins from the calibration config file.
 // Called automatically by fb_init().
 void fb_load_bezel(void);
+/* Test hook: read the bezel margins from path instead of /etc/touch_calibration.conf (NULL restores it). */
+void fb_set_bezel_path(const char *path);
 
 // True when the rotation SETTING is tall (90 or 270); the effective one is fb->portrait_mode.
 bool fb_is_portrait_mode(void);

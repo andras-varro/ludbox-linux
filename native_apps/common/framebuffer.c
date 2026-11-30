@@ -142,6 +142,9 @@ void fb_set_touch_inset(int top, int bottom, int left, int right) {
     screen_touch_inset_right  = clamp_inset("right", right, max_x);
 }
 
+static const char *bezel_path = "/etc/touch_calibration.conf";
+void fb_set_bezel_path(const char *path) { bezel_path = path ? path : "/etc/touch_calibration.conf"; }
+
 void fb_load_bezel(void) {
     // No file, or no margin line in it, means "not configured" → defaults.
     // A margin line that IS present is honoured exactly, zeros included.
@@ -152,9 +155,14 @@ void fb_load_bezel(void) {
     if (board_profile() == BOARD_RPI4) {
         // No plastic bezel on an HDMI display or the Pi DSI panel.
         screen_bezel_top = screen_bezel_bottom = screen_bezel_left = screen_bezel_right = 0;
+        // A margin line in the file is the rw20 enclosure's (a state backup from
+        // an rw20 restored on a Pi carries one, measured: T=14 B=11); nothing
+        // on a Pi writes one, so it is never this display's.
+        LIB_LOG(fb_note, "Bezel: none on this board (margins in the calibration file ignored)");
+        return;
     }
 
-    FILE *f = fopen("/etc/touch_calibration.conf", "r");
+    FILE *f = fopen(bezel_path, "r");
     if (!f) {
         LIB_LOG(fb_note, "Bezel: no calibration file — using defaults T=%d B=%d L=%d R=%d",
                screen_bezel_top, screen_bezel_bottom,
