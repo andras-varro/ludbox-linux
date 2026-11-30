@@ -468,6 +468,10 @@ static void queue_row(void)
     /* EQ opens the shared panel, quietly */
     int n = tap_at(&ui, ui.L.qrow[JF_UI_QROW_EQ].x + 20, ui.L.qrow[JF_UI_QROW_EQ].y + 20, t, ev);
     CHECK(ui.eq_up && n == 0, "R: EQ did not open the panel quietly (up %d, %d events)", ui.eq_up, n);
+    /* the panel opens on the sliders, where Back is nothing; it leaves from the presets */
+    feed_btn(&ui, BTN_ID_BACK, t + 2000, ev, MINI_MAX);
+    CHECK(ui.eq_up, "R: Back on a slider closed the panel");
+    ui.eq.zone = EQP_ZONE_PRESETS;
     feed_btn(&ui, BTN_ID_BACK, t + 3000, ev, MINI_MAX);
     CHECK(!ui.eq_up, "R: Back did not close the panel");
     t += 8000;
@@ -731,6 +735,10 @@ static void eq_door(void)
     UiRect v = ui.eq.L.title;   /* an inert spot of the panel: no event reaches the screen under it */
     n = tap_at(&ui, v.x + v.w / 2, v.y + v.h / 2, 6000, ev);
     CHECK(n == 0 && ui.eq_up, "Q: a tap on the panel title closed it or reached the screen under it (%d events)", n);
+    /* the panel opens on the sliders, where Back is nothing; it leaves from the presets */
+    n = feed_btn(&ui, BTN_ID_BACK, 8000, ev, MINI_MAX);
+    CHECK(n == 0 && ui.eq_up, "Q: Back on a slider closed the panel or sent %d events", n);
+    ui.eq.zone = EQP_ZONE_PRESETS;
     n = feed_btn(&ui, BTN_ID_BACK, 9000, ev, MINI_MAX);
     CHECK(n == 0 && !ui.eq_up, "Q: Back did not close the panel quietly (%d events, up %d)", n, ui.eq_up);
     CHECK(jf_ui_eq_take(&ui, g, &save) && !save && memcmp(g, Q_OPEN, sizeof Q_OPEN) == 0, "Q: cancel did not hand back the opening gains unsaved");

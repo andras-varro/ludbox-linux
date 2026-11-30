@@ -512,6 +512,7 @@ static void stack_lv_look(JfUi *ui)
     ui->lv.active = ui->zf.zone == STACK_LIST;
     ui->lv.ring_hidden = !ui->zf.shown;
     ui->lv.tap2_any = true;
+    ui->lv.lr_page = true;   /* Ludfin's stack lists page with Left / Right too */
 }
 
 /* The playlist action menu: the core raised the action bar on a playlist row (the track bar is the five-button one). */

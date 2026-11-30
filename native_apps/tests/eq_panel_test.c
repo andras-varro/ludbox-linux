@@ -128,7 +128,12 @@ int main(void)
     eq_panel_open(&P, g0, 0, 0, 800, 480, 1000);
     eq_panel_key(&P, EQK_UP); eq_panel_key(&P, EQK_RIGHT); eq_panel_key(&P, EQK_DOWN);
     CHECK(memcmp(P.gains, g0, sizeof g0) != 0, "edited");
-    CHECK(eq_panel_key(&P, EQK_BACK) == EQP_CANCEL && memcmp(P.gains, g0, sizeof g0) == 0, "BACK restores");
+    /* pad B / Esc on a slider does nothing: the edit stays and the panel stays open */
+    int gedit[5]; memcpy(gedit, P.gains, sizeof gedit);
+    CHECK(eq_panel_key(&P, EQK_BACK) == EQP_NONE && memcmp(P.gains, gedit, sizeof gedit) == 0, "BACK on a slider is nothing, got zone %d", P.zone);
+    /* from the presets zone BACK cancels and restores */
+    P.zone = EQP_ZONE_PRESETS;
+    CHECK(eq_panel_key(&P, EQK_BACK) == EQP_CANCEL && memcmp(P.gains, g0, sizeof g0) == 0, "BACK from presets restores");
     eq_panel_key(&P, EQK_UP);
     P.zone = EQP_ZONE_BUTTONS; P.btn_focus = 0;
     CHECK(eq_panel_key(&P, EQK_ACT) == EQP_CANCEL && memcmp(P.gains, g0, sizeof g0) == 0, "CANCEL button restores");

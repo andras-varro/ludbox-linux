@@ -305,7 +305,30 @@ int main(void) {
     memset(&in, 0, sizeof(in));
     in.buttons[BTN_ID_HOME].pressed = in.buttons[BTN_ID_HOME].held = true;
     CHECK(lv_input(&lv, NULL, &in, 6200) == LV_EV_CHANGED && lv.cursor == 0 && lv.top == 0);
+    /* 9b. lr_page: Left / Right page only when opted in and the list is active */
+    make(&lv, 100, 402, 40);
+    lv.lr_page = true; lv.active = true;
+    memset(&in, 0, sizeof(in));
+    in.buttons[BTN_ID_RIGHT].pressed = in.buttons[BTN_ID_RIGHT].held = true;
+    CHECK(lv_input(&lv, NULL, &in, 7000) == LV_EV_CHANGED && lv.cursor >= 9);   /* lr_page on: Right pages down */
+    int r_after = lv.cursor;
+    memset(&in, 0, sizeof(in));
+    in.buttons[BTN_ID_LEFT].pressed = in.buttons[BTN_ID_LEFT].held = true;
+    CHECK(lv_input(&lv, NULL, &in, 7100) == LV_EV_CHANGED && lv.cursor < r_after && lv.cursor >= 0);   /* lr_page on: Left pages up */
     lv_free(&lv);
+    make(&lv, 100, 402, 40);
+    lv.active = true;   /* lr_page off (default) */
+    memset(&in, 0, sizeof(in));
+    in.buttons[BTN_ID_RIGHT].pressed = in.buttons[BTN_ID_RIGHT].held = true;
+    CHECK(lv_input(&lv, NULL, &in, 7200) == LV_EV_NONE && lv.cursor == 0);   /* lr_page off: Right does nothing */
+    lv_free(&lv);
+    make(&lv, 100, 402, 40);
+    lv.lr_page = true; lv.active = false;   /* opted in, but the list is inactive */
+    memset(&in, 0, sizeof(in));
+    in.buttons[BTN_ID_RIGHT].pressed = in.buttons[BTN_ID_RIGHT].held = true;
+    CHECK(lv_input(&lv, NULL, &in, 7300) == LV_EV_NONE && lv.cursor == 0);   /* lr_page on, list inactive: nothing */
+    lv_free(&lv);
+
 
     /* 10. velocity arithmetic: 160 px up in 64 ms = 62 rows/s, capped */
     {

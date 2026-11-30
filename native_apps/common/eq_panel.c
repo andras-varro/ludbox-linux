@@ -156,6 +156,9 @@ static void restore(EqPanel *p)
 EqPanelEvent eq_panel_key(EqPanel *p, EqPanelKey k)
 {
     p->dirty = true;
+    /* Pad B is the button players hit on a slider; a cancel there threw away the edit. Leaving stays on B from the
+     * presets and buttons zones, and on the DONE / CANCEL buttons. */
+    if (k == EQK_BACK && p->zone == EQP_ZONE_SLIDERS) return EQP_NONE;
     if (k == EQK_BACK) { restore(p); return EQP_CANCEL; }
     if (k == EQK_NEXT) { p->zone = (EqPanelZone)((p->zone + 1) % EQP_ZONES); return EQP_NONE; }
     if (k == EQK_PREV) { p->zone = (EqPanelZone)((p->zone + EQP_ZONES - 1) % EQP_ZONES); return EQP_NONE; }

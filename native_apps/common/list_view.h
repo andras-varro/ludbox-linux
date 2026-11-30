@@ -153,6 +153,7 @@ typedef struct {
     bool     active;     /* keys act only on the active list; touch always does */
     bool     ring_hidden;  /* the cursor row is drawn without the yellow pad edge even when active: the last input was a touch */
     bool     tap2_any;     /* a second tap on the cursor row is LV_EV_ACTIVATE even on an inactive list */
+    bool     lr_page;      /* opt-in (default off): Left / Right page like PgUp / PgDn; other lists use Left / Right for their own meaning */
     int      top, cursor;
     bool     cursor_dragged;  /* a drag carried the cursor into view: the next tap on it is not a second tap */
     LvSample samples[LV_SAMPLES];  /* finger positions of the current press, oldest first */

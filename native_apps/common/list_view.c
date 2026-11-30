@@ -429,12 +429,16 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
 
     if (in->buttons[BTN_ID_ACTION].pressed && lv->cursor >= 0) return LV_EV_ACTIVATE;
 
+    /* Left / Right are the last two entries: they page only when the list opts in (lr_page), so a list that uses
+     * them for its own meaning never sees them here. */
     static const struct { int btn; LvKey key; } map[] = {
         { BTN_ID_UP, LV_KEY_UP }, { BTN_ID_DOWN, LV_KEY_DOWN },
         { BTN_ID_PGUP, LV_KEY_PGUP }, { BTN_ID_PGDN, LV_KEY_PGDN },
         { BTN_ID_HOME, LV_KEY_HOME }, { BTN_ID_END, LV_KEY_END },
+        { BTN_ID_LEFT, LV_KEY_PGUP }, { BTN_ID_RIGHT, LV_KEY_PGDN },
     };
-    for (unsigned i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+    const unsigned nmap = lv->lr_page ? sizeof(map) / sizeof(map[0]) : sizeof(map) / sizeof(map[0]) - 2;
+    for (unsigned i = 0; i < nmap; i++) {
         const ButtonState *b = &in->buttons[map[i].btn];
         if (b->pressed) {
             lv->held_key = (int)map[i].key;
