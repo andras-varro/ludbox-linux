@@ -168,6 +168,23 @@ build_tree() {
 echo "stub host gate: exiting ${ARCA_STUB_GATE_RC:-0}"
 exit "${ARCA_STUB_GATE_RC:-0}"
 STUBGATE
+    cat > "$t/tests/leak_gate.sh" <<'STUBLEAK'
+#!/bin/bash
+# Stub for the leak gate. release.sh invokes exactly:
+#   bash tests/leak_gate.sh --check                 (preflight, before the build)
+#   bash tests/leak_gate.sh <tarball> [<image>...]  (after the tar)
+# Verdicts are dialled in with ARCA_STUB_LEAK_CHECK_RC and ARCA_STUB_LEAK_RC; the marker
+# records which form was called.
+if [ "${1:-}" = "--check" ]; then
+    [ -z "${ARCA_STUB_LEAK_MARKER:-}" ] || echo check >> "$ARCA_STUB_LEAK_MARKER"
+    echo "stub leak gate --check: exiting ${ARCA_STUB_LEAK_CHECK_RC:-0}"
+    exit "${ARCA_STUB_LEAK_CHECK_RC:-0}"
+fi
+[ -f "${1:-}" ] || { echo "stub leak gate: first artifact is not a file: ${1:-}" >&2; exit 2; }
+[ -z "${ARCA_STUB_LEAK_MARKER:-}" ] || echo "scan $#" >> "$ARCA_STUB_LEAK_MARKER"
+echo "stub leak gate scan: exiting ${ARCA_STUB_LEAK_RC:-0}"
+exit "${ARCA_STUB_LEAK_RC:-0}"
+STUBLEAK
     cat > "$t/native_apps/build-and-deploy.sh" <<'STUBCOMP'
 #!/bin/bash
 # Stub. release.sh invokes exactly:
@@ -536,6 +553,54 @@ ARCA_STUB_GATE_MARKER="$GATE_MARK" ARCA_STUB_GATE_RC=1 \
 assert_eq "0" "$ST" "D4 --skip-tests proceeds even with a gate that would fail"
 assert_eq "0" "$(grep -c called "$GATE_MARK" || true)" \
     "D4b and the gate was never invoked at all"
+
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "F. the leak gate — preflight before the build, scan after the tar, fail closed"
+echo "   (tests/leak_gate.sh is stubbed; its verdicts are dialled in per case)"
+# ═══════════════════════════════════════════════════════════════════════════
+LEAK_MARK="$TMP/leak-called.log"
+
+: > "$LEAK_MARK"
+ARCA_STUB_LEAK_MARKER="$LEAK_MARK" ARCA_STUB_LEAK_CHECK_RC=2 \
+    run_full "$TREE" --out "$TMP/f-nodeny"
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "leak gate cannot judge"; then
+    ok "F1 a missing deny file (check exit 2) refuses the release"
+else
+    bad "F1 a leak gate that cannot judge must refuse — exit $ST"
+fi
+assert_eq "0" "$([ -d "$TMP/f-nodeny" ] && find "$TMP/f-nodeny" -type f | wc -l | tr -d ' ' || echo 0)" \
+    "F1b before anything is built or staged"
+assert_eq "check" "$(tr '\n' ' ' < "$LEAK_MARK" | sed 's/ $//')" "F1c and only the preflight ran"
+
+: > "$LEAK_MARK"
+ARCA_STUB_LEAK_MARKER="$LEAK_MARK" ARCA_STUB_LEAK_RC=1 \
+    run_full "$TREE" --out "$TMP/f-leak" --skip-tests
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "leak gate exited 1"; then
+    ok "F2 a scan verdict of 1 refuses the release, even with --skip-tests"
+else
+    bad "F2 a leak must refuse — exit $ST"
+    printf '%s\n' "$OUT_TXT" | tail -4 | sed 's/^/        /'
+fi
+assert_eq "0" "$([ -d "$TMP/f-leak" ] && find "$TMP/f-leak" -type f | wc -l | tr -d ' ' || echo 0)" \
+    "F2b and the staged bundle is removed"
+assert_eq "0" "$(ls "$TREE"/build/*.tar.gz 2>/dev/null | wc -l | tr -d ' ')" "F2c and so is the tarball"
+
+: > "$LEAK_MARK"
+ARCA_STUB_LEAK_MARKER="$LEAK_MARK" ARCA_STUB_LEAK_RC=2 \
+    run_full "$TREE" --out "$TMP/f-judge" --skip-tests
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "leak gate exited 2"; then
+    ok "F3 a scan that could not judge (2) refuses too"
+else
+    bad "F3 exit 2 from the scan must refuse — exit $ST"
+fi
+
+: > "$LEAK_MARK"
+ARCA_STUB_LEAK_MARKER="$LEAK_MARK" \
+    run_full "$TREE" --out "$TMP/f-pass" --skip-tests
+assert_eq "0" "$ST" "F4 a clean verdict lets the release stage (control for F1-F3)"
+assert_eq "check scan 1" "$(tr '\n' ' ' < "$LEAK_MARK" | sed 's/ $//')" "F4b preflight, then one scan of the one tarball"
+exists "$(ls "$TREE"/build/*.tar.gz | head -1)" "F4c and the tarball is kept"
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""

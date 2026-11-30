@@ -388,6 +388,11 @@ else
     esac
 fi
 
+# The leak gate's deny file is local and uncommitted; a release without it cannot be judged.
+# Asked here, before the long build, and NOT skippable by --skip-tests.
+bash "$SCRIPT_DIR/tests/leak_gate.sh" --check \
+    || err "leak gate cannot judge — create the local deny file (see tests/leak_gate.sh header). Nothing was built."
+
 # ── the source offer, before the long build ─────────────────────────────────
 # It reads caches and the git tree, never a build output of this run, so it can come first:
 # a missing cache or a refusal then costs seconds, not a four-component cross-build. The tag
@@ -427,6 +432,36 @@ for comp in "${COMPONENTS[@]}"; do
     ( cd "$SCRIPT_DIR/$comp" && bash ./build-and-deploy.sh --bundle "$OUT_ABS" ) \
         || err "$comp --bundle failed"
 done
+
+# ── strip the staged ARM executables ────────────────────────────────────────
+# One place, after every component's own check-arm-safe.sh run (which cannot judge a
+# stripped binary and returns 2) and before the manifests are final: debug info carries
+# the build tree's absolute paths.  Only ET_EXEC/ET_DYN ARM ELF files are touched (not
+# kernel modules, not objects), and only the staged copy.  The bundle's md5 lists were
+# written when each file was staged, so they are rewritten from the stripped bytes.
+STRIP_TOOL="${ARCA_STRIP:-arm-linux-gnueabihf-strip}"
+if command -v "$STRIP_TOOL" >/dev/null 2>&1; then
+    STRIPPED=0
+    while IFS= read -r -d '' f; do
+        case "$f" in *.ko) continue ;; esac
+        hdr="$(head -c 20 "$f" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+        # 7f 45 4c 46 (ELF), e_type at offset 16 (02 exec / 03 dyn), e_machine at 18 (28 00 = ARM)
+        case "$hdr" in
+            7f454c46????????????????????????0[23]002800) "$STRIP_TOOL" --strip-unneeded "$f" && STRIPPED=$((STRIPPED + 1)) ;;
+        esac
+    done < <(find "$OUT_ABS/root" -type f -print0)
+    if [[ $STRIPPED -gt 0 ]]; then
+        for m in "$OUT_ABS"/manifest.d/*.md5; do
+            [[ -f "$m" ]] || continue
+            while read -r _ dev; do
+                printf '%s  %s\n' "$(md5sum "$OUT_ABS/root$dev" | cut -d' ' -f1)" "$dev"
+            done < "$m" > "$m.new" && mv "$m.new" "$m"
+        done
+    fi
+    ok "Stripped $STRIPPED staged ARM executable(s)"
+else
+    warn "$STRIP_TOOL not found — staged binaries keep their debug info"
+fi
 
 # ── bundle metadata ─────────────────────────────────────────────────────────
 echo ""
@@ -708,10 +743,29 @@ done
 TARBALL="$SCRIPT_DIR/build/${PRODUCT_STEM}-apps-${RELEASE_TAG}.tar.gz"
 mkdir -p "$(dirname "$TARBALL")"
 info "Creating $TARBALL"
-tar -czf "$TARBALL" \
-    --owner=root --group=root --numeric-owner \
-    -C "$OUT_ABS" root manifest.d NOTICE
+# --sort=name and a fixed mtime (and gzip -n, no name or time in the header) so two builds of
+# one commit differ only in the artifacts.  Owner 0/0 by number, as above.
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$SCRIPT_DIR" log -1 --format=%ct 2>/dev/null || echo 0)}"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$OUT_ABS" root manifest.d NOTICE | gzip -n > "$TARBALL"
+rc_tar=("${PIPESTATUS[@]}")
+[[ "${rc_tar[0]}" -eq 0 && "${rc_tar[1]}" -eq 0 ]] || err "tar failed (${rc_tar[*]})"
 ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
+
+# ── the build-host leak gate ────────────────────────────────────────────────
+# After the tar, before anything is published: no artifact may carry the build host's
+# user, paths or names.  Fail closed: a leak (1) and a gate that could not judge (2)
+# both remove what was staged and stop.  Scans the tarball and each --image; the source
+# offer is upstream source and is not scanned.  Preflight for a missing deny file is above.
+info "Leak gate: tests/leak_gate.sh"
+leak_rc=0
+bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "${IMAGES[@]}" || leak_rc=$?
+if [[ $leak_rc -ne 0 ]]; then
+    rm -f "$TARBALL"
+    rm -rf "${OUT_ABS:?}"
+    err "leak gate exited $leak_rc — the staged bundle and tarball were removed. Nothing was published."
+fi
+ok "No build-host leak in the artifacts"
 
 md5sum "$TARBALL" | sed 's/^/    /'
 [[ $SOURCE_OFFER -eq 0 ]] || echo "    source: $SOURCE_OUT/$SOURCE_FILE"

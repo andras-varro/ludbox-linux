@@ -1,0 +1,7 @@
+# Known false positives for tests/leak_gate.sh: <artifact-basename-glob> <NAME or LABEL> <max count>
+# Names and numbers only; the token text lives in the local deny file. Ceilings are set from the
+# measured baseline (see the scan of the staged bundle); a count over a ceiling fails.
+*apps-*.tar.gz COMPANY 10
+*.img* COMPANY 120
+*.img* SUBSTR 5
+*apps-*.tar.gz SUBSTR 5

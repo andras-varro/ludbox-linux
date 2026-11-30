@@ -42,7 +42,8 @@ SYSROOT="$DEPS/sysroot"
 SBC_PREFIX="$DEPS/sbc"
 BLUEZ_STAGING="$SCRIPT_DIR/staging"
 STAGING="$SCRIPT_DIR/staging-bluealsa"
-ALSA_PREFIX="$SCRIPT_DIR/../native_apps/arm-deps-softfp/usr"
+# Normalised: the unresolved "bluetooth/.." spelling ended up in the ARM binaries (RUNPATH).
+ALSA_PREFIX="$(cd "$SCRIPT_DIR/.." && pwd)/native_apps/arm-deps-softfp/usr"
 
 SBC_VER=2.0
 SBC_TARBALL="sbc-$SBC_VER.tar.xz"
