@@ -4,8 +4,8 @@
 # install nothing; a failed md5 must install nothing; a second concurrent run is refused.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d /tmp/arca-update-test.XXXXXX); trap 'rm -rf "$T"' EXIT
-fail=0
-ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; fail=$((fail+1)); fi; }
+fail=0; pass=0
+ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/inst" "$T/bin"
 # asset
 A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file"
@@ -59,4 +59,5 @@ if run run >/dev/null 2>&1; then ok 1 "md5 mismatch: run fails"; else ok 0 "md5 
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"
+echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_test: PASS"; else echo "arca_update_test: $fail FAILED"; exit 1; fi

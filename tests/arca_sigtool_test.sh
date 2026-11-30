@@ -6,8 +6,8 @@
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d /tmp/arca-sigtool.XXXXXX)"; trap 'rm -rf "$T"' EXIT
-fail=0
-ok()  { echo "  PASS $1"; }
+fail=0; pass=0
+ok()  { echo "  PASS $1"; pass=$((pass+1)); }
 bad() { echo "  FAIL $1"; fail=$((fail+1)); }
 
 TOOL="${ARCA_SIGTOOL:-$T/arca_sigtool}"
@@ -29,8 +29,9 @@ head -c 300000 /dev/urandom > "$T/asset"
 expect() { # name want cmd...
     local name="$1" want="$2"; shift 2
     "$@" >/dev/null 2>&1; local rc=$?
-    if [ "$want" = 0 ]; then [ $rc -eq 0 ] && ok "$name" || bad "$name (rc=$rc, want 0)"
-    else [ $rc -ne 0 ] && ok "$name (rc=$rc)" || bad "$name (accepted)"; fi
+    if [ "$want" = 0 ] && [ $rc -eq 0 ]; then ok "$name"
+    elif [ "$want" != 0 ] && [ $rc -ne 0 ]; then ok "$name (rc=$rc)"
+    else bad "$name (rc=$rc, want $want)"; fi
 }
 
 [ -n "${ARCA_SIGTOOL:-}" ] || expect "good signature accepted" 0 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/asset.sig"
@@ -52,5 +53,6 @@ echo "key with leading comment:"
 DEV="$ROOT/device-files/update-pubkey-dev.pem"
 expect "the committed dev key does not verify a foreign signature" 1 "$TOOL" verify "$DEV" "$T/asset" "$T/asset.sig"
 echo
-[ $fail -eq 0 ] && echo "arca_sigtool_test: PASS" || echo "arca_sigtool_test: $fail FAILED"
+echo "  $pass passed, $fail failed"
+if [ $fail -eq 0 ]; then echo "arca_sigtool_test: PASS"; else echo "arca_sigtool_test: $fail FAILED"; fi
 exit $((fail>0))
