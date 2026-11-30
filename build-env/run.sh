@@ -1,0 +1,80 @@
+#!/bin/bash
+# run.sh — host-side driver for the neutral build container (build-env/Dockerfile).
+#
+#   build-env/run.sh --out <host-dir> [--commit <rev>] [--deny <file>] [--privileged]
+#                    [--fresh] [--no-build-image] <stage>...
+#
+# Stages are those of build-env/build-rw20.sh (bundle, rootfs, kernel, uboot, image, all).
+# Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
+#
+# What it does:
+#   1. builds the image `ludbox-build` (base pinned by digest, user arca, HOME=/build);
+#   2. `git bundle`s the commit (default HEAD of this checkout: only COMMITTED files are built)
+#      and clones it INSIDE the container into the volume arca-src at /build/src. No bind
+#      mount of the checkout, so no host path reaches a __FILE__ or an RPATH. The bundle is
+#      mounted read-only at /in, outside /build;
+#   3. runs with --hostname build and these named volumes, kept between runs:
+#        arca-dl /build/br-dl     Buildroot and kernel downloads
+#        arca-br /build/br-rw     the Buildroot output tree (also /build/br-src)
+#        arca-kb /build/rw-kbuild-73   kernel work tree
+#        arca-out /build/out      the artifacts
+#      `--fresh` also drops arca-src, arca-br, arca-kb, arca-out (not the download cache);
+#   4. copies /build/out to --out (a host directory, outside the repo).
+# --deny <file> mounts a local leak-gate deny file read-only at the path release.sh expects;
+# it is never copied into the image or the volumes.
+# --privileged is needed only for the `image` stage (loop devices).
+set -euo pipefail
+
+DOCKER="${DOCKER:-docker}"
+command -v "$DOCKER" >/dev/null 2>&1 || DOCKER="/c/Program Files/Docker/Docker/resources/bin/docker.exe"
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
+IMAGE=ludbox-build
+OUT="" COMMIT=HEAD DENY="" PRIV=() FRESH=0 BUILD_IMAGE=1
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
+        --commit) COMMIT="${2:?--commit needs a rev}"; shift 2 ;;
+        --deny) DENY="${2:?--deny needs a file}"; shift 2 ;;
+        --privileged) PRIV=(--privileged); shift ;;
+        --fresh) FRESH=1; shift ;;
+        --no-build-image) BUILD_IMAGE=0; shift ;;
+        -h|--help) usage 0 ;;
+        -*) echo "unknown option: $1" >&2; usage 2 ;;
+        *) break ;;
+    esac
+done
+[ -n "$OUT" ] && [ $# -gt 0 ] || usage 2
+case "$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")/" in
+    "$REPO"/*) echo "--out is inside the repository: choose a directory outside it" >&2; exit 2 ;;
+esac
+
+win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi; }
+
+[ "$BUILD_IMAGE" -eq 0 ] || "$DOCKER" build -f "$(win "$REPO/build-env/Dockerfile")" -t "$IMAGE" "$(win "$REPO")"
+
+WORK="$(mktemp -d)"; CID="arca-build-$$"
+trap 'rm -rf "$WORK"; "$DOCKER" rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+git -C "$REPO" rev-parse --verify -q "$COMMIT^{commit}" >/dev/null || { echo "no such commit: $COMMIT" >&2; exit 2; }
+SHA="$(git -C "$REPO" rev-parse "$COMMIT")"
+git -C "$REPO" update-ref refs/arca-build/head "$SHA"
+git -C "$REPO" bundle create "$WORK/repo.bundle" refs/arca-build/head >/dev/null 2>&1
+git -C "$REPO" update-ref -d refs/arca-build/head
+
+if [ "$FRESH" -eq 1 ]; then
+    for v in arca-src arca-br arca-kb arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
+fi
+# The Dockerfile creates these directories owned by arca, so a new named volume inherits that.
+ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
+      -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
+      -v arca-kb:/build/rw-kbuild-73 -v arca-out:/build/out
+      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e GIT_LFS_SKIP_SMUDGE=1)
+if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
+rc=0
+"$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-rw20.sh "$@" || rc=$?
+mkdir -p "$OUT"
+"$DOCKER" cp "$CID:/build/out/." "$(win "$OUT")" || { echo "copy-out failed" >&2; rc=1; }
+exit "$rc"
