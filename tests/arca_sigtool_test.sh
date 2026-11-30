@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Host test for native_apps/update/arca_sigtool.c: accepts a good Ed25519 signature,
+# refuses a flipped byte, a wrong key, a truncated and an empty signature, an empty file,
+# a missing file. ARCA_SIGTOOL=<path> substitutes the tool (the sabotage run uses a
+# verifier that always says yes, and every refusal case then fails).
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+T="$(mktemp -d /tmp/arca-sigtool.XXXXXX)"; trap 'rm -rf "$T"' EXIT
+fail=0
+ok()  { echo "  PASS $1"; }
+bad() { echo "  FAIL $1"; fail=$((fail+1)); }
+
+TOOL="${ARCA_SIGTOOL:-$T/arca_sigtool}"
+if [ -z "${ARCA_SIGTOOL:-}" ]; then
+    gcc -O1 -Wall -Wextra -DARCA_SIGNER -o "$TOOL" "$ROOT/native_apps/update/arca_sigtool.c" -lcrypto \
+        || { echo "FAIL: build"; exit 1; }
+fi
+command -v openssl >/dev/null || { echo "FAIL: no openssl"; exit 1; }
+
+openssl genpkey -algorithm ed25519 -out "$T/k1.pem" 2>/dev/null
+openssl genpkey -algorithm ed25519 -out "$T/k2.pem" 2>/dev/null
+openssl pkey -in "$T/k1.pem" -pubout -out "$T/p1.pem"
+openssl pkey -in "$T/k2.pem" -pubout -out "$T/p2.pem"
+head -c 300000 /dev/urandom > "$T/asset"
+"$TOOL" sign "$T/k1.pem" "$T/asset" "$T/asset.sig" 2>/dev/null || [ -n "${ARCA_SIGTOOL:-}" ] \
+    || { echo "FAIL: sign"; exit 1; }
+[ -n "${ARCA_SIGTOOL:-}" ] && head -c 64 /dev/urandom > "$T/asset.sig"
+
+expect() { # name want cmd...
+    local name="$1" want="$2"; shift 2
+    "$@" >/dev/null 2>&1; local rc=$?
+    if [ "$want" = 0 ]; then [ $rc -eq 0 ] && ok "$name" || bad "$name (rc=$rc, want 0)"
+    else [ $rc -ne 0 ] && ok "$name (rc=$rc)" || bad "$name (accepted)"; fi
+}
+
+[ -n "${ARCA_SIGTOOL:-}" ] || expect "good signature accepted" 0 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/asset.sig"
+cp "$T/asset" "$T/flip"; printf '\x55' | dd of="$T/flip" bs=1 seek=1000 conv=notrunc 2>/dev/null
+expect "flipped byte in the asset refused" 1 "$TOOL" verify "$T/p1.pem" "$T/flip" "$T/asset.sig"
+cp "$T/asset.sig" "$T/sigflip"; printf '\x55' | dd of="$T/sigflip" bs=1 seek=5 conv=notrunc 2>/dev/null
+expect "flipped byte in the signature refused" 1 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/sigflip"
+expect "wrong key refused" 1 "$TOOL" verify "$T/p2.pem" "$T/asset" "$T/asset.sig"
+head -c 63 "$T/asset.sig" > "$T/trunc"
+expect "truncated signature refused" 1 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/trunc"
+: > "$T/empty"
+expect "empty signature refused" 1 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/empty"
+expect "empty file refused" 1 "$TOOL" verify "$T/p1.pem" "$T/empty" "$T/asset.sig"
+expect "missing file refused" 1 "$TOOL" verify "$T/p1.pem" "$T/nonexistent" "$T/asset.sig"
+expect "missing key refused" 1 "$TOOL" verify "$T/nokey.pem" "$T/asset" "$T/asset.sig"
+echo "key with leading comment:"
+{ echo "# a comment"; cat "$T/p1.pem"; } > "$T/p1c.pem"
+[ -n "${ARCA_SIGTOOL:-}" ] || expect "commented pubkey file accepted" 0 "$TOOL" verify "$T/p1c.pem" "$T/asset" "$T/asset.sig"
+DEV="$ROOT/device-files/update-pubkey-dev.pem"
+expect "the committed dev key does not verify a foreign signature" 1 "$TOOL" verify "$DEV" "$T/asset" "$T/asset.sig"
+echo
+[ $fail -eq 0 ] && echo "arca_sigtool_test: PASS" || echo "arca_sigtool_test: $fail FAILED"
+exit $((fail>0))
