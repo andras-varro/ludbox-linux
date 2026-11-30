@@ -22,6 +22,7 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/pointer.h"
 
 /* ========================================================================== */
 /* CONSTANTS                                                                  */
@@ -157,6 +158,11 @@ static TouchInput touch;
 static Audio audio;
 static GamepadManager gamepad;
 static InputState input;
+static Pointer    g_ptr;       /* the shared mouse arrow: right stick, R3, and a real mouse */
+/* The TouchState handle_input() saw this frame, after the pointer routed a click
+ * into it.  The game-over draw path reads this, not touch_get_state(), or a
+ * stick or mouse click would never reach it. */
+static TouchState g_ts;
 static SameGameState game;
 static LEDEffect led_effect;
 static bool running = true;
@@ -213,7 +219,6 @@ static void reset_game(void);
 static void handle_input(void);
 static void update_game(void);
 static void draw_game(void);
-static void draw_mouse_cursor(int mx, int my);
 static void draw_mouse_hover(int mx, int my);
 
 static void flood_fill(int col, int row, int color, bool map[MAX_COLS][MAX_ROWS], int *count);
@@ -1310,36 +1315,15 @@ static void draw_playing_field(void) {
         text_draw_centered(&fb, fb.width / 2, text_y, hl_text, COLOR_CYAN, 1);
     }
 
-    /* Mouse hover highlight — subtle indicator of cell under cursor */
-    if (input.mouse_connected && game.anim_state == ANIM_NONE && !demo_on()) {
-        draw_mouse_hover(input.mouse_x, input.mouse_y);
+    /* Hover highlight under the pointer arrow (mouse or right stick) */
+    if (g_ptr.m.shown && game.anim_state == ANIM_NONE && !demo_on()) {
+        draw_mouse_hover(g_ptr.m.x, g_ptr.m.y);
     }
 }
 
 /* ========================================================================== */
-/* MOUSE CURSOR & HOVER                                                       */
+/* POINTER HOVER                                                              */
 /* ========================================================================== */
-
-/**
- * Draw a small crosshair cursor at the given screen coordinates.
- * White lines with a 1-pixel black outline for contrast.
- * Size: 10x10 pixels, centered on (mx, my).
- */
-static void draw_mouse_cursor(int mx, int my) {
-    int half = 5;  /* 10x10 crosshair, 5 pixels in each direction */
-
-    /* Black outline (drawn first, 1 pixel wider in each direction) */
-    fb_fill_rect(&fb, mx - half - 1, my, half * 2 + 3, 1, COLOR_BLACK);  /* horizontal outline */
-    fb_fill_rect(&fb, mx, my - half - 1, 1, half * 2 + 3, COLOR_BLACK);  /* vertical outline */
-    fb_fill_rect(&fb, mx - half - 1, my - 1, half * 2 + 3, 1, COLOR_BLACK);
-    fb_fill_rect(&fb, mx - half - 1, my + 1, half * 2 + 3, 1, COLOR_BLACK);
-    fb_fill_rect(&fb, mx - 1, my - half - 1, 1, half * 2 + 3, COLOR_BLACK);
-    fb_fill_rect(&fb, mx + 1, my - half - 1, 1, half * 2 + 3, COLOR_BLACK);
-
-    /* White crosshair lines */
-    fb_fill_rect(&fb, mx - half, my, half * 2 + 1, 1, COLOR_WHITE);  /* horizontal */
-    fb_fill_rect(&fb, mx, my - half, 1, half * 2 + 1, COLOR_WHITE);  /* vertical */
-}
 
 /**
  * Draw a subtle hover highlight on the grid cell under the mouse cursor.
@@ -1402,18 +1386,19 @@ static void draw_game(void) {
     if (current_screen == SCREEN_PAUSED) {
         fb_clear_draw_offset(&fb);
         modal_dialog_draw(&pause_dialog, &fb);
-        /* Draw mouse cursor over pause dialog */
-        if (input.mouse_connected)
-            draw_mouse_cursor(input.mouse_x, input.mouse_y);
         return;
     }
 
     if (current_screen == SCREEN_GAME_OVER) {
         fb_clear_draw_offset(&fb);
-        TouchState go_st = touch_get_state(&touch);
+        bool name_was_done = gos.name_done;
+        TouchState go_st = g_ts;
         GameOverAction action = gameover_update(&gos, &fb,
                                                 go_st.x, go_st.y, go_st.pressed,
                                                 &input);
+        /* The name entry is a modal keyboard that swallowed the pad and touch
+         * events, a click in progress included. */
+        if (!name_was_done && gos.name_done) pointer_drain(&g_ptr);
         if (action == GAMEOVER_ACTION_MENU) {
             /* Switched inside the draw path, so the loop's screen-change
              * test never sees it: paint the menu into this frame. */
@@ -1422,18 +1407,11 @@ static void draw_game(void) {
             start_menu_draw(&menu, &fb);
             return;
         }
-        /* Draw mouse cursor over game-over screen */
-        if (input.mouse_connected)
-            draw_mouse_cursor(input.mouse_x, input.mouse_y);
         return;
     }
 
     /* Reset draw offset after drawing playing field with shake */
     fb_clear_draw_offset(&fb);
-
-    /* Draw mouse cursor last (on top of everything) */
-    if (input.mouse_connected)
-        draw_mouse_cursor(input.mouse_x, input.mouse_y);
 
     /* Last draw before the swap: the two-finger menu hint, first seconds of play */
     if (current_screen == SCREEN_PLAYING)
@@ -1509,6 +1487,16 @@ static void handle_input(void) {
     /* Poll gamepad/keyboard/mouse through unified API */
     gamepad_poll(&gamepad, &input, state.x, state.y, state.pressed);
 
+    /* The pointer (right stick, R3, a real mouse) writes its click into state,
+     * so the menu, pause dialog and grid below take it as a touch.  nav is any
+     * pad or keyboard direction or button, which hides the arrow. */
+    bool nav = input.buttons[BTN_ID_UP].pressed    || input.buttons[BTN_ID_DOWN].pressed ||
+               input.buttons[BTN_ID_LEFT].pressed  || input.buttons[BTN_ID_RIGHT].pressed ||
+               input.buttons[BTN_ID_JUMP].pressed  || input.buttons[BTN_ID_ACTION].pressed ||
+               input.buttons[BTN_ID_BACK].pressed  || input.buttons[BTN_ID_PAUSE].pressed;
+    pointer_update(&g_ptr, &input, state.pressed, nav, &state);
+    g_ts = state;
+
     /* Hot-plug check: rescans only when /dev/input changed or a device went away */
     gamepad_tick(&gamepad, now);
 
@@ -1564,19 +1552,6 @@ static void handle_input(void) {
             return_to_menu();
             return;
         }
-        /* Mouse: click pause dialog buttons */
-        if (input.mouse_left_pressed) {
-            action = modal_dialog_update(&pause_dialog,
-                input.mouse_x, input.mouse_y, true, now);
-            if (action == MODAL_ACTION_BTN0) {
-                current_screen = SCREEN_PLAYING;
-                return;
-            }
-            if (action == MODAL_ACTION_BTN1) {
-                return_to_menu();
-                return;
-            }
-        }
         return;
     }
 
@@ -1588,14 +1563,8 @@ static void handle_input(void) {
 
     /* Playing screen — touch input for the grid */
     if (state.pressed) {
-        /* Grid click via touch */
+        /* Grid click: a finger, or the pointer's click routed into state */
         handle_grid_click(state.x, state.y);
-    }
-
-    /* Playing screen — mouse input for the grid */
-    if (input.mouse_left_pressed) {
-        /* Grid click via mouse */
-        handle_grid_click(input.mouse_x, input.mouse_y);
     }
 
     /* Mouse right-click clears highlight */
@@ -1681,6 +1650,7 @@ int main(int argc, char *argv[]) {
     /* Immersive: no on-screen buttons; a second finger is hidden from the
      * grid and a two-finger hold opens the pause dialog */
     touch_set_hide_multi(&touch, true);
+    pointer_init(&g_ptr);   /* after touch_init: SCREEN_SAFE_* */
 
     /* Gamepad/keyboard/mouse init */
     gamepad_init(&gamepad);
@@ -1705,9 +1675,9 @@ int main(int argc, char *argv[]) {
         int        prev_hl_count   = game.highlight_count;
         int        prev_score      = game.score;
         int        prev_remaining  = game.blocks_remaining;
-        int        prev_mouse_x    = input.mouse_x;
-        int        prev_mouse_y    = input.mouse_y;
-        bool       prev_mouse_conn = input.mouse_connected;
+        int        prev_mouse_x    = g_ptr.m.x;
+        int        prev_mouse_y    = g_ptr.m.y;
+        bool       prev_mouse_conn = g_ptr.m.shown;
         AnimState  prev_anim_state = game.anim_state;
         int        prev_dlg_focus  = pause_dialog.focus;
 
@@ -1722,9 +1692,9 @@ int main(int argc, char *argv[]) {
             prev_remaining != game.blocks_remaining ||
             prev_anim_state != game.anim_state     ||
             prev_dlg_focus != pause_dialog.focus   ||
-            prev_mouse_conn != input.mouse_connected ||
-            (input.mouse_connected &&
-             (prev_mouse_x != input.mouse_x || prev_mouse_y != input.mouse_y))) {
+            prev_mouse_conn != g_ptr.m.shown ||
+            (g_ptr.m.shown &&
+             (prev_mouse_x != g_ptr.m.x || prev_mouse_y != g_ptr.m.y))) {
             needs_redraw = true;
         }
 
@@ -1770,6 +1740,7 @@ int main(int argc, char *argv[]) {
         if (needs_redraw) {
             draw_game();
             fb_swap(&fb);
+            pointer_invalidate(&g_ptr);   /* the full frame lacks the arrow */
             needs_redraw = false;
         }
 
@@ -1783,7 +1754,8 @@ int main(int argc, char *argv[]) {
          * FRAME_DELAY_IDLE_US (100 ms) is well above the ~55 ms service ceiling
          * the library measures for itself (../common/audio_out.h). */
         audio_pump(&audio);
-        usleep((drew || audio_pump_active(&audio))
+        bool ptr_moved = pointer_paint(&g_ptr, &fb);
+        usleep((drew || ptr_moved || pointer_stick_active(&g_ptr) || audio_pump_active(&audio))
                ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
     }
 

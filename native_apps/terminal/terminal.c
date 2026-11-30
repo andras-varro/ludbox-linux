@@ -19,7 +19,8 @@
  *     nano reads as M-key),
  *     ESC, TAB, ENT, ^C, the four arrows and FONT (6 x 9 or 12 x 18 cells);
  *   - a pad: D-pad = arrows, A = Enter, B = Escape, X = Tab, Start = the
- *     on-screen keyboard, Select tapped = Ctrl-C, Select held 1 s = leave.
+ *     on-screen keyboard, Select tapped = Ctrl-C, Select held 1 s = leave;
+ *     the right stick moves a mouse arrow and R3 clicks (the toolbar).
  *
  * With --exec the program runs instead of login (TERM=xterm, HOME=/home/root, optional
  * --cwd DIR); when it exits so does terminal, with its status. Parsing: common/term_args.h.
@@ -53,6 +54,7 @@
 #include "../common/hardware.h"
 #include "../common/input_scan.h"
 #include "../common/keyboard.h"
+#include "../common/pointer.h"
 #include "../common/touch_input.h"
 #include "control_panel/sys_settings.h"
 #include "../common/term_keymap.h"
@@ -674,7 +676,9 @@ static void px_add(PxRect *r, int x, int y, int w, int h) {
     if (y + h > r->y1) r->y1 = y + h;
 }
 
-static void draw_frame(Framebuffer *fb) {
+/* Returns what reached the panel: 0 nothing, 1 a patch (fb_swap_rect), 2 the
+ * whole frame (fb_swap) — the pointer needs to know which (pointer.h). */
+static int draw_frame(Framebuffer *fb) {
     PxRect dirty = { 0, 0, 0, 0, false };
     bool full = T.need_full;
 
@@ -697,12 +701,15 @@ static void draw_frame(Framebuffer *fb) {
 
     if (full) {
         fb_swap(fb);
+        return 2;
     } else if (dirty.any) {
         /* A wide character at the right edge can reach past the surface. */
         if (dirty.x1 > (int)fb->width)  dirty.x1 = (int)fb->width;
         if (dirty.y1 > (int)fb->height) dirty.y1 = (int)fb->height;
         fb_swap_rect(fb, dirty.x0, dirty.y0, dirty.x1 - dirty.x0, dirty.y1 - dirty.y0);
+        return 1;
     }
+    return 0;
 }
 
 /* ── font scale ──────────────────────────────────────────────────────────── */
@@ -800,6 +807,8 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     touch_set_screen_size(&touch, fb.width, fb.height);
+    Pointer ptr;
+    pointer_init(&ptr);   /* after touch_init: SCREEN_SAFE_* */
 
     GamepadManager gp;
     gamepad_init(&gp);
@@ -839,6 +848,13 @@ int main(int argc, char *argv[]) {
         InputState in;
         memset(&in, 0, sizeof in);
         gamepad_poll(&gp, &in, ts.x, ts.y, ts.held);
+        /* The right stick and R3 (or a real mouse) move an arrow and click as a touch,
+         * which is what makes the toolbar's EXIT and KBD reachable from a pad.  Any
+         * pad or keyboard button hides the arrow. */
+        bool nav = false;
+        for (int b = 0; b < BTN_ID_COUNT; b++)
+            if (b != BTN_ID_STICK_CLICK && in.buttons[b].pressed) nav = true;
+        pointer_update(&ptr, &in, ts.pressed, nav, &ts);
         gamepad_tick(&gp, now);
         fb_overtemp_poll(&fb);
 
@@ -857,6 +873,7 @@ int main(int argc, char *argv[]) {
             } else {
                 if (tap[B_KBD]) {
                     type_line(&fb, &touch, &gp);
+                    pointer_drain(&ptr);
                     T.need_full = true;
                     ignore_until = get_time_ms() + 300;   /* the OK tap must not land on a button */
                 }
@@ -887,6 +904,7 @@ int main(int argc, char *argv[]) {
                 if (pp[BTN_ID_ACTION]) send_special(TKEY_TAB, take_sticky());
                 if (pp[BTN_ID_PAUSE]) {
                     type_line(&fb, &touch, &gp);
+                    pointer_drain(&ptr);
                     T.need_full = true;
                     ignore_until = get_time_ms() + 300;
                 }
@@ -907,7 +925,9 @@ int main(int argc, char *argv[]) {
 
         bool dirty = T.need_full || T.tb_dirty || any_damage();
         if (dirty && now - last_draw >= DRAW_MIN_MS) {
-            draw_frame(&fb);
+            int presented = draw_frame(&fb);
+            if (presented == 2) pointer_invalidate(&ptr);   /* the full frame lacks the arrow */
+            else if (presented == 1) pointer_repaint(&ptr); /* a patch may have covered it */
             last_draw = now;
             dirty = false;
         }
@@ -918,7 +938,8 @@ int main(int argc, char *argv[]) {
         int np = 0;
         if (T.master >= 0) { pf[np].fd = T.master; pf[np].events = POLLIN; pf[np].revents = 0; np++; }
         for (int i = 0; i < K.n; i++) { pf[np].fd = K.nodes[i].fd; pf[np].events = POLLIN; pf[np].revents = 0; np++; }
-        poll(pf, (nfds_t)np, dirty ? 10 : 50);
+        bool ptr_moved = pointer_paint(&ptr, &fb);
+        poll(pf, (nfds_t)np, (dirty || ptr_moved || pointer_stick_active(&ptr)) ? 10 : 50);
     }
 
     stop_session();
