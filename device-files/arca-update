@@ -1,0 +1,134 @@
+#!/bin/sh
+# arca-update - on-device update from a signed GitHub release asset.
+#
+#   arca-update check     one line "available=yes|no ..." ; downloads only the 64-byte .sig
+#   arca-update start     run a full update detached (returns at once; poll `status`)
+#   arca-update status    the machine-readable status file, key=value lines
+#   arca-update run       the update itself, in the foreground (what `start` detaches)
+#
+# Flow of `run`: download <stem>-<board>.tar.gz and .sig from
+# https://github.com/<repo>/releases/latest/download/, verify the Ed25519 signature
+# (arca_sigtool, key /etc/arca-update-pubkey.pem) BEFORE anything is unpacked, check the
+# MANIFEST.md5 inside, take a backup, copy the asset's root/ overlay onto /, run the
+# provision plan with the asset's own executor (no second installer), reboot.
+# The asset is data we sign; the plan executor is the one from lib/arca-provision.sh,
+# shipped inside the asset as update/executor.sh. Layout: update/plan, update/executor.sh,
+# update/MANIFEST.md5 (paths relative to the asset root), root/<files for />.
+#
+# Status file ($STATE_DIR/status): state=idle|checking|downloading|verifying|backing-up|
+# applying|rebooting|done|failed, message=<one line>, ts=<epoch>, plus available= after a check.
+# Test hooks (all env): ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+# production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _BACKUP, _REBOOT, _APPLIED.
+CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
+STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
+WORK="${ARCA_UPDATE_WORK:-/home/root/data/update}"
+ROOT="${ARCA_UPDATE_ROOT:-}"
+FETCH="${ARCA_UPDATE_FETCH:-/opt/games/arca_fetch}"
+SIGTOOL="${ARCA_UPDATE_SIGTOOL:-/opt/games/arca_sigtool}"
+PUBKEY="${ARCA_UPDATE_PUBKEY:-/etc/arca-update-pubkey.pem}"
+BACKUP="${ARCA_UPDATE_BACKUP:-/usr/sbin/arca-backup}"
+REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
+APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
+STATUS="$STATE_DIR/status"
+
+UPDATE_REPO=""; UPDATE_ASSET_STEM=""
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+if [ -z "$UPDATE_REPO" ] || [ -z "$UPDATE_ASSET_STEM" ]; then echo "state=failed"; echo "message=no update.conf"; exit 2; fi
+BASE="${ARCA_UPDATE_BASE_URL:-https://github.com/$UPDATE_REPO/releases/latest/download}"
+
+board() {
+    if [ -n "$UPDATE_BOARD" ]; then echo "$UPDATE_BOARD"; return; fi
+    if grep -aq raspberrypi /proc/device-tree/compatible 2>/dev/null; then echo rpi4; else echo rw20; fi
+}
+ASSET="$UPDATE_ASSET_STEM-$(board).tar.gz"
+
+setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
+    st="$1"; msg="${2:-}"; shift; shift 2>/dev/null
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    {
+        echo "state=$st"
+        echo "message=$msg"
+        echo "ts=$(date +%s)"
+        for kv in "$@"; do echo "$kv"; done
+    } > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
+}
+
+fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; exit "${2:-1}"; }
+
+fetch_to() {   # fetch_to NAME DEST MINFREE_MB
+    "$FETCH" "$BASE/$1" "$2" "$3" 2>"$STATE_DIR/fetch.err" || fail "download of $1 failed: $(cat "$STATE_DIR/fetch.err")" 3
+}
+
+cmd_check() {
+    mkdir -p "$STATE_DIR" "$WORK"
+    setstate checking "asking the release for its signature"
+    fetch_to "$ASSET.sig" "$WORK/latest.sig" 1
+    if [ -f "$APPLIED" ] && cmp -s "$APPLIED" "$WORK/latest.sig"; then av=no; else av=yes; fi
+    setstate idle "check done" "available=$av"
+    echo "available=$av"
+}
+
+cmd_start() {
+    mkdir -p "$STATE_DIR"
+    if [ -d "$STATE_DIR/lock" ]; then
+        p=$(cat "$STATE_DIR/lock/pid" 2>/dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "arca-update: already running (pid $p)" >&2; exit 4; fi
+        rm -rf "$STATE_DIR/lock"            # a dead run's lock
+    fi
+    setstate downloading "starting"
+    ( nohup setsid "$0" run >"$STATE_DIR/run.log" 2>&1 </dev/null & )
+    echo started
+}
+
+cmd_status() {
+    if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
+}
+
+cmd_run() {
+    mkdir -p "$STATE_DIR" "$WORK"
+    mkdir "$STATE_DIR/lock" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
+    echo $$ > "$STATE_DIR/lock/pid"
+    trap 'rm -rf "$STATE_DIR/lock"' EXIT
+    rm -rf "$WORK/stage"; mkdir -p "$WORK/stage"
+
+    setstate downloading "fetching $ASSET"
+    fetch_to "$ASSET.sig" "$WORK/asset.sig" 1
+    fetch_to "$ASSET" "$WORK/asset.tar.gz" 64
+
+    setstate verifying "checking the signature"
+    "$SIGTOOL" verify "$PUBKEY" "$WORK/asset.tar.gz" "$WORK/asset.sig" || { rm -f "$WORK/asset.tar.gz"; fail "signature refused: nothing was unpacked" 5; }
+
+    tar -xzf "$WORK/asset.tar.gz" -C "$WORK/stage" || fail "cannot unpack the asset" 6
+    rm -f "$WORK/asset.tar.gz"
+    for f in plan executor.sh MANIFEST.md5; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh or MANIFEST.md5" 6; done
+    ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
+
+    setstate backing-up "exporting settings"
+    ids=$("$BACKUP" items 2>/dev/null | awk -F'\t' '{print $1}')
+    if [ -n "$ids" ]; then
+        mkdir -p "$WORK/backup"
+        # shellcheck disable=SC2086
+        "$BACKUP" export "$WORK/backup" $ids >"$STATE_DIR/backup.log" 2>&1 || fail "backup failed, nothing was changed" 7
+    fi
+
+    setstate applying "installing files"
+    if [ -d "$WORK/stage/root" ]; then
+        ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) || fail "copying files failed part-way: re-run the update" 8
+    fi
+    ARCA_PROVISION_ROOT="$ROOT" sh "$WORK/stage/update/executor.sh" "$WORK/stage/update/plan" >"$STATE_DIR/apply.log" 2>&1 \
+        || fail "the plan reported errors, see apply.log" 8
+    cp "$WORK/asset.sig" "$APPLIED" 2>/dev/null
+    rm -rf "$WORK/stage" "$WORK/asset.sig"
+    sync
+    setstate rebooting "update applied, restarting"
+    $REBOOT
+}
+
+case "${1:-}" in
+    check) cmd_check ;;
+    start) cmd_start ;;
+    status) cmd_status ;;
+    run) cmd_run ;;
+    *) echo "usage: arca-update check | start | status | run" >&2; exit 2 ;;
+esac
