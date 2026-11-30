@@ -130,9 +130,11 @@ static int home_page_count;
 
 static void home_pages_select(void) {
     bool rw20 = board_profile() == BOARD_RW20;
+    CpCaps caps = cp_caps();
     home_page_count = 0;
     for (int i = 0; i < HOME_PAGE_MAX; i++) {
-        if (rw20 || !all_home_pages[i]->rw20_only) {
+        if ((rw20 || !all_home_pages[i]->rw20_only) &&
+            cp_caps_have(&caps, all_home_pages[i]->needs)) {
             home_pages[home_page_count++] = all_home_pages[i];
         }
     }
@@ -164,6 +166,21 @@ static void signal_handler(int sig) {
 }
 
 bool cp_running(void) { return running; }
+
+CpCaps cp_caps(void) {
+    CpCaps c;
+    c.touch     = g_touch != NULL && touch_present(g_touch);
+    c.backlight = hw_backlight_present();
+    c.leds      = hw_leds_present();
+    c.vrfb      = false;
+    FILE *rt = fopen("/sys/class/graphics/fb0/rotate_type", "r");
+    if (rt) {
+        int v = -1;
+        if (fscanf(rt, "%d", &v) == 1) c.vrfb = (v == 2);
+        fclose(rt);
+    }
+    return c;
+}
 
 /* â”€â”€ UI Elements â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
@@ -640,13 +657,17 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
     }
 }
 
-/* Esc/Backspace or a pad's Start/Select, read straight from the pad layer —
+/* Esc/Backspace or a pad's B/Start/Select, read straight from the pad layer —
  * for the blocking full-screen tests, whose own loops never return to main()'s
  * poll.  cp_ui.h. */
 bool cp_key_back(void) {
+    /* These loops never reach main()'s gamepad_tick(), so tick here too: a
+     * keyboard or pad plugged in during a test is otherwise never opened. */
+    gamepad_tick(&g_pad, get_time_ms());
     gamepad_poll(&g_pad, &g_pad_in, 0, 0, false);
     return g_pad_in.buttons[BTN_ID_BACK].pressed ||
-           g_pad_in.buttons[BTN_ID_PAUSE].pressed;
+           g_pad_in.buttons[BTN_ID_PAUSE].pressed ||
+           g_pad_in.buttons[BTN_ID_CANCEL].pressed;   /* pad B */
 }
 
 /* Throw away every key event that arrived while something else owned the

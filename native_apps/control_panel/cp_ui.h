@@ -17,6 +17,7 @@
 #include "../common/framebuffer.h"
 #include "../common/touch_input.h"
 #include "../common/top_bar.h"
+#include "cp_caps.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -96,12 +97,17 @@ void draw_test_screen(Framebuffer *fb, const char *title,
  * on it also leaves by keyboard. */
 bool check_touch(TouchInput *touch, int *x, int *y);
 
-/* One pad-layer poll: true when Esc/Backspace or Start/Select was just pressed.
+/* One pad-layer poll: true when Esc/Backspace, pad B or Start/Select was just pressed.
  * For full-screen loops that wait on something other than check_touch(). */
 bool cp_key_back(void);
 
 /* False once SIGINT/SIGTERM asked the panel to quit: a full-screen loop that
  * runs until the operator leaves it checks this, so a stop is not held up. */
 bool cp_running(void);
+
+/* What this unit has (cp_caps.h), read live: a page or control that needs a
+ * missing part is not laid out, drawn or focusable.  touch is false until the
+ * panel has opened its touch device. */
+CpCaps cp_caps(void);
 
 #endif

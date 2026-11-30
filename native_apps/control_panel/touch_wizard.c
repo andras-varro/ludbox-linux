@@ -300,6 +300,10 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
     while (*running && step != WIZ_EXIT) {
         uint32_t now = get_time_ms();
         touch_poll(touch);
+        if (cp_key_back()) {   /* Esc / pad B / Select: leave, nothing applied */
+            snprintf(msg, sizeof(msg), "CANCELLED - NOTHING CHANGED");
+            break;
+        }
         TouchState st = touch_get_state(touch);
         const int raw_x = touch->last_x, raw_y = touch->last_y;
         bool press = st.pressed && (now - last_action) > BTN_DEBOUNCE_MS;

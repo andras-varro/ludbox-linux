@@ -59,9 +59,14 @@ typedef struct CpPage {
      * AFTER config_clear(cfg). */
     void (*reset_defaults)(Config *cfg);
 
-    /* Hardware this page drives exists only on the rw20 board (LED class nodes,
-     * the musb controller); the home grid omits it on any other board. */
+    /* Hardware this page drives exists only on the rw20 board (the musb
+     * controller); the home grid omits it on any other board.  A part a
+     * unit can lack on any board is a capability instead: `needs`, below. */
     bool rw20_only;
+
+    /* CP_NEED_* (cp_caps.h): capabilities the page needs; the home grid omits it
+     * when one is absent.  0 = always shown. */
+    unsigned needs;
 
     /* Optional.  Asked once per main-loop iteration while the page is open:
      * true while it holds something input() must service at the active frame

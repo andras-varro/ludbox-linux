@@ -499,7 +499,7 @@ static const char *const test_labels[3] = { "KBD TEST", "MOUSE TEST", "PAD TEST"
  * join.  A NULL slot is not placed, drawn or counted. */
 enum { TOUCH_SLOT_CALIB, TOUCH_SLOT_DIAG, TOUCH_SLOT_MULTI, TOUCH_SLOT_RESET,
        TOUCH_SLOT_RTAP, TOUCH_SLOTS };
-static Button *const touch_btns[TOUCH_SLOTS] = {
+static Button *const touch_all_btns[TOUCH_SLOTS] = {
     [TOUCH_SLOT_CALIB] = &input_btn_calibrate,
     [TOUCH_SLOT_DIAG]  = &input_btn_touch_diag,
     [TOUCH_SLOT_MULTI] = &input_btn_multitouch,
@@ -508,7 +508,7 @@ static Button *const touch_btns[TOUCH_SLOTS] = {
 };
 /* At most 14 characters: a landscape quarter (184 px) holds that at scale 2;
  * portrait wraps them into rows instead of shrinking the font. */
-static const char *const touch_labels[TOUCH_SLOTS] = {
+static const char *const touch_all_labels[TOUCH_SLOTS] = {
     [TOUCH_SLOT_CALIB] = "CALIBRATE",
     [TOUCH_SLOT_DIAG]  = "DIAGNOSTIC",
     [TOUCH_SLOT_MULTI] = "MULTI-TOUCH",
@@ -518,13 +518,33 @@ static const char *const touch_labels[TOUCH_SLOTS] = {
 /* RESET is the escape hatch from a bad calibration, so it reads as danger;
  * the diagnostic, the one tool with every layer of interpretation removed,
  * keeps its own colour. */
-static const uint32_t touch_colors[TOUCH_SLOTS] = {
+static const uint32_t touch_all_colors[TOUCH_SLOTS] = {
     [TOUCH_SLOT_CALIB] = BTN_COLOR_PRIMARY,
     [TOUCH_SLOT_DIAG]  = RGB(100, 60, 120),
     [TOUCH_SLOT_MULTI] = BTN_COLOR_PRIMARY,
     [TOUCH_SLOT_RESET] = BTN_COLOR_DANGER,
     [TOUCH_SLOT_RTAP]  = RGB(90, 90, 90),   /* grey = off; green while on, see input_sync_disabled() */
 };
+
+/* The touch tools this unit shows: the four that measure the touchscreen need
+ * one (CP_NEED_TOUCH); REMOTE TAP needs nothing.  Filled by the layout, in slot
+ * order, so with a touch device (rw20) the row is exactly the five above. */
+static Button *touch_btns[TOUCH_SLOTS];
+static const char *touch_labels[TOUCH_SLOTS];
+static uint32_t touch_colors[TOUCH_SLOTS];
+static int touch_n;
+
+static void touch_visible_select(void) {
+    CpCaps caps = cp_caps();
+    touch_n = 0;
+    for (int i = 0; i < TOUCH_SLOTS; i++) {
+        if (!cp_caps_have(&caps, i == TOUCH_SLOT_RTAP ? 0 : CP_NEED_TOUCH)) continue;
+        touch_btns[touch_n]   = touch_all_btns[i];
+        touch_labels[touch_n] = touch_all_labels[i];
+        touch_colors[touch_n] = touch_all_colors[i];
+        touch_n++;
+    }
+}
 
 static int sec_touch_y;       /* the touch tools' section header */
 static int touch_scale;       /* their row's text scale, see layout */
@@ -662,6 +682,7 @@ static bool player_step(Config *cfg, int slot, int dir) {
 static void input_page_layout(void) {
     sec_touch_y = CONTENT_Y + CONTENT_TOP_GAP;
     int touch_by = sec_touch_y + 26 + INPUT_CALIB_ROW_H;
+    touch_visible_select();
     int touch_bw = (CONTENT_WIDTH - (TOUCH_SLOTS - 1) * INPUT_BTN_GAP) / TOUCH_SLOTS;
     if (touch_bw > INPUT_BTN_MAX_W) touch_bw = INPUT_BTN_MAX_W;
     int test_bw = (CONTENT_WIDTH - 2 * INPUT_BTN_GAP) / 3;
@@ -676,13 +697,13 @@ static void input_page_layout(void) {
     for (int pass = 0; pass < 2; pass++) {
         int sc = pass == 0 ? 2 : 1;
         touch_scale = test_scale = sc;
-        touch_w = band_item_w(touch_labels, TOUCH_SLOTS, touch_bw, sc);
+        touch_w = band_item_w(touch_labels, touch_n, touch_bw, sc);
         test_w  = band_item_w(test_labels, 3, test_bw, sc);
         if (pass == 0 && (touch_w > CONTENT_WIDTH || test_w > CONTENT_WIDTH)) continue;
         UiRect probe[TOUCH_SLOTS];
-        touch_rows = ui_flow_place(TOUCH_SLOTS, touch_w, INPUT_BTN_H, INPUT_BTN_GAP,
+        touch_rows = ui_flow_place(touch_n, touch_w, INPUT_BTN_H, INPUT_BTN_GAP,
                                    INPUT_BTN_GAP, CONTENT_LEFT, touch_by,
-                                   CONTENT_WIDTH, TOUCH_SLOTS, 1, probe);
+                                   CONTENT_WIDTH, touch_n, 1, probe);
         test_rows = ui_flow_place(3, test_w, INPUT_BTN_H, INPUT_BTN_GAP,
                                   INPUT_TEST_ROW_GAP, CONTENT_LEFT, 0,
                                   CONTENT_WIDTH, 3, 1, probe);
@@ -695,10 +716,10 @@ static void input_page_layout(void) {
         if (bottom <= CONTENT_H) break;
     }
     {
-        UiRect r[TOUCH_SLOTS];
-        ui_flow_place(TOUCH_SLOTS, touch_w, INPUT_BTN_H, INPUT_BTN_GAP, INPUT_BTN_GAP,
-                      CONTENT_LEFT, touch_by, CONTENT_WIDTH, TOUCH_SLOTS, 1, r);
-        for (int i = 0; i < TOUCH_SLOTS; i++)
+        UiRect r[touch_n];
+        ui_flow_place(touch_n, touch_w, INPUT_BTN_H, INPUT_BTN_GAP, INPUT_BTN_GAP,
+                      CONTENT_LEFT, touch_by, CONTENT_WIDTH, touch_n, 1, r);
+        for (int i = 0; i < touch_n; i++)
             if (touch_btns[i])
                 button_init_full(touch_btns[i], r[i].x, r[i].y, r[i].w, r[i].h,
                                  touch_labels[i], touch_colors[i], COLOR_WHITE,
@@ -764,7 +785,7 @@ static void input_page_layout(void) {
         for (int i = 0; i < 3; i++)
             if (!ui_label_fits(test_labels[i], test_scale, test_btns[i]->width))
                 clipped++;
-        for (int i = 0; i < TOUCH_SLOTS; i++) {
+        for (int i = 0; i < touch_n; i++) {
             if (!touch_btns[i]) continue;
             if (touch_btns[i]->x + touch_btns[i]->width > right)
                 right = touch_btns[i]->x + touch_btns[i]->width;
@@ -807,8 +828,9 @@ static void input_page_draw(Framebuffer *fb) {
     draw_section_header(fb, sec_touch_y, "TOUCH");
     uint32_t calib_color;
     const char *calib = calib_row_value(&calib_color);
-    draw_info_row(fb, sec_touch_y + 26, "TOUCH:", calib, calib_color);
-    for (int i = 0; i < TOUCH_SLOTS; i++)
+    if (cp_caps().touch)   /* a unit with no touch device has no calibration to report */
+        draw_info_row(fb, sec_touch_y + 26, "TOUCH:", calib, calib_color);
+    for (int i = 0; i < touch_n; i++)
         if (touch_btns[i]) button_draw(fb, touch_btns[i]);
     draw_section_header(fb, sec_test_y, "KEYBOARD / MOUSE / PAD");
     for (int i = 0; i < 3; i++) {
@@ -1294,7 +1316,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
      * below is the loop's wait, so an idle screen sleeps in the kernel. */
     bool dirty = true;
     touch_drain_events(touch);
-    while (running) {
+    while (running && cp_running()) {
         if (dirty) {
             dirty = false;
             /* Counted before the header, which prints the maximum — counted in
@@ -1354,7 +1376,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 "Multi-touch  |  MT slots: %s  |  max fingers: %d  |  Calib: %s",
                 seen_mt ? "yes" : "none yet", max_fingers, calib_ok ? "ON" : "OFF");
             fb_draw_text(fb, 4, 2, hdr, COLOR_WHITE, 1);
-            fb_draw_text(fb, fb->width - 160, 2, "[EXIT: top-right]", RGB(180,80,80), 1);
+            fb_draw_text(fb, fb->width - 160, 2, "[EXIT: top-right / Esc / B]", RGB(180,80,80), 1);
             for (int i = 0; i < MT_SLOTS; i++) {
                 if (!on[i]) continue;
                 int x = rx[i], y = ry[i];
@@ -1385,6 +1407,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
             fb_swap(fb);
         }
 
+        if (cp_key_back()) break;   /* Esc / pad B / Select: no touch device needed */
         struct pollfd pfd = { .fd = touch->fd, .events = POLLIN };
         if (poll(&pfd, 1, 16) <= 0) continue;
         struct input_event ev;
@@ -1609,7 +1632,7 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
  * row with nothing to choose, is disabled and skipped. */
 static int input_page_focusables(UiRect *out, int max) {
     int n = 0;
-    for (int i = 0; i < TOUCH_SLOTS; i++)
+    for (int i = 0; i < touch_n; i++)
         if (touch_btns[i]) n = focus_add_button(out, n, max, touch_btns[i]);
     for (int i = 0; i < 3; i++)
         n = focus_add_button(out, n, max, test_btns[i]);

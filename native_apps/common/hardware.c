@@ -160,6 +160,10 @@ bool hw_backlight_present(void) {
     return node_path(NODE_BACKLIGHT) != NULL;
 }
 
+bool hw_leds_present(void) {
+    return node_path(NODE_RED) != NULL && node_path(NODE_GREEN) != NULL;
+}
+
 static int node_write(HwNode n, uint8_t pct) {
     const char *path = node_path(n);
     if (path == NULL) {

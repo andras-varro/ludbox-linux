@@ -435,5 +435,5 @@ const CpPage cp_led_page = {
     .leave          = led_page_leave,
     .run_fullscreen = led_page_run_fullscreen,
     .reset_defaults = led_page_reset_defaults,
-    .rw20_only      = true,
+    .needs          = CP_NEED_LEDS,
 };

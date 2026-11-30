@@ -184,11 +184,12 @@ static void run_screen_edges(Framebuffer *fb, TouchInput *touch) {
  * that runs cannot drift apart the way two parallel lists can. */
 static const struct {
     const char *name;
+    unsigned    needs;   /* CP_NEED_*: shown only on a unit that has them */
     void      (*run)(Framebuffer *, TouchInput *);
 } disp_tests[] = {
-    { "BACKLIGHT RAMP", test_backlight_run },
-    { "TEST PATTERNS",  test_display       },
-    { "SCREEN EDGES",   run_screen_edges   },
+    { "BACKLIGHT RAMP", CP_NEED_BACKLIGHT, test_backlight_run },
+    { "TEST PATTERNS",  0,                test_display       },
+    { "SCREEN EDGES",   CP_NEED_TOUCH,    run_screen_edges   },
 };
 #define DISP_TEST_COUNT ((int)(sizeof(disp_tests) / sizeof(disp_tests[0])))
 
@@ -372,6 +373,9 @@ static Button       test_btns[DISP_TEST_COUNT];
 static int  sec_disp_y, bl_label_y, bar_x, bar_y, bar_w;
 static int  note_y, visible_y, edges_y, reach_y, sec_tests_y;
 static bool stacked;      /* backlight controls on their own row under the label */
+static bool has_bl, has_rot, has_touch;   /* capabilities, read in layout (cp_caps.h) */
+static int  test_vis[DISP_TEST_COUNT];    /* disp_tests[] index of each shown test */
+static int  test_n;                       /* how many are shown */
 
 #define DISP_BL_LABEL        "BACKLIGHT"
 #define DISP_ROT_WIDEST      "ROTATION: 180 (NEEDS VRFB)"
@@ -386,6 +390,12 @@ static bool stacked;      /* backlight controls on their own row under the label
 static void display_page_layout(void) {
     int pct_w   = text_measure_width("100%", 2);   /* draw_brightness_bar()'s widest */
     int label_w = text_measure_width(DISP_BL_LABEL, 2);
+
+    CpCaps caps = cp_caps();
+    has_bl = caps.backlight; has_rot = caps.vrfb; has_touch = caps.touch;
+    test_n = 0;
+    for (int i = 0; i < DISP_TEST_COUNT; i++)
+        if (cp_caps_have(&caps, disp_tests[i].needs)) test_vis[test_n++] = i;
 
     sec_disp_y = CONTENT_Y + CONTENT_TOP_GAP;
 
@@ -408,10 +418,12 @@ static void display_page_layout(void) {
         if (bar_w < 80) bar_w = 80;
     }
     int step_y = bar_y + (BAR_HEIGHT - DISP_STEP_BTN_H) / 2;
-    button_init_full(&bl_minus_btn, bar_x - 10 - DISP_STEP_BTN_W, step_y,
+    if (!has_bl)   /* no backlight node: no bar, the next row takes its place */
+        step_y = sec_disp_y + 30 - DISP_STEP_BTN_H - 12;
+    if (has_bl) button_init_full(&bl_minus_btn, bar_x - 10 - DISP_STEP_BTN_W, step_y,
                      DISP_STEP_BTN_W, DISP_STEP_BTN_H, "-", RGB(80, 80, 80),
                      COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
-    button_init_full(&bl_plus_btn, bar_x + bar_w + 10 + pct_w + 12, step_y,
+    if (has_bl) button_init_full(&bl_plus_btn, bar_x + bar_w + 10 + pct_w + 12, step_y,
                      DISP_STEP_BTN_W, DISP_STEP_BTN_H, "+", RGB(80, 80, 80),
                      COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
 
@@ -423,10 +435,10 @@ static void display_page_layout(void) {
                      "", RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     int rot_w = text_measure_width(DISP_ROT_WIDEST, 2) + 24;
     if (rot_w > CONTENT_WIDTH - 10) rot_w = CONTENT_WIDTH - 10;
-    button_init_full(&rot_btn, CONTENT_LEFT + 5, blank_y + DISP_STEP_BTN_H + 16,
+    if (has_rot) button_init_full(&rot_btn, CONTENT_LEFT + 5, blank_y + DISP_STEP_BTN_H + 16,
                      rot_w, DISP_STEP_BTN_H, "", RGB(80, 80, 80), COLOR_WHITE,
                      BTN_COLOR_HIGHLIGHT, 2);
-    note_y    = rot_btn.y + DISP_STEP_BTN_H + 8;
+    note_y    = (has_rot ? blank_y + DISP_STEP_BTN_H + 16 : blank_y) + DISP_STEP_BTN_H + 8;
     visible_y = note_y + 20;
     edges_y   = visible_y + DISP_INFO_ROW_H;
     reach_y   = edges_y + DISP_INFO_ROW_H;
@@ -436,17 +448,17 @@ static void display_page_layout(void) {
     sec_tests_y = reach_y + DISP_INFO_ROW_H + 12;
     int cols    = 3;
     int btn_w   = (CONTENT_WIDTH - (cols - 1) * DISP_TEST_GAP) / cols;
-    for (int i = 0; i < DISP_TEST_COUNT; i++)
-        if (!ui_label_fits(disp_tests[i].name, 2, btn_w)) cols = 2;
+    for (int i = 0; i < test_n; i++)
+        if (!ui_label_fits(disp_tests[test_vis[i]].name, 2, btn_w)) cols = 2;
     btn_w       = (CONTENT_WIDTH - (cols - 1) * DISP_TEST_GAP) / cols;
     int grid_y  = sec_tests_y + 26;
-    UiRect test_r[DISP_TEST_COUNT];
-    ui_flow_place(DISP_TEST_COUNT, btn_w, DISP_TEST_BTN_H, DISP_TEST_GAP,
+    UiRect test_r[test_n];
+    ui_flow_place(test_n, btn_w, DISP_TEST_BTN_H, DISP_TEST_GAP,
                   DISP_TEST_GAP, CONTENT_LEFT, grid_y, CONTENT_WIDTH, cols, 0,
                   test_r);
-    for (int i = 0; i < DISP_TEST_COUNT; i++)
+    for (int i = 0; i < test_n; i++)
         button_init_full(&test_btns[i], test_r[i].x, test_r[i].y,
-                         test_r[i].w, test_r[i].h, disp_tests[i].name,
+                         test_r[i].w, test_r[i].h, disp_tests[test_vis[i]].name,
                          RGB(34, 34, 34), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
 
     /* ⚠️ THE RECEIPT, in the settings stack's shape.  Everything here hangs off
@@ -458,15 +470,15 @@ static void display_page_layout(void) {
      * an EDGES / TOUCHABLE value past the content edge, is cut, and counted. */
     {
         int clipped = 0;
-        for (int i = 0; i < DISP_TEST_COUNT; i++)
-            if (!ui_label_fits(disp_tests[i].name, 2, test_btns[i].width))
+        for (int i = 0; i < test_n; i++)
+            if (!ui_label_fits(disp_tests[test_vis[i]].name, 2, test_btns[i].width))
                 clipped++;
         char edges[48], reach[48], cut[48];
         int value_x = CONTENT_LEFT + (CONTENT_WIDTH < 600 ? 150 : 270);   /* draw_info_row()'s */
         geom_rows_format(edges, sizeof(edges), reach, sizeof(reach));
         if (fit_value(edges, value_x, 2, cut, sizeof(cut))) clipped++;
         if (fit_value(reach, value_x, 2, cut, sizeof(cut))) clipped++;
-        const Button *last = &test_btns[DISP_TEST_COUNT - 1];
+        const Button *last = &test_btns[test_n - 1];
         int bottom = (last->y + last->height) - CONTENT_Y;
         int right  = rot_btn.x + rot_btn.width;
         int note_r = CONTENT_LEFT + 5 + text_measure_width(DISP_PORTRAIT_NOTE, 1);
@@ -475,7 +487,7 @@ static void display_page_layout(void) {
             right = blank_btn.x + blank_btn.width;
         if (bl_plus_btn.x + bl_plus_btn.width > right)
             right = bl_plus_btn.x + bl_plus_btn.width;
-        for (int i = 0; i < DISP_TEST_COUNT; i++)
+        for (int i = 0; i < test_n; i++)
             if (test_btns[i].x + test_btns[i].width > right)
                 right = test_btns[i].x + test_btns[i].width;
         const char *verdict = bottom > CONTENT_H     ? "⚠ PAST CONTENT BOTTOM"
@@ -495,21 +507,25 @@ static void display_page_layout(void) {
 static void display_page_draw(Framebuffer *fb) {
     draw_section_header(fb, sec_disp_y, "DISPLAY");
 
+    if (has_bl) {
     fb_draw_text(fb, CONTENT_LEFT + 5, bl_label_y + 2, DISP_BL_LABEL, COLOR_LABEL, 2);
     button_draw(fb, &bl_minus_btn);
     draw_brightness_bar(fb, bar_x, bar_y, backlight, BACKLIGHT_MIN, 100, bar_w, true);
     button_draw(fb, &bl_plus_btn);
+    }
 
     char bl[32];
     blank_label(bl, sizeof(bl), blank_min);
     button_set_text(&blank_btn, bl);
     button_draw(fb, &blank_btn);
 
+    if (has_rot) {
     char rl[48];
     rotation_label(rl, sizeof(rl), rot_deg, rot_vrfb);
     button_set_text(&rot_btn, rl);
     button_draw(fb, &rot_btn);
-    if (rot_deg != 0)
+    }
+    if (has_rot && rot_deg != 0)
         fb_draw_text(fb, CONTENT_LEFT + 5, note_y, DISP_PORTRAIT_NOTE,
                      RGB(255, 200, 80), 1);
 
@@ -521,11 +537,13 @@ static void display_page_draw(Framebuffer *fb) {
 
     char edges[48], reach[48];
     uint32_t reach_color = geom_rows_format(edges, sizeof(edges), reach, sizeof(reach));
-    draw_info_row(fb, edges_y, "EDGES:", edges, COLOR_WHITE);
-    draw_info_row(fb, reach_y, "TOUCHABLE:", reach, reach_color);
+    if (has_touch) {
+        draw_info_row(fb, edges_y, "EDGES:", edges, COLOR_WHITE);
+        draw_info_row(fb, reach_y, "TOUCHABLE:", reach, reach_color);
+    }
 
     draw_section_header(fb, sec_tests_y, "TESTS");
-    for (int i = 0; i < DISP_TEST_COUNT; i++)
+    for (int i = 0; i < test_n; i++)
         button_draw(fb, &test_btns[i]);
 }
 
@@ -533,15 +551,15 @@ static CpPageResult display_page_input(Config *cfg, int tx, int ty,
                                        bool touching, uint32_t now) {
     CpPageResult act = CP_PAGE_IDLE;
 
-    if (button_update(&rot_btn, tx, ty, touching, now)) {
+    if (has_rot && button_update(&rot_btn, tx, ty, touching, now)) {
         rot_deg = rotation_next_degrees(rot_deg);
         rotation_persist(cfg);
         act = CP_PAGE_REDRAW;
     }
 
     int step = 0;
-    if (button_update(&bl_minus_btn, tx, ty, touching, now)) step = -10;
-    if (button_update(&bl_plus_btn, tx, ty, touching, now))  step = +10;
+    if (has_bl && button_update(&bl_minus_btn, tx, ty, touching, now)) step = -10;
+    if (has_bl && button_update(&bl_plus_btn, tx, ty, touching, now))  step = +10;
     if (step) {
         int before = backlight;
         backlight = clamp_backlight(backlight + step);
@@ -561,9 +579,9 @@ static CpPageResult display_page_input(Config *cfg, int tx, int ty,
         act = CP_PAGE_REDRAW;
     }
 
-    for (int i = 0; i < DISP_TEST_COUNT; i++) {
+    for (int i = 0; i < test_n; i++) {
         if (button_update(&test_btns[i], tx, ty, touching, now)) {
-            queued_test = i;
+            queued_test = test_vis[i];
             act = CP_PAGE_FULLSCREEN;
         }
     }
@@ -572,11 +590,11 @@ static CpPageResult display_page_input(Config *cfg, int tx, int ty,
 
 /* Keyboard focus: what input() hit-tests. */
 static int display_page_focusables(UiRect *out, int max) {
-    int n = focus_add_button(out, 0, max, &rot_btn);
-    n = focus_add_button(out, n, max, &bl_minus_btn);
-    n = focus_add_button(out, n, max, &bl_plus_btn);
+    int n = has_rot ? focus_add_button(out, 0, max, &rot_btn) : 0;
+    if (has_bl) n = focus_add_button(out, n, max, &bl_minus_btn);
+    if (has_bl) n = focus_add_button(out, n, max, &bl_plus_btn);
     n = focus_add_button(out, n, max, &blank_btn);
-    for (int i = 0; i < DISP_TEST_COUNT; i++)
+    for (int i = 0; i < test_n; i++)
         n = focus_add_button(out, n, max, &test_btns[i]);
     return n;
 }

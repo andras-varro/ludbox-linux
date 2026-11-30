@@ -42,6 +42,9 @@ int hw_init(void);
  */
 bool hw_backlight_present(void);
 
+/** True when this board has both LED nodes (red and green); rw20 does, a Pi does not. */
+bool hw_leds_present(void);
+
 /** Prefix every sysfs path with PREFIX (NULL = none) and forget what was probed. Tests only. */
 void hw_set_sysfs_prefix(const char *prefix);
 

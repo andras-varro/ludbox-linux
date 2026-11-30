@@ -243,6 +243,7 @@ CTEST_ROWS=(
     "ui_scale_test|-I common|common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c"
     "ui_zone_test|-I common|common/ui_zone.c common/ui_focus.c"
     "cp_page_name_test|-I.|control_panel/cp_page_name.c"
+    "cp_caps_test|-I.|"
     "sys_settings_test|-I.|control_panel/sys_settings.c"
     "cp_exec_test|-I.|control_panel/cp_exec.c"
     "backup_parse_test|-I.|control_panel/backup_parse.c"
