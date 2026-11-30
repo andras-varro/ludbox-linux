@@ -68,6 +68,7 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
         http_init(&r);
         http_begin(&r, host, port, true, "GET", path, "User-Agent: arca-update\r\n", NULL, 0, HTTP_STREAM, NULL, 0);
         r.timeout_ms = 15000;
+        r.defer_chunked = true;      /* a 404 page is chunked: judge the status first, refuse chunked only on a 200 */
         HttpPoll pr;
         while ((pr = http_poll(&r)) == HTTP_PENDING) {
             if (total_timeout_ms > 0 && ms_now() - t0 > total_timeout_ms) { seterr(err, errn, "timed out%s", ""); http_end(&r); return HTTP_FETCH_NETWORK; }
@@ -96,6 +97,7 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
         }
         if (st != 200) { char b[16]; snprintf(b, sizeof b, "%d", st); seterr(err, errn, "http status %s", b); http_end(&r); return HTTP_FETCH_STATUS; }
 
+        if (r.head.chunked) { seterr(err, errn, "chunked body refused (no chunk decoder; none measured on release assets)%s", ""); http_end(&r); return HTTP_FETCH_REFUSED; }
         long long want = r.head.content_length;     /* -1 when unannounced */
         struct statvfs sv;
         char dir[1200];

@@ -115,6 +115,7 @@ typedef struct {
     /* the caller may set this between http_begin() and the first http_poll() */
     int      timeout_ms;
     int      total_timeout_ms;       /**< whole-request deadline; 0 = none                    */
+    bool     defer_chunked;          /**< HTTP_STREAM only: do not refuse a chunked head; the caller checks http_chunked() after it has read the status (a 404 page is chunked) */
 
     /* private — read through the accessors below */
     int      fd;

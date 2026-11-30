@@ -96,6 +96,18 @@ static void reply(SSL *ssl, const char *path)
         put(ssl, g_payload, !strcmp(path, "/body") ? sizeof g_payload : 1000);
         return;
     }
+    if (!strcmp(path, "/cnope")) {   /* GitHub's 404 page arrives chunked when the request carries no User-Agent/Accept */
+        static const char c[] = "HTTP/1.1 404 Not Found\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n9\r\nNot Found\r\n0\r\n\r\n";
+        put(ssl, c, sizeof c - 1); return;
+    }
+    if (!strcmp(path, "/c200")) {
+        static const char c[] = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        put(ssl, c, sizeof c - 1); return;
+    }
+    if (!strcmp(path, "/credir")) {
+        static const char c[] = "HTTP/1.1 302 Found\r\nLocation: /body\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n";
+        put(ssl, c, sizeof c - 1); return;
+    }
     if (!strcmp(path, "/abs")) { char l[200]; snprintf(l, sizeof l, "https://tls-ok.test:%d/body", g_port); redir(ssl, 302, l); return; }
     if (!strcmp(path, "/rel")) { redir(ssl, 302, "/body"); return; }
     if (!strcmp(path, "/chain")) { redir(ssl, 307, "/rel"); return; }
@@ -192,6 +204,9 @@ int main(void)
     CHECK(fetch("/nohost", out, 0, err, sizeof err) == HTTP_FETCH_REFUSED && !exists(out));
     CHECK(fetch("/noloc", out, 0, err, sizeof err) == HTTP_FETCH_REFUSED && !exists(out));
     CHECK(fetch("/nope", out, 0, err, sizeof err) == HTTP_FETCH_STATUS && !exists(out));
+    CHECK(fetch("/cnope", out, 0, err, sizeof err) == HTTP_FETCH_STATUS && strstr(err, "404") && !exists(out));   /* chunked 404 is a status, never a chunked error */
+    CHECK(fetch("/c200", out, 0, err, sizeof err) == HTTP_FETCH_REFUSED && strstr(err, "chunked") && !exists(out));
+    CHECK(fetch("/credir", out, 0, err, sizeof err) == HTTP_FETCH_OK && fsize(out) == (long)sizeof g_payload);   /* a chunked redirect is still followed */
     CHECK(fetch("/short", out, 0, err, sizeof err) == HTTP_FETCH_NETWORK && !exists(out));
     CHECK(fetch("/body", out, 1LL << 50, err, sizeof err) == HTTP_FETCH_NO_SPACE && !exists(out));
 

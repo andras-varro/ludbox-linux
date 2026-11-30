@@ -528,7 +528,7 @@ static HttpPoll body_finish(HttpReq *r)
  * prefix that arrived with it (BUFFER mode only). */
 static HttpPoll head_complete(HttpReq *r, const char *rest, size_t rest_n)
 {
-    if (r->head.chunked)
+    if (r->head.chunked && !(r->mode == HTTP_STREAM && r->defer_chunked))
         return fail(r, "chunked reply (this client speaks HTTP/1.0)", 0);
     if (r->mode == HTTP_STREAM) { r->phase = PH_DONE; return HTTP_DONE; }
     if (r->head.content_length >= 0 && (size_t)r->head.content_length > r->buf_size - 1)
