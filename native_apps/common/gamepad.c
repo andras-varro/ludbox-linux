@@ -1134,6 +1134,7 @@ static bool poll_keyboard(GamepadManager *gm) {
  * before they are ORed into this frame's held state. */
 static bool poll_mouse(GamepadManager *gm, InputState *state) {
     state->mouse_dx = state->mouse_dy = 0;
+    state->mouse_wheel = 0;
     gm->mouse_left_down_ev = false;
     if (gm->mouse_count <= 0) {
         /* No mouse (or it left): nothing can be holding a mouse button. */
@@ -1143,7 +1144,7 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
     }
 
     struct input_event ev;
-    int accum_dx = 0, accum_dy = 0;
+    int accum_dx = 0, accum_dy = 0, accum_wheel = 0;
     bool left_held = false, right_held = false, middle_held = false;
     bool lost = false;
 
@@ -1165,6 +1166,8 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
                     accum_dx += ev.value;
                 else if (ev.code == REL_Y)
                     accum_dy += ev.value;
+                else if (ev.code == REL_WHEEL)
+                    accum_wheel += ev.value;
             } else if (ev.type == EV_KEY) {
                 bool down = (ev.value != 0);
 
@@ -1201,6 +1204,9 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
         right_held  = right_held  || btn[1];
         middle_held = middle_held || btn[2];
     }
+
+    /* The wheel is a detent count, not motion: no acceleration, no cursor move */
+    state->mouse_wheel = accum_wheel;
 
     /* Apply mouse acceleration to accumulated delta */
     if (accum_dx != 0 || accum_dy != 0) {

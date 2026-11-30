@@ -168,6 +168,7 @@ typedef struct {
      * its clamp — for a pointer that keeps its own position (pointer.c,
      * clamped to SCREEN_SAFE_*).  0 on a quiet poll. */
     int mouse_dx, mouse_dy;
+    int mouse_wheel;  /* net wheel detents this poll, + = up (away from user) */
 } InputState;
 
 /* Touch button region — maps a screen area to an abstract button */

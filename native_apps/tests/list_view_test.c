@@ -274,6 +274,18 @@ int main(void) {
     CHECK(lv_input(&lv, NULL, &in, 2100) == LV_EV_ACTIVATE);
     CHECK(lv_repeat_due(0xFFFFFF00u, 0xFFFFFF00u, 0x00000400u));              /* clock wrap */
     lv_free(&lv);
+    /* 8b. mouse wheel: a detent is 3 rows through the keys path, only when active */
+    make(&lv, 100, 402, 40);
+    lv.active = true;
+    memset(&in, 0, sizeof(in));
+    in.mouse_wheel = -1;                                             /* down */
+    CHECK(lv_input(&lv, NULL, &in, 3000) == LV_EV_CHANGED && lv.cursor == 3);
+    in.mouse_wheel = 1;                                              /* up */
+    CHECK(lv_input(&lv, NULL, &in, 3010) == LV_EV_CHANGED && lv.cursor == 0);
+    lv.active = false;
+    in.mouse_wheel = -1;
+    CHECK(lv_input(&lv, NULL, &in, 3020) == LV_EV_NONE && lv.cursor == 0);   /* inactive: ignored */
+    lv_free(&lv);
     /* 9. keys: Page Up / Page Down / Home / End through lv_input, with repeat */
     make(&lv, 100, 402, 40);
     lv.active = true;

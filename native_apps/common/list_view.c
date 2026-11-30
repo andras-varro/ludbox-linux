@@ -449,6 +449,12 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
             lv->held_key = -1;
         }
     }
+    /* A wheel detent is three rows, through the same key path: up = LV_KEY_UP */
+    for (int n = in->mouse_wheel; n != 0; n += (n > 0) ? -1 : 1) {
+        LvKey key = n > 0 ? LV_KEY_UP : LV_KEY_DOWN;
+        for (int r = 0; r < 3; r++)
+            if (lv_key(lv, key) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
+    }
     return ev;
 }
 
