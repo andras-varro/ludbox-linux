@@ -93,6 +93,9 @@ cd "$SCRIPT_DIR"
 . "$SCRIPT_DIR/lib/arca-release.sh"
 # shellcheck source=lib/product.sh
 . "$SCRIPT_DIR/lib/product.sh"
+# shellcheck source=lib/arca-provision.sh
+# The plan compiler provision.sh uses: the update asset carries its plan, compiled here.
+. "$SCRIPT_DIR/lib/arca-provision.sh"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 ok()   { echo -e "${GREEN}  ✓ $*${NC}"; }
@@ -120,6 +123,9 @@ usage() {
     echo "  --skip-tests      Stage without running the host gate first. The"
     echo "                    gate (tests/run-all.sh, ~190 s) otherwise blocks"
     echo "                    the release if any suite fails."
+    echo "  --unsigned-update Build the update asset WITHOUT a signature (no key). Devices"
+    echo "                    refuse it; for local tests only, refused with --tag. Otherwise"
+    echo "                    ARCA_UPDATE_SIGNING_KEY=<private key pem> signs ludbox-update-<board>.tar.gz."
     echo "  --tag <tag>       The above, then publish with 'gh release create <tag>'."
     echo "                    Required: --source-offer. There is no override."
     echo "  --out <dir>       Where to stage (default: build/release)."
@@ -151,6 +157,7 @@ SKIP_TESTS=0
 NOTES_FILE=""
 COMPONENTS=()
 SOURCE_OFFER=0
+UNSIGNED_UPDATE=0
 SOURCE_OUT="${HOME}/${PRODUCT_STEM}-source-out"
 IMAGES=()
 ROOTFS_BUILD=""
@@ -161,6 +168,7 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --stage-only) STAGE_ONLY=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
+        --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
         --source-offer) SOURCE_OFFER=1; shift ;;
         --rootfs-build) ROOTFS_BUILD="${2:-}"; [[ -n "$ROOTFS_BUILD" ]] || { echo "--rootfs-build needs a value"; usage; }; shift 2 ;;
         --uboot-src)  UBOOT_SRC="${2:-}";    [[ -n "$UBOOT_SRC" ]]    || { echo "--uboot-src needs a value"; usage; }; shift 2 ;;
@@ -225,6 +233,23 @@ if [[ $SOURCE_OFFER -eq 1 ]]; then
         "$(pwd -P)"/*) err "--source-out is inside the repository ($SOURCE_OUT): choose a directory outside it" ;;
     esac
 fi
+
+# ── the update asset's signing key: a local refusal, before anything is built ─
+# The device refuses an unsigned asset, so producing one by accident is a release that
+# updates nobody. The key is a PATH in an env var; its content is never read here, copied
+# or printed. --unsigned-update is the explicit, loud opt-out and cannot be published.
+UPDATE_KEY="${ARCA_UPDATE_SIGNING_KEY:-}"
+if [[ $UNSIGNED_UPDATE -eq 1 ]]; then
+    [[ -z "$UPDATE_KEY" ]] || err "--unsigned-update and ARCA_UPDATE_SIGNING_KEY are both given: choose one. Nothing was built."
+    [[ -z "$TAG" ]] || err "--unsigned-update cannot be published (--tag): devices refuse an unsigned asset. Nothing was built."
+else
+    [[ -n "$UPDATE_KEY" ]] \
+        || err "no update signing key: set ARCA_UPDATE_SIGNING_KEY to the private key (pem), or give --unsigned-update (devices will refuse that asset). Nothing was built."
+    [[ -f "$UPDATE_KEY" && -r "$UPDATE_KEY" ]] \
+        || err "ARCA_UPDATE_SIGNING_KEY is not a readable file. Nothing was built."
+fi
+[[ -f "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" ]] \
+    || err "native_apps/update/arca_sigtool.c not found — the update asset cannot be built or signed"
 
 echo ""
 echo "════════════════════════════════════════"
@@ -752,6 +777,68 @@ rc_tar=("${PIPESTATUS[@]}")
 [[ "${rc_tar[0]}" -eq 0 && "${rc_tar[1]}" -eq 0 ]] || err "tar failed (${rc_tar[*]})"
 ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
 
+# ── the update asset ────────────────────────────────────────────────────────
+# What device-files/arca-update downloads: <stem>-update-<board>.tar.gz, plus a detached
+# signature. Layout (arca-update is the consumer, tests/arca_release_test.sh the check):
+#   update/plan          TSV `kind mode target src`, compiled by lib/arca-provision.sh —
+#                        the compiler provision.sh uses, so there is no second installer
+#   update/executor.sh   arca_provision_online_script: the live executor, run on the unit
+#   update/MANIFEST.md5  md5sum -c format, paths relative to the asset root, covering
+#                        root/** and update/plan + update/executor.sh
+#   root/<device path>   the bytes: the bundle's artifacts plus every file the rules install
+# The bundle's files enter the plan as install records (mode from manifest.d/*.list, the
+# declared authority), after the rules' own installs and before their links.
+UPDATE_BOARD=rw20     # the bundle is the rw20 build; the rpi4 port builds its own
+UPDATE_ASSET="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${UPDATE_BOARD}.tar.gz"
+UPDATE_SIG="$UPDATE_ASSET.sig"
+UPDATE_SIGTOOL=""
+UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
+info "Update asset: $UPDATE_ASSET"
+mkdir -p "$UPDATE_WORK/a/update" "$UPDATE_WORK/a/root"
+
+# the host signer: the same source the device verifies with, plus the signing half
+if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
+    UPDATE_SIGTOOL="$UPDATE_WORK/arca_sigtool"
+    gcc -O1 -DARCA_SIGNER -o "$UPDATE_SIGTOOL" "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" -lcrypto \
+        || err "cannot build the host signer (needs gcc and libssl-dev) — see tests/arca_sigtool_test.sh"
+fi
+
+# plan: the rules' unlinks and installs, then the bundle's installs, then the rules' links
+UPDATE_GROUPS="$(arca_provision_default_groups) $(arca_provision_board_groups "$UPDATE_BOARD")"
+arca_provision_plan "$SCRIPT_DIR/device-files/provision-rules.conf" "$UPDATE_GROUPS" > "$UPDATE_WORK/rules.plan" \
+    || err "the provision rules do not compile — no update asset"
+# the rules' installs: bytes under root/<target>
+while IFS=$'\t' read -r u_kind u_mode u_tgt u_src <&3; do
+    [[ "$u_kind" == install ]] || continue
+    [[ -f "$SCRIPT_DIR/$u_src" ]] || err "update asset: the rules install $u_tgt from $u_src, which does not exist"
+    mkdir -p "$UPDATE_WORK/a/root$(dirname "$u_tgt")"
+    cp "$SCRIPT_DIR/$u_src" "$UPDATE_WORK/a/root$u_tgt" || err "update asset: cannot stage $u_src"
+done 3< "$UPDATE_WORK/rules.plan"
+# the bundle's artifacts, refusing a target the rules also install (one of the two would win silently)
+arca_bundle_entries "$OUT_ABS" | while read -r u_mode u_tgt; do
+    printf 'install\t%s\t%s\tbundle\n' "$u_mode" "$u_tgt"
+done > "$UPDATE_WORK/bundle.plan"
+dups="$(cut -f3 "$UPDATE_WORK/rules.plan" "$UPDATE_WORK/bundle.plan" | LC_ALL=C sort | uniq -d)"
+[[ -z "$dups" ]] || err "update asset: both the rules and the bundle install: $dups"
+cp -a "$OUT_ABS/root/." "$UPDATE_WORK/a/root/" || err "update asset: cannot copy the bundle's files"
+{
+    awk -F'\t' '$1 != "link" && $1 != "link-opt"' "$UPDATE_WORK/rules.plan"
+    cat "$UPDATE_WORK/bundle.plan"
+    awk -F'\t' '$1 == "link" || $1 == "link-opt"' "$UPDATE_WORK/rules.plan"
+} > "$UPDATE_WORK/a/update/plan"
+arca_provision_online_script > "$UPDATE_WORK/a/update/executor.sh"
+# deterministic file modes in the archive: the checkout's own are DrvFs's 0777
+chmod -R u+rwX,go+rX,go-w "$UPDATE_WORK/a"
+( cd "$UPDATE_WORK/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0'; } \
+    | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
+    || err "update asset: cannot write MANIFEST.md5"
+[[ -s "$UPDATE_WORK/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$UPDATE_WORK/a" update root | gzip -n > "$UPDATE_ASSET"
+rc_tar=("${PIPESTATUS[@]}")
+[[ "${rc_tar[0]}" -eq 0 && "${rc_tar[1]}" -eq 0 ]] || err "update asset: tar failed (${rc_tar[*]})"
+ok "Update asset: $(du -h "$UPDATE_ASSET" | cut -f1), $(grep -c . "$UPDATE_WORK/a/update/plan") plan record(s)"
+
 # ── the build-host leak gate ────────────────────────────────────────────────
 # After the tar, before anything is published: no artifact may carry the build host's
 # user, paths or names.  Fail closed: a leak (1) and a gate that could not judge (2)
@@ -759,15 +846,28 @@ ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
 # offer is upstream source and is not scanned.  Preflight for a missing deny file is above.
 info "Leak gate: tests/leak_gate.sh"
 leak_rc=0
-bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "${IMAGES[@]}" || leak_rc=$?
+bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "$UPDATE_ASSET" "${IMAGES[@]}" || leak_rc=$?
 if [[ $leak_rc -ne 0 ]]; then
-    rm -f "$TARBALL"
+    rm -f "$TARBALL" "$UPDATE_ASSET" "$UPDATE_SIG"
+    rm -rf "${UPDATE_WORK:?}"
     rm -rf "${OUT_ABS:?}"
     err "leak gate exited $leak_rc — the staged bundle and tarball were removed. Nothing was published."
 fi
 ok "No build-host leak in the artifacts"
 
-md5sum "$TARBALL" | sed 's/^/    /'
+# ── sign the update asset: after the leak gate, so a leaking asset is never signed ──
+rm -f "$UPDATE_SIG"
+if [[ $UNSIGNED_UPDATE -eq 1 ]]; then
+    warn "UNSIGNED UPDATE ASSET: no .sig was written and every device will REFUSE this asset. Local testing only."
+else
+    "$UPDATE_SIGTOOL" sign "$UPDATE_KEY" "$UPDATE_ASSET" "$UPDATE_SIG" \
+        || { rm -f "$UPDATE_ASSET" "$UPDATE_SIG"; err "signing the update asset failed — it was removed. Nothing was published."; }
+    [[ "$(wc -c < "$UPDATE_SIG")" -eq 64 ]] || { rm -f "$UPDATE_ASSET" "$UPDATE_SIG"; err "the update signature is not 64 bytes — removed"; }
+    ok "Update asset signed ($(basename "$UPDATE_SIG"))"
+fi
+rm -rf "${UPDATE_WORK:?}"
+
+md5sum "$TARBALL" "$UPDATE_ASSET" | sed 's/^/    /'
 [[ $SOURCE_OFFER -eq 0 ]] || echo "    source: $SOURCE_OUT/$SOURCE_FILE"
 
 # ── publish ─────────────────────────────────────────────────────────────────
@@ -828,7 +928,7 @@ else
         } > "$NOTES_FILE"
     fi
 
-    ASSETS=("$TARBALL")
+    ASSETS=("$TARBALL" "$UPDATE_ASSET" "$UPDATE_SIG")   # --tag refuses --unsigned-update, so the .sig exists
     if [[ $SOURCE_OFFER -eq 1 ]]; then
         ASSETS+=("$SOURCE_OUT/$SOURCE_FILE" "$SOURCE_OUT/$SOURCE_FILE.sha256")
         ASSETS+=("${IMAGES[@]}")
