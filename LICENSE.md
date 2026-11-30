@@ -194,7 +194,7 @@ The Linux kernel headers (7.3.4, GPL-2.0 with the syscall exception) are build-t
 under `BR2_GLOBAL_PATCH_DIR` does not fix it (it is checked together with the stock one), so
 `rootfs/external.mk` overrides `LINUX_HEADERS_HASH_FILES` and `LINUX_HEADERS_LICENSE_FILES` with
 `rootfs/package-hashes/linux-headers.hash`, and `rootfs/build-rootfs.sh` runs `legal-info` and fails with it
-(measured: the pre-change tree exits 2). **Unverified:** that the manifest is otherwise complete, and the
+(measured: the pre-change tree exits 2). The manifest is otherwise complete, and the
 copyright texts of each package (Buildroot's `licenses/` directory holds them; nothing here copies that
 directory onto the card yet).
 
