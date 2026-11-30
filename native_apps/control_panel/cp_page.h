@@ -19,6 +19,7 @@
 #include "../common/ui_focus.h"
 #include "../common/gamepad.h"
 #include "../common/top_pick.h"
+#include "../common/list_view.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -89,6 +90,15 @@ typedef struct CpPage {
      * is repainted.  false = the ring moves as usual.  UP/DOWN never come
      * here.  NULL = arrows only ever move the ring. */
     bool (*focus_nudge)(Config *cfg, int idx, int dir);
+
+    /* Optional.  For a page whose focusables() contain the VISIBLE rows of one
+     * ListView as consecutive entries: returns that list and writes into *first
+     * the index (in focusables()'s output, this frame) of its first visible row.
+     * Keyboard/pad UP on the first row, DOWN on the last, then scroll the list
+     * one row (cp_list_edge.h) instead of moving the ring, which stays on its
+     * slot.  NULL = no scrolling list.  Return NULL while the rows are not
+     * among the focusables. */
+    ListView *(*list)(int *first);
 
     /* Optional.  The page's title is a drop-down (common/top_pick.h): returns
      * its TopPick and writes the title to show into *title (the current

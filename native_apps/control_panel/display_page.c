@@ -55,6 +55,18 @@ static void test_backlight_run(Framebuffer *fb, TouchInput *touch) {
     while (!check_touch(touch, &x, &y)) usleep(10000);
 }
 
+/* The one footer text of every pattern page: the touch hint when there is a
+ * touch device, the key hint always (keys and pads may be plugged in any time).
+ * first = page 0 (touch also exits at the top right), last = the final page. */
+static const char *pattern_footer(const TouchInput *touch, bool first, bool last) {
+    static char buf[96];
+    bool t = touch_present(touch);
+    const char *tap = last ? "tap -> exit" : first ? "tap -> next | top-right -> exit" : "tap -> next";
+    const char *key = last ? "ENTER/ESC -> exit" : "RIGHT/ENTER -> next | LEFT -> back | ESC -> exit";
+    snprintf(buf, sizeof(buf), "%s%s%s", t ? tap : "", t ? " | " : "", key);
+    return buf;
+}
+
 static void draw_pattern_frame(Framebuffer *fb, const char *title,
                                const char *footer) {
     fb_draw_text(fb, 4, 2, title, COLOR_WHITE, 2);
@@ -65,7 +77,6 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
     int page = 0;
     const int pages = 6;
     bool disp_running = true;
-    int x, y;
     struct fb_var_screeninfo vinfo;
     ioctl(fb->fd, FBIOGET_VSCREENINFO, &vinfo);
 
@@ -73,7 +84,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
         fb_clear(fb, COLOR_BLACK);
         switch (page) {
         case 0: {
-            draw_pattern_frame(fb, "DISPLAY INFO", "tap -> next | top-right -> exit");
+            draw_pattern_frame(fb, "DISPLAY INFO", pattern_footer(touch, true, false));
             char buf[96]; int row = 60;
             #define INFO_LINE(fmt, ...) \
                 snprintf(buf, sizeof(buf), fmt, __VA_ARGS__); \
@@ -94,7 +105,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 1: {
-            draw_pattern_frame(fb, "COLOR BARS", "tap -> next");
+            draw_pattern_frame(fb, "COLOR BARS", pattern_footer(touch, false, false));
             int bw = fb->width / 4;
             fb_fill_rect(fb, 0*bw, 40, bw, fb->height - 80, RGB(255,0,0));
             fb_fill_rect(fb, 1*bw, 40, bw, fb->height - 80, RGB(0,255,0));
@@ -103,7 +114,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 2: {
-            draw_pattern_frame(fb, "GRADIENT", "tap -> next");
+            draw_pattern_frame(fb, "GRADIENT", pattern_footer(touch, false, false));
             for (int col = 0; col < (int)fb->width; col++) {
                 uint8_t v = (col * 255) / (fb->width - 1);
                 fb_fill_rect(fb, col, 50, 1, fb->height - 100, RGB(v,v,v));
@@ -111,7 +122,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 3: {
-            draw_pattern_frame(fb, "PIXEL GRID", "tap -> next");
+            draw_pattern_frame(fb, "PIXEL GRID", pattern_footer(touch, false, false));
             for (int gx = 0; gx < (int)fb->width; gx += 2)
                 fb_fill_rect(fb, gx, 40, 1, fb->height - 80, RGB(200,200,200));
             for (int gy = 40; gy < (int)fb->height - 40; gy += 2)
@@ -123,7 +134,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
              * green = SCREEN_SAFE_* (visible AND touchable). The gap between
              * them is the digitizer's dead band — good screen area, just not
              * somewhere to put a button. */
-            draw_pattern_frame(fb, "SAFE AREA", "tap -> next");
+            draw_pattern_frame(fb, "SAFE AREA", pattern_footer(touch, false, false));
             fb_draw_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
                          SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT, COLOR_RED);
             fb_draw_rect(fb, SCREEN_VISIBLE_LEFT+1, SCREEN_VISIBLE_TOP+1,
@@ -151,7 +162,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 5: {
-            draw_pattern_frame(fb, "ALPHA BLEND", "tap -> exit");
+            draw_pattern_frame(fb, "ALPHA BLEND", pattern_footer(touch, false, true));
             fb_fill_rect(fb, 100, 80, 300, 300, COLOR_RED);
             fb_fill_rect(fb, 400, 80, 300, 300, COLOR_BLUE);
             fb_fill_rect_alpha(fb, 200, 150, 400, 200, RGB(0,255,0), 128);
@@ -160,15 +171,29 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
         }
         }
         fb_swap(fb);
-        while (1) {
-            if (touch_wait_for_press(touch, &x, &y) == 0) {
-                if (x > (int)fb->width - 100 && y < 40) { disp_running = false; break; }
+        while (disp_running) {
+            bool advanced = false;
+            if (touch_present(touch) && touch_poll(touch) > 0) {
+                TouchState ts = touch_get_state(touch);
+                if (ts.pressed) {
+                    if (ts.x > (int)fb->width - 100 && ts.y < 40) { disp_running = false; break; }
+                    page++;
+                    if (page >= pages) disp_running = false;
+                    break;
+                }
+            }
+            CpKey k = cp_key_step();
+            if (k == CP_KEY_BACK) { disp_running = false; break; }   /* Esc leaves */
+            if (k == CP_KEY_NEXT) {
                 page++;
                 if (page >= pages) disp_running = false;
-                break;
+                advanced = true;
+            } else if (k == CP_KEY_PREV && page > 0) {
+                page--;
+                advanced = true;
             }
-            if (cp_key_back()) { disp_running = false; break; }   /* Esc leaves */
-            usleep(16000);
+            if (advanced) break;
+            usleep(FRAME_DELAY_IDLE_US);
         }
     }
 }

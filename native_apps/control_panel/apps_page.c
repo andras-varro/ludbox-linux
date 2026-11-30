@@ -221,7 +221,15 @@ static int apps_focusables(UiRect *out, int max) {
     return n;
 }
 
+/* The rows are focusables() entries 0..; cp_page.h CpPage.list. */
+static ListView *apps_list(int *first) {
+    if (!lv_ready) return NULL;
+    *first = 0;
+    return &lv;
+}
+
 const CpPage cp_apps_page = {
+    .list       = apps_list,
     .name       = "Apps",
     .icon       = "cp_apps",
     .load       = apps_load,

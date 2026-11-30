@@ -587,7 +587,19 @@ static int wifi_focusables(UiRect *out, int max) {
     return n;
 }
 
+/* The rows follow the switch and SCAN in focusables(): count what those two
+ * wrote this frame (cp_page.h CpPage.list). */
+static ListView *wifi_list(int *first) {
+    if (!lv_ready) return NULL;
+    UiRect scratch[2];
+    int n = focus_add_toggle(scratch, 0, 2, &sw_tg);
+    n = focus_add_button(scratch, n, 2, &scan_btn);
+    *first = n;
+    return &lv;
+}
+
 const CpPage cp_wifi_page = {
+    .list   = wifi_list,
     .name   = "Wi-Fi",
     .icon   = "cp_wifi",
     .load   = wifi_load,

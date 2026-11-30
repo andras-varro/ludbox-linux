@@ -36,6 +36,7 @@
 #include "../common/ui_focus.h"
 #include "cp_ui.h"
 #include "cp_page.h"
+#include "cp_list_edge.h"
 #include "touch_wizard.h"
 
 #include <stdio.h>
@@ -552,6 +553,19 @@ static int page_body_first(const UiRect *r, int n, int bar_n) {
                      : ui_focus_first(r, n);
 }
 
+/* UP/DOWN on a page with a scrolling list (CpPage.list): idx is the focused
+ * widget's index among the page's focusables.  On the first/last drawn row the
+ * list scrolls one row and this returns true; see cp_list_edge.h. */
+static bool focus_list_scroll(const CpPage *page, int idx, int dir) {
+    int first = 0;
+    ListView *lv = page->list(&first);
+    if (!lv) return false;
+    int top = cp_list_edge_top(idx - first, dir, lv->top, lv->count, lv_visible_rows(lv));
+    if (top == lv->top) return false;
+    lv->top = top;
+    return true;
+}
+
 static bool rect_eq(const UiRect *a, const UiRect *b) {
     return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
 }
@@ -636,6 +650,12 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
                 /* The page stepped the focused widget (cp_page.h): the
                  * ring stays, the page repaints. */
                 state->page_dirty = true;
+            } else if ((dir == UI_DIR_UP || dir == UI_DIR_DOWN) && state->page->list &&
+                       focus_list_scroll(state->page, focus_idx - bar_n,
+                                         dir == UI_DIR_UP ? -1 : +1)) {
+                /* The ring was on the first/last row of a scrolling list and
+                 * the list moved one row (cp_page.h): the ring stays. */
+                state->page_dirty = true;
             } else {
                 focus_idx = bar_n + ui_focus_move(r + bar_n, n - bar_n,
                                                   focus_idx - bar_n, (UiDir)dir);
@@ -662,15 +682,24 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
 /* Esc/Backspace or a pad's B/Start/Select, read straight from the pad layer —
  * for the blocking full-screen tests, whose own loops never return to main()'s
  * poll.  cp_ui.h. */
-bool cp_key_back(void) {
+CpKey cp_key_step(void) {
     /* These loops never reach main()'s gamepad_tick(), so tick here too: a
      * keyboard or pad plugged in during a test is otherwise never opened. */
     gamepad_tick(&g_pad, get_time_ms());
     gamepad_poll(&g_pad, &g_pad_in, 0, 0, false);
-    return g_pad_in.buttons[BTN_ID_BACK].pressed ||
-           g_pad_in.buttons[BTN_ID_PAUSE].pressed ||
-           g_pad_in.buttons[BTN_ID_CANCEL].pressed;   /* pad B */
+    if (g_pad_in.buttons[BTN_ID_BACK].pressed ||
+        g_pad_in.buttons[BTN_ID_PAUSE].pressed ||
+        g_pad_in.buttons[BTN_ID_CANCEL].pressed)   /* pad B */
+        return CP_KEY_BACK;
+    if (g_pad_in.buttons[BTN_ID_RIGHT].pressed ||
+        g_pad_in.buttons[BTN_ID_ACTION].pressed ||
+        g_pad_in.buttons[BTN_ID_JUMP].pressed)
+        return CP_KEY_NEXT;
+    if (g_pad_in.buttons[BTN_ID_LEFT].pressed) return CP_KEY_PREV;
+    return CP_KEY_NONE;
 }
+
+bool cp_key_back(void) { return cp_key_step() == CP_KEY_BACK; }
 
 /* Throw away every key event that arrived while something else owned the
  * screen — a full-screen run reads the same evdev nodes (nothing here takes an

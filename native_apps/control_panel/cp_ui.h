@@ -101,6 +101,13 @@ bool check_touch(TouchInput *touch, int *x, int *y);
  * For full-screen loops that wait on something other than check_touch(). */
 bool cp_key_back(void);
 
+/* One pad-layer poll, for full-screen loops that page through screens.
+ * gamepad_poll() consumes edges: call this OR cp_key_back() once per pass,
+ * never both.  NEXT = Right, Enter, Space / pad A; PREV = Left; BACK as
+ * cp_key_back(). */
+typedef enum { CP_KEY_NONE, CP_KEY_BACK, CP_KEY_NEXT, CP_KEY_PREV } CpKey;
+CpKey cp_key_step(void);
+
 /* False once SIGINT/SIGTERM asked the panel to quit: a full-screen loop that
  * runs until the operator leaves it checks this, so a stop is not held up. */
 bool cp_running(void);

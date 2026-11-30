@@ -725,7 +725,15 @@ static int backup_focusables(UiRect *out, int max) {
     return n;
 }
 
+/* The rows lead focusables() while the list is shown (cp_page.h CpPage.list). */
+static ListView *backup_list(int *first) {
+    if (view == V_DONE || pending != OP_NONE) return NULL;
+    *first = 0;
+    return &lv;
+}
+
 const CpPage cp_backup_page = {
+    .list       = backup_list,
     .name       = "Backup",
     .icon       = "cp_backup",
     .load       = backup_load,
