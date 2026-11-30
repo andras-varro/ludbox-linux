@@ -7,6 +7,8 @@
  * while it is up, keys and pad edges become menu events (in_menu_ev) and the core sees nothing. */
 #include "retro.h"
 #include "input_scan.h"
+#include "hardware.h"
+#include "blank_decide.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +146,21 @@ void in_poll(void)
             for (int e = 0; e < (int)(r / (ssize_t)sizeof ev[0]); e++) {
                 struct input_event *x = &ev[e];
                 int p = pad_of[i];
+                /* Blanking (the common library's rules, as gamepad.c): a press, any motion, a hat press or a stick
+                 * past its dead zone is activity; the event that wakes a dark panel is swallowed.  Releases and
+                 * key repeats only restart the idle clock. */
+                if (x->type == EV_KEY) {
+                    if (x->value == 1) { if (hw_blank_note_activity()) continue; }
+                    else hw_blank_keepalive();
+                } else if (x->type == EV_REL) {
+                    if (hw_blank_note_activity()) continue;
+                } else if (x->type == EV_ABS && p >= 0 && x->code < 8) {
+                    int a = x->code, lo = amin[i][a], hi = amax[i][a];
+                    bool real = a == ABS_HAT0X || a == ABS_HAT0Y ? blank_abs_is_input(x->value, -1, 1, 0, 0)
+                              : a == ABS_Z || a == ABS_RZ ? blank_abs_is_input(x->value, lo, hi, lo, 25)   /* triggers rest at the minimum */
+                              : blank_abs_is_input(x->value, lo, hi, (lo + hi) / 2, 25);
+                    if (real && hw_blank_note_activity()) continue;
+                }
                 if (x->type == EV_REL && p < 0) {       /* any mouse or keyboard-with-pointer node */
                     if (menu_on) {          /* the menu: wheel and motion step the selection */
                         if (x->code == REL_WHEEL) mq_push(x->value > 0 ? MEV_UP : MEV_DOWN);
@@ -229,6 +246,11 @@ void in_poll(void)
         }
         pm[p] = m;
     }
+    /* A held button, key or stick sends no events: it is activity for as long as it is held. */
+    bool held = kjoy || mbtn;
+    for (int p = 0; p < 2 && !held; p++) held = pm[p] != 0;
+    for (unsigned rk = 0; rk < 512 && !held; rk++) held = key[rk] != 0;
+    if (held) hw_blank_keepalive();
 }
 
 void in_release(void)
