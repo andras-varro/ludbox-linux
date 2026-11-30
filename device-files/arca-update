@@ -57,7 +57,13 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
 fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; exit "${2:-1}"; }
 
 fetch_to() {   # fetch_to NAME DEST MINFREE_MB
-    "$FETCH" "$BASE/$1" "$2" "$3" 2>"$STATE_DIR/fetch.err" || fail "download of $1 failed: $(cat "$STATE_DIR/fetch.err")" 3
+    "$FETCH" "$BASE/$1" "$2" "$3" 2>"$STATE_DIR/fetch.err" && return 0
+    # One line: the status file is key=value lines, so a newline from the fetcher would end the message early.
+    err=$(tr '\n' ' ' < "$STATE_DIR/fetch.err")
+    case "$err" in
+        *"status 404"*) fail "the latest release has no $1 (not published for this board yet)" 3 ;;
+    esac
+    fail "download of $1 failed: $err" 3
 }
 
 cmd_check() {

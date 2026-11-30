@@ -94,6 +94,39 @@ static void update_leave(void) {
     if (chk_pid > 0) { kill(chk_pid, SIGTERM); waitpid(chk_pid, NULL, 0); chk_pid = 0; }
 }
 
+/* st.message, word-wrapped from y down to bottom: a failure names its cause
+ * after a long prefix ("download of <asset> failed: ... http status 404"), so
+ * one fitted line cut off exactly the part that says what went wrong.  The
+ * last line that fits is fitted with "..." when text remains. */
+static void draw_message(Framebuffer *fb, int y, int bottom, uint32_t col, char *buf, size_t len) {
+    const int step = 22;
+    const char *p = st.message;
+    while (*p && y + 16 <= bottom) {
+        while (*p == ' ') p++;
+        size_t n = 0, cut = 0;
+        while (p[n]) {                       /* longest run of whole words that fits */
+            size_t m = n;
+            while (p[m] && p[m] != ' ') m++;
+            if (m >= len) break;
+            memcpy(buf, p, m); buf[m] = '\0';
+            if (text_measure_width(buf, 2) > CONTENT_WIDTH) break;
+            cut = n = m;
+            if (p[n] == ' ') n++;
+        }
+        if (cut == 0) cut = n ? n : strlen(p);   /* one word wider than the row: fit_value cuts it */
+        bool last = y + step + 16 > bottom;
+        if (last && p[cut]) { fit_value(p, CONTENT_LEFT, 2, buf, len); p += strlen(p); }
+        else {
+            char word[160];
+            snprintf(word, sizeof word, "%.*s", (int)cut, p);
+            p += cut;
+            fit_value(word, CONTENT_LEFT, 2, buf, len);   /* copies; cuts only a word wider than the row */
+        }
+        fb_draw_text(fb, CONTENT_LEFT, y, buf, col, 2);
+        y += step;
+    }
+}
+
 static void update_draw(Framebuffer *fb) {
     char line[160], fit[160];
     draw_section_header(fb, hdr_y, "SOFTWARE UPDATE");
@@ -105,9 +138,10 @@ static void update_draw(Framebuffer *fb) {
     y = draw_info_row(fb, y, "STATE", lab, col);
     const char *av = avail == 1 ? "YES" : avail == 0 ? "NO, UP TO DATE" : "NOT CHECKED";
     y = draw_info_row(fb, y, "UPDATE AVAILABLE", av, avail == 1 ? RGB(120, 255, 120) : COLOR_WHITE);
-    fit_value(st.message, CONTENT_LEFT, 2, fit, sizeof fit);
-    fb_draw_text(fb, CONTENT_LEFT, y, fit, st.state == UP_FAILED ? RGB(255, 90, 90) : COLOR_LABEL, 2);
-    if (up_state_active(st.state) || st.state == UP_DONE) {
+    uint32_t mcol = st.state == UP_FAILED ? RGB(255, 90, 90) : COLOR_LABEL;
+    bool bar = up_state_active(st.state) || st.state == UP_DONE;
+    draw_message(fb, y, bar ? bar_y : btn_y - 8, mcol, fit, sizeof fit);
+    if (bar) {
         int pct = up_state_percent(st.state);
         int w = CONTENT_WIDTH;
         fb_fill_rect(fb, CONTENT_LEFT, bar_y, w, 18, RGB(50, 50, 60));

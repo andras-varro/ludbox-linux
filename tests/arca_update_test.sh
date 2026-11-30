@@ -18,6 +18,7 @@ EX
 # fakes
 cat > "$T/bin/fetch" <<EX
 #!/bin/sh
+[ -f "$T/srv/\${1##*/}" ] || { printf "arca_fetch: GET\narca_fetch: http status 404\n" >&2; exit 1; }
 cp "$T/srv/\${1##*/}" "\$2"
 EX
 cat > "$T/bin/sig" <<EX
@@ -66,6 +67,11 @@ echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"; echo tampered > "$A/root/op
 ( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root )
 if run run >/dev/null 2>&1; then ok 1 "md5 mismatch: run fails"; else ok 0 "md5 mismatch: run fails"; fi
 [ ! -e "$T/inst/opt/x/file" ]; ok $? "md5 mismatch: nothing installed"
+# negative: the release has no asset for this board (404, two lines of fetcher stderr)
+mv "$T/srv/ludbox-update-rw20.tar.gz.sig" "$T/sig.away"
+run check >/dev/null 2>&1
+run status | grep -qx 'message=the latest release has no ludbox-update-rw20.tar.gz.sig (not published for this board yet)'; ok $? "404: status names the missing asset, on one line"
+mv "$T/sig.away" "$T/srv/ludbox-update-rw20.tar.gz.sig"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"
