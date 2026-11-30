@@ -936,6 +936,7 @@ group_c() {
 # make-card-image.sh --board rpi4); no other document holds the walkthrough, and the board details stay in rootfs/board/rpi4/README.md.
 # 2026-11-29: SYSTEM_ANALYSIS.md 1861 -> 1862, README.md 172 -> 173 and DEVELOPING.md 213 -> 214 for the Wi-Fi feature: the three measured# device traps (regulatory database, DHCP after association, route metric), the user-guide Control Panel row and the wifi/ tree entry; no other document holds them.
 # 2026-11-29: README.md 173 -> 174 and native_apps/CLAUDE.md 786 -> 787 for the Apps page row and the hidden_apps.h row; no other document holds them.
+# 2026-11-30: README.md 174 -> 175 for the Control Panel Update page row (check and install a signed release); no other document holds it.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -944,7 +945,7 @@ ceilings() {
 1862	SYSTEM_ANALYSIS.md
 1362	IMPROVEMENT_PLAN.md
 224	HARDWARE.md
-174	README.md
+175	README.md
 214	DEVELOPING.md
 342	CLAUDE.md
 787	native_apps/CLAUDE.md
