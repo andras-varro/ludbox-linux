@@ -361,6 +361,10 @@ $CC "${WARN[@]}" -O2 -I. tests/audio_mix_test.c "${COMMON_OBJ[@]}" "${GAMEPAD_OB
 step "32/40" "arcamond"
 $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_load.c control_panel/soc_temp.c common/hardware.c common/board.c common/config.c -o build/arcamond
 
+# wifi_country: the Wi-Fi boot script reads wpa_supplicant's country from the
+# timezone with it; libc only (links nothing from common/).
+$CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
+
 # The terminal: /bin/login in a pty, drawn with libvterm.  The one binary with
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
 # tests/term_keymap_test.c).  -lvterm goes after the objects that need it.
@@ -441,7 +445,8 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 # --bundle would recreate it again.
 GAMES_BINARIES=(snake tetris pong brick_breaker samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
-                touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock)
+                touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
+                wifi_country)
 
 echo ""
 echo "Build sizes:"

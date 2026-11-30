@@ -13,6 +13,7 @@ scummvm-arca/arm-deps*/
 native_apps/arm-deps*/
 bluetooth/arm-deps*/
 bluetooth/staging/
+wifi/staging/
 bluetooth/staging-bluealsa/
 bluetooth/modules/
 

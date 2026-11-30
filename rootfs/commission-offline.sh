@@ -569,6 +569,11 @@ case " $NO_PROV_GROUPS " in
     *) BOOT_LINKS+=("$BASE/root/etc/rc5.d/S91bluetooth")
        LINK_NAMES="$LINK_NAMES, S91" ;;
 esac
+case " $NO_PROV_GROUPS " in
+    *" wifi "*) ;;
+    *) BOOT_LINKS+=("$BASE/root/etc/rc5.d/S92wifi")
+       LINK_NAMES="$LINK_NAMES, S92" ;;
+esac
 for l in "${BOOT_LINKS[@]}"; do
     [[ -L "$l" ]] || { vfail "missing boot link: ${l#$BASE/root}"; LINKBAD=1; continue; }
     # A relative link resolves against its own directory, so test it from there —

@@ -677,6 +677,24 @@ assert_eq "11:11:11:11:11:01 11:11:11:11:11:05 " "$BT_CAND" \
 BT_NONE=$(BT_STORAGE="$BTS" sh "$REPO_DIR/device-files/bluetooth" candidates 22:22:22:22:22:22 2>/dev/null </dev/null)
 assert_eq "" "$BT_NONE" "F12c control: an adapter with no storage reconnects nothing"
 
+# ── F12d: the wifi component's group ──────────────────────────────────────────
+# wifi/build-and-deploy.sh installs its device files from the same records, the way
+# bluetooth/ does. Its boot link (S92) and its two verbatim files must come out of the plan.
+WPLAN="$FW/wifiplan"
+if arca_provision_plan_component "$RULES" wifi > "$WPLAN" 2>/dev/null; then
+    ok "F12d the wifi component plan compiles"
+else
+    bad "F12d the wifi component plan compiles"
+fi
+assert_eq "2" "$(awk -F'\t' '$1 == "install"' "$WPLAN" | wc -l | tr -d ' ')" \
+    "F12d the wifi group installs the init script and the DHCP script (its backup item rides the backup group, as bluetooth.item does)"
+assert_eq "device-files/wifi" "$(awk -F'\t' '$1 == "install" && $3 == "/etc/init.d/wifi" {print $4}' "$WPLAN")" \
+    "F12d the wifi group installs /etc/init.d/wifi from device-files/wifi"
+assert_eq "device-files/wifi-dhcp.script" "$(awk -F'\t' '$1 == "install" && $3 == "/usr/lib/arca/wifi-dhcp.script" {print $4}' "$WPLAN")" \
+    "F12d the wifi group installs /usr/lib/arca/wifi-dhcp.script from device-files/wifi-dhcp.script"
+assert_eq "../init.d/wifi" "$(awk -F'\t' '$1 == "link" && $3 == "/etc/rc5.d/S92wifi" {print $4}' "$WPLAN")" \
+    "F12d the wifi group links S92wifi"
+
 # ── F13-F14: the summary line accounts for every action ──────────────────────
 #
 # A hand-rolled summary once listed 27 of 35 actions; the breakdown must add up to the

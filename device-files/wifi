@@ -1,0 +1,173 @@
+#!/bin/sh
+# Wi-Fi client at boot: wpa_supplicant on the first wireless interface, then udhcpc on it.
+#
+# Off by default: the key wifi=on in /opt/games/arca_config.conf (written by the Control
+# Panel's Wi-Fi page) turns it on, and an absent key, a missing file or any other value
+# means off. start exits 0 whatever happens: a unit with no radio must still boot.
+#
+# The interface is found by capability, never by name: the first /sys/class/net/*/wireless.
+# brcmfmac registers a while after boot, so start backgrounds a watcher that waits up to
+# 20 s for it and does the rest; nothing here holds the boot.
+#
+# /etc/wpa_supplicant/wpa_supplicant.conf (0600) is a fixed header plus the network blocks
+# wpa_supplicant itself writes (update_config=1 + SAVE_CONFIG over the control socket), so
+# no other code writes a PSK. start rewrites only the country= line, from
+# /opt/games/wifi_country (timezone to ISO code; 00, the world domain, when it is absent or
+# prints anything but two capitals).
+#
+# The default route stays on the wired interface: udhcpc runs the wrapper
+# /usr/lib/arca/wifi-dhcp.script, which gives the Wi-Fi default route metric 600.
+#
+# stop ends wpa_supplicant by its executable through /proc/*/exe, never by a process name, and udhcpc by its pid file.
+# Every path below can be overridden through the environment, for the host test.
+
+CONFIG=${WIFI_CONFIG:-/opt/games/arca_config.conf}
+WPA_CONF=${WIFI_WPA_CONF:-/etc/wpa_supplicant/wpa_supplicant.conf}
+SYSNET=${WIFI_SYSNET:-/sys/class/net}
+COUNTRY_BIN=${WIFI_COUNTRY_BIN:-/opt/games/wifi_country}
+DHCP_SCRIPT=${WIFI_DHCP_SCRIPT:-/usr/lib/arca/wifi-dhcp.script}
+RUNDIR=${WIFI_RUNDIR:-/var/run}
+WAITS=${WIFI_WAITS:-20}
+WATCHPID=$RUNDIR/wifi-watch.pid
+
+log() { logger -t wifi -p daemon.notice "$*" 2>/dev/null; }
+
+# PIDs of every running process whose executable is named $1, whichever path it was started from.
+exe_pids() {
+  for e in /proc/[0-9]*/exe; do
+    t=$(readlink "$e" 2>/dev/null) || continue
+    [ "${t##*/}" = "$1" ] || continue
+    p=${e#/proc/}; echo "${p%/exe}"
+  done
+}
+
+# kill, then wait up to 5 s for every process named $1 to exit.
+stop_exe() {
+  pids=$(exe_pids "$1")
+  [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086 # one word per PID
+  kill $pids 2>/dev/null
+  i=0
+  while [ -n "$(exe_pids "$1")" ] && [ "$i" -lt 5 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  [ -z "$(exe_pids "$1")" ] || echo "  $1 did not exit (pid $(exe_pids "$1"))"
+}
+
+# True when pid file $1 names a live process.
+pid_alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+enabled() {
+  [ -f "$CONFIG" ] || return 1
+  [ "$(sed -n 's/^wifi=//p' "$CONFIG" 2>/dev/null | tail -n 1)" = on ]
+}
+
+# Name of the first wireless interface, or nothing.
+find_iface() {
+  for d in "$SYSNET"/*/wireless; do
+    [ -d "$d" ] || continue
+    d=${d%/wireless}
+    echo "${d##*/}"
+    return 0
+  done
+  return 1
+}
+
+# Two capital letters from the helper, else the world domain.
+country() {
+  c=
+  [ -x "$COUNTRY_BIN" ] && c=$("$COUNTRY_BIN" 2>/dev/null | head -n 1)
+  case "$c" in
+    [A-Z][A-Z]) echo "$c" ;;
+    *) echo 00 ;;
+  esac
+}
+
+# Create the header if the file is missing; otherwise replace only the country= line. Temp + rename.
+write_conf() {
+  cc=$(country)
+  dir=${WPA_CONF%/*}
+  mkdir -p "$dir" || return 1
+  tmp=$WPA_CONF.new
+  ( umask 077
+    if [ -f "$WPA_CONF" ]; then
+      grep -v '^country=' "$WPA_CONF" > "$tmp"
+      echo "country=$cc" >> "$tmp"
+    else
+      printf 'ctrl_interface=/var/run/wpa_supplicant\nctrl_interface_group=0\nupdate_config=1\ncountry=%s\n' "$cc" > "$tmp"
+    fi ) || return 1
+  chmod 600 "$tmp" && mv -f "$tmp" "$WPA_CONF"
+}
+
+bring_up() {
+  iface=$(find_iface) || return 1
+  # Clear a soft block, if the kernel exposes one.
+  for r in /sys/class/rfkill/*/soft; do
+    [ -w "$r" ] && echo 0 > "$r" 2>/dev/null
+  done
+  write_conf || { log "cannot write $WPA_CONF"; return 1; }
+  if [ -z "$(exe_pids wpa_supplicant)" ]; then
+    wpa_supplicant -B -Dnl80211 -i "$iface" -c "$WPA_CONF" -P "$RUNDIR/wpa_supplicant-$iface.pid" \
+      || { log "wpa_supplicant failed on $iface"; return 1; }
+  fi
+  # udhcpc is a BusyBox applet (its /proc exe is busybox), so it is tracked by pid file.
+  if ! pid_alive "$RUNDIR/udhcpc-$iface.pid"; then
+    udhcpc -b -i "$iface" -x "hostname:$(hostname)" -s "$DHCP_SCRIPT" -p "$RUNDIR/udhcpc-$iface.pid" >/dev/null 2>&1
+  fi
+  log "started on $iface"
+}
+
+# Waits for the interface (the driver registers late), then brings it up.
+watch() {
+  i=0
+  while [ "$i" -lt "$WAITS" ]; do
+    if find_iface >/dev/null; then
+      bring_up
+      return 0
+    fi
+    [ "$i" -ne 5 ] || modprobe brcmfmac >/dev/null 2>&1
+    sleep 1
+    i=$((i + 1))
+  done
+  log "no wireless interface after $WAITS s"
+}
+
+do_start() {
+  if ! enabled; then
+    echo "  wifi off"
+    return 0
+  fi
+  echo "  starting wifi"
+  ( watch ) </dev/null >/dev/null 2>&1 &
+  echo $! > "$WATCHPID"
+  return 0
+}
+
+do_stop() {
+  if [ -f "$WATCHPID" ]; then
+    kill "$(cat "$WATCHPID")" 2>/dev/null
+    rm -f "$WATCHPID"
+  fi
+  for f in "$RUNDIR"/udhcpc-*.pid; do
+    [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+    rm -f "$f"
+  done
+  stop_exe wpa_supplicant
+  return 0
+}
+
+case "$1" in
+  start) do_start ;;
+  stop) do_stop ;;
+  restart) do_stop; do_start ;;
+  status)
+    if [ -n "$(exe_pids wpa_supplicant)" ]; then
+      echo "wpa_supplicant running (pid $(exe_pids wpa_supplicant))"
+    else
+      echo "wpa_supplicant not running"
+      exit 1
+    fi ;;
+  *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac
+exit 0

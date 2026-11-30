@@ -1,0 +1,23 @@
+#!/bin/sh
+# udhcpc script for the Wi-Fi interface: BusyBox's stock default.script, then the default
+# route re-added with metric 600 so the wired interface keeps the default route when both
+# are up. The stock script (measured in the image) has no IF_METRIC support and always
+# adds the route at metric 0, hence the second step.
+
+# shellcheck disable=SC2154 # router, staticroutes, interface are exported by udhcpc
+STOCK=${WIFI_STOCK_SCRIPT:-/usr/share/udhcpc/default.script}
+METRIC=600
+
+"$STOCK" "$@"
+rc=$?
+
+case "$1" in
+  renew|bound)
+    if [ -n "$router" ] && [ -z "$staticroutes" ]; then
+      for r in $router; do
+        route del default gw "$r" dev "$interface" 2>/dev/null
+        route add default gw "$r" dev "$interface" metric "$METRIC"
+      done
+    fi ;;
+esac
+exit $rc

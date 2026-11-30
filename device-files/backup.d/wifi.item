@@ -1,0 +1,5 @@
+name=Wi-Fi networks and passwords
+paths=etc/wpa_supplicant/wpa_supplicant.conf
+unit=no
+secret=yes
+reboot=yes

@@ -109,7 +109,7 @@ err()  { echo -e "${RED}  ✗ $*${NC}" >&2; exit 1; }
 # base kernel config, is tracked); on a fresh clone it builds them from the tracked config.
 # retro is here as of 2026-10-31: its --bundle stages every core except IMAGE_EXCLUDE
 # (retro/build-and-deploy.sh), and builds them from the pinned clones in ~/retro-src.
-RELEASE_COMPONENTS=(native_apps vnc_client scummvm-arca usb_host bluetooth retro)
+RELEASE_COMPONENTS=(native_apps vnc_client scummvm-arca usb_host bluetooth wifi retro)
 
 usage() {
     echo "Usage: $0 --stage-only [--out <dir>] [--component <name>]... [--source-offer]"
@@ -611,6 +611,23 @@ installed beside them as `LICENCE.rtlwifi_firmware.txt`:
     Copyright (c) 2010, Realtek Semiconductor Corporation. All rights reserved.
     Redistribution in binary form, without modification, is permitted; the full
     conditions and disclaimer are in that file.
+
+wifi
+----
+`wpa_supplicant` (`/usr/sbin/wpa_supplicant`) is version 2.12, licensed under the BSD
+3-clause licence (BSD-3-Clause), the option taken from its BSD/GPL dual licence.  The
+shared libraries `libnl-3.so.200` and `libnl-genl-3.so.200` are libnl 3.11.0, licensed
+under the GNU Lesser General Public License, version 2.1 (LGPL-2.1).  Both are built by
+Buildroot from `rootfs/configs/arca_defconfig`, via `rootfs/build-rootfs.sh`; the
+`wifi/` component stages them from that build.
+WRITTEN OFFER FOR SOURCE (and relinking, LGPL-2.1 section 6): the complete
+corresponding source is the unmodified upstream releases
+
+    https://w1.fi/releases/wpa_supplicant-2.12.tar.gz
+    https://github.com/thom311/libnl/releases/download/libnl3_11_0/libnl-3.11.0.tar.gz
+
+together with the Buildroot configuration `rootfs/configs/arca_defconfig` and the
+build script `rootfs/build-rootfs.sh` in this project's repository, which rebuild both.
 
 retro
 -----

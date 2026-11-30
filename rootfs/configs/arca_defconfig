@@ -59,6 +59,11 @@ BR2_PACKAGE_NANO=y
 # BR2_PACKAGE_NANO_TINY is not set
 BR2_TARGET_TZ_INFO=y
 BR2_PACKAGE_ETHTOOL=y
+# Wi-Fi: wpa_supplicant over nl80211 with a control socket (no wpa_cli); WPA3 adds SAE through the OpenSSL already built.
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
+BR2_PACKAGE_WPA_SUPPLICANT_CTRL_IFACE=y
+BR2_PACKAGE_WPA_SUPPLICANT_WPA3=y
 # First-boot growth of p3: resize2fs grows the mounted ext4; partx is util-linux's partition tool.
 BR2_PACKAGE_UTIL_LINUX_PARTX=y
 BR2_PACKAGE_E2FSPROGS=y
