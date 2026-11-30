@@ -2,11 +2,11 @@
  *
  * One row per launcher manifest in the apps directory, read when the page opens (no list
  * of apps lives here).  A tap, Enter or the pad's A toggles SHOWN / HIDDEN and
- * the key "hidden_apps" (common/hidden_apps.h) is written at once; app_launcher
- * reads it on every rescan, which happens when this panel exits.  The Control
- * Panel's own manifest is not listed (it could never be hidden), nor is an app
- * the launcher already omits for lack of a touchscreen.  The global RESET
- * DEFAULTS clears the key with the rest of the file, so every app comes back.
+ * the hidden-apps file (common/hidden_apps.h, no length limit) is written at
+ * once; app_launcher reads it on every rescan, which happens when this panel
+ * exits.  The Control Panel's own manifest is not listed (it could never be
+ * hidden), nor is an app the launcher already omits for lack of a touchscreen.
+ * The global RESET DEFAULTS deletes the file, so every app comes back.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
@@ -30,7 +30,7 @@ typedef struct { char stem[64]; char name[64]; } AppRow;
 
 static AppRow  rows[MAX_ROWS];
 static int     n_rows;
-static char    hidden[CONFIG_VAL_LEN];   /* the saved list, as last read or written */
+static char   *hidden;                   /* the saved list, as last read or written (heap) */
 
 static ListView lv;
 static bool     lv_ready;
@@ -64,10 +64,8 @@ static bool read_manifest(const char *path, AppRow *r, bool *needs_touch) {
 }
 
 static void load_hidden(void) {
-    Config disk;
-    config_init(&disk);
-    config_load(&disk);
-    snprintf(hidden, sizeof hidden, "%s", config_get(&disk, HIDDEN_APPS_KEY, ""));
+    free(hidden);
+    hidden = hidden_apps_load(HIDDEN_APPS_PATH);   /* NULL (no memory) reads as the empty list */
 }
 
 static void scan_rows(void) {
@@ -148,30 +146,32 @@ static void apps_draw(Framebuffer *fb) {
     }
 }
 
-/* Flips row i and saves.  The file is re-read first so a key another writer
- * changed is kept (the same shape as system_page.c's persist). */
+/* Flips row i and saves.  The file is re-read first so an entry another writer
+ * added is kept. */
 static CpPageResult toggle(Config *cfg, int i) {
-    Config disk;
-    config_init(&disk);
-    config_load(&disk);
-    char list[CONFIG_VAL_LEN];
-    snprintf(list, sizeof list, "%s", config_get(&disk, HIDDEN_APPS_KEY, ""));
-    bool now_hidden = !hidden_apps_has(list, rows[i].stem);
-    if (!hidden_apps_set(list, sizeof list, rows[i].stem, now_hidden)) {
-        cp_status("TOO MANY HIDDEN APPS", false);
-        return CP_PAGE_REDRAW;
-    }
-    if (list[0]) config_set(&disk, HIDDEN_APPS_KEY, list);
-    else         config_remove(&disk, HIDDEN_APPS_KEY);
-    if (config_save(&disk) != 0) {
-        fprintf(stderr, "control_panel: hidden_apps save failed\n");
+    (void)cfg;
+    char *disk = hidden_apps_load(HIDDEN_APPS_PATH);
+    char *list = disk ? hidden_apps_with(disk, rows[i].stem, !hidden_apps_has(disk, rows[i].stem)) : NULL;
+    free(disk);
+    if (!list || hidden_apps_save(HIDDEN_APPS_PATH, list) != 0) {
+        fprintf(stderr, "control_panel: %s save failed\n", HIDDEN_APPS_PATH);
+        free(list);
         cp_status("APPS SAVE FAILED", false);
         return CP_PAGE_REDRAW;
     }
-    if (list[0]) config_set(cfg, HIDDEN_APPS_KEY, list);
-    else         config_remove(cfg, HIDDEN_APPS_KEY);
-    snprintf(hidden, sizeof hidden, "%s", list);
+    free(hidden);
+    hidden = list;
     return CP_PAGE_REDRAW;
+}
+
+/* RESET DEFAULTS: every app comes back.  The list is its own file, so the
+ * cleared arca_config.conf does not carry it. */
+static void apps_reset_defaults(Config *cfg) {
+    (void)cfg;
+    if (hidden_apps_save(HIDDEN_APPS_PATH, "") != 0)
+        fprintf(stderr, "control_panel: cannot remove %s\n", HIDDEN_APPS_PATH);
+    free(hidden);
+    hidden = NULL;
 }
 
 static bool in_list(int x, int y) {
@@ -230,4 +230,5 @@ const CpPage cp_apps_page = {
     .draw       = apps_draw,
     .input      = apps_input,
     .focusables = apps_focusables,
+    .reset_defaults = apps_reset_defaults,
 };

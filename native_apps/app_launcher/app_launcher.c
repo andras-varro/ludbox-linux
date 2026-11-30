@@ -283,13 +283,10 @@ static int scan_apps(Launcher *l) {
         return 0;
     }
 
-    /* hidden_apps (hidden_apps.h): manifests the user switched off on the Control
-     * Panel's Apps page.  Read here, on every scan, so a change made in a child
-     * shows when it exits (launch_app rescans) with no restart. */
-    Config cfg;
-    config_init(&cfg);
-    config_load(&cfg);
-    const char *hidden = config_get(&cfg, HIDDEN_APPS_KEY, "");
+    /* The hidden-apps list (hidden_apps.h): manifests the user switched off on
+     * the Control Panel's Apps page.  Read here, on every scan, so a change made
+     * in a child shows when it exits (launch_app rescans) with no restart. */
+    char *hidden = hidden_apps_load(HIDDEN_APPS_PATH);
 
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && l->app_count < MAX_APPS) {
@@ -299,7 +296,7 @@ static int scan_apps(Launcher *l) {
 
         char stem[64];
         if (hidden_apps_stem(name, stem, sizeof stem) && hidden_apps_hides(hidden, stem)) {
-            LOG_INFO(&l->logger, "Hidden (hidden_apps): %s", stem);
+            LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
             continue;
         }
 
@@ -320,6 +317,7 @@ static int scan_apps(Launcher *l) {
         }
     }
     closedir(dir);
+    free(hidden);
 
     /* Sort alphabetically by display name */
     for (int i = 0; i < l->app_count - 1; i++)
