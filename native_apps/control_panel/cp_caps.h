@@ -32,4 +32,19 @@ static inline bool cp_caps_have(const CpCaps *c, unsigned needs) {
            (!(needs & CP_NEED_VRFB)      || c->vrfb);
 }
 
+/* Filters a table by its `needs` words: writes the indices of the entries this
+ * unit shows into vis[] (in table order) and returns how many.  `needs` points at
+ * the first entry's word and `stride` is the byte distance between entries
+ * (sizeof(unsigned) for a plain array, sizeof(row) for a field of a struct
+ * table), so layout, draw, hit-test and focus all walk the one filtered list. */
+static inline int cp_caps_select(const CpCaps *c, const unsigned *needs,
+                                 unsigned long stride, int n, int *vis) {
+    int shown = 0;
+    for (int i = 0; i < n; i++) {
+        const unsigned *w = (const unsigned *)((const char *)needs + stride * (unsigned long)i);
+        if (cp_caps_have(c, *w)) vis[shown++] = i;
+    }
+    return shown;
+}
+
 #endif

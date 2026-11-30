@@ -534,16 +534,35 @@ static const char *touch_labels[TOUCH_SLOTS];
 static uint32_t touch_colors[TOUCH_SLOTS];
 static int touch_n;
 
+static const unsigned touch_slot_needs[TOUCH_SLOTS] = {
+    [TOUCH_SLOT_CALIB] = CP_NEED_TOUCH,
+    [TOUCH_SLOT_DIAG]  = CP_NEED_TOUCH,
+    [TOUCH_SLOT_MULTI] = CP_NEED_TOUCH,
+    [TOUCH_SLOT_RESET] = CP_NEED_TOUCH,
+    [TOUCH_SLOT_RTAP]  = 0,
+};
+/* The TOUCH: row (calibration state) needs a touch device too. */
+#define INPUT_TOUCH_ROW_NEED CP_NEED_TOUCH
+static bool touch_row_shown;   /* set by the layout */
+
 static void touch_visible_select(void) {
     CpCaps caps = cp_caps();
-    touch_n = 0;
-    for (int i = 0; i < TOUCH_SLOTS; i++) {
-        if (!cp_caps_have(&caps, i == TOUCH_SLOT_RTAP ? 0 : CP_NEED_TOUCH)) continue;
-        touch_btns[touch_n]   = touch_all_btns[i];
-        touch_labels[touch_n] = touch_all_labels[i];
-        touch_colors[touch_n] = touch_all_colors[i];
-        touch_n++;
+    int vis[TOUCH_SLOTS];
+    int n = cp_caps_select(&caps, touch_slot_needs, sizeof(unsigned), TOUCH_SLOTS, vis);
+    touch_row_shown = cp_caps_have(&caps, INPUT_TOUCH_ROW_NEED);
+    touch_n = n;
+    for (int k = 0; k < n; k++) {
+        touch_btns[k]   = touch_all_btns[vis[k]];
+        touch_labels[k] = touch_all_labels[vis[k]];
+        touch_colors[k] = touch_all_colors[vis[k]];
     }
+}
+
+/* Whether this touch button is among the shown ones (a hidden one has no geometry). */
+static bool touch_btn_shown(const Button *b) {
+    for (int i = 0; i < touch_n; i++)
+        if (touch_btns[i] == b) return true;
+    return false;
 }
 
 static int sec_touch_y;       /* the touch tools' section header */
@@ -681,8 +700,9 @@ static bool player_step(Config *cfg, int slot, int dir) {
  * a third for the testers — up to INPUT_BTN_MAX_W, centred under its header. */
 static void input_page_layout(void) {
     sec_touch_y = CONTENT_Y + CONTENT_TOP_GAP;
-    int touch_by = sec_touch_y + 26 + INPUT_CALIB_ROW_H;
     touch_visible_select();
+    int calib_row_h = touch_row_shown ? INPUT_CALIB_ROW_H : 0;
+    int touch_by = sec_touch_y + 26 + calib_row_h;
     int touch_bw = (CONTENT_WIDTH - (TOUCH_SLOTS - 1) * INPUT_BTN_GAP) / TOUCH_SLOTS;
     if (touch_bw > INPUT_BTN_MAX_W) touch_bw = INPUT_BTN_MAX_W;
     int test_bw = (CONTENT_WIDTH - 2 * INPUT_BTN_GAP) / 3;
@@ -707,7 +727,8 @@ static void input_page_layout(void) {
         test_rows = ui_flow_place(3, test_w, INPUT_BTN_H, INPUT_BTN_GAP,
                                   INPUT_TEST_ROW_GAP, CONTENT_LEFT, 0,
                                   CONTENT_WIDTH, 3, 1, probe);
-        touch_h = INPUT_TOUCH_H + (touch_rows - 1) * (INPUT_BTN_H + INPUT_BTN_GAP);
+        touch_h = INPUT_TOUCH_H - (INPUT_CALIB_ROW_H - calib_row_h)
+                + (touch_rows - 1) * (INPUT_BTN_H + INPUT_BTN_GAP);
         int players_y = CONTENT_Y + CONTENT_TOP_GAP + touch_h + 26
                       + (test_rows - 1) * (INPUT_BTN_H + INPUT_TEST_ROW_GAP)
                       + INPUT_BTN_H + 8 + 8 + 10;
@@ -778,7 +799,8 @@ static void input_page_layout(void) {
         if (last->x + last->width > right) right = last->x + last->width;
         int clipped = 0;
         char cut[24];
-        if (fit_value(INPUT_CALIB_NO,
+        if (touch_row_shown &&
+            fit_value(INPUT_CALIB_NO,
                       CONTENT_LEFT + (CONTENT_WIDTH < 600 ? 150 : 270),   /* draw_info_row()'s */
                       2, cut, sizeof(cut)))
             clipped++;
@@ -828,7 +850,7 @@ static void input_page_draw(Framebuffer *fb) {
     draw_section_header(fb, sec_touch_y, "TOUCH");
     uint32_t calib_color;
     const char *calib = calib_row_value(&calib_color);
-    if (cp_caps().touch)   /* a unit with no touch device has no calibration to report */
+    if (touch_row_shown)   /* a unit with no touch device has no calibration to report */
         draw_info_row(fb, sec_touch_y + 26, "TOUCH:", calib, calib_color);
     for (int i = 0; i < touch_n; i++)
         if (touch_btns[i]) button_draw(fb, touch_btns[i]);
@@ -1177,23 +1199,28 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
     }
 
     input_sync_disabled();
-    if (button_update(&input_btn_calibrate, tx, ty, touching, now)) {
+    if (touch_btn_shown(&input_btn_calibrate) &&
+        button_update(&input_btn_calibrate, tx, ty, touching, now)) {
         state->scr = INPUT_SCR_CALIBRATE;
         act = CP_PAGE_FULLSCREEN;
     }
-    if (button_update(&input_btn_touch_diag, tx, ty, touching, now)) {
+    if (touch_btn_shown(&input_btn_touch_diag) &&
+        button_update(&input_btn_touch_diag, tx, ty, touching, now)) {
         state->scr = INPUT_SCR_TOUCH_DIAG;
         act = CP_PAGE_FULLSCREEN;
     }
-    if (button_update(&input_btn_reset_geom, tx, ty, touching, now))
+    if (touch_btn_shown(&input_btn_reset_geom) &&
+        button_update(&input_btn_reset_geom, tx, ty, touching, now))
         cp_confirm("RESET SCREEN GEOMETRY?",
                    "TOUCH RANGE AND EDGES\nGO BACK TO DEFAULTS.", "RESET",
                    input_reset_geometry_confirmed);
-    if (button_update(&input_btn_multitouch, tx, ty, touching, now)) {
+    if (touch_btn_shown(&input_btn_multitouch) &&
+        button_update(&input_btn_multitouch, tx, ty, touching, now)) {
         state->scr = INPUT_SCR_MULTITOUCH;
         act = CP_PAGE_FULLSCREEN;
     }
-    if (button_update(&input_btn_rtap, tx, ty, touching, now)) {
+    if (touch_btn_shown(&input_btn_rtap) &&
+        button_update(&input_btn_rtap, tx, ty, touching, now)) {
         /* Saved at once.  arca-tap polls the file, so OFF removes the virtual
          * device within a second and no reboot is involved. */
         rtap_on = !rtap_on;
