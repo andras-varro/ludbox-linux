@@ -58,11 +58,11 @@ win() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "
 
 WORK="$(mktemp -d)"; CID="arca-build-$$"
 trap 'rm -rf "$WORK"; "$DOCKER" rm -f "$CID" >/dev/null 2>&1 || true' EXIT
-git -C "$REPO" rev-parse --verify -q "$COMMIT^{commit}" >/dev/null || { echo "no such commit: $COMMIT" >&2; exit 2; }
-SHA="$(git -C "$REPO" rev-parse "$COMMIT")"
-git -C "$REPO" update-ref refs/arca-build/head "$SHA"
-git -C "$REPO" bundle create "$WORK/repo.bundle" refs/arca-build/head >/dev/null 2>&1
-git -C "$REPO" update-ref -d refs/arca-build/head
+git -C "$(win "$REPO")" rev-parse --verify -q "$COMMIT^{commit}" >/dev/null || { echo "no such commit: $COMMIT" >&2; exit 2; }
+SHA="$(git -C "$(win "$REPO")" rev-parse "$COMMIT")"
+git -C "$(win "$REPO")" update-ref refs/arca-build/head "$SHA"
+git -C "$(win "$REPO")" bundle create "$(win "$WORK")/repo.bundle" refs/arca-build/head >/dev/null 2>&1
+git -C "$(win "$REPO")" update-ref -d refs/arca-build/head
 
 if [ "$FRESH" -eq 1 ]; then
     for v in arca-src arca-br arca-kb arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
