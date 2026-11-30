@@ -246,6 +246,9 @@ static void try_open(uint32_t now) {
     refresh_status();
     refresh_saved();
     load_scan();                              /* the daemon keeps its last scan */
+    /* A freshly started daemon with no saved network never scans on its own, so the
+     * cached list is empty: ask for a scan now; its SCAN-RESULTS event reloads the list. */
+    if (wifi_ctl_scan(&ctl) == 0) { scanning = true; scan_t0 = now; }
     poll_ms = now + WIFI_POLL_MS;
     dirty = true;
 }
