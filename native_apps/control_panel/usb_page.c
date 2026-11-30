@@ -115,6 +115,13 @@ static void usb_status(UsbState *s, bool ok, const char *fmt, ...) {
     }
 }
 
+/* The port re-probe is musb's (rw20's OTG controller).  A board without that
+ * driver (a Pi: xhci/dwc2) still gets the bus list, and RESCAN just re-reads
+ * it — a bus of only hubs is a quiet bus there, not a dead port. */
+static bool usb_has_musb(void) {
+    return access(USB_MUSB_DRIVER, F_OK) == 0;
+}
+
 static bool usb_recover_port(Framebuffer *fb, UsbState *s, bool once) {
     if (access(USB_MUSB_DRIVER, F_OK) != 0) {
         usb_status(s, false, "USB DRIVER NOT LOADED");
@@ -318,7 +325,7 @@ static CpPageResult usb_page_input(Config *cfg, int tx, int ty,
         state->scan_pending = false;
         state->poll_ms = now;
         usb_scan_bus(state);
-        if (usb_port_looks_dead(state)) {
+        if (usb_has_musb() && usb_port_looks_dead(state)) {
             state->recover_queued = true;
             state->recover_once = true;
             return CP_PAGE_FULLSCREEN;
@@ -353,7 +360,7 @@ static CpPageResult usb_page_input(Config *cfg, int tx, int ty,
         int prev_bus_cnt = state->bus_cnt;
         memcpy(prev_bus, state->bus, sizeof(prev_bus));
         usb_scan_bus(state);
-        if (usb_port_looks_dead(state)) {
+        if (usb_has_musb() && usb_port_looks_dead(state)) {
             state->recover_queued = true;
             state->recover_once = false;
             return CP_PAGE_FULLSCREEN;
@@ -399,5 +406,5 @@ const CpPage cp_usb_page = {
     .input          = usb_page_input,
     .focusables     = usb_page_focusables,
     .run_fullscreen = usb_page_run_fullscreen,
-    .rw20_only      = true,
+
 };

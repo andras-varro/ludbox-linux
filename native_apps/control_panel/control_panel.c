@@ -129,12 +129,10 @@ static int home_page_count;
 #define HOME_PAGE_COUNT home_page_count
 
 static void home_pages_select(void) {
-    bool rw20 = board_profile() == BOARD_RW20;
     CpCaps caps = cp_caps();
     home_page_count = 0;
     for (int i = 0; i < HOME_PAGE_MAX; i++) {
-        if ((rw20 || !all_home_pages[i]->rw20_only) &&
-            cp_caps_have(&caps, all_home_pages[i]->needs)) {
+        if (cp_caps_have(&caps, all_home_pages[i]->needs)) {
             home_pages[home_page_count++] = all_home_pages[i];
         }
     }
