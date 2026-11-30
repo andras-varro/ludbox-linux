@@ -72,7 +72,9 @@ for src in "${SCRIPT_DIR}"/drivers/*/; do
     make -C "$KERNEL_DIR" ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE M="${STAGE_DIR}/${name}" modules
     for ko in "${STAGE_DIR}/${name}"/*.ko; do
         cp "$ko" "$OUT_DIR/"
-        echo "built: ${OUT_DIR}/$(basename "$ko")  md5 $(md5sum "$ko" | cut -d' ' -f1)"
+        # DWARF names the build tree (checkout and work paths); the in-tree modules are stripped the same way
+        "${CROSS_COMPILE}strip" --strip-debug "$OUT_DIR/$(basename "$ko")"
+        echo "built: ${OUT_DIR}/$(basename "$ko")  md5 $(md5sum "$OUT_DIR/$(basename "$ko")" | cut -d' ' -f1)"
         BUILT_KOS+=("${OUT_DIR}/$(basename "$ko")")
         built=$((built + 1))
     done

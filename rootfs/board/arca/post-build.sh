@@ -65,6 +65,9 @@ for lvl in rc0.d rc6.d; do
 done
 mkdir -p "$TARGET/etc/rc1.d" "$TARGET/etc/rc2.d" "$TARGET/etc/rc3.d" "$TARGET/etc/rc4.d"
 
+# libstdc++'s gdb auto-load script names the Buildroot host tree (a build path); a unit has no gdb.
+rm -f "$TARGET"/usr/lib/libstdc++.so.*-gdb.py
+
 # /var layout: /var/volatile is a tmpfs (fstab); the rest of the volatile directories link
 # into it, /var/log is the log partition, and /run and /tmp follow /var. The skeleton makes
 # /run a real directory and /var/run a link to it, so both are replaced.
