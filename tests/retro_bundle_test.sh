@@ -8,7 +8,8 @@
 # out dir of placeholder *_libretro.so files (RETRO_OUT), so no cross-build is needed.
 # Checked: the bundle's manifest and its root/ tree name no excluded core, no .sys whose
 # core= is excluded and nothing under an excluded core's system-dir subfolder; and each
-# shipped core and .sys IS there.
+# shipped core and .sys IS there, including each core.<board>= core (group B), and a
+# core.<board> key naming no known board is refused (group D).
 #
 # ⚠️ NEGATIVE CONTROL: the same check is run on a sabotaged copy of the script with the
 # `vice` entry removed from IMAGE_EXCLUDE. It must report a leak; a checker that has
@@ -44,10 +45,10 @@ for so in ep128emu_core_libretro.so fuse_libretro.so vice_x64_libretro.so; do
     t "A2 IMAGE_EXCLUDE names $so" grep -q ":$so:" <<<"$EXCL"
 done
 
-# Fake out dir: one placeholder per core the .sys files name, plus the unlisted snes9x2005.
+# Fake out dir: one placeholder per core the .sys files name (core= and core.<board>=), plus the unlisted snes9x2005.
 OUT="$TMP/out"; mkdir -p "$OUT"
 for sys in "$REPO_DIR"/retro/systems/*.sys; do
-    c=$(sed -n 's/^core=//p' "$sys" | tr -d '\r'); printf 'x\n' > "$OUT/$c"
+    for c in $(sed -n 's/^core\(\.[a-z0-9]*\)\{0,1\}=//p' "$sys" | tr -d '\r'); do printf 'x\n' > "$OUT/$c"; done
 done
 printf 'x\n' > "$OUT/snes9x2005_libretro.so"
 
@@ -86,6 +87,15 @@ for sys in "$REPO_DIR"/retro/systems/*.sys; do
     [ -e "$TMP/b1/root/home/root/data/retro/systems/$(basename "$sys")" ] || missing="$missing $(basename "$sys")"
 done
 t "B3 every other core and its .sys is in the bundle (missing:$missing)" test -z "$missing"
+nboard=0; missing=""
+for sys in "$REPO_DIR"/retro/systems/*.sys; do
+    for c in $(sed -n 's/^core\.[a-z0-9]*=//p' "$sys" | tr -d '\r'); do
+        nboard=$((nboard + 1))
+        [ -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || missing="$missing $c"
+    done
+done
+t "B3b the .sys files name at least one core.<board> core" test "$nboard" -gt 0
+t "B3c every core.<board> core is in the bundle (missing:$missing)" test -z "$missing"
 t "B4 retro.list and retro.md5 agree" test "$(wc -l < "$TMP/b1/manifest.d/retro.list")" -eq "$(wc -l < "$TMP/b1/manifest.d/retro.md5")"
 t "B5 cores are declared 755" grep -q "^755 .*/cores/" "$TMP/b1/manifest.d/retro.list"
 
@@ -103,6 +113,16 @@ stage "$SAB/retro/build-and-deploy.sh" "$TMP/b2" || true
 L2="$(leaks "$TMP/b2")"
 case "$L2" in *vice_x64*) ok "C2 the checker reports the leaked VICE core ($(printf '%s' "$L2" | tr '\n' ';'))" ;;
     *) bad "C2 the checker did not report the leaked VICE core: '$L2'" ;; esac
+
+echo "D. a core.<board> key naming no known board is refused"
+SAB3="$TMP/sab3"; mkdir -p "$SAB3/retro" "$SAB3/lib"
+cp "$REPO_DIR"/lib/*.sh "$SAB3/lib/"
+cp -r "$REPO_DIR/retro/systems" "$REPO_DIR/retro/system" "$REPO_DIR/retro/backup.d" "$SAB3/retro/"
+cp "$SUBJECT" "$SAB3/retro/build-and-deploy.sh"
+printf 'core.rpi5=snes9x2005_libretro.so\n' >> "$SAB3/retro/systems/snes.sys"
+stage "$SAB3/retro/build-and-deploy.sh" "$TMP/b3"; b3rc=$?
+t "D1 --bundle exits non-zero" test "$b3rc" -ne 0
+t "D2 and names the key (log: $(tr '\n' ' ' < "$TMP/b3.log" | cut -c1-160))" grep -q 'core.rpi5 names no board' "$TMP/b3.log"
 
 echo ""
 echo "  $PASS passed, $FAIL failed, $((PASS + FAIL)) total"

@@ -17,7 +17,7 @@
 #     <ip>          unit IPv4 address; deploys as root over SSH key auth
 #     --no-build    skip the build; deploy what is already in the out dir
 #     --no-pgo      build vice plain -O2 even if a profile exists (see pgo-vice.sh)
-#     core ...      build only these (default: all). Ids: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive
+#     core ...      build only these (default: all). Ids: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive
 #     --bundle <dir>  build (unless --no-build), then stage the shipped cores, their .sys files and
 #                   their system-dir files under <dir>/root/ with a declared-mode manifest, for
 #                   release.sh and rootfs/commission-offline.sh. No device, no SSH. Leaves out
@@ -26,7 +26,7 @@
 # Runs in WSL, because the cores are cross-built there:
 #   wsl.exe -e bash -lc "cd /mnt/c/work/roomwizard && retro/build-and-deploy.sh <ip>"
 #
-# Steps: build (retro/build-cores.sh, unless --no-build) -> check that every core=
+# Steps: build (retro/build-cores.sh, unless --no-build) -> check that every core= and core.<board>=
 # named in retro/systems/*.sys exists in the out dir -> SSH gate -> replace the test
 # symlinks in cores/ (they point into retro-bench; only the links are removed, never
 # their targets) -> copy every *_libretro.so from the out dir, every *.sys, and every
@@ -59,6 +59,8 @@ IMAGE_EXCLUDE=(
 . "$REPO_ROOT/lib/arca-ssh.sh"
 # shellcheck source=../lib/arca-bundle.sh
 . "$REPO_ROOT/lib/arca-bundle.sh"
+# shellcheck source=../lib/arca-board.sh
+. "$REPO_ROOT/lib/arca-board.sh"
 
 usage() {
     cat <<'EOF'
@@ -71,7 +73,7 @@ Usage: retro/build-and-deploy.sh <ip> [--no-build] [--no-pgo] [core ...]
                 (default ~/retro-build/out, or $RETRO_OUT).
   --no-pgo      Build vice plain -O2 even if a PGO profile exists (retro/pgo-vice.sh).
   core ...      Build only these cores (default: all). Ids: ep128emu-core fuse
-                fceumm vice mame2003-plus snes9x2002 snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive. Not allowed with --no-build.
+                fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive. Not allowed with --no-build.
 
   --bundle <dir>  Stage the shipped cores, their .sys files and system-dir files under
                 <dir>/root/ with a declared-mode manifest (what release.sh and
@@ -90,6 +92,20 @@ EOF
 
 ts()  { echo "[$(date '+%H:%M:%S')] $*"; }
 die() { echo "[$(date '+%H:%M:%S')] ✗ $*" >&2; exit 1; }
+
+# sys_board_cores FILE: BOARD_CORES = the core.<board>= values of a .sys (the core the picker
+# runs on that board instead of core=); a board not in ARCA_BOARDS is refused.
+sys_board_cores() {
+    local k v name
+    name=$(basename "$1")
+    BOARD_CORES=()
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+        case "$k" in core.*) ;; *) continue ;; esac
+        arca_board_known "${k#core.}" || die "$name: $k names no board in ARCA_BOARDS ($ARCA_BOARDS)"
+        [ -n "${v%$'\r'}" ] || die "$name: $k is empty"
+        BOARD_CORES+=("${v%$'\r'}")
+    done < "$1"
+}
 
 # ── arguments ───────────────────────────────────────────────────────────────
 if [ $# -eq 0 ]; then usage >&2; exit 1; fi
@@ -141,8 +157,9 @@ fi
 
 # ── 1b. --bundle: stage the shipped subset and stop ─────────────────────────
 # The core file is a shipped core when it is not in IMAGE_EXCLUDE and a .sys names it;
-# a .sys ships when its core ships; a system-dir file ships unless it sits under an
-# excluded core's subfolder. snes9x2005 has no .sys, so it is built but not staged.
+# a .sys ships when its core ships, and its core.<board> cores ship with it (an excluded one
+# is refused, not dropped: the system would vanish on that board); a system-dir file ships
+# unless it sits under an excluded core's subfolder. snes9x2005 has no .sys, so it is built but not staged.
 # The cores were gated for sdiv/udiv by build-cores.sh at build time, on the unstripped
 # object; the stripped copy cannot be judged again.
 if [ -n "$BUNDLE_DIR" ]; then
@@ -160,15 +177,21 @@ if [ -n "$BUNDLE_DIR" ]; then
         core=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
         [ -n "$core" ] || die "$(basename "$sys") has no core= line"
         is_excluded_so "$core" && { ts "image excludes $(basename "$sys") (core $core)"; continue; }
-        [ -f "$OUT/$core" ] || die "$(basename "$sys") names $core, which is not in $OUT (build it: drop --no-build)"
+        sys_board_cores "$sys"
+        for c in "$core" ${BOARD_CORES[@]+"${BOARD_CORES[@]}"}; do
+            is_excluded_so "$c" && die "$(basename "$sys") names $c for a board, and IMAGE_EXCLUDE leaves it out"
+            [ -f "$OUT/$c" ] || die "$(basename "$sys") names $c, which is not in $OUT (build it: drop --no-build)"
+        done
         arca_bundle_add "$BUNDLE_DIR" retro 644 "$sys" "$REMOTE_DIR/systems/$(basename "$sys")" \
             || die "staging failed: $(basename "$sys")"
         n_sys=$((n_sys + 1))
-        if [ -z "${staged_so[$core]:-}" ]; then
-            staged_so[$core]=1
-            arca_bundle_add "$BUNDLE_DIR" retro 755 "$OUT/$core" "$REMOTE_DIR/cores/$core" \
-                || die "staging failed: $core"
-        fi
+        for c in "$core" ${BOARD_CORES[@]+"${BOARD_CORES[@]}"}; do
+            if [ -z "${staged_so[$c]:-}" ]; then
+                staged_so[$c]=1
+                arca_bundle_add "$BUNDLE_DIR" retro 755 "$OUT/$c" "$REMOTE_DIR/cores/$c" \
+                    || die "staging failed: $c"
+            fi
+        done
     done
     [ "${#staged_so[@]}" -gt 0 ] || die "no shipped core staged"
     if [ -d "$SCRIPT_DIR/system" ]; then
@@ -206,7 +229,10 @@ fi
 for sys in "${SYSS[@]}"; do
     core=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
     [ -n "$core" ] || die "$(basename "$sys") has no core= line"
-    [ -f "$OUT/$core" ] || die "$(basename "$sys") names $core, which is not in $OUT (build it: drop --no-build)"
+    sys_board_cores "$sys"
+    for c in "$core" ${BOARD_CORES[@]+"${BOARD_CORES[@]}"}; do
+        [ -f "$OUT/$c" ] || die "$(basename "$sys") names $c, which is not in $OUT (build it: drop --no-build)"
+    done
 done
 
 # ── 3. reachability ─────────────────────────────────────────────────────────

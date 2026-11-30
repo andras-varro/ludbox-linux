@@ -1,5 +1,7 @@
-# Retro station system definition; keys: name core exts opts roms video (see native_apps/retro_picker/retro_picker.c)
+# Retro station system definition; keys: name core core.<board> exts opts roms video (see native_apps/retro_picker/retro_picker.c)
 name=SNES
 core=snes9x2002_libretro.so
+# The ARM tile and mode 7 renderers in core= segfault on a Raspberry Pi 4 (retro/README.md, Cores, build notes and options).
+core.rpi4=snes9x2002_noasm_libretro.so
 exts=sfc,smc,swc,fig,bs,st,zip
 video=overlay
