@@ -7,8 +7,10 @@ BR2_ARM_FPU_NEON=y
 BR2_ARM_INSTRUCTIONS_THUMB2=y
 
 BR2_DL_DIR="$(HOME)/br-dl"
-# Keep the symbol table: native_apps/check-arm-safe.sh cannot judge a stripped binary.
-# BR2_STRIP_strip is not set
+# Strip the target (BR2_STRIP_strip is the default): unstripped libgcc/glibc carry build paths.
+# native_apps/check-arm-safe.sh cannot judge a stripped binary, so gate unstripped build output.
+BR2_STRIP_strip=y
+BR2_REPRODUCIBLE=y
 
 # Internal glibc toolchain; headers are the 7.3.4 tree of the image kernel. Buildroot 2025.02 has no
 # series choice above 6.12, so "6.12.x or later" is the closest option (it sets AT_LEAST_6_12, and
