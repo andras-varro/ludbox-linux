@@ -50,8 +50,8 @@ expect "missing key refused" 1 "$TOOL" verify "$T/nokey.pem" "$T/asset" "$T/asse
 echo "key with leading comment:"
 { echo "# a comment"; cat "$T/p1.pem"; } > "$T/p1c.pem"
 [ -n "${ARCA_SIGTOOL:-}" ] || expect "commented pubkey file accepted" 0 "$TOOL" verify "$T/p1c.pem" "$T/asset" "$T/asset.sig"
-DEV="$ROOT/device-files/update-pubkey-dev.pem"
-expect "the committed dev key does not verify a foreign signature" 1 "$TOOL" verify "$DEV" "$T/asset" "$T/asset.sig"
+DEV="$ROOT/device-files/update-pubkey.pem"
+expect "the committed release key does not verify a foreign signature" 1 "$TOOL" verify "$DEV" "$T/asset" "$T/asset.sig"
 echo
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_sigtool_test: PASS"; else echo "arca_sigtool_test: $fail FAILED"; fi
