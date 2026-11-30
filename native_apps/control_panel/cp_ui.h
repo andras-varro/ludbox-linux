@@ -88,12 +88,12 @@ int draw_info_row_at(Framebuffer *fb, int y, const char *label,
 int read_file_line(const char *path, char *buf, size_t len);
 
 /* A full-screen tester's frame: title, status, optional progress (-1 = none),
- * "TOUCH TO RETURN".  Swaps the framebuffer itself. */
+ * and how to leave (touch only where there is a touchscreen).  Swaps the framebuffer itself. */
 void draw_test_screen(Framebuffer *fb, const char *title,
                       const char *status, int progress);
 
-/* One poll; true on a press, with its position — or on Esc/Backspace (or a
- * pad's Start/Select), with x = y = -1, so every full-screen test that waits
+/* One poll; true on a press, with its position — or on any key cp_key_step() reads (Esc, Enter, a
+ * pad button), with x = y = -1, so every full-screen test that waits
  * on it also leaves by keyboard. */
 bool check_touch(TouchInput *touch, int *x, int *y);
 

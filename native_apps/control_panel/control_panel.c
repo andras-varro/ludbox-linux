@@ -888,7 +888,9 @@ void draw_test_screen(Framebuffer *fb, const char *title,
         char p[16]; snprintf(p, sizeof(p), "%d%%", progress);
         text_draw_centered(fb, fb->width / 2, by + 20, p, COLOR_WHITE, 2);
     }
-    text_draw_centered(fb, fb->width / 2, fb->height - 80, "TOUCH TO RETURN", RGB(136,136,136), 2);
+    text_draw_centered(fb, fb->width / 2, fb->height - 80,
+                       cp_caps().touch ? "TOUCH OR ESC TO RETURN" : "ENTER OR ESC TO RETURN",
+                       RGB(136,136,136), 2);
     fb_swap(fb);
 }
 
@@ -897,7 +899,7 @@ bool check_touch(TouchInput *touch, int *x, int *y) {
         TouchState ts = touch_get_state(touch);
         if (ts.pressed) { *x = ts.x; *y = ts.y; return true; }
     }
-    if (cp_key_back()) { *x = *y = -1; return true; }
+    if (cp_key_step() != CP_KEY_NONE) { *x = *y = -1; return true; }   /* Enter/A too: the hint names it */
     return false;
 }
 
