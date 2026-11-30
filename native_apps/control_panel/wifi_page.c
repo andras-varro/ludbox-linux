@@ -90,12 +90,42 @@ static void btn(Button *b, int x, int y, int w, int h, const char *t, uint32_t b
     button_init_full(b, x, y, w, h, t, bg, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, scale);
 }
 
+/* list_view has no lock glyph, so a secured row carries a 12x12 padlock as its
+ * icon.  X is ink; every other pixel is 0xFFFFFFFF, the sprite's colour key. */
+#define LOCK_PX 12
+static const char *const lock_art[LOCK_PX] = {
+    "....XXXX....",
+    "...X....X...",
+    "...X....X...",
+    "...X....X...",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXX..XXX..",
+    "..XXX..XXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+    "..XXXXXXXX..",
+};
+static uint32_t lock_px[LOCK_PX * LOCK_PX];
+static LvIcon lock_icon = { lock_px, LOCK_PX, LOCK_PX };
+static bool lock_ready;
+
+static void lock_icon_init(void) {
+    if (lock_ready) return;
+    for (int y = 0; y < LOCK_PX; y++)
+        for (int x = 0; x < LOCK_PX; x++)
+            lock_px[y * LOCK_PX + x] = lock_art[y][x] == 'X' ? RGB(200, 200, 210) : 0xFFFFFFFF;
+    lock_ready = true;
+}
+
 static int src_count(void *ctx) { (void)ctx; return nnets; }
 static void src_row(void *ctx, int i, LvRow *out) {
     (void)ctx;
     out->title  = nets[i].ssid;
     out->detail = details[i];
     out->glyph  = LV_GLYPH_BLANK;
+    if (nets[i].sec != WIFI_SEC_OPEN) { lock_icon_init(); out->icon = &lock_icon; }
     if (!wifi_sec_supported(nets[i].sec)) out->flags = LV_ROW_DIM;
 }
 
