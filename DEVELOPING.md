@@ -78,7 +78,7 @@ it refuses to run there rather than report a host that cannot build anything. Th
 dependencies are not its job and install themselves.
 
 Measured in this project's WSL (2026-09-06; cross-compilers 2026-09-29): `shellcheck` 0.7.0, `gh`, `sfdisk`, `cmake`, `bc`, `bison`, `flex`, `git-lfs`, `python3` with `PIL` 10.4.0, and both cross-compilers (`arm-linux-gnueabi-*` soft-float for native apps and ScummVM, `arm-linux-gnueabihf-*` for `vnc_client`), 9.4.0 each. None of it is in Git Bash (`CLAUDE.md`, *Working from this host*).
-A neutral host with nothing of ours on it: `build-env/Dockerfile` (Ubuntu 20.04, user `build`) installs the package set through this script alone; its header has the build, run and cache-fill steps. A clean-container build found `gawk`, `openssh-client`, `kmod`, `pkg-config`, `unzip`, `rsync`, `cpio`, `perl`, `dosfstools` and `gcc-10` missing, so the script now lists them, and without root or `sudo` it fails instead of installing nothing.
+A clean-container build (`build-env/`, see *Release prerequisites* below) found `gawk`, `openssh-client`, `kmod`, `pkg-config`, `unzip`, `rsync`, `cpio`, `perl`, `dosfstools` and `gcc-10` missing, so the script now lists them, and without root or `sudo` it fails instead of installing nothing.
 
 ```bash
 ./setup-build-env.sh --install-deps --scummvm
@@ -122,9 +122,10 @@ which `./deploy-all.sh <ip>` works (or the menu item *First boot of an imaged ca
 both shells** (Git Bash and WSL keep separate `known_hosts`): `ssh-keygen -R <ip>` and `wsl.exe -e bash -lc "ssh-keygen -R <ip>"`. ⚠️ **A reflash also
 wipes `/home/root/data`** (settings, scores, touch calibration, ScummVM saves) — export it first (Control Panel → Backup, or the archive `provision.sh` takes: `lib/CLAUDE.md`).
 
-A publish is refused without its source offer: `./release.sh --tag <tag> --source-offer [--image <img>]... [--source-out <dir>]` publishes the bundle,
-`ludbox-source-<tag>.tar`, its `.sha256` and the images under one tag. `--image` needs it too. The offer (`rootfs/make-source-offer.sh`) is
+A publish is refused without its source offer: `./release.sh --tag <tag> --source-offer [--image <img>]... [--source-out <dir>]` publishes the bundle, `ludbox-source-<tag>.tar`, its `.sha256` and the images under one tag. `--image` needs it too. The offer (`rootfs/make-source-offer.sh`) is
 assembled after the host gate and before the component builds; `--stage-only --source-offer` makes a development offer (`--allow-dev`: dirty tree or unpushed commit accepted; the name gets `-dev` only on a dirty tree).
+
+**Release prerequisites and update signing.** `release.sh` runs `tests/leak_gate.sh` over what it builds and refuses on a leak or when the gate cannot judge (exit 2, e.g. no deny file). The gate reads a local, uncommitted deny file, by default `~/.config/arca/leak-deny.txt` in WSL (`ARCA_LEAK_DENY` overrides it; format in the `leak_gate.sh` header): create it before the first release and never commit it. For a build with nothing of the dev host in it use the neutral Docker image, `build-env/run.sh` (steps in the `build-env/Dockerfile` header). The signed update asset `ludbox-update-<board>.tar.gz(+.sig)` needs `ARCA_UPDATE_SIGNING_KEY=<pem>` (the private key file) in the environment; with neither it nor `--unsigned-update`, `release.sh` refuses before building. `--unsigned-update` builds an asset that devices refuse, and cannot be combined with a key or published (`--tag`). Devices verify against `device-files/update-pubkey-dev.pem`, a development key: ⚠️ **replace it with the public half of your own key before a real release.**
 
 ### Delivering a unit on a Raspberry Pi 4 (board `rpi4`)
 

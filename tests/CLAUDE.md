@@ -268,6 +268,9 @@ meant to catch**.
 
 ## The holes each suite has, named
 
+- ⚠️ **`leak_gate.sh` is only as good as its deny file and its arguments.** The tokens live in WSL `~/.config/arca/leak-deny.txt` (`ARCA_LEAK_DENY`), outside the repo, and are never read into a doc, a log or a message; the gate prints labels and counts, and `--self-test` uses a fixture deny file. **Run it with artifact paths relative to the output directory, from inside it**: an absolute `/mnt/c/...` path makes the `MNT_PATH` and `BUILD_TREE` patterns match every file. It cannot see a compressed member inside a tar or an ext4 image's compressed blocks (header).
+- **`arca_release_test.sh` group G builds the signed update asset** `ludbox-update-rw20.tar.gz(+.sig)` and runs it end to end through `device-files/arca-update` into a temp root; **`arca_update_test.sh`** drives `arca-update` with fakes for the fetcher, the signature tool, the backup engine and `reboot`, and its `tar` shim refuses `-z` because the units' BusyBox tar has none (measured on both boards). **`arca_sigtool_test.sh`** grades `arca_sigtool` (good signature accepted; flipped byte, wrong key, truncated or empty input refused).
+- ⚠️ **`arca-update` ends in a global `sync`, which hangs under WSL** (measured 2026-11-30): it blocks on the `/mnt/c` 9p mount (wchan `request_wait_answer`) and held the whole gate to its timeout. Any test that runs `arca-update` must put a no-op `sync` first on `PATH`, as both suites above do.
 - ⚠️ **`arca_provision_test.sh` group E cannot see the copy step and never could.** It compares two
   *plans* through `arca_provision_canonical`; a dry run copies nothing, and the offline executor has no
   `scp` to be compared against — which is how a one-of-eight install defect shipped past 94 green
