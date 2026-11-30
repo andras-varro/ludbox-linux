@@ -201,7 +201,8 @@ static void free_games(void) { free(g_games); g_games = NULL; g_ngames = 0; }
 
 /* Is `name` listed by a .m3u playlist in dir?  A playlist is one game with several
  * disks/sides; the disks it lists are not offered on their own (the playlist is).
- * Lines are matched by file name only, '#' lines and blanks are skipped. */
+ * Lines are matched by file name only, '#' lines and blanks are skipped.
+ * Called only for a system whose exts lists m3u: elsewhere a playlist is not a game, so hides nothing. */
 static int listed_by_m3u(const char *dir, const char *name)
 {
     DIR *d = opendir(dir);
@@ -249,7 +250,7 @@ static int scan_games(const System *s, int sidx, Game **out)
             copy_str(dir, sizeof dir, full);
             if (!pick_in_folder(s->exts, dir, e->d_name, full, sizeof full)) continue;
         } else if (!S_ISREG(st.st_mode) || !ext_rank(s->exts, e->d_name) ||
-                   listed_by_m3u(s->roms, e->d_name)) {
+                   (ext_rank(s->exts, "x.m3u") && listed_by_m3u(s->roms, e->d_name))) {
             continue;
         }
         if (n == cap) {
