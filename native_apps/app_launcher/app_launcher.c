@@ -38,6 +38,7 @@
 #include "common/top_bar.h"
 #include "common/product.h"
 #include "common/board.h"
+#include "common/hidden_apps.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -282,11 +283,25 @@ static int scan_apps(Launcher *l) {
         return 0;
     }
 
+    /* hidden_apps (hidden_apps.h): manifests the user switched off on the Control
+     * Panel's Apps page.  Read here, on every scan, so a change made in a child
+     * shows when it exits (launch_app rescans) with no restart. */
+    Config cfg;
+    config_init(&cfg);
+    config_load(&cfg);
+    const char *hidden = config_get(&cfg, HIDDEN_APPS_KEY, "");
+
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && l->app_count < MAX_APPS) {
         const char *name = ent->d_name;
         int len = (int)strlen(name);
         if (len < 5 || strcmp(name + len - 4, ".app") != 0) continue;
+
+        char stem[64];
+        if (hidden_apps_stem(name, stem, sizeof stem) && hidden_apps_hides(hidden, stem)) {
+            LOG_INFO(&l->logger, "Hidden (hidden_apps): %s", stem);
+            continue;
+        }
 
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", APPS_DIR, name);

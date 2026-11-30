@@ -105,6 +105,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 | USB | The devices on the USB port; RESCAN revives a port that came up dead. |
 | Bluetooth | Scan, pair, connect, remove; use a headset for audio. Needs a USB Bluetooth adapter, since the unit has no radio. Tested with the TRENDnet TWB-107UB; other adapters are [unverified]. |
 | Wi-Fi | Switch it on (needs a Wi-Fi adapter; shown off with NO WI-FI ADAPTER on the display unit), pick a network from the scanned list (a padlock marks a secured one) and CONNECT with its password on the masked on-screen keyboard (SHOW reveals it); DISCONNECT and FORGET. WPA2/WPA3 personal only. Off at first boot; RESET DEFAULTS keeps saved networks. |
+| Apps | One row per launcher app, tap to switch SHOWN or HIDDEN; a hidden app has no tile (the launcher rescans when the Control Panel closes). The Control Panel itself cannot be hidden. RESET DEFAULTS shows every app again. |
 | Input | Touch calibration and diagnostics; keyboard, mouse and pad testers; which pad is player 1 to 4. |
 | Network | Gateway, DNS, and each interface's state, IP address and MAC. |
 | SSH | Remote login: mode, root login, root password, host name. |

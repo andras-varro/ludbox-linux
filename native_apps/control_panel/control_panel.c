@@ -112,6 +112,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_usb_page,
     &cp_bluetooth_page,
     &cp_wifi_page,
+    &cp_apps_page,
     &cp_input_page,
     &cp_network_page,
     &cp_ssh_page,
