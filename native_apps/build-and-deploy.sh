@@ -367,6 +367,12 @@ $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_l
 # timezone with it; libc only (links nothing from common/).
 $CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
 
+# The on-device updater tools (no UI, links no framebuffer): arca_fetch downloads one https URL
+# with bounded redirects; arca_sigtool is verify-only here (its signing half is -DARCA_SIGNER,
+# host only). Both link libssl/libcrypto the way ludfin does; http.o is built above.
+$CC "${WARN[@]}" -O2 -I. -Icommon update/arca_fetch.c common/http_fetch.c build/http.o -o build/arca_fetch "${SSL_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon "${SSL_CFLAGS[@]}" update/arca_sigtool.c -o build/arca_sigtool "${SSL_LIBS[@]}"
+
 # The terminal: /bin/login in a pty, drawn with libvterm.  The one binary with
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
 # tests/term_keymap_test.c).  -lvterm goes after the objects that need it.
@@ -448,7 +454,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country)
+                wifi_country arca_fetch arca_sigtool)
 
 echo ""
 echo "Build sizes:"

@@ -79,13 +79,14 @@ typedef struct {
     int    status;          /**< the status code once the status line is parsed, else 0 */
     long   content_length;  /**< -1 when the reply carries none                          */
     bool   chunked;         /**< a Transfer-Encoding naming "chunked" was seen           */
+    char   location[1100];  /**< the Location header value, "" when absent or too long to keep  */
     /* parser state — private */
     size_t total;           /**< head bytes consumed so far                              */
     size_t line_len;
     bool   have_status;
     bool   overlong;        /**< the current line has outrun line[]; only its prefix is kept */
     int    sticky;          /**< the terminal result once reached, so later pushes are inert */
-    char   line[256];       /**< the current line, or the prefix of a longer one          */
+    char   line[1280];      /**< the current line, or the prefix of a longer one (a CDN redirect runs ~700 bytes) */
 } HttpHead;
 
 typedef enum {

@@ -181,6 +181,7 @@ CTEST_ROWS=(
     "icons_test|-I common|common/icons.c common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "http_test|-I common -fsanitize=undefined|common/http.c|-lssl -lcrypto"
     "http_tls_test|-I common -fsanitize=undefined|common/http.c|-lssl -lcrypto"
+    "http_fetch_test|-I common -fsanitize=undefined|common/http_fetch.c common/http.c|-lssl -lcrypto"
     "input_config_test|-I common|common/input_scan.c"
     "input_scan_test|-I common|common/input_scan.c"
     "input_slots_test|-I common|common/input_slots.c"

@@ -162,6 +162,9 @@ static int head_line(HttpHead *h, const char *l, size_t n)
         h->content_length = val;
     } else if (ieq(l, nl, "transfer-encoding")) {
         if (contains_chunked(v, vn)) h->chunked = true;
+    } else if (ieq(l, nl, "location")) {
+        /* kept whole or not at all: a truncated URL must never be followed */
+        if (vn < sizeof(h->location)) { memcpy(h->location, v, vn); h->location[vn] = 0; }
     }
     return 0;
 }
