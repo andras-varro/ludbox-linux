@@ -14,7 +14,8 @@
  *   H  every field: silence never raises the image maximum
  *   I  FFT peak lands on a bin-centred sine;  J  pal_mix endpoints
  *   K  200 scene changes: field, wave, palette each differ from the previous
- *   L  beat: pulsed tone >= 3, steady <= 2;  N  beat flash off (default) never lifts the palette, on does;  M  host ms per step/map chunk < 2 (skip: -DJF_VISU_NO_TIMING_ASSERT) */
+ *   L  beat: pulsed tone >= 3, steady <= 2;  N  beat flash off (default) never lifts the palette, on does;  M  host ms per step/map chunk < 2 (skip: -DJF_VISU_NO_TIMING_ASSERT)
+ *   R  jf_visu_seed: different seeds start on different scenes, one seed repeats its next scene */
 #include "jf_visu.h"
 
 #include <stdio.h>
@@ -520,9 +521,33 @@ static void group_q(void) {
     }
 }
 
+/* R  seed: different seeds start on different scenes (a fixed seed made every launch the same) */
+static void group_r(void) {
+    JfVisu v; int distinct = 0, f0 = -1, w0 = -1, p0 = -1;
+    for (uint32_t s = 1; s <= 16; s++) {
+        memset(&v, 0, sizeof v);
+        if (!jf_visu_init(&v, 80, 48)) { CHECK(0, "R init"); return; }
+        jf_visu_seed(&v, s * 2654435761u);
+        int f, w, p; jf_visu_scene(&v, &f, &w, &p);
+        if (s == 1) { f0 = f; w0 = w; p0 = p; } else if (f != f0 || w != w0 || p != p0) distinct++;
+        jf_visu_free(&v);
+    }
+    CHECK(distinct >= 8, "R: only %d of 15 seeds start on a scene other than seed 1's", distinct);
+    int a[3], b[3];
+    for (int k = 0; k < 2; k++) {
+        memset(&v, 0, sizeof v);
+        jf_visu_init(&v, 80, 48); jf_visu_seed(&v, 12345u);
+        jf_visu_next_scene(&v, 0);
+        for (uint32_t t = 0; t < 40; t++) { int16_t s[64] = {0}; jf_visu_step(&v, s, 64, t * 10u); }
+        int *o = k ? b : a; jf_visu_scene(&v, &o[0], &o[1], &o[2]);
+        jf_visu_free(&v);
+    }
+    CHECK(a[0] == b[0] && a[1] == b[1] && a[2] == b[2], "R: one seed gave two different next scenes");
+}
+
 int main(void) {
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
-    group_g(); group_h(); group_i(); group_j(); group_k(); group_l(); group_n(); group_o(); group_p(); group_q(); group_m();
+    group_g(); group_h(); group_i(); group_j(); group_k(); group_l(); group_n(); group_o(); group_p(); group_q(); group_r(); group_m();
     printf("jf_visu_test: %s (%d failure(s))\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

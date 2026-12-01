@@ -531,3 +531,9 @@ int jf_visu_pace(JfVisuPace *p, int frame_ms) {
     p->sum = p->cnt = 0;
     return p->n;
 }
+
+void jf_visu_seed(JfVisu *v, uint32_t seed) {
+    v->rng = seed;
+    int f = (int)(rnd(v) % JF_VISU_NFIELDS), w = (int)(rnd(v) % JF_VISU_NWAVES), p = (int)(rnd(v) % JF_VISU_NPALS);
+    jf_visu_set_scene(v, f, w, p);
+}

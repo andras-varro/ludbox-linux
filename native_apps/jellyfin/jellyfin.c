@@ -437,7 +437,7 @@ int main(int argc, char *argv[])
             jf_visu_pace_init(&visu_pace, app.login.visu_detail, (int)fb.width);
             visu_n = visu_pace.n; visu_frames = 0; visu_ms_sum = 0;
             visu_on = jf_visu_init(&visu, jf_visu_side((int)fb.width, visu_n), jf_visu_side((int)fb.height, visu_n));
-            if (visu_on) { visu_t0 = now; touch_set_hide_multi(&touch, true); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
+            if (visu_on) { jf_visu_seed(&visu, (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)now ^ ((uint32_t)getpid() << 16)); visu_t0 = now; touch_set_hide_multi(&touch, true); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
             if (!visu_on) {
                 fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; vis = false;
                 fb_set_native(&fb, false);
@@ -484,7 +484,7 @@ int main(int argc, char *argv[])
                 jf_visu_free(&visu);
                 visu_n = nn;
                 visu_on = jf_visu_init(&visu, jf_visu_side((int)fb.width, nn), jf_visu_side((int)fb.height, nn));
-                if (visu_on) { jf_visu_set_scene(&visu, sf, sw, sp); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
+                if (visu_on) { jf_visu_seed(&visu, (uint32_t)time(NULL) * 2654435761u ^ (uint32_t)now); jf_visu_set_scene(&visu, sf, sw, sp); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
                 else { fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; touch_set_hide_multi(&touch, false); fb_set_native(&fb, false); touch_set_screen_size(&touch, fb.width, fb.height); pointer_invalidate(&ptr); continue; }
             }
             if (now - visu_t0 < TWO_FINGER_HINT_MS) {   /* the exit hint: drawn into the back buffer, then copied over the front one (the present above bypasses it) */

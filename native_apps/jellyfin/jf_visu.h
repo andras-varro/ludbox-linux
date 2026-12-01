@@ -106,6 +106,9 @@ int jf_visu_beats(const JfVisu *v);
 void jf_visu_scene(const JfVisu *v, int *field, int *wave, int *pal);
 /* which: 0 = active map, 1 = the one under construction */
 void jf_visu_map_peek(const JfVisu *v, int which, const uint32_t **off, const uint32_t **wgt);
+/* reseed the scene chooser and pick a random starting scene (init uses a fixed seed, so every
+ * launch would otherwise start on the same scene and walk the same sequence) */
+void jf_visu_seed(JfVisu *v, uint32_t seed);
 /* force a scene now: field map rebuilt whole into the active map, palette instant */
 void jf_visu_set_scene(JfVisu *v, int field, int wave, int pal);
 /* the beat flash (palette lift + thicker wave on a beat): off by default, beats are still detected and counted */
