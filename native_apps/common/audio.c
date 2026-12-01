@@ -445,7 +445,7 @@ bool audio_pump_active(const Audio *audio)
 }
 
 /** 20 ms.  Comfortably under both the continuous stream's measured service
- *  ceiling (~55 ms, ../SYSTEM_ANALYSIS.md#34-audio gotcha 5) and
+ *  ceiling (~55 ms, ../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways gotcha 5) and
  *  AUDIO_PUMP_LEAD_MS.  ⚠️ Not the measured ceiling itself: servicing exactly at
  *  a ceiling has no margin for the loop's own work, and this is a diagnostic hold
  *  rather than a render loop — the cost of servicing three times more often than

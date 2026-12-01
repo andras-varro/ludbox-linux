@@ -44,7 +44,7 @@
  *   ms row     the minimum audible tone.  Same 880 Hz tone at 5 / 10 / 20 / 40 /
  *              60 / 100 ms.  Walk up the row and note the shortest one you can
  *              hear.  Nothing clamps a tone's length; what the old floor really
- *              was is ../SYSTEM_ANALYSIS.md#34-audio gotcha 6.  Each stimulus is
+ *              was is ../../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways gotcha 6.  Each stimulus is
  *              chosen by the operator, so it is self-identifying by construction —
  *              no marker clicks needed.
  *   sample row `WAV 1` / `WAV 2` / `W STOP` / `SFX` / `INH 622` — the sample voice,

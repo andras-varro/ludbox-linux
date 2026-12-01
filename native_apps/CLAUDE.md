@@ -765,7 +765,7 @@ These rules, each of which is a way to get this wrong:
 
 - ⚠️ **The lead is measured in DEVICE PERIODS, never in milliseconds alone.** `audio_pump_lead_frames()` takes
   the period off the device, floors the lead at `AUDIO_PUMP_LEAD_PERIODS` (3) of them and rounds **up** (why
-  three, and what a shorter lead sounds like: [§3.4](../SYSTEM_ANALYSIS.md#34-audio) gotcha 5). ⚠️ **The lead
+  three, and what a shorter lead sounds like: [gotcha 5](../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways)). ⚠️ **The lead
   is also the latency ceiling** — ~139 ms on the shim's 46 ms period; a client asking 23 ms buys that back. **A deeper lead is the app's choice, never the default:** `audio_out_set_lead_ms(ms)` is a process-wide request (Ludfin asks 350 ms and gets 16384 frames, ~372 ms, the ring/2 cap on ALSA 2048x16); the cost is that pause/seek/volume/EQ are heard that much later. ScummVM and the games keep the 139 ms default. `common/audio_tap.h` + `audio_out_tap_enable()`/`audio_out_tap_read()` give an app an optional 512-sample mono tap of the post-EQ, post-volume PCM (taken in `audio_out_service()` right after `attenuate()`, off by default, reset by `audio_out_open()`); it runs one lead AHEAD of what is audible, so a visual that must sync delays by the lead (`tests/audio_tap_test.c`).
 - ⚠️ **The level is `Audio::MixerImpl`'s, and its TWO knobs do different jobs.** A voice's loudness is a
   *fraction* of full scale — `audio_voice_peak(vol)`, ScummVM's `out = (in * vol) / 256` — and
@@ -878,7 +878,7 @@ tool. `theremin/` (`Tap-a-Theremin`) is an **app**, not a diagnostic (it also me
 `tests/audio_mix_test.c` (`Mix Bus Test`) still ships — no tile, launched from `control_panel`'s Audio
 page — so nothing under `tests/` is automatically expendable: read `GAMES_BINARIES` before calling a file there a tool.
 ⚠️ **Never write prose saying 60 ms is a minimum tone length** — nothing clamps it; the floor was the
-start-of-stream pop ([gotcha 6](../SYSTEM_ANALYSIS.md#34-audio)).
+start-of-stream pop ([gotcha 6](../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways)).
 
 ⚠️ **An `Audio` must be filled by `audio_init()` or `audio_init_unchecked()`, never by hand.** Two tabs used
 to `memset` one and set three fields; when the struct gained `channels` that idiom left it at **0**, and a

@@ -353,26 +353,26 @@ receipts() {
     # shellcheck disable=SC2016
     cat <<'EOF'
 source-path=SCRIPTDIR	tests/CLAUDE.md	IMPROVEMENT_PLAN.md
-oss_keepalive.c	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+oss_keepalive.c	boards/rw20/STOCK_SYSTEM.md	IMPROVEMENT_PLAN.md
 clock_gettime64	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 743 ms	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 audio_interrupt	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 audio_stream_start	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
-1486	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
-22,317	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+1486	boards/rw20/STOCK_SYSTEM.md	IMPROVEMENT_PLAN.md
+22,317	boards/rw20/STOCK_SYSTEM.md	IMPROVEMENT_PLAN.md
 button_check_tap	native_apps/CLAUDE.md	-
 arca_provision_push_installs	lib/CLAUDE.md	-
 TouchCalibSweep	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 clamp_to_hw	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 11.4 MB/s	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
-12287	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+12287	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 clampedAdd	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 stay public for as long as	LICENSE.md	IMPROVEMENT_PLAN.md
 AUDIO_VOL_UNITY	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 0..60000	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 touch_fit_axis_range	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 FB_TOUCH_INSET_MAX	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
-static-only-last	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+static-only-last	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 screen_true_panel_width	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 fb_scale_bezel_to_surface	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 fb_to_game_ppm	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
@@ -390,7 +390,7 @@ SAFE AREA	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 0 1020 3074 4095	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 forces 32bpp	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 XRGB8888	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
-SPKR1	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
+SPKR1	boards/rw20/SYSTEM.md	native_apps/CLAUDE.md
 35280	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 RW29 1G-093	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
 W180322	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
@@ -410,7 +410,7 @@ averages rather than sums	LICENSE.md	IMPROVEMENT_PLAN.md
 18.7 M	native_apps/common/audio.h	IMPROVEMENT_PLAN.md
 DURING playback	native_apps/common/audio.c	IMPROVEMENT_PLAN.md
 1179	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
-0d8c:0014	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+0d8c:0014	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 --no-build	tests/CLAUDE.md	IMPROVEMENT_PLAN.md
 sudo: a password is required	tests/commission_offline_test.sh	IMPROVEMENT_PLAN.md
 binutils-arm-linux-gnueabihf	setup-build-env.sh	IMPROVEMENT_PLAN.md
@@ -939,6 +939,7 @@ group_c() {
 # 2026-11-30: README.md 174 -> 175 for the Control Panel Update page row (check and install a signed release); no other document holds it.
 # 2026-12-01: boards/rw20/SYSTEM.md 360 and boards/rw20/STOCK_SYSTEM.md 128 added (sections 4-8 of SYSTEM_ANALYSIS.md moved there; ~10% over their non-blank counts then, other workers add more).
 # 2026-12-01 (sections 3.5-3.14 moved): boards/rw20/SYSTEM.md 360 -> 780 and STOCK_SYSTEM.md 128 -> 212, ~10% over the non-blank counts after the move (709 and 192).
+# 2026-12-01 (section 3.4 Audio moved): boards/rw20/SYSTEM.md 780 -> 960 and STOCK_SYSTEM.md 212 -> 305, ~10% over the non-blank counts (873 and 276) after the audio move.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -947,8 +948,8 @@ ceilings() {
 1862	SYSTEM_ANALYSIS.md
 1362	IMPROVEMENT_PLAN.md
 224	boards/rw20/HARDWARE.md
-780	boards/rw20/SYSTEM.md
-212	boards/rw20/STOCK_SYSTEM.md
+960	boards/rw20/SYSTEM.md
+305	boards/rw20/STOCK_SYSTEM.md
 175	README.md
 214	DEVELOPING.md
 342	CLAUDE.md

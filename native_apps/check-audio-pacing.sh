@@ -54,7 +54,7 @@
 #     about than the extra call this costs a caller that owns the screen.
 #
 # So this bounds the conversion, and the device's own counters judge it.
-# ../SYSTEM_ANALYSIS.md#34-audio gotcha 5 has the 66 ms figure.
+# ../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways gotcha 5 has the 66 ms figure.
 #
 # ── Two more obligations, both of which SHIPPED broken ───────────────────────
 # Same family — a rule about a game's audio that no counter and no screenshot

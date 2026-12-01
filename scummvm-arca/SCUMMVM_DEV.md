@@ -91,7 +91,7 @@ widened in `fillFromMixer()`), at the rate `audio_out` reports **granted** on th
 `MixerImpl`'s rate is fixed at construction, so a reopen granted a different rate warns instead: a
 mismatch plays OPL at the wrong tempo (half speed if `_outputRate` is 2× the real rate). ScummVM's mixer
 downmixes DualOPL2/OPL3/iMUSE sources to mono itself. The OSS shim's ioctl bugs that first forced this
-design are in [`SYSTEM_ANALYSIS.md#34-audio`](../SYSTEM_ANALYSIS.md#34-audio), gotcha 3
+design are in [`boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways`](../boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways), gotcha 3
 (`native_apps/tests/ch_test.c` is its evidence).
 
 ---

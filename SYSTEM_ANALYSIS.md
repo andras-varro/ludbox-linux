@@ -681,53 +681,23 @@ to the removed X11 stack and are **not** used by anything current.
 
 ### 3.4 Audio
 
-**What's there.** TWL4030 (`U14` TPS65930) HiFi codec driving a **single** metal-can speaker
-(`SPKR1`, ~20 mm) through the HandsfreeL/R class-D bridge.
+RW20: codec, speaker, mixer controls, `hw:0,0` grants, clicks and level measurements:
+[boards/rw20/SYSTEM.md#audio](boards/rw20/SYSTEM.md#audio). The vendor-era OSS `/dev/dsp` shim and its six bugs:
+[boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways](boards/rw20/STOCK_SYSTEM.md#the-oss-shim-is-buggy-in-six-distinct-ways).
 
-**There is no microphone, no 3.5 mm jack, and no jack footprint.** Confirmed by teardown. The
-codec registers a capture PCM and exposes 62 mixer controls including `Analog Left Main Mic`,
-`Analog Left Headset Mic`, `AUXL/AUXR`, `TX1`, `TX2` and digital loopback — and the stereo
-`Headset` output path is distinct from the `PreDriv` path that drives the speaker. **All of it goes
-nowhere.** Mono, one small speaker, is a hardware fact and not a driver limitation.
+**The backend is ALSA only, and mixing is userspace.** `native_apps/common/audio_out.c` opens `plughw:N,0` for
+`/dev/dspN` (the path-space name the audio resolver maps to ALSA PCM N), through the device's own dynamic `libasound`;
+native apps and ScummVM (which links `audio_out.o`) are such clients. `plughw` converts rate, channels and format, so a
+client may ask for what suits it: ScummVM 22050 Hz and native games 44100 Hz on the RW20 (`[inferred]` that 22050
+halves OPL synthesis cost: arithmetic, never measured). The kernel does not mix on a one-subdevice card (RW20, measured),
+so mixing two sounds is userspace work by construction. `audio_device` (`onboard` | `usb` | `auto`, default `auto`)
+picks the card; [`native_apps/CLAUDE.md`](native_apps/CLAUDE.md) holds the one-home rule for resolving it.
 
-**How to drive it.** ALSA card `rw20`, `hw:0,0` (`twl4030-hifi` ↔ `49022000.mcbsp`). OSS shim at
-`/dev/dsp`, `/dev/audio`, `/dev/mixer`. **GPIO12 must be HIGH to unmute the amplifier; on 7.3.4 a gpio-hog in `kernel/dts/rw20.dts` holds it from boot (the sysfs export of 12 fails: global gpio base 512).**
+⚠️ **Our root filesystem restores no mixer state.** It has no `alsa-state` init script (measured on an RW20, `/etc/init.d`
+on `.188`), so `asound.state` is read only by a manual `alsactl restore`, and every control the output needs must be set by
+the board's boot script (RW20: `device-files/audio-enable`, [boards/rw20/SYSTEM.md#audio](boards/rw20/SYSTEM.md#audio)).
 
-```
-DAC1 (app rate -> 48000 SRC) -> HandsfreeL Mux (AudioL1) -> HandsfreeL Switch -\
-                              -> HandsfreeR Mux (AudioR1) -> HandsfreeR Switch --> SPKR1
-```
-
-| Control | Range | Use |
-|---|---|---|
-| `DAC1 Digital Fine Playback Volume` | 0..63 | 63 |
-| `DAC1 Digital Coarse Playback Volume` | 0..2 | 0 (0 dB) |
-| `PreDriv Playback Volume` | 0..3 | 0 = mute, 3 = +6 dB |
-
-Boot setup is `device-files/audio-enable` (→ `rc5.d/S29audio-enable`): the Handsfree
-controls above, **and the Predrive path** — `PreDriv Playback Volume` 3, the `PredriveL/R Mixer`
-inputs on, `DAC2` analog 4 / coarse 2. ⚠️ **Without the Predrive settings the speaker is silent, and the
-codec boots with them muted** — measured on `.188` 2026-10-11: a card with an empty `/var/lib/alsa/`
-played nothing under either bootloader; loading a playing card's mixer state, then the script alone,
-each restored sound by ear. ⚠️ **Our root filesystem restores no mixer state** — it has no
-`alsa-state` init script (measured, `/etc/init.d` on `.188`), so `asound.state` is read only by a
-manual `alsactl restore`, and every setting the speaker needs must be in `audio-enable`.
-
-Native rate is 48000 Hz; `plughw` and the OSS shim both sample-rate-convert automatically. ScummVM runs 22050 Hz
-(`[inferred]` halves OPL synthesis cost — arithmetic, never measured), native games 44100 Hz.
-
-⚠️ **A native ALSA client works through the device's own dynamic `libasound`, on both cards.** Kernel:
-`CONFIG_SND`, `SND_PCM`, `SND_SOC`, `SND_OMAP_SOC`, `SND_OMAP_SOC_MCBSP`, `SND_SOC_TWL4030` all `=y`
-(`usb_host/device_config:2711`, `:2713`, `:2757`, `:2778-2779`, `:2855`); OSS is `SND_PCM_OSS` emulation
-(`:2718-2720`) over the same cards. Userspace ships `libasound.so.2.0.0` (**alsa-lib 1.2.1.2**), `aplay`,
-`amixer`, `alsactl`, 238 files under `/usr/share/alsa` — which **`libasound` itself needs**: every
-`snd_pcm_open` loads `alsa.conf`, and `plughw`/`plug` are defined only there [inferred from alsa-lib] — but no headers — a same-version alsa-lib build
-supplies them (§6.3); git tag `static-only-last` is the last commit before that dynamic build. Measured 2026-09-27 on our kernel: a soft-float client played on `plughw:0,0` and
-`plughw:1,0`. **Native apps and ScummVM are such clients, and ALSA is their only output** — `audio_out.c`
-opens `plughw:N,0` for `/dev/dspN`; on `.188` 2026-09-28 native apps and ScummVM held `/dev/snd/pcmC1D0p`, and ScummVM's 22050 Hz
-1 ch request was granted 1 ch, so `plughw` converts. Dynamic, not raw ioctls: `bluez-alsa` is a plugin.
-
-- ⚠️ **`CONFIG_SND_SEQUENCER` is not set** (`:2731`), so ScummVM's `--enable-alsa` is a trap: it is
+- ⚠️ **`CONFIG_SND_SEQUENCER` is not set on the RW20 kernel**, so ScummVM's `--enable-alsa` is a trap: it is
   MIDI/sequencer support, not PCM output. PCM is hand-written, which is why `oss-mixer.cpp` exists.
 - ⚠️ **After a USB audio card is removed, `snd_pcm_avail_update()` lies and `snd_pcm_avail()` tells the
   truth.** Measured 2026-10-01 on `.188` (alsa-lib 1.2.x, ARM, no mmap'd status page, so every query is
@@ -736,243 +706,18 @@ opens `plughw:N,0` for `/dev/dspN`; on `.188` 2026-09-28 native apps and ScummVM
   also lags `avail` by up to ~1.8k frames (under one period). `native_apps/common/audio_out.c`
   `alsa_space()` therefore asks `snd_pcm_avail`; a stream that only polls `avail_update` never notices a
   second unplug. Host regression: `native_apps/tests/audio_alsa_lost_test.c` over a stub ALSA header.
-
-**What `hw:0,0` actually grants — measured on `.188`, 2026-08-14**, with
-`native_apps/tests/alsa_probe.sh`. That probe needs nothing cross-compiled: the vendor's `aplay`
-has `--dump-hw-params`, which is the same `SNDRV_PCM_IOCTL_HW_REFINE` any client calls.
-
-| Parameter | Range | Consequence |
-|---|---|---|
-| `CHANNELS` | **2, exactly** | ⚠️ stereo-only, see below |
-| `RATE` | `[8000 96000]`, continuous | 8000/11025/22050/32000/44100/48000/96000 all granted **exactly** (`exact rate 22050 (22050/1)`), so no userspace resampling is ever needed |
-| `FORMAT` | `S16_LE`, `S32_LE` | `S16_LE`, as today |
-| `PERIOD_SIZE` | `[4 16384]` frames | ⚠️ the shim always takes 2048, see gotcha 1 |
-| `BUFFER_SIZE` | `[640 32768]` frames | 13 ms … 683 ms at 48000 |
-| `PERIODS` | `[2 255]` | |
-| `ACCESS` | `MMAP_INTERLEAVED`, `RW_INTERLEAVED` | a plain `write()` loop is fine; no mmap needed |
-
-⚠️ **`hw:0,0` is stereo-only. The hardware is mono; the interface is not.** `CHANNELS: 2` is a point,
-not a range, and `aplay -c 1` is **refused at every one of seven rates**. **The speaker sums L and R —
-measured, see below** — so mono remains the right *source* model, but the device boundary must hand the
-kernel **interleaved stereo frames** with the sample duplicated into both. The interleave arithmetic is
-*confined to that one place* rather than removed. Frame/byte confusion is the bug to guard against
-(`bytes == frames * 2ch * 2B`), not the interleaving itself.
-
-**`SPKR1` sees L + R, not L − R — measured on `.188`, 2026-08-14.** Three 48 kHz stereo tones identical
-but for channel phase (`native_apps/tests/audio_phase_gen.py`, played by `audio_phase_test.sh`):
-
-| Tone | L, R | Heard |
-|---|---|---|
-| `left` | `s`, `0` | audible — reference |
-| `dup` | `s`, `s` | **slightly louder than `left`** |
-| `anti` | `s`, `−s` | **inaudible** |
-
-Complete cancellation on anti-phase is possible only if the speaker is driven by the **sum**. So
-**duplicating a mono sample into both channels is correct, and is the loudest of the three options.**
-⚠️ **"HandsfreeL/R class-D bridge" above means each amp is internally bridge-tied — it does NOT mean
-`SPKR1` bridges L against R.** That ambiguity is worth spelling out because the wrong reading predicts
-silence for exactly the write a mono backend performs, and the two readings are indistinguishable by
-playing music: real stereo content never has `L == R`. The harness self-checks (equal peaks, and
-`R==0` / `R==L` / `R==-L` in every loud frame) so that a loudness comparison cannot be measuring
-differing content instead of phase.
-
-- ⚠️ **The tones must be *self-identifying*.** The first attempt played all three back to back and the
-  operator reported *"I think I heard only two"* — which cannot distinguish "one was silent" from "I lost
+- ⚠️ **Test tones must be *self-identifying*.** The first attempt (RW20 phase test, `.188`) played three tones back to
+  back and the operator reported *"I think I heard only two"* — which cannot distinguish "one was silent" from "I lost
   count". `audio_phase_test.sh` precedes tone *N* with *N* marker clicks, which made the answer decisive.
-- **Consequence for streamed stereo content**: a stereo file plays as an analogue `L+R` downmix. So
-  storing music **mono on disk and duplicating at playback halves the file and the SD read bandwidth
-  at no audible cost** — a mono `(L+R)/2` source, duplicated, reproduces what the speaker already does.
-- ⚠️ **A pure sine at peak 18000 does NOT reproduce cleanly, and the ceiling is FREQUENCY-DEPENDENT — the
-  driver is excursion-limited, not amplitude-limited.** Measured `.188` 2026-08-16/17 **[n=1, by ear against
-  a signal generator]** through the vendor's `aplay`, so none of this repo's audio code is in the path. A
-  peak-6000 *square* is harsh and audibly **louder** than the sine (3 dB more RMS at equal peak — the
-  control showing the listener was discriminating). At 440 Hz the ladder is monotonic: 6000 clean, 8000
-  *"woodwind"*, 12000 *"brass", harsher*, 18000 distorted. At a **constant** 18000 it instead **falls with
-  pitch**: 220 Hz *"clearly a square wave"*, 440 Hz noisy, 1320 Hz *"cleaner"*. So **≈55 % is not a safe
-  acoustic ceiling**, the overdrive is amp-or-cone below every digital stage, and ⚠️ **one global peak is
-  the wrong shape of limit** — it over-quietens the nearly-clean band and still leaves 220 Hz square.
-- ⚠️ **The usable BAND is narrow, and low pitches fail on LEVEL rather than on reproduction.** Sharp
-  rolloff below ~700 Hz; below ~300 Hz inaudible at viewing distance, audible only with an ear at the
-  panel; below 500 Hz hard to hear at the shipped level. A continuous glide is what measures this — one
-  `aplay` per tone restarts the stream and cannot. **An effect centred below ~700 Hz is unusable on this
-  hardware whatever its shape**, and everything audible in the tree today is ≥ 880 Hz.
-- ⚠️ **TWO sustained sines INTERMODULATE, and no level law fixes it — the fix is source material.** Measured
-  `.188` 2026-08-20 the same way, a **pre-mixed** two-sine WAV through the vendor's `aplay` with no mixer,
-  generator or pump in the path: *"same distortion as on the device"*. 440 + 880 (peak 12287, RMS 6143) is
-  far worse than a lone 440 (peak 16383, RMS 11585), so it is not level in either sense — what the ear gets
-  is |m·f1 ± n·f2|, inharmonic to both inputs unless they are octaves. ⚠️ **Two BROADBAND streams at the
-  same level are CLEAN** (`officerunner1-mono` + `officerunner2-mono` overlapping in full), so **effects must be
-  broadband, not sustained tones, whatever their source**; per-frequency budgeting is comfort, not the fix.
-- ⚠️ **The +12 dB of apparently unused analog gain is NOT headroom — spending it distorts.** `DAC1 Analog
-  Playback Volume` (numid=6) sits at **12 of 18** on a −24 … +12 dB scale and `DAC1 Digital Fine` (numid=2)
-  is already at 0 dB, so the codec looks able to pay for a lower digital peak. It cannot: measured `.188`
-  2026-08-17 **[n=1, by ear]**, peak 6000 is clean at 0 dB analog and *"louder but distorted"* at +12 dB —
-  **identical samples**, so the limit is **acoustic**, downstream of every gain stage the codec exposes.
-- ⚠️ **The kernel will NOT mix — a second concurrent stream is refused.** One card, **one playback
-  subdevice** (`/proc/asound/pcm`), and `default` is `plug` over raw `hw:0,0` (`aplay -v`; `/etc/asound.conf`
-  is an empty comment), so a second `aplay` during a first dies `Device or resource busy` — measured `.188`
-  2026-08-17. `aplay -D plug:dmix` **does** take two streams, but only via `libasound`, which ships
-  **shared**-only. **Mixing two sounds is userspace work by construction, not an optimisation.**
-- ⚠️ **Audio on this device cannot be measured acoustically — there is no microphone, and the codec's
-  loopbacks run the wrong way.** `arecord` works and the card really does have a capture subdevice
-  (`/proc/asound/pcm`), so this looks possible and is not: with `TX1 Capture Route` on `Analog`, both main-mic
-  and AUXL capture switches on and gain at maximum, a recording is **railed 50 Hz mains hum**, and the 440 Hz
-  bin is *identical* between a silent capture and one taken during a loud 440 Hz playback — measured `.188`
-  2026-08-17, so there is no acoustic and no electrical coupling to find. Nor can the codec be turned into a
-  loop: **both loopback families route capture → playback** (mic-to-speaker), not playback → capture
-  (`../usb_host/linux-4.14.52/sound/soc/codecs/twl4030.c:1553-1579`). ⚠️ **So every timbre and loudness
-  finding in this section is necessarily `[n=1, by ear]`, and no future session can promote one by
-  instrumenting the device.** What *can* be measured objectively is the byte stream we send it
-  (`native_apps/tests/oss_play.c --dump`), which is a different claim.
-- ⚠️ **There is no AVLS, AGC or output limiter — and no external amplifier.** `SPKR1` is driven from the
-  TPS65930 itself (`boards/rw20/HARDWARE.md`), and the driver's only playback-side dynamics are an **anti-pop ramp**
-  on output enable (`handsfree_ramp()`, `headset_ramp()`, `twl4030.c:593-720`, ramping *up*) plus a one-time
-  offset cancellation at init. So a *"starts distorted, then settles"* onset cannot be an AVLS.
-- ⚠️ **Every audible click is a stream transition, not the samples, and there are TWO** — `.188` 2026-08-17,
-  operator at the panel, each prediction stated before the listen, `[n=1, by ear]`. **(a)** A lone click ~5 s
-  after the last sound is the ASoC power-down: `/sys/devices/platform/sound/TWL4030 HiFi/pmdown_time` reads
-  **5000**, and writing a large value removes it — an 8 s gap then stays silent. **(b)** A click still ends
-  every sound with the power-down held off, and it survives **400 ms of trailing silence appended to the
-  file**, so it is the stream *stop* (DAI teardown, which `pmdown_time` does not guard), not a truncated tail
-  — `oss_play.c:336` already drains with `SNDCTL_DSP_SYNC`. Heard as *"an old CB radio push-to-talk"*: a step
-  through the class-D bridge. **Native ALSA clicks too** (*"clinking then a klack then a beep"*, below), so
-  no userspace path avoids it — only not stopping the stream does. ⚠️ **(b)'s scope is one stop in
-  isolation, and it does not yet reconcile with repeat presses** — a diagnostic screen pressed again
-  inside the default `pmdown_time` was reported inaudible (`.188` 2026-09-05, `[n=1, by ear]`), whereas (b)
-  was measured with the power-down held *off*. The two have never been listened to together, so neither
-  bounds the other; do that before promising any screen is click-free.
-- **The OSS shim adds no conversion when the parameters already match — it cannot reshape a waveform.**
-  Every plugin in `snd_pcm_plug_format_plugins()` is gated on a mismatch (`sound/core/oss/pcm_plugin.c:414`
-  onward: mu-law, channel reduction, resample, format), and with `S16_LE`/2/44100 granted at **both** layers
-  — `SOUND_PCM_READ_*` on our side, `/proc/asound/card0/pcm0p/sub0/hw_params` on the slave's — none is
-  built, so the write is a plain copy into the same ring `aplay` fills. `direct` is 0 here, but that only
-  runs the *builder*, which then adds nothing. **[source-read, with both endpoint states measured]**
-- ⚠️ **The production OSS buffer is 743 ms in 46.4 ms periods, and the shim grants 2048 frames and 16
-  periods at EVERY rate and channel count tested** — measured `.188` 2026-08-17 and again 2026-08-18
-  (`native_apps/tests/oss_geom.c`, both client configurations) with no `SNDCTL_DSP_SETFRAGMENT`:
-  `period_size` **2048** frames, `buffer_size` **32768**, `fragsize` scaling with the frame size alone
-  (8192 B stereo, 4096 B mono), against `aplay`'s 5512 / 27560. So at 22050 mono that same 2048 frames is
-  **92 ms** and the ring **1486 ms**. It is what any OSS client gets.
 - **The two consumers attenuate differently:** the native synth pins a peak of **18000**
   (`AUDIO_PEAK` in `native_apps/common/audio_gen.h`, a constant rather than a shift); ScummVM does `>>1`
-  post-mix. The summing is why ~50 % looked about right, but the ladder above puts 18000 past clean at
-  every pitch a canned sound uses, and no mixer control refunds the loudness that lowering it costs.
-- ⚠️ **Digital attenuation inside the codec does not fix a distortion introduced upstream of it, and that
-  is what makes it a probe.** Cutting `DAC1 Digital Fine Playback Volume` by 20 dB with `amixer` (numid=2,
-  63 → 43) made the app's tone quieter with the timbre **unchanged** — measured `.188` 2026-08-16 — which
-  localises a corruption **above** that control, where a cleaned-up timbre would localise it below.
-  ⚠️ **On its own it localises nothing**, because a controlled comparison then found no corruption to
-  localise. Restore with `amixer cset numid=2 63,63`.
-
-⚠️ **A `-c 1` probe fails on CHANNELS at every rate, which reads as "no rate is accepted"** — that is how
-`alsa_probe.sh`'s first run produced seven REFUSED lines from one mistake; the number was the harness. Same
-cause: the shipped `/opt/sound/*.wav` are mono, so `aplay -D hw:0,0 asl_click.wav` fails and **that is not
-a broken audio path** — use `plughw:0,0`, or generate stereo (`speaker-test -c 2`).
-
-**Native ALSA is audible on hardware — confirmed by the operator at `.188`, 2026-08-14.** Both paths
-of `alsa_probe.sh` step 7 exited 0 *and* were heard: the three mono WAVs through `plughw:0,0`, then a
-440 Hz sine **straight at `hw:0,0`** — no plug, no conversion.
-Reported as *"some clinking then a klack then a beep"*. So the native path is proven end to end
-independently of anything this project writes.
-
-- The **"klack"** falls between the two, i.e. at a stream open — and a start-of-stream pop is now the
-  *measured* explanation of the ~60 ms minimum-tone rule rather than a plausible one: see gotcha **6**
-  below, where keeping a stream continuously fed drops the audible floor to 5 ms.
-
-⚠️ **Native ALSA's latency win over the shim is ~2× at the period, not the ~24× a 506 ms period would
-imply.** `period_size=1024, buffer_size=4096` is **granted exactly** at 48000 (`period_time: 21333` µs)
-and at 22050; vanilla `omap-pcm.c:49-52` (`period_bytes_min = 32`, `periods_min = 2`,
-`buffer_bytes_max = 128 * 1024`) puts the floor at 8 frames and the ceiling at 32768. **A client that
-does not ask for a small period gets a big one, and the shim cannot ask because
-`SNDCTL_DSP_SETFRAGMENT` is ignored** — but it settles for 2048 frames, so it is 21 ms against 46 ms.
-
-**Gotcha — the OSS shim is buggy, in six distinct ways.** All of these are in `snd-pcm-oss`
-emulation, not the hardware. ALSA itself works correctly.
-
-1. **A blocking `write()` stalls for hundreds of ms — the ~506 ms figure is that STALL, not a period.**
-   The period is 2048 frames (46 ms) and the ring 32768 (743 ms), both measured twice (above), so a
-   blocking write waits on the RING draining rather than on a period; the exact 506 ms is unaccounted
-   for, and the ~22,317-frame "period" it was read as reproduces in **no** configuration `oss_geom.c`
-   tested. Measured effect: 185 ms of audio, 321 ms of silence, repeating — the "bru-bru-bru-KLICK"
-   artifact, diagnosed with `native_apps/tests/oss_diag.c`. **Always open `/dev/dsp` with `O_NONBLOCK`**
-   and handle `EAGAIN` with a ~5 ms sleep.
-2. **Speaker distortion at full scale.** Apply ~50 % software attenuation (`>>1` on int16) before
-   writing. ScummVM does this post-mix.
-3. **ioctls reset each other.** `SNDCTL_DSP_STEREO` is **silently ignored** (returns `rc=0,
-   stereo=1` while the device stays mono — verified with `native_apps/tests/ch_test.c`);
-   ⚠️ note the PCM underneath is **stereo-only** (measured above), so what stays mono is the *shim's*
-   view of it, with `SND_PCM_OSS_PLUGINS` converting below — *inference from the two measurements, not
-   itself measured.*
-   `SNDCTL_DSP_SPEED` may reset format and/or channels; `SNDCTL_DSP_SETFMT` may reset speed; and
-   set-ioctl output values may not reflect actual device state. **Workaround:** set SPEED → FMT →
-   CHANNELS in that order, then read back the truth with `SOUND_PCM_READ_RATE`,
-   `SOUND_PCM_READ_BITS`, `SOUND_PCM_READ_CHANNELS`, and use the read-back rate **and the read-back
-   channel count**. *Evidence:* at
-   22050 Hz music played at half speed; at 48000 Hz it got proportionally worse (~4×), consistent
-   with `_outputRate` not matching the real device rate. No client in this tree opens the shim —
-   `native_apps/common/audio_out.c` (which ScummVM also links) is ALSA-only.
-4. **32-bit `time_t` overflow.** `sizeof(long) == 4`. Never compute
-   `(now.tv_sec - epoch_0) * 1000000L` — baseline timers to *current* time, not epoch zero.
-5. ⚠️ **The shim only hands ALSA WHOLE PERIODS, and an underrun DISCARDS what it was staging.**
-   Measured on `.188` 2026-08-15 with `native_apps/tests/audio_mix_test` holding `/dev/dsp` open, from
-   `/proc/asound/card0/pcm0p/sub0/`: our `O_NONBLOCK` open negotiates **`period_size` 2048 frames
-   (46 ms) / `buffer_size` 32768 (743 ms) / 16 fragments of 8192 B**, and `appl_ptr` steps
-   2048 → 4096 → 6144 and **never lands between two periods** — while `SNDCTL_DSP_GETOSPACE` counts the
-   partial period the shim is still accumulating. So **a write smaller than one period is invisible to
-   ALSA until the period completes**, and a writer that keeps only 1.7 periods queued leaves ALSA one
-   playable period: it drains that, `state` goes **`XRUN`**, and the recovery throws the staged bytes
-   away. Polled 14 × 40 ms, the cycle is `RUNNING → XRUN → RUNNING` about every **120 ms**, which is
-   also the crack rate an operator counted by ear in a 3 s tone.
-   **Consequence for any incremental writer here: measure the period and queue a whole number of them,
-   at least three.** `native_apps/common/audio_gen.c`'s `audio_pump_lead_frames()` is that rule.
-   ⚠️ **`GETOSPACE` over-reports what is really buffered by ~1.3 periods (~60 ms), so a nominal lead is
-   worth that much less in real audio.** Measured `.188` 2026-08-18 by `native_apps/tests/oss_keepalive.c`,
-   reading `GETOSPACE` and `/proc/asound/card0/pcm0p/sub0/status` at the same instant: `in_flight` stands
-   **2650–2670 frames** above the kernel's own `buffer_size − avail` on every `RUNNING` row. A 3-period
-   139 ms target therefore holds ~79 ms, falling to **44 ms** at its shallowest under a 33 ms service loop.
-   ⚠️ **Hence a never-reset stream must be serviced every ~66 ms or better: 33 and 66 ms produce ZERO dry
-   windows, 100 ms empties the ring on 15 of 59 services, and 150 and 200 ms on every one** (one run, one
-   continuous stream, swept clean-to-dirty; 150/200 are the probe's own positive control, since both
-   exceed the lead arithmetically). ⚠️ **An underrun here is otherwise INVISIBLE** — the shim swallows it,
-   and `CONFIG_SND_PCM_XRUN_DEBUG` is unset (`usb_host/device_config:2730`) so neither `xrun_debug` nor a
-   `dmesg` trace exists. The two `/proc` witnesses, and the way each of them lies, are in that probe's header. **Known limit, measured `.188` 2026-09-28:** the Mix Bus Test cracks from about 6 simultaneous 440 Hz voices while the screen is fully redrawn (7th with only the readout band repainted), not from clipping (`clip=0 lim=0`); the mechanism is an underrun at `snd_pcm_writei` hidden by `alsa_recover()` **[inferred]**, and the per-sample `sin()` in `audio_gen.c` is the suspected cost. Accepted, not fixed.
-6. ⚠️ **The minimum audible tone length is a property of RESTARTING the stream, not of
-   `SNDCTL_DSP_RESET`** — removing the reset does not change it. Measured on `.188` 2026-08-15: with the
-   ring allowed to empty between sounds, 5–40 ms is inaudible, 60 ms partial, 100 ms clean; with the
-   stream **continuously fed** (silence written between sounds; repeated 2026-08-18 on the never-reset
-   stream), **5 ms is audible and 20 ms recognisable**. Any claim about
-   a minimum tone length must say which regime it was measured under; nothing in the tree clamps it.
-
-**A USB DAC is a second card, and it is the only route to stereo and to a headphone jack.** Four
-modules — `snd-hwdep`, `snd-rawmidi`, `snd-usbmidi-lib`, `snd-usb-audio` — load with plain `insmod`, no
-`-f` and no unresolved symbols, from `/etc/init.d/usb-audio-modules`, whose header holds the OSS minor
-and why it is deterministic. `/proc/asound/cards` then gains `1 [Device]: USB-Audio` and the shim appears
-at `/dev/dsp1`. Which card an app opens is the `audio_device` key — `onboard` | `usb` | `auto`, default
-`auto`; [`native_apps/CLAUDE.md`](native_apps/CLAUDE.md) holds the one-home rule for resolving it.
-
-⚠️ **A USB card advertises a different parameter set, so the `hw:0,0` table above cannot speak for it.**
-`[n=1]` on a C-Media `0d8c:0014`, and the same on `.188`'s dongle 2026-09-28: `/proc/asound/card1/stream0`
-offers `S16_LE`, `Channels: 2` and rates **48000 and 44100** only — no 22050, no mono; 44100 needs no SRC.
-
-⚠️ **But the OSS shim reports the client's REQUEST back as the grant, on either card, so
-`SOUND_PCM_READ_*` is not a capability probe.** A mixer asking 22050/1 is answered `granted 22050 Hz
-16-bit 1 ch` on `/dev/dsp1` — the card just described, which advertises neither — and identically on
-`/dev/dsp`, an A/B whose only variable was the `audio_device` key. Reading the grant back is still
-correct, because it is what the shim will deliver; it simply cannot reveal what the card underneath
-would have refused. **So a per-device rate preference has nothing to prefer** — the conversion is the
-shim's either way, and moving it into a caller would double that caller's mixing and synthesis cost to
-remove it.
-
-**PIO costs about 0.6 pp of the one core, so bandwidth is not the objection to USB audio.** Busy ticks
-over a wall-clock denominator, three interleaved 20 s runs each proving the stream still alive 2 s before
-the end: onboard 41/35/34 ticks ≈ **1.8 %**, USB 51/50/41 ≈ **2.4 %** `[n=1]`. The figures are `aplay`,
-not our mix bus, and carry no valid process-versus-IRQ split. ⚠️ **`/proc/stat`'s *total* column is not a
-usable denominator on this kernel** — `NO_HZ_IDLE` with `TICK_CPU_ACCOUNTING` never samples idle ticks,
-so it under-counts: three nominal-15 s windows reported totals of 1434, 1450 and 1179. Busy ticks are
-honest and `CONFIG_HZ=100`, so the denominator is wall seconds × 100.
-
-**As shipped.** The vendor's `init_amixer.sh` never unmutes any mic — corroborating that nothing
-was ever wired to the capture path.
+  post-mix. On the RW20 speaker the summing is why ~50 % looked about right, but the measured ladder
+  ([boards/rw20/SYSTEM.md#audio](boards/rw20/SYSTEM.md#audio)) puts 18000 past clean at every pitch a canned sound
+  uses, and no mixer control refunds the loudness that lowering it costs.
+- ⚠️ **`/proc/stat`'s *total* column is not a usable CPU denominator on a `NO_HZ_IDLE` kernel with
+  `TICK_CPU_ACCOUNTING`:** idle ticks are never sampled, so it under-counts (RW20 measured: three nominal-15 s windows
+  reported totals of 1434, 1450 and 1179). Busy ticks are honest; the denominator is wall seconds × `CONFIG_HZ`
+  (100 on the RW20 kernel).
 
 ### 3.5 Network and power
 
@@ -1259,6 +1004,12 @@ ScummVM went from 80 % to 32 % CPU using these; the VNC client independently reu
 - **never write the mapped front buffer pixel by pixel**: an 800x480 32bpp frame written per pixel costs 20.4 ms, one cached 800-px row memcpy'd twice per source row costs 3.4 ms, and upscaling into the back buffer + `fb_swap` costs 14.3 ms (6.0 + 8.3; standalone bench, apps stopped, `.188` 2026-11-20); `fb_present_indexed2x()` is that cached-row path
 - NEON `vst1q_u16` 8-pixel blits
 - row deduplication via an L1-resident temp row (~57 % of scaled rows are duplicates)
+
+### 6.6 32-bit userland (any armhf board)
+
+`sizeof(long) == 4` and `time_t` is 32 bits on every armhf board we build for (RW20, BeagleBone, Pi 3; a 32-bit Pi OS image).
+Never compute `(now.tv_sec - epoch_0) * 1000000L`: it overflows. Baseline timers to *current* time, not epoch zero.
+
 
 
 ---

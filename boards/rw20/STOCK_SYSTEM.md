@@ -237,3 +237,98 @@ failure in grace period" before it gives up.
 (`watchdog.sh`, `watchdog_repair.sh`, `watchdog_test.sh`) that exists only on the vendor root.
 `watchdog_test.sh` skips every check unless `/var/watchdog_test` (or `_checkmem`) exists. The hardware
 watchdog above is a separate mechanism and stays.
+
+## The OSS /dev/dsp shim (vendor era)
+
+The vendor-era audio path was the `snd-pcm-oss` emulation at `/dev/dsp`. No client in this tree opens it any more; `native_apps/common/audio_out.c` is ALSA-only ([../../SYSTEM_ANALYSIS.md#34-audio](../../SYSTEM_ANALYSIS.md#34-audio)). The measurements are kept because code comments cite them and the shim is what stock software used. Hardware facts: [SYSTEM.md#audio](SYSTEM.md#audio).
+
+- **The OSS shim adds no conversion when the parameters already match — it cannot reshape a waveform.**
+  Every plugin in `snd_pcm_plug_format_plugins()` is gated on a mismatch (`sound/core/oss/pcm_plugin.c:414`
+  onward: mu-law, channel reduction, resample, format), and with `S16_LE`/2/44100 granted at **both** layers
+  — `SOUND_PCM_READ_*` on our side, `/proc/asound/card0/pcm0p/sub0/hw_params` on the slave's — none is
+  built, so the write is a plain copy into the same ring `aplay` fills. `direct` is 0 here, but that only
+  runs the *builder*, which then adds nothing. **[source-read, with both endpoint states measured]**
+- ⚠️ **The production OSS buffer is 743 ms in 46.4 ms periods, and the shim grants 2048 frames and 16
+  periods at EVERY rate and channel count tested** — measured `.188` 2026-08-17 and again 2026-08-18
+  (`native_apps/tests/oss_geom.c`, both client configurations) with no `SNDCTL_DSP_SETFRAGMENT`:
+  `period_size` **2048** frames, `buffer_size` **32768**, `fragsize` scaling with the frame size alone
+  (8192 B stereo, 4096 B mono), against `aplay`'s 5512 / 27560. So at 22050 mono that same 2048 frames is
+  **92 ms** and the ring **1486 ms**. It is what any OSS client gets.
+
+⚠️ **Native ALSA's latency win over the shim is ~2× at the period, not the ~24× a 506 ms period would
+imply.** `period_size=1024, buffer_size=4096` is **granted exactly** at 48000 (`period_time: 21333` µs)
+and at 22050; vanilla `omap-pcm.c:49-52` (`period_bytes_min = 32`, `periods_min = 2`,
+`buffer_bytes_max = 128 * 1024`) puts the floor at 8 frames and the ceiling at 32768. **A client that
+does not ask for a small period gets a big one, and the shim cannot ask because
+`SNDCTL_DSP_SETFRAGMENT` is ignored** — but it settles for 2048 frames, so it is 21 ms against 46 ms.
+
+### The OSS shim is buggy, in six distinct ways
+
+All of these are in `snd-pcm-oss` emulation, not the hardware. ALSA itself works correctly.
+
+1. **A blocking `write()` stalls for hundreds of ms — the ~506 ms figure is that STALL, not a period.**
+   The period is 2048 frames (46 ms) and the ring 32768 (743 ms), both measured twice (above), so a
+   blocking write waits on the RING draining rather than on a period; the exact 506 ms is unaccounted
+   for, and the ~22,317-frame "period" it was read as reproduces in **no** configuration `oss_geom.c`
+   tested. Measured effect: 185 ms of audio, 321 ms of silence, repeating — the "bru-bru-bru-KLICK"
+   artifact, diagnosed with `native_apps/tests/oss_diag.c`. **Always open `/dev/dsp` with `O_NONBLOCK`**
+   and handle `EAGAIN` with a ~5 ms sleep.
+2. **Speaker distortion at full scale.** Apply ~50 % software attenuation (`>>1` on int16) before
+   writing. ScummVM does this post-mix.
+3. **ioctls reset each other.** `SNDCTL_DSP_STEREO` is **silently ignored** (returns `rc=0,
+   stereo=1` while the device stays mono — verified with `native_apps/tests/ch_test.c`);
+   ⚠️ note the PCM underneath is **stereo-only** (measured above), so what stays mono is the *shim's*
+   view of it, with `SND_PCM_OSS_PLUGINS` converting below — *inference from the two measurements, not
+   itself measured.*
+   `SNDCTL_DSP_SPEED` may reset format and/or channels; `SNDCTL_DSP_SETFMT` may reset speed; and
+   set-ioctl output values may not reflect actual device state. **Workaround:** set SPEED → FMT →
+   CHANNELS in that order, then read back the truth with `SOUND_PCM_READ_RATE`,
+   `SOUND_PCM_READ_BITS`, `SOUND_PCM_READ_CHANNELS`, and use the read-back rate **and the read-back
+   channel count**. *Evidence:* at
+   22050 Hz music played at half speed; at 48000 Hz it got proportionally worse (~4×), consistent
+   with `_outputRate` not matching the real device rate. No client in this tree opens the shim —
+   `native_apps/common/audio_out.c` (which ScummVM also links) is ALSA-only.
+4. **32-bit `time_t` overflow** is not an OSS bug and now lives in [../../SYSTEM_ANALYSIS.md#66-32-bit-userland-any-armhf-board](../../SYSTEM_ANALYSIS.md#66-32-bit-userland-any-armhf-board).
+5. ⚠️ **The shim only hands ALSA WHOLE PERIODS, and an underrun DISCARDS what it was staging.**
+   Measured on `.188` 2026-08-15 with `native_apps/tests/audio_mix_test` holding `/dev/dsp` open, from
+   `/proc/asound/card0/pcm0p/sub0/`: our `O_NONBLOCK` open negotiates **`period_size` 2048 frames
+   (46 ms) / `buffer_size` 32768 (743 ms) / 16 fragments of 8192 B**, and `appl_ptr` steps
+   2048 → 4096 → 6144 and **never lands between two periods** — while `SNDCTL_DSP_GETOSPACE` counts the
+   partial period the shim is still accumulating. So **a write smaller than one period is invisible to
+   ALSA until the period completes**, and a writer that keeps only 1.7 periods queued leaves ALSA one
+   playable period: it drains that, `state` goes **`XRUN`**, and the recovery throws the staged bytes
+   away. Polled 14 × 40 ms, the cycle is `RUNNING → XRUN → RUNNING` about every **120 ms**, which is
+   also the crack rate an operator counted by ear in a 3 s tone.
+   **Consequence for any incremental writer here: measure the period and queue a whole number of them,
+   at least three.** `native_apps/common/audio_gen.c`'s `audio_pump_lead_frames()` is that rule.
+   ⚠️ **`GETOSPACE` over-reports what is really buffered by ~1.3 periods (~60 ms), so a nominal lead is
+   worth that much less in real audio.** Measured `.188` 2026-08-18 by `native_apps/tests/oss_keepalive.c`,
+   reading `GETOSPACE` and `/proc/asound/card0/pcm0p/sub0/status` at the same instant: `in_flight` stands
+   **2650–2670 frames** above the kernel's own `buffer_size − avail` on every `RUNNING` row. A 3-period
+   139 ms target therefore holds ~79 ms, falling to **44 ms** at its shallowest under a 33 ms service loop.
+   ⚠️ **Hence a never-reset stream must be serviced every ~66 ms or better: 33 and 66 ms produce ZERO dry
+   windows, 100 ms empties the ring on 15 of 59 services, and 150 and 200 ms on every one** (one run, one
+   continuous stream, swept clean-to-dirty; 150/200 are the probe's own positive control, since both
+   exceed the lead arithmetically). ⚠️ **An underrun here is otherwise INVISIBLE** — the shim swallows it,
+   and `CONFIG_SND_PCM_XRUN_DEBUG` is unset (`usb_host/device_config:2730`) so neither `xrun_debug` nor a
+   `dmesg` trace exists. The two `/proc` witnesses, and the way each of them lies, are in that probe's header. **Known limit, measured `.188` 2026-09-28:** the Mix Bus Test cracks from about 6 simultaneous 440 Hz voices while the screen is fully redrawn (7th with only the readout band repainted), not from clipping (`clip=0 lim=0`); the mechanism is an underrun at `snd_pcm_writei` hidden by `alsa_recover()` **[inferred]**, and the per-sample `sin()` in `audio_gen.c` is the suspected cost. Accepted, not fixed.
+6. ⚠️ **The minimum audible tone length is a property of RESTARTING the stream, not of
+   `SNDCTL_DSP_RESET`** — removing the reset does not change it. Measured on `.188` 2026-08-15: with the
+   ring allowed to empty between sounds, 5–40 ms is inaudible, 60 ms partial, 100 ms clean; with the
+   stream **continuously fed** (silence written between sounds; repeated 2026-08-18 on the never-reset
+   stream), **5 ms is audible and 20 ms recognisable**. Any claim about
+   a minimum tone length must say which regime it was measured under; nothing in the tree clamps it.
+
+⚠️ **But the OSS shim reports the client's REQUEST back as the grant, on either card, so
+`SOUND_PCM_READ_*` is not a capability probe.** A mixer asking 22050/1 is answered `granted 22050 Hz
+16-bit 1 ch` on `/dev/dsp1` — the card just described, which advertises neither — and identically on
+`/dev/dsp`, an A/B whose only variable was the `audio_device` key. Reading the grant back is still
+correct, because it is what the shim will deliver; it simply cannot reveal what the card underneath
+would have refused. **So a per-device rate preference has nothing to prefer** — the conversion is the
+shim's either way, and moving it into a caller would double that caller's mixing and synthesis cost to
+remove it.
+
+
+**As shipped.** The vendor's `init_amixer.sh` never unmutes any mic — corroborating that nothing
+was ever wired to the capture path.
+
