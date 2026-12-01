@@ -44,6 +44,7 @@ typedef enum { PB_SEEK_BACK = 0, PB_PLAY, PB_SEEK_FWD, PB_STOP, PB_EQ, PB_VOL_DN
 typedef struct {
     int vis_l, vis_t, vis_r, vis_b;
     int safe_l, safe_t, safe_r, safe_b;
+    int pct;                  /* UI scale in percent (fb_ui_scale_pct()); 0 or 100 = the 800x480 sizes */
 } JvExtents;
 
 typedef struct {
@@ -137,6 +138,8 @@ typedef struct {
 } JvUi;
 
 /** `art_dir` is the shared disk cache dir (JF_ART_CACHE_DIR).  The art instances are created here and freed by jv_ui_free. */
+/** Recompute every rectangle from the live screen (after fb_set_size / fb_set_native changed it) and ask for a full repaint. */
+void jv_ui_relayout(JvUi *ui);
 void jv_ui_init(JvUi *ui, Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const JvCore *core, const char *art_dir);
 void jv_ui_free(JvUi *ui);
 

@@ -97,18 +97,28 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id)
     return fin(snprintf(out, cap, "/Users/%s/Items/%s?Fields=People,Overview,Genres,MediaSources", uid, id), cap);
 }
 
+JvStreamLimits jv_stream_limits(int is_pi)
+{
+    JvStreamLimits l;
+    l.max_w = is_pi ? JV_STREAM_PI_MAX_W : JV_STREAM_MAX_W;
+    l.max_h = is_pi ? JV_STREAM_PI_H : JV_STREAM_H;
+    l.vbitrate = is_pi ? JV_STREAM_PI_VBITRATE : JV_STREAM_VBITRATE;
+    return l;
+}
+
 int jv_path_stream(char *out, size_t cap, const char *id, const char *media_source_id, int channels, int rate,
-                   int max_w, int audio_index, long start_ms, const char *session_id, const char *device_id)
+                   int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id)
 {
     char dev[160];
     size_t n;
     int r;
     if (!jf_id_valid(id) || !jf_id_valid(media_source_id) || !jf_id_valid(session_id)) return -1;
     if (!device_id || !device_id[0] || jf_url_encode(dev, sizeof dev, device_id) < 0) return -1;
-    if (rate < 8000 || rate > 48000 || max_w < JV_STREAM_MIN_W || max_w > JV_STREAM_MAX_W || start_ms < 0) return -1;
+    if (rate < 8000 || rate > 48000 || max_w < JV_STREAM_MIN_W || max_w > JV_STREAM_PI_MAX_W || max_h < 1 || max_h > JV_STREAM_PI_H
+        || vbitrate < 1 || vbitrate > JV_STREAM_PI_VBITRATE || start_ms < 0) return -1;
     r = fin(snprintf(out, cap, "/Videos/%s/stream.mpg?container=mpeg&MediaSourceId=%s&videoCodec=mpeg1video"
                      "&audioCodec=mp2&audioChannels=%d&audioSampleRate=%d&maxWidth=%d&maxHeight=%d&videoBitRate=%d",
-                     id, media_source_id, channels == 2 ? 2 : 1, rate, max_w, JV_STREAM_H, JV_STREAM_VBITRATE), cap);
+                     id, media_source_id, channels == 2 ? 2 : 1, rate, max_w, max_h, vbitrate), cap);
     if (r < 0) return -1;
     n = (size_t)r;
     if (audio_index >= 0) {

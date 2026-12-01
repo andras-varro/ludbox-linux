@@ -56,7 +56,7 @@ void jv_core_init(JvCore *c, const char *conf_path, const char *reuse_path, cons
     jv_list_init(&c->lists[2], c->store_next, JV_CAP_PROBE);
     jv_list_init(&c->libs, c->store_libs, JV_CAP_LIBS);
     jv_settings_defaults(&c->set);
-    c->channels = 1; c->rate = 44100; c->max_w = JV_STREAM_MAX_W;
+    c->channels = 1; c->rate = 44100; c->max_w = JV_STREAM_MAX_W; c->max_h = JV_STREAM_H; c->vbitrate = JV_STREAM_VBITRATE;
     c->sel_audio = c->sel_sub = -1;
     c->search_sec[0] = c->search_sec[1] = -1;
     c->screen = JV_SCR_SIGNIN;
@@ -377,7 +377,7 @@ static void del_tick(JvCore *c, JvCmds *out)
 static void request_stream(JvCore *c, JvCmds *out)
 {
     char p[JF_API_PATH_MAX];
-    if (jv_path_stream(p, sizeof p, c->play.item_id, c->play.media_source_id, c->play.channels, c->play.rate, c->play.max_w,
+    if (jv_path_stream(p, sizeof p, c->play.item_id, c->play.media_source_id, c->play.channels, c->play.rate, c->play.max_w, c->play.max_h, c->play.vbitrate,
                        c->play.audio_index, c->play.start_ms, c->play.session_id, c->login.device_id) < 0) {
         c->play_state = JV_PLAY_IDLE; banner(c, "BAD REQUEST"); return;
     }
@@ -430,7 +430,7 @@ static void on_play(JvCore *c, JvCmds *out, long start_ms)
     if (!new_session(c, c->play.session_id)) { banner(c, "NO SESSION ID"); return; }
     c->play.audio_index = audio_index(c); c->play.sub_index = sub_index(c);
     c->play.runtime_ms = (long)c->detail.it.b.runtime_s * 1000L;
-    c->play.channels = c->channels; c->play.rate = c->rate; c->play.max_w = c->max_w;
+    c->play.channels = c->channels; c->play.rate = c->rate; c->play.max_w = c->max_w; c->play.max_h = c->max_h; c->play.vbitrate = c->vbitrate;
     c->play.start_ms = start_ms < 0 ? 0 : start_ms;
     c->play.generation = 1;
     c->started_sent = false; c->restarted_once = false; c->seek_pending = false;

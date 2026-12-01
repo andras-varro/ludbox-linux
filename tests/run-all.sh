@@ -213,6 +213,7 @@ CTEST_ROWS=(
     "vid_clock_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_clock.c|-lm"
     "vid_level_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_level.c|-lm"
     "vid_srt_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_srt.c"
+    "vid_plan_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_plan.c"
     "vid_dec_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_dec.c jfvideo/vid_ring.c|-lpthread -lm"
     "jv_url_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_url.c jf_shared/jf_url.c"
     "jv_tracks_test|-I jfvideo -fsanitize=undefined,address|jfvideo/jv_tracks.c"

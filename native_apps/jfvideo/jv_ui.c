@@ -756,10 +756,18 @@ static void ring(JvUi *ui, UiRect r)
     ui_focus_ring(ui->fb, r.x, r.y, r.w, r.h, 4, true);
 }
 
+/* A text scale at the UI scale (fb_ui_scale_pct(): 100 on the RW20 and at 800x480, so the integer scale is unchanged there). */
+static int ts(int s)
+{
+    int r = (s * fb_ui_scale_pct() + 50) / 100;
+    return r < 1 ? 1 : r;
+}
+
 static void draw_btn(JvUi *ui, UiRect r, const char *text, int scale, uint32_t bg)
 {
     Framebuffer *fb = ui->fb;
     char t[48];
+    scale = ts(scale);
     lv_fit(t, sizeof t, text, r.w - 12, scale);
     fb_fill_rect(fb, r.x, r.y, r.w, r.h, bg);
     fb_draw_rect(fb, r.x, r.y, r.w, r.h, BTN_HL);
@@ -864,6 +872,7 @@ static void draw_player_bands(JvUi *ui)
     Framebuffer *fb = ui->fb;
     char t[64];
     UiRect tb = L->top_band, bb = L->bot_band;
+    int s2 = ts(2);
 
     fb_fill_rect(fb, tb.x, tb.y, tb.w, tb.h, BG);
     fb_fill_rect(fb, tb.x, tb.y + tb.h - 1, tb.w, 1, BTN_HL);
@@ -871,24 +880,24 @@ static void draw_player_bands(JvUi *ui)
     char nm[64];
     if (ui->trk_note) trk_label(c, ui->trk_note == 1, nm, sizeof nm);
     else snprintf(nm, sizeof nm, "%s", c->detail_ready ? c->detail.it.b.name : "");
-    lv_fit(t, sizeof t, nm, L->tb_title.w, 2);
-    fb_draw_text(fb, L->tb_title.x, L->tb_title.y + (L->tb_title.h - FONT_ROWS * 2) / 2, t, COLOR_WHITE, 2);
+    lv_fit(t, sizeof t, nm, L->tb_title.w, s2);
+    fb_draw_text(fb, L->tb_title.x, L->tb_title.y + (L->tb_title.h - FONT_ROWS * s2) / 2, t, COLOR_WHITE, s2);
     snprintf(t, sizeof t, "VOL %d/%d", ui->vol_step, ui->vol_max);
-    fb_draw_text(fb, L->tb_vol.x + L->tb_vol.w - text_measure_width(t, 2), L->tb_vol.y + (L->tb_vol.h - FONT_ROWS * 2) / 2, t, DIM, 2);
+    fb_draw_text(fb, L->tb_vol.x + L->tb_vol.w - text_measure_width(t, s2), L->tb_vol.y + (L->tb_vol.h - FONT_ROWS * s2) / 2, t, DIM, s2);
     time_t now = time(NULL);
     struct tm tmv;
     if (localtime_r(&now, &tmv)) snprintf(t, sizeof t, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
     else snprintf(t, sizeof t, "--:--");
-    fb_draw_text(fb, L->tb_clock.x + L->tb_clock.w - text_measure_width(t, 2), L->tb_clock.y + (L->tb_clock.h - FONT_ROWS * 2) / 2, t, DIM, 2);
+    fb_draw_text(fb, L->tb_clock.x + L->tb_clock.w - text_measure_width(t, s2), L->tb_clock.y + (L->tb_clock.h - FONT_ROWS * s2) / 2, t, DIM, s2);
 
     fb_fill_rect(fb, bb.x, bb.y, bb.w, bb.h, BG);
     fb_fill_rect(fb, bb.x, bb.y, bb.w, 1, BTN_HL);
     long pos = jv_core_position(c), dur = c->play.runtime_ms;
     if (pos < 0) pos = 0;
     mmss(t, sizeof t, pos / 1000);
-    fb_draw_text(fb, L->ppos.x, L->ppos.y + (L->ppos.h - FONT_ROWS * 2) / 2, t, c->seek_pending ? RING : COLOR_WHITE, 2);
+    fb_draw_text(fb, L->ppos.x, L->ppos.y + (L->ppos.h - FONT_ROWS * s2) / 2, t, c->seek_pending ? RING : COLOR_WHITE, s2);
     mmss(t, sizeof t, dur / 1000);
-    fb_draw_text(fb, L->pdur.x + L->pdur.w - text_measure_width(t, 2), L->pdur.y + (L->pdur.h - FONT_ROWS * 2) / 2, t, DIM, 2);
+    fb_draw_text(fb, L->pdur.x + L->pdur.w - text_measure_width(t, s2), L->pdur.y + (L->pdur.h - FONT_ROWS * s2) / 2, t, DIM, s2);
     UiRect tr = L->ptrack;
     fb_fill_rect(fb, tr.x, tr.y, tr.w, tr.h, PANEL);
     int fw = jv_ui_progress_w(L, pos, dur);
@@ -910,10 +919,11 @@ static void draw_player(JvUi *ui)
 {
     const JvCore *c = ui->core;
     const JvLayout *L = &ui->L;
-    if (c->banner[0]) fb_draw_text(ui->fb, L->pbanner.x + 4, L->pbanner.y + 2, c->banner, RING, 2);
+    int s2 = ts(2);
+    if (c->banner[0]) fb_draw_text(ui->fb, L->pbanner.x + 4, L->pbanner.y + 2, c->banner, RING, s2);
     if (c->busy) {
         const char *w = "BUFFERING...";
-        fb_draw_text(ui->fb, L->pbanner.x + L->pbanner.w - 8 - text_measure_width(w, 2), L->pbanner.y + 2, w, DIM, 2);
+        fb_draw_text(ui->fb, L->pbanner.x + L->pbanner.w - 8 - text_measure_width(w, s2), L->pbanner.y + 2, w, DIM, s2);
     }
     draw_player_bands(ui);
     if (c->overlay && ui->dlg_up) modal_dialog_draw(&ui->dlg, ui->fb);
@@ -1025,3 +1035,12 @@ bool jv_ui_eq_take(JvUi *ui, int gains[EQ_BANDS], bool *save)
 }
 const AudioEnh *jv_ui_enh_out(const JvUi *ui) { return &ui->enh_out; }
 bool jv_ui_eq_closed(JvUi *ui) { bool c = ui->eq_closed; ui->eq_closed = false; return c; }
+
+void jv_ui_relayout(JvUi *ui)
+{
+    JvExtents e;
+    jv_ui_extents_live(&e);
+    jv_ui_layout(&ui->L, &e);
+    ui->lv.rect = ui->L.list;   /* the next screen change sets it again; this keeps a list that is on screen consistent */
+    ui->dirty = ui->bands_dirty = true;
+}

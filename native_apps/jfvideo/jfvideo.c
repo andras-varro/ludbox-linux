@@ -29,6 +29,9 @@
 #include "jv_core.h"
 #include "jv_ui.h"
 #include "vid_player.h"
+#include "vid_plan.h"
+#include "board.h"
+#include "jv_url.h"
 #include "audio.h"
 #include "config.h"
 #include "eq_panel.h"
@@ -158,6 +161,17 @@ static void vis_note(void)
 static bool video_owns_frame(void)
 {
     return vp && vid_player_active(vp) && core.screen == JV_SCR_PLAYER && !core.overlay;
+}
+
+/* The surface changed size (fb_set_size / fb_set_native): everything that was computed against the old one is rebuilt. */
+static void surface_changed(Framebuffer *fb, TouchInput *touch, Pointer *ptr)
+{
+    touch_set_screen_size(touch, (int)fb->width, (int)fb->height);
+    jv_ui_relayout(&ui);
+    pointer_init(ptr);
+    band_top = band_bot = -1;   /* the player gets the bands again, in the new rows */
+    force_full = bands_force = true;
+    pic_prev = false;
 }
 
 /* ── volume, bands, equaliser ─────────────────────────────────────────────── */
@@ -352,6 +366,8 @@ int main(int argc, char *argv[])
 
     fb_set_bpp(fb_device, 32);
     fb_declare_landscape_only();   /* the player lays out 800x480 only */
+    const bool pi_board = board_profile() == BOARD_RPI4;
+    bool fb_vid = false;   /* the surface is the decoded picture's size (a Pi playing a picture bigger than 400x240) */
     Framebuffer fb;
     if (fb_init(&fb, fb_device) < 0) {
         fprintf(stderr, JF_APP_BIN ": cannot open framebuffer %s\n", fb_device);
@@ -385,6 +401,10 @@ int main(int argc, char *argv[])
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate and max_w keep the core's defaults */
+    {   /* what the board's decoder can take: the RW20 keeps exactly 400x240 at 800k, a Pi asks up to 1280x720 at 4M */
+        JvStreamLimits sl = jv_stream_limits(pi_board);
+        core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
+    }
 
     jv_ui_init(&ui, &fb, &touch, &gp, &core, JF_ART_CACHE_DIR);
     audio_ok = audio_init(&audio) == 0;
@@ -459,6 +479,31 @@ int main(int argc, char *argv[])
         if (vp) {
             int ended = vid_player_tick(vp, now);
             if (ended >= 0) push_type(JV_EV_PLAYER_ENDED, ended);
+        }
+        if (pi_board && vp) {   /* the surface follows the picture: its own size while one plays, the boot size otherwise */
+            int vw, vh;
+            bool want_vid = false;
+            if (core.screen == JV_SCR_PLAYER && vid_player_picture_size(vp, &vw, &vh)) {
+                VidPlan pl = vid_plan(vw, vh, true);
+                want_vid = pl.unit == 1;
+                if (want_vid && !fb_vid) {
+                    vid_player_set_unit(vp, 1);
+                    if (fb_set_size(&fb, pl.fb_w, pl.fb_h) == 0) {
+                        fb_vid = true;
+                        LOG_INFO(&logger, "player: surface %dx%d for a %dx%d picture", (int)fb.width, (int)fb.height, vw, vh);
+                    } else {
+                        LOG_ERROR(&logger, "player: fb_set_size %dx%d refused; the picture is drawn doubled", pl.fb_w, pl.fb_h);
+                        vid_player_set_unit(vp, 2);
+                    }
+                    surface_changed(&fb, &touch, &ptr);
+                }
+            }
+            if (fb_vid && !(want_vid && vid_player_active(vp))) {
+                fb_set_native(&fb, false);
+                vid_player_set_unit(vp, 2);
+                fb_vid = false;
+                surface_changed(&fb, &touch, &ptr);
+            }
         }
         long pos = player_position();
         if (pos >= 0 && core.play_state == JV_PLAY_PLAYING) push_type(JV_EV_POS, (int)pos);

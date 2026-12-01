@@ -22,6 +22,7 @@
 #include "vid_level.h"
 #include "vid_ring.h"
 #include "vid_srt.h"
+#include "vid_plan.h"
 
 #define VBUF_FRAMES   1024
 #define VOICE_TOTAL   (1L << 30)
@@ -30,6 +31,7 @@
 #define SUB_CAP       (2u * 1024 * 1024)
 #define STATS_MS      10000
 #define STALL_MS      20000
+#define LINE_MAX_W    1920
 
 static double mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 
@@ -54,6 +56,7 @@ struct VidPlayer {
     uint32_t *line; uint8_t clampt[1024];
     int16_t yy[256], crr[256], cbb[256], crg[256], cbg[256];
     int px0, py0, pw, ph;                    /* picture rectangle, logical coordinates */
+    int unit;                                /* surface pixels per picture pixel: 2 (doubled, the RW20 and small pictures) or 1 (vid_plan) */
     long shown, dropped, last_shown, last_dropped; double err_sum, err_max; long err_n; double stats_next;
     int band_top, band_bot;                  /* logical rows the UI owns (overlay bars); present() leaves them alone */
     Subs sub;
@@ -260,9 +263,40 @@ static void tabs_init(VidPlayer *p)
     for (int i = 0; i < 1024; i++) { int v = i - 384; p->clampt[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 }
 
+/* YUV420 -> XRGB one to one (a Pi surface of the picture's own size): each row is converted straight into the page, once.
+ * The rows a band owns are skipped, as in present(). */
+static void present_1to1(VidPlayer *p, const VidFrame *f)
+{
+    Framebuffer *fb = p->fb;
+    int cw = f->w > (int)fb->width ? (int)fb->width : f->w, ch = f->h > (int)fb->height ? (int)fb->height : f->h;
+    cw &= ~1;
+    int cx = (f->w - cw) >> 1, cy = (f->h - ch) >> 1;
+    p->pw = cw; p->ph = ch;
+    p->px0 = ((int)fb->width - cw) >> 1; p->py0 = ((int)fb->height - ch) >> 1;
+    const uint8_t *ct = p->clampt + 384;
+    int bot0 = (int)fb->height - p->band_bot;
+    for (int y = 0; y < ch; y++) {
+        int ly = p->py0 + y;
+        if (ly < p->band_top || ly >= bot0) continue;
+        uint32_t *o = (uint32_t *)((uint8_t *)fb->buffer + (size_t)(fb->view_y + (uint32_t)ly) * fb->line_length) + fb->view_x + p->px0;
+        const uint8_t *yr = f->y + (size_t)(y + cy) * (size_t)f->ys + cx;
+        const uint8_t *cb = f->cb + (size_t)((y + cy) >> 1) * (size_t)f->cs + (cx >> 1);
+        const uint8_t *cr = f->cr + (size_t)((y + cy) >> 1) * (size_t)f->cs + (cx >> 1);
+        for (int x = 0; x < cw; x += 2) {
+            int u = cb[x >> 1], v = cr[x >> 1];
+            int rr = p->crr[v], gg = p->cbg[u] + p->crg[v], bb = p->cbb[u];
+            int y0 = p->yy[yr[x]], y1 = p->yy[yr[x + 1]];
+            o[0] = ((uint32_t)ct[y0 + rr] << 16) | ((uint32_t)ct[y0 - gg] << 8) | ct[y0 + bb];
+            o[1] = ((uint32_t)ct[y1 + rr] << 16) | ((uint32_t)ct[y1 - gg] << 8) | ct[y1 + bb];
+            o += 2;
+        }
+    }
+}
+
 /* YUV420 -> XRGB 2x straight into the panel page: one converted row, written twice (sequential stores, no divide) */
 static void present(VidPlayer *p, const VidFrame *f)
 {
+    if (p->unit == 1) { present_1to1(p, f); return; }
     Framebuffer *fb = p->fb;
     int w = f->w, h = f->h;
     int maxw = (int)(fb->width >> 1), maxh = (int)(fb->height >> 1);
@@ -318,7 +352,8 @@ VidPlayer *vid_player_new(Audio *audio, bool audio_ok, Framebuffer *fb, Logger *
     if (!p) return NULL;
     p->audio = audio; p->audio_ok = audio_ok; p->fb = fb; p->log = log;
     p->fd = p->dec_fd = p->relay_w = -1; p->sub.sub_fd = -1; p->sub.cue = -2;
-    p->line = malloc((size_t)fb->width * 4);
+    p->unit = 2;
+    p->line = malloc(LINE_MAX_W * 4);   /* the widest surface fb_set_size allows, so a later surface change needs no realloc */
     if (!p->line) { free(p); return NULL; }
     tabs_init(p);
     return p;
@@ -522,7 +557,16 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
             if (cue != s->cue) {
                 s->cue = cue;
                 if (cue < 0) s->spr_on = false;
-                else { int sc = p->cfg.sub_scale == 3 ? 3 : 2; sprite_build(s, vid_srt_text(&s->srt, cue), sc, sc == 2 ? 720 : 760); }
+                else {
+                    int sc = p->cfg.sub_scale == 3 ? 3 : 2, mpx = sc == 2 ? 720 : 760;
+                    if (p->unit == 1) {   /* the surface is the picture: the text keeps its physical size, and must fit the picture */
+                        int pct = fb_ui_scale_pct();
+                        sc = (sc * pct + 50) / 100; if (sc < 1) sc = 1;
+                        mpx = mpx * pct / 100;
+                        if (mpx > p->pw - 8) mpx = p->pw - 8;
+                    }
+                    sprite_build(s, vid_srt_text(&s->srt, cue), sc, mpx);
+                }
                 if (cue >= 0 && !s->drawn && p->log) {
                     s->drawn = true;
                     LOG_INFO(p->log, "player: first subtitle cue %d at %ld ms, sprite %dx%d on=%d", cue, vid_player_position(p), s->sw, s->sh, (int)s->spr_on);
@@ -552,4 +596,18 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
         p->stats_next = mono + STATS_MS / 1000.0;
     }
     return -1;
+}
+
+bool vid_player_picture_size(const VidPlayer *p, int *w, int *h)
+{
+    if (!p->on || !atomic_load_explicit(&p->ready, memory_order_acquire)) return false;
+    *w = p->info.w; *h = p->info.h;
+    return *w > 0 && *h > 0;
+}
+
+void vid_player_set_unit(VidPlayer *p, int unit)
+{
+    p->unit = unit == 1 ? 1 : 2;
+    p->sub.cue = -2;   /* the cue's sprite was built for the other surface */
+    p->shown_at = 0;
 }

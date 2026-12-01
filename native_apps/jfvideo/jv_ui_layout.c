@@ -21,9 +21,13 @@
 
 static UiRect rect_of(int x, int y, int w, int h) { UiRect r = { x, y, w, h }; return r; }
 
+/* A fixed pixel size at a UI scale in percent (100 = the 800x480 sizes).  Pure; the divide is by a constant. */
+static int S(int px, int pct) { return px * pct / 100; }
+
 void jv_ui_layout(JvLayout *L, const JvExtents *e)
 {
     memset(L, 0, sizeof *L);
+    int pct = e->pct > 100 ? e->pct : 100;   /* 0 (a caller that does not set it) = 100 */
     int sl = e->safe_l, sw = e->safe_r - e->safe_l;
     int bb = top_bar_bottom(e->vis_t, e->safe_t);
     int y0 = bb + 3;
@@ -72,31 +76,34 @@ void jv_ui_layout(JvLayout *L, const JvExtents *e)
         L->act[i] = rect_of(sl + i * (w4 + GAP), rowy, w4, JV_UI_BTN_H);
 
     /* player: two opaque bands over the full-screen picture (the video skips their rows).  Every button is inside SAFE,
-     * the bands themselves span VISIBLE so they cover the bezel margin too. */
+     * the bands themselves span VISIBLE so they cover the bezel margin too.  The chrome keeps its physical size when the
+     * surface is the decoded picture's (e->pct > 100 on a Pi): every fixed pixel constant below goes through S(). */
     {
         int vl = e->vis_l, vw = e->vis_r - e->vis_l;
-        L->top_band = rect_of(vl, e->vis_t, vw, (e->safe_t - e->vis_t) + P_TOP_H);
-        int pty = e->safe_t + 2, pth = P_TOP_H - 4;
-        L->tb_back = rect_of(sl, pty, P_BACK_W, pth);
-        L->tb_clock = rect_of(e->safe_r - P_CLOCK_W, pty, P_CLOCK_W, pth);
-        L->tb_vol = rect_of(L->tb_clock.x - GAP - P_VOL_W, pty, P_VOL_W, pth);
-        int tx = L->tb_back.x + L->tb_back.w + GAP;
-        L->tb_title = rect_of(tx, pty, L->tb_vol.x - GAP - tx, pth);
+        int g = S(GAP, pct), btn_h = S(JV_UI_BTN_H, pct), prog_h = S(P_PROG_H, pct), top_h = S(P_TOP_H, pct);
+        int time_w = S(P_TIME_W, pct), m2 = S(2, pct), m4 = S(4, pct);
+        L->top_band = rect_of(vl, e->vis_t, vw, (e->safe_t - e->vis_t) + top_h);
+        int pty = e->safe_t + m2, pth = top_h - m4;
+        L->tb_back = rect_of(sl, pty, S(P_BACK_W, pct), pth);
+        L->tb_clock = rect_of(e->safe_r - S(P_CLOCK_W, pct), pty, S(P_CLOCK_W, pct), pth);
+        L->tb_vol = rect_of(L->tb_clock.x - g - S(P_VOL_W, pct), pty, S(P_VOL_W, pct), pth);
+        int tx = L->tb_back.x + L->tb_back.w + g;
+        L->tb_title = rect_of(tx, pty, L->tb_vol.x - g - tx, pth);
 
-        int btop = e->safe_b - (4 + JV_UI_BTN_H + 4 + P_PROG_H + 4);
+        int btop = e->safe_b - (m4 + btn_h + m4 + prog_h + m4);
         L->bot_band = rect_of(vl, btop, vw, e->vis_b - btop);
-        int py = btop + 4;
-        L->ppos = rect_of(sl, py, P_TIME_W, P_PROG_H);
-        L->pdur = rect_of(e->safe_r - P_TIME_W, py, P_TIME_W, P_PROG_H);
-        int px0 = sl + P_TIME_W + GAP;
-        L->ptrack = rect_of(px0, py, (e->safe_r - P_TIME_W - GAP) - px0, P_PROG_H);
-        int bw = (sw - (JV_UI_PBTN - 1) * GAP) / JV_UI_PBTN, bty = py + P_PROG_H + 4;
+        int py = btop + m4;
+        L->ppos = rect_of(sl, py, time_w, prog_h);
+        L->pdur = rect_of(e->safe_r - time_w, py, time_w, prog_h);
+        int px0 = sl + time_w + g;
+        L->ptrack = rect_of(px0, py, (e->safe_r - time_w - g) - px0, prog_h);
+        int bw = (sw - (JV_UI_PBTN - 1) * g) / JV_UI_PBTN, bty = py + prog_h + m4;
         for (int i = 0; i < JV_UI_PBTN; i++)
-            L->pbtn[i] = rect_of(sl + i * (bw + GAP), bty, bw, JV_UI_BTN_H);
+            L->pbtn[i] = rect_of(sl + i * (bw + g), bty, bw, btn_h);
 
         int pcy = L->top_band.y + L->top_band.h;
         L->pic = rect_of(vl, pcy, vw, L->bot_band.y - pcy);
-        L->pbanner = rect_of(sl, pcy + 4, sw, BANNER_H);
+        L->pbanner = rect_of(sl, pcy + m4, sw, S(BANNER_H, pct));
     }
 }
 
@@ -106,6 +113,7 @@ void jv_ui_extents_live(JvExtents *e)
     e->vis_r = SCREEN_VISIBLE_RIGHT; e->vis_b = SCREEN_VISIBLE_BOTTOM;
     e->safe_l = SCREEN_SAFE_LEFT;    e->safe_t = SCREEN_SAFE_TOP;
     e->safe_r = SCREEN_SAFE_RIGHT;   e->safe_b = SCREEN_SAFE_BOTTOM;
+    e->pct = fb_ui_scale_pct();
 }
 
 /* x -> ms on the progress track: pure, monotonic, 0 at the first pixel and exactly runtime_ms at the last; the one divide runs per tap */

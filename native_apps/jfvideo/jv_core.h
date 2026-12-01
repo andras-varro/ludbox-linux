@@ -6,7 +6,7 @@
  *
  * How the main loop drives it:
  *   1. jv_core_init() once (JvCore is ~0.2 MB: make it static), fill `set` from jv_settings_load(), then send
- *      JV_EV_START.  The loop sets `channels`, `rate` and `max_w` (what the audio sink and the picture can take)
+ *      JV_EV_START.  The loop sets `channels`, `rate` and the stream limits `max_w`, `max_h`, `vbitrate` (what the audio sink and the picture can take)
  *      before any JV_EV_PLAY.
  *   2. Every frame: user intents -> events, jf_api_poll() results (either JfApi) -> JV_EV_RESULT, the player's
  *      facts -> JV_EV_POS / JV_EV_PLAYER_ENDED, and one JV_EV_TICK; the time is the monotonic ms of that frame.
@@ -157,7 +157,7 @@ typedef struct {
     int sub_index;            /**< server stream index, -1 = off */
     long start_ms;            /**< media time of the first picture: the stream's pts restart near zero */
     long runtime_ms;
-    int channels, rate, max_w;
+    int channels, rate, max_w, max_h, vbitrate;
     unsigned generation;
 } JvPlayReq;
 
@@ -197,7 +197,7 @@ typedef struct {
     JvSettings set;                  /* the UI edits it, then sends JV_EV_SETTINGS */
     JvLast last;                     /* the last-played record: the loop reads the file into it before JV_EV_START; .id[0] = none */
     JfLogin login;
-    int channels, rate, max_w;       /* the loop's sink facts; defaults 1, 44100, JV_STREAM_MAX_W */
+    int channels, rate, max_w, max_h, vbitrate;   /* the loop's sink facts and stream limits; defaults 1, 44100, the RW20 JV_STREAM_* */
     JvSessionFn session_fn;          /* NULL = jf_session_id */
 
     /* ── private ───────────────────────────────────────────────────────── */

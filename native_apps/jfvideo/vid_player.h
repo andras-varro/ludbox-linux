@@ -49,4 +49,10 @@ int  vid_player_wait_us(const VidPlayer *p, int max_us);
 void vid_player_sub_feed(VidPlayer *p, int fd, bool tls);   /**< the SRT stream; read incrementally in tick() */
 void vid_player_sub_clear(VidPlayer *p);
 
+/** The decoded picture size, once the decoder knows it (false before, and when nothing plays). */
+bool vid_player_picture_size(const VidPlayer *p, int *w, int *h);
+/** Surface pixels per picture pixel: 2 (default: doubled) or 1 (a Pi surface of the picture's size, see vid_plan.h).  Main thread,
+ *  before the first picture of a playback and again with 2 when it ends. */
+void vid_player_set_unit(VidPlayer *p, int unit);
+
 #endif

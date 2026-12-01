@@ -202,6 +202,8 @@ int main(void)
         { "inset 17/17/3/3",   { 0, 0, 800, 480,  3, 17, 797, 463 } },   /* the measured unit: t/b 17, l/r 3 */
         { "inset 30/30/10/10", { 0, 0, 800, 480, 10, 30, 790, 450 } },
         { "inset 48/48/48/48", { 0, 0, 800, 480, 48, 48, 752, 432 } },   /* the largest inset the library allows */
+        { "Pi 1280x720, 150%", { 0, 0, 1280, 720, 4, 26, 1276, 694, 150 } },   /* the player surface of a 720p picture: chrome scaled by 1.5 */
+        { "Pi 1920x1080, 225%", { 0, 0, 1920, 1080, 7, 39, 1913, 1041, 225 } },
     };
     for (unsigned i = 0; i < sizeof ext / sizeof ext[0]; i++)
         run(ext[i].tag, &ext[i].e);

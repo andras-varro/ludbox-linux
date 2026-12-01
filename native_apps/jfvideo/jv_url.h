@@ -23,10 +23,18 @@
 
 #include "jf_url.h"
 
-#define JV_STREAM_MAX_W   400   /**< widest picture asked of the server (the decoder's budget) */
+#define JV_STREAM_MAX_W   400   /**< widest picture asked of the server on the RW20 (the decoder's budget); the Pi asks more, see jv_stream_limits() */
 #define JV_STREAM_MIN_W    64
 #define JV_STREAM_H       240   /**< maxHeight; the width limit decides for 16:9 */
 #define JV_STREAM_VBITRATE 800000
+#define JV_STREAM_PI_MAX_W 1280   /**< Raspberry Pi 4/400: pl_mpeg decodes 1280x720 at ~120 fps (measured), 74 with the YUV->RGB step */
+#define JV_STREAM_PI_H     720
+#define JV_STREAM_PI_VBITRATE 4000000
+
+/** The three limits of the stream request.  Runtime values because the board decides: the RW20 keeps exactly 400x240 at 800 kbit/s. */
+typedef struct { int max_w, max_h, vbitrate; } JvStreamLimits;
+/** The limits for the board: `is_pi` = board_profile() == BOARD_RPI4.  Pure. */
+JvStreamLimits jv_stream_limits(int is_pi);
 
 /** Lists.  `lib` is a library id or ""/NULL for all libraries; page = start/limit. */
 int jv_path_resume(char *out, size_t cap, const char *uid, int limit);
@@ -47,12 +55,12 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id);
 
 /**
  * The MPEG-1 + MP2 program stream.  `channels` 1 or 2 (anything else is 1), `rate` the mix bus rate in Hz
- * (8000..48000), `max_w` JV_STREAM_MIN_W..JV_STREAM_MAX_W, `audio_index` the server's stream index (<0 leaves it out
+ * (8000..48000), `max_w` JV_STREAM_MIN_W..JV_STREAM_PI_MAX_W, `max_h` 1..JV_STREAM_PI_H, `vbitrate` 1..JV_STREAM_PI_VBITRATE (take them from jv_stream_limits()), `audio_index` the server's stream index (<0 leaves it out
  * and the server picks), `start_ms` >= 0 (0 leaves StartTimeTicks out), `session_id` 32 hex from jf_session_id()
  * and fresh for every request, `device_id` non-empty.
  */
 int jv_path_stream(char *out, size_t cap, const char *id, const char *media_source_id, int channels, int rate,
-                   int max_w, int audio_index, long start_ms, const char *session_id, const char *device_id);
+                   int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id);
 /** The subtitle track as SRT (the server converts every text codec); `index` is the stream index, >= 0. */
 int jv_path_subtitle(char *out, size_t cap, const char *id, const char *media_source_id, int index);
 /** DELETE target that ends a transcode job; both values are checked (device id percent-encoded). */
