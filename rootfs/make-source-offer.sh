@@ -193,11 +193,11 @@ add_made() {
 
 info "repo archive"
 if [ "$DIRTY" -eq 0 ]; then
-    git -C "$REPO" archive --format=tar --prefix="arca-${TAG}/" HEAD -- . ':!HardwarePhotos' | xz -T0 -6 >"$STAGE/repo/arca-${TAG}.tar.xz"
+    git -C "$REPO" archive --format=tar --prefix="arca-${TAG}/" HEAD -- . ':!boards/rw20/photos' | xz -T0 -6 >"$STAGE/repo/arca-${TAG}.tar.xz"
 else
     # A development build packs the tracked files as they are on disk (staged additions
     # included), so a change that is not yet committed is in the archive.
-    ( cd "$REPO" && git ls-files -z -c -- . ':!HardwarePhotos' | tar "${TAR_OWNER[@]}" --null -T - --transform "s|^|arca-${TAG}/|" -cf - 2>/dev/null ) \
+    ( cd "$REPO" && git ls-files -z -c -- . ':!boards/rw20/photos' | tar "${TAR_OWNER[@]}" --null -T - --transform "s|^|arca-${TAG}/|" -cf - 2>/dev/null ) \
         | xz -T0 -6 >"$STAGE/repo/arca-${TAG}.tar.xz"
 fi
 add_made "arca" "$TAG" "MIT;mixed" "native_apps games and tools, app_launcher, scripts, patches, device tree, kernel config" \

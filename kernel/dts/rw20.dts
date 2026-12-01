@@ -7,7 +7,7 @@
  * the GPMC, one SD slot (MMC1), the console on UART2 (ttyO1), the USB OTG port on the TWL4030
  * PHY with the host controller's two ports in PHY mode, and LEDs and backlight driven by three
  * dmtimer PWMs. Authored from board facts (addresses, GPIO lines, pad settings and panel timing
- * measured on a unit; SYSTEM_ANALYSIS.md, HARDWARE.md), on top of the mainline dtsi files.
+ * measured on a unit; SYSTEM_ANALYSIS.md, boards/rw20/HARDWARE.md), on top of the mainline dtsi files.
  *
  * Built by kernel/build-image.sh with the kernel tree's own include path and appended to
  * zImage. The bootloader fills /chosen (bootargs) at boot; nothing here sets it.

@@ -24,7 +24,7 @@ Ask these in order and stop at the first yes. The routing mistake is the expensi
 | The content is… | It goes in | Test that catches you |
 |---|---|---|
 | true of the device no matter what we build — silicon, boot chain, OS, a subsystem's behaviour, a trap | `SYSTEM_ANALYSIS.md` | would it still be true if this repo did not exist? |
-| a part, connector, header, or the enclosure — something you could point at on the board | `HARDWARE.md` | is it a *thing* rather than a *behaviour*? |
+| a part, connector, header, or the enclosure — something you could point at on the board | `boards/rw20/HARDWARE.md` | is it a *thing* rather than a *behaviour*? |
 | work not done yet — a bug, a feature, a phase table | `IMPROVEMENT_PLAN.md` | is there an action in it? if not, it is not an item |
 | how to write code in one directory — an API rule, a call-order constraint, a shape to copy | that directory's `CLAUDE.md` | would a person editing *only that directory* need it? |
 | how our kernel image is built, what each `kernel/patches`/`kernel/dts` change is for, a driver's state, a reverse-engineering method | `kernel/README.md` | what the *vendor* kernel does is a device fact → `SYSTEM_ANALYSIS.md`; only build, patch and method prose stays here |
@@ -51,7 +51,7 @@ that stays 700 lines and one that reaches 891.
 # From the repo root. Pick 2-4 distinctive tokens from what you are about to write.
 for t in "<token1>" "<token2>"; do
   printf '%-24s ' "$t"
-  for f in SYSTEM_ANALYSIS.md HARDWARE.md IMPROVEMENT_PLAN.md CLAUDE.md \
+  for f in SYSTEM_ANALYSIS.md boards/rw20/HARDWARE.md IMPROVEMENT_PLAN.md CLAUDE.md \
            native_apps/CLAUDE.md lib/CLAUDE.md rootfs/CLAUDE.md \
            device-files/CLAUDE.md tests/CLAUDE.md kernel/CLAUDE.md kernel/README.md; do
     printf '%s:%s ' "$f" "$(grep -cF -- "$t" "$f")"

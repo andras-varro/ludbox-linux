@@ -11,7 +11,7 @@ Arca is the project's codename; you will see it in paths and file names.
 | [README.md](README.md) | The user guide: flash a card, use the apps, configure, troubleshoot | You own a unit and want to use it |
 | [CLAUDE.md](CLAUDE.md) | How to build, deploy, and not break things. The trap list. | Before writing any code |
 | [SYSTEM_ANALYSIS.md](SYSTEM_ANALYSIS.md) | Authoritative device facts: SoC, boot chain, display, audio, GPIO, unused hardware | Before touching anything hardware-related |
-| [HARDWARE.md](HARDWARE.md) | The board itself: parts, connectors, headers, the unpopulated XBee socket, the enclosure — with the teardown photos | Opening a unit, or probing a header |
+| [boards/rw20/HARDWARE.md](boards/rw20/HARDWARE.md) | The RW20 board itself: parts, connectors, headers, the unpopulated XBee socket, the enclosure — with the teardown photos | Opening a unit, or probing a header |
 | [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md) | The single backlog — bugs and features with `file:line` | Before starting work, so you don't rediscover a known bug |
 
 Each component directory also has a `CLAUDE.md` (authoring guidance for that component) and a
@@ -38,7 +38,7 @@ All code is cross-compiled on the dev host and deployed over SSH — there is no
 
 ## Quick Start
 
-> **Cloning:** the teardown photos in [HardwarePhotos/](HardwarePhotos/) are stored in
+> **Cloning:** the teardown photos in [boards/rw20/photos/](boards/rw20/photos/) are stored in
 > **Git LFS**. Run `git lfs install` once before cloning, or those files arrive as
 > one-line pointer stubs (`git lfs pull` fixes an existing clone). Nothing in the
 > build or deploy path depends on them — they are documentation only.

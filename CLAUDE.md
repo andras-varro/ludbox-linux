@@ -33,7 +33,7 @@ jobs:
 | Doc | Answers | Read it |
 |---|---|---|
 | `SYSTEM_ANALYSIS.md` | *What is true about this device?* — silicon, boot chain, OS, subsystems, traps | Before touching anything hardware-related |
-| `HARDWARE.md` | *What is on the board?* — parts, connectors, headers, the enclosure, the teardown photos | Opening a unit, probing a header, or wondering what `J5` is |
+| `boards/rw20/HARDWARE.md` | *What is on the RW20 board?* — parts, connectors, headers, the enclosure, the teardown photos | Opening a unit, probing a header, or wondering what `J5` is |
 | `IMPROVEMENT_PLAN.md` | *What should we do about it?* — open bug + feature backlog with `file:line` | **Before starting work**, so you don't rediscover a known bug |
 | `CLAUDE.md` (this file) | *What must I know before my first edit?* | Loaded every session |
 
@@ -225,7 +225,7 @@ tool-level traps rather than device facts, and each has cost real time.
   be gone by the next. Stage and use it inside **one** `wsl.exe -e bash -lc`, or put it under the repo.
 - **The Bash tool's working directory does not reliably persist between calls.** Use absolute paths.
 - **Prefer Git Bash for `git`, but the LFS reason is gone — re-measured 2026-09-06.** `git-lfs` 2.9.2
-  **is** installed in this WSL now, and `git status`/`git diff` over LFS-tracked `HardwarePhotos/**` both
+  **is** installed in this WSL now, and `git status`/`git diff` over LFS-tracked `boards/rw20/photos/**` both
   exit 0 there with no filter error. The old absolute prohibition rested on
   `git-lfs filter-process: git-lfs: not found`, which no longer happens. Git Bash stays the default only
   because that is where every recorded git measurement here was taken.

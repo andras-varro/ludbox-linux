@@ -101,7 +101,7 @@ scan_files() {
         -o -name partitions \
         -o -name partitions.new \
         -o -name 'arca.new*' \
-        -o -name HardwarePhotos \
+        -o -name photos \
         -o -name 'arm-deps*' \
         -o -name deps \
         \) -prune -o -type f \
@@ -392,18 +392,18 @@ forces 32bpp	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 XRGB8888	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 SPKR1	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 35280	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
-RW29 1G-093	HARDWARE.md	SYSTEM_ANALYSIS.md
-W180322	HARDWARE.md	SYSTEM_ANALYSIS.md
-D9RMJ	HARDWARE.md	SYSTEM_ANALYSIS.md
-`J1`	HARDWARE.md	SYSTEM_ANALYSIS.md
-22.86	HARDWARE.md	SYSTEM_ANALYSIS.md
-SLEEP_RQ	HARDWARE.md	SYSTEM_ANALYSIS.md
-T1OUT	HARDWARE.md	SYSTEM_ANALYSIS.md
-TP39	HARDWARE.md	SYSTEM_ANALYSIS.md
-560-0540-0x	HARDWARE.md	SYSTEM_ANALYSIS.md
-Top-Overwiev	HARDWARE.md	SYSTEM_ANALYSIS.md
-bezel_with_touch_screen.jpg	HARDWARE.md	SYSTEM_ANALYSIS.md
-does not reach the SoC	HARDWARE.md	IMPROVEMENT_PLAN.md
+RW29 1G-093	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+W180322	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+D9RMJ	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+`J1`	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+22.86	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+SLEEP_RQ	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+T1OUT	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+TP39	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+560-0540-0x	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+Top-Overwiev	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+bezel_with_touch_screen.jpg	boards/rw20/HARDWARE.md	SYSTEM_ANALYSIS.md
+does not reach the SoC	boards/rw20/HARDWARE.md	IMPROVEMENT_PLAN.md
 three full wraps	native_apps/common/audio_wav.h	IMPROVEMENT_PLAN.md
 filter: unspecified	.gitattributes	IMPROVEMENT_PLAN.md
 averages rather than sums	LICENSE.md	IMPROVEMENT_PLAN.md
@@ -944,7 +944,7 @@ ceilings() {
     cat <<'EOF'
 1862	SYSTEM_ANALYSIS.md
 1362	IMPROVEMENT_PLAN.md
-224	HARDWARE.md
+224	boards/rw20/HARDWARE.md
 175	README.md
 214	DEVELOPING.md
 342	CLAUDE.md

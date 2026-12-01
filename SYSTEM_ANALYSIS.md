@@ -20,14 +20,14 @@ Each subsystem below follows the same shape, so you can skim to the part you nee
 
 **Provenance.** Software facts were read off live units (primarily RW09, `192.168.50.73`), plus
 on-device measurements across two further units. The hardware facts here inherit the teardown and the
-continuity measurements recorded in [`HARDWARE.md`](HARDWARE.md), which also holds the photos.
+continuity measurements recorded in [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md), which also holds the photos.
 
 ---
 
 ## Contents
 
 1. [Read this first](#1-read-this-first)
-2. [The board](#2-the-board) — the hardware itself is [`HARDWARE.md`](HARDWARE.md)
+2. [The board](#2-the-board) — the hardware itself is [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md)
 3. [Subsystems](#3-subsystems)
 4. [Boot chain and recovery](#4-boot-chain-and-recovery)
 5. [Software stack](#5-software-stack)
@@ -94,7 +94,7 @@ tagged claim is one this document is content to carry untested; a hedge is work 
 The board as a physical object — the parts inventory with markings, every connector and what it goes
 to, the unpopulated `J5`/`J6` XBee socket with its measured pinout, the `P4` RS-232 console and `P3`
 JTAG headers, the enclosure and how it comes apart, and the teardown photos placed beside the parts
-they show — is [`HARDWARE.md`](HARDWARE.md).
+they show — is [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md).
 
 ---
 
@@ -825,7 +825,7 @@ differing content instead of phase.
   instrumenting the device.** What *can* be measured objectively is the byte stream we send it
   (`native_apps/tests/oss_play.c --dump`), which is a different claim.
 - ⚠️ **There is no AVLS, AGC or output limiter — and no external amplifier.** `SPKR1` is driven from the
-  TPS65930 itself (`../HARDWARE.md`), and the driver's only playback-side dynamics are an **anti-pop ramp**
+  TPS65930 itself (`boards/rw20/HARDWARE.md`), and the driver's only playback-side dynamics are an **anti-pop ramp**
   on output enable (`handsfree_ramp()`, `headset_ramp()`, `twl4030.c:593-720`, ramping *up*) plus a one-time
   offset cancellation at init. So a *"starts distorted, then settles"* onset cannot be an AVLS.
 - ⚠️ **Every audible click is a stream transition, not the samples, and there are TWO** — `.188` 2026-08-17,
@@ -1166,7 +1166,7 @@ raised the budget is deleted with vendor-kernel support; tag `last-vendor-kernel
 | **USB audio class DAC** | `snd-usb-audio` (module) | ❌ needs four modules, which ship — [§3.4](#34-audio) |
 
 **A Bluetooth dongle is the only route to a wireless peripheral.** There is no radio on the board at all
-([`HARDWARE.md` §4](HARDWARE.md#4-unpopulated-and-expansion)), so BT means a dongle in this single
+([`HARDWARE.md` §4](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion)), so BT means a dongle in this single
 connector. `# CONFIG_BT is not set` in the image, but Bluetooth builds as loadable modules against it with
 no p1 write (`kernel/build-bt-modules.sh`; measured: the relinked `vmlinux` is byte-identical and every
 imported CRC matches). ⚠️ **`lmp_subver` `0x8761` does not identify an RTL8761 variant** — A, B and CU all
@@ -1471,7 +1471,7 @@ rules out. `in_voltage9` needs no wire (the Monitor page's `RTC CELL` row, found
 running** (`/etc/inittab`: `O1:12345:respawn:/bin/start_getty 115200 ttyO1 vt102`, and `ttyO1` is
 in `/etc/securetty`). U-Boot prints there too with `bootdelay=1` — a one-second window to reach the
 `arca #` prompt (`rw20 #` under the vendor U-Boot). Physically it comes out at **`P4`** at RS-232 levels — pinout in
-[Unpopulated and expansion](HARDWARE.md#4-unpopulated-and-expansion).
+[Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion).
 
 > **The serial console is not on the recovery path, but the header is now fitted.** Recovery is: pull
 > the SD card, reflash the card image, DHCP, SSH. Since the rules in §1 keep NAND
@@ -1479,7 +1479,7 @@ in `/etc/securetty`). U-Boot prints there too with `bootdelay=1` — a one-secon
 > never recovery capability. What it does buy is the only channel that says *why* an image we built
 > failed, and the only way to boot an alternate filename at all ([Kernel policy](#7-kernel-policy)).
 > ⚠️ It is RS-232 behind `U27`, so a 3.3 V USB-TTL cable will not work
-> ([Unpopulated and expansion](HARDWARE.md#4-unpopulated-and-expansion)).
+> ([Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion)).
 
 **UART3 is the 802.15.4 / XBee port, and it is dark.** Two independent vendor sources agree:
 
@@ -1504,7 +1504,7 @@ and this project leaves U-Boot alone. Check with `mount -t debugfs none /sys/ker
 `grep -E '4800219e|480021a0' /sys/kernel/debug/pinctrl/48002030.pinmux/pins`. The node is otherwise
 identical to the working console node, so `status = "disabled"` is all that stands between it and a
 `ttyO2`, and a 5-byte in-place edit clears it. Socket pinout and the measured
-3.3 V rail: [Unpopulated and expansion](HARDWARE.md#4-unpopulated-and-expansion).
+3.3 V rail: [Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion).
 
 ⚠️ **A `ttyO2` is not needed to reach the radio, and `disabled` is the reason: with no driver bound,
 nothing contends for UART3, so userspace may own it outright.** Measured on a running unit — the module

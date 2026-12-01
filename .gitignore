@@ -516,11 +516,11 @@ dumpwav/
 *.raw
 *.png
 *.jpg
-# ...except the teardown photos cited throughout HARDWARE.md.
-!HardwarePhotos/*.jpg
-!HardwarePhotos/*.png
+# ...except the teardown photos cited throughout boards/rw20/HARDWARE.md.
+!boards/rw20/photos/*.jpg
+!boards/rw20/photos/*.png
 # ...and the operator's own BeagleBone Black photos.
-!beaglebone/image/*.jpg
+!boards/bbb/photos/*.jpg
 # ...and screenshots referenced from documentation.  Without this, committing a
 # doc screenshot needs `git add -f`, so in practice nobody ever does.
 !Screenshots/*.png

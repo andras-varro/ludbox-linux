@@ -66,7 +66,7 @@ git -C "$(win "$REPO")" update-ref -d refs/arca-build/head
 
 # Git LFS content is not in a bundle: overlay the real files of the checkout (only those LFS
 # tracks and the build reads, not the photos) so a pointer file never reaches a package.
-git -C "$(win "$REPO")" lfs ls-files -n 2>/dev/null | grep -v -e '^HardwarePhotos/' -e '^beaglebone/' > "$WORK/lfs.lst" || true
+git -C "$(win "$REPO")" lfs ls-files -n 2>/dev/null | grep -v -e '^boards/rw20/photos/' -e '^boards/bbb/photos/' > "$WORK/lfs.lst" || true
 if [ -s "$WORK/lfs.lst" ]; then
     while read -r f; do
         if head -c 60 "$REPO/$f" | grep -q 'git-lfs.github.com'; then echo "LFS file not fetched on this host: $f" >&2; exit 2; fi
