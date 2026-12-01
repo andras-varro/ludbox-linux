@@ -32,6 +32,7 @@
 #include "vnc_renderer.h"
 #include "vnc_input.h"
 #include "vnc_settings.h"
+#include "vnc_ui.h"
 #include "../native_apps/common/framebuffer.h"
 #include "../native_apps/common/touch_input.h"
 #include "../native_apps/common/hardware.h"
@@ -452,36 +453,19 @@ static void vnc_enable_keepalive(rfbClient *client) {
 /* Draw a centered text string at given Y position */
 static void draw_centered_text(Framebuffer *fb, int y, const char *text,
                                 uint16_t color, int scale) {
-    scale = VNC_TS(scale);
+    scale = fb_ui_text(scale);
     int tw = vnc_renderer_text_width(text, scale);
     int x = ((int)fb->width - tw) / 2;
     if (x < 0) x = 0;
     vnc_renderer_draw_text(fb, x, y, text, color, scale);
 }
 
-/* Draw a button rectangle with centered label. */
-static void draw_button(Framebuffer *fb, int bx, int by, int bw, int bh,
-                         const char *label, uint16_t bg, uint16_t fg) {
-    vnc_renderer_fill_rect(fb, bx, by, bw, bh, bg);
-    /* 1-pixel border (physical size) */
-    const int bd = VNC_U(1);
-    vnc_renderer_fill_rect(fb, bx, by, bw, bd, fg);
-    vnc_renderer_fill_rect(fb, bx, by + bh - bd, bw, bd, fg);
-    vnc_renderer_fill_rect(fb, bx, by, bd, bh, fg);
-    vnc_renderer_fill_rect(fb, bx + bw - bd, by, bd, bh, fg);
-    /* Centered label (scale 2 → 12px char height) */
-    int tw = vnc_renderer_text_width(label, VNC_TS(2));
-    int lx = bx + (bw - tw) / 2;
-    int ly = by + (bh - 7 * VNC_TS(2)) / 2;
-    vnc_renderer_draw_text(fb, lx, ly, label, fg, VNC_TS(2));
+/* Button painter and hit-test: vnc_ui.h (shared with the settings screen). */
+static inline void draw_button(Framebuffer *fb, int bx, int by, int bw, int bh,
+                               const char *label, uint16_t bg, uint16_t fg) {
+    vnc_draw_button(fb, bx, by, bw, bh, label, bg, fg, 2);
 }
-
-/* Hit test, deliberately separate from draw_button: the reconnect screen only
- * repaints when the countdown changes, and a hit test performed as a side effect
- * of drawing would then only run once a second. */
-static bool in_rect(int x, int y, int rx, int ry, int rw, int rh) {
-    return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
-}
+#define in_rect vnc_hit_rect
 
 /*
  * Show the reconnect UI screen and wait for countdown expiry, user

@@ -17,6 +17,7 @@
 #include "vnc_settings.h"
 #include "vnc_renderer.h"
 #include "vnc_input.h"
+#include "vnc_ui.h"
 #include "config.h"
 #include "../native_apps/common/framebuffer.h"
 #include "../native_apps/common/touch_input.h"
@@ -25,32 +26,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <ctype.h>
 
 /* ── UI scale ──────────────────────────────────────────────────────── */
 /* This screen is laid out for an 800x480 panel.  On a larger native surface
  * (Raspberry Pi) the chrome must keep its physical size, so every pixel
- * constant goes through ui_u() and every text scale through ui_ts().  Both are
+ * constant goes through VNC_U() and every text scale through fb_ui_text().  Both are
  * the identity at 100 %, i.e. on the RW20.  fb_ui_scale_pct() is used directly,
  * not fb_ui_px_x(): that one also folds in the bezel shrink, which this layout
  * already absorbs through SCREEN_SAFE_*. */
-static int ui_u(int n) {
-    int pct = fb_ui_scale_pct();
-    return pct == 100 ? n : (n * pct + 50) / 100;
-}
-
-static int ui_ts(int s) {
-    int v = ui_u(s);
-    return v < 1 ? 1 : v;
-}
-
 static void ui_text(Framebuffer *fb, int x, int y, const char *text,
                     uint16_t color, int scale) {
-    vnc_renderer_draw_text(fb, x, y, text, color, ui_ts(scale));
+    vnc_renderer_draw_text(fb, x, y, text, color, fb_ui_text(scale));
 }
 
 static int ui_text_w(const char *text, int scale) {
-    return vnc_renderer_text_width(text, ui_ts(scale));
+    return vnc_renderer_text_width(text, fb_ui_text(scale));
 }
 
 /* ── Layout constants ──────────────────────────────────────────────── */
@@ -72,13 +65,13 @@ static int ui_text_w(const char *text, int scale) {
  * the layout then matches what it always was.
  */
 
-#define TITLE_BAR_H      ui_u(40)
+#define TITLE_BAR_H      VNC_U(40)
 #define ROW_COUNT         7
-#define ROW_GAP           ui_u(4)        /* vertical gap between rows */
-#define ROW_H_MAX        ui_u(48)        /* row height where there is room to spare */
-#define ROW_H_MIN        ui_u(30)        /* floor — below this a row stops being a target */
-#define FIRST_ROW_Y      ui_u(44)
-#define ROW_BLOCK_GAP     ui_u(6)        /* clearance between the last row and the status line */
+#define ROW_GAP           VNC_U(4)        /* vertical gap between rows */
+#define ROW_H_MAX        VNC_U(48)        /* row height where there is room to spare */
+#define ROW_H_MIN        VNC_U(30)        /* floor — below this a row stops being a target */
+#define FIRST_ROW_Y      VNC_U(44)
+#define ROW_BLOCK_GAP     VNC_U(6)        /* clearance between the last row and the status line */
 /*
  * ROW HEIGHT IS RUNTIME, for the same reason the button row is.  The block has to
  * fit between FIRST_ROW_Y and the status line, and the status line is anchored to
@@ -90,65 +83,65 @@ static int ui_text_w(const char *text, int scale) {
  */
 
 /* Row internal layout */
-#define LABEL_X           ui_u(20)
-#define VALUE_FIELD_X     ui_u(160)
-#define VALUE_FIELD_W     ui_u(520)
-#define VALUE_TEXT_X      ui_u(168)      /* 8px padding inside value field */
-#define ROW_BTN_X         ui_u(700)
-#define ROW_BTN_W         ui_u(80)
+#define LABEL_X           VNC_U(20)
+#define VALUE_FIELD_X     VNC_U(160)
+#define VALUE_FIELD_W     VNC_U(520)
+#define VALUE_TEXT_X      VNC_U(168)      /* 8px padding inside value field */
+#define ROW_BTN_X         VNC_U(700)
+#define ROW_BTN_W         VNC_U(80)
 
 /* In-row control column, shared by the COMPRESS/QUALITY +/- pair and the
  * CONTENT toggle.  Both the draw path and the hit-test path read these — a
  * literal in one and a constant in the other is how a button ends up drawn
  * where it cannot be tapped. */
-#define PM_BTN_W          ui_u(60)
-#define PM_MINUS_X        ui_u(620)
-#define PM_PLUS_X         ui_u(700)
-#define PM_BTN_INSET       ui_u(4)       /* vertical inset inside the row */
+#define PM_BTN_W          VNC_U(60)
+#define PM_MINUS_X        VNC_U(620)
+#define PM_PLUS_X         VNC_U(700)
+#define PM_BTN_INSET       VNC_U(4)       /* vertical inset inside the row */
 #define TOGGLE_BTN_X      PM_MINUS_X
-#define TOGGLE_BTN_W      ui_u(140)      /* spans the [-] and [+] columns */
+#define TOGGLE_BTN_W      VNC_U(140)      /* spans the [-] and [+] columns */
 
 /* Action buttons.  BOTTOM_GAP is a visual gap only — SCREEN_SAFE_BOTTOM already
  * excludes the band where the digitizer stops reporting, so the 20 px this used
  * to reserve by hand is no longer needed (and reserving it twice would push the
  * status line onto the last settings row). */
-#define ACT_BTN_H         ui_u(48)
-#define ACT_BTN_BOTTOM_GAP ui_u(4)
-#define ACT_BTN_BACK_X    ui_u(20)
-#define ACT_BTN_EXIT_X    ui_u(300)
-#define ACT_BTN_SAVE_X    ui_u(580)
-#define ACT_BTN_W         ui_u(200)
+#define ACT_BTN_H         VNC_U(48)
+#define ACT_BTN_BOTTOM_GAP VNC_U(4)
+#define ACT_BTN_BACK_X    VNC_U(20)
+#define ACT_BTN_EXIT_X    VNC_U(300)
+#define ACT_BTN_SAVE_X    VNC_U(580)
+#define ACT_BTN_W         VNC_U(200)
 
 /* ── Numeric keypad overlay (anchored to the bottom of the safe rect) ── */
-#define KP_BLOCK_H        ui_u(192)      /* key rows: 0, 54, 108 + a 30px-tall row */
-#define KP_BOTTOM_GAP     ui_u(4)        /* visual gap; the dead band is already out */
-#define KP_INPUT_X        ui_u(20)
-#define KP_INPUT_W        ui_u(760)
-#define KP_INPUT_H        ui_u(36)
-#define KP_KEY_W          ui_u(80)
-#define KP_KEY_H          ui_u(48)
+#define KP_BLOCK_H        VNC_U(192)      /* key rows: 0, 54, 108 + a 30px-tall row */
+#define KP_BOTTOM_GAP     VNC_U(4)        /* visual gap; the dead band is already out */
+#define KP_INPUT_X        VNC_U(20)
+#define KP_INPUT_W        VNC_U(760)
+#define KP_INPUT_H        VNC_U(36)
+#define KP_KEY_W          VNC_U(80)
+#define KP_KEY_H          VNC_U(48)
 #define KP_MAX_LEN        255
 
 /* ── Full/Alpha keypad overlay (larger, nearly full screen) ────────── */
-#define FKP_X             ui_u(50)
-#define FKP_Y             ui_u(40)
-#define FKP_W             ui_u(700)
-#define FKP_BOTTOM_GAP    ui_u(10)
+#define FKP_X             VNC_U(50)
+#define FKP_Y             VNC_U(40)
+#define FKP_W             VNC_U(700)
+#define FKP_BOTTOM_GAP    VNC_U(10)
 
 /* Full/Alpha key grid sizing */
 #define FKP_COLS          10
-#define FKP_KEY_W         ui_u(66)
-#define FKP_KEY_H         ui_u(44)
-#define FKP_KEY_PAD       ui_u(4)       /* padding between keys */
+#define FKP_KEY_W         VNC_U(66)
+#define FKP_KEY_H         VNC_U(44)
+#define FKP_KEY_PAD       VNC_U(4)       /* padding between keys */
 
 /* Input field within full keypad overlay */
-#define FKP_INPUT_X       (FKP_X + ui_u(10))
-#define FKP_INPUT_Y       (FKP_Y + ui_u(30))
-#define FKP_INPUT_W       (FKP_W - ui_u(20))
-#define FKP_INPUT_H       ui_u(36)
+#define FKP_INPUT_X       (FKP_X + VNC_U(10))
+#define FKP_INPUT_Y       (FKP_Y + VNC_U(30))
+#define FKP_INPUT_W       (FKP_W - VNC_U(20))
+#define FKP_INPUT_H       VNC_U(36)
 
 /* First row of letter keys Y position */
-#define FKP_KEYS_Y        (FKP_INPUT_Y + FKP_INPUT_H + ui_u(10))
+#define FKP_KEYS_Y        (FKP_INPUT_Y + FKP_INPUT_H + VNC_U(10))
 
 /* ── Runtime layout helpers ────────────────────────────────────────── */
 /* The draw path and the hit-test path must both call these; a constant in one
@@ -196,8 +189,8 @@ static int kp_top(const Framebuffer *fb) {
 }
 /* Panel top sits far enough above the input field for the title to clear it
  * (title is drawn at panel_y + 1 and is 8 px tall at scale 1). */
-static int kp_panel_y(const Framebuffer *fb) { return kp_top(fb) - ui_u(62); }
-static int kp_input_y(const Framebuffer *fb) { return kp_top(fb) - ui_u(44); }
+static int kp_panel_y(const Framebuffer *fb) { return kp_top(fb) - VNC_U(62); }
+static int kp_input_y(const Framebuffer *fb) { return kp_top(fb) - VNC_U(44); }
 
 /* Full/alpha keypad panel height (its top edge FKP_Y is fixed). */
 static int fkp_panel_h(const Framebuffer *fb) {
@@ -209,7 +202,7 @@ static int fkp_panel_h(const Framebuffer *fb) {
 
 typedef struct {
     const char *label;
-    int x, dy, w, h;    /* 800x480 design pixels (ui_u() at every use); dy = offset below kp_top(fb) */
+    int x, dy, w, h;    /* 800x480 design pixels (VNC_U() at every use); dy = offset below kp_top(fb) */
 } KeypadButton;
 
 /* Row 1: digits 1-5 */
@@ -244,7 +237,7 @@ static const KeypadButton kp_buttons[] = {
 
 /* Absolute Y of a numeric-keypad button on the current surface. */
 static int kp_btn_y(const Framebuffer *fb, const KeypadButton *btn) {
-    return kp_top(fb) + ui_u(btn->dy);
+    return kp_top(fb) + VNC_U(btn->dy);
 }
 
 /* ── Keypad mode enum ──────────────────────────────────────────────── */
@@ -300,32 +293,6 @@ static int  handle_keypad_touch(SettingsState *st, int tx, int ty);
 static int  handle_keypad_full_touch(SettingsState *st, int tx, int ty);
 static int  save_config_file(const VNCConfig *cfg, const char *path);
 
-/* ── Helper: hit test ──────────────────────────────────────────────── */
-
-static bool hit_rect(int tx, int ty, int rx, int ry, int rw, int rh) {
-    return tx >= rx && tx < rx + rw && ty >= ry && ty < ry + rh;
-}
-
-/* ── Helper: draw a button with border and centered label ──────────── */
-
-static void draw_button(Framebuffer *fb, int bx, int by, int bw, int bh,
-                        const char *label, uint16_t bg, uint16_t fg, int scale) {
-    vnc_renderer_fill_rect(fb, bx, by, bw, bh, bg);
-    /* 1-pixel border (physical size) */
-    const int bd = ui_u(1);
-    vnc_renderer_fill_rect(fb, bx, by, bw, bd, fg);
-    vnc_renderer_fill_rect(fb, bx, by + bh - bd, bw, bd, fg);
-    vnc_renderer_fill_rect(fb, bx, by, bd, bh, fg);
-    vnc_renderer_fill_rect(fb, bx + bw - bd, by, bd, bh, fg);
-    /* Centered label */
-    int tw = ui_text_w(label, scale);
-    int lx = bx + (bw - tw) / 2;
-    /* Vertical centering: scale 2 = 16px char height, scale 1 = 8px */
-    int char_h = 8 * ui_ts(scale);
-    int ly = by + (bh - char_h) / 2;
-    ui_text(fb, lx, ly, label, fg, scale);
-}
-
 /* ── Draw the main settings screen ─────────────────────────────────── */
 
 static void draw_main_screen(SettingsState *st) {
@@ -336,7 +303,7 @@ static void draw_main_screen(SettingsState *st) {
     const int rh        = settings_row_h(fb);
     const int pm_h      = settings_pm_h(fb);
     /* Baseline that centres 16px-tall scale-2 text in a row of height rh. */
-    const int text_dy   = (rh - 8 * ui_ts(2)) / 2;
+    const int text_dy   = (rh - 8 * fb_ui_text(2)) / 2;
 
     vnc_renderer_clear_screen(fb);
 
@@ -345,7 +312,7 @@ static void draw_main_screen(SettingsState *st) {
     {
         const char *title = "VNC SETTINGS";
         int tw = ui_text_w(title, 3);
-        ui_text(fb, (sw - tw) / 2, ui_u(8), title, RGB565_WHITE, 3);
+        ui_text(fb, (sw - tw) / 2, VNC_U(8), title, RGB565_WHITE, 3);
     }
 
     /* ── Settings rows ──────────────────────────────────────── */
@@ -370,45 +337,45 @@ static void draw_main_screen(SettingsState *st) {
         case 0: /* HOST — editable via keypad */
             snprintf(val_str, sizeof(val_str), "%.42s", st->working.host);
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, val_str, RGB565_YELLOW, 2);
-            draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
+            vnc_draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
                         "[>]", RGB565(0, 60, 120), RGB565_WHITE, 2);
             break;
 
         case 1: /* PORT — editable via keypad */
             snprintf(val_str, sizeof(val_str), "%d", st->working.port);
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, val_str, RGB565_YELLOW, 2);
-            draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
+            vnc_draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
                         "[>]", RGB565(0, 60, 120), RGB565_WHITE, 2);
             break;
 
         case 2: /* PASSWORD — editable via FULL keypad */
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, "********", RGB565_YELLOW, 2);
-            draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
+            vnc_draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
                         "[>]", RGB565(0, 60, 120), RGB565_WHITE, 2);
             break;
 
         case 3: /* ENCODINGS — editable via ALPHA keypad */
             snprintf(val_str, sizeof(val_str), "%.42s", st->working.encodings);
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, val_str, RGB565_YELLOW, 2);
-            draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
+            vnc_draw_button(fb, ROW_BTN_X, ry, ROW_BTN_W, rh,
                         "[>]", RGB565(0, 60, 120), RGB565_WHITE, 2);
             break;
 
         case 4: /* COMPRESS — +/- buttons (1-9) */
             snprintf(val_str, sizeof(val_str), "%d", st->working.compress_level);
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, val_str, RGB565_YELLOW, 2);
-            draw_button(fb, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
+            vnc_draw_button(fb, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
                         "-", RGB565(0, 80, 80), RGB565_WHITE, 2);
-            draw_button(fb, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
+            vnc_draw_button(fb, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
                         "+", RGB565(0, 80, 80), RGB565_WHITE, 2);
             break;
 
         case 5: /* QUALITY — +/- buttons (1-9) */
             snprintf(val_str, sizeof(val_str), "%d", st->working.quality_level);
             ui_text(fb, VALUE_TEXT_X, ry + text_dy, val_str, RGB565_YELLOW, 2);
-            draw_button(fb, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
+            vnc_draw_button(fb, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
                         "-", RGB565(0, 80, 80), RGB565_WHITE, 2);
-            draw_button(fb, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
+            vnc_draw_button(fb, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h,
                         "+", RGB565(0, 80, 80), RGB565_WHITE, 2);
             break;
 
@@ -422,7 +389,7 @@ static void draw_main_screen(SettingsState *st) {
                                                             : "SAFE (ALL TAPPABLE)",
                                    st->working.content_full ? RGB565(255, 140, 0)
                                                             : RGB565_YELLOW, 2);
-            draw_button(fb, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h,
+            vnc_draw_button(fb, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h,
                         "TOGGLE", RGB565(0, 80, 80), RGB565_WHITE, 2);
             break;
         }
@@ -447,13 +414,13 @@ static void draw_main_screen(SettingsState *st) {
     }
 
     /* ── Action buttons ──────────────────────────────────────── */
-    draw_button(fb, ACT_BTN_BACK_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
+    vnc_draw_button(fb, ACT_BTN_BACK_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
                 "BACK", RGB565(60, 60, 60), RGB565_WHITE, 2);
 
-    draw_button(fb, ACT_BTN_EXIT_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
+    vnc_draw_button(fb, ACT_BTN_EXIT_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
                 "EXIT", RGB565(160, 0, 0), RGB565_RED, 2);
 
-    draw_button(fb, ACT_BTN_SAVE_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
+    vnc_draw_button(fb, ACT_BTN_SAVE_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
                 "SAVE & RECONNECT", RGB565(0, 100, 0), RGB565_GREEN, 2);
 
     draw_focus(st);
@@ -476,11 +443,11 @@ static int handle_main_touch(SettingsState *st, int tx, int ty) {
     const int pm_h      = settings_pm_h(st->fb);
 
     /* ── Action buttons ────────────────────────────────────── */
-    if (hit_rect(tx, ty, ACT_BTN_BACK_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
+    if (vnc_hit_rect(tx, ty, ACT_BTN_BACK_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
         return SETTINGS_BACK;
-    if (hit_rect(tx, ty, ACT_BTN_EXIT_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
+    if (vnc_hit_rect(tx, ty, ACT_BTN_EXIT_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
         return SETTINGS_EXIT;
-    if (hit_rect(tx, ty, ACT_BTN_SAVE_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
+    if (vnc_hit_rect(tx, ty, ACT_BTN_SAVE_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
         return SETTINGS_SAVE;
 
     /* ── Row touches ───────────────────────────────────────── */
@@ -534,29 +501,29 @@ static int handle_main_touch(SettingsState *st, int tx, int ty) {
             return 99;
 
         case 4: /* COMPRESS +/- */
-            if (hit_rect(tx, ty, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
+            if (vnc_hit_rect(tx, ty, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
                 if (st->working.compress_level > 1)
                     st->working.compress_level--;
             }
-            if (hit_rect(tx, ty, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
+            if (vnc_hit_rect(tx, ty, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
                 if (st->working.compress_level < 9)
                     st->working.compress_level++;
             }
             break;
 
         case 5: /* QUALITY +/- */
-            if (hit_rect(tx, ty, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
+            if (vnc_hit_rect(tx, ty, PM_MINUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
                 if (st->working.quality_level > 1)
                     st->working.quality_level--;
             }
-            if (hit_rect(tx, ty, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
+            if (vnc_hit_rect(tx, ty, PM_PLUS_X, ry + PM_BTN_INSET, PM_BTN_W, pm_h)) {
                 if (st->working.quality_level < 9)
                     st->working.quality_level++;
             }
             break;
 
         case 6: /* CONTENT — toggle safe rect vs whole visible surface */
-            if (hit_rect(tx, ty, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h))
+            if (vnc_hit_rect(tx, ty, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h))
                 st->working.content_full = !st->working.content_full;
             break;
 
@@ -584,11 +551,11 @@ static void draw_keypad(SettingsState *st) {
     /* Keypad panel background — runs from panel_y to the bottom edge */
     vnc_renderer_fill_rect(fb, 0, panel_y, sw, sh - panel_y, RGB565(20, 20, 20));
     /* Top border line */
-    vnc_renderer_fill_rect(fb, 0, panel_y, sw, ui_u(2), RGB565_WHITE);
+    vnc_renderer_fill_rect(fb, 0, panel_y, sw, VNC_U(2), RGB565_WHITE);
 
     /* Title above input field */
     const char *title = (st->editing_field == 0) ? "EDIT HOST" : "EDIT PORT";
-    ui_text(fb, KP_INPUT_X, panel_y + ui_u(1), title, RGB565_YELLOW, 1);
+    ui_text(fb, KP_INPUT_X, panel_y + VNC_U(1), title, RGB565_YELLOW, 1);
 
     /* Input field */
     vnc_renderer_fill_rect(fb, KP_INPUT_X, input_y, KP_INPUT_W, KP_INPUT_H,
@@ -602,13 +569,13 @@ static void draw_keypad(SettingsState *st) {
                            RGB565_GREEN);
 
     /* Input text */
-    ui_text(fb, KP_INPUT_X + ui_u(8), input_y + ui_u(10),
+    ui_text(fb, KP_INPUT_X + VNC_U(8), input_y + VNC_U(10),
                            st->keypad_buf, RGB565_GREEN, 2);
 
     /* Blinking cursor (always shown — no real blink needed) */
     {
-        int cx = KP_INPUT_X + ui_u(8) + ui_text_w(st->keypad_buf, 2);
-        vnc_renderer_fill_rect(fb, cx, input_y + ui_u(8), ui_u(2), ui_u(20), RGB565_GREEN);
+        int cx = KP_INPUT_X + VNC_U(8) + ui_text_w(st->keypad_buf, 2);
+        vnc_renderer_fill_rect(fb, cx, input_y + VNC_U(8), VNC_U(2), VNC_U(20), RGB565_GREEN);
     }
 
     /* ── Draw keypad buttons ────────────────────────────────── */
@@ -631,7 +598,7 @@ static void draw_keypad(SettingsState *st) {
             fg = RGB565_WHITE;
         }
 
-        draw_button(fb, ui_u(btn->x), kp_btn_y(fb, btn), ui_u(btn->w), ui_u(btn->h),
+        vnc_draw_button(fb, VNC_U(btn->x), kp_btn_y(fb, btn), VNC_U(btn->w), VNC_U(btn->h),
                     btn->label, bg, fg, 2);
     }
 
@@ -705,7 +672,7 @@ static int kp_cancel(SettingsState *st) {
 static int handle_keypad_touch(SettingsState *st, int tx, int ty) {
     for (int i = 0; i < (int)KP_NUM_BUTTONS; i++) {
         const KeypadButton *btn = &kp_buttons[i];
-        if (!hit_rect(tx, ty, ui_u(btn->x), kp_btn_y(st->fb, btn), ui_u(btn->w), ui_u(btn->h)))
+        if (!vnc_hit_rect(tx, ty, VNC_U(btn->x), kp_btn_y(st->fb, btn), VNC_U(btn->w), VNC_U(btn->h)))
             continue;
 
         const char *k = btn->label;
@@ -771,7 +738,7 @@ static const char alpha_symbols[4] = { '_', '-', '.', ' ' };
 static void fkp_key_pos(int index, int *kx, int *ky) {
     int col = index % FKP_COLS;
     int row = index / FKP_COLS;
-    *kx = FKP_X + ui_u(10) + col * (FKP_KEY_W + FKP_KEY_PAD);
+    *kx = FKP_X + VNC_U(10) + col * (FKP_KEY_W + FKP_KEY_PAD);
     *ky = FKP_KEYS_Y + row * (FKP_KEY_H + FKP_KEY_PAD);
 }
 
@@ -800,11 +767,11 @@ static FkpAction fkp_action_kind(bool is_full, int i) {
  * row 3 in ALPHA. */
 static UiRect fkp_action_rect(bool is_full, int i) {
     const int *w = is_full ? fka_full_w : fka_alpha_w;
-    int pad = ui_u(is_full ? 8 : 12);
+    int pad = VNC_U(is_full ? 8 : 12);
     int row = is_full ? 4 : 3;
-    UiRect r = { FKP_X + ui_u(10), FKP_KEYS_Y + row * (FKP_KEY_H + FKP_KEY_PAD), ui_u(w[i]), FKP_KEY_H };
+    UiRect r = { FKP_X + VNC_U(10), FKP_KEYS_Y + row * (FKP_KEY_H + FKP_KEY_PAD), VNC_U(w[i]), FKP_KEY_H };
     for (int k = 0; k < i; k++)
-        r.x += ui_u(w[k]) + pad;
+        r.x += VNC_U(w[k]) + pad;
     return r;
 }
 
@@ -842,7 +809,7 @@ static int focus_rects(const SettingsState *st, UiRect *r, int *back) {
         for (int i = 0; i < (int)KP_NUM_BUTTONS; i++) {
             const KeypadButton *b = &kp_buttons[i];
             if (strcmp(b->label, "CANCEL") == 0) *back = n;
-            r[n++] = (UiRect){ ui_u(b->x), kp_btn_y(fb, b), ui_u(b->w), ui_u(b->h) };
+            r[n++] = (UiRect){ VNC_U(b->x), kp_btn_y(fb, b), VNC_U(b->w), VNC_U(b->h) };
         }
     } else {
         bool is_full = (st->keypad_mode == KEYPAD_FULL);
@@ -873,7 +840,7 @@ static void draw_focus(SettingsState *st) {
 
 void vnc_draw_focus_ring(Framebuffer *fb, const UiRect *f) {
     const uint16_t c = RGB565(0, 255, 255);
-    const int t = ui_u(3);   /* ring thickness, physical size */
+    const int t = VNC_U(3);   /* ring thickness, physical size */
     vnc_renderer_fill_rect(fb, f->x, f->y, f->w, t, c);
     vnc_renderer_fill_rect(fb, f->x, f->y + f->h - t, f->w, t, c);
     vnc_renderer_fill_rect(fb, f->x, f->y, t, f->h, c);
@@ -909,7 +876,7 @@ void vnc_draw_pointer(Framebuffer *fb, int px, int py) {
     uint16_t *buf = (uint16_t *)fb->back_buffer;
     const int sw = (int)fb->width;
     const int sh = (int)fb->height;
-    const int k = ui_ts(1);     /* each arrow cell is k x k pixels (1 on the RW20) */
+    const int k = fb_ui_text(1);     /* each arrow cell is k x k pixels (1 on the RW20) */
     for (int r = 0; r < (int)(sizeof(arrow) / sizeof(arrow[0])); r++) {
         for (int c = 0; arrow[r][c]; c++) {
             if (arrow[r][c] == ' ') continue;
@@ -953,7 +920,7 @@ static void draw_keypad_full(SettingsState *st) {
     case 3:  title = "EDIT ENCODINGS"; break;
     default: title = "EDIT FIELD"; break;
     }
-    ui_text(fb, FKP_X + ui_u(10), FKP_Y + ui_u(8), title, RGB565_YELLOW, 2);
+    ui_text(fb, FKP_X + VNC_U(10), FKP_Y + VNC_U(8), title, RGB565_YELLOW, 2);
 
     /* Input field */
     vnc_renderer_fill_rect(fb, FKP_INPUT_X, FKP_INPUT_Y, FKP_INPUT_W, FKP_INPUT_H,
@@ -967,13 +934,13 @@ static void draw_keypad_full(SettingsState *st) {
                            RGB565_GREEN);
 
     /* Input text — for PASSWORD show actual text in keypad edit mode */
-    ui_text(fb, FKP_INPUT_X + ui_u(8), FKP_INPUT_Y + ui_u(10),
+    ui_text(fb, FKP_INPUT_X + VNC_U(8), FKP_INPUT_Y + VNC_U(10),
                            st->keypad_buf, RGB565_GREEN, 2);
 
     /* Cursor */
     {
-        int cx = FKP_INPUT_X + ui_u(8) + ui_text_w(st->keypad_buf, 2);
-        vnc_renderer_fill_rect(fb, cx, FKP_INPUT_Y + ui_u(8), ui_u(2), ui_u(20), RGB565_GREEN);
+        int cx = FKP_INPUT_X + VNC_U(8) + ui_text_w(st->keypad_buf, 2);
+        vnc_renderer_fill_rect(fb, cx, FKP_INPUT_Y + VNC_U(8), VNC_U(2), VNC_U(20), RGB565_GREEN);
     }
 
     /* ── Draw letter keys (rows 0-2: A-Z + symbols) ─────────── */
@@ -1019,7 +986,7 @@ static void draw_keypad_full(SettingsState *st) {
             fg = RGB565_YELLOW;
         }
 
-        draw_button(fb, kx, ky, FKP_KEY_W, FKP_KEY_H, label, bg, fg, 2);
+        vnc_draw_button(fb, kx, ky, FKP_KEY_W, FKP_KEY_H, label, bg, fg, 2);
     }
 
     /* ── FULL mode: draw digit row (row 3, keys 30-39) ───────── */
@@ -1029,7 +996,7 @@ static void draw_keypad_full(SettingsState *st) {
             fkp_key_pos(30 + d, &kx, &ky);
 
             char label[2] = { full_digits[d], '\0' };
-            draw_button(fb, kx, ky, FKP_KEY_W, FKP_KEY_H, label,
+            vnc_draw_button(fb, kx, ky, FKP_KEY_W, FKP_KEY_H, label,
                         RGB565(50, 50, 50), RGB565_WHITE, 2);
         }
     }
@@ -1050,7 +1017,7 @@ static void draw_keypad_full(SettingsState *st) {
         case FKA_CANCEL: label = "CANCEL"; bg = RGB565(160, 0, 0);  fg = RGB565_RED;    break;
         default:         label = "OK";     bg = RGB565(0, 100, 0);  fg = RGB565_GREEN;  break;
         }
-        draw_button(fb, b.x, b.y, b.w, b.h, label, bg, fg, 2);
+        vnc_draw_button(fb, b.x, b.y, b.w, b.h, label, bg, fg, 2);
     }
 
     draw_focus(st);
@@ -1074,7 +1041,7 @@ static int handle_keypad_full_touch(SettingsState *st, int tx, int ty) {
         int kx, ky;
         fkp_key_pos(idx, &kx, &ky);
 
-        if (!hit_rect(tx, ty, kx, ky, FKP_KEY_W, FKP_KEY_H))
+        if (!vnc_hit_rect(tx, ty, kx, ky, FKP_KEY_W, FKP_KEY_H))
             continue;
 
         char ch;
@@ -1095,7 +1062,7 @@ static int handle_keypad_full_touch(SettingsState *st, int tx, int ty) {
             int kx, ky;
             fkp_key_pos(30 + d, &kx, &ky);
 
-            if (!hit_rect(tx, ty, kx, ky, FKP_KEY_W, FKP_KEY_H))
+            if (!vnc_hit_rect(tx, ty, kx, ky, FKP_KEY_W, FKP_KEY_H))
                 continue;
 
             kp_type(st, full_digits[d]);
@@ -1106,7 +1073,7 @@ static int handle_keypad_full_touch(SettingsState *st, int tx, int ty) {
     /* ── Test action row buttons ─────────────────────────────── */
     for (int i = 0; i < fkp_action_count(is_full); i++) {
         UiRect b = fkp_action_rect(is_full, i);
-        if (!hit_rect(tx, ty, b.x, b.y, b.w, b.h))
+        if (!vnc_hit_rect(tx, ty, b.x, b.y, b.w, b.h))
             continue;
 
         switch (fkp_action_kind(is_full, i)) {
@@ -1137,8 +1104,13 @@ static int handle_keypad_full_touch(SettingsState *st, int tx, int ty) {
 /* ── Save config file ──────────────────────────────────────────────── */
 
 static int save_config_file(const VNCConfig *cfg, const char *path) {
-    FILE *f = fopen(path, "w");
-    if (!f) return -1;
+    /* The file holds the password in clear: create it 0600, and tighten a
+     * file that already exists with a looser mode before writing. */
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    if (fchmod(fd, 0600) != 0) { close(fd); return -1; }
+    FILE *f = fdopen(fd, "w");
+    if (!f) { close(fd); return -1; }
 
     fprintf(f, "# VNC Client Configuration (written by settings GUI)\n\n");
     fprintf(f, "host = %s\n", cfg->host);

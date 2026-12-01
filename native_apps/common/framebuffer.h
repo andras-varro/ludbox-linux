@@ -217,7 +217,7 @@ extern int screen_rotation;
 
 // Call BEFORE fb_init() in an app that cannot lay out 480x800 (ScummVM, VNC, a
 // video player): it gets 0 for settings 0/90 and 180 for 180/270 instead.
-// Plain types only: ScummVM hand-declares this prototype.
+// Plain types only: ScummVM includes this header inside extern "C" (arca-graphics.h).
 void fb_declare_landscape_only(void);
 
 // The var.rotate to PUT on `device` for a landscape-only user that sets its own

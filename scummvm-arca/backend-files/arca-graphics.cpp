@@ -34,7 +34,6 @@
 #include "backends/platform/arca/arca.h"
 #include "backends/platform/arca/arca-events.h"
 extern "C" {
-void fb_declare_landscape_only(void);   // framebuffer.h, hand-declared: plain types only
 #include "hardware.h"
 }
 #include "common/rect.h"

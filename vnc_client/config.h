@@ -48,31 +48,23 @@ typedef struct VNCConfig {
 
 // UI chrome (exit zone, reconnect screen) keeps its physical size on a larger
 // native surface: pixel constants designed at 800x480 go through VNC_U(), text
-// scales through VNC_TS().  Both are the identity at 100 % (the RW20), so the
-// panel build is unchanged.  Needs fb_ui_scale_pct() from framebuffer.h at the
-// point of use.  PANEL_MAX_* above is the capacity of the fixed arrays, sized
+// scales through fb_ui_text() (framebuffer.h).  Both are the identity at 100 %
+// (the RW20), so the panel build is unchanged.  VNC_U rounds, where fb_ui_pc
+// truncates.  Needs fb_ui_scale_pct() from framebuffer.h at the point of use.
+// PANEL_MAX_* above is the capacity of the fixed arrays, sized
 // for the largest native surface (1920x1200, fb_native.h FB_NATIVE_MAX_*).
 #define VNC_U(n)  (((n) * fb_ui_scale_pct() + 50) / 100)
-#define VNC_TS(s) (VNC_U(s) < 1 ? 1 : VNC_U(s))
 
 // Scaling Modes
 typedef enum {
     SCALING_LETTERBOX,  // Maintain aspect ratio with black bars
-    SCALING_STRETCH,    // Stretch to fill screen
-    SCALING_CROP        // Crop to fit
+    SCALING_STRETCH     // Stretch to fill screen
 } ScalingMode;
 
 #define DEFAULT_SCALING_MODE SCALING_LETTERBOX
 
-// Visual Feedback
-#define SHOW_REMOTE_CURSOR 1
-#define TOUCH_FEEDBACK_RADIUS 10
-#define TOUCH_FEEDBACK_COLOR 0xFF0000  // Red
-#define TOUCH_FEEDBACK_DURATION_MS 200  // 200ms
-
 // Performance Settings
 #define TARGET_FPS 30
-#define ENABLE_DOUBLE_BUFFER 1
 
 // Debug Settings
 #define DEBUG_ENABLED 1
@@ -82,10 +74,6 @@ typedef enum {
 #else
 #define DEBUG_PRINT(fmt, ...) do {} while(0)
 #endif
-
-// Display Settings
-#define SHOW_FPS_COUNTER 1
-#define SHOW_CONNECTION_STATUS 1
 
 // VNC Encoding - request compressed encodings (most preferred first)
 // This is the single biggest performance win: 10-100x bandwidth reduction

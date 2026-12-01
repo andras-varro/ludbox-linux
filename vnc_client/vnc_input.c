@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <sys/ioctl.h>
 #include <sys/time.h>
+#include <time.h>
 #include <linux/input.h>
 #include <linux/input-event-codes.h>
 
@@ -148,9 +149,12 @@ static void load_input_config(VNCInput *input) {
 
 /* ── Get current time in milliseconds ───────────────────────────────────── */
 static uint32_t get_ticks_ms(void) {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    return (uint32_t)(tv.tv_sec * 1000 + tv.tv_usec / 1000);
+    /* Monotonic, unsigned arithmetic: wraps every 49.7 days, and every
+     * caller compares by unsigned subtraction.  tv_sec is a 32-bit long here,
+     * so the product is done in uint32_t, never signed. */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000L);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

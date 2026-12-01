@@ -108,7 +108,7 @@ Numbers and method: [`../SYSTEM_ANALYSIS.md#33-touch`](../SYSTEM_ANALYSIS.md#33-
 
 ## Shared code
 
-Links `framebuffer.o`, `touch_input.o`, `hardware.o`, `config.o`, `logger.o`, `input_scan.o` and `ui_focus.o` from
+Links `framebuffer.o`, `fb_native.o`, `font.o`, `touch_input.o`, `hardware.o`, `board.o`, `config.o`, `logger.o`, `input_scan.o`, `ui_focus.o` and `product.o` (the list is `Makefile` `SRCS`) from
 `../native_apps/common/`. It has **no evdev scanner of its own**: `vnc_input.c` calls `input_scan()`
 (`common/input_scan.h`), which classifies by `gamepad.c`'s rules, opens every node of a kind up to a cap
 and skips held nodes — a rescan is another call. It does not link `gamepad.o`: that opens its own nodes, keyboards
@@ -160,7 +160,7 @@ cleanup, expect a reboot within ~60 s.
 
 Touch maps to pointer events; USB keyboard maps through a keysym table; USB mouse gets 3-tier
 acceleration (<3 px 1:1, 3–10 px 2×, >10 px 4×) — the same constants as `common/gamepad.c` and
-the ScummVM backend — three copies of one table, which is the argument for extracting a shared layer.
+the ScummVM backend — three copies of one table.
 
 Hotplug: the `/dev/input` fingerprint is checked every 1 s and devices are rescanned only on a change. Configuration is
 `/etc/input_config.conf`, documented once in
@@ -180,12 +180,11 @@ opens Settings, like the 3 s corner hold and a held keyboard Esc (`vnc_esc_event
 editable. It opens its own keyboard, mouse and pad nodes while open (the session closed its nodes; a mouse gives a drawn RGB565 arrow, left click = tap on release, a press and release inside one 33 ms poll is lost). Focus targets come from the
 same geometry as the tap hit-test; the ring shows on the first nav key and a touch hides it; A / Enter / Space tap through
 `ui_tap_begin`, B / Esc is Back / Cancel; buttons held on entry and Select are ignored. The full-keypad action row is one
-shared table. It writes the config with no `fchmod`, so the file lands 0644 with the password in
-cleartext, and it renders the password in plain text on a wall-mounted panel while editing. Fix
-both if you touch this code.
+shared table. SAVE opens the config 0600 and `fchmod`s it 0600 (the password is cleartext in it), but
+it renders the password in plain text on a wall-mounted panel while editing. Fix that
+if you touch this code.
 
 ## 32-bit target
 
-`sizeof(long) == 4`. `get_ticks_ms()` in `vnc_input.c` currently does `tv.tv_sec * 1000`, which
-is signed overflow; it works only because callers use it as a `uint32_t` difference. Baseline to
-a start timestamp captured at init instead.
+`sizeof(long) == 4`. `get_ticks_ms()` in `vnc_input.c` is `CLOCK_MONOTONIC` in unsigned arithmetic; callers take
+`uint32_t` differences, which survive the wrap. Never multiply a signed `tv_sec` into milliseconds.
