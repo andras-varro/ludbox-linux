@@ -242,7 +242,7 @@ static void test_nav_paging(void)
     send(JF_EV_BACK, 0);
     CHECK(app.screen == JF_SCR_ARTISTS && cm.n == 0 && app.lists[JF_LIST_ARTISTS].n == 3, "BACK to ARTISTS, no reload");
     send(JF_EV_BACK, 0);
-    CHECK(app.screen == JF_SCR_ARTISTS && cm.n == 2 && cm.c[0].type == JF_CMD_STOP && cm.c[1].type == JF_CMD_EXIT, "BACK on ARTISTS -> STOP, EXIT");
+    CHECK(app.screen == JF_SCR_ARTISTS && cm.n == 0 && app.confirm == JF_CONFIRM_QUIT, "BACK on ARTISTS (home) asks to quit, no EXIT");
 
     /* paging */
     signed_in(); artists_loaded(50, 120);
@@ -557,6 +557,26 @@ static void test_quit(void)
     app.queue_n = 3; app.play_state = JF_PLAY_PAUSED;
     send(JF_EV_QUIT, 0);
     CHECK(cm.n == 2 && cm.c[1].type == JF_CMD_EXIT && app.confirm == JF_CONFIRM_NONE, "QUIT while paused leaves at once");
+    /* B / Start / Esc on the home screen (BACK at the root) always ask, playing or not, and never leave directly */
+    in_tracks(3, 3);
+    app.queue_n = 3; app.play_state = JF_PLAY_IDLE;
+    app.nav_n = 0; app.screen = JF_SCR_ARTISTS;
+    send(JF_EV_BACK, 0);
+    CHECK(cm.n == 0 && !has(JF_CMD_EXIT) && app.confirm == JF_CONFIRM_QUIT, "BACK on home, idle: asks, no EXIT");
+    send(JF_EV_BACK, 0);
+    CHECK(cm.n == 0 && !has(JF_CMD_EXIT) && app.confirm == JF_CONFIRM_NONE, "BACK inside the quit question cancels, no EXIT");
+    send(JF_EV_BACK, 0);
+    send(JF_EV_BACK, 0);
+    CHECK(!has(JF_CMD_EXIT), "repeated BACK never leaves");
+    send(JF_EV_BACK, 0);
+    send(JF_EV_CONFIRM, 0);
+    CHECK(cm.n == 2 && cm.c[0].type == JF_CMD_STOP && cm.c[1].type == JF_CMD_EXIT, "BACK then CONFIRM -> STOP, EXIT");
+    app.play_state = JF_PLAY_PLAYING;
+    app.confirm = JF_CONFIRM_NONE;
+    send(JF_EV_BACK, 0);
+    CHECK(cm.n == 0 && app.confirm == JF_CONFIRM_QUIT && app.play_state == JF_PLAY_PLAYING, "BACK on home while playing: asks");
+    send(JF_EV_BACK, 0);
+    CHECK(cm.n == 0 && app.confirm == JF_CONFIRM_NONE && app.play_state == JF_PLAY_PLAYING, "BACK cancels, keeps playing");
     jf_app_init(&app);
     send(JF_EV_BACK, 0);
     CHECK(has(JF_CMD_EXIT), "BACK on SIGNIN leaves");
@@ -661,7 +681,7 @@ static void test_categories(void)
     CHECK(app.screen == JF_SCR_ARTISTS && app.cat == JF_CAT_GENRES && app.lists[JF_LIST_ARTISTS].n == 2 && !has(JF_CMD_REQUEST),
           "BACK returns to the genre list, not reloaded");
     send(JF_EV_BACK, 0);
-    CHECK(has(JF_CMD_EXIT), "BACK at the root leaves");
+    CHECK(!has(JF_CMD_EXIT) && app.confirm == JF_CONFIRM_QUIT, "BACK at the root asks to quit, no EXIT");
 
     /* playlist -> its tracks (playlist path), PLAY ALL, BACK */
     signed_in(); artists_loaded(3, 3);

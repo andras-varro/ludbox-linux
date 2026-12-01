@@ -1086,7 +1086,9 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
                 modal_dialog_set_button(&ui->cdlg, 0, "SIGN OUT", BTN_BG, COLOR_WHITE);
                 modal_dialog_set_button(&ui->cdlg, 1, "CANCEL", RGB(90, 40, 40), COLOR_WHITE);
             } else if (app->confirm == JF_CONFIRM_QUIT) {
-                modal_dialog_init(&ui->cdlg, "EXIT?", "THE MUSIC STOPS", 2);
+                /* B / Start on home ask even when idle (an extra press must not leave), so the line only warns while music plays or loads. */
+                bool playing = app->play_state == JF_PLAY_PLAYING || app->play_state == JF_PLAY_FETCHING;
+                modal_dialog_init(&ui->cdlg, "EXIT?", playing ? "THE MUSIC STOPS" : "", 2);
                 modal_dialog_set_button(&ui->cdlg, 0, "EXIT", BTN_BG, COLOR_WHITE);
                 modal_dialog_set_button(&ui->cdlg, 1, "CANCEL", RGB(90, 40, 40), COLOR_WHITE);
             } else if (app->confirm == JF_CONFIRM_ADD_DUP) {

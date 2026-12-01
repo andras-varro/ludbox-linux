@@ -2103,9 +2103,15 @@ static void on_search(JfApp *app, const char *term, JfCmds *out)
 static void on_back(JfApp *app, JfCmds *out)
 {
     if (app->screen == JF_SCR_SETTINGS && app->settings_page == JF_SETPAGE_LIBRARY) { app->settings_page = JF_SETPAGE_MAIN; return; }
-    if (app->screen == JF_SCR_SIGNIN || app->nav_n == 0) {
+    if (app->screen == JF_SCR_SIGNIN) {
         emit(out, JF_CMD_STOP);
         emit(out, JF_CMD_EXIT);
+        return;
+    }
+    if (app->nav_n == 0) {
+        /* BACK on the home screen is B / Start / Esc: never a direct exit, so a repeated press cannot leave by accident.
+         * It always asks, playing or not; the dialog's own BACK cancels (the confirm is dropped before this runs). */
+        app->confirm = JF_CONFIRM_QUIT;
         return;
     }
     if (app->mix.phase == JF_MIX_INDEX || app->mix.phase == JF_MIX_POOL) {   /* BACK cancels the run, a second one leaves */
