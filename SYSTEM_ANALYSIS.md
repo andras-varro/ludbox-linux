@@ -976,202 +976,23 @@ was ever wired to the capture path.
 
 ### 3.5 Network and power
 
-**Ethernet.** 10/100 Mbps via `J3` (TE MagJack `1-6605834-1`) and `U15` **SMSC LAN9221** — a
-**MAC+PHY in one package** on the GPMC bus, so there is no separate PHY chip. MAC seen on RW09:
-`00:07:B0:DB:1F:51`. **The MAC lives in the LAN9221's own EEPROM, so no rootfs sets it** — measured
-2026-10-08 on `.188`: `ethtool -e eth0` reads `a5` (the valid-EEPROM signature) then `00 07 b0 0d 3c 5e`,
-which is what `smsc911x` prints at probe (3.17 s, before any init script); `addr_assign_type` is `0`, and
-neither `/proc/cmdline` nor the DT carries one (`smsc911x_init_mac_address` falls back to the registers the
-EEPROM loaded).
+Ethernet MAC source and the power input differ per board. RW20: [boards/rw20/SYSTEM.md#network-and-power](boards/rw20/SYSTEM.md#network-and-power) (LAN9221 with the MAC in its own EEPROM, 802.3af PoE only, no radio). The vendor image's host name, network files and mDNS state: [boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns](boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns).
 
-**Wi-Fi (Raspberry Pi 4 and 400 only; the display unit has no radio).** Three measured traps, on a Pi 400. (1) **Without `/lib/firmware/regulatory.db` cfg80211 stays in the world domain `00`**: a scan saw 13 networks, 23 with `US`; the rootfs ships it (`BR2_PACKAGE_WIRELESS_REGDB=y`) and `device-files/wifi` writes `country=` from the timezone. (2) **DHCP discovers sent in the first seconds after association are lost**: BusyBox `udhcpc` defaults gave a lease after 13-30 s; started once `operstate` is up with `-t 5 -T 1 -A 3` it is a steady 9 s. (3) **The Wi-Fi default route is re-added at metric 600** (`device-files/wifi-dhcp.script`), so the wired interface keeps the default route. The client is `wpa_supplicant` with the `nl80211` driver; the Control Panel page and component are described in `README.md` and `DEVELOPING.md`.
+**Wi-Fi (measured on a Raspberry Pi 400; the RW20 has no radio).** Three measured traps, on a Pi 400. (1) **Without `/lib/firmware/regulatory.db` cfg80211 stays in the world domain `00`**: a scan saw 13 networks, 23 with `US`; the rootfs ships it (`BR2_PACKAGE_WIRELESS_REGDB=y`) and `device-files/wifi` writes `country=` from the timezone. (2) **DHCP discovers sent in the first seconds after association are lost**: BusyBox `udhcpc` defaults gave a lease after 13-30 s; started once `operstate` is up with `-t 5 -T 1 -A 3` it is a steady 9 s. (3) **The Wi-Fi default route is re-added at metric 600** (`device-files/wifi-dhcp.script`), so the wired interface keeps the default route. The client is `wpa_supplicant` with the `nl80211` driver; the Control Panel page and component are described in `README.md` and `DEVELOPING.md`.
 
-**Power: 802.3af PoE only. There is no barrel jack.** The whole PD front end is on the main board:
-
-| Ref | Part | Role |
-|---|---|---|
-| `J3` | TE MagJack `1-6605834-1` | RJ45 with integrated magnetics and centre taps |
-| `U1` | TI **TPS23750** | 802.3af PD interface **+** DC/DC controller |
-| — | Coilcraft **POE13F-12L** | isolated flyback transformer (Coilcraft's TPS23750 reference part) |
-| `Q1` / `D1` / `U2` | `4848 5BD` / `NHSTQW 3406` / `MT1107` | flyback FET / rectifier / isolated feedback |
-| `U4` | TPS54325-class | secondary-rail buck |
-
-- **A PoE injector or PoE switch port is the only way to power the unit**, on the bench as much as
-  on the wall. Budget for one before planning any out-of-case session.
-- **A shut-down unit turns on when a micro-USB OTG adapter is plugged in; USB power coming in does not
-  start it.** Measured 2026-10-13 on `.188` by the operator, unit fully dark after a shutdown: two different
-  adapters (one empty) and an unpowered hub on its own micro-USB plug each started it at plug-in, a pull
-  did nothing, and a plain micro-USB cable did nothing with or without a charger on its USB-A end. So the
-  start event is the ID pin going to ground, which the TWL4030 watches from an always-powered register
-  ([§3.6](#36-usb)). The cause is in our power-off, read from source: our DT's `ti,system-power-controller`
-  (`kernel/dts/rw20.dts`) makes `poweroff` call `twl4030_power_off()`, which clears `STARTON_VBUS` and
-  `STARTON_CHG` in `CFG_P1_TRANSITION` before `DEVOFF` (`drivers/mfd/twl4030-power.c:667`) and leaves
-  `STARTON_USB` (start on USB host) as it found it. **[inferred]** that bit's value has not been read on a unit.
-- **Class budget is 12.95 W at the PD**, enforced by the TPS23750's class signature. Everything
-  added inside the case draws from it — an XBee at ~50 mA is nothing, a bus-powered USB hard disk
-  is not going to work.
-- The RJ45 is isolated (magnetics in `J3`, transformer isolation in the flyback), so the Ethernet
-  side is safe — but **`J3`'s centre taps carry up to 57 V while powered**.
-
-**Invisible to software.** `/sys/class/power_supply/` shows only `twl4030_ac` and `twl4030_usb`,
-both reading 0 (not connected). Nothing reports PoE state.
-
-**No wireless of any kind is fitted.** No WiFi, no Bluetooth. The 802.15.4 socket is empty — see
-[Serial ports](#312-serial-ports).
-
-**Host name and resolution — the image ships a broken one.** `/etc/hostname` on the vendor rootfs
-is `RW09`, and `/etc/hosts` carries an extra *non-loopback* line mapping that same name to an
-external address that is unreachable from anywhere these units are used:
-
-```text
-127.0.0.1 localhost
-<external address> RW09.<external domain> RW09
-```
-
-Two defects in one file. The name is **baked into the image** rather than generated, so every unit
-cloned from it claims `RW09` — which is also where this repo's name for the reference unit came
-from. And on a stock image **the device's own name resolves to a dead address**, so anything that
-resolves its own hostname gets the wrong answer. `set-hostname` (the overlay's `/usr/sbin/set-hostname`) fixes both files together, to
+**Host name.** `set-hostname` (the overlay's `/usr/sbin/set-hostname`) fixes `/etc/hostname` and `/etc/hosts` together (and the vendor image's `/etc/dhclient.conf`), to
 loopback-only (`provision.sh --hostname` calls it over SSH, and the unit's own
 `S04firstboot-hostname` calls it at the first boot of a card image).
 
-**⚠️ The vendor regenerates all four network files on every boot, so editing them is not the last
-word.** `/opt/sbin/networkmanager` — a 24,894-byte shell script, started by `/etc/init.d/networkmanager`
-and **byte-identical on both captured cards** — rewrites these from `/home/root/data/websign/net.*`:
-
-| File | Written by | From |
-|---|---|---|
-| `/etc/hosts` | `set_manual()`: truncated to `# Generated by PV networkmanager` + `127.0.0.1 localhost`, then `<ip> <name>` appended | `net.ipaddress`, `net.hostname` |
-| `/etc/hostname` | `set_manual()` and `set_dhcp()` | `net.hostname` |
-| `/etc/resolv.conf` | truncated and rewritten | `net.dnsserver` |
-| `/etc/dhclient.conf` → `send host-name` | `set_dhcp()` — **this is the name a DHCP server, and therefore a router's device list, sees** | `net.hostname` |
-
-- **`websign/net.mode` selects the branch, and `manual` makes the unit unreachable.** `dhcp` runs
-  `dhclient eth0`; `manual` runs `ifconfig eth0 <net.ipaddress> netmask <net.netmask> up` and **never
-  sends a DHCP request** — so the unit appears in no lease list and answers only on whatever subnet its
-  previous owner used. A stock card can ship either way: one captured unit is `manual`, with a static
-  RFC-1918 address on its previous owner's subnet and `net.hostname = null`, and its own syslog records
-  `Manual IP Mode detected.` / `Vaild host name found: null` / `status: manual-bound`.
-- **Deleting `/home/root/data/websign` makes the script inert for the host name.** Both writers live
-  *inside* `set_manual()`/`set_dhcp()`; with `net.mode` unreadable neither branch runs, so `/etc/hosts`
-  and `/etc/hostname` are never touched again.
-- ⚠️ **The vendor's own validator rejects hyphens.** `net.hostname` is filtered by an awk regex that
-  accepts `RW09`, `RW20`, `rwtest` and `null` but **rejects `RW-Test` and `rw-test`**; a rejected name
-  logs `Invalid host name detected.` and the DHCP client then announces the hardcoded fallback
-  `rwtwenty`. Prefer a hyphen-free name on any unit that still has the vendor stack.
-- **There are two dhclient scripts, and only the vendor's rewrites `/etc/hosts`.** `/etc/dhclient-script`
-  (vendor, 10,370 bytes) has a `# PV02 Addition` block that on every `BOUND` event writes
-  `net.hostname` into `/etc/hostname`, truncates `/etc/hosts` to `127.0.0.1 localhost` and appends
-  `<leased-ip> <name>`. `/sbin/dhclient-script` (the stock ifupdown one, 16,772 bytes) contains
-  **zero** references to `/etc/hosts`. Which one runs depends on who starts `dhclient`: the vendor
-  `networkmanager` passes `-sf /etc/dhclient-script`, while `S40networking` +
-  `auto eth0 / iface eth0 inet dhcp` uses the default. So once the `networkmanager` boot link is gone
-  **nothing regenerates either file**, which is what makes an offline-set name stick — measured on a
-  unit in service, five months of daily `/var/lib/dhcp/dhclient.leases` updates with `/etc/hosts` and
-  `/etc/hostname` untouched.
-- ⚠️ **`/etc/dhclient.conf`'s `send host-name` is a third copy of the name**, and it is the copy a
-  router's device list shows: the vendor image ships `send host-name "RW09";`, and a unit renamed
-  months earlier still announced `RW09`. `set-hostname` writes this file too.
-
-**mDNS is present but not started.** `/usr/sbin/avahi-daemon` (109 KB) and a complete
-`/etc/init.d/avahi-daemon` are both on the vendor image — there is simply **no `rc5.d` link**, so it
-never runs. One symlink enables it (`provision.sh` now adds `S30avahi-daemon`), after which the
-unit answers to `<name>.local` and neither SSH nor the deploy scripts need a DHCP-lease hunt. Its
-`Required-Start` is `$remote_fs dbus`, so dbus must be running too.
-The shipped `enable-wide-area=yes` and
-`publish-workstation=no` do not affect `.local` resolution. **Listeners:** the vendor image had UDP 514 (syslogd, no
-arguments), UDP 5353 plus a random avahi port, TCP 22, UDP 68; `SYSLOGD="-s -s"` in `/etc/default/syslogd` and avahi
-`use-ipv6=no`, `allow-interfaces=eth0`, `enable-wide-area=no`, `enable-reflector=no` leave UDP 68, 5353 and TCP 22 only [measured, `.188`].
-⚠️ This is only useful **after** each unit gets a unique name: with the stock image every unit is
-`RW09`, and avahi resolves the collision by renaming to `RW09-2.local`, `RW09-3.local` and so on.
-**Cost measured on RW09 2026-08-03 — cheap:** ~3.9 MB RSS total (2424 kB `avahi-daemon` + a 1512 kB
-chroot helper) of 234 MB, and it does **not** start dbus — `dbus-daemon` was already running at a
-lower PID and costs its own 1692 kB regardless.
 ⚠️ **`.local` resolves from Windows but not from WSL**, whose `nsswitch.conf` is `hosts: files dns`
 with no mDNS module — so `ssh root@rw09.local` works in PowerShell while the WSL-based build and
 deploy scripts cannot resolve it until `libnss-mdns` is installed there.
 
 ### 3.6 USB
 
-**One connector: `J4`, micro-USB, MUSB OTG in host mode.** Working today for keyboards, mice,
-touchpads and game controllers. A micro-USB OTG adapter is required, and a powered hub is
-recommended (the port may not supply enough VBUS).
+RW20: [boards/rw20/SYSTEM.md#usb](boards/rw20/SYSTEM.md#usb) (one micro-USB OTG connector, Cortex-A8/OMAP3 MUSB behaviour, the 100 mA budget, enumeration and VBUS). Bluetooth, hubs, the live device tree and application-side input are board-independent: [3.6b](#36b-peripherals-bluetooth-hubs-and-input).
 
-**There is no second USB port and no unpopulated footprint for one.** The device tree declares two
-EHCI high-speed host ports with their own PHYs and VBUS regulators, and `hsusb2_phy` even carries a
-board-specific reset GPIO (`gpio1[13]`) implying deliberate wiring — but nothing was ever brought
-out to a connector on board revision `550-0204-03`. `CONFIG_USB_EHCI_HCD` and
-`CONFIG_USB_OHCI_HCD` are both unset and `dmesg | grep ehci` is empty. **Even with a rebuilt kernel,
-enabling EHCI would gain nothing — there is nowhere to plug in.** Recorded so the decision is not
-re-litigated.
-
-**Three problems stood between the vendor kernel and host mode (measured on 4.14). Our 7.3.4 image enables host mode in-kernel (`kernel/patches` 0005/0006), so the runtime `/dev/mem` patch and its init script are deleted; hacks 1 and 2 are kept as the measured record, and the third is not solved:**
-
-**Hack 1 — MUSB forced to IRQ-driven PIO, patched at runtime through `/dev/mem`.** The OEM kernel has
-*both* `CONFIG_USB_INVENTRA_DMA` and `CONFIG_MUSB_PIO_ONLY` unset, so MUSB init always fails with
-`DMA controller not set` (`-ENODEV`). This is a build defect, not a version problem. The fix writes
-noop stub function pointers into the `dma_init`/`dma_exit` fields of the `omap2430_ops` struct in
-live kernel memory, forcing PIO fallback; the driver then rebinds successfully. Re-applied every
-boot by `/etc/init.d/usb-host` (S90) on the vendor kernel; that script is deleted.
-
-> ⚠️ **State this the right way round: the patch makes MUSB *give up* on DMA.** It does not fix or enable
-> DMA — it installs stubs so the core falls back to interrupt-driven programmed I/O. **DMA remains
-> unavailable on this device**, and every USB transfer costs CPU. That is fine for input devices and a
-> Bluetooth dongle (tens of KB/s) and starts to matter for uncompressed USB audio (~190 KB/s).
-> ⚠️ `CONFIG_DMADEVICES=y` and `CONFIG_TI_EDMA=y` *are* set and are a **red herring** — that is the
-> **system** EDMA via dmaengine, not the Inventra engine inside the MUSB block that OMAP3 uses.
-> Our own image sets `CONFIG_USB_INVENTRA_DMA` and DMA works there; the config symbol is the safe route [inferred] — a force-loaded module could not safely supply the controller, since a misbehaving DMA engine scribbles into RAM where today's stubs fall back to PIO ([kernel/README.md](kernel/README.md)).
-> **A USB stick copies to the card at about 4 MB/s, with the core about 90 % in system time** (100 MB `cp` from `/media/usb0` to `/home/root/data` in 24 s, .115 on our image, 2026-10-18, `[n=1]`); whether this path runs DMA was not checked.
-
-**Hack 2 — three cross-compiled kernel modules for Xbox controllers.** `CONFIG_INPUT_JOYSTICK`,
-`CONFIG_INPUT_JOYDEV` and `CONFIG_INPUT_FF_MEMLESS` are all unset, and the Xbox 360 pad
-(`045e:028e`) uses vendor-specific class `ff` rather than HID class `03`, so `usbhid` ignores it.
-Three modules built from matching 4.14.52 source and loaded in order by `/etc/init.d/S89xpad-modules`:
-
-| Module | Size | Purpose |
-|---|---|---|
-| `ff-memless.ko` | 8.4 KB | force-feedback support (xpad dependency) |
-| `joydev.ko` | 19.5 KB | `/dev/input/jsX` interface |
-| `xpad.ko` | 36 KB | Xbox gamepad driver |
-
-Loadable modules work because `CONFIG_MODULES=y`, `CONFIG_MODULE_FORCE_LOAD=y`, and
-`CONFIG_MODULE_SIG` is unset.
-
-**Problem 3 — the USB power budget is 100 mA, and nothing raises it.** The DTB appended to
-`uImage-system` sets the MUSB `power` property to `0x32` (50 → **100 mA**), so anything drawing more —
-an Xbox pad wants 500 mA — is rejected with `rejected 1 configuration due to insufficient available bus
-power` when connected directly; a powered hub is the remedy. Read out of the 4.14.52 source 2026-08-08:
-
-| Where | What happens |
-|---|---|
-| `drivers/usb/musb/omap2430.c:452` | `of_property_read_u32(np, "power", (u32 *)&pdata->power)` — read from the device tree **at driver probe** |
-| `drivers/usb/musb/musb_core.c:2369`/`:2381` | passed on as `musb_host_setup(musb, plat->power)` |
-| `drivers/usb/musb/musb_host.c:2797` | `hcd->power_budget = 2 * (power_budget ? : 250);` |
-
-The driver reads it before any init script exists, so the value lives only in the image's DTB; our
-image keeps `0x32` ([kernel/README.md](kernel/README.md)). ⚠️ **Note the `? : 250`: an absent or zero
-property would already give 500 mA** — the vendor set 100 mA over the kernel default, a vendor choice and
-not a hardware limit. The vendor `uImage-system` is byte-identical across units (`edc637ac14f90e0187b1ed65ffedf6d7`,
-5,225,796 bytes; measured 2026-08-08 on five sources from three units). The byte patch of that image which
-raised the budget is deleted with vendor-kernel support; tag `last-vendor-kernel` carries it.
-
-**Supported device types:**
-
-| Device | Driver | Works out of the box |
-|---|---|---|
-| Keyboard, mouse, touchpad, hub | `usbhid` / `hub` (built in) | ✅ |
-| HID gamepad (generic) | `usbhid` | ✅ if HID-compliant |
-| Xbox 360 / One controller | `xpad` (module) | ❌ needs the three modules |
-| **Bluetooth dongle** | `btusb` — ⚠️ **module, loaded by hand** | ❌ `# CONFIG_BT is not set` in the image; see below |
-| **USB audio class DAC** | `snd-usb-audio` (module) | ❌ needs four modules, which ship — [§3.4](#34-audio) |
-
-**A Bluetooth dongle is the only route to a wireless peripheral.** There is no radio on the board at all
-([`HARDWARE.md` §4](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion)), so BT means a dongle in this single
-connector. `# CONFIG_BT is not set` in the image, but Bluetooth builds as loadable modules against it with
-no p1 write (`kernel/build-bt-modules.sh`; measured: the relinked `vmlinux` is byte-identical and every
-imported CRC matches). ⚠️ **`lmp_subver` `0x8761` does not identify an RTL8761 variant** — A, B and CU all
-report it and differ by `hci_rev`, which 4.14's `btrtl` does not look at. Dongle state and next steps are open
-work in [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md); the *wired* USB DAC ships ([§3.4](#34-audio)).
+### 3.6b Peripherals: Bluetooth, hubs and input
 
 ⚠️ **The 8BitDo Pro 2 works over Bluetooth in X mode (recommended) and in A mode; its radio shows three classic
 identities and one LE** (measured 2026-10-01, `.188`, RTL8761CU, BlueZ 5.66). **X mode, hold pair ~3 s:** it
@@ -1194,71 +1015,6 @@ from a busybox `grep` of `bluetoothctl` output, while btmon had logged 96 EIRs. 
 
 Hubs work, including combo devices with a built-in hub; multiple simultaneous devices are fine.
 
-⚠️ **On the vendor kernel a stale `is_active` arms a `printk` loop that survives unplugging and ends in
-a hardware-watchdog reset ~46 min later — run `dmesg | grep -c musb_bus_suspend` before trusting any
-on-device measurement, and discard it if non-zero.** A clean unplug hits the `default:` arm of the
-`MUSB_INTR_DISCONNECT` switch (`musb_core.c:897-900`, `unhandled DISCONNECT transition (a_idle)`), which
-leaves `musb->is_active` set; once the child is gone, root-hub autosuspend calls `musb_bus_suspend()`
-(`musb_host.c:2588`), which fails `-EBUSY` through an unratelimited `WARNING()` (`musb_debug.h:38-41`),
-and `hcd_bus_suspend()` retries with no backoff: ≈2000 lines/s, the CPU starved, `FAT-fs … not properly
-unmounted` next boot. It needs **both** the stale flag and the child gone — measured apart, neither
-storms. Babble is neither necessary nor sufficient (`.188`'s `/home/root/log/messages` holds storms
-without it; `omap2430_ops` has no `.recover`). A driver unbind+bind ends a live storm in ~20 s. Our
-image patches the switch ([`kernel/README.md`](kernel/README.md#what-we-patch-and-why)).
-Touchpad-plus-keyboard combos create two event nodes.
-
-**Verified working:**
-
-```
-musb-hdrc musb-hdrc.0.auto: MUSB HDRC host driver
-hub 1-0:1.0: USB hub found
-input: HID 04d9:a088 as .../input3   (keyboard)
-input: HID 04d9:a088 as .../input4   (mouse)
-input: Microsoft X-Box 360 pad as .../input5
-```
-
-⚠️ **On the vendor kernel — and on ours without the ID-ground patch — a device is enumerated only if it
-is attached when the MUSB driver probes.** Boot with nothing plugged in and the port is dead for the rest
-of that boot — anything inserted afterwards is never even powered. Measured on `.188` 2026-08-13,
-reproducible with a driver unbind/bind, and the operator reports it on every unit: *"USB only worked if
-it was connected at boot."* Control Panel → USB → **RESCAN** revives a dead port in one tap, ~5 s, and
-once a port is live, replug works at any gap. **On our image an adapter plug starts the session itself**
-(the mailbox guard below; measurement in [`kernel/README.md`](kernel/README.md#what-we-patch-and-why)).
-Where `$MUSB` = `/sys/devices/platform/68000000.ocp/480ab000.usb_otg_hs/musb-hdrc.0.auto`:
-
-| Action | Result |
-|---|---|
-| device attached as the driver probes (boot, or a rebind) | **works.** `Vbus on`, enumerates ~0.5 s later |
-| driver probes with **nothing** attached | `Vbus on` for a few seconds, then **`Vbus off`** and the port is dead. The OTG adapter alone does not prevent this — measured with the adapter in and no device in it |
-| plug a device into that dead port | **nothing at all.** No log line, no VBUS, the device's own LED stays dark |
-| unplug a working device, wait 95 s, replug | **works.** `Vbus on` throughout; `dmesg` shows `unhandled DISCONNECT transition (a_idle)` and the disconnect is not processed until the device returns — ⚠️ **not benign: that unprocessed disconnect is the stale `is_active` above**, and it is what arms the `printk` loop |
-| driver unbind + bind with the device attached | **the only userspace recovery found.** Enumerates ~0.5 s later |
-
-**`$MUSB/vbus` is the diagnostic — `Vbus on` live, `Vbus off` dead.** Its on/off half is a real read of
-the DEVCTL VBUS comparator, not cached state.
-
-**Why, read out of the 4.14.52 source** in [`usb_host/linux-4.14.52/`](usb_host/linux-4.14.52/) — vanilla
-upstream, and authoritative for this code because none of it is vendor-patched:
-
-- VBUS here is driven **solely by the DEVCTL `SESSION` bit**. `twl4030` registers no `set_vbus` op, so
-  `otg_set_vbus()` returns `-ENOTSUPP` and `omap2430_musb_set_vbus()` does nothing.
-- **The OTG ID pin is watched by the TWL4030 PMIC, not by MUSB** — its own interrupt line
-  (`phy-twl4030-usb.c:747`) reading an always-powered `PM_MASTER` register, so it fires with the PHY
-  asleep and VBUS off, and an adapter plug reaches the glue as `MUSB_ID_GROUND` (a pull as
-  `MUSB_VBUS_OFF`; measured by kprobe on `omap2430_musb_mailbox`). ⚠️ **`omap_musb_set_mailbox()`
-  (`omap2430.c:171-181`) then writes `SESSION` only `if (musb->gadget_driver)` — always NULL with
-  `# CONFIG_USB_GADGET is not set` — so the plug is dropped and a cold port stays cold.** Nor does
-  `omap2430_musb_enable()` set it (`:330-333`, UTMI only; this board is ULPI). Our image drops the guard.
-- **Without that patch a session is never torn down.** `omap2430_ops` has no `.try_idle`, so
-  `musb_platform_try_idle()` is a no-op — which is why a live port stays live across an unplug. With the
-  patch an adapter pull clears `SESSION` (`set_vbus(0)`, state `B_IDLE`). With nothing connected,
-  `musb_pm_runtime_check_session()` matches `MUSB_QUIRK_A_DISCONNECT_19` and after 3×1000 ms polls drops
-  its pm_runtime reference.
-
-⚠️ **A hub or adapter left permanently attached does NOT fix a dead port** — the teardown path's reading
-assumes a session already exists. A passive hub on a dead port reads `Vbus off` for minutes and a device
-plugged into it enumerates nothing; re-seating an adapter revives only a port that has had a session.
-
 ⚠️ **Plugging a USB pad re-enumerates the whole tree, so the Bluetooth dongle's `hci0` is recreated and every BT
 link drops** (measured 2026-10-01, `.188`: hub `1-1` re-found, dongle `1-1.3`). Bonds in `/var/lib/bluetooth`
 survived and the pad reconnected on its Home button once `hci0` was powered; without `/etc/bluetooth/main.conf`
@@ -1274,38 +1030,12 @@ BlueZ 5.66 leaves the new adapter `Powered: no`. We ship `AutoEnable=true` ([`de
 
 **A BlueZ AVRCP link delivers media keys as an evdev node made through `/dev/uinput`, so `uinput` must be loaded before `bluetoothd`.** `profiles/audio/avctp.c` creates one input device per connected sink; without the module every connect logs "AVRCP: failed to init uinput" (measured, `.115`, Linux 7.3.4; `device-files/bluetooth` `load_modules` loads it). An Echo Dot sent, for Alexa voice commands, resume/play `KEY_PLAYCD` (200), pause `KEY_PAUSECD` (201), next `KEY_NEXTSONG` (163), and **"stop" as `KEY_PAUSECD`, not `KEY_STOPCD`, so stop cannot be told from pause**; it works with no music playing (measured, n=1 device). The node has no letter keys, which is why a "20 or more letter keys" keyboard test ignores it. Previous, fast-forward, rewind and `KEY_STOPCD` are handled from the standard key codes and are `[unverified]` on hardware.
 
-⚠️ **Five readings that look diagnostic and are not** — three were believed and written down before being
-refuted, one of them in this document.
-
-| Reading | Actually |
-|---|---|
-| `echo host > $MUSB/mode` | **silent no-op** — `omap2430_ops` has no `.set_mode`, so the store reports success having done nothing |
-| `$MUSB/vbus`'s `timeout 1100 msec` | **inert** — nothing on omap2430 reads `musb->a_wait_bcon`; writing it changes the printed number and nothing else |
-| `power/control = on` (forbidding runtime PM) | **does not prevent the drop** — measured with `runtime_status` reading `active` throughout |
-| `$MUSB/mode` as a *live-port* reading | **not diagnostic of a live port** — reads `a_idle` with a pad enumerated, `js0` present and the game responding (unpatched; our patched image reads `a_host`). ⚠️ **It IS the one observable of a dead port after `VBUS_ERROR`** (measured 2026-10-01, `.188`, our image): the kernel logged `VBUS_ERROR in a_idle`, `mode` then read `b_idle`, every device stopped working, yet no disconnect was logged and `/sys/bus/usb/devices` still listed them all (stale); a musb-hdrc rebind (then `usb-host recover`, now the Control Panel RESCAN) fixed it on attempt 1 (seen once; operator's inference: port overload, ~1100 mA declared against 500 mA, no recurrence in a day of heavy use after the load was cut). A `b_*` reading means dead whatever the device list says (`usb_port_dead()`, `native_apps/control_panel/usb_bus.c`) |
-| `twl4030-usb/vbus` | **not a port-state reading at all** — 0444, reports `vbus_supplied` (somebody feeding *us*), so it reads `off` in the working state **and** the dead one |
-| `lsmod` → `xpad … 0` | a refcount of module *users*, not bound devices — reads `0` with a pad bound and `event1`/`js0` present |
-
-**The one real userspace trigger besides a rebind is debugfs `softconnect`** (`musb_debugfs.c:301-343`) —
-and it sets `SESSION` **only** in `OTG_STATE_A_WAIT_BCON`, so it cannot revive a port sitting in `a_idle`.
-
-⚠️ **Three source-derived mechanisms were applied and refuted on hardware before the mailbox guard was
-found**, the last the DTB `mode` 3 → 1 patch: the **booted tree** read back `mode = <1>`, and a pad plugged
-in after an empty-socket boot stayed dark while a musb-hdrc rebind (then `usb-host recover`) brought it up on attempt 1. None of the
-three explained how a cold port obtains a session; the guard does.
-
 **Reading the live device tree.** `/sys/firmware/devicetree/base/` is the unflattened tree as the running
 kernel holds it, and `/sys/firmware/fdt` the raw blob.
 ⚠️ **`find /proc/device-tree -name X` silently finds nothing**: `/proc/device-tree` is a *symlink* to the
 sysfs path and `find` does not follow it. Use the `/sys/firmware/devicetree/base` path — that is how the
 booted `mode` value was confirmed against the running kernel rather than against the decompiled
 `usb_host/original.dts`.
-
-**The Control Panel USB page RESCAN** (`native_apps/control_panel/usb_page.c`, `usb_musb_write`) does the rebind itself — unbind `musb-hdrc.0.auto`, settle 2 s so VBUS can
-decay below VBusValid, bind — and retries up to `USB_RECOVER_TRIES` (3), stopping the moment a **non-hub**
-device appears. Plug the device in **first**. It runs when a scan finds nothing **or `mode` reads `b_*`**, and on opening that page with an empty or `b_*` port (one attempt, measured 6.0 s on `.188`); measured on `.188` 2026-08-14 at ~5 s from one tap, leaving `Vbus on`, `1-1`, `event1` + `js0` and the pad playable.
-⚠️ It is not on a free-running timer: **unpatched, nothing in software can distinguish "nothing is plugged in" from "a pad is plugged into an unpowered port"** — VBUS is off either way and no connect interrupt can arrive in either — so an operator who has just plugged something in holds the one bit no poll can obtain. Nothing automatic calls it: `arcamond` only warns (`native_apps/common/usbfault.h`).
-⚠️ **An overloaded port survives by itself; software must not touch it.** With hub plus four devices musb logs `VBUS_ERROR in a_host (91, <VBusValid)` about every 4 s and its own retry re-enumerates the hub within ~1 s each time, indefinitely; with `arcamond` stopped the port never died, and once the load was unplugged the errors stopped and the other devices stayed up. Unbinding and rebinding `musb-hdrc.0.auto` during that overload left VBUS off (`VBUS_ERROR in a_idle (90, <VBusValid)`) until power was removed; a soft reboot did not clear it [n=1, `.115`, 2026-10-31; TWL4030 keeping its state across a reboot is inferred]. So `arcamond` raises a warning from three `a_host` errors in 30 s and clears it after 30 s without one (`usbfault.h`); measured on that build under the same overload: the warning appeared after three errors, the port stayed up, and it cleared ~30 s after the load was unplugged. Measured the same day per app: the launcher, `vnc_client` and ScummVM (16 bpp) show square, sidebars and LED; a retro core (NES) shows the sidebars and LED but no square. A bonded BT pad reconnected ~20 s after the load was pulled (`device-files/bluetooth` `watch()`).
 
 **Application-side input.** All input is evdev (`/dev/input/event0`–`event31`). Native apps use
 `native_apps/common/gamepad.c`, which abstracts touch + USB keyboard + USB mouse + Xbox pad behind
@@ -1316,287 +1046,37 @@ implementation carrying the same fixes. Analogue stick centre is computed as
 
 ### 3.7 LEDs, backlight and PWM
 
-**What's there.** A **bi-colour red/green** status LED and the panel backlight, all three on true
-`leds-pwm` channels backed by dedicated dmtimers:
-
-```
-pwmchip0 - dmtimer-pwm@9      pwmchip1 - dmtimer-pwm@11      pwmchip2 - dmtimer-pwm@10
-```
-
-```bash
-/sys/class/leds/red_led/brightness     # 0-100, real duty cycle
-/sys/class/leds/green_led/brightness   # 0-100
-/sys/class/leds/backlight/brightness   # 0-100
-```
-
-C implementation: `native_apps/common/hardware.c`. Vendor scripts that still exist:
-`/opt/sbin/backlight/setbacklight.sh`, `/opt/sbin/brightness.sh`, `/opt/sbin/conc_leds.sh`.
-
-**The backlight ceiling is 100, and a unit without the vendor stack is already sitting on it.** `max_brightness` is 100
-and a write above it does not raise the duty — `echo 150` reads back `100`. Measured on `rwtest`
-2026-08-06 before `sshd` and long before `arca-app`: a freshly booted unit with the vendor stack removed reads
-**100 of 100** with nothing in our stack having written it — `app_launcher` makes no `hw_set_backlight()`
-call at all. The vendor's own mechanism (`adjustbklight.sh` → `setbacklight.sh` / `backlight.sh -1`)
-writes this one node from `websign/brightness.conf` and **defaults to 100** when that file is missing,
-which is the state without the vendor stack. So a boot-time setter would write 100 over 100.
-
-⚠️ **"The panel looks dim" is therefore not a software question — at a fixed duty cycle, perceived
-brightness follows what is *drawn*.** The launcher grid measures **19.2 % mean luminance**, 87.5 % of
-its pixels in the darkest quarter (32bpp capture, 2026-08-06); the vendor's browser filled the same
-panel with a near-white page. Judge a brightness claim with **identical content on both panels**, or it
-measures the UI's palette rather than the hardware.
-
-**There is no third colour and no light bar on the main indicator** — but driving red and green
-together gives amber, so the effective palette is red / amber / green with smooth crossfade.
-
-Separately, `J7`/`J8` feed **side LED status bars** in the left and right case edges (driven by
-`U22`/`U23`), and `LED1`–`LED5` are discrete SMD indicators on the board itself.
-
-**Gotcha — all three PWM channels are consumed.** There is no spare PWM for a buzzer.
+RW20: [boards/rw20/SYSTEM.md#leds-backlight-and-pwm](boards/rw20/SYSTEM.md#leds-backlight-and-pwm). Generic rule: at a fixed backlight duty, perceived brightness follows what is drawn, so judge a brightness claim with identical content on both panels; `native_apps/common/hardware.c` is the one implementation.
 
 ### 3.8 GPIO and pinmux
 
-Six SoC banks of 32, plus the PMIC's and the GPMC's:
-
-```
-gpiochip0    GPIO   0-31    48310000.gpio
-gpiochip32   GPIO  32-63    49050000.gpio
-gpiochip64   GPIO  64-95    49052000.gpio
-gpiochip96   GPIO  96-127   49054000.gpio
-gpiochip128  GPIO 128-159   49056000.gpio
-gpiochip160  GPIO 160-191   49058000.gpio
-gpiochip490  TWL4030 GPIO 490-507   (18 pins)
-gpiochip508  GPMC GPIO 508+         (4 pins)
-```
-
-**Known assignments** (all in bank 1, `gpiochip0`):
-
-| GPIO | Function | Ours? |
-|---|---|---|
-| 12 | Speaker amplifier enable (out, high) | **Yes** — audio unmute |
-| 13 | HSUSB2 PHY reset | No (port is dead) |
-| 14 | LCD panel power-down | No (driver-owned) |
-| 15 | LVDS enable | No (driver-owned) |
-| 16 | Touch controller reset | No (driver-owned) |
-| 17 | Ethernet (SMSC) reset | No (driver-owned) |
-| 19 | LCD backlight enable | No (driver-owned) |
-| 23 | Touch interrupt (active low) | No (driver-owned) |
-| twl | SD card-detect | No |
-
-Currently exported: none (GPIO12 is held by a DT gpio-hog).
-
-> ⚠️ **Unclaimed ≠ usable.** The pinmux node configures only ten function groups — `backlight`,
-> `dss_dpi`, `gpmc`, `green_led`, `red_led`, `hsusb_otg`, `i2c1`, `i2c2`, `mmc1_cd`, `uart2`. Every
-> other SoC ball sits at ROM default and may not reach a pad at all. **The 18 TWL4030 GPIOs are the
-> safer expansion target** — they are guaranteed real chip pins.
-
-**`debugfs` is not mounted**, which is why `/sys/kernel/debug/gpio` is unavailable. Mounting it
-gives the definitive pin-by-pin label/direction/value dump and should be step one of any GPIO work.
+RW20: [boards/rw20/SYSTEM.md#gpio-and-pinmux](boards/rw20/SYSTEM.md#gpio-and-pinmux).
 
 ### 3.9 I2C
 
-| Bus | Address | Device |
-|---|---|---|
-| 1 (`48070000.i2c`) | `0x48` | **TWL4030 PMIC** (multi-function) |
-| 1 | `0x49`–`0x4b` | dummy placeholders |
-| 2 (`48072000.i2c`) | `0x03` | **Touch controller** (Cypress CY8CTMG120) — and the **only** responder on the bus, by a read-only bare-read scan of `0x03`–`0x77`. A 1-byte read with no register pointer returns `0x08`, i.e. register 0. Register map: [Touch](#33-touch) |
-| 3 (`48060000.i2c`) | — | `status = "disabled"` |
-
-**Gotcha — do not scan bus 1.** The vendor's own factory-test wrapper warns its light-sensor probe
-can hang the bus, and bus 1 carries the PMIC. There is nothing to find there anyway (see
-[Not present](#314-what-is-not-present)).
-
-**TWL4030 subsystems**, all on the one chip: audio codec (`twl4030-codec`), battery-charger
-interface (`twl4030-bci`), 18-pin GPIO expander, RTC (`twl_rtc`), USB transceiver
-(`twl4030-usb`), and the MADC.
-
-**TWL4030 blocks declared in the DT but with no driver compiled:** two general PWMs, `pwmled`
-(LEDA/LEDB), a matrix keypad controller, `pwrbutton`, `bci`, and its own watchdog. The
-`pwm`/`pwmled` outputs are the natural place to hang a piezo buzzer — but that needs both a kernel
-option (blocked) and a wire.
+RW20: [boards/rw20/SYSTEM.md#i2c](boards/rw20/SYSTEM.md#i2c) (bus table, TWL4030). ⚠️ **Do not probe I2C bus 1 on the RW20: it carries the PMIC** (the rule is in that section).
 
 ### 3.10 RTC and hold-up
 
-```
-Device:  /dev/rtc0
-Driver:  twl_rtc (TWL4030 integrated)
-```
-
-Works on most units — `hwclock -r` matches `date`, and `device-files/time-sync` does `hwclock -w`
-after each successful `rdate`, retrying in the background (10 s, then hourly), so the system clock is right
-within about 25 s of boot whenever there is network [measured 2026-11-13]; the clock is stepped from 1969-12-31 19:00 local (no RTC battery) 20 to 100 s after boot, after `app_launcher` has started [measured 2026-11-20, `.188`], so an interval timer on wall time stalls (the launcher top bar froze for ~0.95 day) and must be CLOCK_MONOTONIC. **One board's RTC is frozen
-at `2000-01-01 00:00:00`: it does not tick, and `hwclock -w` returns 0 and is ignored** [n=1, measured
-2026-11-13]. A card swap with a working unit kept the fault on the board under both kernel builds, and
-removing a powered USB hub did not clear it; whether a long unplug (supercap drained) clears it is
-[unverified]. Without network such a unit boots at 2000. `/etc/localtime` and `/etc/timezone` are written by the Control Panel only (System page APPLY, atomically); nothing in `device-files/`, `rootfs/board/` or `provision.sh` writes them [measured by grep].
-
-**Hold-up is a supercapacitor, not a battery.** `U17` is a Panasonic/Matsushita **"Gold Cap"
-5.5 V 0.47 F** supercap (`GC5.5V0.47F`). MADC channel 9 reads **3184 mV**, meaning the cap is
-charged — not that a cell is healthy.
-
-- **Nothing to replace on a schedule and no leakage risk** — there is no chemistry to exhaust.
-  Supercaps age (ESR climbs, capacitance falls) over decades, not years. One less worry on
-  eight-year-old hardware.
-- **But hold-up is hours-to-days, not months.** **Expect the clock to be wrong after any extended
-  unplugged period.** That is why `device-files/time-sync` syncs at boot, and it means anything
-  trusting the RTC across a shelf-storage gap needs a sanity check rather than blind faith.
+A wall clock that is stepped after boot stalls any interval timer built on it, so time-driven UI uses `CLOCK_MONOTONIC`; `device-files/time-sync` sets the clock from the network at boot and `/etc/localtime` is written by the Control Panel only. RTC, hold-up and the measurements (RW20): [boards/rw20/SYSTEM.md#rtc-and-hold-up](boards/rw20/SYSTEM.md#rtc-and-hold-up).
 
 ### 3.11 ADC and temperature (TWL4030 MADC)
 
-Present and working; the Monitor page reads `in_voltage9` (the RTC cell) and nothing else here.
-
-```
-/sys/bus/iio/devices/iio:device0 -> 48070000.i2c:twl@48:madc
-
-in_temp1_input   = 56          # NOT the SoC: ADCIN1, the battery thermistor, raw 0 -> table top
-in_voltage0..15_{raw,mean_raw,input}
-  ch0,ch11 = 0; ch2-5,7,13-15 < 105 mV; ch6 = ~120 mV port empty; 12-29 mV with an Xbox 360 pad directly on the port; 344-366 mV with any other device (BT dongle, stick, C-Media audio, SSD, HDD, keyboard combo with its hub) AND with the pad behind that hub; three keyboard LEDs off left it unchanged [measured .115 + .188, 2026-10-31, each state repeated]. So ch6 follows the device plugged directly into the port, not its current draw [inferred]; it is no USB load gauge.
-  ch8 = 5.03-5.10 V VBUS; ch9 = 3.20 V VBKP (RTC supercap); ch12 = 3.28 V VBAT; in_current10 = -750
-```
-
-`CONFIG_TWL4030_MADC=y` and the driver probes cleanly at boot. `in_voltage*_mean_raw` gives free
-hardware averaging. ⚠️ **The six general-purpose channels are out of scope, not merely awaiting work** —
-reaching one needs a test point physically wired to it, which [Hardware policy](#8-hardware-policy)
-rules out. `in_voltage9` needs no wire (the Monitor page's `RTC CELL` row, found by iio name `madc`; 3.19 V on `.188`). The only MADC device is `iio:device0`, no hwmon; sampled idle, under a busy loop and at backlight 0/100 on `.188` 2026-10-06, only `thermal_zone0` moves. ⚠️ **`in_temp1_input` is not a die temperature, measured `.188`:** `in_temp1_raw` and `in_temp1_mean_raw` are 0 (ADCIN1, the TWL4030 PMIC battery-thermistor input), and raw 0 maps to the top of the -3..55 °C lookup table (59-3 = 56), so it reads 56 at any temperature. The SoC sensor is `thermal_zone0` (`cpu_thermal`, `step_wise`, no trip points), which reads once `CONFIG_OMAP3_THERMAL=y` (DT already carries `bandgap@48002524` and the zone): ~63 °C idle, 73-75 °C at 85-90 % CPU load with full backlight, and the SoC ran in the 60s with the backlight at minimum against ~70 °C at full, so the backlight measurably heats the SoC area [measured on the panel, `.188` 2026-10-06, no active cooling]. Upstream marks the OMAP3 data `TI_BANDGAP_FEATURE_UNRELIABLE` and Kconfig says it is neither accurate nor near hotspots; a 7-bit ADC with 1-2 °C table steps makes it a trend, not a calibrated temperature; the over-temperature indicator therefore latches at 85 °C and clears at 80 °C as accepted defaults, not datasheet limits. **`ti-soc-thermal … Non-trimmed BGAP, Temp not accurate` prints after a power-on and not after a warm reset, under the vendor bootloader and ours alike unless the SPL has run a conversion** [measured `.188` and `.115`, 2026-10-11]: `bgap_efuse` is 0 in `omap3-thermal-data.c`, so the driver's check reads the sensor's own data register at `CONTROL_TEMP_SENSOR` 0x48002524 (0x41/0x43 after a warm reset), which a power-on clears [inferred]. `rw20_ts_convert()` (`uboot/rw20-board.patch`, SPL stage 1) runs one conversion, and with it a cold power-on prints no such line [measured `.188` and `.115`, 2026-10-12, `dmesg | grep -ic bgap` = 0].
+RW20: [boards/rw20/SYSTEM.md#adc-and-temperature-twl4030-madc](boards/rw20/SYSTEM.md#adc-and-temperature-twl4030-madc).
 
 ### 3.12 Serial ports
 
-| DT node | Linux | Address | Status |
-|---|---|---|---|
-| `serial@4806a000` (UART1) | — | `0x4806a000` | **disabled** — do not probe |
-| `serial@4806c000` (UART2) | `/dev/ttyO1` | `0x4806c000` | **okay** — the console |
-| `serial@49020000` (UART3) | — | `0x49020000` | **disabled** — the radio port |
-
-**`ttyO1` is the console:** 115200 8N1, kernel console output plus a **root login shell already
-running** (`/etc/inittab`: `O1:12345:respawn:/bin/start_getty 115200 ttyO1 vt102`, and `ttyO1` is
-in `/etc/securetty`). U-Boot prints there too with `bootdelay=1` — a one-second window to reach the
-`arca #` prompt (`rw20 #` under the vendor U-Boot). Physically it comes out at **`P4`** at RS-232 levels — pinout in
-[Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion).
-
-> **The serial console is not on the recovery path, but the header is now fitted.** Recovery is: pull
-> the SD card, reflash the card image, DHCP, SSH. Since the rules in §1 keep NAND
-> and U-Boot untouched, the card *is* the entire failure surface — serial adds boot-time *visibility*,
-> never recovery capability. What it does buy is the only channel that says *why* an image we built
-> failed, and the only way to boot an alternate filename at all ([Kernel policy](#7-kernel-policy)).
-> ⚠️ It is RS-232 behind `U27`, so a 3.3 V USB-TTL cable will not work
-> ([Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion)).
-
-**UART3 is the 802.15.4 / XBee port, and it is dark.** Two independent vendor sources agree:
-
-```
-opt/sbin/RoomWizard-zbgatewayd/readme.txt:
-  ./zbgatewayd /dev/ttyS2 --baud 57600 --stdout --nodaemon --config gateway.conf
-gateway.conf: channelmask 0x07fff800                          # channels 11-26, 2.4 GHz 802.15.4
-              tclinkkey 5a6967426565416c6c69616e63653039      # "ZigBeeAlliance09"
-
-opt/pv02/pv02_app  - full XBee AT-command implementation on /dev/ttyS2:
-  ATID (PAN ID)  ATCH (channel 0x0B-0x1A)  ATMY (source addr)  ATDL (dest addr)
-  "Start an XBee Loopback Test ... Latency = %iusec"
-conc_xbeespam.sh   - runs `pv02_app 8 spam` as a burn-in test
-```
-
-Legacy `/dev/ttyS2` under the vendor's old 2.6 kernel = OMAP **UART3** = `serial@49020000` = the
-`serial2` alias, so enabling it yields `ttyO2`; `/dev/ttyS0..3` are stale nodes with nothing bound.
-⚠️ **The pads are already muxed for UART3, so no pinmux node is needed** — measured on a running unit,
-`0x4800219e` reads `0x118` (`PIN_INPUT_PULLUP | MUX_MODE0`) and `0x480021a0` reads `0x000`
-(`PIN_OUTPUT | MUX_MODE0`), which is what the upstream OMAP3 boards prescribe; vendor U-Boot sets them
-and this project leaves U-Boot alone. Check with `mount -t debugfs none /sys/kernel/debug` then
-`grep -E '4800219e|480021a0' /sys/kernel/debug/pinctrl/48002030.pinmux/pins`. The node is otherwise
-identical to the working console node, so `status = "disabled"` is all that stands between it and a
-`ttyO2`, and a 5-byte in-place edit clears it. Socket pinout and the measured
-3.3 V rail: [Unpopulated and expansion](boards/rw20/HARDWARE.md#4-unpopulated-and-expansion).
-
-⚠️ **A `ttyO2` is not needed to reach the radio, and `disabled` is the reason: with no driver bound,
-nothing contends for UART3, so userspace may own it outright.** Measured on a running unit — the module
-is out of reset and already half-clocked, so the whole cost is one bit. `uart3_ick` (`0x48005010`
-bit 11) is already set; `uart3_fck` (`CM_FCLKEN_PER`, `0x48005000`, bit 11) is not. Take both from the
-vanilla tree's `omap3xxx-clocks.dtsi` (`reg` `0x1000`/`0x1010`, `ti,bit-shift = 11`), not a remembered
-layout. With `fclk` on, `0x49020000` reads `MVR` `0x46`, `SYSS` `0x01` (RESETDONE), `MDR1` `0x07` — the
-reset value, so nothing has ever driven it — and `LSR` `0x60`; parent `per_48m_fck` is a fixed 48 MHz,
-so the 16x divisor is 48e6/(16 × baud) and 57600 wants 52 (`0x34`). ⚠️ **Validate any such probe with
-the UART's own internal loopback before believing a silent radio** (`MCR` bit 4, TX→RX inside the
-module — not the vendor *XBee* loopback test above): without it a dead radio and a wrong register
-sequence produce identical output.
-
-**The vendor assumed a Series 1 module, and the modules on hand are Series 1** — they are
-`XB24-ACI-001 revC` (MaxStream, 802.15.4), read off the label, which is why the vendor's settable `ATMY`
-and `ATCH` are the right command set. ⚠️ **`AP = 1` is the trap, not the series**: a module in API mode
-answers no `AT` at any rate whatever it is, so a framed `ATVR` must be swept before silence is read as a
-wiring fault. Sweep both, and all eight `BD` rates.
+RW20: [boards/rw20/SYSTEM.md#serial-ports](boards/rw20/SYSTEM.md#serial-ports) (console on `ttyO1`, the dark UART3 radio port).
 
 ### 3.13 Watchdogs
 
-**Two independent watchdogs. Keep one, disable the other.**
+**Keep the hardware watchdog.** `/dev/watchdog` is fed by `/sbin/watchdog` from `rcS.d/S06watchdog`; once opened it must be fed continuously, so an app that owns the screen for long periods must not stop it. The timeout is per board. **Measured on a Pi 400 (2026-12-01):** the "Broadcom BCM2835 Watchdog timer" runs with timeout 60, state active, fed by `/sbin/watchdog -t 10 -T 60` (the kernel's `[watchdogd]` bridges the chip's short hardware maximum); Raspberry Pi OS leaves it off, our image enables it.
 
-**Hardware — OMAP WDT2. Keep it.**
-
-```
-/dev/watchdog, /dev/watchdog0 (OMAP WDT, rev 0x31), /dev/watchdog1
-Timeout:  60 seconds
-Daemon:   /usr/sbin/watchdog, started by /etc/init.d/watchdog
-Config:   /etc/watchdog.conf  (feeds the timer only; test-binary and repair-binary commented out)
-Enable:   /etc/default/watchdog -> run_watchdog=1
-Feed:     ~1 s (daemon default)
-```
-
-Low-overhead and it prevents hard resets. **Once opened it must be fed continuously** — any app
-that owns the screen for long periods must keep feeding it.
-
-**Steelcase software watchdog — cron-based. MUST DISABLE.**
-
-```
-*/5 * * * * /opt/sbin/watchdog/watchdog.sh
-```
-
-`watchdog.sh` → `watchdog_test.sh` checks whether HSQLDB, Jetty and the browser are running and
-whether the browser log is fresh. Any failure exits 100–112, `watchdog_repair.sh` runs, and when
-repair fails it calls `/sbin/reboot`. There is a grace period of roughly 65 minutes of "repeat
-failure in grace period" before it gives up.
-
-**In game mode those services are all absent, so this reboots the device every ~70 minutes.**
-
-**Our own root carries no cron and none of this.** `/opt/sbin/watchdog` is a *directory* of three scripts
-(`watchdog.sh`, `watchdog_repair.sh`, `watchdog_test.sh`) that exists only on the vendor root.
-`watchdog_test.sh` skips every check unless `/var/watchdog_test` (or `_checkmem`) exists. The hardware
-watchdog above is a separate mechanism and stays.
+RW20 (OMAP WDT2, 60 s): [boards/rw20/SYSTEM.md#watchdogs](boards/rw20/SYSTEM.md#watchdogs). The Steelcase cron watchdog, which reboots a game-mode unit about every 70 minutes, exists only on the vendor root: [boards/rw20/STOCK_SYSTEM.md#steelcase-cron-watchdog](boards/rw20/STOCK_SYSTEM.md#steelcase-cron-watchdog).
 
 ### 3.14 What is not present
 
-**Confirmed absent:**
-
-- ❌ **WiFi / Bluetooth** — no radio of any kind fitted. A USB Bluetooth dongle is the only route, and
-  `CONFIG_BT` is unset ([§3.6](#36-usb), [`IMPROVEMENT_PLAN.md`](IMPROVEMENT_PLAN.md)).
-- ❌ **Ambient light sensor** — and none is possible. The teardown found no sensor part **and no
-  aperture, window or light pipe anywhere in the enclosure**: the case is light-tight. The vendor
-  factory test does have a light-sensor step (`functionaltest.sh` → `pv02_app 5`, on `/dev/i2c-1`) —
-  it is shared firmware across a product family. **Do not probe bus 1 looking for it.**
-- ❌ **Microphone, and any audio input path to the outside** — no MEMS mic, no electret, no
-  acoustic port. See [Audio](#34-audio).
-- ❌ **3.5 mm jack**, and no unpopulated footprint for one.
-- ❌ **Second USB port**, and no footprint. See [USB](#36-usb).
-- ❌ **Occupancy / PIR / proximity sensor** — a grep of the entire vendor rootfs for
-  `rfid|nfc|badge.?reader|PIR|occupancy|proximity|motion.?sensor` returns nothing. RoomWizard 2.0
-  detects presence by people tapping the screen.
-- ❌ **Badge / NFC / RFID reader** — not on this model.
-- ❌ **Camera** — the ISP block is enabled in the DT but no sensor is declared and no driver module
-  exists on disk.
-- ❌ **Accelerometer.**
-- ❌ **Second SD slot** — `mmc@480ad000` and `mmc@480b4000` are both `status = "disabled"`.
-- ❌ **Video output** — no HDMI or VGA. A composite/CVBS encoder exists in the SoC and `manager1:
-  tv` is present in omapdss, but no connector is known to be routed. Unverified.
-- ❌ **Hardware RNG** — `/dev/hwrng` exists but `rng_current = none` (not bound on GP silicon). Use
-  `/dev/urandom`.
-
-**Present but unusable without a config change, so gated on the image we build** — see
-[Kernel policy](#7-kernel-policy):
-
-- ⚠️ **SPI** — four controllers (`spi@48098000`, `@4809a000`, `@480b8000`, `@480ba000`) are all
-  `status = "okay"` in the DT, but **`CONFIG_SPI` is not set**, so `/sys/bus/spi/` does not exist.
-  No children declared.
-- ⚠️ **EHCI USB host** — see [USB](#36-usb). Doubly dead: no kernel support *and* no connector.
-- ⚠️ **USB gadget mode** (presenting the device *as* a USB keyboard, serial port or ethernet
-  adapter) — **`CONFIG_USB_GADGET` is not set**. The MUSB controller is dual-role capable and the
-  micro-B port is the one physical socket, so this is a config-only block, but still a rebuild.
+RW20: [boards/rw20/SYSTEM.md#what-is-not-present](boards/rw20/SYSTEM.md#what-is-not-present) (no radio, light sensor, microphone, jack, second USB port, camera; SPI, EHCI and gadget mode gated on the image).
 
 ---
 

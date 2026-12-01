@@ -146,3 +146,94 @@ the decompressed vendor `Image` and resolve its calls through that `kallsyms`. W
 | `CONFIG_TOUCHSCREEN_PANJIT=y` | no `panjit*.c`; vanilla's `TOUCHSCREEN_USB_PANJIT` is an unrelated USB driver | **a dead touchscreen**, from a silent drop. ⚠️ **Not written from specs — adapted, measured 2026-09-21**: the tree already holds a same-family driver, `drivers/input/touchscreen/cy8ctmg110_ts.c` — I2C, `tristate`, register map at `:41-50` — and it bursts nine bytes from reg 3, spanning the second coordinate pair and the finger count, then discards the second point exactly as `panjit_ts` does ([Touch](SYSTEM.md#touch)). It is platform-data-only (`:187-190` returns `-ENODEV` without pdata), so the work is an `of_match_table`, gpiod for its legacy integer GPIO calls, a falling IRQ for its `IRQF_TRIGGER_RISING`, the hardcoded `759x465` range, and slot reporting for the pair it already reads. ⚠️ **The 110→120 delta is closed — measured 2026-09-21**: a nine-byte read from reg 3 on `/dev/i2c-2` matches that register map byte-for-byte, so the adaptation is against a known layout rather than a guessed one, and [Touch](SYSTEM.md#touch) carries the map, the 12-bit `0..4095` range that replaces the hardcoded `759x465`, and the `0x0fff` flag mask a port must apply. ⚠️ **And it is rehearsable before any image exists — measured**: `/sys/bus/i2c/drivers/panjit_ts/` carries `bind` and `unbind` with device `2-0003`, so a replacement module can evict the vendor driver on the running kernel, with a reboot as the undo and no write to p1. ⚠️ **Reading the controller needs not even that**: `I2C_RDWR` carries the target address inside each `i2c_msg` and never consults the busy list that makes `I2C_SLAVE` return `-EBUSY` (`drivers/i2c/i2c-dev.c`), so the map above was read with the vendor driver bound and serving touch normally — nothing to evict and nothing to undo. `input_mt_*` is exported there too, so multi-touch needs no image either |
 | `CONFIG_OMAP_PACKAGE_CUS`, `CONFIG_MACH_RW20` | the vendor board file, absent | **nothing at all, and this row is closed — measured 2026-09-21.** Neither symbol can drive a line of code in this tree: `OMAP_PACKAGE_CUS` is a bare unreferenced `bool` (`arch/arm/mach-omap2/Kconfig:180`) and `omap3_mux_init` does not exist anywhere in 4.14.52, the legacy `omap_mux` layer having been deleted upstream before this release — so a vendor board file calling it would not even link. The machine descriptor is moot for the same reason it looked dangerous: DT match scores a descriptor by the **1-based position** of the string it hits in the root `compatible` list (`drivers/of/fdt.c:94-113`), the vendor root is `"ti,omap3-rw20", "ti,omap3"`, and vanilla's `OMAP3_DT` claims the second at score 2 (`board-generic.c:122`) — nothing matches the first, so `OMAP3_DT` wins and the image gets the full generic OMAP3 init (`omap3430_init_early`, then `omap_generic_init`). ⚠️ **And `MACH_RW20` is inert on the vendor kernel too — measured 2026-09-23:** its `__mach_desc_RW20` is field-for-field vanilla's `Generic OMAP3 (Flattened Device Tree)` (the same seven callbacks, `omap_reserve` through `omap3xxx_restart`), differing only in name and compatible, and `debug_ll_addr` is identical code in both (UART2 `0x4806c000`, `ttyO1`). None of that path touches pinmux, which matches a DTB bringing its own: 27 `pinmux` nodes, 11 `_pins` blocks, 13 `pinctrl-0`/`pinctrl-names` consumers including `/display`, and the audio binding (`ti,omap-twl4030`) |
 | `CONFIG_LOGO_LINUX_RW20_CLUT224` | a vendor boot logo | **cosmetic** — and the running kernel suppresses it anyway with `initcall_blacklist=fb_logo_late_init` in `bootargs`, so an image we build is free to carry its own |
+
+## Vendor host name, network files and mDNS
+
+Vendor-image behaviour, kept as a record (the image we ship generates its own host name: see [3.5](../../SYSTEM_ANALYSIS.md#35-network-and-power)).
+
+**Host name and resolution — the image ships a broken one.** `/etc/hostname` on the vendor rootfs
+is `RW09`, and `/etc/hosts` carries an extra *non-loopback* line mapping that same name to an
+external address that is unreachable from anywhere these units are used:
+
+```text
+127.0.0.1 localhost
+<external address> RW09.<external domain> RW09
+```
+
+Two defects in one file. The name is **baked into the image** rather than generated, so every unit
+cloned from it claims `RW09` — which is also where this repo's name for the reference unit came
+from. And on a stock image **the device's own name resolves to a dead address**, so anything that
+resolves its own hostname gets the wrong answer.
+
+**⚠️ The vendor regenerates all four network files on every boot, so editing them is not the last
+word.** `/opt/sbin/networkmanager` — a 24,894-byte shell script, started by `/etc/init.d/networkmanager`
+and **byte-identical on both captured cards** — rewrites these from `/home/root/data/websign/net.*`:
+
+| File | Written by | From |
+|---|---|---|
+| `/etc/hosts` | `set_manual()`: truncated to `# Generated by PV networkmanager` + `127.0.0.1 localhost`, then `<ip> <name>` appended | `net.ipaddress`, `net.hostname` |
+| `/etc/hostname` | `set_manual()` and `set_dhcp()` | `net.hostname` |
+| `/etc/resolv.conf` | truncated and rewritten | `net.dnsserver` |
+| `/etc/dhclient.conf` → `send host-name` | `set_dhcp()` — **this is the name a DHCP server, and therefore a router's device list, sees** | `net.hostname` |
+
+- **`websign/net.mode` selects the branch, and `manual` makes the unit unreachable.** `dhcp` runs
+  `dhclient eth0`; `manual` runs `ifconfig eth0 <net.ipaddress> netmask <net.netmask> up` and **never
+  sends a DHCP request** — so the unit appears in no lease list and answers only on whatever subnet its
+  previous owner used. A stock card can ship either way: one captured unit is `manual`, with a static
+  RFC-1918 address on its previous owner's subnet and `net.hostname = null`, and its own syslog records
+  `Manual IP Mode detected.` / `Vaild host name found: null` / `status: manual-bound`.
+- **Deleting `/home/root/data/websign` makes the script inert for the host name.** Both writers live
+  *inside* `set_manual()`/`set_dhcp()`; with `net.mode` unreadable neither branch runs, so `/etc/hosts`
+  and `/etc/hostname` are never touched again.
+- ⚠️ **The vendor's own validator rejects hyphens.** `net.hostname` is filtered by an awk regex that
+  accepts `RW09`, `RW20`, `rwtest` and `null` but **rejects `RW-Test` and `rw-test`**; a rejected name
+  logs `Invalid host name detected.` and the DHCP client then announces the hardcoded fallback
+  `rwtwenty`. Prefer a hyphen-free name on any unit that still has the vendor stack.
+- **There are two dhclient scripts, and only the vendor's rewrites `/etc/hosts`.** `/etc/dhclient-script`
+  (vendor, 10,370 bytes) has a `# PV02 Addition` block that on every `BOUND` event writes
+  `net.hostname` into `/etc/hostname`, truncates `/etc/hosts` to `127.0.0.1 localhost` and appends
+  `<leased-ip> <name>`. `/sbin/dhclient-script` (the stock ifupdown one, 16,772 bytes) contains
+  **zero** references to `/etc/hosts`. Which one runs depends on who starts `dhclient`: the vendor
+  `networkmanager` passes `-sf /etc/dhclient-script`, while `S40networking` +
+  `auto eth0 / iface eth0 inet dhcp` uses the default. So once the `networkmanager` boot link is gone
+  **nothing regenerates either file**, which is what makes an offline-set name stick — measured on a
+  unit in service, five months of daily `/var/lib/dhcp/dhclient.leases` updates with `/etc/hosts` and
+  `/etc/hostname` untouched.
+- ⚠️ **`/etc/dhclient.conf`'s `send host-name` is a third copy of the name**, and it is the copy a
+  router's device list shows: the vendor image ships `send host-name "RW09";`, and a unit renamed
+  months earlier still announced `RW09`. `set-hostname` writes this file too.
+
+**mDNS is present but not started.** `/usr/sbin/avahi-daemon` (109 KB) and a complete
+`/etc/init.d/avahi-daemon` are both on the vendor image — there is simply **no `rc5.d` link**, so it
+never runs. One symlink enables it (`provision.sh` now adds `S30avahi-daemon`), after which the
+unit answers to `<name>.local` and neither SSH nor the deploy scripts need a DHCP-lease hunt. Its
+`Required-Start` is `$remote_fs dbus`, so dbus must be running too.
+The shipped `enable-wide-area=yes` and
+`publish-workstation=no` do not affect `.local` resolution. **Listeners:** the vendor image had UDP 514 (syslogd, no
+arguments), UDP 5353 plus a random avahi port, TCP 22, UDP 68; `SYSLOGD="-s -s"` in `/etc/default/syslogd` and avahi
+`use-ipv6=no`, `allow-interfaces=eth0`, `enable-wide-area=no`, `enable-reflector=no` leave UDP 68, 5353 and TCP 22 only [measured, `.188`].
+⚠️ This is only useful **after** each unit gets a unique name: with the stock image every unit is
+`RW09`, and avahi resolves the collision by renaming to `RW09-2.local`, `RW09-3.local` and so on.
+**Cost measured on RW09 2026-08-03 — cheap:** ~3.9 MB RSS total (2424 kB `avahi-daemon` + a 1512 kB
+chroot helper) of 234 MB, and it does **not** start dbus — `dbus-daemon` was already running at a
+lower PID and costs its own 1692 kB regardless.
+
+## Steelcase cron watchdog
+
+**Steelcase software watchdog — cron-based. MUST DISABLE.**
+
+```
+*/5 * * * * /opt/sbin/watchdog/watchdog.sh
+```
+
+`watchdog.sh` → `watchdog_test.sh` checks whether HSQLDB, Jetty and the browser are running and
+whether the browser log is fresh. Any failure exits 100–112, `watchdog_repair.sh` runs, and when
+repair fails it calls `/sbin/reboot`. There is a grace period of roughly 65 minutes of "repeat
+failure in grace period" before it gives up.
+
+**In game mode those services are all absent, so this reboots the device every ~70 minutes.**
+
+**Our own root carries no cron and none of this.** `/opt/sbin/watchdog` is a *directory* of three scripts
+(`watchdog.sh`, `watchdog_repair.sh`, `watchdog_test.sh`) that exists only on the vendor root.
+`watchdog_test.sh` skips every check unless `/var/watchdog_test` (or `_checkmem`) exists. The hardware
+watchdog above is a separate mechanism and stays.

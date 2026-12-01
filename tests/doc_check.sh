@@ -418,8 +418,8 @@ python3-pil	setup-build-env.sh	IMPROVEMENT_PLAN.md
 run-all.sh	tests/CLAUDE.md	-
 shellcheck-baseline.txt	tests/CLAUDE.md	-
 harness-error channel	tests/arca_provision_test.sh	IMPROVEMENT_PLAN.md
-musb_debug.h:38-41	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
-omap2430.c:171-181	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+musb_debug.h:38-41	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
+omap2430.c:171-181	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 BUSYBOX_SHOW_OTHERS	rootfs/CLAUDE.md	IMPROVEMENT_PLAN.md
 S01seedrng	rootfs/CLAUDE.md	IMPROVEMENT_PLAN.md
 GLIBC_2.28	rootfs/CLAUDE.md	IMPROVEMENT_PLAN.md
@@ -938,6 +938,7 @@ group_c() {
 # 2026-11-29: README.md 173 -> 174 and native_apps/CLAUDE.md 786 -> 787 for the Apps page row and the hidden_apps.h row; no other document holds them.
 # 2026-11-30: README.md 174 -> 175 for the Control Panel Update page row (check and install a signed release); no other document holds it.
 # 2026-12-01: boards/rw20/SYSTEM.md 360 and boards/rw20/STOCK_SYSTEM.md 128 added (sections 4-8 of SYSTEM_ANALYSIS.md moved there; ~10% over their non-blank counts then, other workers add more).
+# 2026-12-01 (sections 3.5-3.14 moved): boards/rw20/SYSTEM.md 360 -> 780 and STOCK_SYSTEM.md 128 -> 212, ~10% over the non-blank counts after the move (709 and 192).
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -946,8 +947,8 @@ ceilings() {
 1862	SYSTEM_ANALYSIS.md
 1362	IMPROVEMENT_PLAN.md
 224	boards/rw20/HARDWARE.md
-360	boards/rw20/SYSTEM.md
-128	boards/rw20/STOCK_SYSTEM.md
+780	boards/rw20/SYSTEM.md
+212	boards/rw20/STOCK_SYSTEM.md
 175	README.md
 214	DEVELOPING.md
 342	CLAUDE.md
