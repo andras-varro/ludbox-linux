@@ -27,7 +27,7 @@ Device facts live there; this file holds only what we intend to *do* about them.
 
 ## Needs a human at the panel
 
-**One request is outstanding: the first Raspberry Pi 4 boot (F171)**, which needs a Pi with a TV and the DSI panel rather than a RoomWizard. Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
+**No request is outstanding.** Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
 constraints*); what still needs a human is what an eye or a finger judges, and panel time is the project's scarce
 resource: price the check before requesting it, group requests into **one checklist**, split an item when
 only part of it is gated, and record the answer with the confidence it was given — "I think it works" is a
@@ -35,58 +35,11 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ---
 
-## Correctness and verification
-
-### B78. A key or pad-button press released within one poll is lost — open, confirmed 2026-11-26 in QEMU
-
-`latch_key()` and the pad path in `common/gamepad.c` store the button's level, and `compute_edges()` derives `pressed` from that
-level once per poll, so a press and its release read in the same poll leave no edge. **The mouse left button already has the
-rule** (`mouse_left_down_ev`: a down event that ends released within the poll is a whole click); keys and pad buttons do not.
-Measured in QEMU `raspi2b` on the rpi4 image: `sendkey right` (press and release about 10 ms apart in a raw evdev capture) does
-nothing in the launcher, `sendkey right 300` moves the ring. [inferred] A loop idling at `FRAME_DELAY_IDLE_US` (`common/common.h`,
-100 ms) can drop a quick tap by hand the same way on either board; not measured with a finger. **Done when** a per-button
-down-event bit reports `pressed` and `released` for a press that ends within the poll, with a host regression that feeds a press
-and its release into one poll and fails on the current source.
-
-### B79. Hints name a touch gesture on a board without touch — open, confirmed 2026-11-26 in QEMU
-
-An rpi4 card on HDMI is driven by pad or keyboard and `touch_present()` (`common/touch_input.h`) is false, but hints still ask
-for a tap: Clock's `TAP FOR MENU` (`clock/clock.c`; any key opens the menu, measured in QEMU), and Brick Breaker's
-`TAP TO LAUNCH BALL` has the same shape in the source [unverified on screen]. `grep -n '"[^"]*TAP' native_apps/*/*.c` lists the candidates; a hint that names an on-screen button
-(`TAP SCAN`) still reads right with a focus ring. **Done when** every gesture hint is chosen by `touch_present()`.
-
-### B80. The host gate fails on a clean Ubuntu 24.04 host — open, confirmed 2026-11-26
-
-Measured in Ubuntu 24.04 WSL2 (util-linux `sfdisk` 2.39.3, `arm-linux-gnueabihf-gcc` 13.3.0, `shellcheck` 0.9.0) on an unchanged
-clone, each failure reproduced alone:
-
-- `tests/check_arm_safe_test.sh` prints only "fixture build failed (clean)": the fixture compile (`-mthumb -march=armv7-a`,
-  stderr discarded) fails with `'-mfloat-abi=hard': selected architecture lacks an FPU`, because the armhf compiler defaults to
-  hard float and `armv7-a` names no FPU. Fix: `-mfloat-abi=soft` (or `-mfpu=vfpv3-d16`) on both fixture lines, and keep stderr.
-  The `idiv` fixture after it has not run on this host.
-- `tests/card_layout_test.sh` "p2 start +2 sectors is rejected" and "p3 start +2 sectors is rejected": the shifted partition
-  keeps its size, so the table overlaps and runs past the image, and `sfdisk` refuses to write it (`No free sectors available`).
-  Fix: shrink the shifted partition by the same two sectors, so only its start is wrong.
-- `tests/arca_identify_test.sh` exits 2: its "p2 moved" case skips on the same refusal, and `MIN_CASES` drops only when `sfdisk`
-  is absent. The card_layout fix clears it. ⚠️ **While a harness error stands, phase 2 of `tests/run-all.sh` returns without a
-  word**, so on such a host the full gate grades no C regression; `./tests/run-all.sh --only=ctests` runs them.
-- The shellcheck ratchet baseline matches 0.7.0, and 0.9.0 reports file/code pairs over it on unchanged files. Fix: pin the
-  version in `setup-build-env.sh`, or record it with the baseline.
-
-**Done when** `./tests/run-all.sh` on a fresh 24.04 host fails only on what the tree changed.
-
 ## Features
 
 Userspace.
 
 ---
-
-### F137. Users other than root — open, operator wish 2026-10-09, not designed
-
-The operator wants root not to be the default user on our root filesystem. Operator's answer, 2026-10-10: a normal user and
-root; normal operation runs as the user; a change such as the SSH settings needs root (type the root password) and then runs as
-root, like `sudo`. That touches `/dev/fb0`, `/dev/input`, `/dev/dsp`, `/dev/watchdog` and the `arca-app` respawn loop. If it
-is too much effort it goes last. The terminal app (`native_apps/terminal/`) runs `/bin/login`, so it grants exactly what the accounts grant. **Done when** it is designed together with the operator and built.
 
 ### F145. Update a unit from a bundle — open, operator request 2026-10-10, not designed
 
@@ -94,14 +47,6 @@ Two package kinds: a ready-to-use generic card image (`.img`) and a bundle updat
 (per component), and the upstream it fetches from is configurable (today `deploy-all.sh --from-release` fixes one). A bundle-based
 update normally avoids reflashing, so the unit keeps its host keys. **Done when** a unit updates from a bundle with only the changed
 components installed, from a configured upstream.
-
-### F160. Does BT/USB audio need the speaker's `>>1` ceiling? — open, operator decision 2026-10-24
-
-`AUDIO_MASTER_SHIFT` (`common/audio_gen.h`, set in `common/audio.c`) halves every output: it is the internal speaker's ceiling,
-but it is spent on BT and USB sinks too, which is 6 dB of headroom they may not need. The system volume's top step (+12 dB,
-soft-limited) already sounds right on a BT speaker [operator, by ear]. **Next:** an A/B on one BT and one USB sink, shift 1 vs 0
-at the same volume step, listening for clipping and limiter pumping. **Done when** the shift per sink class is decided and, if it
-differs, set by the output route rather than the app.
 
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
@@ -118,16 +63,6 @@ Steelcase RoomWizard stays on omapfb, which the 7.3.4 image keeps (`panel-dpi`, 
 paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
-
-### F171. Raspberry Pi 4: first boot on hardware — open, not run on a Pi
-
-`rootfs/make-card-image.sh --board rpi4` builds the card, and its userland is smoke-tested in QEMU `raspi2b` only: board
-detection, growroot to the end of the card, the launcher and Clock by keyboard. QEMU covers neither the Pi firmware stage nor the
-SoC's display, touch, audio, radio or watchdog, and the full `rcS` boot does not finish there [inferred: the watchdog fires under
-TCG]. Unverified on hardware: HDMI scaling and aspect, the DSI panel and its touch, which PCM `audio_out` picks for HDMI and the
-jack, Ethernet, a Bluetooth pad, growroot on a real card, the Shutdown tile, a watchdog reset. **Done when** one Pi 4 has booted
-the image on HDMI and on the DSI panel with each of those checked, and the measured facts are in their homes: `SYSTEM_ANALYSIS.md`
-and `HARDWARE.md` describe the rw20 only.
 
 ### Potential ideas (not planned)
 
