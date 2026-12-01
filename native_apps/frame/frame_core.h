@@ -57,6 +57,10 @@ int frame_store(const char *src, const char *dst, int max_w, int max_h, int qual
  * FRAME_E_*. */
 int frame_load(const char *path, uint32_t *dst, int dst_w, int dst_h, int stride, frame_info_t *out);
 
+/* Width and height of a JPEG or PNG from its header alone (the first 128 KB of the file; no pixels are decoded).
+ * Returns FRAME_OK, FRAME_E_IO when it cannot be opened, FRAME_E_FORMAT when no size is found there. */
+int frame_image_size(const char *path, int *w, int *h);
+
 /* Cover size for a (oriented) ow x oh picture on an sw x sh screen: scaled so the copy covers the screen
  * (the relatively shorter edge reaches it: 4:3 -> 800x600 on 800x480), never enlarged.  The cap: on a screen of 800x480 pixels or
  * fewer neither side exceeds FRAME_MAX_SMALL; on a larger one the copy's area is at most FRAME_MAX_AREA_X x the screen's pixels.

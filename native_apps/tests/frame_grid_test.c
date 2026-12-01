@@ -19,6 +19,17 @@ int main(void)
     CHECK(frame_thumb_name("a-1-ff.jpg", o, 18) < 0 && frame_thumb_name("a-1-ff.jpg", o, 19) == 18);   /* exact fit: NUL included */
     CHECK(o[0] == '.');                                                                                /* hidden: never a slide */
 
+    /* thumbnail staleness: a thumbnail is remade only when it misses the tile AND the picture holds more pixels than it */
+    CHECK(frame_thumb_stale(0, 0, 1920, 1200, 384, 288));              /* missing */
+    CHECK(frame_thumb_stale(192, 120, 1920, 1200, 384, 288));          /* old 160x120-tile thumb on the Pi: remade */
+    CHECK(!frame_thumb_stale(461, 288, 1920, 1200, 384, 288));         /* already covers the tile */
+    CHECK(!frame_thumb_stale(192, 120, 1920, 1200, 160, 120));         /* RW20 thumb: covers, kept */
+    CHECK(!frame_thumb_stale(461, 288, 1920, 1200, 160, 120));         /* larger than the tile: kept, the load fits it */
+    CHECK(!frame_thumb_stale(300, 200, 300, 200, 384, 288));           /* picture smaller than the tile: the thumb is all there is */
+    CHECK(!frame_thumb_stale(200, 300, 300, 200, 384, 288));           /* same, rotated by the import */
+    CHECK(!frame_thumb_stale(192, 120, 0, 0, 384, 288));               /* picture size unknown: never loop */
+    CHECK(frame_thumb_stale(-1, -1, 0, 0, 384, 288));                  /* missing, picture unreadable: still made */
+
     uint8_t mk[40];
     FrameGrid g;
     frame_grid_init(&g, 33, 4, 3, mk);                  /* 12 per page, 3 pages */

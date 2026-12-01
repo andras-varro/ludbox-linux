@@ -48,6 +48,7 @@
 #endif
 
 #define FILE_MAX_BYTES (64L * 1024 * 1024)
+#define FRAME_HEADER_BYTES (128 * 1024)   /* frame_image_size reads this much: the size marker sits after any EXIF block, which is at most 64 KB */
 
 /* ── file helpers ──────────────────────────────────────────────────────── */
 
@@ -650,4 +651,21 @@ int frame_load_mode(const char *path, uint32_t *dst, int dst_w, int dst_h, int s
     if (out) { memset(out, 0, sizeof *out); out->out_w = w; out->out_h = h; out->src_w = w; out->src_h = h; out->orient = 1; }
     stbi_image_free(pix);
     return rc;
+}
+
+int frame_image_size(const char *path, int *w, int *h)
+{
+    *w = *h = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return FRAME_E_IO;
+    uint8_t *buf = (uint8_t *)malloc(FRAME_HEADER_BYTES);
+    if (!buf) { fclose(f); return FRAME_E_NOMEM; }
+    size_t n = fread(buf, 1, FRAME_HEADER_BYTES, f);
+    fclose(f);
+    int iw, ih, comp;
+    int ok = n > 0 && stbi_info_from_memory(buf, (int)n, &iw, &ih, &comp) && iw >= 1 && ih >= 1;
+    free(buf);
+    if (!ok) return FRAME_E_FORMAT;
+    *w = iw; *h = ih;
+    return FRAME_OK;
 }

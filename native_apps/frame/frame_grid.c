@@ -98,3 +98,11 @@ void frame_grid_resize(FrameGrid *g, int n)
     if (g->cursor >= g->n) g->cursor = g->n > 0 ? g->n - 1 : 0;
     frame_grid_clear_marks(g);
 }
+
+bool frame_thumb_stale(int have_w, int have_h, int pic_w, int pic_h, int tile_w, int tile_h)
+{
+    if (have_w <= 0 || have_h <= 0) return true;
+    if (have_w >= tile_w && have_h >= tile_h) return false;
+    if (pic_w <= 0 || pic_h <= 0) return false;
+    return (long long)have_w * have_h < (long long)pic_w * pic_h;
+}

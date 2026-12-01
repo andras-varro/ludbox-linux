@@ -884,7 +884,13 @@ static void thumb_dir(void)
     mkdir(LIB_DIR "/" FRAME_THUMB_DIR, 0755);
 }
 
-/* Make the sidecar thumbnail of library picture `name`.  Best effort: a picture without one is backfilled when the grid opens. */
+/* The grid tile: 160x120 at the RW20, the same physical size (scaled) on a bigger screen.  The sidecar thumbnail is made at
+ * this size, so a grid page decodes only small files on every board. */
+static int tile_w(void) { return US(FRAME_THUMB_W); }
+static int tile_h(void) { return US(FRAME_THUMB_H); }
+
+/* Make the sidecar thumbnail of library picture `name`: its cover of the tile, never enlarged.  Best effort: a picture
+ * without one, or with one made for a smaller tile, is backfilled when the grid opens. */
 static bool make_thumb(const char *name)
 {
     char rel[160], src[300], dst[300];
@@ -892,7 +898,22 @@ static bool make_thumb(const char *name)
     thumb_dir();
     snprintf(src, sizeof src, "%s/%s", LIB_DIR, name);
     snprintf(dst, sizeof dst, "%s/%s", LIB_DIR, rel);
-    return frame_import(src, dst, FRAME_THUMB_W, FRAME_THUMB_H, 80, NULL) == FRAME_OK;
+    return frame_import(src, dst, tile_w(), tile_h(), 80, NULL) == FRAME_OK;
+}
+
+/* Whether library picture `name` needs its thumbnail (re)made for this screen's tile: header reads only; the picture's own
+ * header is read only when the thumbnail misses the tile. */
+static bool thumb_stale(const char *name)
+{
+    char rel[160], path[300];
+    int tw = 0, th = 0, pw = 0, ph = 0;
+    if (frame_thumb_name(name, rel, sizeof rel) < 0) return false;
+    snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
+    if (frame_image_size(path, &tw, &th) != FRAME_OK) tw = th = 0;
+    if (tw >= tile_w() && th >= tile_h()) return false;
+    snprintf(path, sizeof path, "%s/%s", LIB_DIR, name);
+    if (frame_image_size(path, &pw, &ph) != FRAME_OK) pw = ph = 0;
+    return frame_thumb_stale(tw, th, pw, ph, tile_w(), tile_h());
 }
 
 /* Remove a library picture and its thumbnail.  True when the picture itself is gone. */
@@ -909,40 +930,36 @@ static bool lib_remove(const char *name)
     return unlink(path) == 0;
 }
 
-/* Give every library picture a thumbnail, with progress.  False when the operator cancelled. */
+/* Give every library picture a thumbnail for this screen's tile, with progress: a missing one, or one made for a smaller
+ * tile (the 160x120 thumbnails a library got before they followed the screen).  False when the operator cancelled. */
 static bool backfill_thumbs(const Lib *l)
 {
+    if (l->n <= 0) return true;
+    uint8_t *stale = calloc((size_t)l->n, 1);
+    if (!stale) return true;
     int missing = 0, done = 0;
-    for (int i = 0; i < l->n; i++) {
-        char rel[160], path[300];
-        struct stat st;
-        if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
-        snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
-        if (stat(path, &st) != 0) missing++;
-    }
-    if (missing == 0) return true;
-    for (int i = 0; i < l->n && g_running; i++) {
-        char rel[160], path[300];
-        struct stat st;
-        if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
-        snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
-        if (stat(path, &st) == 0) continue;
+    for (int i = 0; i < l->n; i++)
+        if (thumb_stale(l->name[i])) { stale[i] = 1; missing++; }
+    bool ok = true;
+    for (int i = 0; i < l->n && missing && g_running; i++) {
+        if (!stale[i]) continue;
         poll_input(get_time_ms());
-        if (back_pressed() || g_ts.pressed) return false;
+        if (back_pressed() || g_ts.pressed) { ok = false; break; }
         draw_progress("THUMBNAILS", done + 1, missing, l->name[i], 0);
         make_thumb(l->name[i]);
         done++;
     }
-    return true;
+    free(stale);
+    return ok;
 }
 
 #define GRID_COLS 4
-/* Grid metrics in screen pixels, set by grid_metrics(): the tile is the stored 160x120 thumbnail at the RW20 and the same
- * physical size (scaled) elsewhere. */
+/* Grid metrics in screen pixels, set by grid_metrics(): the tile (tile_w x tile_h, the stored thumbnail's size) and the
+ * chrome around it, scaled like the rest of the UI. */
 static int g_tw = FRAME_THUMB_W, g_th = FRAME_THUMB_H, g_gap = 8, g_bar = 40;
 static void grid_metrics(void)
 {
-    g_tw = US(FRAME_THUMB_W); g_th = US(FRAME_THUMB_H); g_gap = US(8); g_bar = US(40);
+    g_tw = tile_w(); g_th = tile_h(); g_gap = US(8); g_bar = US(40);
 }
 
 typedef struct { int x, y, w, h; } GRect;
@@ -967,11 +984,9 @@ static void grid_load_page(const Lib *l, const FrameGrid *g, int page, uint32_t 
         int i = frame_grid_index(g, page, s);
         char rel[160], path[300];
         if (i < 0) continue;
-        /* A tile larger than the stored 160x120 thumbnail is decoded from the picture itself: sharp, and the thumbnail files stay
-         * one size on disk for both boards.  Fit mode scales the WHOLE picture into the tile (letterboxed); frame_load does not
-         * scale, so it showed a tile-sized piece of the middle of the picture. */
-        if (g_tw > FRAME_THUMB_W) snprintf(rel, sizeof rel, "%s", l->name[i]);
-        else if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
+        /* The tile-size thumbnail (backfill_thumbs made it for this tile).  Fit mode scales the WHOLE thumbnail into the tile
+         * (letterboxed); frame_load does not scale, so it showed a tile-sized piece of the middle of the picture. */
+        if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
         snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
         frame_load_mode(path, t, g_tw, g_th, g_tw, 0, NULL);
     }

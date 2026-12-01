@@ -17,6 +17,11 @@
  * length, or -1 for an empty name, a name holding '/', or a buffer that is too small. */
 int frame_thumb_name(const char *name, char *out, size_t n);
 
+/* Whether the thumbnail of a pic_w x pic_h library picture (have_w x have_h, <= 0 when there is none) must be remade for a
+ * tile_w x tile_h grid tile: when it is missing, or misses the tile on a side while the picture holds more pixels than it
+ * (a remake is the picture's cover of the tile, never enlarged, so it is then stable).  pic_w <= 0 = unknown: kept. */
+bool frame_thumb_stale(int have_w, int have_h, int pic_w, int pic_h, int tile_w, int tile_h);
+
 typedef struct {
     int      n;                 /* pictures in the library */
     int      cols, rows;        /* tiles per page: cols x rows */

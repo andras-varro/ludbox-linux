@@ -137,6 +137,11 @@ static void test_fit(void)
     CHECK(frame_import("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 200, 100, 0, &in) == FRAME_OK && in.out_w == 400 && in.out_h == 100, "wide: already its own cover size %dx%d", in.out_w, in.out_h);
     jpeg_of(flat, 400, 800, &j); write_file("/tmp/fc_src.jpg", j.b, j.n); free(j.b);
     CHECK(frame_import("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 200, 100, 0, &in) == FRAME_OK && in.out_w == 200 && in.out_h == 400, "tall cover %dx%d", in.out_w, in.out_h);
+    { int iw = 0, ih = 0;                                       /* header-only size of the stored copy; missing and junk files fail */
+      CHECK(frame_image_size("/tmp/fc_out.jpg", &iw, &ih) == FRAME_OK && iw == 200 && ih == 400, "image size %dx%d", iw, ih);
+      CHECK(frame_image_size("/tmp/fc_none.jpg", &iw, &ih) != FRAME_OK, "image size: missing file");
+      write_file("/tmp/fc_junk.jpg", (const uint8_t *)"not a picture", 13);
+      CHECK(frame_image_size("/tmp/fc_junk.jpg", &iw, &ih) == FRAME_E_FORMAT, "image size: junk"); }
     jpeg_of(flat, 40, 10, &j); write_file("/tmp/fc_src.jpg", j.b, j.n); free(j.b);
     CHECK(frame_import("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 200, 100, 0, &in) == FRAME_OK && in.out_w == 40 && in.out_h == 10, "small stays %dx%d", in.out_w, in.out_h);
     free(flat);
