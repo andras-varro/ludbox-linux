@@ -43,6 +43,7 @@ static Audio audio;
 static bool  audio_ok;
 static JfVisu visu;        /* the visualiser engine, alive only while the mode is open */
 static bool  visu_on;      /* visu holds an initialised engine */
+static int   visu_n = 2;   /* the integer upscale factor of the open visualiser */
 static uint32_t visu_t0;   /* when it opened, for the exit hint */
 static bool  track_live;   /* a stream was started and its end is still to be reported */
 static const AudioFdIo stream_io = { http_stream_read, http_stream_close };
@@ -417,14 +418,29 @@ int main(int argc, char *argv[])
          * audio tap live between the opening and the closing edge; the panel stays awake only while music PLAYS. */
         bool vis = jf_ui_visu_active(&ui);
         if (vis && !visu_on) {
-            visu_on = jf_visu_init(&visu, fb.width / 2, fb.height / 2);
+            /* The engine runs on the display's own surface where there is one (a Pi on HDMI; the RW20 call is a no-op),
+             * at a modest internal size scaled up by an integer factor.  The surface change is a few ms of remap and does
+             * not touch the audio pump, which keeps running below. */
+            fb_set_native(&fb, true);
+            touch_set_screen_size(&touch, fb.width, fb.height);
+            visu_n = jf_visu_factor((int)fb.width);
+            visu_on = jf_visu_init(&visu, jf_visu_side((int)fb.width, visu_n), jf_visu_side((int)fb.height, visu_n));
             if (visu_on) { visu_t0 = now; touch_set_hide_multi(&touch, true); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
-            if (!visu_on) { fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; vis = false; }
+            if (!visu_on) {
+                fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; vis = false;
+                fb_set_native(&fb, false);
+                touch_set_screen_size(&touch, fb.width, fb.height);
+                pointer_invalidate(&ptr);
+            }
         } else if (!vis && visu_on) {
             jf_visu_free(&visu);
             touch_set_hide_multi(&touch, false);   /* the setting is restored with the mode */
             visu_on = false;
             if (audio_ok) audio_out_tap_enable(&audio.out, false);
+            fb_set_native(&fb, false);             /* back to the UI's own 800x480; the full repaint below owns the new surface */
+            touch_set_screen_size(&touch, fb.width, fb.height);
+            ui.dirty = true;
+            pointer_invalidate(&ptr);
         }
         {
             bool keep = jf_visu_keeps_awake(vis, app.play_state);
@@ -444,13 +460,15 @@ int main(int argc, char *argv[])
             jf_visu_set_flash(&visu, app.login.visu_flash != 0);
             if (jf_ui_visu_take_next(&ui)) jf_visu_next_scene(&visu, now);
             jf_visu_step(&visu, smp, sn, now);
-            fb_present_indexed2x(&fb, jf_visu_image(&visu), fb.width / 2, fb.height / 2, jf_visu_palette(&visu));
+            fb_present_indexed(&fb, jf_visu_image(&visu), jf_visu_w(&visu), jf_visu_h(&visu), jf_visu_palette(&visu), visu_n);
             if (now - visu_t0 < TWO_FINGER_HINT_MS) {   /* the exit hint: drawn into the back buffer, then copied over the front one (the present above bypasses it) */
                 static const char *hint = "HOLD TWO FINGERS TO EXIT";
-                int hw = text_measure_width(hint, 2) + 32, hh = text_measure_height(2) + 24;
-                int hx = (int)fb.width / 2 - hw / 2, hy = SCREEN_SAFE_BOTTOM - hh - 16;
+                int hs = 2 * fb_ui_scale_pct() / 100;   /* physical size on a native surface */
+                if (hs < 2) hs = 2;
+                int hw = text_measure_width(hint, hs) + fb_ui_px_x(32), hh = text_measure_height(hs) + fb_ui_px_y(24);
+                int hx = (int)fb.width / 2 - hw / 2, hy = SCREEN_SAFE_BOTTOM - hh - fb_ui_px_y(16);
                 fb_fill_rect(&fb, hx, hy, hw, hh, COLOR_BLACK);
-                text_draw_centered(&fb, (int)fb.width / 2, hy + hh / 2, hint, COLOR_WHITE, 2);
+                text_draw_centered(&fb, (int)fb.width / 2, hy + hh / 2, hint, COLOR_WHITE, hs);
                 fb_swap_rect(&fb, hx, hy, hw, hh);
             }
             pointer_invalidate(&ptr);   /* the present overwrote the cursor; none is painted while this is up */

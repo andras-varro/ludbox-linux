@@ -61,7 +61,11 @@ static void group_a(void) {
         jf_visu_free(&v);
     }
     JfVisu v;
-    CHECK(!jf_visu_init(&v, 15, 100) && !jf_visu_init(&v, 100, 513), "init refuses out-of-range sizes");
+    CHECK(!jf_visu_init(&v, 15, 100) && !jf_visu_init(&v, 100, JF_VISU_MAX_DIM + 1), "init refuses out-of-range sizes");
+    CHECK(jf_visu_factor(800) == 2 && jf_visu_side(800, 2) == 400 && jf_visu_side(480, 2) == 240, "800x480 stays 2x on 400x240");
+    CHECK(jf_visu_factor(1280) == 2 && jf_visu_factor(1920) == 3 && jf_visu_side(1920, 3) == 640 && jf_visu_side(1200, 3) == 400, "1920x1200 is 3x on 640x400");
+    CHECK(jf_visu_side(1366, 3) * 3 >= 1366 && jf_visu_factor(1366) == 3, "a non-multiple surface is covered, not bordered");
+    CHECK(jf_visu_init(&v, 640, 400), "init accepts 640x400"); jf_visu_free(&v);
 }
 
 static int img_max(const JfVisu *v) {

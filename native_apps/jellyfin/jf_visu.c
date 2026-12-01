@@ -362,9 +362,17 @@ static int angle_of(const JfVisu *v, int dx, int dy) {
     return dy >= 0 ? ANG / 2 - q : ANG / 2 + q;
 }
 
+int jf_visu_factor(int fbw) {
+    int n = 2;
+    while (n < 16 && (fbw + n - 1) / n > JF_VISU_MAX_DIM) n++;
+    return n;
+}
+
+int jf_visu_side(int fbside, int n) { return (fbside + n - 1) / n; }
+
 bool jf_visu_init(JfVisu *v, int w, int h) {
     memset(v, 0, sizeof *v);
-    if (w < 16 || w > 512 || h < 16 || h > 512) return false;
+    if (w < 16 || w > JF_VISU_MAX_DIM || h < 16 || h > JF_VISU_MAX_DIM) return false;
     size_t px = (size_t)w * (size_t)h;
     v->w = w; v->h = h;
     v->rad = calloc(px, sizeof(uint16_t));

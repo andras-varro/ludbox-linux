@@ -54,6 +54,15 @@ typedef struct {
     uint32_t fade_t0;
 } JfVisu;
 
+/* The engine's largest side: the per-frame map work grows with the area, so the loop picks an integer factor that keeps the
+ * image near 400-640 px wide (jf_visu_factor) and the surface shows it scaled up. */
+#define JF_VISU_MAX_DIM 640
+/* The integer upscale factor for a surface of fbw pixels: 2 up to 1280 wide (800 -> 400 px, the RW20's size; 1280 -> 640),
+ * then the smallest factor that brings the image to 640 or fewer (1920 -> 3). */
+int jf_visu_factor(int fbw);
+/* The image side for a surface side and factor: rounded UP, so the image covers the surface and the present clips the
+ * overhang (under n px), instead of leaving a black border. */
+int jf_visu_side(int fbside, int n);
 bool jf_visu_init(JfVisu *v, int w, int h);
 void jf_visu_free(JfVisu *v);
 /* ONE frame; mono may be NULL when n == 0. */
