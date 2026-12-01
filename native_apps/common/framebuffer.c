@@ -1,6 +1,7 @@
 #include "framebuffer.h"
 #include "hardware.h"
 #include "board.h"
+#include "fb_native.h"
 #include "font.h"
 #include "utf8.h"
 #include <stdio.h>
@@ -259,12 +260,64 @@ int fb_scale_ui_px(int panel_dim, int surf_dim, int px) {
     return scaled;
 }
 
+// True while the surface is a native-mode one (rpi4, fb_set_native / requested):
+// design pixels are then relative to the 800x480 boot mode. Kept apart from
+// screen_true_panel_*, whose meaning (the panel behind a scaling overlay) the
+// touch chain depends on. False on every other board, so nothing below changes.
+static bool fb_ui_native;
+
+// One uniform factor for both axes: the smaller of the two surface/boot ratios,
+// so a 4:3 or 16:9 surface keeps round things round and nothing overflows the
+// short axis (1280x720 -> 150 %, 1920x1200 -> 240 %, 1920x1080 -> 225 %).
+int fb_ui_scale_pct(void) {
+    if (!fb_ui_native) return 100;
+    int px = screen_panel_width * 100 / FB_BOOT_W;
+    int py = screen_panel_height * 100 / FB_BOOT_H;
+    int pct = px < py ? px : py;
+    return pct < 100 ? 100 : pct;
+}
+
 int fb_ui_px_x(int px) {
-    return fb_scale_ui_px(screen_true_panel_width, screen_panel_width, px);
+    px = fb_scale_ui_px(screen_true_panel_width, screen_panel_width, px);
+    return fb_ui_native ? fb_scale_ui_px(100, fb_ui_scale_pct(), px) : px;
 }
 
 int fb_ui_px_y(int px) {
-    return fb_scale_ui_px(screen_true_panel_height, screen_panel_height, px);
+    px = fb_scale_ui_px(screen_true_panel_height, screen_panel_height, px);
+    return fb_ui_native ? fb_scale_ui_px(100, fb_ui_scale_pct(), px) : px;
+}
+
+// Set by an app that wants the display's own resolution (rpi4 only); see header.
+static bool fb_native_requested;
+void fb_request_native_mode(void) { fb_native_requested = true; }
+
+// PUT xres=xres_virtual=w, yres=yres_virtual=h on the fd (bpp untouched) and
+// re-read var and fix. Skips the PUT when the fd already shows that size.
+// 0 when the fd ends up at w x h.
+static int fb_put_size(int fd, struct fb_var_screeninfo *var,
+                       struct fb_fix_screeninfo *fix, int w, int h) {
+    if ((int)var->xres != w || (int)var->yres != h ||
+        (int)var->xres_virtual != w || (int)var->yres_virtual != h) {
+        struct fb_var_screeninfo v = *var;
+        v.xres = v.xres_virtual = (uint32_t)w;
+        v.yres = v.yres_virtual = (uint32_t)h;
+        v.xoffset = v.yoffset = 0;
+        v.activate = FB_ACTIVATE_NOW;
+        if (ioctl(fd, FBIOPUT_VSCREENINFO, &v) < 0) return -1;
+        if (ioctl(fd, FBIOGET_VSCREENINFO, var) < 0) return -1;
+        if (ioctl(fd, FBIOGET_FSCREENINFO, fix) < 0) return -1;
+    }
+    return ((int)var->xres == w && (int)var->yres == h) ? 0 : -1;
+}
+
+// The size this process wants on an rpi4: the display's own when native mode was
+// requested (and the firmware answers), otherwise the boot mode. The boot mode is
+// a constant on purpose: after a native app crashed, whatever the fd shows is the
+// leftover, not the boot mode.
+static void fb_wanted_size(bool native, int *w, int *h) {
+    *w = FB_BOOT_W;
+    *h = FB_BOOT_H;
+    if (native) fb_native_probe(w, h);   // leaves the boot size on failure
 }
 
 // Recompute the logical surface from the SURFACE dims + current bezel margins
@@ -388,6 +441,13 @@ int fb_set_bpp(const char *device, int bpp) {
     }
 
     vinfo.bits_per_pixel = bpp;
+    // rpi4: the same PUT also heals a size a crashed native-mode app left behind
+    // (fb_init does it too; this one runs first in ScummVM and VNC).
+    if (board_profile() == BOARD_RPI4 && !fb_native_requested) {
+        vinfo.xres = vinfo.xres_virtual = FB_BOOT_W;
+        vinfo.yres = vinfo.yres_virtual = FB_BOOT_H;
+        vinfo.xoffset = vinfo.yoffset = 0;
+    }
     int ret = ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo);
     close(fd);
     return ret;
@@ -461,34 +521,16 @@ static void fb_console_graphics(void) {
     close(tty);
 }
 
-int fb_init(Framebuffer *fb, const char *device) {
-    struct fb_var_screeninfo vinfo;
-    struct fb_fix_screeninfo finfo;
+// Everything from the rotation plan to the mapped, black panel, on a var/fix that
+// is already at the wanted size: shared by fb_init and fb_set_native so the
+// viewport and screen globals are published by exactly one piece of code.
+// On failure the fd is closed (fb->fd is NOT reset: fb_init callers drop the fb;
+// fb_set_size resets it itself) and -1 returned.
+static int fb_surface_setup(Framebuffer *fb, const struct fb_var_screeninfo *vinfo_in,
+                            const struct fb_fix_screeninfo *finfo_in, const char *device) {
+    struct fb_var_screeninfo vinfo = *vinfo_in;
+    struct fb_fix_screeninfo finfo = *finfo_in;
 
-    fb_console_graphics();
-
-    fb_note = fb_announced ? LOG_LEVEL_DEBUG : LOG_LEVEL_INFO;
-    // Load bezel margins from calibration config
-    fb_load_bezel();
-
-    fb->fd = open(device, O_RDWR);
-    if (fb->fd == -1) {
-        perror("Error opening framebuffer device");
-        return -1;
-    }
-    
-    if (ioctl(fb->fd, FBIOGET_FSCREENINFO, &finfo) == -1) {
-        perror("Error reading fixed information");
-        close(fb->fd);
-        return -1;
-    }
-    
-    if (ioctl(fb->fd, FBIOGET_VSCREENINFO, &vinfo) == -1) {
-        perror("Error reading variable information");
-        close(fb->fd);
-        return -1;
-    }
-    
     // Rotation: the one policy (rotation.h). A VRFB rotation is PUT here, before
     // anything below reads the geometry; the software copy is only the 270 fallback.
     RotationPlan plan = rotation_plan(rotation_from_degrees(config_rotation_stored()),
@@ -602,12 +644,70 @@ int fb_init(Framebuffer *fb, const char *device) {
     LIB_LOG(fb_note, "Framebuffer initialized: %dx%d logical at (%d,%d) on a %dx%d panel%s, %d bpp",
            fb->width, fb->height, fb->view_x, fb->view_y, panel_w, panel_h,
            fb->portrait_mode ? " [tall]" : "", vinfo.bits_per_pixel);
+    return 0;
+}
+
+int fb_init(Framebuffer *fb, const char *device) {
+    struct fb_var_screeninfo vinfo;
+    struct fb_fix_screeninfo finfo;
+
+    fb_console_graphics();
+
+    fb_note = fb_announced ? LOG_LEVEL_DEBUG : LOG_LEVEL_INFO;
+    // Load bezel margins from calibration config
+    fb_load_bezel();
+
+    fb->fd = open(device, O_RDWR);
+    if (fb->fd == -1) {
+        perror("Error opening framebuffer device");
+        return -1;
+    }
+    
+    if (ioctl(fb->fd, FBIOGET_FSCREENINFO, &finfo) == -1) {
+        perror("Error reading fixed information");
+        close(fb->fd);
+        return -1;
+    }
+    
+    if (ioctl(fb->fd, FBIOGET_VSCREENINFO, &vinfo) == -1) {
+        perror("Error reading variable information");
+        close(fb->fd);
+        return -1;
+    }
+    
+
+    // rpi4 only (a true no-op elsewhere: no ioctl, no sysfs): the display's own
+    // size when this process asked for it, else the boot mode, which also heals
+    // the size a crashed native-mode app left behind.
+    if (board_profile() == BOARD_RPI4) {
+        int ww, wh;
+        fb_wanted_size(fb_native_requested, &ww, &wh);
+        if (fb_put_size(fb->fd, &vinfo, &finfo, ww, wh) != 0)
+            fprintf(stderr, "Framebuffer: could not set %dx%d, using %ux%u\n",
+                    ww, wh, vinfo.xres, vinfo.yres);
+    }
+    // "Non-boot" is a property of the size the fd shows, whoever put it there.
+    fb->native_mode = board_profile() == BOARD_RPI4 &&
+                      ((int)vinfo.xres != FB_BOOT_W || (int)vinfo.yres != FB_BOOT_H);
+    fb_ui_native = fb->native_mode;
+
+    if (fb_surface_setup(fb, &vinfo, &finfo, device) < 0) return -1;
     fb_announced = true;
     fb_note = LOG_LEVEL_INFO;   // a later explicit fb_load_bezel() still reports
     return 0;
 }
 
 void fb_close(Framebuffer *fb) {
+    // A native-mode surface goes back to the boot mode on a clean exit (the
+    // launcher re-inits right after); a crash is healed by the next fb_init.
+    if (fb->native_mode && fb->fd != -1) {
+        struct fb_var_screeninfo v;
+        struct fb_fix_screeninfo f = {0};
+        if (ioctl(fb->fd, FBIOGET_VSCREENINFO, &v) == 0)
+            fb_put_size(fb->fd, &v, &f, FB_BOOT_W, FB_BOOT_H);
+        fb->native_mode = false;
+        fb_ui_native = false;
+    }
     if (fb->back_buffer != NULL) {
         free(fb->back_buffer);
     }
@@ -617,6 +717,47 @@ void fb_close(Framebuffer *fb) {
     if (fb->fd != -1) {
         close(fb->fd);
     }
+}
+
+int fb_set_size(Framebuffer *fb, int w, int h) {
+    if (board_profile() != BOARD_RPI4) return 0;    // no-op: nothing is read or PUT
+    if (fb->fd == -1) return -1;
+    fb_size_clamp(&w, &h);
+
+    struct fb_var_screeninfo var;
+    struct fb_fix_screeninfo fix;
+    if (ioctl(fb->fd, FBIOGET_VSCREENINFO, &var) < 0 ||
+        ioctl(fb->fd, FBIOGET_FSCREENINFO, &fix) < 0) return -1;
+    if ((int)var.xres == w && (int)var.yres == h &&
+        (int)var.xres_virtual == w && (int)var.yres_virtual == h) return 0;
+
+    // Drop the old mapping and back buffer first: they are sized for the old mode.
+    if (fb->back_buffer != NULL) { free(fb->back_buffer); fb->back_buffer = NULL; }
+    if (fb->buffer != MAP_FAILED && fb->buffer != NULL) munmap(fb->buffer, fb->screen_size);
+    fb->buffer = (uint32_t *)MAP_FAILED;
+
+    int put = fb_put_size(fb->fd, &var, &fix, w, h);
+    if (put < 0)
+        fprintf(stderr, "Framebuffer: could not set %dx%d\n", w, h);
+    fb->native_mode = (int)var.xres != FB_BOOT_W || (int)var.yres != FB_BOOT_H;
+    fb_ui_native = fb->native_mode;
+    fb_load_bezel();     // re-published like fb_init, so the margins are the board's
+    // Same setup as fb_init, from the mode the fd now shows (also the path back
+    // to the old mode when the PUT was refused). Keeps the double-buffer flag.
+    if (fb_surface_setup(fb, &var, &fix, "") < 0) {
+        fb->fd = -1;     // setup closed it: leave a clearly failed fb, safe to fb_close
+        fb->buffer = (uint32_t *)MAP_FAILED;
+        fb->back_buffer = NULL;
+        return -1;
+    }
+    return put;
+}
+
+int fb_set_native(Framebuffer *fb, bool on) {
+    if (board_profile() != BOARD_RPI4) return 0;
+    int w = FB_BOOT_W, h = FB_BOOT_H;
+    if (on && fb_native_probe(&w, &h) < 0) return -1;   // no EDID: stay as is
+    return fb_set_size(fb, w, h);
 }
 
 static void fb_present_full(Framebuffer *fb) {
@@ -862,41 +1003,44 @@ void fb_swap(Framebuffer *fb) {
     hw_blank_poll();
 }
 
-void fb_present_indexed2x(Framebuffer *fb, const uint8_t *src, int sw, int sh,
-                          const uint32_t pal[256]) {
-    if (src == NULL || pal == NULL || sw < 0 || sh < 0)
+void fb_present_indexed(Framebuffer *fb, const uint8_t *src, int sw, int sh,
+                        const uint32_t pal[256], int n) {
+    if (src == NULL || pal == NULL || sw < 0 || sh < 0 || n < 1)
         return;
     const int lw = (int)fb->width, lh = (int)fb->height;
     // Columns / rows that carry image data; the rest of the surface is black.
-    const int cw = (2 * sw < lw) ? 2 * sw : lw;
-    const int ch = (2 * sh < lh) ? 2 * sh : lh;
+    const int cw = (n * sw < lw) ? n * sw : lw;
+    const int ch = (n * sh < lh) ? n * sh : lh;
 
     if (fb->double_buffering && fb->back_buffer != NULL && fb->buffer != NULL &&
         !fb->sw_rotate && fb->bytes_per_pixel == 4 && lw > 0 && lh > 0) {
         // One cached row, built once and written to the uncached front buffer as
-        // two ascending memcpy runs (a pixel-by-pixel store there costs 20 ms).
+        // n ascending memcpy runs (a pixel-by-pixel store there costs 20 ms).
         static uint32_t *row = NULL;
         static int row_cap = 0;
         if (row_cap < lw) {
-            uint32_t *n = (uint32_t *)realloc(row, (size_t)lw * 4);
-            if (n != NULL) { row = n; row_cap = lw; }
+            uint32_t *nr = (uint32_t *)realloc(row, (size_t)lw * 4);
+            if (nr != NULL) { row = nr; row_cap = lw; }
         }
         if (row_cap >= lw) {
             const size_t row_bytes = (size_t)lw * 4;
             uint8_t *dst = (uint8_t *)fb->buffer
                          + (size_t)fb->view_y * fb->line_length
                          + (size_t)fb->view_x * 4;
-            for (int y = 0; y < lh; y += 2) {
+            int sy = 0;                 // source row of output row y
+            for (int y = 0; y < lh; y += n, sy++) {
                 if (y < ch) {
-                    const uint8_t *s = src + (size_t)(y >> 1) * (size_t)sw;
-                    for (int x = 0; x < cw; x++) row[x] = pal[s[x >> 1]] & 0x00FFFFFF;
+                    const uint8_t *s = src + (size_t)sy * (size_t)sw;
+                    int sx = 0, rep = 0;    // source column of output column x
+                    for (int x = 0; x < cw; x++) {
+                        row[x] = pal[s[sx]] & 0x00FFFFFF;
+                        if (++rep == n) { rep = 0; sx++; }
+                    }
                     for (int x = cw; x < lw; x++) row[x] = 0;
                 } else {
                     memset(row, 0, row_bytes);
                 }
-                memcpy(dst, row, row_bytes);
-                dst += fb->line_length;
-                if (y + 1 < lh) {
+                for (int k = 0; k < n && y + k < lh; k++) {
                     memcpy(dst, row, row_bytes);
                     dst += fb->line_length;
                 }
@@ -914,12 +1058,17 @@ void fb_present_indexed2x(Framebuffer *fb, const uint8_t *src, int sw, int sh,
         return;
     const bool is16 = FB_IS_16BPP(fb);
     for (int y = 0; y < lh; y++) {
-        const uint8_t *s = (y < ch) ? src + (size_t)(y >> 1) * (size_t)sw : NULL;
+        const uint8_t *s = (y < ch) ? src + (size_t)(y / n) * (size_t)sw : NULL;
         size_t idx = (size_t)y * (size_t)lw;
         for (int x = 0; x < lw; x++, idx++)
-            fb_store(target, idx, (s != NULL && x < cw) ? (pal[s[x >> 1]] & 0x00FFFFFF) : 0, is16);
+            fb_store(target, idx, (s != NULL && x < cw) ? (pal[s[x / n]] & 0x00FFFFFF) : 0, is16);
     }
     fb_swap(fb);
+}
+
+void fb_present_indexed2x(Framebuffer *fb, const uint8_t *src, int sw, int sh,
+                          const uint32_t pal[256]) {
+    fb_present_indexed(fb, src, sw, sh, pal, 2);
 }
 
 void fb_swap_rect(Framebuffer *fb, int x, int y, int w, int h) {

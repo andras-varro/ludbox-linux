@@ -63,6 +63,7 @@ chmod +x "$T/bin/start-stop-daemon"
 printf '#!/bin/sh\nexec sleep %s\n' "$SECS" > "$T/opt/arca/app_launcher"; chmod +x "$T/opt/arca/app_launcher"
 echo "$T/opt/arca/app_launcher" > "$T/opt/arca/default-app"
 sed -e "s#/opt/#$T/opt/#g" -e "s#/var/#$T/var/#g" \
+    -e "s#/proc/device-tree/compatible#$T/compat#g" \
     -e "s#^PATH=#PATH=$T/bin:#" "${ARCA_APP_SRC:-$REPO_DIR/device-files/arca-app}" > "$T/arca-app"
 chmod +x "$T/arca-app"
 
@@ -118,6 +119,26 @@ timeout 60 "$T/arca-app" start >"$T/out6" 2>&1; sleep 1
 timeout 60 "$T/arca-app" stop >"$T/out7" 2>&1
 assert_eq "$(exe_count "$T/opt/games/arcamond")" 1 "E stop leaves arcamond running"
 
+# F  on a Pi (board file names raspberrypi) a dead app is followed by an fbset back to the
+#    boot mode; off a Pi (no such file) it is not run. The app is killed, so the wrapper
+#    sees the exit exactly as it does after a crash.
+cat > "$T/bin/fbset" <<'FBS'
+#!/bin/sh
+echo "$*" >> "$FBLOG"
+FBS
+sed -i "s#\$FBLOG#$T/fbset.log#" "$T/bin/fbset"; chmod +x "$T/bin/fbset"
+kill_app() { for p in /proc/[0-9]*; do [ "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" = "sleep $SECS " ] && kill -9 "${p#/proc/}"; done; }
+printf 'raspberrypi,4-model-b\0brcm,bcm2711\0' > "$T/compat"
+timeout 60 "$T/arca-app" start >"$T/out8" 2>&1; sleep 1
+kill_app; sleep 2
+assert_eq "$(head -1 "$T/fbset.log" 2>/dev/null)" "-g 800 480 800 480 32" "F fbset to the boot mode after the app dies on a Pi"
+timeout 60 "$T/arca-app" stop >"$T/out9" 2>&1; sleep 1
+rm -f "$T/compat" "$T/fbset.log"
+timeout 60 "$T/arca-app" start >"$T/out10" 2>&1; sleep 1
+kill_app; sleep 2
+assert_eq "$( { wc -l < "$T/fbset.log" || echo 0; } 2>/dev/null | tr -d " ")" 0 "F2 no fbset off a Pi"
+timeout 60 "$T/arca-app" stop >"$T/out11" 2>&1
+
 echo "passed $pass, failed $fail"
-[ $((pass+fail)) -ge 7 ] || { echo "FLOOR: fewer than 7 cases ran"; exit 1; }
+[ $((pass+fail)) -ge 9 ] || { echo "FLOOR: fewer than 9 cases ran"; exit 1; }
 [ "$fail" -eq 0 ]

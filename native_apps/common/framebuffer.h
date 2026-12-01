@@ -29,6 +29,7 @@ typedef struct {
     size_t back_buffer_size; // Back buffer size (logical dims × bpp)
     int view_x;              // Logical surface origin within the panel (bezel left)
     int view_y;              // Logical surface origin within the panel (bezel top)
+    bool native_mode;        // rpi4 only: the surface is the display's own size, not the boot mode (fb_set_native)
 } Framebuffer;
 
 // ---------------------------------------------------------------------------
@@ -231,6 +232,45 @@ struct fb_fix_screeninfo;
 int fb_apply_rotation(int fd, struct fb_var_screeninfo *var,
                       struct fb_fix_screeninfo *fix, int quarter);
 
+// ---------------------------------------------------------------------------
+// Native display mode (Raspberry Pi 4/400 only)
+//
+// Every app starts in the boot mode (800x480) and a media app may draw at the
+// monitor's own resolution instead (fb_native.h: EDID preferred size, divided by
+// an integer above 1920x1200). On any other board (the RW20 above all) all of
+// this is a no-op: no ioctl, no sysfs read, fb_set_native() returns 0.
+// Plain types only: ScummVM hand-declares these prototypes.
+//
+// fb_request_native_mode(): call BEFORE fb_init(); fb_init then selects the
+//   native size and keeps the caller's bpp (fb_set_bpp first, as ever).
+// fb_set_native(fb, on): switch an initialised fb at runtime (a visualiser, a
+//   player): PUT, remap, new back buffer, viewport and screen globals re-
+//   published as fb_init does. Returns 0 when fb is now in the asked mode or
+//   the board has no such mode, -1 if it is not (no EDID, PUT refused). Callers
+//   re-read fb->width/height, and touch_set_screen_size()/gamepad bounds after.
+// Without the request, fb_init and fb_set_bpp PUT the boot size, so an app that
+// crashed in native mode is healed by the next one to start; fb_close restores
+// it on a clean exit.
+// fb_ui_scale_pct(): 100 except at a non-boot size, where it is min(width/800,
+//   height/480) in percent (1280x720 -> 150; never below 100; 240 at 1920x1200).
+//   fb_ui_px_x/y apply it, so chrome keeps
+//   its physical size; text sizes are the caller's integer scale argument of
+//   fb_draw_text(), so multiply that by fb_ui_scale_pct()/100 (rounded).
+// ---------------------------------------------------------------------------
+void fb_request_native_mode(void);
+int  fb_set_native(Framebuffer *fb, bool on);
+// fb_set_size(fb, w, h): switch an initialised fb to ANY size (clamped to
+//   FB_BOOT..FB_NATIVE_MAX and rounded to even by fb_size_clamp, bpp kept), same
+//   re-setup as fb_set_native; fb_set_native is this with the probed or boot size.
+//   Why it exists: Ludkino sets the fb to the decoded video size and lets the
+//   firmware scale it to the monitor, so no software scaling is paid per frame.
+//   Non-rpi4: returns 0 and changes nothing, before any ioctl. Else 0 when the fb
+//   shows the size afterwards, -1 when refused (a failed re-setup leaves fb->fd
+//   == -1; fb_close stays safe). Any non-boot size is restored by fb_close and
+//   healed by the next fb_init / fb_set_bpp.
+int  fb_set_size(Framebuffer *fb, int w, int h);
+int  fb_ui_scale_pct(void);
+
 // Initialize framebuffer
 int fb_init(Framebuffer *fb, const char *device);
 
@@ -273,6 +313,11 @@ void fb_overtemp_poll(Framebuffer *fb);
 // draws into the back buffer through the bpp-aware store and calls fb_swap().
 void fb_present_indexed2x(Framebuffer *fb, const uint8_t *src, int sw, int sh,
                           const uint32_t pal[256]);
+
+// The same for an integer factor n >= 1 (n*sw x n*sh); 2x above is
+// fb_present_indexed(..., 2), byte-identical to what it always drew.
+void fb_present_indexed(Framebuffer *fb, const uint8_t *src, int sw, int sh,
+                        const uint32_t pal[256], int n);
 
 // Clear screen with color
 void fb_clear(Framebuffer *fb, uint32_t color);

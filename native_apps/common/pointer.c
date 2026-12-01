@@ -28,7 +28,8 @@ void pointer_stick_velocity(int sx, int sy, float *vx, float *vy) {
     if (mag <= (float)POINTER_STICK_DEAD) return;
     if (mag > 1000.0f) mag = 1000.0f;
     float t = (mag - POINTER_STICK_DEAD) / (1000.0f - POINTER_STICK_DEAD);
-    float speed = (float)POINTER_STICK_MAX_SPEED * t * t;
+    // Edge to edge in the same time at any surface size: native mode is wider.
+    float speed = (float)POINTER_STICK_MAX_SPEED * (float)fb_ui_scale_pct() / 100.0f * t * t;
     float full = ptr_sqrt((float)sx * (float)sx + (float)sy * (float)sy);
     *vx = speed * (float)sx / full;
     *vy = speed * (float)sy / full;
@@ -108,6 +109,12 @@ bool pointer_route_touch(const PointerModel *m, PointerTouch t, TouchState *ts) 
 }
 
 /* ── The on-screen pointer ──────────────────────────────────────────────── */
+
+/* Integer arrow scale: the native-mode UI scale rounded, 1 at the boot mode. */
+static int ptr_scale(void) {
+    int s = (fb_ui_scale_pct() + 50) / 100;
+    return s < 1 ? 1 : (s > POINTER_SCALE_MAX ? POINTER_SCALE_MAX : s);
+}
 
 /* 'X' outline, '.' fill, ' ' transparent; the tip (0,0) is the hotspot. */
 static const char *const ARROW[POINTER_SPRITE_H] = {
@@ -191,8 +198,9 @@ void pointer_repaint(Pointer *p) {
 
 /* The arrow's rectangle at (x,y), clipped to the surface.  False if empty. */
 static bool clip_rect(const Framebuffer *fb, int x, int y, int *w, int *h) {
-    *w = POINTER_SPRITE_W;
-    *h = POINTER_SPRITE_H;
+    const int s = ptr_scale();
+    *w = POINTER_SPRITE_W * s;
+    *h = POINTER_SPRITE_H * s;
     if (x + *w > (int)fb->width)  *w = (int)fb->width  - x;
     if (y + *h > (int)fb->height) *h = (int)fb->height - y;
     return x >= 0 && y >= 0 && *w > 0 && *h > 0;
@@ -205,7 +213,7 @@ static void under_copy(Pointer *p, Framebuffer *fb, int x, int y, int w, int h,
     uint8_t *back = (uint8_t *)fb->back_buffer;
     for (int r = 0; r < h; r++) {
         uint8_t *row = back + ((size_t)(y + r) * fb->width + (size_t)x) * bpp;
-        uint8_t *sav = p->under + (size_t)r * POINTER_SPRITE_W * bpp;
+        uint8_t *sav = p->under + (size_t)r * POINTER_UNDER_W * bpp;
         if (save) memcpy(sav, row, (size_t)w * bpp);
         else      memcpy(row, sav, (size_t)w * bpp);
     }
@@ -224,9 +232,10 @@ bool pointer_paint(Pointer *p, Framebuffer *fb) {
     if (!draw && !p->on_screen) return false;   /* off the surface: nothing */
     if (draw) {
         under_copy(p, fb, p->m.x, p->m.y, nw, nh, true);
+        const int sc = ptr_scale();
         for (int r = 0; r < nh; r++)
             for (int c = 0; c < nw; c++) {
-                char k = ARROW[r][c];
+                char k = ARROW[r / sc][c / sc];
                 if (k == 'X')
                     fb_draw_pixel(fb, p->m.x + c, p->m.y + r, COLOR_BLACK);
                 else if (k == '.')
@@ -236,7 +245,7 @@ bool pointer_paint(Pointer *p, Framebuffer *fb) {
     /* The old rectangle shows the clean back buffer (plus any overlap with the
      * new arrow, which is already in it), then the new one shows the arrow. */
     if (p->on_screen)
-        fb_swap_rect(fb, p->sx, p->sy, POINTER_SPRITE_W, POINTER_SPRITE_H);
+        fb_swap_rect(fb, p->sx, p->sy, POINTER_SPRITE_W * ptr_scale(), POINTER_SPRITE_H * ptr_scale());
     if (draw) {
         fb_swap_rect(fb, p->m.x, p->m.y, nw, nh);
         under_copy(p, fb, p->m.x, p->m.y, nw, nh, false);

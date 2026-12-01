@@ -457,6 +457,8 @@ static void apply_defaults(GamepadManager *gm) {
                                                   : GAMEPAD_DEFAULT_SCREEN_W;
     gm->mouse_screen_h = (screen_base_height > 0) ? screen_base_height
                                                   : GAMEPAD_DEFAULT_SCREEN_H;
+    gm->mouse_base_w = gm->mouse_screen_w;
+    gm->mouse_base_h = gm->mouse_screen_h;
     gm->mouse_x = gm->mouse_screen_w / 2;
     gm->mouse_y = gm->mouse_screen_h / 2;
 
@@ -745,6 +747,27 @@ void gamepad_set_touch_regions(GamepadManager *gm, TouchRegion *regions, int cou
 
 /* ── Mouse API ──────────────────────────────────────────────────────────── */
 
+/* fb_set_size() can change the surface at runtime, and it re-publishes
+ * screen_base_* without calling gamepad_init(). When the globals differ from
+ * the size the bounds were taken from, keep the cursor at the same relative
+ * place on the new surface and take the new size. With no change this does
+ * nothing, so a bounds set by gamepad_set_mouse_bounds() stands. */
+static void mouse_follow_surface(GamepadManager *gp) {
+    if (screen_base_width <= 0 || screen_base_height <= 0)
+        return;
+    if (screen_base_width == gp->mouse_base_w && screen_base_height == gp->mouse_base_h)
+        return;
+    if (gp->mouse_base_w > 0 && gp->mouse_base_h > 0) {
+        /* int is enough: at most 1920*1920 */
+        gp->mouse_x = gp->mouse_x * screen_base_width  / gp->mouse_base_w;
+        gp->mouse_y = gp->mouse_y * screen_base_height / gp->mouse_base_h;
+    }
+    gp->mouse_screen_w = screen_base_width;
+    gp->mouse_screen_h = screen_base_height;
+    gp->mouse_base_w   = screen_base_width;
+    gp->mouse_base_h   = screen_base_height;
+}
+
 void gamepad_set_mouse_bounds(GamepadManager *gp, int width, int height) {
     if (width > 0) gp->mouse_screen_w = width;
     if (height > 0) gp->mouse_screen_h = height;
@@ -758,6 +781,7 @@ void gamepad_set_mouse_bounds(GamepadManager *gp, int width, int height) {
 }
 
 void gamepad_set_mouse_position(GamepadManager *gp, int x, int y) {
+    mouse_follow_surface(gp);
     gp->mouse_x = x;
     gp->mouse_y = y;
     /* Clamp */
@@ -1208,6 +1232,9 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
     /* The wheel is a detent count, not motion: no acceleration, no cursor move */
     state->mouse_wheel = accum_wheel;
 
+    /* Follow a runtime surface change before the motion is added to it */
+    mouse_follow_surface(gm);
+
     /* Apply mouse acceleration to accumulated delta */
     if (accum_dx != 0 || accum_dy != 0) {
         float speed = sqrtf((float)(accum_dx * accum_dx + accum_dy * accum_dy));
@@ -1223,6 +1250,10 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
             /* Fast movement — extra acceleration */
             multiplier = gm->mouse_accel.sensitivity * gm->mouse_accel.acceleration;
         }
+
+        // A bigger native-mode surface needs proportionally more pixels per count
+        // (100 % at the boot mode, so nothing changes at 800x480).
+        multiplier = multiplier * (float)fb_ui_scale_pct() / 100.0f;
 
         int final_dx = (int)(accum_dx * multiplier);
         int final_dy = (int)(accum_dy * multiplier);

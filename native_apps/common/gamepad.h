@@ -282,6 +282,7 @@ typedef struct {
     /* Mouse state */
     int mouse_x, mouse_y;                  /* Accumulated absolute position */
     int mouse_screen_w, mouse_screen_h;    /* Bounds for clamping */
+    int mouse_base_w, mouse_base_h;        /* screen_base_* the bounds were taken from; a change re-takes them (mouse_follow_surface) */
     MouseAccelConfig mouse_accel;          /* Acceleration parameters */
 
     /* Last announcement made for each slot, as "<name> at <path>", so that a

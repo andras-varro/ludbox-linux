@@ -266,6 +266,14 @@ while true; do
     # 'exited (code 132) after 0s' is the Cortex-A8 SIGILL signature in one line.
     log "$APP (PID $CHILD_PID) exited (code $EXIT_CODE) after ${RUNTIME}s"
 
+    # Raspberry Pi only: a media app may have set the framebuffer to the monitor's
+    # size or a video size and died without restoring it (a crash or kill -9 skips
+    # fb_close). The next app, ScummVM and the VNC client included, starts from the
+    # boot mode, so put it back here. The RW20 never runs this.
+    if grep -q raspberrypi /proc/device-tree/compatible 2>/dev/null; then
+        fbset -g 800 480 800 480 32 2>/dev/null
+    fi
+
     DELAY=2
     if [ "$RUNTIME" -lt "$FAST_EXIT_SECS" ]; then
         FAIL_COUNT=$((FAIL_COUNT + 1))

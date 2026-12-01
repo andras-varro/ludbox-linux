@@ -580,6 +580,52 @@ static void test_tab_and_shift_tab(void) {
     gamepad_close(&gm);
 }
 
+/* ═══ 9. The mouse follows a surface that changes size at runtime ══════════
+ * fb_set_size() re-publishes screen_base_width/height on an initialised fb,
+ * with no gamepad_init() after it. The cursor's bounds were copied once at
+ * init, so after a switch to 1920x1200 a USB mouse stayed clamped to 800x480.
+ * The position is carried across the switch in proportion (400,240 on 800x480
+ * is 960,600 on 1920x1200), then the relative motion applies at the new size.
+ * Measured against the pre-fix source: the two cursor expectations and the
+ * bounds expectations fail (see the report), the 800x480 control passes. */
+static void test_mouse_follows_runtime_resize(void) {
+    printf("\n9. mouse follows a runtime framebuffer resize\n");
+
+    int save_w = screen_base_width, save_h = screen_base_height;
+    GamepadManager gm;
+    InputState st;
+
+    screen_base_width = 800; screen_base_height = 480;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+    gm.mouse_accel.low_threshold  = 100000;   /* 1:1, so deltas add exactly */
+    gm.mouse_accel.high_threshold = 100000;
+    gamepad_set_mouse_position(&gm, 400, 240);
+    expect_int("800x480: bounds width before switch", gm.mouse_screen_w, 800);
+
+    /* The runtime switch: the globals change, nothing re-inits. */
+    screen_base_width = 1920; screen_base_height = 1200;
+    int m0 = fake_fd();
+    gm.mouse_fds[0] = m0; gm.mouse_count = 1;
+    feed(m0, EV_REL, REL_X, 100); feed(m0, EV_REL, REL_Y, 50);
+    feed(m0, EV_SYN, SYN_REPORT, 0);
+    rewind_fd(m0);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("1920x1200: bounds width follow", gm.mouse_screen_w, 1920);
+    expect_int("1920x1200: bounds height follow", gm.mouse_screen_h, 1200);
+    expect_int("1920x1200: cursor x past the old 800 edge", st.mouse_x, 1060);
+    expect_int("1920x1200: cursor y past the old 480 edge", st.mouse_y, 650);
+
+    /* A warp far past the corner lands on the new last pixel. */
+    gamepad_set_mouse_position(&gm, 5000, 5000);
+    expect_int("1920x1200: warp clamps x", gm.mouse_x, 1919);
+    expect_int("1920x1200: warp clamps y", gm.mouse_y, 1199);
+
+    close(m0);
+    gamepad_close(&gm);
+    screen_base_width = save_w; screen_base_height = save_h;
+}
+
 int main(void) {
     printf("gamepad held-state regression (latched events vs per-frame positions)\n");
 
@@ -593,6 +639,7 @@ int main(void) {
     test_bind_every_mouse_and_keyboard();
     test_two_mice_two_keyboards();
     test_tab_and_shift_tab();
+    test_mouse_follows_runtime_resize();
 
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "PASSED",
            fails, fails == 1 ? "" : "s");

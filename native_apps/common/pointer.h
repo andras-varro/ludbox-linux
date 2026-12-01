@@ -89,6 +89,9 @@ bool pointer_route_touch(const PointerModel *m, PointerTouch t, TouchState *ts);
 
 #define POINTER_SPRITE_W 12
 #define POINTER_SPRITE_H 19
+/* The arrow is drawn at an integer scale (1 at 800x480, 2 on a 1920 native surface) */
+#define POINTER_SCALE_MAX 4
+#define POINTER_UNDER_W (POINTER_SPRITE_W * POINTER_SCALE_MAX)
 
 typedef struct {
     PointerModel m;
@@ -97,7 +100,7 @@ typedef struct {
     bool repaint;               /* a patch may have covered it: draw it again */
     bool stick_active;          /* the right stick is out of its dead zone */
     uint32_t last_ms;           /* previous pointer_update(), 0 = none yet */
-    uint8_t under[POINTER_SPRITE_W * POINTER_SPRITE_H * 4];   /* save-under, raw pixels */
+    uint8_t under[POINTER_UNDER_W * POINTER_SPRITE_H * POINTER_SCALE_MAX * 4];   /* save-under, raw pixels */
 } Pointer;
 
 /* Hidden, at the centre of SCREEN_SAFE_* — call after fb_init() and
