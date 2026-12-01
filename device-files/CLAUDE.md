@@ -55,6 +55,8 @@ change does not reach a device until it is re-run; and to see what is running us
 `/etc/init.d/arca-app status`, because `ps w` on this busybox lists only processes with a TTY.
 See `SYSTEM_ANALYSIS.md#53-app-launcher-and-manifests`.
 
+**The respawn loop also heals the framebuffer on a Pi.** After a child exits, `arca-app` runs `fbset -g 800 480 800 480 32` when `/proc/device-tree/compatible` names a `raspberrypi` (the RW20 never runs it): an app at the monitor's native or a video size that dies by crash or `kill -9` skips `fb_close`, and the next app (ScummVM and the VNC client included) would otherwise start from that mode. It is the third of three layers (`fb_init`/`fb_set_bpp` put the boot size unless native is requested; `fb_close` restores). Measured on a Pi 400: `kill -9` at 1920x1200 respawned at 800x480, stride 3200. `tests/arca_app_test.sh` F asserts the `fbset`, F2 asserts no `fbset` off a Pi.
+
 ## Redeploying anything here
 
 Changing a file in this directory does **not** go out with a component deploy. Only

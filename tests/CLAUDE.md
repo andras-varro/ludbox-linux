@@ -101,7 +101,7 @@ and names what each one caught, so the run itself says how many groups there are
 
 **Group A — every markdown anchor resolves.** A cross-file `<doc>.md#<fragment>` and a same-file
 `(#<fragment>)` alike must name a slugified heading that exists in the target. This is the check that
-makes moving or retitling a section safe: ~120 of these anchors point into `SYSTEM_ANALYSIS.md` from
+makes moving or retitling a section safe: many of these anchors (count them with Grep) point into `SYSTEM_ANALYSIS.md` and `boards/rw20/*.md` from
 `.sh`, `.c`, `.py`, `.conf` and extensionless-shebang comments, which markdownlint never reads, so a retitled heading dangles
 them silently. The slug rule was measured against anchors already in the tree, not assumed — every
 character outside `[a-z0-9 _-]` is deleted and then spaces become hyphens, so an em-dash leaves **both**
@@ -146,7 +146,7 @@ column-0 paragraph that loses the blank line above it becomes a lazy continuatio
 re-derived when the basis changed, preserving each file's margin exactly, so no file gained or lost
 headroom. ⚠️ **Two things it still cannot see**: a paragraph rewrapped to 200 characters passes while
 getting longer, and a missing file would pass as a skip — so a ceiling naming a path that is not there is
-a **failure**, which matters because phase 5 split `HARDWARE.md` out of `SYSTEM_ANALYSIS.md`.
+a **failure**, which matters because phase 5 split `HARDWARE.md` out of `SYSTEM_ANALYSIS.md`; the RW20 documents now live in `boards/rw20/` (`HARDWARE.md`, `SYSTEM.md`, `STOCK_SYSTEM.md`), each with its own ceiling.
 
 **Group E — structural markdown health, two defects that render as plausible markdown.** A file with no
 trailing newline (`Edit`, `cat`, `head -N` splices and heredoc rewrites all drop it, and the next append
@@ -241,7 +241,7 @@ meant to catch**.
   `-rwxrwxrwx` and silently discards `chmod`. A missing-`+x` bug can neither fire nor be demonstrated
   here, and you cannot build a negative control for one by `chmod`ing under `/mnt/c`. The offline
   installer's `+x` assertion is a real measurement only because it runs against ext4.
-- ⚠️ **The card captures under `partitions/` and `partitions.new/` contain no symlinks at all.** They
+- ⚠️ **The RW20 card captures under `partitions/` and `partitions.new/` contain no symlinks at all.** They
   were copied through Windows, which dropped every one: `bin/sh` and `bin/busybox` are simply absent,
   and `etc/rc0.d` … `etc/rc6.d`, `etc/rcS.d` are all **empty directories**. Fine as a source for
   regular files; **worthless for any question about what starts at boot or where a symlink points.**
@@ -269,7 +269,7 @@ meant to catch**.
 ## The holes each suite has, named
 
 - ⚠️ **`leak_gate.sh` is only as good as its deny file and its arguments.** The tokens live in WSL `~/.config/arca/leak-deny.txt` (`ARCA_LEAK_DENY`), outside the repo, and are never read into a doc, a log or a message; the gate prints labels and counts, and `--self-test` uses a fixture deny file. **Run it with artifact paths relative to the output directory, from inside it**: an absolute `/mnt/c/...` path makes the `MNT_PATH` and `BUILD_TREE` patterns match every file. It cannot see a compressed member inside a tar or an ext4 image's compressed blocks (header).
-- **`arca_release_test.sh` group G builds the signed update asset** `ludbox-update-rw20.tar.gz(+.sig)` and runs it end to end through `device-files/arca-update` into a temp root; **`arca_update_test.sh`** drives `arca-update` with fakes for the fetcher, the signature tool, the backup engine and `reboot`, and its `tar` shim refuses `-z` because the units' BusyBox tar has none (measured on both boards). **`arca_sigtool_test.sh`** grades `arca_sigtool` (good signature accepted; flipped byte, wrong key, truncated or empty input refused).
+- **`arca_release_test.sh` group G builds the signed update asset** `ludbox-update-<board>.tar.gz(+.sig)` (the test builds the `rw20` one) and runs it end to end through `device-files/arca-update` into a temp root; **`arca_update_test.sh`** drives `arca-update` with fakes for the fetcher, the signature tool, the backup engine and `reboot`, and its `tar` shim refuses `-z` because the units' BusyBox tar has none (measured on both boards). **`arca_sigtool_test.sh`** grades `arca_sigtool` (good signature accepted; flipped byte, wrong key, truncated or empty input refused).
 - ⚠️ **`arca-update` ends in a global `sync`, which hangs under WSL** (measured 2026-11-30): it blocks on the `/mnt/c` 9p mount (wchan `request_wait_answer`) and held the whole gate to its timeout. Any test that runs `arca-update` must put a no-op `sync` first on `PATH`, as both suites above do.
 - ⚠️ **`arca_provision_test.sh` group E cannot see the copy step and never could.** It compares two
   *plans* through `arca_provision_canonical`; a dry run copies nothing, and the offline executor has no

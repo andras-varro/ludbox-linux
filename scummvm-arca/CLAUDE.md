@@ -94,7 +94,7 @@ binary on the device, the native apps included.
 ScummVM Core -> OSystem_Arca
   |- ArcaGraphicsManager -> /dev/fb0   (RGB565, double-buffered)
   |- ArcaEventSource     -> /dev/input/event*  (touch, keyboard, mouse, gamepad)
-  |- OssMixerManager           -> audio_out.c -> ALSA plughw:N,0 (22050 Hz stereo) -> TWL4030 or USB DAC
+  |- OssMixerManager           -> audio_out.c -> ALSA plughw:N,0 (22050 Hz stereo) -> the board codec (RW20: TWL4030) or a USB DAC
   \- Default managers (timer, events, saves, filesystem)
 ```
 
@@ -117,7 +117,7 @@ allocation.
 
 `fbWidth()`/`fbHeight()` are the stride and bounds of the back buffer and **nothing else** — they are
 not where content goes. The digitizer saturates before the panel edge, so a band at each end of the
-visible surface is drawable but **not pressable** (~19 px top / ~16 px bottom / ~6 px each side on
+visible surface is drawable but **not pressable** (RW20: ~19 px top / ~16 px bottom / ~6 px each side on
 RW09; measured at runtime by `touch_input.c`, `0` until a panel's edge reach has been swept). Neither
 a game nor the GUI theme can be audited for which of its pixels have to be reachable, so:
 
@@ -193,8 +193,8 @@ The device facts are documented in
   adapter. ⚠️ **The wall-clock deadline and the emergency second write were DELETED, not moved** —
   the thread paces off `audio_out_service_interval_us()`, and `oss-mixer.cpp:45-58` says why.
 - **No forced small period** — `audio_out.c` requests 2048 x 16 frames; the ring is the jitter buffer.
-- **`SCHED_OTHER`, never `SCHED_RR`.** An RT audio thread starves the main thread on this single
-  core and you get a black screen.
+- **`SCHED_OTHER`, never `SCHED_RR`.** An RT audio thread starves the main thread on a single-core board (Cortex-A8, RW20;
+  you get a black screen; a multi-core Pi is unmeasured).
 
 Quickest audio test: KQ3 `intro`, which starts music immediately.
 
@@ -222,9 +222,9 @@ Software only. The optimisation log (O1–O12, CPU 80 % -> 32 %) is in
 precomputed source-column tables, row deduplication, skipping `fb_swap` on unchanged frames — are
 summarised in [`../CLAUDE.md`](../CLAUDE.md).
 
-**The DSS hardware scaler is reachable from sysfs and was measured and rejected on image quality** —
+**On the RW20 the DSS hardware scaler is reachable from sysfs and was measured and rejected on image quality** —
 software nearest-neighbour is the shipped path, with no config key, no settings row and no backend branch
-for a hardware arm. Numbers and the eye verdicts: [`SYSTEM_ANALYSIS.md#32-display`](../SYSTEM_ANALYSIS.md#32-display).
+for a hardware arm. Numbers and the eye verdicts: [`boards/rw20/SYSTEM.md#display`](../boards/rw20/SYSTEM.md#display).
 What a backend change would meet: `hasFeature()` returns true for `kFeatureCursorPalette` only and
 `beginGFXTransaction`/`endGFXTransaction` are no-ops, so there is **no runtime mode-change plumbing**; and
 nothing bridges `/opt/games/scummvm.ini` and `arca_config.conf` (the one exception is the hand-declared
@@ -233,8 +233,8 @@ nothing bridges `/opt/games/scummvm.ini` and `arca_config.conf` (the one excepti
 **The output rectangle is one isotropic scale, pillarboxed, and a function of runtime numbers.**
 `getScalingInfo()`:163-171 takes the smaller of `rectW*256/w` and `rectH*256/h` and centres the picture in
 the content rect (strips memset black at :455-478), so the axes are always equal — 320×200 is *not*
-stretched 2.5×/2.4×. **Measured** on `.188` (bezel `15 13 0 0`, touch insets L3 R10 T14 B17): scale 538,
-**672×420 at panel (60,29)**. A 15/15 bezel with zero insets would give 720×450 at (40,0) and no real unit
+stretched 2.5×/2.4×. **Measured** on an RW20 unit (bezel `15 13 0 0`, touch insets L3 R10 T14 B17): scale 538,
+**672×420 at panel (60,29)**. On the 800×480 RW20 panel a 15/15 bezel with zero insets would give 720×450 at (40,0) and no real unit
 is that. ⚠️ **A non-black bounding box of an `fb0` grab is not the rect**: the mouse cursor (written at
 output resolution after the scale, `drawCursor()`:585-588) and a stray 16-px speck on rows 478-479 widen
 it, and KQ2 paints black at the top and bottom of its own surface. The columns pin the rect, the rows

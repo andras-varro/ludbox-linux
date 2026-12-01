@@ -1479,3 +1479,67 @@ and an image is the deliverable. Here the tree is fine and the *board* is the bo
 **What it does not exclude**, and these stay good candidates: every reading obtainable through a driver
 already probing. `in_voltage9` is the RTC supercap, `cat`-able today with no wire — a "backup cell low" warning is
 Control Panel work. The SoC temperature needs the OMAP3 thermal driver first ([ADC and temperature](#adc-and-temperature-twl4030-madc)). The rule bars adding a *sensor*, not surfacing one.
+
+## Operator-facing
+
+Rules and tables that the top-level docs reach through one sentence and a link. RW20 only.
+
+### Do not probe I2C bus 1
+
+`pv02_app 5` (the vendor light-sensor factory test) can hang the bus, and **bus 1 carries the PMIC** ([I2C](#i2c)). There is no light sensor to find.
+
+### Firmware and boot edits: you are root, and every write is allowed
+
+Know what each costs to undo ([table](#what-a-boot-path-write-costs-to-undo)). A bad `mtd0` needs JTAG (dump it first); a bad p1 file needs a card
+reader (keep the vendor copy beside it); a kernel staged under a *new* filename is a free undo. **Only our own kernel image is supported**, and no
+script installs it yet: installing it is a manual operator step (`kernel/README.md`). The vendor-kernel byte-patch path is deleted; tag
+`last-vendor-kernel` is the last tree that ran on the vendor kernel, and `last-vendor-rootfs` the last that can commission the vendor root
+filesystem. Recovery: [Boot chain, partitions and recovery](#boot-chain-partitions-and-recovery).
+
+### The DSS overlay scaler is deliberately unused
+
+Operator ruling, 2026-10-04: low return; it always filters and the result was rejected at the panel. Apps draw to `fb0`. Facts: [Display](#display).
+
+### p1: what writing it costs
+
+There is **no boot-time MD5 check** of the kernel and no signing — the only gate on `uImage-system` is its uImage header + data CRC, which `mkimage`
+writes when `kernel/build-image.sh` packages our image. U-Boot has no `saveenv`, so the environment cannot be persisted or corrupted.
+A script may write `/dev/mtd*`, `mlo`, `u-boot.bin`, `ctrlblock.bin` or `uImage-system` of a unit: a scripted write lands on every unit it runs on,
+so state each undo cost first ([table](#what-a-boot-path-write-costs-to-undo)); writing NAND (`mtd0`) is best avoided.
+Today `rootfs/make-card-image.sh` formats and fills the p1 of an image **file** it created itself (it refuses a block device), with our own `MLO`,
+`u-boot.img` and kernel; no vendor file is ever copied. Stage experimental kernels under a *new* filename.
+
+**Only our own kernel image is supported.** No script installs it yet: installing it is a manual operator step (`kernel/README.md`), preceded by a
+verified backup of the *running* image. A script that does so takes that backup first and stages under a new name where it can.
+
+Observe all of the above and JTAG never comes up. Recovery procedure: [Recovery](#recovery).
+
+### What the two LEDs mean (user view)
+
+The LEDs report boot progress before Linux starts (the technical table, with the U-Boot line that drives each state, is
+[Reading a failed boot by the two side LEDs](#reading-a-failed-boot-by-the-two-side-leds)). A good cold boot: green at power-on,
+yellow then red at 1 second, green at 2, off at 3 (the card answered), red blinks twice,
+green blinks twice and stays on, off at about 5, dark until the screen comes on at about 8
+seconds and the LEDs turn amber (both lit at half brightness). The **last LED state shows where
+a failed boot stopped**:
+
+| LED | Meaning |
+|---|---|
+| dark from the start | The first boot stage never ran: the card's boot files are missing or unreadable. |
+| red, then red + green | Early boot is working. Staying red means the memory test failed. |
+| red + green, steady | Stuck before handing over: the boot loader file is missing or unreadable. |
+| red blinking, twice a second | A failure was detected in early boot. |
+| green, steady | Waiting for the card, or the card does not answer. |
+| dark (after the flashes) | Loading the system failed or hung. |
+| yellow blinking, twice a second | Nothing could boot: neither the system file nor its fallback loaded. |
+
+Source: [Reading a failed boot by the two side LEDs](#reading-a-failed-boot-by-the-two-side-leds) and `uboot/BUILD.md`, "Boot-progress LEDs".
+
+Once the system is running: a **red LED with a red square on screen** means the processor
+is over temperature (the monitor service lights it until it cools). The Control Panel
+**LED** page can switch the LEDs off or change their brightness, and some games blink the
+LEDs for feedback.
+
+A **red square, flashing red screen edges and LED** mean the USB port is overloaded (devices
+drop and reconnect every few seconds): unplug some or use a powered hub; it clears by itself
+30 s after the overload stops. If USB stays dead, unplug the unit's power (a reboot is not enough).

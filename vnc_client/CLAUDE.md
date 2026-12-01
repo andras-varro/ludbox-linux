@@ -43,13 +43,13 @@ into the back buffer. Two consequences:
 
 ## Screen size is runtime, not 800×480
 
-`fb_init()` shrinks the drawing surface to the rectangle the bezel leaves visible — **800×450**
-at the shipped `15 15 0 0` margins, and whatever the config says otherwise. So the back buffer
+`fb_init()` shrinks the drawing surface to the rectangle the bezel leaves visible — on the RW20 **800×450**
+at the shipped `15 15 0 0` margins, and whatever the config says otherwise (a Pi has no bezel). The app also calls `fb_request_native_mode()` (`vnc_client.c`) before `fb_init`, so on a Pi it runs at the monitor's native size, still 16bpp: **measured on a Pi 400, 1920×1200×16, a 1920×1080 remote desktop letterboxed, 800×480 back on exit**; settings, keypads, the reconnect screen and the exit zone scale with `VNC_U()` and `fb_ui_text()` (`config.h`). RW20 and any non-Pi board stay at the panel size. Either way the back buffer
 is `fb->width × fb->height`, and that is also the stride for every `uint16_t` index into it.
 
 - **Never use a compile-time screen dimension.** `PANEL_MAX_WIDTH` / `PANEL_MAX_HEIGHT` in
-  `config.h` bound the *physical panel* and exist only to size the fixed `src_x_lut` /
-  `temp_row` arrays. They are not the screen.
+  `config.h` are the capacity of the fixed `src_x_lut` /
+  `temp_row` arrays, sized for the largest native surface (1920×1200, `fb_native.h`), not the physical panel (RW20: 800×480). They are not the screen.
 - **`fb->screen_size` is not the back-buffer size.** It is the physical mmap size
   (`line_length × panel height`). Clearing the back buffer with it overruns the allocation by
   48 KB at 16bpp. Use `fb->back_buffer_size` — that is what `vnc_renderer_clear_screen()` does.
@@ -129,7 +129,7 @@ Two that are fixed, both worth not undoing:
 
 - **Session teardown goes through `vnc_client_destroy()`, never bare `rfbClientCleanup()`.** Cleanup
   does not free `client->frameBuffer` — `vnc_malloc_fb()` owns it — so every reconnect leaked a full
-  framebuffer, ~8.3 MB against a 1080p host on a 234 MB device — OOM after ~25 reconnects.
+  framebuffer, ~8.3 MB against a 1080p host on the 234 MB RW20 — OOM after ~25 reconnects.
 - **Dead peers are detected by TCP keepalive, not by an application timeout.**
   `vnc_enable_keepalive()` runs after `rfbInitClient()` (no socket before that) and sets idle 20 s /
   3 probes / 10 s apart, so a silent TCP death surfaces in ~50 s — inside the 60 s hardware watchdog
@@ -140,7 +140,7 @@ Two that are fixed, both worth not undoing:
 
 ## Rendering
 
-Bilinear downscale (typically 2.4:1) plus BGR→RGB565 conversion, with partial updates driven by
+Bilinear downscale (RW20 with a 1080p host: typically 2.4:1; on a Pi at native size the ratio is near 1:1 and a host of another aspect is letterboxed) plus BGR→RGB565 conversion, with partial updates driven by
 the server's dirty rectangles. Techniques carried over from the ScummVM backend: precomputed
 bilinear X-LUT (no per-pixel division), border-only clearing, row deduplication via an
 L1-resident temp row (~57 % of scaled rows are duplicates), 16bpp to halve `fb_swap` cost, and a

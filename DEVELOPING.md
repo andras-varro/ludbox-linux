@@ -1,6 +1,6 @@
 # Developing Ludbox Linux
 
-> **Developer guide: how to build, deploy and release Ludbox Linux (codename Arca) for the Steelcase RoomWizard.** If you only want to flash a card and use the unit, read [README.md](README.md) instead.
+> **Developer guide: how to build, deploy and release Ludbox Linux (codename Arca) for the Steelcase RoomWizard RW20 and the Raspberry Pi 4 / 400.** If you only want to flash a card and use the unit, read [README.md](README.md) instead.
 
 Arca is the project's codename; you will see it in paths and file names.
 
@@ -10,7 +10,9 @@ Arca is the project's codename; you will see it in paths and file names.
 |---|---|---|
 | [README.md](README.md) | The user guide: flash a card, use the apps, configure, troubleshoot | You own a unit and want to use it |
 | [CLAUDE.md](CLAUDE.md) | How to build, deploy, and not break things. The trap list. | Before writing any code |
-| [SYSTEM_ANALYSIS.md](SYSTEM_ANALYSIS.md) | Authoritative device facts: SoC, boot chain, display, audio, GPIO, unused hardware | Before touching anything hardware-related |
+| [SYSTEM_ANALYSIS.md](SYSTEM_ANALYSIS.md) | Cross-board device facts and rules: the shape of each subsystem, boot chain, kernel policy, building | Before touching anything hardware-related |
+| [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md), [STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md) | The RW20 as we run it, and as it shipped | Working on the RW20 |
+| [boards/rpi4/README.md](boards/rpi4/README.md) | The Raspberry Pi 4 / 400 deltas: display, native mode, card delivery | Working on a Pi |
 | [boards/rw20/HARDWARE.md](boards/rw20/HARDWARE.md) | The RW20 board itself: parts, connectors, headers, the unpopulated XBee socket, the enclosure — with the teardown photos | Opening a unit, or probing a header |
 | [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md) | The single backlog — bugs and features with `file:line` | Before starting work, so you don't rediscover a known bug |
 
@@ -22,17 +24,16 @@ Each component directory also has a `CLAUDE.md` (authoring guidance for that com
 **The rule:** component docs describe their own code only. Device facts belong in
 SYSTEM_ANALYSIS.md, open work belongs in IMPROVEMENT_PLAN.md. Link, don't copy.
 
-### The device in one line
+### The boards in one table
 
-TI **OMAP3503** (ARM Cortex-A8 @ 600 MHz, **no GPU, no DSP**), 234 MB RAM, 800×480 LCD via
-legacy `omapfb`/`omapdss` (no DRM/KMS), projected-capacitive touch, vendor Linux 4.14.52 (our image: 7.3.4), SysVinit.
-All code is cross-compiled on the dev host and deployed over SSH — there is no local app to run.
+| Board | Hardware | Display | Kernel |
+|---|---|---|---|
+| **RW20** (Steelcase RoomWizard) | TI OMAP3503, Cortex-A8 @ 600 MHz, **no GPU, no DSP**, 234 MB RAM | 800×480 LCD, legacy `omapfb`/`omapdss` (no DRM/KMS), projected-capacitive touch | our mainline 7.3.4 (vendor shipped 4.14.52), SysVinit |
+| **Raspberry Pi 4 / 400** | Cortex-A72, 4 cores | firmware framebuffer, 800×480 at boot, the monitor's own size on request | `raspberrypi/linux` pin, no U-Boot |
 
-### Projects
-- **[Native Apps](native_apps/)** — High-performance C apps with direct framebuffer rendering
-- **[Browser Games](browser_games/)** — HTML5 games with LED control
-- **[ScummVM Backend](scummvm-arca/)** — Classic adventure games port
-- **[VNC Client](vnc_client/)** — Remote desktop viewer for Raspberry Pi displays
+Details: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md), [boards/rpi4/README.md](boards/rpi4/README.md). All code is cross-compiled on the dev host and deployed over SSH — there is no local app to run.
+
+**Capabilities are detected, not configured.** What a unit shows (touch tools, backlight, LEDs, rotation) follows what the unit has, never a board name or a config table: `native_apps/control_panel/cp_caps.h` is the one decision. The list and its inputs are in `native_apps/CLAUDE.md`.
 
 ---
 
@@ -103,9 +104,10 @@ The device half: `native_apps/smoke-first-screen.sh <ip> [binary ...]` (`--list`
 
 ### Delivering a unit — build a card image, one boot
 
-A card is one whole-card image built by `rootfs/make-card-image.sh` (root, WSL): our boot files on p1 (`MLO`,
-`u-boot.img` and the kernel), our root filesystem, the kernel modules and — by default (`--bundle`, else `build/release`; `--no-bundle` skips it) — every component, installed by
-`rootfs/commission-offline.sh`. The unit works at first boot and never needs to be reachable.
+A card is one whole-card image built by `rootfs/make-card-image.sh --board rw20|rpi4` (root, WSL; default `rw20`): the board's boot files on p1, our root filesystem, the kernel modules and — by default (`--bundle`, else `build/release`; `--no-bundle` skips it) — every component, installed by
+`rootfs/commission-offline.sh`. The unit works at first boot and never needs to be reachable. The Pi recipe: [boards/rpi4/README.md](boards/rpi4/README.md#delivering-a-pi-card). The rest of this section is common to both boards except the next paragraph.
+
+**RW20 recipe.** p1 holds `MLO`, `u-boot.img` and the kernel.
 
 ```bash
 sudo ./rootfs/make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> (--modules-tree <dir> | --no-modules) [--bundle <tar.gz|dir> | --no-bundle] <rootfs.tar> <out.img>
@@ -113,7 +115,9 @@ sudo ./rootfs/make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uIma
 
 `MLO` and `u-boot.img` come from `uboot/build.sh`, `<uImage>` from `kernel/build-image.sh`, the kernel modules from
 `kernel/build-modules.sh --out <dir>` (`--modules`; `--help` has the default), the in-tree module tree (`<out>/modules` of `kernel/build-image.sh`, `--modules-tree`; required unless `--no-modules`), `<rootfs.tar>` from `rootfs/build-rootfs.sh`. The partition table is
-generated at fixed positions, so no donor card and no vendor file is an input; write the finished image to the card from Windows. Make a bundle with
+generated at fixed positions, so no donor card and no vendor file is an input; write the finished image to the card from Windows.
+
+**Common to both boards.** Make a bundle with
 `./release.sh --stage-only`, or publish one with `./release.sh --tag <tag> --source-offer`. A larger card needs nothing extra: `S07growroot`
 grows p3 to the end of the card at the first boot.
 
@@ -126,15 +130,6 @@ A publish is refused without its source offer: `./release.sh --tag <tag> --sourc
 assembled after the host gate and before the component builds; `--stage-only --source-offer` makes a development offer (`--allow-dev`: dirty tree or unpushed commit accepted; the name gets `-dev` only on a dirty tree).
 
 **Release prerequisites and update signing.** `release.sh` runs `tests/leak_gate.sh` over what it builds and refuses on a leak or when the gate cannot judge (exit 2, e.g. no deny file). The gate reads a local, uncommitted deny file, by default `~/.config/arca/leak-deny.txt` in WSL (`ARCA_LEAK_DENY` overrides it; format in the `leak_gate.sh` header): create it before the first release and never commit it. For a build with nothing of the dev host in it use the neutral Docker image, `build-env/run.sh` (steps in the `build-env/Dockerfile` header). The signed update asset `ludbox-update-<board>.tar.gz(+.sig)` needs `ARCA_UPDATE_SIGNING_KEY=<pem>` (the private key file) in the environment; with neither it nor `--unsigned-update`, `release.sh` refuses before building. `--unsigned-update` builds an asset that devices refuse, and cannot be combined with a key or published (`--tag`). Devices verify against `device-files/update-pubkey.pem`, the release key; its private half never enters the repository.
-
-### Delivering a unit on a Raspberry Pi 4 (board `rpi4`)
-
-The same three-partition card, one shared userland, a different boot pack; `rootfs/board/rpi4/README.md` lists the pack and its firmware licences. **No card built this way has booted on a Pi yet**: everything below is built and checked on the host, and what the unit then does (display, touch, audio, Wi-Fi, Bluetooth) is designed, not observed.
-
-- **`kernel/rpi4/build-image.sh`** (WSL; `--work`, `--out`, `--dl` move the trees and are refused under `/mnt`) downloads the `raspberrypi/linux` tarball pinned by commit and sha256 in `kernel/rpi4/linux.hash`, builds `bcm2711_defconfig` plus `kernel/rpi4/arca.config` for 32-bit ARM in `~/rpi4-kbuild`, asserts release `6.12.61-v7l` and the modules the device scripts load, and leaves `zImage`, `dtbs/` (4 Model B, 400, CM4), `overlays/`, `modules/lib/modules/<release>`, `kernel.release` and `config` in the out directory.
-- **`rootfs/board/rpi4/fetch-firmware.sh [--dir <dir>]`** downloads every `firmware.list` URL to `<dir>/<sha256>` (default `~/arca-rpi4-dl/firmware`, refused under `/mnt`), checks the hash before moving the file into place, keeps a file that already has the right hash, and stops on a malformed line, a failed download or a mismatch.
-- **`rootfs/make-card-image.sh --board rw20|rpi4`** (default `rw20`): `--board rpi4` needs `--kernel-out <dir>` and takes `--firmware <dir>`, and refuses the rw20 inputs (`--mlo`, `--uboot`, `--kernel`, `--uenv`, `--modules`, `--modules-tree`, `--no-modules`); `--board rw20` refuses the two Pi ones. Before an image is written it checks the out directory, every `firmware.list` entry and hash, and that `cmdline.txt` is one line naming the root partition. p1 gets `start4.elf`, `fixup4.dat`, `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the three DTBs and `overlays/`, and the listing must match exactly; p3 gets the rootfs, the Pi module tree (`depmod` run on it) and the p3 firmware files, then the `rpi4` provision group, through `commission-offline.sh --board rpi4` with a bundle or `arca_provision_apply_offline` with `--no-bundle`. `board_overlay_check` then compares each `rootfs/board/rpi4/overlay` file with p3 and deletes the image on a mismatch. The loop-mounted half has not run on a real rootfs tar.
-- **`rootfs/commission-offline.sh --board <board>`** adds that board's provision group to the plan it installs. **`provision.sh`** reads `/proc/device-tree/compatible` over SSH, refuses an unknown or empty board before any write, and prints `Board:`.
 
 ### Installing from a published release — no cross-compiler
 
@@ -186,7 +181,10 @@ arca-linux/
 ├── arca.sh                      # Front door: a menu over everything below
 ├── deploy-all.sh                # Build + deploy all components
 ├── release.sh                   # Build + stage a bundle; --tag also publishes it
-├── rootfs/                      # Our own root filesystem: Buildroot tree, make-card-image.sh (whole-card image), commission-offline.sh (its bundle installer), the set-hostname overlay file
+├── rootfs/                      # Our own root filesystem: Buildroot tree, make-card-image.sh (whole-card image), commission-offline.sh (its bundle installer), the set-hostname overlay file; board/<id>/ boot packs
+├── boards/                      # Per-board references: rw20/ (SYSTEM.md, STOCK_SYSTEM.md, HARDWARE.md, photos/), rpi4/ (README.md), bbb/photos/
+├── kernel/                      # Our kernels: 7.3.4 for the RW20 (patches, DTS, drivers, build-image.sh) and rpi4/ (Pi kernel build)
+├── retro/                       # libretro cores behind our frontend (retro/README.md)
 ├── provision.sh                 # Update a unit over SSH: backup, install the plan, reboot
 ├── lib/                         # Sourced, never executed
 │   ├── arca-identify.sh         # Is this our root; which partition, by content/position (root, log)
@@ -200,7 +198,7 @@ arca-linux/
 │   ├── xpad-modules             # modprobe the controller modules (S89); usb-storage-modules (S88): sticks
 │   └── provision-rules.conf     # What the device ends up with
 ├── LICENSE.md                   # MIT, plus the third-party enumeration
-├── SYSTEM_ANALYSIS.md           # Hardware analysis
+├── SYSTEM_ANALYSIS.md           # Cross-board device facts and rules
 ├── native_apps/                 # C apps (games, launcher, tools)
 ├── browser_games/               # HTML5 games + LED control
 ├── scummvm-arca/                # ScummVM backend
@@ -238,10 +236,11 @@ The component's deploy script and `--bundle` copy its `backup.d/*.item`; `device
 
 ## Projects
 
-1. **Native Apps** — Direct framebuffer C apps (Snake, Tetris, Pong, App Launcher, Hardware Test). USB input fully supported: keyboard, mouse, and Xbox 360 controller via unified evdev polling.
+1. **Native Apps** — Direct framebuffer C apps: games, the launcher and Control Panel, Ludfin and Ludkino (Jellyfin), Pictures, Files, tools. USB input fully supported: keyboard, mouse, and Xbox 360 controller via unified evdev polling.
 2. **Browser Games** — HTML5 brick breaker with LED feedback
 3. **ScummVM** — Custom backend for classic point-and-click adventures (OPL/AdLib music, touch controls, virtual keyboard). Independent evdev input: keyboard, mouse, and gamepad.
-4. **VNC Client** — Lightweight VNC viewer for Raspberry Pi remote desktop (weather/clock) with keyboard/mouse forwarding (~5% CPU, bilinear scaling)
+4. **VNC Client** — Lightweight VNC viewer for remote desktops with keyboard/mouse forwarding (~5% CPU, bilinear scaling)
+5. **Retro cores** — libretro cores behind our own frontend (`retro/README.md`)
 
 The **App Launcher** is a visual grid shell deployed by `native_apps/build-and-deploy.sh`.
 It scans manifest files from all projects and displays them as touch-friendly icon tiles.
@@ -257,7 +256,7 @@ For hardware specs, see **[Subsystems](SYSTEM_ANALYSIS.md#3-subsystems)** in the
 See **[IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md)** for the current backlog. Highlights:
 
 - Known bugs are catalogued there with `file:line` references.
-- **We build our own mainline Linux 7.3.4 image** (`kernel/build-image.sh`); the vendor kernel is 4.14.52. It keeps `omapfb`, so the runtime
+- **We build our own kernels**: mainline Linux 7.3.4 for the RW20 (`kernel/build-image.sh`; the vendor kernel is 4.14.52) and a pinned `raspberrypi/linux` for the Pi (`kernel/rpi4/`). The RW20 image keeps `omapfb`, so the runtime
   bpp switching ScummVM and the VNC client depend on is unaffected, and touch ships as a loadable `.ko` (`kernel/README.md`).
   See [Kernel policy](SYSTEM_ANALYSIS.md#7-kernel-policy).
 

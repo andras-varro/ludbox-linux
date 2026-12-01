@@ -4,10 +4,17 @@ Guidance for Claude Code (claude.ai/code) working in this repository.
 
 ## What this is
 
-**Arca** (the codename used in code and paths; the product name is **Ludbox Linux**) repurposes the **Steelcase RoomWizard** — a wall-mounted meeting-room display — into a
-games/apps platform. The device is an embedded Linux box: **TI OMAP3503** ARM Cortex-A8 @ 600 MHz,
-234 MB RAM, 800×480 framebuffer, projected-capacitive touch, vendor kernel 4.14.52 (ours: 7.3.4), SysVinit. No GPU, no
-DSP — all rendering is software. Display is legacy **omapfb/omapdss**; there is no DRM/KMS.
+**Arca** (the codename used in code and paths; the product name is **Ludbox Linux**) turns small embedded and single-board devices that
+have a display into a games/apps platform: one shared C library, one launcher, one set of apps, a per-board kernel and root filesystem.
+Boards today (board id is read from `/proc/device-tree/compatible`, `native_apps/common/board.c`):
+
+| Board | Id | Silicon and display | Reference unit | Board detail |
+|---|---|---|---|---|
+| Steelcase RoomWizard (wall-mounted meeting-room display) | `rw20` | TI OMAP3503, Cortex-A8 @ 600 MHz, 234 MB RAM, 800×480 omapfb/omapdss (no DRM/KMS), projected-capacitive touch, no GPU, all rendering in software | `192.168.50.73` (aka RW09) | `boards/rw20/SYSTEM.md` (as we run it), `boards/rw20/STOCK_SYSTEM.md` (as shipped), `boards/rw20/HARDWARE.md` |
+| Raspberry Pi 4 / 400 | `rpi4` | Cortex-A72, 4 cores, vc4 KMS + fbdev, HDMI at the monitor's native mode | `192.168.50.234` (a Pi 400) | `boards/rpi4/README.md` |
+
+A Raspberry Pi 3 and a BeagleBone Black are planned and have only an index line in `SYSTEM_ANALYSIS.md`. Both boards use SysVinit-style rc scripts (BusyBox init on the Pi, measured 2026-12-01).
+The "RoomWizard" facts in the rest of this file (600 MHz core, 800×480, omapfb) are RW20 facts: the rule is stated generically and the number is labelled.
 
 **Two names, one rule (operator, 2026-10-13).** The product name **Ludbox Linux** appears in user-visible text only (launcher
 title, banners, release and download names `ludbox-*`). **"Arca" is the codename and stays in every identifier**: paths, binaries,
@@ -18,21 +25,24 @@ likely a Steelcase trademark **[unchecked]**: it names the hardware in docs and 
 captured vendor output. Logo: a cuckoo, `distro/arca-logo.svg`.
 
 **There is no local app to run.** Everything is cross-compiled on the dev host and deployed over SSH
-to a physical device (reference unit `192.168.50.73`, aka RW09). Verifying a change means deploying it
-and looking at the panel — framebuffer screenshots via `fb565_to_png.py`.
+to a physical device (reference units in the table above). Verifying a change means deploying it
+and looking at the screen — framebuffer screenshots via `fbshot.sh` / `fb565_to_png.py`.
 
 **Kernel policy: we build our own mainline Linux 7.3.4 image (operator, 2026-11-15); 4.14 compatibility is not required.** `kernel/build-image.sh`
 builds it from `kernel/config-7.3.4`, `kernel/patches/` and `kernel/dts/`; the vendor 4.14.52 is what units shipped with. Touch is a loadable
-`.ko` (`kernel/drivers/cy8ctmg120_ts`). State, open items and what is unverified: `kernel/README.md`; policy: `SYSTEM_ANALYSIS.md#7-kernel-policy`.
+`.ko` (`kernel/drivers/cy8ctmg120_ts`) on the RW20; the Pi uses `kernel/rpi4`. State, open items and what is unverified: `kernel/README.md`; policy: `SYSTEM_ANALYSIS.md#7-kernel-policy`.
 
 ### One fact, one home
 
-**If something appears in two documents, the other copy is stale.** Four top-level docs with disjoint
+**If something appears in two documents, the other copy is stale.** Top-level docs and per-board docs with disjoint
 jobs:
 
 | Doc | Answers | Read it |
 |---|---|---|
-| `SYSTEM_ANALYSIS.md` | *What is true about this device?* — silicon, boot chain, OS, subsystems, traps | Before touching anything hardware-related |
+| `SYSTEM_ANALYSIS.md` | *What is true on every board?* — cross-board rules and models, build rules, kernel policy, and the `## Boards` index | Before touching anything hardware-related |
+| `boards/rw20/SYSTEM.md` | *What is true of the RW20 as we run it?* — silicon, boot chain, partitions, subsystems, traps, operator-facing costs | Before touching RW20 hardware |
+| `boards/rw20/STOCK_SYSTEM.md` | *What did the RW20 ship with?* — the vendor's software and what we learned from it | Reading a unit still on the vendor card |
+| `boards/rpi4/README.md` | *How does the Pi 4/400 differ?* — measured deltas only | Before touching Pi display, boot or card layout |
 | `boards/rw20/HARDWARE.md` | *What is on the RW20 board?* — parts, connectors, headers, the enclosure, the teardown photos | Opening a unit, probing a header, or wondering what `J5` is |
 | `IMPROVEMENT_PLAN.md` | *What should we do about it?* — open bug + feature backlog with `file:line` | **Before starting work**, so you don't rediscover a known bug |
 | `CLAUDE.md` (this file) | *What must I know before my first edit?* | Loaded every session |
@@ -57,7 +67,7 @@ don't copy.
 | file | covers |
 |---|---|
 | `native_apps/CLAUDE.md` | the rendering loop, the input model, the touch model, the screen rectangles — the deepest of them |
-| `lib/CLAUDE.md` | the sourced shell libraries and the root-level `provision.sh`: SSH gate, plan compilers, bundle layout, the p1 undo costs |
+| `lib/CLAUDE.md` | the sourced shell libraries and the root-level `provision.sh`: SSH gate, plan compilers, bundle layout, the card-layout identification rules |
 | `device-files/CLAUDE.md` | what is installed verbatim, and how to author the two rules files |
 | `tests/CLAUDE.md` | the host regressions, what each cannot see, sabotage-harness discipline |
 | `scummvm-arca/CLAUDE.md`, `vnc_client/CLAUDE.md` | those ports |
@@ -67,23 +77,22 @@ don't copy.
 ⚠️ **The vanilla kernel tree is the authority for every subsystem the vendor did not patch, and
 reading it beats theorising from sysfs.** The USB-enumeration hunt cost most of a session to three
 mechanisms inferred from `/sys` — a mode write, an OTG timeout, runtime PM — all three refuted, two after
-being written into the docs as fact. Ten minutes in `drivers/usb/musb/` said which sysfs writes are
-**silent no-ops on this SoC** (`omap2430_ops` has no `.set_mode`; nothing reads `a_wait_bcon`) and named
-the real mechanism. **If a driver's sysfs surface is behaving inexplicably, read the driver.**
+being written into the docs as fact. Ten minutes in `drivers/usb/musb/` (RW20) said which sysfs writes are
+**silent no-ops on this SoC** and named the real mechanism. **If a driver's sysfs surface is behaving
+inexplicably, read the driver.**
 
 ⚠️ **A conclusion read out of the driver is still a hypothesis about the device, and that hunt produced
-two false ones in one afternoon.** Both came from correct source reading applied one step too far. A code
-path that keeps VBUS up *given an established session* was written down as "leave an adapter plugged in
-and the port stays alive" — the operator refuted it in three minutes with a hub. A guard that skips the
-`SESSION` bit *when VBUS still reads valid* was written down as the cause of a failed rebind — the next
-transcript had VBUS off and the rebind still failed. **Check what the path you just read assumes about
-the state it starts in, and say "measured" or "inferred" in the sentence you write it down in.**
+two false ones in one afternoon.** Both came from correct source reading applied one step too far: a code
+path that keeps VBUS up *given an established session* was written down as "the port stays alive with an
+adapter plugged in", and the operator refuted it in three minutes with a hub. **Check what the path you
+just read assumes about the state it starts in, and say "measured" or "inferred" in the sentence you
+write it down in.**
 
 ## Working style
 
 **Delegate the reading.** The docs are long and the sources are large (`control_panel.c` is ~3700 lines
 — do not trust a line count you are carrying from an earlier session, measure it). Answering "where is
-X / which call sites do Y / does this pattern hold across all seven games" by reading files into the
+X / which call sites do Y / does this pattern hold across all the games" by reading files into the
 main context burns the budget the actual edit and its verification need. Spin up subagents for that —
 one per independent question, in parallel — and keep only their conclusions. Do the edits, the build and
 the on-device verification in the main thread.
@@ -261,7 +270,7 @@ tool-level traps rather than device facts, and each has cost real time.
   `/dev/input/event0` **prints success, exits 0, and delivers nothing to any reader.** `arca_tap` is
   test-only, gated by the `remote_tap` setting, and only reaches apps that read
   `/dev/input/touchscreen0`. Usage and limits: `native_apps/CLAUDE.md` → *Scripting touch*.
-- ⚠️ **Cortex-A8 has no hardware integer divide.** A binary containing an `sdiv`/`udiv` *instruction*
+- ⚠️ **Cortex-A8 (RW20, BeagleBone) has no hardware integer divide; the Pi 4 (Cortex-A72) has one.** On an A8 board a binary containing an `sdiv`/`udiv` *instruction*
   crashes instantly with SIGILL (exit 132) — blank screen, no output, no log, indistinguishable from
   "the app didn't start". Verify with `native_apps/check-arm-safe.sh`, which runs from all three
   component build scripts; the expected count is a **hard zero** and it is zero. Never pass a
@@ -290,24 +299,20 @@ tool-level traps rather than device facts, and each has cost real time.
   4-number `sscanf` succeeds on the first four of the eight values and touch silently collapses.
   Extend the config with keyword-tagged trailing lines; **never change line 1's field count.** The bezel default is rw20-only (zero on a Raspberry Pi 4, `board_id`).
   Authoring rules: `native_apps/CLAUDE.md` → *Touch model*.
-- **Don't probe I2C bus 1.** `pv02_app 5` (the vendor light-sensor factory test) can hang the bus, and
-  **bus 1 carries the PMIC** — `SYSTEM_ANALYSIS.md#39-i2c`. There is no light sensor to find.
+- **Don't probe the RW20's I2C bus 1** (it carries the PMIC; a vendor test can hang it):
+  [`boards/rw20/SYSTEM.md#operator-facing`](boards/rw20/SYSTEM.md#operator-facing).
 - ⚠️ **A device can be running an older copy than the repo's until `provision.sh` is
   re-run** — check `--status` (read-only, no reboot) **before reproducing anything against a device**, or
-  you will draw conclusions about code the device is not running. The *hardware* watchdog
-  (`/dev/watchdog`, 60 s) is fed by `/sbin/watchdog` from `rcS.d/S06watchdog` — keep it.
-- **Audio via OSS `/dev/dsp` is buggy**: open with `O_NONBLOCK` and handle `EAGAIN`, attenuate ~50 %,
-  and set SPEED→FMT→CHANNELS then read back with `SOUND_PCM_READ_*` because those ioctls reset each
-  other. The hardware is permanently mono. `SYSTEM_ANALYSIS.md#34-audio`.
+  you will draw conclusions about code the device is not running. The *hardware* watchdog is fed by
+  `/sbin/watchdog` from `rcS.d/S06watchdog` — keep it. **RW20:** `/dev/watchdog`, 60 s. **Pi:** measured
+  2026-12-01 on `192.168.50.234`: "Broadcom BCM2835 Watchdog timer", timeout 60, active, fed by
+  `/sbin/watchdog -t 10 -T 60`; the kernel's `[watchdogd]` bridges the chip's shorter hardware maximum.
+  Raspberry Pi OS leaves it off; our image enables it.
 - **32-bit ARM:** `sizeof(long) == 4`. Never do `(now.tv_sec - 0) * 1000000L` — it overflows. Baseline
   timers to current time, not epoch 0.
-- **Firmware / boot edits — you are root, and every write is allowed; know what each costs to undo.** A
-  bad `mtd0` needs JTAG (dump it first); a bad p1 file needs a card reader (keep the vendor copy beside
-  it); a kernel staged under a *new* filename is a free undo. Table: `SYSTEM_ANALYSIS.md#what-a-boot-path-write-costs-to-undo`. **Only our own kernel image
-is supported**, and no script installs it yet: installing it is a manual operator step
-(`kernel/README.md`; costs of a p1 write: `lib/CLAUDE.md`). The vendor-kernel byte-patch path is
-  deleted; tag `last-vendor-kernel` is the last tree that ran on the vendor kernel, and `last-vendor-rootfs` the last that can commission the vendor root filesystem. Recovery:
-  `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`.
+- **Firmware / boot edits — you are root, and every write is allowed; know what each costs to undo.** Only
+  our own kernel image is supported; the RW20 cost table, the p1 write costs and recovery:
+  [`boards/rw20/SYSTEM.md#operator-facing`](boards/rw20/SYSTEM.md#operator-facing).
 
 ## Cross-component build rules
 
@@ -320,10 +325,10 @@ Full detail, measurements and the flags each component uses:
   for the `.a`, not the flag.
 - **Cross-compiled dependencies must be built from source** — this WSL cannot do armhf multiarch. With
   `-mfpu=neon`, libpng needs `-DPNG_ARM_NEON_OPT=0`.
-- **No `SCHED_RR` audio thread.** On this single 600 MHz core an RT audio thread starves the main thread
+- **No `SCHED_RR` audio thread.** On the RW20's single 600 MHz core an RT audio thread starves the main thread
   and you get a black screen.
-- **The DSS overlay scaler is deliberately unused** (operator, 2026-10-04: low return; it always filters and
-  the result was rejected at the panel) — apps draw to `fb0`. Facts: `SYSTEM_ANALYSIS.md#32-display`.
+- **The RW20's DSS overlay scaler is deliberately unused** (operator ruling): apps draw to `fb0`.
+  [`boards/rw20/SYSTEM.md#operator-facing`](boards/rw20/SYSTEM.md#operator-facing).
 - Before optimising a software renderer, read
   `SYSTEM_ANALYSIS.md#65-software-rendering-techniques-that-paid-off`.
 
@@ -346,7 +351,7 @@ scripts below it, and all of them stay non-interactive when called directly.
 ⚠️ **Never identify a partition by filesystem UUID** — a UUID names one *card*, and two units on
 identical firmware share none of their four. `lib/arca-identify.sh` is the one implementation: content
 for a mounted rootfs, the partition table for a disk, **position** for which partition holds which
-tree. ⚠️ **p1 is absent from `ARCA_PART_ROLES`, and a test asserts it**, so
+tree (RW20 layout; Pi unverified, see `lib/CLAUDE.md`). ⚠️ **p1 is absent from `ARCA_PART_ROLES`, and a test asserts it**, so
 those functions reach no `mlo`/`u-boot.bin`/`ctrlblock.bin`. ⚠️ **And a rootfs mounted offline
 shows `/home/root/log` as an EMPTY directory** — it is the mount point for p2 (the root is p3, and
 `/home/root/data` is a plain directory on it), so a tool that mounts only p3 can report success having
@@ -377,13 +382,13 @@ reading evdev directly), `touch_input.c`, `touch_calib.c`, `hardware.c`, `board.
 per-function table and what never to do instead: `native_apps/CLAUDE.md`.
 
 ScummVM has its own evdev reader (`arca-events.cpp`, on the shared `input_scan.c`) but **not its own audio**: `oss-mixer.cpp` opens no `/dev/dsp` and drives the device through `common/audio_out.o` (`configure.patch`; measured by grep of `backend-files/`); it never links `audio.o`.
-It shares the Cortex-A8 / OSS fixes through that library.
+It shares the audio-device handling (ALSA, board codec quirks) through that library.
 
 ## Device paths worth knowing
 
 - `/opt/games/` — native binaries · `/opt/arca/apps/` — `.app` manifests ·
   `/opt/arca/icons/` — PPM icons · `/opt/arca/default-app` — boot target
 - `/dev/fb0` (framebuffer) · `/dev/input/event*` (evdev) ·
-  `/sys/class/leds/{red_led,green_led,backlight}/brightness` (0–100)
-- `/dev/dsp`, `/dev/dsp1` (path-space names the audio resolver maps to ALSA PCMs; on rw20 the amp, GPIO12, is held HIGH by a DT gpio-hog) · `/dev/watchdog` (60 s HW)
+  `/sys/class/leds/{red_led,green_led,backlight}/brightness` (0–100; RW20 LED and backlight nodes; the Pi has no such LEDs, backlight only where a candidate node exists, `native_apps/CLAUDE.md`)
+- `/dev/dsp`, `/dev/dsp1` (path-space names the audio resolver maps to ALSA PCMs; RW20: the amp, GPIO12, is held HIGH by a DT gpio-hog) · `/dev/watchdog` (RW20: 60 s HW; Pi: see the watchdog bullet)
 - `/etc/touch_calibration.conf` (touch curve + bezel) · `/etc/input_config.conf` (input mapping)

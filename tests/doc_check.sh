@@ -941,6 +941,7 @@ group_c() {
 # 2026-12-01 (sections 3.5-3.14 moved): boards/rw20/SYSTEM.md 360 -> 780 and STOCK_SYSTEM.md 128 -> 212, ~10% over the non-blank counts after the move (709 and 192).
 # 2026-12-01 (section 3.4 Audio moved): boards/rw20/SYSTEM.md 780 -> 960 and STOCK_SYSTEM.md 212 -> 305, ~10% over the non-blank counts (873 and 276) after the audio move.
 # 2026-12-01 (sections 1-3.3 moved): boards/rw20/SYSTEM.md 960 -> 1335, ~10% over the non-blank count (1214) after the front matter, SoC, display and touch moves.
+# 2026-12-01 (step 3): native_apps/CLAUDE.md 787 -> 830 (native-mode, fb_native and widget-scaling rows, ~5% over 792); new boards/rpi4/README.md 41 and kernel/rpi4/CLAUDE.md 8, ~10% over their counts (37 and 5).
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -954,7 +955,7 @@ ceilings() {
 175	README.md
 214	DEVELOPING.md
 342	CLAUDE.md
-787	native_apps/CLAUDE.md
+830	native_apps/CLAUDE.md
 232	lib/CLAUDE.md
 106	device-files/CLAUDE.md
 324	tests/CLAUDE.md
@@ -963,6 +964,8 @@ ceilings() {
 137	.claude/skills/doc-update/SKILL.md
 180	kernel/README.md
 40	kernel/CLAUDE.md
+41	boards/rpi4/README.md
+8	kernel/rpi4/CLAUDE.md
 76	rootfs/CLAUDE.md
 EOF
 }

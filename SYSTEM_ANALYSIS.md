@@ -106,7 +106,7 @@ that board only; the rules that cross boards are in this document.
 | Board | Status | Where |
 |---|---|---|
 | Steelcase RoomWizard **RW20** (TI OMAP3503, Cortex-A8) | supported, reference unit | [`boards/rw20/SYSTEM.md`](boards/rw20/SYSTEM.md) (the board as we run it), [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md) (parts, connectors, teardown photos), [`boards/rw20/STOCK_SYSTEM.md`](boards/rw20/STOCK_SYSTEM.md) (the vendor software as it shipped) |
-| Raspberry Pi 4 / 400 (Cortex-A72) | supported | `boards/rpi4/README.md` (deltas from upstream only) |
+| Raspberry Pi 4 / 400 (Cortex-A72) | supported | [`boards/rpi4/README.md`](boards/rpi4/README.md) (deltas from upstream only) |
 | Raspberry Pi 3 | not yet supported | — |
 | BeagleBone Black (Cortex-A8) | not yet supported | photos in `boards/bbb/photos/` |
 
@@ -131,8 +131,8 @@ asset can be streamed rather than loaded, while per-read latency is a separate m
 
 **How to drive it.** `/dev/fb0`, memory-mapped, double-buffered. The display path is per board (RW20: legacy
 omapfb/omapdss, no DRM/KMS, VRFB rotation, panel timings and the DSS overlay planes:
-[boards/rw20/SYSTEM.md#display](boards/rw20/SYSTEM.md#display); Pi: `boards/rpi4/README.md`). Apps draw to the
-**native display** (RW20: 800×480) and do not use the hardware scaler.
+[boards/rw20/SYSTEM.md#display](boards/rw20/SYSTEM.md#display); Pi: [boards/rpi4/README.md](boards/rpi4/README.md#display)). Apps draw to the
+**native display** (RW20: 800×480; an app on a board whose monitor is not fixed may ask for the monitor's own size) and do not use the hardware scaler.
 
 **Gotcha — bpp is per-app and set at runtime.** `/dev/fb0`'s format is **global mutable state**:
 whatever the running app last selected via `FBIOPUT_VSCREENINFO`.
@@ -381,9 +381,7 @@ the board's boot script (RW20: `device-files/audio-enable`, [boards/rw20/SYSTEM.
 
 ### 3.5 Network and power
 
-Ethernet MAC source and the power input differ per board. RW20: [boards/rw20/SYSTEM.md#network-and-power](boards/rw20/SYSTEM.md#network-and-power) (LAN9221 with the MAC in its own EEPROM, 802.3af PoE only, no radio). The vendor image's host name, network files and mDNS state: [boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns](boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns).
-
-**Wi-Fi (measured on a Raspberry Pi 400; the RW20 has no radio).** Three measured traps, on a Pi 400. (1) **Without `/lib/firmware/regulatory.db` cfg80211 stays in the world domain `00`**: a scan saw 13 networks, 23 with `US`; the rootfs ships it (`BR2_PACKAGE_WIRELESS_REGDB=y`) and `device-files/wifi` writes `country=` from the timezone. (2) **DHCP discovers sent in the first seconds after association are lost**: BusyBox `udhcpc` defaults gave a lease after 13-30 s; started once `operstate` is up with `-t 5 -T 1 -A 3` it is a steady 9 s. (3) **The Wi-Fi default route is re-added at metric 600** (`device-files/wifi-dhcp.script`), so the wired interface keeps the default route. The client is `wpa_supplicant` with the `nl80211` driver; the Control Panel page and component are described in `README.md` and `DEVELOPING.md`.
+Ethernet MAC source and the power input differ per board. RW20: [boards/rw20/SYSTEM.md#network-and-power](boards/rw20/SYSTEM.md#network-and-power) (LAN9221 with the MAC in its own EEPROM, 802.3af PoE only, no radio). Wi-Fi exists on the Pi only; its measured traps: [boards/rpi4/README.md](boards/rpi4/README.md#networking-and-bluetooth). The vendor image's host name, network files and mDNS state: [boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns](boards/rw20/STOCK_SYSTEM.md#vendor-host-name-network-files-and-mdns).
 
 **Host name.** `set-hostname` (the overlay's `/usr/sbin/set-hostname`) fixes `/etc/hostname` and `/etc/hosts` together (and the vendor image's `/etc/dhclient.conf`), to
 loopback-only (`provision.sh --hostname` calls it over SSH, and the unit's own
@@ -496,7 +494,7 @@ The chain, stage by stage and file by file, is per board. RW20 (ROM, a 12 KB NAN
 
 ### 4.2 Partitions
 
-A card is an MBR with a small FAT boot partition, a log partition and a root partition that is last so it can grow; the layout is `ARCA_LAYOUT` in `lib/arca-identify.sh` (measured on the RW20; on a Pi 4 card the p2/p3 roles are unverified). RW20 numbers, sizes and the vendor's card: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#partitions).
+A card is an MBR with a small FAT boot partition, a log partition and a root partition that is last so it can grow; the layout is `ARCA_LAYOUT` in `lib/arca-identify.sh` (measured on the RW20; on a Pi 4 card the roles follow from the same layout but no card was read back: [boards/rpi4/README.md](boards/rpi4/README.md#card-layout)). RW20 numbers, sizes and the vendor's card: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#partitions).
 
 ⚠️ **Never identify a partition or a card by filesystem UUID.** A UUID is assigned at mkfs time, so it names one card: two units on identical firmware share none of theirs, and assigning one to a second card so it "matches" produces two cards claiming one UUID. Nothing on the device consumes a UUID (the kernel is given `root=` by device name). Identify by layout and by content: `lib/arca-identify.sh`, `lib/CLAUDE.md`.
 

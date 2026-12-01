@@ -1,8 +1,17 @@
 # Ludbox Linux
 
-Ludbox Linux turns a Steelcase RoomWizard wall display into a small games and apps box:
-seven touch games, a touch instrument, a terminal, a classic-adventure engine (ScummVM),
-a remote-desktop viewer and a settings app. It runs from its own microSD card (section 1).
+Ludbox Linux turns small display devices into a games and apps box: touch games, a touch
+instrument, a terminal, a classic-adventure engine (ScummVM), a music and video player for
+your own Jellyfin server, a picture frame, a clock, a remote-desktop viewer and a settings
+app (the launcher grid is in section 3). It runs from its own microSD card. Supported boards:
+
+| Board | What it is | Network | Details |
+|---|---|---|---|
+| **RW20** | The Steelcase RoomWizard wall display (800x480 touch, 600 MHz, no graphics chip) | Ethernet cable, which is also its power (PoE); no Wi-Fi fitted | [`boards/rw20/SYSTEM.md`](boards/rw20/SYSTEM.md), [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md) |
+| **Raspberry Pi 4 / 400** | An HDMI monitor, USB keyboard and mouse (touch if the monitor has it) | Ethernet or Wi-Fi (Control Panel, Wi-Fi) | [`boards/rpi4/README.md`](boards/rpi4/README.md) |
+
+Everything is drawn in software, so expect simple games, not modern ones; a Pi runs the same
+apps faster and can use the monitor's native resolution where an app asks for it.
 
 It also runs classic consoles and computers through libretro emulators (the **Retro** app):
 NES, SNES, Mega Drive, 32X, Master System, Game Gear, PlayStation, Amiga, DOS and arcade
@@ -10,11 +19,7 @@ NES, SNES, Mega Drive, 32X, Master System, Game Gear, PlayStation, Amiga, DOS an
 source rather than shipped. **No games, ROMs or BIOS images are included**; you bring your
 own. Details: [`retro/README.md`](retro/README.md).
 
-Everything runs on the display's own 600 MHz processor with no graphics chip, so expect
-simple games, not modern ones. No Wi-Fi is fitted (a Raspberry Pi 4 unit has it: Control Panel, Wi-Fi); the unit uses its Ethernet cable,
-which is also its power (PoE).
-
-> **No warranty.** Opening the unit is feasible but takes care, and an inexperienced
+> **No warranty.** Opening an RW20 is feasible but takes care, and an inexperienced
 > attempt can break the enclosure or the touch cable. Steelcase and RoomWizard are
 > trademarks of their respective owner; this project is unaffiliated with, and not
 > endorsed by, Steelcase.
@@ -22,14 +27,24 @@ which is also its power (PoE).
 ## 1. Before you start
 
 - **Keep the card the unit came with and flash a spare.** Never write over the original.
-  Put it back and the unit returns to its old software.
+  Put it back and the unit returns to its old software (an RW20 returns to the Steelcase
+  software; a Pi to whatever the card held).
 - You need a microSD card of **2 GB or more** and a card writer for your PC. The image is
   1.57 GiB; the system grows to fill a bigger card on first boot.
-- ⚠️ **The card socket is inside the unit, but easy to reach.** The microSD card sits on
-  the main board and you get at it by removing the **back** cover with plastic prying
-  tools. No screwdriver is needed. First unplug the RJ45 (PoE) cable, since that is the
-  only power lead. Then pry around the back cover and pop the box open; the card is
-  right there. Go gently: plastic clips break.
+
+### RW20: reaching the card
+
+⚠️ **The card socket is inside the unit, but easy to reach.** The microSD card sits on
+the main board and you get at it by removing the **back** cover with plastic prying
+tools. No screwdriver is needed. First unplug the RJ45 (PoE) cable, since that is the
+only power lead. Then pry around the back cover and pop the box open; the card is
+right there. Go gently: plastic clips break.
+
+### Raspberry Pi 4 / 400: reaching the card
+
+The card slot is on the board and needs no tools. Power the Pi from its USB-C supply and
+connect an HDMI monitor; the image starts at 800x480 and apps that ask for it switch to
+the monitor's native mode ([`boards/rpi4/README.md`](boards/rpi4/README.md)).
 
 ## 2. Flash, insert, use
 
@@ -38,21 +53,24 @@ which is also its power (PoE).
    decompressing, the raw `.img` hash. [unverified: which writers take the `.xz` directly]
 2. Write the image to the spare card with a card writer (Raspberry Pi Imager, balenaEtcher
    or Rufus, using its "write a disk image" option). This erases the card.
-3. Put the card back in the unit. Refit the back cover; it can sit loosely without fully
+3. Put the card in the unit. **RW20:** refit the back cover; it can sit loosely without fully
    clicking in, which is handy if you re-flash the card later.
-4. Connect the **PoE (power over Ethernet) adapter**: the unit gets its power over the
-   Ethernet cable. For network, plug a network cable into the adapter's data side (the
-   network needs a DHCP server). It also works with no network at all: every app starts, the network apps say so, and plugging the cable in later brings the network up.
-5. **The first boot is slower.** On a large card (128 GB) it takes about **3 minutes**
-   before the launcher appears; later boots are fast. What you will see: the two LEDs
+4. Power it. **RW20:** connect the **PoE (power over Ethernet) adapter**: the unit gets its power over the
+   Ethernet cable. **Pi:** plug in the USB-C supply. For network, plug in a network cable (the network
+   needs a DHCP server); a Pi can also use Wi-Fi once set up. It also works with no network at all: every app
+   starts, the network apps say so, and plugging the cable in later brings the network up.
+5. **The first boot is slower** on both boards, because the system grows its storage to fill the card.
+   **RW20, on a 128 GB card:** about **3 minutes** before the launcher appears; later boots are fast.
+   What you will see: the two LEDs
    flash for the first few seconds; after about 8 seconds the screen comes on and boot
    text scrolls; it pauses a little (around 11 seconds) at "starting udevd"; then the
    unit names itself (`arca-` plus four random hex digits; "arca" is the project's
    codename and shows up in names like this) and spends about 2 minutes 20 seconds
    growing its storage to fill the card, with little on screen. After that it starts the
    network. With no DHCP server it waits about 15 seconds, then carries on without it.
-   The launcher is up at about 3 minutes. A smaller card grows faster. [unverified: times
-   on cards other than 128 GB]
+   The launcher is up at about 3 minutes. A smaller card grows faster. **Pi:** the first-boot
+   timings are unmeasured. [unverified: times on RW20 cards other than 128 GB]
+   What the LEDs mean on an RW20: [`boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view`](boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view).
 6. The launcher appears: a grid of tiles. Tap one to start it. Leaving an app returns to
    the launcher.
 7. If the status line says **NOT CALIBRATED**, open Control Panel, **Input**,
@@ -61,7 +79,7 @@ which is also its power (PoE).
 
 Besides touch, a USB keyboard, mouse and Xbox 360 controller work in the launcher, the
 Control Panel and the games (arrows, Enter/Space, Esc/Backspace to go back). The unit's USB
-port is micro-USB, so you need a micro-USB-to-USB (OTG) adapter and/or a USB hub. An Xbox
+port on an RW20 is micro-USB, so you need a micro-USB-to-USB (OTG) adapter and/or a USB hub; a Pi has full-size ports. An Xbox
 controller needs a **powered** hub.
 
 Games have no on-screen menu button: **hold two fingers on the screen for a second** to pause (or Start / Esc); a hint says so.
@@ -70,19 +88,21 @@ Games have no on-screen menu button: **hold two fingers on the screen for a seco
 
 | Tile | What it is |
 |---|---|
-| Snake, Tetris, Pong, Brick Breaker, SameGame, Frogger, Office Runner, Tap-a-Theremin | Games. They take touch, keyboard and pad. Scores are kept. Tap-a-Theremin is a touch instrument, not a game: slide a finger to change the pitch. |
+| Snake, Tetris, Pong, Brick Breaker, SameGame, Frogger, Office Runner (a platformer), Tap-a-Theremin | Games. They take touch, keyboard and pad. Scores are kept. Tap-a-Theremin is a touch instrument, not a game: slide a finger to change the pitch. |
 | Retro | Classic consoles and computers, run by libretro emulators: pick a system, then a game from your own files. **No games or BIOS images are included.** Open the pause menu with Select+Start on a pad (the twelfth function key on a keyboard): disk swap, save state, load state, quit. **Save states are experimental and do not always work:** try save and load with that emulator and that game first, and do not rely on them. Setup and per-system options: [`retro/README.md`](retro/README.md). Enterprise 128, ZX Spectrum and Commodore 64 are not in the image and are built from source: [`retro/README.md`](retro/README.md#cores-not-in-the-image). |
-| Ludfin, Ludkino | A music player for your own Jellyfin server: browse albums, artists, playlists, genres and songs, search, keep a queue, save playlists. Sign in on the app's own screen (server address, user, password; the unit keeps a token, not the password). Music stops when you leave the app. NOW PLAYING shows the source format (container, codec, bit depth, sample rate, channels, bitrate); song rows carry an icon of their format (FLAC, MP3, WMA and others; a plain page for any other), and the queue marks the playing song with a green triangle. Keys: Tab or pad RB next pane, Shift+Tab or LB previous; arrows only inside a pane; Enter, Space or A activates; Esc, Backspace or B goes back; on NOW PLAYING Left and Right seek 10 s; Shift+Up and Shift+Down reorder the queue; PgUp and PgDn page lists. A genre opens its tracks, with PLAY ALL and ADD ALL TO PLAYLIST. On search results, PLAY ALL and ADD ALL TO PLAYLIST expand album and artist hits (a search matching one artist shows its albums, which count too) to their tracks in hit order, duplicates dropped; at most LIST LENGTH tracks are queued or added (banners FIRST n QUEUED and FIRST n TRACKS ONLY). Adding tracks already in a playlist asks ADD ANYWAY, SKIP EXISTING (offered when only some are in it) or CANCEL. Media keys from a paired Bluetooth speaker (play, pause, next; an Amazon Echo sends its voice command "stop" as pause) work in the app; previous, fast-forward and rewind are [unverified] on hardware. Settings: LIST LENGTH sets the longest queue, track list, search result set and saved playlist (500, the default, 100 or 200); TAP picks what tapping a song does (REPLACE QUEUE, the default, ADD AND PLAY, or ADD ONLY); VISU FLASH (off by default) lets a detected beat brighten the visualiser and thicken its wave; FILE TAGS (off by default) reads the first 64 KB (up to 128 KB) of the playing file to show conductor, work, performers (WITH) and album artist, year and genres under the seek bar on NOW PLAYING. A server that ignores the partial request is marked SERVER REFUSED and gets no more until FILE TAGS is switched off and on; names in CJK scripts show as boxes (no glyphs in the font). The VISU button on NOW PLAYING opens a full-screen music visualiser (moving colour patterns that react to the music, scenes changing every 15 to 19 seconds); a tap moves to the next scene, Esc, Backspace or pad B returns (so does holding two fingers on the panel for one second, as its on-screen hint says), and the screen stays lit only while it is open and music plays. Credits: the visualiser pays tribute to Ryan Geiss's Geiss (https://github.com/geissomatik/geiss), and the sound enhancer to Adrian Iosif's Winamp Enhancer, which gave us the idea. VOL- and VOL+ sit at the end of the NOW PLAYING and QUEUE button rows. Ludkino is the video player for the same server: the screen stays lit while a video plays and blanks as usual when it is paused or idle, and media keys from a paired Bluetooth speaker pause and resume. |
+| Ludfin, Ludkino | A music player for your own Jellyfin server: browse albums, artists, playlists, genres and songs, search, keep a queue, save playlists. Sign in on the app's own screen (server address, user, password; the unit keeps a token, not the password). Music stops when you leave the app. NOW PLAYING shows the source format (container, codec, bit depth, sample rate, channels, bitrate); song rows carry an icon of their format (FLAC, MP3, WMA and others; a plain page for any other), and the queue marks the playing song with a green triangle. Keys: Tab or pad RB next pane, Shift+Tab or LB previous; arrows only inside a pane; Enter, Space or A activates; Esc, Backspace or B goes back; on NOW PLAYING Left and Right seek 10 s; Shift+Up and Shift+Down reorder the queue; PgUp and PgDn page lists. On the home screen B, Start and Esc open an EXIT? dialog, and inside that dialog they cancel it. A genre opens its tracks, with PLAY ALL and ADD ALL TO PLAYLIST. On search results, PLAY ALL and ADD ALL TO PLAYLIST expand album and artist hits (a search matching one artist shows its albums, which count too) to their tracks in hit order, duplicates dropped; at most LIST LENGTH tracks are queued or added (banners FIRST n QUEUED and FIRST n TRACKS ONLY). Adding tracks already in a playlist asks ADD ANYWAY, SKIP EXISTING (offered when only some are in it) or CANCEL. Media keys from a paired Bluetooth speaker (play, pause, next; an Amazon Echo sends its voice command "stop" as pause) work in the app; previous, fast-forward and rewind are [unverified] on hardware. Settings: LIST LENGTH sets the longest queue, track list, search result set and saved playlist (500, the default, 100 or 200); TAP picks what tapping a song does (REPLACE QUEUE, the default, ADD AND PLAY, or ADD ONLY); VISU FLASH (off by default) lets a detected beat brighten the visualiser and thicken its wave; FILE TAGS (off by default) reads the first 64 KB (up to 128 KB) of the playing file to show conductor, work, performers (WITH) and album artist, year and genres under the seek bar on NOW PLAYING. A server that ignores the partial request is marked SERVER REFUSED and gets no more until FILE TAGS is switched off and on; names in CJK scripts show as boxes (no glyphs in the font). The VISU button on NOW PLAYING opens a full-screen music visualiser (moving colour patterns that react to the music, scenes changing every 15 to 19 seconds); a tap moves to the next scene, Esc, Backspace or pad B returns (so does holding two fingers on the panel for one second, as its on-screen hint says), and the screen stays lit only while it is open and music plays. Credits: the visualiser pays tribute to Ryan Geiss's Geiss (https://github.com/geissomatik/geiss), and the sound enhancer to Adrian Iosif's Winamp Enhancer, which gave us the idea. VOL- and VOL+ sit at the end of the NOW PLAYING and QUEUE button rows. Ludkino is the video player for the same server: the screen stays lit while a video plays and blanks as usual when it is paused or idle, and media keys from a paired Bluetooth speaker pause and resume. |
 | Terminal | A text login on the unit's screen. Root needs a password first (section 5). |
-| Pictures | A picture frame: a slideshow (INTERVAL, ORDER, FILL) of pictures kept on the unit at panel size, because the originals are not kept. LIBRARY imports from a USB stick or from a photo album on your Jellyfin server (the saved Ludfin sign-in is used), views all pictures as a grid and deletes one or all. The screen stays lit during the slideshow only. Files opens a .jpg or .png in it. |
+| Files | A two-pane file manager over the unit's data, games and audio folders and USB sticks: copy, move, delete, rename, make a folder, and open a text file, .jpg or .png. |
+| Pictures | A picture frame: a slideshow (INTERVAL, ORDER, FILL) of pictures kept on the unit as copies sized to cover the screen (the originals are not kept). LIBRARY imports from a USB stick or from a photo album on your Jellyfin server (the saved Ludfin sign-in is used), views all pictures as a grid and deletes one or all. The screen stays lit during the slideshow only.  |
 | Clock | A full-screen clock with date, a daily alarm, a timer, and night dimming; the tap menu also picks the digits (7-SEG or a plain TEXT font). Alarm and timer run only while the Clock is on screen. The screen stays lit. |
 | Control Panel, VNC Client | Settings and tests for the unit itself; shows another computer's screen (both section 4). |
 | ScummVM | Runs classic point-and-click adventures. **No game data is included.** |
 
-**ScummVM games: you bring your own.** There is no on-screen way to add them yet, and
-USB thumb drives are not supported yet (on the roadmap). The only route today is a copy
-over SSH (section 5), for example `scp -r <game-folder> root@<ip>:/home/root/data/games/<game-folder>/`,
-then **Add Game** in ScummVM's own launcher; backup item **ScummVM games** copies only that folder. Copy with `scp` or an SFTP client
+**ScummVM games: you bring your own.** USB sticks work (the Files app lists them): copy a game folder
+from a stick into the games folder with **Files**, then **Add Game** in ScummVM's own launcher.
+[unverified: that exact route end to end on the current image; the games folder is
+`/home/root/data/games`] The other route is a copy over SSH (section 5), for example
+`scp -r <game-folder> root@<ip>:/home/root/data/games/<game-folder>/`; backup item **ScummVM games** copies only that folder. Copy with `scp` or an SFTP client
 (`sftp://root@<ip>/...`), not a file manager's `fish://` mode: fish writes byte by byte and
 the copy crawls with the CPU at 100%. Free, legal games (Beneath a Steel Sky, Flight of the
 Amazon Queen and others) are listed at <https://www.scummvm.org/games/>; prefer the floppy
@@ -146,16 +166,20 @@ refuses with a warning.
 
 ## 6. Updating
 
-There is no update mechanism yet. **To update, flash the new image to the card again.**
+**Two ways to update in place.** On the unit: Control Panel, **Update** (section 4) checks for a newer release, then
+downloads, verifies, backs up and applies it and reboots; it is shown only on a unit that has been provisioned with `arca-update`.
+From a PC over SSH: `./provision.sh <ip>` backs up the unit's state, installs and reboots (developers: [DEVELOPING.md](DEVELOPING.md)).
+
+**Or flash the new image to the card again.**
 ⚠️ A re-flash wipes everything on the card: **high scores, touch calibration, settings,
 the SSH password and keys, and ScummVM games and saves.** Copy what you want to keep off
-the unit first (over SSH, from `/home/root/data`).
+the unit first (over SSH, from `/home/root/data`), or use Control Panel, **Backup**, to a USB stick.
 
 ## 7. Troubleshooting
 
 | Symptom | Try |
 |---|---|
-| Blank screen just after power-up | Normal for the first 8 seconds. The first boot on a large card takes about 3 minutes. If it lasts much longer, see the LED table below, then re-flash the card and check the download's checksum. |
+| Blank screen just after power-up | Normal for the first 8 seconds on an RW20. Its first boot on a large card takes about 3 minutes (Pi: unmeasured). If it lasts much longer, see the RW20 LED section below (an RW20 only), then re-flash the card and check the download's checksum. |
 | Does not boot from the new card | Re-seat the card and re-flash it. Put the original card back to confirm the unit itself is fine. |
 | Touch is off | Control Panel, **Input**, **CALIBRATE**. |
 | Cannot find the unit on the network | Check the Control Panel **Network** page, or your router's device list for `arca-xxxx`. The unit needs a DHCP server. |
@@ -165,35 +189,10 @@ the unit first (over SSH, from `/home/root/data`).
 | Silent | Control Panel, **Audio**: check the output device and press TEST. |
 | Go back to the original software | Power off and put the original card back. |
 
-### What the two LEDs mean
+### RW20: the two LEDs
 
-The LEDs report boot progress before Linux starts. A good cold boot: green at power-on,
-yellow then red at 1 second, green at 2, off at 3 (the card answered), red blinks twice,
-green blinks twice and stays on, off at about 5, dark until the screen comes on at about 8
-seconds and the LEDs turn amber (both lit at half brightness). The **last LED state shows where
-a failed boot stopped**:
-
-| LED | Meaning |
-|---|---|
-| dark from the start | The first boot stage never ran: the card's boot files are missing or unreadable. |
-| red, then red + green | Early boot is working. Staying red means the memory test failed. |
-| red + green, steady | Stuck before handing over: the boot loader file is missing or unreadable. |
-| red blinking, twice a second | A failure was detected in early boot. |
-| green, steady | Waiting for the card, or the card does not answer. |
-| dark (after the flashes) | Loading the system failed or hung. |
-| yellow blinking, twice a second | Nothing could boot: neither the system file nor its fallback loaded. |
-
-Source: `SYSTEM_ANALYSIS.md` section 4.7, "Reading a failed boot by the two side LEDs", and
-`uboot/BUILD.md`, "Boot-progress LEDs".
-
-Once the system is running: a **red LED with a red square on screen** means the processor
-is over temperature (the monitor service lights it until it cools). The Control Panel
-**LED** page can switch the LEDs off or change their brightness, and some games blink the
-LEDs for feedback.
-
-A **red square, flashing red screen edges and LED** mean the USB port is overloaded (devices
-drop and reconnect every few seconds): unplug some or use a powered hub; it clears by itself
-30 s after the overload stops. If USB stays dead, unplug the unit's power (a reboot is not enough).
+The LED states during boot, what a failed boot's last state means, and the red-LED warnings (over temperature, USB overload) are in
+[`boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view`](boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view). A Pi has no such LEDs.
 
 ## Licence and source
 

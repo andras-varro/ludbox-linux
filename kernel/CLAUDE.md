@@ -1,9 +1,9 @@
-# kernel/ — our Linux 7.3.4 image, its patches and its drivers
+# kernel/ — our Linux 7.3.4 image for the Steelcase RoomWizard RW20, its patches and its drivers
 
 Everything that goes **into the kernel image** lives here: the source patches, the device-tree changes,
 the build script, and the out-of-tree driver work. The walkthrough and the working notes are
 [`README.md`](README.md). Facts about the device, including what the vendor kernel does, go in
-`SYSTEM_ANALYSIS.md` (policy and dropped-driver table: [§7](../SYSTEM_ANALYSIS.md#7-kernel-policy)).
+`SYSTEM_ANALYSIS.md` (policy and dropped-driver table: [§7](../SYSTEM_ANALYSIS.md#7-kernel-policy)); the Pi 4 kernel is `rpi4/`.
 Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
 
 ## Rules before the first edit
@@ -21,7 +21,7 @@ Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
 - ⚠️ **Modules load only on the image built by the same script and config**: vermagic is `7.3.4` (`LOCALVERSION_AUTO` off) and
   `MODVERSIONS` is on, so any change to a patch or the config means rebuilding every module.
 - ⚠️ **A kernel change is proven only by booting it**, and writing `uImage-system` has its undo costs in
-  `lib/CLAUDE.md`. Take a verified backup of the *running* image first. `ssh … reboot` of a unit under test works and is
+  [`boards/rw20/SYSTEM.md`](../boards/rw20/SYSTEM.md#what-a-boot-path-write-costs-to-undo). Take a verified backup of the *running* image first. `ssh … reboot` of a unit under test works and is
   authorised when the operator has named the unit; otherwise ask the operator to reboot and name the unit.
 - **Reading the vendor binary beats guessing.** The vendor kernel's `/proc/kallsyms` against our
   `System.map`, compared per-function by size, names every function the vendor patched. The method is
@@ -30,6 +30,6 @@ Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
 - `tools/` holds **userspace** probes built for the device (`-static`, no idiv). They are not kernel
   code, so `native_apps/check-arm-safe.sh` applies to them too. `drivers/<name>/` holds out-of-tree
   modules, built by `build-modules.sh` against our image's tree and loadable only on our image.
-- Raspberry Pi 4 kernel: `kernel/rpi4/` (`build-image.sh`, `linux.hash`, `arca.config`); its firmware is not in `3rdparty/`, it is fetched by sha256 pin from `rootfs/board/rpi4/firmware.list` (`fetch-firmware.sh`).
+- The Raspberry Pi 4 kernel is a separate tree with its own rules: [`rpi4/CLAUDE.md`](rpi4/CLAUDE.md).
 - `3rdparty/<vendor>/<subsystem>/` holds **unmodified** vendor blobs (firmware), each beside its licence
   text and a `README.md` with measured provenance. Never edit or compress one; replace it from upstream.

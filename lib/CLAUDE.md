@@ -5,7 +5,7 @@ The sourced-not-executed shell libraries, and the repo-root script that drives t
 
 These live at the top level because the component build scripts
 source `arca-bundle.sh` on the *write* side while the image installer (`rootfs/commission-offline.sh`) reads it, and every SSH-using script sources
-`arca-ssh.sh`. Device facts are in `SYSTEM_ANALYSIS.md`; open work in
+`arca-ssh.sh`. Device facts are in `SYSTEM_ANALYSIS.md` (cross-board) and `boards/<id>/`; open work in
 `IMPROVEMENT_PLAN.md`; how to author the rules file these libraries parse is in
 `device-files/CLAUDE.md`.
 
@@ -61,7 +61,7 @@ probe. There used to be eight, already drifted into three wordings of one messag
 ## Partitions: position, never UUID
 
 ⚠️ **Never identify a partition by filesystem UUID.** A UUID is assigned at mkfs time, so it names one
-*card*: units are mkfs'd independently at the factory and two Steelcase RoomWizards on identical firmware share
+*card*: units are mkfs'd independently at the factory (or by the card-image builder) and two units on identical firmware share
 **none** of their four UUIDs. Nothing on the device consumes one either — `root=/dev/mmcblk0p3` and
 the partition numbers in `/etc/fstab` are both by position.
 
@@ -80,24 +80,14 @@ them. Use `arca_check_card_mounts`; its negative half —
 "a rootfs where `log` was expected means the partitions are in the wrong order" — is the half that
 catches the mistake that makes every later path resolve under the wrong tree.
 
-Measurements: `SYSTEM_ANALYSIS.md#42-partitions`.
+Measurements (RW20): `SYSTEM_ANALYSIS.md#42-partitions`.
+
+**The Pi card has the same roles: read, not measured on a card.** Both boards are written by `rootfs/make-card-image.sh` from the one `ARCA_LAYOUT`; `rootfs/board/rpi4/boot/cmdline.txt` has `root=/dev/mmcblk0p3` (p3 root by position), and the shared `rootfs/board/arca/overlay/etc/fstab` mounts `/dev/mmcblk0p2` on `/home/root/log` (p2 log). Whether the `rpi4` build uses that shared overlay unchanged and the layout on a flashed Pi card were not read off a card: **[inferred]**, probe a Pi card before relying on it. The `p1` content differs (FAT firmware, no `mlo`/`u-boot`); the file names in the p1 sentence above are the RW20's.
 
 ## p1: what writing it costs
 
-There is **no boot-time MD5 check** of the kernel and no signing — the only gate on `uImage-system` is
-its uImage header + data CRC, which `mkimage` writes when `kernel/build-image.sh` packages our image.
-U-Boot has no `saveenv`, so the environment cannot be persisted or corrupted.
-A script may write `/dev/mtd*`, `mlo`, `u-boot.bin`, `ctrlblock.bin` or `uImage-system` of a unit: a scripted write lands on every unit it
-runs on, so state each undo cost first (`SYSTEM_ANALYSIS.md#what-a-boot-path-write-costs-to-undo`); writing NAND (`mtd0`) is best avoided.
-Today `rootfs/make-card-image.sh` formats and fills the p1 of an image **file** it created itself (it refuses a
-block device), with our own `MLO`, `u-boot.img` and kernel; no vendor file is ever copied. Stage experimental kernels under a *new* filename.
-
-**Only our own kernel image is supported.** No script installs it yet: installing it is a manual operator step
-(`kernel/README.md`), preceded by a verified backup of the *running* image. A script that does so takes that backup first and
-stages under a new name where it can. Tag `last-vendor-kernel` is the last tree that carried the deleted vendor-kernel byte patch.
-
-Observe all of the above and JTAG never comes up. Detail and recovery procedure:
-`SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`.
+Never write a unit's p1 or `/dev/mtd*` without stating the undo cost first, and take a verified backup of the *running* image before a kernel install.
+The RW20 costs and recovery: [`boards/rw20/SYSTEM.md#p1-what-writing-it-costs`](boards/rw20/SYSTEM.md#p1-what-writing-it-costs); the Pi's p1 is plain FAT firmware, `boards/rpi4/README.md`.
 
 ## The plan compiler
 
@@ -155,7 +145,7 @@ layout lives in **`arca-bundle.sh`** and nowhere else: `<dir>/root/<device-path>
 - ⚠️ **And it refuses to publish vendor firmware** — any entry whose basename is `uImage*`, `mlo`,
   `u-boot*` or `ctrlblock*`. Matched on the basename, not a path, because p1 is not a bundle path at
   all: a staged copy would arrive at some invented location. `uImage-system` is a 5.2 MB Steelcase
-  binary and this repo is meant to be published. `usb_host`'s `--bundle` carries its *built*
+  binary (RW20) and this repo is meant to be published. `usb_host`'s `--bundle` carries its *built*
   artifacts only.
 - ⚠️ **A new staged file is a licence decision, and `LICENSE.md` is where it is recorded.** Ask whether
   the file is *ours*: `scummremastered.zip`, `gui-icons.dat` and `vkeybd_arca.zip` are all
