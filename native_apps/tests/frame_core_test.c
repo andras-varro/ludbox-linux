@@ -255,7 +255,7 @@ static void test_store(void)
     unlink("/tmp/fc_st.jpg");
 
     /* fits, orientation 1: byte-identical */
-    int rc = frame_store("/tmp/fc_src.jpg", "/tmp/fc_st.jpg", 64, 64, 0, &in);
+    int rc = frame_store("/tmp/fc_src.jpg", "/tmp/fc_st.jpg", 32, 32, 0, &in);
     size_t n = 0; uint8_t *got = slurp("/tmp/fc_st.jpg", &n);
     CHECK(rc == FRAME_OK && got && n == j.n && memcmp(got, j.b, n) == 0, "fitted jpeg not copied unchanged rc=%d n=%zu", rc, n);
     CHECK(in.src_w == 64 && in.src_h == 32 && in.out_w == 64 && in.out_h == 32 && in.out_bytes == (long)j.n && in.orient == 1, "store info");
@@ -273,14 +273,14 @@ static void test_store(void)
     /* orientation 6: goes through import, dimensions swap */
     insert_exif(&j, 2, 6, 0);
     write_file("/tmp/fc_src.jpg", j.b, j.n);
-    rc = frame_store("/tmp/fc_src.jpg", "/tmp/fc_st.jpg", 64, 64, 0, &in);
+    rc = frame_store("/tmp/fc_src.jpg", "/tmp/fc_st.jpg", 32, 32, 0, &in);
     CHECK(rc == FRAME_OK && in.out_w == 32 && in.out_h == 64 && in.orient == 6, "rotated store rc=%d %dx%d o=%d", rc, in.out_w, in.out_h, in.orient);
 
     /* PNG goes through import */
     buf_t pn = {0};
     stbi_write_png_to_func(buf_put, &pn, 64, 32, 3, rgb, 64 * 3);
     write_file("/tmp/fc_src.png", pn.b, pn.n); free(pn.b);
-    rc = frame_store("/tmp/fc_src.png", "/tmp/fc_st.jpg", 64, 64, 0, &in);
+    rc = frame_store("/tmp/fc_src.png", "/tmp/fc_st.jpg", 32, 32, 0, &in);
     got = slurp("/tmp/fc_st.jpg", &n);
     CHECK(rc == FRAME_OK && got && n > 2 && got[0] == 0xFF && got[1] == 0xD8, "png store rc=%d", rc);
     free(got); unlink("/tmp/fc_src.png");
@@ -306,8 +306,15 @@ static void test_cover_fill(void)
     frame_cover_size(3000, 4000, 800, 480, &w, &h); CHECK(w == 768 && h == 1024, "cover portrait %dx%d", w, h);
     frame_cover_size(400, 300, 800, 480, &w, &h);   CHECK(w == 400 && h == 300, "cover never enlarges %dx%d", w, h);
     frame_cover_size(1000, 200, 800, 480, &w, &h);  CHECK(w == 1000 && h == 200, "cover keeps a small side %dx%d", w, h);
-    frame_cover_size(4000, 3000, 1920, 1200, &w, &h); CHECK(w == 1600 && h == 1200, "cover 4:3 on 1920x1200 %dx%d", w, h);
-    frame_cover_size(6000, 4000, 1920, 1200, &w, &h); CHECK(w == 1800 && h == 1200, "cover 3:2 on 1920x1200 %dx%d", w, h);
+    /* A large screen's copy must still COVER it, or fill enlarges it by nearest neighbour (measured on a Pi at 1920x1200: a
+     * screen-sized cap stored 4:3 photos at 1600x1200 and portraits at 904x1200, and both showed blocky). */
+    frame_cover_size(4000, 3000, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 1440, "cover 4:3 on 1920x1200 %dx%d", w, h);
+    frame_cover_size(6000, 4000, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 1280, "cover 3:2 on 1920x1200 %dx%d", w, h);
+    frame_cover_size(1920, 2550, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 2550, "portrait source covers 1920x1200 as is %dx%d", w, h);
+    frame_cover_size(2160, 3840, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 3413, "9:16 phone shot covers 1920x1200 %dx%d", w, h);
+    /* large screen: the stored copy has at most FRAME_MAX_AREA_X x the screen's pixels (4 x 2304000 = 9216000) */
+    frame_cover_size(12000, 1200, 1920, 1200, &w, &h); CHECK((long)w * h <= 9216000L && (long)w * h >= 9123840L && h < 1200 && 99 * h <= 10 * w && 10 * w <= 101 * h, "panorama scaled to the area cap, aspect kept %dx%d", w, h);
+    frame_cover_size(4800, 1200, 1920, 1200, &w, &h); CHECK(w == 4800 && h == 1200, "1:4 panorama under the area cap is unchanged %dx%d", w, h);
     frame_cover_size(8000, 1000, 480, 800, &w, &h);   CHECK(w == 1024 && h == 128, "portrait RW20 keeps the small cap %dx%d", w, h);
     frame_cover_size(6000, 1000, 800, 480, &w, &h); CHECK(w == 1024 && h == 171, "cover capped at 1024 %dx%d", w, h);
     frame_fill_geom(800, 600, 800, 480, &fw, &fh, &cx, &cy); CHECK(fw == 800 && fh == 600 && cx == 0 && cy == 60, "crop of a cover copy %d %d %d %d", fw, fh, cx, cy);
@@ -328,11 +335,106 @@ static void test_cover_fill(void)
     rgb = quad_rgb(32, 24); jpeg_of(rgb, 32, 24, &j); free(rgb);       /* a smaller (old fit-size) copy */
     write_file("/tmp/fc_src.jpg", j.b, j.n); free(j.b);
     CHECK(frame_load_mode("/tmp/fc_src.jpg", buf, 64, 32, 64, FRAME_FILL_ALL, NULL) == FRAME_OK && buf[16 * 64 + 1] != 0 && buf[31 * 64 + 63] != 0 && buf[0] != 0, "small copy not enlarged to fill");
-    CHECK(frame_load_mode("/tmp/fc_src.jpg", buf, 64, 32, 64, FRAME_FILL_OFF, NULL) == FRAME_OK && buf[16 * 64 + 1] == 0 && buf[16 * 64 + 32] != 0, "small copy fit: unscaled and centred");
+    CHECK(frame_load_mode("/tmp/fc_src.jpg", buf, 64, 32, 64, FRAME_FILL_OFF, NULL) == FRAME_OK && buf[16 * 64 + 1] == 0 && buf[16 * 64 + 32] != 0, "small copy fit: enlarged and centred");
+}
+
+/* horizontal gradient 0..255 across w pixels */
+static uint8_t *grad_rgb(int w, int h)
+{
+    uint8_t *p = malloc((size_t)w * h * 3);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            memset(p + ((size_t)y * w + x) * 3, x * 255 / (w - 1), 3);
+    return p;
+}
+
+/* fit: a stored copy smaller than the screen in both directions is enlarged to its fit size (400x300 -> 640x480 on
+ * 800x480), centred with 80 px bars left and right, and its in-between pixels are bilinear (on the source ramp). */
+static void test_fit_enlarge(void)
+{
+    uint8_t *rgb = grad_rgb(400, 300);
+    buf_t j; jpeg_of(rgb, 400, 300, &j); free(rgb);
+    write_file("/tmp/fc_fit.jpg", j.b, j.n); free(j.b);
+    CHECK(frame_load_mode("/tmp/fc_fit.jpg", buf, 800, 480, 800, FRAME_FILL_OFF, NULL) == FRAME_OK, "fit enlarge: load");
+    const uint32_t *row = buf + 240 * 800;
+    CHECK(row[0] == 0 && row[79] == 0 && row[720] == 0 && row[799] == 0, "fit enlarge: bars not black");
+    CHECK((row[100] & 255) != 0 && (row[600] & 255) != 0, "fit enlarge: picture black at x=100");
+    int bad = 0;
+    for (int x = 80; x < 720; x++) {
+        double sx = ((x - 80) + 0.5) * 400.0 / 640.0 - 0.5;   /* source position of this output column (pixel centres) */
+        double want = sx * 255.0 / 399.0, d = (double)(row[x] & 255) - want;
+        if (d < 0) d = -d;
+        if (d > 3.0) bad++;
+    }
+    CHECK(bad == 0, "fit enlarge: %d columns off the bilinear ramp", bad);
+}
+
+/* row y of buf: adjacent-pixel statistics (red channel) */
+static void row_stats(int y, int w, int stride, int *equal, int *maxstep, int *falls)
+{
+    *equal = *maxstep = *falls = 0;
+    for (int x = 1; x < w; x++) {
+        int a = (buf[y * stride + x - 1] >> 16) & 255, b = (buf[y * stride + x] >> 16) & 255;
+        if (a == b) (*equal)++;
+        if (b < a - 2) (*falls)++;
+        if (abs(b - a) > *maxstep) *maxstep = abs(b - a);
+    }
+}
+
+static void test_enlarge(void)
+{
+    int w, h;
+    frame_import_size(400, 300, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 1440, "enlarge 400x300 on 1920x1200 %dx%d", w, h);
+    frame_import_size(400, 300, 800, 480, &w, &h);   CHECK(w == 800 && h == 600, "enlarge 400x300 on RW20 %dx%d", w, h);
+    frame_import_size(1000, 200, 800, 480, &w, &h);  CHECK(w == 1024 && h == 205, "enlarged thin strip, RW20 cap %dx%d", w, h);
+    frame_import_size(4000, 3000, 800, 480, &w, &h); CHECK(w == 800 && h == 600, "RW20 downscale unchanged %dx%d", w, h);
+    frame_import_size(6000, 1000, 800, 480, &w, &h); CHECK(w == 1024 && h == 171, "RW20 cap unchanged %dx%d", w, h);
+    frame_import_size(8000, 1000, 480, 800, &w, &h); CHECK(w == 1024 && h == 128, "RW20 portrait cap unchanged %dx%d", w, h);
+    frame_import_size(12000, 1200, 1920, 1200, &w, &h); CHECK(w == 9600 && h == 960, "panorama at the area cap %dx%d", w, h);
+    frame_import_size(1920, 1200, 1920, 1200, &w, &h); CHECK(w == 1920 && h == 1200, "exact fit unchanged %dx%d", w, h);
+    frame_cover_size(400, 300, 800, 480, &w, &h);    CHECK(w == 400 && h == 300, "frame_cover_size itself still never enlarges %dx%d", w, h);
+
+    frame_info_t in;
+    uint8_t *rgb = grad_rgb(40, 30);
+    buf_t j; jpeg_of(rgb, 40, 30, &j); free(rgb);
+    write_file("/tmp/fc_src.jpg", j.b, j.n); free(j.b);
+
+    /* a thumbnail is not enlarged */
+    CHECK(frame_import("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 160, 120, 0, &in) == FRAME_OK && in.out_w == 40 && in.out_h == 30, "thumbnail enlarged to %dx%d", in.out_w, in.out_h);
+
+    /* the library copy is enlarged and smooth */
+    CHECK(frame_import_cover("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 160, 120, 0, &in) == FRAME_OK && in.out_w == 160 && in.out_h == 120, "library copy %dx%d", in.out_w, in.out_h);
+    CHECK(frame_load("/tmp/fc_out.jpg", buf, 160, 120, 160, NULL) == FRAME_OK, "load enlarged");
+    int eq, ms, fl;
+    row_stats(60, 160, 160, &eq, &ms, &fl);
+    CHECK(eq < 40, "enlarged gradient has %d of 159 repeated pixel pairs (blocks)", eq);
+    CHECK(ms <= 8 && fl == 0, "enlarged gradient: biggest step %d, falls %d", ms, fl);
+
+    /* a small jpeg is not stored as it is */
+    unlink("/tmp/fc_st.jpg");
+    CHECK(frame_store("/tmp/fc_src.jpg", "/tmp/fc_st.jpg", 160, 120, 0, &in) == FRAME_OK && in.out_w == 160 && in.out_h == 120, "store enlarges %dx%d", in.out_w, in.out_h);
+    unlink("/tmp/fc_st.jpg");
+
+    /* a clipped overshoot: sharp edge stays inside 0..255 and bands do not wrap */
+    uint8_t *q = quad_rgb(16, 12);
+    buf_t k; jpeg_of(q, 16, 12, &k); free(q);
+    write_file("/tmp/fc_src.jpg", k.b, k.n); free(k.b);
+    CHECK(frame_import_cover("/tmp/fc_src.jpg", "/tmp/fc_out.jpg", 64, 48, 0, &in) == FRAME_OK && in.out_w == 64 && in.out_h == 48, "quad enlarge");
+    CHECK(frame_load("/tmp/fc_out.jpg", buf, 64, 48, 64, NULL) == FRAME_OK && near_col(buf[5 * 64 + 5], COL[0], 60) && near_col(buf[42 * 64 + 58], COL[3], 60), "quad enlarged quadrants wrong");
+
+    /* the display fallback: an old small copy filled over a screen is interpolated, not repeated */
+    rgb = grad_rgb(16, 10);
+    jpeg_of(rgb, 16, 10, &j); free(rgb);
+    write_file("/tmp/fc_src.jpg", j.b, j.n); free(j.b);
+    CHECK(frame_load_mode("/tmp/fc_src.jpg", buf, 32, 20, 32, FRAME_FILL_ALL, NULL) == FRAME_OK, "fallback load");
+    row_stats(10, 32, 32, &eq, &ms, &fl);
+    CHECK(eq < 8, "fallback 2x: %d of 31 repeated pairs (nearest neighbour)", eq);
+    CHECK(ms <= 24 && fl == 0, "fallback 2x: biggest step %d, falls %d", ms, fl);
 }
 
 int main(void)
 {
+    test_enlarge();
     test_orientations();
     test_fit();
     test_antialias();
@@ -341,6 +443,7 @@ int main(void)
     test_load_bars();
     test_store();
     test_cover_fill();
+    test_fit_enlarge();
     unlink("/tmp/fc_src.jpg"); unlink("/tmp/fc_out.jpg"); unlink("/tmp/fc_bad.jpg");
     printf("%s: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails ? 1 : 0;

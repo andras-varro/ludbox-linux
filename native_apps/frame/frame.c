@@ -349,7 +349,7 @@ static void import_items(int *imported, int *failed, bool *cancelled)
             signal(SIGTERM, SIG_DFL);
             signal(SIGINT, SIG_DFL);
             int rc = g_job_jf ? jf_fetch_one(g_items[i].id, g_items[i].key, dst)
-                             : frame_import(g_items[i].src, dst, SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT, 0, NULL);
+                             : frame_import_cover(g_items[i].src, dst, SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT, 0, NULL);
             if (rc == 0) make_thumb(g_items[i].key);
             _exit(rc == 0 ? 0 : 1);
         }
@@ -967,12 +967,13 @@ static void grid_load_page(const Lib *l, const FrameGrid *g, int page, uint32_t 
         int i = frame_grid_index(g, page, s);
         char rel[160], path[300];
         if (i < 0) continue;
-        /* A tile larger than the stored 160x120 thumbnail is decoded from the picture itself (area-averaged down): sharp, and the
-         * thumbnail files stay one size on disk for both boards. */
+        /* A tile larger than the stored 160x120 thumbnail is decoded from the picture itself: sharp, and the thumbnail files stay
+         * one size on disk for both boards.  Fit mode scales the WHOLE picture into the tile (letterboxed); frame_load does not
+         * scale, so it showed a tile-sized piece of the middle of the picture. */
         if (g_tw > FRAME_THUMB_W) snprintf(rel, sizeof rel, "%s", l->name[i]);
         else if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
         snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
-        frame_load(path, t, g_tw, g_th, g_tw, NULL);
+        frame_load_mode(path, t, g_tw, g_th, g_tw, 0, NULL);
     }
 }
 

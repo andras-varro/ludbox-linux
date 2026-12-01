@@ -174,23 +174,57 @@ static void fit(int ow, int oh, int mw, int mh, int *dw, int *dh)
     *dw = (int)w; *dh = (int)h;
 }
 
-/* Cover size: scale so the copy covers sw x sh (the relatively shorter edge reaches the screen), never
- * enlarged, neither side above FRAME_MAX_W/H, or FRAME_MAX_SMALL on a screen of 800x480 pixels or fewer (a very wide picture then no longer covers; the display
- * step's fill upscales that case). */
-void frame_cover_size(int ow, int oh, int sw, int sh, int *dw, int *dh)
+/* Cover size: scale so the copy covers sw x sh (the relatively shorter edge reaches the screen), never enlarged.
+ * On a screen of 800x480 pixels or fewer neither side may exceed FRAME_MAX_SMALL.  On a larger one the copy's AREA may not
+ * exceed FRAME_MAX_AREA_X x sw*sh: a larger cover is scaled down, aspect kept.  Why an area and not a side: a per-side cap made
+ * extreme panoramas fall short of covering the screen.  A cover scaled down can still fall short on one axis; the display
+ * step's fill upscales that case. */
+static long long isqrt_ll(long long n)
+{
+    long long r = 0, bit = 1LL << 62;
+    while (bit > n) bit >>= 2;
+    for (; bit; bit >>= 2) {
+        if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+    }
+    return r;
+}
+
+static void cover_calc(int ow, int oh, int sw, int sh, int enlarge, int *dw, int *dh)
 {
     long w = ow, h = oh;
-    if (ow > sw || oh > sh) {                           /* some downscale may be needed */
+    if (enlarge || ow > sw || oh > sh) {                /* a downscale may be needed, or an enlargement is wanted */
         if ((long)sw * oh >= (long)sh * ow) { w = sw; h = ((long)oh * sw + ow / 2) / ow; }
         else                                { h = sh; w = ((long)ow * sh + oh / 2) / oh; }
-        if (w > ow || h > oh) { w = ow; h = oh; }       /* the source is smaller on this axis: keep it */
+        if (!enlarge && (w > ow || h > oh)) { w = ow; h = oh; }     /* the source is smaller on this axis: keep it */
     }
-    int mw = FRAME_MAX_W, mh = FRAME_MAX_H;
-    if ((long)sw * sh <= 800L * 480) mw = mh = FRAME_MAX_SMALL;     /* the RW20 (either rotation) and every thumbnail: as before */
-    if (w > mw || h > mh) fit((int)w, (int)h, mw, mh, dw, dh);
-    else { *dw = (int)w; *dh = (int)h; }
+    if ((long)sw * sh <= 800L * 480) {                  /* the RW20 (either rotation) and every thumbnail: as before */
+        if (w > FRAME_MAX_SMALL || h > FRAME_MAX_SMALL) fit((int)w, (int)h, FRAME_MAX_SMALL, FRAME_MAX_SMALL, dw, dh);
+        else { *dw = (int)w; *dh = (int)h; }
+    } else {                                            /* a larger screen: the area cap, aspect kept */
+        long long cap = (long long)FRAME_MAX_AREA_X * sw * sh;
+        if ((long long)w * h > cap) {
+            long long nw = isqrt_ll((long long)w * w * cap / ((long long)w * h));   /* floor(w * sqrt(cap / (w*h))), exact */
+            long long nh = nw * h / w;                  /* nw^2 <= w^2*cap/(w*h) gives nw*nh <= cap */
+            w = nw < 1 ? 1 : nw;
+            h = nh < 1 ? 1 : nh;
+        }
+        *dw = (int)w; *dh = (int)h;
+    }
     if (*dw < 1) *dw = 1;
     if (*dh < 1) *dh = 1;
+}
+
+void frame_cover_size(int ow, int oh, int sw, int sh, int *dw, int *dh)
+{
+    cover_calc(ow, oh, sw, sh, 0, dw, dh);
+}
+
+/* The library's target: the cover size with a smaller picture enlarged to it (same caps, so a copy beyond the cap
+ * still does not cover and the display step stretches that one). */
+void frame_import_size(int ow, int oh, int sw, int sh, int *dw, int *dh)
+{
+    cover_calc(ow, oh, sw, sh, 1, dw, dh);
 }
 
 /* Fill geometry: the picture pw x ph shown over sw x sh is (fw x fh) after scaling, cropped at (cx, cy).
@@ -281,6 +315,84 @@ static int box_scale(const uint8_t *src, int w, int h, int o, int dw, int dh, ui
     return 1;
 }
 
+/* ── bicubic (Catmull-Rom) enlargement ─────────────────────────────────── */
+
+/* One axis: for each of dn destination pixels, the four source indices (clamped to the picture) and their weights in 1/4096.
+ * Built per column / row, so the 64-bit divide and the float arithmetic run dw + dh times, never per pixel. */
+typedef struct { int idx[4]; int wt[4]; } tap_t;
+
+static tap_t *cubic_taps(int sn, int dn)
+{
+    tap_t *t = (tap_t *)malloc((size_t)dn * sizeof(tap_t));
+    if (!t) return NULL;
+    for (int i = 0; i < dn; i++) {
+        long long pos = ((long long)(2 * i + 1) * sn * 65536) / (2LL * dn) - 32768;   /* centre of destination pixel i, in source pixels, 16.16 */
+        int i0 = (int)(pos >> 16);                                                     /* floor, also below zero */
+        float u = (float)(pos & 0xFFFF) / 65536.0f, u2 = u * u, u3 = u2 * u;
+        float f[4] = { 0.5f * (-u3 + 2 * u2 - u), 0.5f * (3 * u3 - 5 * u2 + 2), 0.5f * (-3 * u3 + 4 * u2 + u), 0.5f * (u3 - u2) };
+        int sum = 0;
+        for (int k = 0; k < 4; k++) {
+            int ix = i0 - 1 + k;
+            t[i].idx[k] = ix < 0 ? 0 : (ix >= sn ? sn - 1 : ix);
+            t[i].wt[k]  = (int)(f[k] * 4096.0f + (f[k] < 0 ? -0.5f : 0.5f));
+            sum += t[i].wt[k];
+        }
+        t[i].wt[1] += 4096 - sum;                       /* the weights add up to exactly one: flat areas stay flat */
+    }
+    return t;
+}
+
+static inline uint8_t clamp_q12(int v)
+{
+    v = (v + 2048) >> 12;
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+/* Whole picture: decoded RGB src (w x h, orientation o) -> out (dw x dh, RGB), dw >= ow or dh >= oh.  Separable: a
+ * horizontal pass over every source row into an 8-bit intermediate, then a vertical pass.  Returns 0 on OOM. */
+static int cubic_scale(const uint8_t *src, int w, int h, int o, int dw, int dh, uint8_t *out)
+{
+    int ow = (o >= 5) ? h : w, oh = (o >= 5) ? w : h;
+    const uint8_t *os = src;
+    uint8_t *own = NULL;
+    if (o > 1) {                                        /* the source is the small side here, so an oriented copy is cheap */
+        own = (uint8_t *)malloc((size_t)ow * oh * 3);
+        if (!own) return 0;
+        for (int y = 0; y < oh; y++)
+            for (int x = 0; x < ow; x++) {
+                int sx, sy;
+                orient_map(o, w, h, x, y, &sx, &sy);
+                memcpy(own + ((size_t)y * ow + x) * 3, src + ((size_t)sy * w + sx) * 3, 3);
+            }
+        os = own;
+    }
+    tap_t *tx = cubic_taps(ow, dw), *ty = cubic_taps(oh, dh);
+    uint8_t *tmp = (uint8_t *)malloc((size_t)dw * oh * 3);
+    if (!tx || !ty || !tmp) { free(own); free(tx); free(ty); free(tmp); return 0; }
+
+    for (int y = 0; y < oh; y++) {
+        const uint8_t *row = os + (size_t)y * ow * 3;
+        uint8_t *d = tmp + (size_t)y * dw * 3;
+        for (int x = 0; x < dw; x++, d += 3) {
+            const tap_t *t = &tx[x];
+            const uint8_t *p0 = row + 3 * (size_t)t->idx[0], *p1 = row + 3 * (size_t)t->idx[1];
+            const uint8_t *p2 = row + 3 * (size_t)t->idx[2], *p3 = row + 3 * (size_t)t->idx[3];
+            for (int c = 0; c < 3; c++)
+                d[c] = clamp_q12(t->wt[0] * p0[c] + t->wt[1] * p1[c] + t->wt[2] * p2[c] + t->wt[3] * p3[c]);
+        }
+    }
+    for (int y = 0; y < dh; y++) {
+        const tap_t *t = &ty[y];
+        const uint8_t *r0 = tmp + (size_t)t->idx[0] * dw * 3, *r1 = tmp + (size_t)t->idx[1] * dw * 3;
+        const uint8_t *r2 = tmp + (size_t)t->idx[2] * dw * 3, *r3 = tmp + (size_t)t->idx[3] * dw * 3;
+        uint8_t *d = out + (size_t)y * dw * 3;
+        for (int k = 0; k < dw * 3; k++)
+            d[k] = clamp_q12(t->wt[0] * r0[k] + t->wt[1] * r1[k] + t->wt[2] * r2[k] + t->wt[3] * r3[k]);
+    }
+    free(own); free(tx); free(ty); free(tmp);
+    return 1;
+}
+
 /* ── import ────────────────────────────────────────────────────────────── */
 
 typedef struct { uint8_t *buf; size_t len, cap; int fail; } sink_t;
@@ -312,7 +424,8 @@ static int write_atomic(const char *dst, const uint8_t *data, size_t len)
     return FRAME_OK;
 }
 
-int frame_import(const char *src, const char *dst, int max_w, int max_h, int quality, frame_info_t *info)
+/* enlarge 0: stored at the cover size, never enlarged (thumbnails); 1: stored at frame_import_size (the library). */
+static int import_impl(const char *src, const char *dst, int max_w, int max_h, int quality, frame_info_t *info, int enlarge)
 {
     if (!src || !dst || max_w < 1 || max_h < 1) return FRAME_E_ARG;
     if (quality < 1 || quality > 100) quality = FRAME_QUALITY;
@@ -335,11 +448,12 @@ int frame_import(const char *src, const char *dst, int max_w, int max_h, int qua
     if (!pix) return FRAME_E_FORMAT;                   /* truncated / corrupt (or, rarely, out of memory) */
 
     int ow = (o >= 5) ? h : w, oh = (o >= 5) ? w : h, dw, dh;
-    frame_cover_size(ow, oh, max_w, max_h, &dw, &dh);
+    cover_calc(ow, oh, max_w, max_h, enlarge, &dw, &dh);
 
     uint8_t *small = (uint8_t *)malloc((size_t)dw * dh * 3);
     if (!small) { stbi_image_free(pix); return FRAME_E_NOMEM; }
-    int ok = box_scale(pix, w, h, o, dw, dh, small);
+    int ok = (enlarge && (dw > ow || dh > oh)) ? cubic_scale(pix, w, h, o, dw, dh, small)
+                                               : box_scale(pix, w, h, o, dw, dh, small);
     stbi_image_free(pix);
     if (!ok) { free(small); return FRAME_E_NOMEM; }
 
@@ -357,11 +471,21 @@ int frame_import(const char *src, const char *dst, int max_w, int max_h, int qua
     return rc;
 }
 
-/* True when a w x h picture is already its own cover size (nothing to downscale). */
+int frame_import(const char *src, const char *dst, int max_w, int max_h, int quality, frame_info_t *info)
+{
+    return import_impl(src, dst, max_w, max_h, quality, info, 0);
+}
+
+int frame_import_cover(const char *src, const char *dst, int max_w, int max_h, int quality, frame_info_t *info)
+{
+    return import_impl(src, dst, max_w, max_h, quality, info, 1);
+}
+
+/* True when a w x h picture is already its own library size (nothing to scale either way). */
 static int cover_same(int w, int h, int sw, int sh)
 {
     int dw, dh;
-    frame_cover_size(w, h, sw, sh, &dw, &dh);
+    frame_import_size(w, h, sw, sh, &dw, &dh);
     return dw == w && dh == h;
 }
 
@@ -378,7 +502,7 @@ int frame_store(const char *src, const char *dst, int max_w, int max_h, int qual
     int keep = flen >= 4 && file[0] == 0xFF && file[1] == 0xD8 && jpeg_complete(file, flen) &&
                stbi_info_from_memory(file, (int)flen, &w, &h, &n) && w >= 1 && h >= 1 &&
                cover_same(w, h, max_w, max_h) && frame_exif_orientation(file, flen) == 1;
-    if (!keep) { free(file); return frame_import(src, dst, max_w, max_h, quality, info); }
+    if (!keep) { free(file); return import_impl(src, dst, max_w, max_h, quality, info, 1); }
 
     rc = write_atomic(dst, file, flen);
     free(file);
@@ -429,7 +553,9 @@ static void paint_xrgb(uint32_t *d, const uint8_t *s, int n)
 }
 
 /* Fill: crop (cx, cy) of the picture scaled to fw x fh; a picture that covers is copied unscaled, a smaller
- * (older, fit-size) one is enlarged by nearest neighbour through integer maps (one divide per column / row). */
+ * (older, fit-size) one is enlarged bilinearly through integer maps (a 64-bit divide per column / row, none per pixel). */
+static int paint_scaled(const uint8_t *pix, int w, int h, int fw, int fh, int cx, int cy, uint32_t *dst, int stride, int ox, int oy, int dw, int dh);
+
 static int paint_fill(const uint8_t *pix, int w, int h, uint32_t *dst, int dw, int dh, int stride)
 {
     int fw, fh, cx, cy;
@@ -438,19 +564,39 @@ static int paint_fill(const uint8_t *pix, int w, int h, uint32_t *dst, int dw, i
         for (int y = 0; y < dh; y++) paint_xrgb(dst + (size_t)y * stride, pix + ((size_t)(cy + y) * w + cx) * 3, dw);
         return FRAME_OK;
     }
-    int *xm = (int *)malloc((size_t)dw * sizeof(int));
+    return paint_scaled(pix, w, h, fw, fh, cx, cy, dst, stride, 0, 0, dw, dh);
+}
+
+/* Bilinear enlargement shared by paint_fill and the fit path: the picture scaled to fw x fh, its dw x dh crop at (cx, cy),
+ * written at (ox, oy) of dst. */
+static int paint_scaled(const uint8_t *pix, int w, int h, int fw, int fh, int cx, int cy, uint32_t *dst, int stride, int ox, int oy, int dw, int dh)
+{
+    int *xm = (int *)malloc((size_t)dw * 2 * sizeof(int));      /* per column: left source pixel, weight of the right one (0..255) */
     if (!xm) return FRAME_E_NOMEM;
     for (int x = 0; x < dw; x++) {
-        long sx = ((long)(cx + x) * w) / fw;
-        xm[x] = (int)(sx >= w ? w - 1 : sx);
+        long long p = (((long long)(2 * (cx + x) + 1) * w - fw) * 256) / (2LL * fw);   /* pixel centre in source pixels, 24.8 */
+        int x0 = (int)(p >> 8), f = (int)(p & 255);
+        if (p < 0) { x0 = 0; f = 0; }
+        if (x0 >= w - 1) { x0 = w - 1; f = 0; }
+        xm[2 * x] = x0; xm[2 * x + 1] = f;
     }
     for (int y = 0; y < dh; y++) {
-        long sy = ((long)(cy + y) * h) / fh;
-        const uint8_t *row = pix + (size_t)(sy >= h ? h - 1 : sy) * w * 3;
-        uint32_t *d = dst + (size_t)y * stride;
+        long long p = (((long long)(2 * (cy + y) + 1) * h - fh) * 256) / (2LL * fh);
+        int y0 = (int)(p >> 8), fy = (int)(p & 255);
+        if (p < 0) { y0 = 0; fy = 0; }
+        if (y0 >= h - 1) { y0 = h - 1; fy = 0; }
+        int y1 = y0 + (y0 < h - 1);
+        const uint8_t *r0 = pix + (size_t)y0 * w * 3, *r1 = pix + (size_t)y1 * w * 3;
+        uint32_t *d = dst + (size_t)(oy + y) * stride + ox;
         for (int x = 0; x < dw; x++) {
-            const uint8_t *s = row + 3 * (size_t)xm[x];
-            d[x] = ((uint32_t)s[0] << 16) | ((uint32_t)s[1] << 8) | s[2];
+            int x0 = xm[2 * x], fx = xm[2 * x + 1], x1 = x0 + (x0 < w - 1);
+            const uint8_t *a = r0 + 3 * (size_t)x0, *b = r0 + 3 * (size_t)x1, *c = r1 + 3 * (size_t)x0, *e = r1 + 3 * (size_t)x1;
+            uint32_t px = 0;
+            for (int k = 0; k < 3; k++) {
+                int top = (a[k] * (256 - fx) + b[k] * fx) >> 8, bot = (c[k] * (256 - fx) + e[k] * fx) >> 8;
+                px = (px << 8) | (uint32_t)((top * (256 - fy) + bot * fy) >> 8);
+            }
+            d[x] = px;
         }
     }
     free(xm);
@@ -477,15 +623,28 @@ int frame_load_mode(const char *path, uint32_t *dst, int dst_w, int dst_h, int s
         int tw = w, th = h;
         uint8_t *small = NULL;
         const uint8_t *src = pix;
+        int enlarge = 0;
         if (w > dst_w || h > dst_h) {                   /* the stored copy covers: area-average down to fit */
             fit(w, h, dst_w, dst_h, &tw, &th);
             small = (uint8_t *)malloc((size_t)tw * th * 3);
             if (!small) { stbi_image_free(pix); return FRAME_E_NOMEM; }
             if (!box_scale(pix, w, h, 1, tw, th, small)) { free(small); stbi_image_free(pix); return FRAME_E_NOMEM; }
             src = small;
+        } else {                                        /* smaller on both axes: enlarge to the fit size, bilinear */
+            long ew, eh;                                /* fit() never enlarges, so scale up by the tighter axis here */
+            if ((long)w * dst_h > (long)h * dst_w) { ew = dst_w; eh = ((long)h * dst_w + w / 2) / w; }
+            else                                   { eh = dst_h; ew = ((long)w * dst_h + h / 2) / h; }
+            if (ew < 1) ew = 1;
+            if (eh < 1) eh = 1;
+            tw = (int)ew; th = (int)eh;
+            enlarge = tw != w || th != h;
         }
         int ox = (dst_w - tw) / 2, oy = (dst_h - th) / 2;
-        for (int y = 0; y < th; y++) paint_xrgb(dst + (size_t)(oy + y) * stride + ox, src + (size_t)y * tw * 3, tw);
+        if (enlarge) {
+            rc = paint_scaled(pix, w, h, tw, th, 0, 0, dst, stride, ox, oy, tw, th);
+        } else {
+            for (int y = 0; y < th; y++) paint_xrgb(dst + (size_t)(oy + y) * stride + ox, src + (size_t)y * tw * 3, tw);
+        }
         free(small);
     }
     if (out) { memset(out, 0, sizeof *out); out->out_w = w; out->out_h = h; out->src_w = w; out->src_h = h; out->orient = 1; }
