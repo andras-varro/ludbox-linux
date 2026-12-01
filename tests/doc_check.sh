@@ -364,7 +364,7 @@ button_check_tap	native_apps/CLAUDE.md	-
 arca_provision_push_installs	lib/CLAUDE.md	-
 TouchCalibSweep	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 clamp_to_hw	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
-11.4 MB/s	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+11.4 MB/s	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 12287	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 clampedAdd	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 stay public for as long as	LICENSE.md	IMPROVEMENT_PLAN.md
@@ -375,11 +375,11 @@ FB_TOUCH_INSET_MAX	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
 static-only-last	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 screen_true_panel_width	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
 fb_scale_bezel_to_surface	native_apps/CLAUDE.md	IMPROVEMENT_PLAN.md
-fb_to_game_ppm	SYSTEM_ANALYSIS.md	IMPROVEMENT_PLAN.md
+fb_to_game_ppm	boards/rw20/SYSTEM.md	IMPROVEMENT_PLAN.md
 kFeatureCursorPalette	scummvm-arca/CLAUDE.md	IMPROVEMENT_PLAN.md
 drawCursor()	scummvm-arca/CLAUDE.md	IMPROVEMENT_PLAN.md
 publish_safe_area	native_apps/CLAUDE.md	SYSTEM_ANALYSIS.md
-X 10..4076	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
+X 10..4076	boards/rw20/SYSTEM.md	native_apps/CLAUDE.md
 1,536,000	SYSTEM_ANALYSIS.md	native_apps/CLAUDE.md
 SYN_REPORT	CLAUDE.md	native_apps/CLAUDE.md
 1000000L	CLAUDE.md	native_apps/CLAUDE.md
@@ -940,6 +940,7 @@ group_c() {
 # 2026-12-01: boards/rw20/SYSTEM.md 360 and boards/rw20/STOCK_SYSTEM.md 128 added (sections 4-8 of SYSTEM_ANALYSIS.md moved there; ~10% over their non-blank counts then, other workers add more).
 # 2026-12-01 (sections 3.5-3.14 moved): boards/rw20/SYSTEM.md 360 -> 780 and STOCK_SYSTEM.md 128 -> 212, ~10% over the non-blank counts after the move (709 and 192).
 # 2026-12-01 (section 3.4 Audio moved): boards/rw20/SYSTEM.md 780 -> 960 and STOCK_SYSTEM.md 212 -> 305, ~10% over the non-blank counts (873 and 276) after the audio move.
+# 2026-12-01 (sections 1-3.3 moved): boards/rw20/SYSTEM.md 960 -> 1335, ~10% over the non-blank count (1214) after the front matter, SoC, display and touch moves.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -948,7 +949,7 @@ ceilings() {
 1862	SYSTEM_ANALYSIS.md
 1362	IMPROVEMENT_PLAN.md
 224	boards/rw20/HARDWARE.md
-960	boards/rw20/SYSTEM.md
+1335	boards/rw20/SYSTEM.md
 305	boards/rw20/STOCK_SYSTEM.md
 175	README.md
 214	DEVELOPING.md

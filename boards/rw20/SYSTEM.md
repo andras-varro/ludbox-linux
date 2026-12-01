@@ -8,15 +8,422 @@ software as it shipped is [`STOCK_SYSTEM.md`](STOCK_SYSTEM.md). Claims carry the
 
 ## What this device is
 
+A wall-mounted meeting-room display repurposed as a games/apps platform. TI **OMAP3503** ARM
+Cortex-A8 at 600 MHz, 234 MB RAM, 800×480 LCD, projected-capacitive touch, vendor Linux 4.14.52 (our image: 7.3.4, [Kernel policy](../../SYSTEM_ANALYSIS.md#7-kernel-policy)) with
+SysVinit, booting from a removable microSD card and powered over Ethernet. **No GPU and no DSP** —
+all rendering is software.
+
 ## What a boot-path write costs to undo
+
+Every write here is allowed; what differs is the price of getting it wrong. Know it before the write.
+
+1. **`/dev/mtd*`** — the 12 KB NAND redirector in `mtd0` is the only non-SD part of the boot path, and a bad
+   one is undone only by JTAG. Dump it (`cat /dev/mtd0`, read-only) before any write; reading is free.
+2. **`mlo`, `u-boot.bin`, `u-boot-sd.bin`, `ctrlblock.bin` on p1** — a bad one leaves the unit dark, undone
+   by editing p1 in a card reader (measured 2026-10-11: four failed `mlo`s on `.188`, each restored by
+   renaming the vendor copy back). Keep the vendor file beside the replacement under a new name.
+3. **`uImage-system`** — `bootcmd` is hardcoded to it; stage an experimental kernel under another name and a
+   power cycle is a free undo.
+4. **A known-good SD image** is the entire recovery story for everything except item 1.
+5. **The watchdog (RW20: 60 s)**: an app owning the screen for long must keep `/dev/watchdog` fed or the device
+   hard-resets.
+
+Full detail: [Boot chain, partitions and recovery](#boot-chain-partitions-and-recovery).
 
 ## Physical safety
 
+- **The unit is PoE-powered.** "Unplug it" means pulling the Ethernet cable — there is no other
+  power lead and no barrel jack.
+- **Up to 57 V sits on the RJ45 (`J3`) magnetics centre taps when powered.** Keep probes out of
+  that corner. Everything downstream of the flyback is isolated and safe.
+- **Releasing the bezel tears the touch flex if you don't disconnect `J2` first.** The touch glass
+  bonds to the bezel; its flex lands on the board. They are tethered with no slack. This has
+  already cost one unit its touchscreen.
+- The `P4` console header is behind a MAX3232 and is therefore at **RS-232** levels, not TTL (the logic is 3.3 V,
+  so no 5 V TTL adapters either). See [Serial ports](#serial-ports).
+
 ## SoC, memory and storage
+
+**What's there.** TI **OMAP3503 ES3.1.2**, GP (general-purpose, non-secure) silicon — the ARM-only
+member of the OMAP34xx family. **No SGX530 GPU, no IVA2 DSP.** The DSS overlay hardware is the only
+graphics acceleration that exists on this part.
+
+```
+$ cat /sys/devices/soc0/{family,machine,revision,type}
+OMAP3 / OMAP3503 / ES3.1.2 / GP
+$ dmesg | head -1
+OMAP3503 ES3.1.2 (l2cache neon isp)
+```
+
+| | |
+|---|---|
+| CPU | ARM Cortex-A8 (part `0xc08`), 300 MHz base, **600 MHz** with cpufreq scaling active |
+| BogoMIPS | 594.73 |
+| Features | `half thumb fastmult vfp edsp thumbee neon vfpv3 tls vfpd32` |
+| RAM | 239,904 KB (**234 MB**) usable of 256 MB; ~182 MB free in game mode |
+| Swap | 258 MB, unused |
+| Storage | microSD, 3.7 GB usable (SanDisk "Video Buffer" 4 GB, SDHC, UHS-I, **U3**) |
+| NAND | 256 MB, **effectively unused** — see [Boot chain](#boot-chain-partitions-and-recovery) |
+
+**Gotcha — this is an OMAP3, not an AM335x** (Cortex-A8 (RW20, BeagleBone) both). Worth stating because the two get confused and the
+addresses differ throughout: GPMC `6e000000`; I2C1/2/3 `48070000`/`48072000`/`48060000`; UART2
+`4806c000`; McBSP2 `49022000`; six GPIO banks (AM335x has four); MUSB glue `omap2430`; serial
+naming `ttyO*` not `ttyS*`; companion PMIC TWL4030 (AM335x uses TPS65217).
+
+**Cortex-A8 (RW20, BeagleBone) has no hardware integer divide.** See
+[Building for this device](../../SYSTEM_ANALYSIS.md#6-building-for-this-device).
+
+**Sequential read is ~11.4 MB/s; sequential write is ~0.87 MB/s — a 13× asymmetry, measured on `.188`
+2026-08-20 and 2026-08-22** (read: one 3,898,628 B file whole; write: 9.8 MB by `scp`, 4.6 s plus 6.7 s of
+`sync` — count the flush or the card reads twice as fast as it is). Read settles whether an asset can be
+*streamed* rather than loaded: 44.1 kHz 16-bit mono needs 88.2 KB/s, **0.77 %** of it. ⚠️ **Both are
+throughput, not per-read LATENCY** — the half a render loop feels, absorbed by a read-ahead refilled when dry.
 
 ## Display
 
+What is true about the RW20 panel and display path. The cross-board frame model (bpp per app, screenshots, the visible and safe rectangles) is [SYSTEM_ANALYSIS.md 3.2](../../SYSTEM_ANALYSIS.md#32-display).
+
+**What's there.** Sharp **`LQ070Y3LG4A`** — 7" WVGA TFT, 800×480, LVDS input, LED backlight. The
+vendor DTS `compatible = "sharp,lq070y3lg4a"` is the literal part number. Signal path:
+
+```
+OMAP3 DSS (24-bit RGB888 DPI)
+  -> U16 SN65LVDS83B  (parallel RGB -> LVDS)
+    -> 40-pin FFC -> discrete twisted-pair harness
+      -> JAE ~30-position connector (only ~14-16 positions wired: 4 data pairs + clock + power)
+        -> Sharp T-CON board "K5784TP"
+             60153F00B0 timing controller  +  JRC A770 gamma buffer
+          -> panel
+```
+
+The panel is a **separate, field-replaceable module** and Sharp was still producing it in 2018 — a
+cracked screen is a repair, not a write-off.
+
+**How to drive it.** `/dev/fb0`, memory-mapped, double-buffered. Legacy **omapfb + omapdss**:
+
+```
+$ cat /proc/fb            -> 0 omapfb / 1 omapfb   (CONFIG_FB_OMAP2_NUM_FBS=2; we only use fb0)
+$ ls /dev/dri /sys/class/drm
+(neither exists - there is no DRM/KMS on this device at all)
+```
+
+Backlight: `/sys/class/leds/backlight/brightness`, 0–100.
+
+**Rotation is VRFB or nothing, and the boot argument is `omap2fb.vrfb=y`.** The module is named `omap2fb`
+(`drivers/video/fbdev/omap2/omapfb/Makefile`, `omap2fb-y`), so its parameters are `omap2fb.*`:
+`omap2fb.vrfb=y` works, `omapfb.vrfb=y` is silently ignored (measured, `.188`). Without it `fb0/rotate_type`
+is 1 (DMA) and **any rotate or mirror underflows the DISPC GFX FIFO, disables the overlay and blacks the panel**
+(measured, 32 and 16 bpp). With it `rotate_type` is 2, `line_length` is 8192 at 32 bpp, and
+`FBIOPUT_VSCREENINFO` `var.rotate` 0..3 works at 0 and 180 as is; **90 and 270 need `xres`/`yres` swapped
+(480×800) in the same PUT** — at 800×480 DSS refuses them ("illegal configuration", measured). Writes cost
+about 5–10 % more than plain (`vis_bench`, cached-row upscale 3.65 against 3.4 ms/frame), and a second
+framebuffer must be sized for `omap_vrfb_min_phys_size` (frame plus wrap rows) or `OMAPFB_SETUP_MEM` fails
+(retro's `fb1`, measured). Which of `var.rotate` 1 and 3 is clockwise on the panel is `[inferred]` from
+`omapfb-main.c`'s `FB_ROTATE_*` handling; no panel check yet. The policy is `native_apps/common/rotation.h`.
+**Visible area.** The bezel hides **10–15 px on the top and bottom edges only**, and effectively
+nothing left or right. Measured on two devices.
+
+**Panel timings — recovered, and worth preserving.** The device tree contains no timing block; the
+timings were compiled into a vendor panel driver whose source does not exist in any tree we have.
+omapdss exposes them at runtime, so they were read off a live device before anything could change:
+
+```
+$ cat /sys/devices/platform/omapdss/display0/timings
+33230770,800/40/88/128,480/9/26/9
+```
+
+| Parameter | Value |
+|---|---|
+| Pixel clock | **33,230,770 Hz** |
+| Horizontal | 800 active / 40 front / 88 back / 128 sync → **htotal 1056** |
+| Vertical | 480 active / 9 front / 26 back / 9 sync → **vtotal 524** |
+| Refresh | 33230770 / (1056 × 524) = **60.05 Hz** |
+| Bus format | 24-bit RGB888 DPI (`data-lines = <24>`) |
+| Panel GPIOs | pwrdn `gpio1[14]`, lvds `gpio1[15]`, backlight `gpio1[19]` — all active-high |
+| Polarity | hsync, vsync **active-low**; DE **active-high**; data driven on the **falling** pixel-clock edge (DISPC `POL_FREQ` IPC=1, DT `pixelclk-active = <0>`): on the rising edge the panel draws red dotted contours and speckle across photo gradients that `/dev/fb0` does not contain — **measured** at the panel, IPC toggled live [n=1 unit]. Sync on the **falling** edge (RF=0); toggling RF changed nothing at the panel. The vendor driver's probe immediates were read as data-on-rising [unverified] |
+| Power sequence | enable: DPI on, `msleep(50)`, then pwrdn → lvds → backlight high; disable: all three low, `msleep(100)`, DPI off — **measured** from the vendor `sharp_lq_enable`/`_disable` disassembly |
+
+With these numbers the panel needs no custom driver on any kernel: it reduces to a stock
+`panel-dpi` / `panel-simple` node with a `panel-timing {}` block. This was the single hardest
+blocker to any future kernel work, and it now lives here rather than only inside a binary on a
+2018 SD card.
+
+**DSS overlay planes — three overlays, and the hardware scaler is proven but not used.** ⚠️ **Operator ruling
+2026-10-04: low return, so nothing ships on it.** Native apps draw 800×480 into `fb0` and need no scaling;
+ScummVM's software nearest-neighbour is sharp and already cheap (below), so the hardware path saves a few
+percent of a CPU that is not the limit; and sharp output needs an unbuilt, untested kernel patch. A HUD
+plane, colour-key sprites and YUV video go with it. The rest of this section is kept as measured fact. Two overlays scale:
+
+```
+$ ls /sys/devices/platform/omapdss/
+display0  manager0  manager1  overlay0  overlay1  overlay2
+
+overlay0: name=gfx   enabled=1  manager=lcd  input_size=800,480  output_size=800,480  zorder=0  global_alpha=255
+overlay1: name=vid1  enabled=0
+overlay2: name=vid2  enabled=0
+manager0: lcd  trans_key_enabled=0  alpha_blending_enabled=0
+manager1: tv   display=<none>
+/dev/video0 = omap_vout (V4L2 output)
+```
+
+Each overlay exposes `output_size`, `position`, `zorder`, `global_alpha` and `pre_mult_alpha`;
+`input_size` and `screen_width` are **read-only** — both `OVERLAY_ATTR`s pass `NULL` for the store
+method (`dss/overlay-sysfs.c:375`) and `overlay_attr_store()` answers `-ENOENT` when there is none
+(`:429-430`), so a write *fails* — and they track the bound framebuffer's mode, so input geometry is
+set with `fbset -fb /dev/fb1` and never by writing sysfs. ⚠️ **`screen_width` is the SOURCE row stride
+in pixels, not a destination width**: it is `line_length / (bits_per_pixel >> 3)`
+(`omapfb-main.c:897`, stored into the overlay info at `:909`, shown at `dss/overlay-sysfs.c:126-133`)
+and is consumed only as the DMA row stride (`dss/dispc.c:1917-1918,2012,2135`). So `screen_width 320`
+under a 320×200 RGB565 `fb1` is **correct and is not a blur cause** — do not go hunting there.
+
+⚠️ **Three overlays enumerate but only TWO framebuffers exist, so `vid2` can never be funded from
+userspace.** Measured on `.188` 2026-09-11: `/sys/class/graphics/` holds `fb0` and `fb1` only, against
+three `overlay*` directories under `omapdss`, because the running kernel has
+`CONFIG_FB_OMAP2_NUM_FBS=2` (`/proc/config.gz`). There is no `fb2` node to bind, so an `overlay2`
+plane has no way to get memory and the third plane is out of reach until an image is built with the
+value raised — a **config-only** change with no source patch. `vid1` is the only scaling plane
+userspace can actually use.
+
+The manager exposes
+`trans_key_enabled` (colour keying) and `alpha_blending_enabled`. ⚠️ **`gfx` (`overlay0`) has NO
+scaler**, so the input and output sizes are *not* freely independent on the plane the apps use:
+`omap3430_dss_overlay_caps[]` omits `OMAP_DSS_OVL_CAP_SCALE` for it (`dss/dss_features.c:341`) and
+`dss_ovl_simple_check()` returns `-EINVAL` for any `width != out_width` (`dss/overlay.c:116`). Only
+`vid1`/`vid2` scale, and the limits are **per axis and different in each direction — measured in the
+vanilla tree**: **downscale 4×**, which is `FEAT_PARAM_DOWNSCALE = {1,4}` (`dss/dss_features.c:436`)
+and is downscale-only; **upscale 8×**, refused by `out_width > width * 8` and the matching height test
+(`dss/dispc.c:2515` and `:2518`). Two further gates: **maximum single-line width 1024 px**
+(`FEAT_PARAM_LINEWIDTH`, `dss/dss_features.c:437`, enforced at `dss/dispc.c:2378` and `:2411-2420`),
+and the output must be framed — `pos + out <= res` on each axis or `-EINVAL` (`dss/overlay.c:174-186`).
+**[inferred]** a *pure* upscale is the cheapest case for the core-clock gate: `calc_core_clk_34xx()`
+returns plain `pclk` unless an axis shrinks (`dss/dispc.c:2259-2272`).
+
+**Measured on `.188`: `vid1` upscaling 400×240 → 800×480 full-screen, over the app, with no reboot,
+no boot parameter and no kernel work.** `fb1` is the second framebuffer
+(`CONFIG_FB_OMAP2_NUM_FBS=2`, see above) and is *already* bound to `overlay1` — a 1:1 default at probe
+(`omapfb-main.c:1924`), readable as `/sys/class/graphics/fb1/overlays`. The one thing missing is
+memory: **omapfb allocates vram for `fb0` only** (`omapfb-main.c:1551`), so `fb1` starts `size=0`, and
+an overlay whose `paddr` is 0 is refused (`dss/dispc.c:2620`) or disabled again on the next apply
+(`omapfb-main.c:958`). The whole recipe is four writes, in this order because a bad geometry is
+rejected at write time: `echo 384000 > /sys/class/graphics/fb1/size` (allocates from the existing
+`vram=12M` pool — `fb0` holds 1,536,000 of it, so most is free), `fbset -fb /dev/fb1 -g 400 240 400
+240 32`, `output_size`, then `enabled=1`. Undo is `enabled=0` then `size=0`. `zorder` is **not
+writable** on this SoC and does not need to be: the fixed order is GFX < VID1 < VID2, so `vid1`
+composites above the app with `alpha_blending_enabled=0`.
+
+⚠️ **`fb1/size` and `overlay1/enabled` both reading `0` is the IDLE state, not a capability limit.**
+Measured on `.188` 2026-09-11, with `omap_vout: failed to allocate DMA Channel for video-1` in that boot's
+log: funding `fb1` from sysfs worked (128000 written for 320×200 RGB565, **131072 read back** — page
+rounding), `enabled` read `1`, the upscale was **visible on the panel**. That error is a V4L2 failure and
+bears only on `/dev/video0`.
+
+**⚠️ A scaled overlay is ALWAYS filtered — there is no nearest-neighbour path and no filter-off bit.**
+Measured in the vanilla tree. `dispc_ovl_setup_common()` calls `dispc_ovl_set_scaling()` for any plane
+carrying `OMAP_DSS_OVL_CAP_SCALE` (`dss/dispc.c:2771-2775`); that function (`dss/dispc.c:1720-1734`)
+unconditionally reaches `dispc_ovl_set_scale_param()` (`dss/dispc.c:1597-1599`), which writes all
+**8 FIR phases** into the coefficient registers (`dss/dispc.c:654-697`). The only hardware bypass is
+the `RESIZEENABLE` attribute bit, and it is set purely on size *inequality*
+(`dss/dispc.c:1603-1605`) — so the moment input ≠ output the FIR is in the path, and nothing can ask
+for point sampling.
+
+**Which coefficients you get is decided by the scale ratio alone.** `fir_hinc = 1024 * orig_width /
+out_width` (`dss/dispc.c:1490-1491`), and `dispc_ovl_get_scale_coef()` buckets on `inc / 128`
+(`dss/dispc_coefs.c:289-325`, bucket select at `:320`). Horizontal is hardcoded to the **5-tap** table
+(`dss/dispc.c:661` passes `true`); vertical is **3-tap** for any upscale, because
+`*five_taps = in_height > out_height` (`dss/dispc.c:2354`) is false whenever the output is taller.
+
+⚠️ **Above 2× upscale the driver DELIBERATELY picks a softer kernel, and says so** — the comment is at
+`dss/dispc_coefs.c:310-314`: above 2× the M8 tables show "blockiness and outlines around the image", so
+M11/M16/M19 are substituted to hide it. A 320 → 800 upscale gives `fir_hinc` 409, bucket 3, hence
+`coef5_M11` phase 0 `{-5,23,92,23,-5}` (`dss/dispc_coefs.c:190-199`) and `coef3_M11` phase 0
+`{0,14,100,14,0}` (`:58-67`). Neither is an identity kernel, so **pixel-art text is smeared at exactly
+the ratio a 320×200 engine wants.**
+
+**Exact 2× is the sharpest ratio reachable, and it rings.** `inc = 512` lands in bucket 4, which is
+`coef5_M8` / `coef3_M8`, and phase 0 of both is the identity `{0,0,128,0,0}`
+(`dss/dispc_coefs.c:26,158`). **[inferred]** at exactly 2× the FIR accumulator alternates phase 0 and
+phase 4, so half the output pixels pass through untouched — that step is register arithmetic beyond
+what the source states, while the coefficient values themselves are measured. But horizontal phase 4 is
+`{0,-14,78,78,-14}` — **negative lobes, i.e. a sharpening kernel that overshoots at a high-contrast
+edge** — where vertical phase 4 is a clean `{0,64,64,0,0}`. So the other half of the columns ring.
+
+**None of it is tunable from userspace at any ratio.** All 24 tables are file-scope `static const`
+(`dss/dispc_coefs.c:25-287`), the sole selector is `dispc_ovl_get_scale_coef()`, and it is called only
+from `dss/dispc.c:661-662`. The overlay's whole sysfs attribute set is listed at
+`dss/overlay-sysfs.c:372-403` — the writable members are the ones named above — and contains nothing
+coefficient-related. ⚠️ **No sysfs attribute and no ioctl in this tree reaches the filter**: the only
+choice a caller has is the ratio. ⚠️ **And a kernel *module* cannot reach the tables either** — measured
+on `.188` from `/proc/config.gz`, `CONFIG_FB_OMAP2_DSS=y` and `CONFIG_FB_OMAP2=y` are **built in**, no
+DSS module is loaded and no `omapfb`/`omapdss` module file exists under `/lib/modules`. Changing a
+coefficient table means a full image, which inherits the standing rebuild blocker in
+[Kernel policy](../../SYSTEM_ANALYSIS.md#7-kernel-policy).
+
+⚠️ **A framebuffer screenshot cannot see an overlay.** `cat /dev/fb0` returns the gfx plane's own
+memory, not the composited panel — so overlay work is the one screen check in this repo that no
+`fb565_to_png.py` decode can perform, and it is verified by looking at the display.
+
+**Userspace hardware upscale: measured cheap, and rejected on image quality.** ⚠️ **Software
+nearest-neighbour stays the ScummVM path; no hardware configuration wins on pixel-art text from
+userspace at either reachable ratio, and none is selectable.** *Cost, measured on `.188`, 200 frames each:*
+rendering the same scene into a 400×240 surface on `vid1` costs **5,510 µs CPU per frame against 26,075 µs
+at 800×480 on `fb0`**, and enabling the overlay costs nothing measurable; a funded 800×480 `fb1` as device
+control came within 0.4 % of `fb0`, so the win is the pixel count and not the node.
+The scene was fractions of the surface and printed its own pixel count; two runs whose counts are not in the
+ratio of their areas are not an A/B.
+Against that, ScummVM's NEON nearest-neighbour resample spends 6.4–12.9 ms of a 33 ms frame where the
+hardware path spends 0.1–0.2 ms, but *Full Throttle* plays at 12–13 % CPU, so nothing is short. *Quality,
+operator at the panel, `.188`:* a 320×200 → 800×480 hardware arm is blurry and the blur **followed the
+hardware arm when the two halves were exchanged**, so viewing angle is excluded; on a real *King's Quest II*
+frame the hardware arm was *"very bad"*, its text *"barely readable"*, the software arm *"very sharp"* —
+a SCUMM dialogue box is a 1-px-stroke bitmap font, the worst case for any filter. Exact 2× (`output_size`
+`640,400`, `position` `80,40`, poked live while `vid1` held the plane) was *not* an improvement: ringing
+from the phase-4 negative lobes above, on a picture smaller than the 672×420 ScummVM produces itself. A
+nearest-neighbour hardware path would need an unbuilt, untested kernel patch (the **[inferred]**
+all-identity 8-phase table in `dss/dispc_coefs.c`; it would also need `NUM_FBS=3` for a third plane). The A/B drew a soft, a hard and a split arm with a `--swap` viewing-angle control and a
+real frame by PPM; `fb_to_game_ppm.py` inverts the software upscale off an `fb0` grab. The `vid1` state before any
+funding is `enabled=0`, `fb1/size` 0, and `overlay1` has no `trans_key*` attribute of its own.
+
+`/dev/video0` (`omap_vout`, V4L2 output, YUV with hardware colour-space conversion) is untried and **not needed: the CPU decodes
+video in software** — MPEG-1 326×240 + MP2 mono (pl_mpeg), YUV→RGB565 at 2× into mmapped `fb0`, paced at 23.976 fps: **48 % CPU,
+3 late of 1439 frames** (32bpp 50 %, 0 late), measured on `.115` 2026-10-23; video 8.6, MP2 8.1 ms/frame on `.73`.
+
+> ⚠️ This is a **legacy omapdss sysfs** interface. It does not exist under `omapdrm`. Anything
+> built on it is cheap today and would need rewriting as DRM atomic plane programming after a
+> **mainline** `omapdrm` port (neither 4.14.52 nor our 7.3.4 image uses it) — see [Kernel policy](../../SYSTEM_ANALYSIS.md#7-kernel-policy).
+
 ## Touch
+
+What is true about the RW20 touch panel and its controller. The cross-board touch model (coordinate stages, the config file, the wizard, `touch_raw`, drawable versus pressable) is [SYSTEM_ANALYSIS.md 3.3](../../SYSTEM_ANALYSIS.md#33-touch).
+
+**What's there.** A **projected-capacitive** panel on I2C bus 2 at address `0x03`. The controller
+silicon is a **Cypress `CY8CTMG120-56LTXI`** — a PSoC **TrueTouch Multi-Touch Gesture** chip, `IC1`
+on an orange flex marked `EDT REV.A 40-0016-2` (56-QFN, date code `1043`).
+
+> **"Panjit" is the touch-module vendor, not the chip vendor**, despite the kernel driver being
+> called `panjit_ts`. This matters: the CY8CTMG120's I2C register map is published Cypress
+> documentation, so reaching the controller directly is *implementing a documented protocol*, not
+> reverse-engineering an unknown one.
+
+**How to drive it.** evdev at `/dev/input/touchscreen0` (also `/dev/input/event0`); the vendor's driver
+is `panjit_ts`, ours is `kernel/drivers/cy8ctmg120_ts/`. DT node `tsc_panjit@03`: reg `0x03`, IRQ
+`gpio1[23]` (the DT cell says falling; the vendor driver requests **level-low**), reset `gpio1[16]`
+active-high. The symlink comes from the device's `/etc/udev/rules.d/local.rules`, keyed on
+`ENV{ID_INPUT_TOUCHSCREEN}=="1"` — udev's classification, not the driver name.
+
+**The controller needs a host handshake, and the vendor driver is the only record of it.** Read from
+the vendor kernel's disassembly (probe `@c05e8e10`, work fn `poscheck` `@c05e8b48`): pulse reset high
+~10–20 ms, release, wait 100 ms; `reg0=0x00`; write `reg1=0x00` until it reads 0 (10 tries); request
+the IRQ `IRQF_TRIGGER_LOW`; `reg0=0x08`. The ISR masks the IRQ and queues work that polls every 10 ms
+while a finger is down, writing `reg1=0x00` after **every** read (`X2`/`Y2` are read at count 2 and
+discarded); on lift `reg0=0x08`, `reg1=0x00`, release, IRQ re-enabled. **Measured on our image**
+(2026-09-23, `.188`): with nothing bound the part NAKs (reset held); released it reads `08 81 00 ff…`;
+without the per-read ack it reports one touch then stalls in ~2.7 s cycles of all-zero bursts with
+`reg1` back at `0x81`; `cy8ctmg110_ts.c`'s `0x10` to `reg0` wedges it until reset. With the handshake,
+level IRQs track touch and I2C errors stay at zero.
+
+**Why the format has three segments — and why the curve is currently a straight line.** The model
+consistent with every measurement is **linear across the panel, hard-clipped at raw 0 and 4095**. The
+clipping starts *inside* the panel: on Y, raw 4095 is first emitted around panel 450 and raw 0 around
+panel 30 (see **Reach** below). A single line fitted to the interior therefore extrapolates outside
+the emittable range — the reference capture's Y fit is `-279..4382` against a hardware range of
+`0..4095` — and **that overshoot is the correct answer, not an error.** With the endpoints stored
+unclamped, the three-segment curve reduces to exactly that line; the host regression asserts *zero*
+deviation.
+
+
+> ⚠️ **Outer-band slope compression is NOT established, and nothing may be built on it.** One run's
+> per-segment slopes suggested a ~12 % steeper interior; residuals against the interior line are
+> **±80 raw** (≈±8 px of finger placement) with no consistent sign, which over ~100 px baselines accounts
+> for ±8 % of slope on its own. One run cannot distinguish 12 % from noise. Settling it needs `touch_raw`'s
+> `TARGETS` mode repeated — three or more runs on one panel, compared *across* runs, not within one.
+
+Accuracy: ~3 px at centre, 14–27 px error at the corners before calibration.
+
+**Reach at the border — every edge drives raw to its limit, but not at the edge.** Settled on
+2026-08-01 with `touch_raw`'s `SWEEP` and `INSET` modes, with the calibration and bezel zeroed so a
+drawn pixel is a panel pixel. Raw capture:
+[`touch_raw-2026-08-01-rw09.tsv`](../../touch_raw-2026-08-01-rw09.tsv), 16:53.
+
+> **Every number below is the reference capture, not the live calibration of any unit** — the fit is
+> re-run per unit and per wizard run (see *Provenance* at the end of this section for what RW09 carries).
+> What generalises is the *shape*: linear interior, a saturated band inside each Y edge, a much smaller
+> one on X. Not the digits. The host regression replays this capture's medians rather than reading a
+> device, which is what makes it a regression and not a snapshot.
+
+`SWEEP` first: **all 16 buckets on all four edges** drive raw to `0`/`4095`, uniformly, with no
+corner-vs-middle variation. So the electrode array is not short.
+
+`INSET` then asks where that limit is *first* reached, and this is the part a bezel press cannot see:
+
+| Axis end | raw limit first emitted at panel | panel extent | flat (saturated) band |
+|---|---|---|---|
+| X left | ~0–12 | 0 | ~0–12 px |
+| X right | ~790–799 | 799 | ~0–9 px |
+| **Y top** | **~30** | 0 | **~30 px** |
+| **Y bottom** | **~450** | 479 | **~29 px** |
+
+Confirmed independently: the 11-target interior fit (`X 10..4076`, `Y -296..4376`), which never sees
+an edge sample, predicts a bezel press landing at panel **30 / 450** — the same numbers from a
+different method. Whether the cause is a short electrode array or controller clipping is not
+distinguished by this data and does not matter for calibration. (Two fits of that panel are quoted in
+this section — the one above and `X 17..4084 / Y -279..4382`, which the host regression replays. They
+differ by ≤7 raw, an order below the ±80 raw tap residual.)
+
+**Provenance — what a live unit carries.** The figures above are the 16:53 diagnostic run; RW09's stored
+config is a *different* fit of the same panel, from the wizard run that was kept at 18:50 the same day:
+
+```text
+line 1  -33 1007 3087 4122   -296 875 3217 4379
+line 2  11 14 0 0
+line 3  reach 0 4095 0 4095    -> published inset: X 6..793  Y 19..438  of 800x455
+```
+
+`reach 0 4095 0 4095` means the sweep found the hardware limits on all four edges — the "assume the
+hardware limit" case, contributing *nothing* — so this unit's entire published inset comes from the fit's
+endpoint overshoot (`-33`/`4122` on X, `-296`/`4379` on Y against a `0..4095` hardware range), which is
+the model working as designed. ⚠️ **The inset and the ~30/29 px flat band are therefore not the same
+measurement and must not be reconciled:** the inset is *logical rows the current curve cannot address*,
+the flat band is *panel pixels over which the sensor's reading is saturated*, measured by `INSET` with no
+calibration in the path. Both are true at once, of different things. No `touch_raw` capture exists for
+the 18:50 calibration — the wizard writes the config, only the diagnostic writes `/tmp/touch_raw.tsv`.
+
+Two secondary effects, measured at the same time:
+
+- **Finger-centroid scatter is real, and it shifts the intercept rather than the slope.** Nine hard
+  presses on the top bezel returned raw `22, 76, 105, 111, 93, 79, 90, 118, 47` — pressing flat near the
+  saturation zone gives a tall contact patch whose centroid is pushed inward, and it scatters widely.
+  Prefer target taps for anything quantitative; use a bezel press only for the yes/no question "does raw
+  reach its limit here?".
+
+Every touch measurement in this section is **`[n=1]`** — the digits are RW09's. Touch itself is
+confirmed working on two or more units; no second panel has been *swept* and recorded.
+
+**Two points are a bounding box, not two fingers — measured 2026-09-23/24 on `.188`.** Point 1 is (min X, min
+Y), point 2 (max X, max Y): the diagonal is lost, `X2` is the marker below in every two-finger frame, and `Y2`
+can hold one stale in-range value for 2 s while both fingers move. **The fingers survive in the profiles — one
+delta byte per electrode, 27 columns at `0x13..0x2d` and 15 rows at `0x2e..0x3c`** (self-capacitance; X ≈
+156.5·col, Y ≈ 288.7·row, rms 64/110 raw over 1748 one-finger frames): two peaks per axis. A firm thumb peaks
+~2× a light fingertip on **both** axes, which pairs them; equal fingers carry no pairing. Burst and profiles
+each rewrite every **60 ms, 30 ms out of phase** `[n=1]`. The vendor `panjit_ts` reports only `ABS_X`/`ABS_Y`/
+`BTN_TOUCH`; on the vendor kernel the chip is reachable only via `/dev/i2c-2`, no `unbind` ([Kernel policy](../../SYSTEM_ANALYSIS.md#7-kernel-policy)).
+
+**A nine-byte burst from register 3 at address `0x03` is the entire protocol**, read against a live
+finger on 2026-09-21: `X1` at bytes 3–4, `Y1` at 5–6, `X2` at 7–8, `Y2` at 9–10 and the finger count at
+11, every coordinate **big-endian 16-bit**. That is byte-for-byte the map in
+`drivers/input/touchscreen/cy8ctmg110_ts.c:41-50`, so the 110→120 delta is closed — same family, same
+map. The count reads **0, 1 and 2**. Two corrections to that driver, both measured here:
+**coordinates are 12-bit `0..4095`, not its hardcoded `759x465`** (observed `X1` 272..3832, `Y1`
+4..4081, `Y2` max 4090); and ⚠️ **`X2 = 0x408E` exactly is an "unresolved" marker, not a coordinate** —
+masked it becomes 142, a dot on the left. After a two-finger touch ends, **every later one reads it until the
+chip is reset**; single touches do not cause it; near the right edge it can persist a whole touch. **Quiescent, registers 0..12 read
+`08 00 00 ff ff ff ff ff ff ff ff 00 00`**: coordinates park at `0xffff` and the count at 0, identically
+on both units — so "no finger" is distinguishable from a failed read with no previous sample to compare
+against, which is what lets a reader of this map validate itself.
+
+**`ABS_PRESSURE` carries no measurement.** The vendor driver declares it `0..255` (`capabilities/abs =
+1000003` → bits 0, 1, 24) and reports a constant 255 while down and 0 on release — read from disassembly.
+`touch_input.c` discards it.
+
 
 ## Audio
 

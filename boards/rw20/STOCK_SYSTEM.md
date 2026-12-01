@@ -332,3 +332,12 @@ remove it.
 **As shipped.** The vendor's `init_amixer.sh` never unmutes any mic — corroborating that nothing
 was ever wired to the capture path.
 
+
+## Display and touch as shipped
+
+**Display.** X11/Xorg (`Xorg -br -nolisten tcp -nocursor -pn -dpms vt8 :0`, started by
+`/etc/init.d/x11`) hosting a WebKit browser. All removed in game mode; apps render straight to the
+framebuffer.
+
+**Touch.** The stock stack used `xinput_calibrator` and `/etc/pointercal.xinput`. Both belong
+to the removed X11 stack and are **not** used by anything current.
