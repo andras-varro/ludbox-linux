@@ -452,6 +452,7 @@ static void vnc_enable_keepalive(rfbClient *client) {
 /* Draw a centered text string at given Y position */
 static void draw_centered_text(Framebuffer *fb, int y, const char *text,
                                 uint16_t color, int scale) {
+    scale = VNC_TS(scale);
     int tw = vnc_renderer_text_width(text, scale);
     int x = ((int)fb->width - tw) / 2;
     if (x < 0) x = 0;
@@ -462,16 +463,17 @@ static void draw_centered_text(Framebuffer *fb, int y, const char *text,
 static void draw_button(Framebuffer *fb, int bx, int by, int bw, int bh,
                          const char *label, uint16_t bg, uint16_t fg) {
     vnc_renderer_fill_rect(fb, bx, by, bw, bh, bg);
-    /* 1-pixel border */
-    vnc_renderer_fill_rect(fb, bx, by, bw, 1, fg);
-    vnc_renderer_fill_rect(fb, bx, by + bh - 1, bw, 1, fg);
-    vnc_renderer_fill_rect(fb, bx, by, 1, bh, fg);
-    vnc_renderer_fill_rect(fb, bx + bw - 1, by, 1, bh, fg);
+    /* 1-pixel border (physical size) */
+    const int bd = VNC_U(1);
+    vnc_renderer_fill_rect(fb, bx, by, bw, bd, fg);
+    vnc_renderer_fill_rect(fb, bx, by + bh - bd, bw, bd, fg);
+    vnc_renderer_fill_rect(fb, bx, by, bd, bh, fg);
+    vnc_renderer_fill_rect(fb, bx + bw - bd, by, bd, bh, fg);
     /* Centered label (scale 2 → 12px char height) */
-    int tw = vnc_renderer_text_width(label, 2);
+    int tw = vnc_renderer_text_width(label, VNC_TS(2));
     int lx = bx + (bw - tw) / 2;
-    int ly = by + (bh - 14) / 2;
-    vnc_renderer_draw_text(fb, lx, ly, label, fg, 2);
+    int ly = by + (bh - 7 * VNC_TS(2)) / 2;
+    vnc_renderer_draw_text(fb, lx, ly, label, fg, VNC_TS(2));
 }
 
 /* Hit test, deliberately separate from draw_button: the reconnect screen only
@@ -626,30 +628,30 @@ static int reconnect_ui(int attempt, int wait_seconds) {
             (ptr_on && (ptr_x != d_ptr_x || ptr_y != d_ptr_y))) {
             vnc_renderer_clear_screen(&g_fb);
 
-            draw_centered_text(&g_fb, 100, "CONNECTION LOST", RGB565_RED, 3);
-            draw_centered_text(&g_fb, 160, "RECONNECTING...", RGB565_WHITE, 2);
+            draw_centered_text(&g_fb, VNC_U(100), "CONNECTION LOST", RGB565_RED, 3);
+            draw_centered_text(&g_fb, VNC_U(160), "RECONNECTING...", RGB565_WHITE, 2);
 
             {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "ATTEMPT: %d", attempt);
-                draw_centered_text(&g_fb, 220, buf, RGB565_YELLOW, 2);
+                draw_centered_text(&g_fb, VNC_U(220), buf, RGB565_YELLOW, 2);
             }
 
             {
                 char buf[64];
                 snprintf(buf, sizeof(buf), "WAITING %ds", remaining);
-                draw_centered_text(&g_fb, 270, buf, RGB565(160, 160, 160), 2);
+                draw_centered_text(&g_fb, VNC_U(270), buf, RGB565(160, 160, 160), 2);
             }
 
             /* Progress bar (full width = wait_seconds, shrinks as time passes) */
             {
-                int bar_x = 100;
-                int bar_w_max = (int)g_fb.width - 200;
+                int bar_x = VNC_U(100);
+                int bar_w_max = (int)g_fb.width - 2 * bar_x;
                 int bar_w = (remaining * bar_w_max) / (wait_seconds > 0 ? wait_seconds : 1);
                 if (bar_w < 0) bar_w = 0;
-                vnc_renderer_fill_rect(&g_fb, bar_x, 310, bar_w_max, 8,
+                vnc_renderer_fill_rect(&g_fb, bar_x, VNC_U(310), bar_w_max, VNC_U(8),
                                        RGB565(40, 40, 40));
-                vnc_renderer_fill_rect(&g_fb, bar_x, 310, bar_w, 8,
+                vnc_renderer_fill_rect(&g_fb, bar_x, VNC_U(310), bar_w, VNC_U(8),
                                        RGB565_GREEN);
             }
 
@@ -810,7 +812,7 @@ static int vnc_session(const char *host, int port, int attempt) {
                 const int stride = (int)g_fb.width;
                 int bar_width = (int)(EXIT_ZONE_SIZE * prog);
                 uint16_t color = (prog < 0.7f) ? RGB565_YELLOW : RGB565_RED;
-                for (int y = SCREEN_SAFE_TOP; y < SCREEN_SAFE_TOP + 3; y++)
+                for (int y = SCREEN_SAFE_TOP; y < SCREEN_SAFE_TOP + VNC_U(3); y++)
                     for (int x = SCREEN_SAFE_LEFT;
                          x < SCREEN_SAFE_LEFT + bar_width && x < stride; x++)
                         buf[y * stride + x] = color;
@@ -847,6 +849,8 @@ static int run_vnc_client(const char *host, int port) {
 
     /* Initialize framebuffer (the remote screen is landscape: rotation 0 or 180 only) */
     fb_declare_landscape_only();
+    /* Pi: the remote desktop is shown at the monitor's own size (1:1 when it fits). */
+    fb_request_native_mode();
     if (fb_init(&g_fb, FB_DEVICE) < 0) {
         LOG_ERROR(&g_logger, "Failed to initialize framebuffer");
         return -1;

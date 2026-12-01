@@ -43,8 +43,17 @@ typedef struct VNCConfig {
 // the bezel leaves visible (800x450 at the shipped 15/15/0/0 margins), so the
 // logical screen is fb->width x fb->height and changes with the bezel config.
 // Always draw and hit-test against those; any logical surface is <= these.
-#define PANEL_MAX_WIDTH  800
-#define PANEL_MAX_HEIGHT 480
+#define PANEL_MAX_WIDTH  1920
+#define PANEL_MAX_HEIGHT 1200
+
+// UI chrome (exit zone, reconnect screen) keeps its physical size on a larger
+// native surface: pixel constants designed at 800x480 go through VNC_U(), text
+// scales through VNC_TS().  Both are the identity at 100 % (the RW20), so the
+// panel build is unchanged.  Needs fb_ui_scale_pct() from framebuffer.h at the
+// point of use.  PANEL_MAX_* above is the capacity of the fixed arrays, sized
+// for the largest native surface (1920x1200, fb_native.h FB_NATIVE_MAX_*).
+#define VNC_U(n)  (((n) * fb_ui_scale_pct() + 50) / 100)
+#define VNC_TS(s) (VNC_U(s) < 1 ? 1 : VNC_U(s))
 
 // Scaling Modes
 typedef enum {
@@ -93,7 +102,7 @@ typedef enum {
 
 // Exit gesture: long-press in top-left corner
 // Zone size in screen pixels, hold duration in milliseconds
-#define EXIT_ZONE_SIZE 60
+#define EXIT_ZONE_SIZE VNC_U(60)
 #define EXIT_HOLD_MS 3000
 
 // Auto-reconnect on connection drop
@@ -114,12 +123,12 @@ typedef enum {
 // RECONNECT_BTN_BOTTOM_MARGIN), which keeps it pressable at any bezel setting
 // and on any panel: the digitizer saturates before the panel edge, and
 // SCREEN_SAFE_BOTTOM is where that band is measured to start.
-#define RECONNECT_BTN_W         160
-#define RECONNECT_BTN_H         44
-#define RECONNECT_BTN_BOTTOM_MARGIN 10
-#define RECONNECT_BTN_CANCEL_X   60
-#define RECONNECT_BTN_SETTINGS_X 320
-#define RECONNECT_BTN_CONNECT_X  580
+#define RECONNECT_BTN_W         VNC_U(160)
+#define RECONNECT_BTN_H         VNC_U(44)
+#define RECONNECT_BTN_BOTTOM_MARGIN VNC_U(10)
+#define RECONNECT_BTN_CANCEL_X   VNC_U(60)
+#define RECONNECT_BTN_SETTINGS_X VNC_U(320)
+#define RECONNECT_BTN_CONNECT_X  VNC_U(580)
 
 /* Mouse defaults, the /etc/input_config.conf path and the hot-plug check
  * interval are common/input_scan.h's: input_config_defaults(),

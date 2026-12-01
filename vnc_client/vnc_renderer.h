@@ -62,7 +62,7 @@ typedef struct VNCRenderer {
     int scaled_height;
 
     /* Precomputed bilinear X-coordinate lookup table (O2 + bilinear).
-     * Sized for the widest possible panel; only fb->width entries are used. */
+     * Sized for the widest native surface (1920); only the scaled width is used. */
     BilinearXEntry src_x_lut[PANEL_MAX_WIDTH];
 
     /* Row deduplication temp buffer - stays L1-cache hot (O11) */

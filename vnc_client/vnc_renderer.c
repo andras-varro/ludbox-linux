@@ -8,7 +8,7 @@
  * SCREEN SIZE IS RUNTIME.  fb_init() sizes the drawing surface to the rectangle
  * the bezel leaves visible, so the back buffer is fb->width x fb->height (e.g.
  * 800x450 at the shipped margins), not the panel size.  Every stride, bound and
- * letterbox calculation below reads fb->width / fb->height; PANEL_MAX_* is only
+ * letterbox calculation below reads fb->width / fb->height; PANEL_MAX_* (1920x1200, the largest native surface) is only
  * the capacity of the fixed LUT arrays.
  *
  * THE PICTURE GOES IN THE TOUCH-SAFE RECTANGLE, not the whole surface — see
@@ -175,7 +175,7 @@ void vnc_renderer_set_remote_size(VNCRenderer *renderer, int width, int height) 
     renderer->scaled_height = (height * scale) / 256;
 
     /* Clamp to the content rect, and to the LUT capacity so src_x_lut cannot
-     * overflow even if a future panel is wider than PANEL_MAX_WIDTH. */
+     * overflow even if a future panel is wider than PANEL_MAX_WIDTH (the largest native surface, 1920). */
     if (renderer->scaled_width  > cw) renderer->scaled_width  = cw;
     if (renderer->scaled_width  > PANEL_MAX_WIDTH)
         renderer->scaled_width = PANEL_MAX_WIDTH;
