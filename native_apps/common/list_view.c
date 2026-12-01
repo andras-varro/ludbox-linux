@@ -8,7 +8,7 @@
 
 #define LV_REPEAT_DELAY_MS 400
 #define LV_REPEAT_EVERY_MS  80
-#define LV_THUMB_MIN        12
+#define LV_THUMB_MIN        fb_ui_pc(12)
 
 /* The look follows the Bluetooth page rows. */
 #define LV_COLOR_BG       RGB(18, 18, 28)
@@ -207,7 +207,8 @@ void lv_init(ListView *lv, LvSource src, UiRect rect, int row_h) {
     lv->src = src;
     lv->rect = rect;
     lv->row_h = row_h;
-    lv->scale = row_h >= 28 ? 2 : 1;
+    /* the row height is in the caller's pixels, so judge it in design pixels */
+    lv->scale = fb_ui_text(row_h * 100 / fb_ui_scale_pct() >= 28 ? 2 : 1);
     lv->held_key = -1;
     lv_sync(lv);
 }
@@ -527,24 +528,25 @@ static void draw_row(Framebuffer *fb, const ListView *lv, int index, int x, int 
     if (lv_row_edge_lit(lv, index)) ui_focus_ring(fb, x, y, w, h, 0, false);
     if (marked) fb_fill_rect(fb, x + 1, y + 1, 3, h - 2, LV_COLOR_MARK);
 
-    int isz = lv->row_h - 8;
+    int pad = fb_ui_pc(8);
+    int isz = lv->row_h - pad;
     if (isz < 8) isz = 8;
-    int ix = x + 8, iy = y + (h - isz) / 2;
+    int ix = x + pad, iy = y + (h - isz) / 2;
     if (r.icon && r.icon->pixels && r.icon->w > 0 && r.icon->h > 0)
         fb_blit_sprite_scaled(fb, r.icon->pixels, r.icon->w, 0, 0, r.icon->w, r.icon->h,
                               ix, iy, isz, isz, 0xFFFFFFFF);
     else
         draw_glyph(fb, r.glyph, ix, iy, isz);
 
-    int tx = ix + isz + 8;
-    int right = x + w - 8;
+    int tx = ix + isz + pad;
+    int right = x + w - pad;
     int ty = y + (h - text_measure_height(lv->scale)) / 2;
     int title_w = right - tx;
     if (r.detail && r.detail[0]) {
         int dw = text_measure_width(r.detail, lv->scale);
         fb_draw_text(fb, right - dw, ty, r.detail,
                      (r.flags & LV_ROW_DIM) ? LV_COLOR_DIM : LV_COLOR_LABEL, lv->scale);
-        title_w = right - dw - 10 - tx;
+        title_w = right - dw - fb_ui_pc(10) - tx;
     }
     char cut[128];
     lv_fit(cut, sizeof(cut), r.title ? r.title : "", title_w, lv->scale);

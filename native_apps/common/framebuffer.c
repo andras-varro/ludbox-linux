@@ -269,7 +269,11 @@ static bool fb_ui_native;
 // One uniform factor for both axes: the smaller of the two surface/boot ratios,
 // so a 4:3 or 16:9 surface keeps round things round and nothing overflows the
 // short axis (1280x720 -> 150 %, 1920x1200 -> 240 %, 1920x1080 -> 225 %).
+static int fb_ui_scale_forced;
+void fb_ui_scale_test_override(int pct) { fb_ui_scale_forced = pct; }
+
 int fb_ui_scale_pct(void) {
+    if (fb_ui_scale_forced > 0) return fb_ui_scale_forced;
     if (!fb_ui_native) return 100;
     int px = screen_panel_width * 100 / FB_BOOT_W;
     int py = screen_panel_height * 100 / FB_BOOT_H;

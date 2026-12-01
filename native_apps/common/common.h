@@ -313,9 +313,9 @@ uint32_t get_time_ms(void);
 // Start-menu text metrics (start_menu.c): instruction/warning text scale, the
 // gap between wrapped lines, and the gap between blocks (title, instructions,
 // warning, entries).
-#define WELCOME_INST_SCALE  2
-#define WELCOME_LINE_GAP    8
-#define WELCOME_BLOCK_GAP   16
+#define WELCOME_INST_SCALE  fb_ui_text(2)
+#define WELCOME_LINE_GAP    fb_ui_pc(8)
+#define WELCOME_BLOCK_GAP   fb_ui_pc(16)
 
 // ============================================================================
 // SINGLETON INSTANCE LOCK

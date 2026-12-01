@@ -265,7 +265,7 @@ void button_init_full(Button *btn, int x, int y, int width, int height,
 void button_init_simple(Button *btn, int x, int y, int width, int height,
                         const char *text) {
     button_init_full(btn, x, y, width, height, text,
-                     BTN_COLOR_PRIMARY, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+                     BTN_COLOR_PRIMARY, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, fb_ui_text(2));
 }
 
 void button_set_text(Button *btn, const char *text) {
@@ -572,7 +572,7 @@ void modal_dialog_set_button(ModalDialog *dlg, int index, const char *text,
     if (index < 0 || index >= dlg->button_count) return;
     button_init_full(&dlg->buttons[index], 0, 0, 150, 50,
                      text ? text : "", bg_color, text_color,
-                     BTN_COLOR_HIGHLIGHT, 2);
+                     BTN_COLOR_HIGHLIGHT, fb_ui_text(2));
 }
 
 void modal_dialog_init_confirm(ModalDialog *dlg, const char *title,
@@ -617,15 +617,16 @@ void modal_dialog_focus_step(ModalDialog *dlg, UiDir d) {
  * A line too wide for the box drops to scale 1 rather than spilling over its
  * edges; the 10 px each side is the frame. */
 static int modal_line_scale(const char *line, int dw) {
-    return (text_measure_width(line, 2) <= dw - 20) ? 2 : 1;
+    return (text_measure_width(line, fb_ui_text(2)) <= dw - fb_ui_pc(20)) ? fb_ui_text(2) : fb_ui_text(1);
 }
 
 /* Clear space between the last message line and the buttons. */
-#define MODAL_MSG_GAP 4
+#define MODAL_MSG_GAP fb_ui_pc(4)
 
 void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
                          ModalDialogLayout *out) {
-    int dw = dlg->dialog_width;
+    int dw = fb_ui_pc(dlg->dialog_width);
+    if (fb_ui_scale_pct() > 100 && dw > fb_w) dw = fb_w;
     int n  = dlg->button_count;
 
     /* Message block, relative to the dialog top.  The first line is centred
@@ -635,28 +636,29 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
     if (dlg->message[0]) {
         lines = 1;
         for (const char *p = dlg->message; *p; p++) if (*p == '\n') lines++;
-        msg_cy_rel = 90 - (lines - 1) * 11;
-        if (msg_cy_rel < 69) msg_cy_rel = 69;
-        msg_bot_rel = msg_cy_rel + (lines - 1) * 22 + text_measure_height(2) / 2;
+        msg_cy_rel = fb_ui_pc(90) - (lines - 1) * fb_ui_pc(11);
+        if (msg_cy_rel < fb_ui_pc(69)) msg_cy_rel = fb_ui_pc(69);
+        msg_bot_rel = msg_cy_rel + (lines - 1) * fb_ui_pc(22) + text_measure_height(fb_ui_text(2)) / 2;
     }
 
     /* Buttons: a row of two, or a column of 1, 3 or 4 */
     int btn_w, btn_h, btn_gap, block_h, bottom_pad;
     if (n == 2) {
-        btn_w = 150; btn_h = 50; btn_gap = 30;
+        btn_w = fb_ui_pc(150); btn_h = fb_ui_pc(50); btn_gap = fb_ui_pc(30);
         block_h = btn_h;
-        bottom_pad = 25;
+        bottom_pad = fb_ui_pc(25);
     } else {
-        btn_w = 200; btn_h = 44; btn_gap = 8;
+        btn_w = fb_ui_pc(200); btn_h = fb_ui_pc(44); btn_gap = fb_ui_pc(8);
         block_h = n * btn_h + (n - 1) * btn_gap;
-        bottom_pad = 20;
+        bottom_pad = fb_ui_pc(20);
     }
 
     /* The dialog keeps its base height unless the message and the buttons
      * would meet, then it grows to leave MODAL_MSG_GAP between them. */
-    int dh = dlg->dialog_height;
+    int dh = fb_ui_pc(dlg->dialog_height);
     int need = msg_bot_rel + MODAL_MSG_GAP + block_h + bottom_pad;
     if (lines > 0 && need > dh) dh = need;
+    if (fb_ui_scale_pct() > 100 && dh > fb_h) dh = fb_h;
 
     int dx = (fb_w - dw) / 2;
     int dy = (fb_h - dh) / 2;
@@ -665,9 +667,9 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
     out->dialog = (ModalRect){ dx, dy, dw, dh };
 
     if (dlg->title[0]) {
-        int tw = text_measure_width(dlg->title, 3);
-        int th = text_measure_height(3);
-        out->title_cy = dy + 45;
+        int tw = text_measure_width(dlg->title, fb_ui_text(3));
+        int th = text_measure_height(fb_ui_text(3));
+        out->title_cy = dy + fb_ui_pc(45);
         out->title = (ModalRect){ fb_w / 2 - tw / 2, out->title_cy - th / 2, tw, th };
     }
 
@@ -687,9 +689,9 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
             if (x + w > x1) x1 = x + w;
             line = nl ? nl + 1 : NULL;
         }
-        out->message = (ModalRect){ x0, out->message_cy - text_measure_height(2) / 2,
+        out->message = (ModalRect){ x0, out->message_cy - text_measure_height(fb_ui_text(2)) / 2,
                                     x1 - x0,
-                                    (lines - 1) * 22 + text_measure_height(2) };
+                                    (lines - 1) * fb_ui_pc(22) + text_measure_height(fb_ui_text(2)) };
     }
 
     if (n == 2) {
@@ -732,7 +734,7 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
     /* Title text — centered, scale 3 */
     if (dlg->title[0]) {
         text_draw_centered(fb, fb->width / 2, lay.title_cy, dlg->title,
-                           dlg->title_color, 3);
+                           dlg->title_color, fb_ui_text(3));
     }
 
     /* Message text — centered, scale 2.  fb_draw_text() does not break on
@@ -748,7 +750,7 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
             buf[len] = '\0';
             text_draw_centered(fb, fb->width / 2, y, buf, dlg->message_color,
                                modal_line_scale(buf, dr->w));
-            y += 22;
+            y += fb_ui_pc(22);
             line = nl ? nl + 1 : NULL;
         }
     }

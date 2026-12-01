@@ -14,14 +14,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#define SM_TITLE_SCALE  4
-#define SM_TITLE_TOP    50      /* title's top edge below SCREEN_VISIBLE_TOP */
-#define SM_ENTRY_SCALE  3
-#define SM_PITCH_MAX    52      /* row pitch = touch target height */
-#define SM_PITCH_MIN    36      /* never shrink a target below this */
-#define SM_ROW_PAD      24      /* per side, beyond the widest drawn string */
-#define SM_ROW_MIN_W    280
-#define SM_BRACKET_GAP  12      /* between a bracket and the label */
+#define SM_TITLE_SCALE  fb_ui_text(4)
+#define SM_TITLE_TOP    fb_ui_pc(50)      /* title's top edge below SCREEN_VISIBLE_TOP */
+#define SM_ENTRY_SCALE  fb_ui_text(3)
+#define SM_PITCH_MAX    fb_ui_pc(52)      /* row pitch = touch target height */
+#define SM_PITCH_MIN    fb_ui_pc(36)      /* never shrink a target below this */
+#define SM_ROW_PAD      fb_ui_pc(24)      /* per side, beyond the widest drawn string */
+#define SM_ROW_MIN_W    fb_ui_pc(280)
+#define SM_BRACKET_GAP  fb_ui_pc(12)      /* between a bracket and the label */
 #define SM_COLOR_GREY   RGB(90, 90, 90)
 
 static const char *const sm_player_values[] = { "1 PLAYER", "2 PLAYERS" };
@@ -211,7 +211,7 @@ static int sm_block_height(const char *text, int scale)
 
 static void sm_layout(StartMenu *m)
 {
-    int th2 = text_measure_height(2);
+    int th2 = text_measure_height(fb_ui_text(2));
     m->title_y = SCREEN_VISIBLE_TOP + SM_TITLE_TOP;   /* below the bezel band */
     int y = m->title_y + text_measure_height(SM_TITLE_SCALE) + WELCOME_BLOCK_GAP;
 
@@ -578,7 +578,7 @@ void start_menu_draw(StartMenu *m, Framebuffer *fb)
     text_draw_centered(fb, cx, m->title_y + text_measure_height(SM_TITLE_SCALE) / 2,
                        m->title, COLOR_CYAN, SM_TITLE_SCALE);
     if (m->subtitle[0])
-        sm_draw_block(fb, cx, m->sub_y, m->subtitle, COLOR_YELLOW, 2);
+        sm_draw_block(fb, cx, m->sub_y, m->subtitle, COLOR_YELLOW, fb_ui_text(2));
     if (m->instructions[0])
         sm_draw_block(fb, cx, m->inst_y, m->instructions, COLOR_WHITE, WELCOME_INST_SCALE);
 
@@ -612,9 +612,9 @@ void start_menu_draw_scores_page(Framebuffer *fb, const char *title, const HighS
     int title_y = SCREEN_VISIBLE_TOP + SM_TITLE_TOP;
     text_draw_centered(fb, cx, title_y + text_measure_height(SM_TITLE_SCALE) / 2,
                        title, COLOR_CYAN, SM_TITLE_SCALE);
-    int w = SCREEN_VISIBLE_WIDTH - 40;
-    if (w > 480) w = 480;
-    int y = title_y + text_measure_height(SM_TITLE_SCALE) + 30;
+    int w = SCREEN_VISIBLE_WIDTH - fb_ui_pc(40);
+    if (w > fb_ui_pc(480)) w = fb_ui_pc(480);
+    int y = title_y + text_measure_height(SM_TITLE_SCALE) + fb_ui_pc(30);
     hs_draw(fb, t, LAYOUT_CENTER_X(w), y, w);
 }
 

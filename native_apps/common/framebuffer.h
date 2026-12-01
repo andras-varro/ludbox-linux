@@ -270,6 +270,13 @@ int  fb_set_native(Framebuffer *fb, bool on);
 //   healed by the next fb_init / fb_set_bpp.
 int  fb_set_size(Framebuffer *fb, int w, int h);
 int  fb_ui_scale_pct(void);
+// fb_ui_pc(px) / fb_ui_text(s): a shared widget's design constant (800x480 pixels,
+//   integer text scale) at the live fb_ui_scale_pct(); the argument itself at 100.
+//   fb_ui_text is never below 1. fb_ui_scale_test_override(pct): host tests only;
+//   pct > 0 forces that scale, 0 restores the real rule.
+void fb_ui_scale_test_override(int pct);
+static inline int fb_ui_pc(int px) { return px * fb_ui_scale_pct() / 100; }
+static inline int fb_ui_text(int s) { int v = (s * fb_ui_scale_pct() + 50) / 100; return v < 1 ? 1 : v; }
 
 // Initialize framebuffer
 int fb_init(Framebuffer *fb, const char *device);

@@ -34,17 +34,17 @@
  * exit X were 40) and the repo's minimum comfortable touch target; 44 is the
  * old page bar.  Together they mean the Control Panel's content never starts
  * lower than it did under that bar, at any inset. */
-#define TOP_BAR_MIN_H        44
-#define TOP_BAR_MIN_TOUCH_H  40
-#define TOP_BAR_BTN_W        55     /* back and exit X: the width they always had */
-#define TOP_BAR_PAD          8      /* inside a text target, and between sections */
+#define TOP_BAR_MIN_H        fb_ui_pc(44)
+#define TOP_BAR_MIN_TOUCH_H  fb_ui_pc(40)
+#define TOP_BAR_BTN_W        fb_ui_pc(55)     /* back and exit X: the width they always had */
+#define TOP_BAR_PAD          fb_ui_pc(8)      /* inside a text target, and between sections */
 #define TOP_BAR_RING_INSET   3      /* focus ring sits inside the target, clear of the screen edge */
 #define TOP_BAR_RING_RADIUS  4      /* the bar's targets are near-square-cornered; the tile radius makes an oval */
 /* back and exit X are DRAWN this far inside their (full-bar-height, bezel-reaching)
  * hit target on every side, so they sit in the bar with a margin instead of
  * filling it edge to edge.  The hit target and the Button's geometry are unchanged;
  * larger than TOP_BAR_RING_INSET so the focus ring still encloses the drawn button. */
-#define TOP_BAR_BTN_INSET    6
+#define TOP_BAR_BTN_INSET    fb_ui_pc(6)
 
 /* The row the bar ends on (exclusive: the 1 px rule is drawn ON it).  The larger
  * of "44 px tall" and "TOP_BAR_MIN_TOUCH_H rows below the touchable edge". */
@@ -53,7 +53,7 @@ int top_bar_bottom(int visible_top, int safe_top);
 #define TOP_BAR_BOTTOM       top_bar_bottom(SCREEN_VISIBLE_TOP, SCREEN_SAFE_TOP)
 /* What an icon grid reserves under SCREEN_SAFE_TOP (icon_grid_layout's
  * top_reserve): the bar's touchable part, its rule, and a gap to the tiles. */
-#define TOP_BAR_GRID_GAP     8
+#define TOP_BAR_GRID_GAP     fb_ui_pc(8)
 #define TOP_BAR_GRID_RESERVE (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP + TOP_BAR_GRID_GAP)
 
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */

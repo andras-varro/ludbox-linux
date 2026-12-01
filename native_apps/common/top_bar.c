@@ -13,7 +13,7 @@
 #define TB_RULE      RGB(60, 60, 80)
 #define TB_INFO_FG   RGB(200, 200, 220)
 #define TB_BACK_BG   RGB(35, 35, 50)
-#define TB_TEXT_SCALE 2             /* message and info */
+#define TB_TEXT_SCALE fb_ui_text(2)             /* message and info */
 #define TB_CHAR_W    6              /* one glyph at scale 1, spacing included */
 
 int top_bar_bottom(int visible_top, int safe_top) {
@@ -30,9 +30,9 @@ void top_bar_init(TopBar *t, bool has_back, bool has_exit) {
     t->message_color = COLOR_ORANGE;
     t->right = t->right_buf;           /* empty until the first sample */
     button_init_full(&t->back, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "<",
-                     TB_BACK_BG, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, 3);
+                     TB_BACK_BG, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, fb_ui_text(3));
     button_init_full(&t->exit, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "X",
-                     BTN_EXIT_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, 2);
+                     BTN_EXIT_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, fb_ui_text(2));
 }
 
 static int clamp_i(int v, int lo, int hi) {
@@ -84,15 +84,15 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
     if (t->title && t->title[0]) {
         int free_lo = lo + TOP_BAR_PAD, free_hi = hi - TOP_BAR_PAD - t->title_extra;
         int room = free_hi - free_lo;
-        int smax = clamp_i(t->title_scale ? t->title_scale : 3, 1, 3);
+        int smin = fb_ui_text(1), smax = clamp_i(fb_ui_text(t->title_scale ? t->title_scale : 3), smin, fb_ui_text(3));
         int w = 0, scale = 0, chars = -1;
-        for (int s = smax; s >= 1 && !scale; s--) {
+        for (int s = smax; s >= smin && !scale; s--) {
             int tw = text_measure_width(t->title, s);
             if (tw <= room) { scale = s; w = tw; }
         }
         if (!scale && t->title_cut) {
-            int keep = room / TB_CHAR_W - 2;       /* the ".." takes two */
-            if (keep >= 3) { scale = 1; chars = keep; w = (keep + 2) * TB_CHAR_W; }
+            int keep = room / (TB_CHAR_W * smin) - 2;       /* the ".." takes two */
+            if (keep >= 3) { scale = smin; chars = keep; w = (keep + 2) * TB_CHAR_W * smin; }
         }
         if (scale) {
             L->title_scale = scale;
