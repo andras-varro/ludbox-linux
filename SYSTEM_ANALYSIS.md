@@ -1602,359 +1602,40 @@ watchdog above is a separate mechanism and stays.
 
 ## 4. Boot chain and recovery
 
+**Every board boots ROM -> first stage -> loader -> kernel.** The SoC's mask ROM reads a small first-stage program from the boot medium whose only job is to wake SDRAM; a bigger loader follows (U-Boot on the RW20; the Raspberry Pi's `start.elf` firmware on the Pi 4), then the kernel, then init. What each stage is called, where it lives and how a bad one is recovered is per board.
+RW20: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#boot-chain-partitions-and-recovery). Raspberry Pi 4: no U-Boot; `kernel/rpi4`, see [Kernel policy](#7-kernel-policy).
+
 ### 4.1 The chain
 
-**One ROM and one NAND shim start two possible boot chains; which one runs is decided by what is on p1 of the card.**
-If you know the Raspberry Pi: the SoC's mask ROM (the Pi's GPU boot ROM) reads a small first-stage file from the FAT
-partition (`MLO` here, `bootcode.bin` on the Pi 3 and earlier) whose only job is to wake SDRAM; a bigger loader follows (`u-boot.img`, where
-the Pi has `start.elf`), then the kernel; and U-Boot reads an optional text file of settings (`uEnv.txt`, roughly the Pi's
-`cmdline.txt` plus `config.txt`). Two things have no Pi counterpart: the OMAP ROM looks in NAND first **[inferred]**, so a
-12 KB program there exists only to send it to the card, and the kernel is a U-Boot `uImage` (64-byte header) with the
-device tree appended.
-
-```
-OMAP3 ROM (in the SoC, cannot be changed)
- └─> NAND /dev/mtd0 "boot" @0x0 (+ mirror @0x20000): "Nuvation NAND-Boot Redirector Ver 1.0"
-       TI GP header, 12,548 B, load addr 0x40200800 (SRAM). Prints a banner on UART2 (115200).
-       Writes a software boot configuration "MMC1" (0x480029C0, pointer at 0x48002910), then
-       warm-resets via PRM_RSTCTRL. It loads nothing itself; the ROM loads MLO without any check by it.
- └─> OMAP3 ROM again: loads MLO from FAT p1 of the card (bootable, 70.6 MB) to 0x40200800
- └─> SPL (the MLO file): clocks, pinmux, SDRAM, then the next stage from FAT p1
- └─> U-Boot proper  ──>  kernel uImage-system (appended DTB)  ──>  Linux 4.14.52, root=/dev/mmcblk0p3 (ours; the vendor's is p6)
-```
-
-The redirector was disassembled from a dump of `mtd0` (measured). The two chains differ from the SPL's file name on:
-
-| Stage | Vendor chain | Our chain |
-|---|---|---|
-| SPL | `mlo`, U-Boot SPL 2015.07 | `MLO` (FAT is case-blind: the same directory entry), mainline SPL from `uboot/rw20-board.patch` |
-| SPL loads | `u-boot.bin` (raw) | `u-boot.img` (legacy uImage, load/entry `0x80100000`) — the mainline SPL does **not** load `u-boot.bin` |
-| U-Boot | 2015.07 Gumstix-Overo derivative, board `rw20`, prompt `rw20 # `; build date varies per unit | v2026.10, prompt `arca # `, no persistent environment; build notes `uboot/BUILD.md` |
-| Before booting | `bootcmd`: `mmc dev 0; mmc rescan; cb_getinfo 0x82000000` — the custom command reads `ctrlblock.bin` ([§4.5](#45-control-block-and-boot_tracker)) | `preboot` imports `uEnv.txt` if present (whitelist `bootargs`, `optargs`, `kernel`, `fallback`, `bootdelay`), then the `bootdelay` (1 s) |
-| Chooses the kernel | `cb_boot_mode` `system`: `uImage-system`; `bootstrap`: `uImage-bootstrap` + `ramfilesys.gz` | `uImage-system`, else `uImage-fallback` (names overridable by `uEnv.txt`); no `cb_getinfo`, so `ctrlblock.bin` is never read |
-| Boots it | `sysargs` then `bootm` ([§4.4](#44-the-u-boot-environment-cannot-be-persisted)) | `fatload` then `bootm`, ATAGs + the DTB appended in the image; `bootm` returning (bad image) falls through to the fallback |
-
-**The two chains program the SoC identically** — measured with `uboot/tools/dump-boot-regs.sh`, 251 registers (padconf, SDRC, CM,
-PRM, GPMC), the vendor's chain against ours. `.188` 2026-10-11 and `.115` on a warm reboot: byte-identical. `.115` 2026-10-12, booted
-from a generated card, both dumps with the backlight at 0: 249 identical, 0 faults, **two differ** — `CM_FCLKEN1_CORE` (0x48004A00)
-0x4000 against 0xC000 (bit 15, `EN_I2C1`) and `CM_IDLEST_CKGEN` (0x48004D20) 0xA0B against 0xA0F (bit 2, the 96 MHz clock, I2C's
-functional clock); a repeat dump gave the same. **[inferred]** Kernel runtime state, not bootloader setup: measured on that card
-`i2c1_fck` enable count 1, `48070000.i2c` `runtime_status` active, `twl4030-usb` (the only TWL child with runtime PM) active, musb mode
-`a_host`; and the same U-Boot build gave 0xC000/0xA0F on `.188` and 0x4000/0xA0B on `.115`'s old card. **Take both dumps with the
-backlight in the same state:** `CM_FCLKEN_PER` (0x48005000) bit 10 (`EN_GPT9`) follows it, and with it off GPT9's registers bus-fault
-**[inferred]**: GPT9 is the backlight PWM; seen on both units. **Not covered by the comparison:** the PMIC (TWL4030), the GPIO banks,
-McBSP, `CONTROL_DEVCONF*`, `CM_CLKOUT_CTRL`. A card reader undoes a bad `MLO` or `u-boot.img`, JTAG a bad `mtd0` ([§1](#what-a-boot-path-write-costs-to-undo)).
-
-**The vendor U-Boot is a Gumstix Overo derivative** (its strings carry Overo's "Unrecognized expansion board" and
-`rw20-storm`). **The SDRAM setup it leaves behind**, read with `devmem` on `.188` 2026-10-09 and found as the same words in one
-table in all three vendor SPLs: 256 MB on CS0 only (`SDRC_MCFG_0` `0x03588099`, CS1 disabled), `ACTIM_CTRLA_0`
-`0x7AE1B4C6`, `ACTIM_CTRLB_0` `0x00024217`, `RFR_CTRL_0` `0x0005E601`, `MR_0` `0x32`, `CS_CFG` `0x2`, `SHARING` `0x100`,
-`DLLA_CTRL` `0xA`. Clocks: 13 MHz sys_clk, core 332 MHz, L3 166 MHz, MPU 600 MHz. The refresh word is the 200 MHz table's,
-so at 166 MHz refresh runs about every 9.1 µs [inferred from the decode].
-
-**p1, file by file** — md5 and `grep -a 'U-Boot'` on the p1 of four units, 2026-10-09; the last three rows are ours:
-
-| File | What it is | Read by | Notes |
-|---|---|---|---|
-| `mlo` | the SPL | the ROM, after the redirector's reset | **differs per unit**: three vendor builds, 2017-08-06 (53,260 B), 2021-04-06 and 2021-12-13 (50,336 B); any one boots on any unit (operator, cross-booted cards). Ours replaces it in place |
-| `mlo.vendor` | a copy of the vendor's `mlo` kept beside ours on the test unit | nothing | the undo: copy it back over `mlo` |
-| `u-boot.bin` | vendor U-Boot, with `cb_getinfo` | the vendor SPL | the same build as that unit's `mlo` |
-| `u-boot-sd.bin` | **byte-identical to `u-boot.bin`** on all four (md5 `34550b9c…`) | neither chain | — |
-| `ctrlblock.bin` | the 28-byte control block, [§4.5](#45-control-block-and-boot_tracker) | vendor `cb_getinfo`; userspace `/opt/sbin/ctrlblk` | **identical** on all four (md5 `e9ec9adb…`) |
-| `uImage-bootstrap`, `ramfilesys.gz` | the vendor's recovery/upgrade kernel and ramdisk | vendor U-Boot in `bootstrap` mode | deleted from our card |
-| `uImage-system` | the kernel: 64 B header + zImage + appended DTB (`CONFIG_ARM_APPENDED_DTB=y`; no `.dtb` file exists). The vendor's original is 5,225,796 B (zImage 5,158,728 B, DTB 67,004 B @ `0x4eb788`) | both U-Boots | ours: `kernel/README.md` |
-| `u-boot.img` | our U-Boot proper | our SPL | placed by hand |
-| `uImage-fallback` | a kernel tried when `uImage-system` fails to load or boot | our U-Boot | placed by hand |
-| `uEnv.txt` | optional settings, template `uboot/uEnv.txt` | our U-Boot (`preboot`) | missing or empty = the built-in defaults |
-
-A card from `rootfs/make-card-image.sh` carries none of the vendor files: its p1 holds our `MLO`, `u-boot.img`, `uImage-system`,
-`uImage-fallback` (a second copy of the same kernel) and `uEnv.txt` ([§4.2](#42-partitions)). On a unit that still has the vendor's p1,
-`mlo.vendor` and the last three rows are placed by hand.
-
-**The kernel command line** has three sources: U-Boot's string (vendor: `sysargs` plus words U-Boot appends; ours: the built-in default, or
-`bootargs` from `uEnv.txt`, with `optargs` appended), passed in the ATAGs (neither the vendor DTB, `usb_host/original.dts`, nor `kernel/dts/`
-sets `bootargs`); then the words built into the kernel by `CMDLINE_EXTEND`, appended after it (`CONFIG_CMDLINE` in `kernel/config-7.3.4`). The line
-on `.188` under our chain (`/proc/cmdline`, 2026-10-11) is U-Boot's words up to `rootwait`, then the kernel's own:
-
-| Word | Comes from | Read by |
-|---|---|---|
-| `console=ttyO1,115200n8` | U-Boot (`${console}`) | the kernel console: UART2 gets every printk ([§3.12](#312-serial-ports)) |
-| `vram=12M` | U-Boot | **nothing**: the parameter is `omap2fb.vram` (`module_param_named` in `omapfb-main.c`; module name `omap2fb` per `omap2fb-y` in the Makefile, read from source; built in), so this bare word ends in init's environment — measured, `/proc/1/environ` on `.188`. The value `12M` is `[inferred]` from the vendor's unexpanded `${vram}` |
-| `initcall_blacklist=fb_logo_late_init` | U-Boot | `init/main.c`: skips `fb_logo_late_init` (`drivers/video/logo/logo.c`), which marks the boot logos freed; skipped, they stay usable `[inferred]` |
-| `consoleblank=0` | U-Boot | `drivers/tty/vt/vt.c` (`core_param`): the text console never blanks |
-| `mpurate=auto` | U-Boot | **nothing**: no occurrence in the 4.14.52 tree, and it is in init's environment (measured, as `vram`). Inherited from the Overo lineage `[inferred]` |
-| `root=/dev/mmcblk0p3 rw rootfstype=ext4 rootwait` | U-Boot | `init/do_mounts.c`; by position, never by UUID. Built-in default of `uboot/rw20-board.patch`; the capture above was taken on the earlier layout (`p6`), and p3 is built, **not yet booted** |
-| `vt.global_cursor_default=0` | kernel `CMDLINE_EXTEND` | `drivers/tty/vt/vt.c`: the console cursor is off by default |
-| `usbcore.autosuspend=-1` | kernel `CMDLINE_EXTEND` | `drivers/usb/core/usb.c`: USB autosuspend off; set in `CONFIG_CMDLINE` of `kernel/config-7.3.4` |
-| `console=tty0` | kernel `CMDLINE_EXTEND` | the kernel console: the panel; last, so it is `/dev/console` while `ttyO1` keeps every printk |
-
-**Under the vendor U-Boot the line also carries `curBoot1`, `curBoot2`, `prmRstSt`, `coldBoot1`, `coldBoot2`** (boot-ROM status words, appended by the vendor U-Boot `[inferred]`: the recovered `sysargs` lacks them). Nothing in our
-tree reads them; the vendor rootfs's `/opt/sbin/getBootStatus.sh` parses them out of `/proc/cmdline` into `/var/volatile/tmp/bootROMStatus`, and the `/opt/sbin/ctrlblk` binary names that script
-(`grep -a`; whether it runs it is `[unverified]`). Our U-Boot appends none of them.
+The chain, stage by stage and file by file, is per board. RW20 (ROM, a 12 KB NAND shim, `MLO`, U-Boot, `uImage-system`; the vendor's chain beside ours): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#the-chain).
 
 ### 4.2 Partitions
 
-**Our card** (`rootfs/make-card-image.sh`; the layout is `ARCA_LAYOUT` in `lib/arca-identify.sh`): MBR, three primary partitions, measured on the built image
-(`~/rw-card-out/f148.img`, 3293184 sectors = 1608 MiB, so it fits a nominal 2 GB card **[inferred]**). **Host-verified (`tests/card_layout_test.sh`) and booted
-on one unit (`.188`, 2026-10-13/14, `[n=1]`): the ROM and SPL load from p1 with this table, `root=/dev/mmcblk0p3`, p2 is mounted on `/home/root/log` and receives logs, and the
-SSH host key under `/home/root/data/ssh` kept its fingerprint over two reboots. Not looked at: the Control Panel log and monitor pages reading p2 `[unverified]`.**
+A card is an MBR with a small FAT boot partition, a log partition and a root partition that is last so it can grow; the layout is `ARCA_LAYOUT` in `lib/arca-identify.sh` (measured on the RW20; on a Pi 4 card the p2/p3 roles are unverified). RW20 numbers, sizes and the vendor's card: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#partitions).
 
-| Partition | Type | Start, size | Mount | Contents |
-|---|---|---|---|---|
-| p1 | FAT32, label `ARCABOOT`, type `0c`, bootable | 63, 144522 sectors (70.6 MB), byte-identical to the vendor's | none | Boot files, listed in [§4.1](#41-the-chain). **The DTB is inside `uImage-system`** — no separate `.dtb` file exists. |
-| p2 | ext4, label `arca-log` | 147456, 2097152 sectors = 1 GiB, fixed | `/home/root/log` | System logs |
-| p3 | ext4, label `arca-root` | 2244608, 1048576 sectors = 512 MiB, **last so it can grow** | `/` | Root filesystem; 193,880 KiB used with the full bundle. `/home/root/data` is a **plain directory on it**: settings, scores, calibration, the SSH host key and ScummVM saves live here, so a reflash wipes them (Control Panel → Backup, §5.3) |
+⚠️ **Never identify a partition or a card by filesystem UUID.** A UUID is assigned at mkfs time, so it names one card: two units on identical firmware share none of theirs, and assigning one to a second card so it "matches" produces two cards claiming one UUID. Nothing on the device consumes a UUID (the kernel is given `root=` by device name). Identify by layout and by content: `lib/arca-identify.sh`, `lib/CLAUDE.md`.
 
-`resize2fs` offline from 512 MiB to 30 GiB ran clean (measured); an online grow of the mounted root ran clean on `.188` (`[n=1]`, 512 MiB to 6520 MiB in 17 s, no reboot; kernel log "resized filesystem to 1669120"). `rootfs/board/arca/overlay/etc/init.d/growroot` (`S07growroot`) does it at every boot when p3 has a tail: `resizepart` for the kernel, the four size bytes of the MBR entry, then `resize2fs`; a freshly flashed `f149.img` did it by itself at its first boot on `.188` (`[n=1]`, 8 GB card; syslog "resizing filesystem from 131072 to 1669120 blocks").
-U-Boot's built-in root is `/dev/mmcblk0p3` (`uboot/rw20-board.patch`); `make-card-image.sh` refuses an older `u-boot.img` (`root=` p6) via `arca_uboot_root_ok`.
-
-**The vendor's card** (measured on RW09 and a second unit):
-
-| Partition | Type | Size | Mount | Contents |
-|---|---|---|---|---|
-| p1 | FAT32 | 70.6 MB | `/var/volatile/boot` | Boot files, listed in [§4.1](#41-the-chain). |
-| p2 | ext3 | 256 MB | `/home/root/data` | Application data |
-| p3 | ext3 | 250 MB | `/home/root/log` | System logs |
-| p5 | ext3 | 1500 MB | `/home/root/backup` | Firmware backup, incl. `factory/` upgrade images + `.md5` files |
-| p6 | ext3 | ~981 MB | `/` | Root filesystem |
-
-p1's files, their roles and readers: [§4.1](#41-the-chain). The vendor's p1 is FAT32 made by `mkdosfs` with 1-sector clusters
-(measured on two units), and sectors 1..62 between the MBR and p1 are zero on both. ⚠️ **The four vendor files cannot go into a
-published image:** U-Boot is GPL-2.0, these builds are modified, and no source is published, so a redistributor cannot offer the
-corresponding source. Operator ruling 2026-10-12: a card image carries nothing of the vendor's. `rootfs/make-card-image.sh` writes
-the partition table itself at the positions above, formats p1 the same way, and puts only our `MLO` (first), `u-boot.img`,
-`uImage-system`, `uImage-fallback` and `uEnv.txt` on it.
-
-Windows may add a `System Volume Information` directory to p1 when it writes a card. **It is ignored**: no boot stage reads it
-and no script writes p1 today (costs: `lib/CLAUDE.md`, *p1: what writing it costs*).
-
-> **Gotcha — the vendor's p6 is ext3, mounted by the ext4 driver.** U-Boot passes `rootfstype=ext4` and the ext4
-> driver happily mounts the ext3 filesystem. **Do not reformat a vendor root as ext4 in place.** The converse also fails: `mke2fs -t ext3 -O none` makes a journal-less (ext2) filesystem that the kernel refuses as ext3 with `EINVAL`.
-
-Live usage (vendor card): root 47 % used (474 MB free), data 40 %, log 4 %.
-
-**What actually occupies each partition of the vendor card** — measured 2026-08-05 on the second captured card, stock and
-uncommissioned. `/home/root/{data,log,backup}` are **mount points**, so a rootfs mounted offline shows
-all three empty; the vendor's config and logs are on the other partitions.
-
-| Partition | Used | Largest items |
-|---|---|---|
-| p6 `/` | 379 MB | `/usr` 223 MB (`/usr/lib` 138, `/usr/share` 60) · `/opt` 142 MB (`openjre-8` 93, `jetty-9-4-11` 43). **Everything outside `/usr` and `/opt` totals 15 MB** |
-| p2 `/home/root/data` | 144 MB | `cron/` **131 MB** — a *log*, not the spool · `test.hex` 10 MB · `websign/` 220 KB, the network config of [§3.5](#35-network-and-power) |
-| p3 `/home/root/log` | 31 MB | `jetty_logs` 18 MB · `browser.err` 8 MB · `messages` 4 MB |
-| p5 `/home/root/backup` | 492 MB | `factory/` **472 MB** — vendor upgrade/restore images plus `.md5` files · `websigns/` 15 MB |
-
-**`/usr/lib`'s 138 MB is a kiosk-browser stack that nothing in this project uses** — `libwebkit2gtk`,
-`libicudata`, `libjavascriptcoregtk`, `libgtk-3`, the X11 and gstreamer trees, a spell checker — served by
-`/etc/init.d/browser`, with `Xorg.0.log` and p3's `browser.err` as its output. Every component here draws
-straight to `/dev/fb0`, so none of it is linked or loaded. `/usr/lib` also holds `libpython3.8`, `perl5/`
-and `ts/` (tslib), which are worth keeping.
-
-**The vendor's upgrade machinery is on disk and its payload is p5's `factory/`:**
-`/etc/init.d/startautoupgrade`, `/opt/sbin/upgrade_logger.sh`, `IsUpgradeRunning` on p5, and the
-litter of `upgradeProgressListener_upgradeStatus=*` files dropped in `/` show it has run.
-**[unverified]** whether it can still fire unattended — nobody has established it either way.
-
-**Vendor p5 content, measured on `.188` (2026-10-09):** `factory/nand_boot_redirect_oob.bin` (135168 B, plus
-`.md5`), `factory/uImage-system-original` (5225796 B), `factory/upgrade.conf`, `serialno` and `pointercal`.
-The full-card backup holds them.
-
-**The vendor layout is the identity there; the UUIDs are not.** Measured across two units of the same firmware
-build (`/etc/version` `20180309123456`), the partition table is byte-identical — same start sector
-and same size for p1, p2, p3, p5 and p6:
-
-```text
-p1 : start=      63, size= 144522, type=c, bootable
-p2 : start=  144585, size= 514080, type=83
-p3 : start=  658665, size= 498015, type=83
-p4 : start= 1156680,               type=5    (extended container)
-p5 : start= 1156743, size=2939832, type=83
-p6 : start= 4096638, size=2008062, type=83
-p7 : start= 6104763,               type=82   (swap)
-```
-
-p4 and p7 sizes differ between units — they absorb the difference in physical card size (two nominal
-4 GB cards measured 3.71 and 3.86 GiB), so **do not pin them**.
-
-⚠️ **Every filesystem UUID differs per unit — all four of them.** A UUID is assigned at mkfs time and
-units are mkfs'd independently at the factory, so two RoomWizards on identical firmware share none:
-
-| | p2 | p3 | p5 | p6 (`/`) |
-|---|---|---|---|---|
-| RW09 | `d5758df8` | `da4cda60` | `26a7a226` | `108a1490` |
-| a second unit | `2932baf1` | `d4d5ddbd` | `0f17045a` | `8acefb02` |
-
-**Nothing on the device consumes a UUID.** U-Boot passes `root=` by device name (compiled in: p6 on the vendor card, p3 on ours, and
-there is no `saveenv` — §4.4), and the vendor `/etc/fstab` names `/dev/mmcblk0p{2,3,5,7}`. Both are by position,
-so the root partition *is* the rootfs and cannot be renumbered. Host tooling identifies a card by layout and a rootfs
-by content — `lib/arca-identify.sh`, `lib/CLAUDE.md`. A hardcoded UUID
-recognises exactly one unit, and assigning it to a second card so it "matches" produces two cards
-claiming one UUID.
+**Licence policy (operator ruling 2026-10-12): an image we publish carries nothing of the vendor's.** U-Boot is GPL-2.0, the vendor builds are modified, and no source is published, so a redistributor could not offer the corresponding source; `rootfs/make-card-image.sh` writes the partition table itself and puts only our own files on p1.
 
 ### 4.3 NAND is effectively unused
 
-There **is** NAND (`U13`, Micron MT29F2G16ABBEAHC, 256 MiB SLC, 16-bit, BCH8), but only `mtd0`
-holds anything. Everything else reads blank (`ff ff ff ff ...`):
-
-| Partition | Size | Contents |
-|---|---|---|
-| `mtd0` boot | — | 12 KB Nuvation redirector (the u-boot slot @0x80000 is blank) |
-| `mtd1` nandkernel | 11 M | **blank** |
-| `mtd2` sdkernel | 11 M | **blank** |
-| `mtd3` bootstrap | 92 M | **blank** |
-| `mtd4` scratch | 11 M | **blank** — 11 MB of free space that survives an SD reflash |
-| `mtd5` controlblock | 4 M | **blank** |
-
-**This is a pure SD-boot device with a 12 KB NAND shim.** That shim is the only irreplaceable
-non-SD component, and there is no reason ever to write to it. (Writing `/dev/mtd4` is safe;
-`mtd0` is not.)
-
-⚠️ **Bare `blkid` probes `mtdblock0` and the kernel prints `ecc unrecoverable error`,
-`print_req_error: I/O error, dev mtdblock0, sector 0` and `Buffer I/O error` on the console, i.e. the
-panel.** Measured on `.188` on our own root: read-only, and the unit boots through that redirector, so it is
-intact. Why the kernel's ECC rejects it is `[inferred]` (a different ECC layout than the ROM's), not
-measured. Probe block devices by name, never bare `blkid`.
+RW20: there is NAND, but only the 12 KB boot redirector in `mtd0` is on it; the unit is a pure SD-boot device. Never run a bare `blkid` there. [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#nand-is-effectively-unused).
 
 ### 4.4 The U-Boot environment cannot be persisted
 
-**This section is the vendor U-Boot's.** Ours has no persistent environment either; its variables and `uEnv.txt` are in [§4.1](#41-the-chain).
-
-`u-boot.bin` contains `setenv`, `printenv`, `editenv` and `showvar` but **no `saveenv`** — verified,
-zero occurrences of the string. It is built `CONFIG_ENV_IS_NOWHERE`, consistent with the absence of
-`fw_printenv`/`fw_setenv` on the device, no `/etc/fw_env.config`, and no `environ` MTD partition.
-
-> **You cannot brick this device through the bootloader environment.** Every reset restores the
-> compiled-in defaults verbatim. Anything typed at the `rw20 #` prompt is a one-shot experiment.
-
-Recovered defaults:
-
-```
-bootdelay=1                      # 1 second to interrupt into the "rw20 # " prompt
-console=ttyO1,115200n8
-mmcdev=0
-loadaddr=0x82000000
-sysroot=/dev/mmcblk0p6 rw
-sysrootfstype=ext4 rootwait
-sysargs=setenv bootargs console=${console} vram=${vram} initcall_blacklist=fb_logo_late_init \
-        consoleblank=0 mpurate=${mpurate} root=${sysroot} rootfstype=${sysrootfstype}
-loadsysimage=fatload mmc ${mmcdev} ${loadaddr} uImage-system
-sysboot=echo Booting from mmc ...; run sysargs; bootm ${loadaddr}
-loadbootscript=fatload mmc ${mmcdev} ${loadaddr} boot.scr
-bootscript=echo Running bootscript from mmc ...; source ${loadaddr}
-```
-
-Available commands include `ext4load`, `tftpboot`, `usb`, `i2c`, `mmc`, `nboot`, plus the custom
-`cb_getinfo`.
-
-> **Gotcha — `boot.scr` is a trap.** Support is compiled in but **`bootcmd` never calls it**.
-> Dropping a `boot.scr` on p1 does *not* override the boot. Overrides require the serial prompt or
-> replacing `uImage-system` itself.
+RW20: neither the vendor's U-Boot nor ours has a persistent environment, so a reset always restores the compiled-in defaults. [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#the-u-boot-environment-cannot-be-persisted).
 
 ### 4.5 Control block and `boot_tracker`
 
-**Binary:** `/opt/sbin/ctrlblk` · **Storage:** `ctrlblock.bin`, 28 bytes, on FAT32 p1 — not in
-NAND, not in the U-Boot environment.
-
-| Field | Values |
-|---|---|
-| `boot_from` | `bootstrap` \| `system` |
-| `upgrade_type` | `factory` \| `field` |
-| `boot_tracker` | 0–2 (failure counter) |
-| `fwversion` | firmware version string |
-
-Verified behaviour:
-
-- U-Boot's `cb_getinfo` **only reads** it, setting `cb_boot_mode`, `cb_upgrade_type`,
-  `cb_boot_tracker`. It never writes.
-- It is incremented or reset only by **userspace** `/opt/sbin/ctrlblk`, driven by
-  `/etc/init.d/ctrlblk` (`S40ctrlblk`), which acts only when `BOOTMODE=system && TRACKER==1` —
-  i.e. the single boot immediately after a firmware upgrade.
-- **`/opt/sbin/fail.sh` does not exist on this device.** The automatic recovery path that older
-  notes referred to is already dismantled.
-
-> **Therefore a kernel that fails to boot does not increment `boot_tracker` and does not trigger
-> recovery mode.** U-Boot prints `Failure to load system kernel image`, `bootcmd` falls through,
-> and you land at the `rw20 #` prompt. Nothing has changed state.
+Vendor-only (RW20, never read by our chain): [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#control-block-and-boot_tracker).
 
 ### 4.6 Integrity checking — what is and is not verified
 
-**Nothing is cryptographically signed. There is no secure boot.**
-
-- **No boot-time MD5 verification of the kernel.** The only integrity gate on `uImage-system` is
-  its uImage header CRC + data CRC, which `mkimage` writes. ⚠️ The data CRC must be computed *before*
-  the header CRC — the header carries the data CRC, so the other order signs a header that is already
-  stale, and these two CRCs are the only thing standing between a bad write and a unit that does not
-  come up with no serial console to say why.
-- **No `.md5` files exist on p1.**
-- The MD5 scheme that *does* exist guards the **upgrade package** on p5
-  (`/home/root/backup/factory/`), and is checked by scripts inside the bootstrap ramdisk, in three
-  layers: the whole package (`upgrade.cpio.gz.md5`); each partition image
-  (`sd_rootfs_part.img.md5`, `sd_boot_archive.tar.gz.md5`, `sd_data_part.img.md5`,
-  `sd_log_part.img.md5`); and a post-write read-back comparison after each `dd`, with up to 3
-  retries per partition and exit code 6 on final failure. Modify anything in that tree and every
-  `.md5` beside it has to be regenerated.
-
-**Packaging an image we build** — the recipe, the `-C none` rule and the round-trip proof against the vendor header are in `kernel/README.md`; `kernel/build-image.sh` is the one implementation.
+Nothing is cryptographically signed on any board we ship; there is no secure boot. RW20 (uImage CRC order, the vendor's MD5 layers): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#integrity-checking), [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#the-vendor-upgrade-package-and-its-md5-layers).
 
 ### 4.7 Recovery
 
-**Three independent layers. JTAG is not one of them.**
-
-**Layer 1 — the untouched-kernel trick (zero-cost rollback).** The vendor `bootcmd` is hardcoded to
-`fatload ... uImage-system`. Stage experiments under a *different filename* and leave
-`uImage-system` alone; a failed experiment is undone by a power cycle.
-
-⚠️ **One deliberate exception, and it costs Layer 1 on that unit: our own kernel image.** `uImage-system`
-is the only file `bootcmd` will load and U-Boot has no `saveenv`, so a unit that boots our image by itself
-requires replacing that name in place — a manual operator step today, always with a verified backup of the running
-image first ([kernel/README.md](kernel/README.md)). Copying that backup back is the undo while SSH
-answers; otherwise it is Layer 2.
-
-**Layer 2 — pull the card.** The whole system is on removable microSD (`mmcblk0`, root
-`mmcblk0p3` on our card, `p6` on the vendor's). `dd` a known-good backup back, roughly 10 minutes. **This is the working recovery
-loop for this project:** pop the card, reimage, set up DHCP, SSH back in. ⚠️ It is also the *only*
-recovery from a `uImage-system` that does not boot (short of copying the backup back in a card reader)
-— nothing runs before the kernel loads, so there is no SSH and no serial console to fix it from.
-
-**Layer 3 — the serial console**, if you ever wire it up. `bootdelay=1` gives a one-second window
-to the U-Boot prompt (`arca #` ours, `rw20 #` the vendor's); a root shell is already running there. See
-[Serial ports](#312-serial-ports). The loop it enables, with a card backup taken first: stage the
-experiment under a **new** filename on p1, interrupt into the prompt, `fatload mmc 0 0x82000000 uImage-test;
-run sysargs; bootm 0x82000000`. If it panics, power-cycle and do **not** interrupt — `bootcmd` loads the
-untouched `uImage-system` and nothing has changed state. Promote only after several clean boots, keeping
-the old image under another name.
-
-**Reading a failed boot by the two side LEDs.** With no SSH to ask, the LEDs and the serial console are the only witnesses; the states below are
-**our** U-Boot's (the vendor chain lights them differently), and the line of the U-Boot build that drives each is in `uboot/BUILD.md`. A good cold boot, from
-power-on (seconds off two videos, approximate): green at 0; yellow (both lit), then red, at 1; green at 2; off at 3 (`ledoff`: the card answered); `redx3` and
-`greenx3` at 3 to 4, which the eye reads as **two** blinks each because the third pulse stays lit — red until `greenx3`, green until Linux takes the pads at
-about 5; dark and a black screen to 8; at 8 the screen comes on, the LED turns yellow (Linux has taken the LEDs over **[inferred]**) and kernel messages start
-(operator, 2026-10-15). **The last LED state shows where it stopped** (steady = working on that stage, or hung there; **blinking is a failure the code detected**):
-
-| LED | Meaning |
-|---|---|
-| dark from the start | the SPL never reached its first stage: `MLO` missing or unreadable, or the redirector's reset did not happen **[inferred]** |
-| red, then red + green (both lit) | the SPL got through SDRAM; stays red = the SDRAM test failed |
-| red + green steady | the SPL is stuck before handing over: loading `u-boot.img` (missing, unreadable), or an SPL exception |
-| red blinking, 2 Hz | a detected failure in the SPL or in U-Boot; the serial console has the reason |
-| green, then red, then stuck | U-Boot started and is stuck early (relocation, timer, memory, serial) |
-| red + green (U-Boot's) | U-Boot is stuck before MMC and environment init |
-| green | U-Boot is waiting out its `bootdelay`, or has no `bootcmd`, or the card does not answer |
-| dark | the card answered; loading the kernel (or the fallback) failed or hung (also dark for the seconds a 5 MB load takes) |
-| three red flashes | the kernel file was loaded; the command line is being built |
-| three green flashes | `bootm` was reached. Still green = `bootm` hung or the kernel died before touching the pads; dark = Linux took the pads **[inferred]**; dark then red flashes again = the first image was bad and the fallback ran |
-| yellow blinking, 2 Hz | U-Boot ran to its end and nothing booted: neither `uImage-system` nor `uImage-fallback` loaded. Ctrl-C on the serial console stops the blinking at the prompt (steady yellow) |
-
-A flash sequence that freezes part-way means U-Boot's timer is dead **[inferred]**. The red blink in `hang()` and the yellow blink at the end have not run on
-hardware **[unverified]**. Make one change per boot and look at the panel before the next: a failed boot leaves no other diagnostic, so two changes at once
-cannot be told apart; the post-mortem after that is mounting p2 offline and reading `messages`, which helps only if the boot got as far as syslog.
-
-> **JTAG is required only if you damage the 12 KB NAND redirector (`mtd0`)** — a bad `mlo`/`u-boot.bin`
-> on p1 is undone in a card reader ([§1](#what-a-boot-path-write-costs-to-undo)). `P3` is a TI-14 JTAG header
-> **[inferred]** if it ever does.
-
-**Logs** live in `/var/log/` (system), `/home/root/log/` (application),
-`/var/log/browser.{out,err}` and `/var/log/jettystart`.
+Principle, on every board: stage an experiment under a new filename so a failed one is undone by a power cycle; pulling the card and re-imaging it is the working recovery loop; a serial console shows why a boot stopped. RW20 (the three layers, the side-LED boot-code table, when JTAG is needed): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#recovery).
 
 ---
 
@@ -1962,57 +1643,15 @@ cannot be told apart; the post-mortem after that is mounting p2 offline and read
 
 ### 5.1 As shipped
 
-```
-Linux (SysVinit)   4.14.52 on firmware 4.13.1.0 — the release decides the kernel, see below
-  -> X11 / Xorg
-    -> WebKit browser (Epiphany), home page http://localhost/frontpanel/pages/index.html
-      -> Jetty 9.4.11  (/opt/jetty-9-4-11/, init script /etc/init.d/webserver)
-        -> OpenJRE 8   (/opt/openjre-8/)
-          -> Steelcase room-booking application
-            -> HSQLDB 2.0.0  (/home/root/data/rwdb/)
-            -> Interbase     (/opt/interbase/data/websign.gdb, legacy)
-```
-
-This entire stack is removed or disabled in game mode. Java 8 still exists at `/opt/openjre-8/` if
-something needs it; Python requires cross-compiled ARM binaries.
-
-**⚠️ The firmware release is per unit and it decides the kernel — do not assume the unit in front of you
-is the one this document was measured on.** `/etc/firmware.version` names it, `/etc/issue` the Yocto
-version, `/lib/modules/` the kernel. `4.13.1.0` and `4.12.0.0` are both Yocto 3.1.4 on **4.14.52** and
-the reference unit is `4.13.1.0`, so that is what was measured here; `4.7.1.0` is Yocto 1.8 on
-**4.1.32** (two cards). So `uImage-system` is per-release rather than a constant — different md5, tree at
-a different offset — and anything gated on that file's *identity* is gated on the release.
+RW20 only: the Steelcase stack (X11, Epiphany, Jetty, OpenJRE, HSQLDB) and its per-unit firmware releases, [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#the-stock-software-stack-as-shipped).
 
 ### 5.2 As we run it — game mode
 
-Native apps render straight to the framebuffer, so X11, the browser, Jetty, Java and the databases
-are all unnecessary. Our own Buildroot root does not carry them: it starts only the services listed in
-`rootfs/CLAUDE.md` (our boot links), and the Steelcase stack, cron and its software watchdog are absent
-from it ([§3.13](#313-watchdogs) for what that watchdog does on a stock unit).
+Native apps render straight to the display (the framebuffer on the RW20), so X11, the browser and Java are unnecessary. Our Buildroot root starts only the services listed in `rootfs/CLAUDE.md`. RW20 specifics (what is absent from the stock stack, the measured boot timings): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#software-stack-as-we-run-it).
 
-**mDNS on the stock image:** `S30avahi-daemon` is absent while `/usr/sbin/avahi-daemon`, `/etc/avahi/` and
-`/etc/init.d/avahi-daemon` are present, so the daemon never runs there.
+⚠️ **OpenSSH `sshd` does not listen until the kernel's crng is initialised, and with no seed that takes ~2 min after boot.** BusyBox `seedrng` (`rootfs/board/arca/overlay/etc/init.d/seedrng`, link `S01seedrng`) cuts it to about 1 s; the first boot of a new card has no seed and stays slow. Numbers (measured on RW20): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#software-stack-as-we-run-it). A first boot with no seed also prints a handful of "uninitialized urandom read" lines, which cannot be avoided (a baked-in seed would be shared by every card).
 
-⚠️ **On our own Buildroot root, OpenSSH `sshd` does not listen until the kernel's crng is initialised, and with
-no seed that takes ~2 min after boot.** Measured twice on `.188`: 09:20:34 to 09:22:42, and rc 5 at 09:43:44
-to sshd listening at 09:45:50. BusyBox `seedrng` (`rootfs/board/arca/overlay/etc/init.d/seedrng`, link
-`S01seedrng`) cut it to 1 s (rc 5 10:02:17, sshd 10:02:18). The first boot of a new card has no seed and stays slow.
-
-⚠️ **A first boot with no seed prints a handful of "uninitialized urandom read" lines; the second boot prints none, bar one different line.** Measured on `.188`, 2026-10-12, card `arca-card-20261012b`: the first boot's dmesg held 7 lines (`seedrng` 256 B, `udevd` 16 B twice, `tr` 8192 B twice, `avahi-daemon` 4 B, plus "4 callbacks suppressed"), and `/var/lib/seedrng` held `seed.no-credit`. The second boot, read at 1 min uptime with `udevd` and `avahi-daemon` running, printed 0: `seed.credit`, "fast init done", "crng init done". One line remains on it: `random: get_random_u32 called from bucket_table_alloc+0xf8/0x24c with crng_init=0`. **[inferred]** The first-boot lines cannot be avoided: a fresh card has no seed, and a seed baked into the image would be shared by every card made from it. **Operator-observed:** none of these lines shows on the console or in the Control Panel log viewer.
-
-⚠️ **`/var/log` is a symlink to `/home/root/log`, i.e. p2 on our card (p3 on the vendor's), and `syslogd` holds three files there
-open.** Measured from `/proc/<pid>/fd` on a unit in service, 2026-08-05: `messages` (its target per
-`/etc/syslog.conf`), `upgrade.log` and `concurrent.log`. **Unlinking any of them on a running device
-leaves `syslogd` writing to an unlinked inode and logging silently stops until reboot** — truncate them
-instead, and the same applies to `wtmp` and `lastlog`, which `sshd` and `login` hold open. Offline the
-symlink dangles, so a path under `/var/log/` reaches nothing at all; name the log-partition path.
-
-⚠️ **On the stock image the root crontab lives on p2, reached through a symlink.** `/var/cron/tabs/root` is a
-symlink to `/home/root/data/cron/tabs/root` (measured on the unit in service, symlink dated Jan 2022).
-`rm -rf /home/root/data/cron` destroys the crontab and cron's spool root, not just the 131 MB `log` file
-inside it. Offline, the crontab is on a different partition from `/var`: a tool that mounts only p6 sees
-`/var/cron/tabs/root` as a dangling symlink and `/home/root/data` as an empty mount point, so it can
-neither read nor write the crontab. The mounts of [§4.2](#42-partitions) are not optional.
+⚠️ **`syslogd` holds its log files open.** Unlinking one on a running device leaves `syslogd` writing to an unlinked inode and logging silently stops until reboot: truncate instead (the same applies to `wtmp` and `lastlog`, which `sshd` and `login` hold open). `/var/log` is a symlink to the log partition's mount, so offline it dangles: name the log-partition path. The extra files the stock image's `syslogd` holds: [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#stock-image-details).
 
 ### 5.3 App launcher and manifests
 
@@ -2023,7 +1662,7 @@ whenever it exits** — which is how quitting a game returns you to the launcher
 backup-item formats are in [DEVELOPING.md](DEVELOPING.md#plug-in-file-formats).
 
 **Seeing what is running: use `ps`, never `ps w`.** This busybox (v1.31.1) treats `ps w` as "processes
-with a controlling TTY" — on RW09 **3 lines against plain `ps`'s 51**, the two gettys and the header. An
+with a controlling TTY" — on the stock RW20 image **3 lines against plain `ps`'s 51**, the two gettys and the header. An
 app started at boot or by the launcher has no TTY, so `ps w` shows nothing and the process looks absent.
 
 | Want | Command |
@@ -2047,6 +1686,8 @@ deploy, and what is an interactive diagnostic rather than a test, is in `tests/C
 Host toolchain and build prerequisites: `CLAUDE.md`, and `DEVELOPING.md` → *Before anything builds*.
 
 ### 6.1 Cortex-A8 has no hardware integer divide
+
+**Scope: Cortex-A8 (RW20, BeagleBone).** The Raspberry Pi 4 (Cortex-A72) has hardware `sdiv`/`udiv`, so none of this binds a Pi 4 build; still run the check on every ARM artifact, it costs nothing.
 
 The core does **not** implement `sdiv`/`udiv` (those need ARMv7ve, Cortex-A15 and later).
 Executing one raises **SIGILL** — the binary dies instantly with exit code 132, no output, no log
@@ -2102,14 +1743,7 @@ shared libraries are the vendor's and run.
 
 ### 6.2 Never use `--whole-archive` with `-lpthread`
 
-**Measured (March 2026):** a static hard-float ScummVM build died with **SIGSEGV before `main()`**,
-no output and no log; `dmesg` showed `PC is at 0x40` with `r0 : ffffffda` (capture:
-`scummvm-arca/SCUMMVM_DEV.md`). Its link line was not recorded beyond `--whole-archive -lpthread`.
-**Hypothesis, unproven:** glibc 2.31's pthread init calls `clock_gettime64` (syscall 403, kernel 5.1+),
-gets `-ENOSYS` on 4.14.52, then dereferences a NULL VDSO pointer. Against it: glibc falls back to
-syscall 263 on `-ENOSYS` (inferred), and `vnc_client` links `-static` with plain `-lpthread`, calls
-`pthread_create` and ships. The script kept `--whole-archive` until 2026-09-01, so the "fix" was not
-applied then. Nothing links with it now; the rule is to use plain `-lpthread`.
+Use plain `-lpthread`; nothing links with `--whole-archive` now. The crash record that motivated the rule (a static hard-float ScummVM build, SIGSEGV before `main()`, cause unproven): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#crash-record-static-hard-float-scummvm).
 
 ### 6.3 Cross-compiled dependencies must be built from source
 
@@ -2117,13 +1751,7 @@ Ubuntu Focal under WSL cannot do armhf multiarch — `dpkg --add-architecture ar
 standard mirrors carry no armhf. This is why ScummVM and the VNC client each build their own zlib,
 libpng and libjpeg into a local prefix.
 
-⚠️ **The device's userspace is soft-float ABI, so a dynamic binary needs `arm-linux-gnueabi`.** Vendor
-binaries read `soft-float ABI`, VFPv3, interpreter `/lib/ld-linux.so.3`; a `gnueabihf` binary asks for
-`/lib/ld-linux-armhf.so.3`, which is absent, and could not call a softfp libc anyway. Measured 2026-09-27:
-`arm-linux-gnueabi-gcc`/`g++` 9.4 (glibc 2.31, libstdc++ 6.0.28 — the device's own) with `-march=armv7-a
--mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp` built snake, ScummVM and an alsa-lib 1.2.1.2 client that run
-on the device's libraries; without `-march` it targets armv5. On the rootfs: libz 1.2.11, libpng16 1.6.37,
-libdbus-1 1.12, glib 2.62, `dbus-daemon`; absent: BlueZ, libsbc. Check with `readelf -hl <bin>`.
+The soft-float ABI of the RW20 userspace and the libraries on its rootfs: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#soft-float-abi-and-the-rootfs-libraries).
 
 **libpng needs `-DPNG_ARM_NEON_OPT=0`.** With `-mfpu=neon`, libpng's build system detects NEON and
 enables NEON code paths in the C source — but the actual NEON assembly files
@@ -2140,6 +1768,8 @@ compile `image/png.cpp` with no `libpng.a` present. **Test for the `.a`, not the
 ### 6.5 Software rendering techniques that paid off
 
 ScummVM went from 80 % to 32 % CPU using these; the VNC client independently reused the same set:
+*(Numbers below were measured on the RW20, `.188`, 800x480.)*
+
 
 - precomputed palette LUTs
 - a precomputed source-column table plus row-pointer lifting, to remove per-pixel division
@@ -2150,52 +1780,25 @@ ScummVM went from 80 % to 32 % CPU using these; the VNC client independently reu
 - NEON `vst1q_u16` 8-pixel blits
 - row deduplication via an L1-resident temp row (~57 % of scaled rows are duplicates)
 
+
 ---
 
 ## 7. Kernel policy
 
-**Policy (operator, 2026-11-15): our own image is mainline Linux 7.3.4, built by `kernel/build-image.sh` from `kernel/config-7.3.4`,
-`kernel/patches/` and `kernel/dts/rw20.dts`; compatibility with 4.14 is not required.** The vendor image is 4.14.52, and the rest of
-this document describes the **vendor** kernel unless it says otherwise. Asking Steelcase for their source is ruled out and needed for neither.
+**Policy, per board.** Compatibility with the vendor kernels is not required on any board.
 
-⚠️ **Everything below up to the table is a measurement on a 4.14.52 image of ours (2026-09/10)** and is kept for what it says about the
-vendor kernel and the hardware; the state of the 7.3.4 image, its patches and its open items are in [kernel/README.md](kernel/README.md).
-Not yet done on 7.3.4 `[unverified]`: suspend and power management, the review of `dropped-symbols.txt`, the `ti-soc-thermal` sensor
-(reads as unreliable), and the module recipes under `usb_host/` and `bluetooth/`, which still target the 4.14.52 tree.
-
-**The ruling, so this is not re-litigated: an image of ours boots, and what is left is work rather than
-unknowns — measured 2026-09-23 on `.188`.** Built from this tree plus the one source patch in the table
-below and written over `uImage-system`, it takes DHCP and answers SSH ~50 s after power-on. It comes up
-exactly as the table predicts: no `/dev/fb0` (omapfb `failed to setup` — no panel driver), no touch evdev,
-and the out-of-tree `xpad`/`joydev`/`snd_usb_audio` load. USB host needs one config symbol the vendor
-config lacks — why, and what DMA needs: [kernel/README.md](kernel/README.md).
-**Each boot warning or error that is not fixed is benign** (`grep -E '\.(err|warn) ' /var/log/messages`, `.188` 2026-10-15; causes read from source, not traced on the unit): `omap2_set_init_voltage: unable to find boot up OPP` for `vdd_mpu_iva`/`vdd_core` because a DT boot registers no OPP table for those devices (`arch/arm/mach-omap2/pm.c:135`; `omap3_opp_init` has no caller), so the voltages stay as the boot loader and `twl4030-power` left them; `omapfb … failed to setup` and `omap-twl4030 sound … -517` are first-probe deferrals that bind later in the same log (measured); `mcbsp2/3_sidetone using broken dt data` is the second `ti,hwmods` entry of the mainline `omap3.dtsi` node (`omap_hwmod.c:2462`); `sr_init: No PMIC hook` because 4.14 has no TWL4030 SmartReflex PMIC driver (`drivers/power/avs/smartreflex.c:1049`); `gpmc_mem_init: disabling cs 0` because the boot loader leaves CS0 mapped at 0x0, while the LAN9221 is on CS5 [inferred]; `hid-generic … unknown main item tag 0x0` is the Xbox One BT pad's report descriptor; bluetoothd's `Can't get HIDP connection info`, once per pad connect, is BlueZ 5.66 asking before the kernel session exists (`profiles/input/device.c`) [inferred]; bluetoothd's `Failed to reset Adv Monitors: Unknown Command (0x01)`, once per adapter, is BlueZ 5.66 sending `MGMT_OP_REMOVE_ADV_MONITOR` (`src/adapter.c` `reset_adv_monitors`), which the 4.14 mgmt interface (1.14) lacks; LE advertisement monitoring is unused here; `twl4030_madc: supply vusb3v1 not found, using dummy regulator` because the DT gives MADC no `vusb3v1-supply`, and adding one would make MADC hold the LDO the USB PHY driver also switches and may change the ADCIN3..6 readings [inferred from `twl4030-madc.c:889`]. **The tree in the repo is a working build tree.** `usb_host/linux-4.14.52/` is vanilla upstream 4.14.52,
-not Steelcase source — but `kernel/build-bt-modules.sh` configures it from our image config
-plus `olddefconfig`, and the `.ko`s in `usb_host/modules/` are **measured** building from it and loading
-there (`vermagic=4.14.52`); the image is packaged by the recipe in
-[Boot chain and recovery](#4-boot-chain-and-recovery). ⚠️ **The device is not running vanilla 4.14.52,
-though.** Its config carries `CONFIG_CPU_SPECTRE` and `CONFIG_HARDEN_BRANCH_PREDICTOR`, absent for 32-bit
-ARM in .52, so the vendor built with post-.52 stable backports (gcc 9.3.0 under Yocto — the 2018 build
-date is not the build year). **Find a vendor change by function size, not by config — measured
-2026-09-23:** of 31114 functions common to the vendor's `/proc/kallsyms` and our `System.map`, 55 differ in
-size, and the boot-relevant one was `smsc911x_drv_probe` (2788 vs 2692 B); vendor-only symbols are just
-`panjit_ts_*`, `sharp_*`, the rw20 logo, `__mach_desc_RW20` and the Spectre set (`cpu_ca17_*`). Disassemble
-the decompressed vendor `Image` and resolve its calls through that `kallsyms`. What a 4.14.52 image must supply (on 7.3.4 each row is answered by a patch in `kernel/patches/`, the DT `kernel/dts/rw20.dts` or the touch module, not by a vendor symbol; the current dropped-symbol list is `dropped-symbols.txt` from `build-image.sh`):
-
-| `/proc/config.gz` symbol | Absent from vanilla 4.14.52 | Cost |
+| Board | Kernel | Where |
 |---|---|---|
-| `CONFIG_SMSC911X=y` (survives `olddefconfig`) | the vendor's reset pulse in `smsc911x_drv_probe` | ⚠️ **no network at all, so an unpatched image answers nothing — measured 2026-09-23.** The vendor DT's `smsc,lan9221` node (GPMC CS5, `0x2c000000`) flags `reset-gpios = <&gpio1 17 0>` active-high; vanilla requests it `GPIOD_OUT_LOW` and never touches it again (`drivers/net/ethernet/smsc/smsc911x.c:453-455`), so the pin sits low, while the vendor probe drives it 0, sleeps 100 ms, drives it 1 (**measured** by disassembly), and the vendor kernel's `/sys/kernel/debug/gpio` shows `gpio-17 (reset) out hi`. That the LAN9221's reset is active-low is **[inferred]**, confirmed by outcome: with `kernel/patches/smsc911x-reset-pulse.patch` reproducing the pulse, `eth0` probes and takes DHCP. No config diff and no compatible-string check can see this — the node is claimed and the driver built in |
-| `CONFIG_FB_OMAP2_PANEL_SHARP_LQ070Y3LG4A=y` | no `panel-sharp-lq070y3lg4a.c`, ever | **a blank panel, and not fixable by config** — the vendor DTB's `/display` is `compatible = "sharp,lq070y3lg4a"` alone, vanilla's `panel-dpi` matches only `omapdss,panel-dpi` (`displays/panel-dpi.c`, and `omapdss-boot-init.c` prepends the prefix), and a compatible string does not degrade — so nothing in the tree claims that node. `CONFIG_FB_OMAP2_PANEL_DPI=y` is **already set**. **Solved by DT, no driver — measured 2026-09-23 on `.188`**: `kernel/dts/rw20.dts` declares that node for stock `panel-dpi` (the measurement was taken with the same node made by an edit of the vendor DTB; the current DTS differs from that running tree by no hardware property) with the timings from [Display](#32-display) and hogs the other two control lines high from DT (`gpio-hog`, `gpiolib-of.c:244-264`), and the panel lights on our image; state and the remaining defects are in [`kernel/README.md`](kernel/README.md). ⚠️ **measured**: the vendor panel driver exposes no `bind`/`unbind`, so unlike touch this cannot be rehearsed on the running kernel |
-| `arch/arm/boot/dts/omap3-rw20.dts` | absent | **low, and measured rather than asserted since 2026-09-21.** Every unique `compatible` string in the vendor DTB was checked against this tree (116 of them): all but twelve are claimed by a driver; nine more appear only in vanilla `.dts` files but are decorative CPU/DSP/bus-identity nodes, or are rescued by a driver-matched second string in the same property exactly as vanilla boards do it (`ti,omap3-l4-core` then `simple-bus`, `smsc,lan9221` then `smsc,lan9115`); one is `status = "disabled"`. **Exactly two enabled nodes have no possible binder — the panel and the touchscreen, both already rows in this table.** ⚠️ A claimed node can still fail at probe, which this check cannot see — the `smsc911x` row is that case. `kernel/build-image.sh` appends a DTB and packages the image with `mkimage`, so the packaging half is solved |
-| `CONFIG_TOUCHSCREEN_PANJIT=y` | no `panjit*.c`; vanilla's `TOUCHSCREEN_USB_PANJIT` is an unrelated USB driver | **a dead touchscreen**, from a silent drop. ⚠️ **Not written from specs — adapted, measured 2026-09-21**: the tree already holds a same-family driver, `drivers/input/touchscreen/cy8ctmg110_ts.c` — I2C, `tristate`, register map at `:41-50` — and it bursts nine bytes from reg 3, spanning the second coordinate pair and the finger count, then discards the second point exactly as `panjit_ts` does ([Touch](#33-touch)). It is platform-data-only (`:187-190` returns `-ENODEV` without pdata), so the work is an `of_match_table`, gpiod for its legacy integer GPIO calls, a falling IRQ for its `IRQF_TRIGGER_RISING`, the hardcoded `759x465` range, and slot reporting for the pair it already reads. ⚠️ **The 110→120 delta is closed — measured 2026-09-21**: a nine-byte read from reg 3 on `/dev/i2c-2` matches that register map byte-for-byte, so the adaptation is against a known layout rather than a guessed one, and [Touch](#33-touch) carries the map, the 12-bit `0..4095` range that replaces the hardcoded `759x465`, and the `0x0fff` flag mask a port must apply. ⚠️ **And it is rehearsable before any image exists — measured**: `/sys/bus/i2c/drivers/panjit_ts/` carries `bind` and `unbind` with device `2-0003`, so a replacement module can evict the vendor driver on the running kernel, with a reboot as the undo and no write to p1. ⚠️ **Reading the controller needs not even that**: `I2C_RDWR` carries the target address inside each `i2c_msg` and never consults the busy list that makes `I2C_SLAVE` return `-EBUSY` (`drivers/i2c/i2c-dev.c`), so the map above was read with the vendor driver bound and serving touch normally — nothing to evict and nothing to undo. `input_mt_*` is exported there too, so multi-touch needs no image either |
-| `CONFIG_OMAP_PACKAGE_CUS`, `CONFIG_MACH_RW20` | the vendor board file, absent | **nothing at all, and this row is closed — measured 2026-09-21.** Neither symbol can drive a line of code in this tree: `OMAP_PACKAGE_CUS` is a bare unreferenced `bool` (`arch/arm/mach-omap2/Kconfig:180`) and `omap3_mux_init` does not exist anywhere in 4.14.52, the legacy `omap_mux` layer having been deleted upstream before this release — so a vendor board file calling it would not even link. The machine descriptor is moot for the same reason it looked dangerous: DT match scores a descriptor by the **1-based position** of the string it hits in the root `compatible` list (`drivers/of/fdt.c:94-113`), the vendor root is `"ti,omap3-rw20", "ti,omap3"`, and vanilla's `OMAP3_DT` claims the second at score 2 (`board-generic.c:122`) — nothing matches the first, so `OMAP3_DT` wins and the image gets the full generic OMAP3 init (`omap3430_init_early`, then `omap_generic_init`). ⚠️ **And `MACH_RW20` is inert on the vendor kernel too — measured 2026-09-23:** its `__mach_desc_RW20` is field-for-field vanilla's `Generic OMAP3 (Flattened Device Tree)` (the same seven callbacks, `omap_reserve` through `omap3xxx_restart`), differing only in name and compatible, and `debug_ll_addr` is identical code in both (UART2 `0x4806c000`, `ttyO1`). None of that path touches pinmux, which matches a DTB bringing its own: 27 `pinmux` nodes, 11 `_pins` blocks, 13 `pinctrl-0`/`pinctrl-names` consumers including `/display`, and the audio binding (`ti,omap-twl4030`) |
-| `CONFIG_LOGO_LINUX_RW20_CLUT224` | a vendor boot logo | **cosmetic** — and the running kernel suppresses it anyway with `initcall_blacklist=fb_logo_late_init` in `bootargs`, so an image we build is free to carry its own |
+| RW20 | our own mainline Linux 7.3.4 (operator, 2026-11-15), built by `kernel/build-image.sh` from `kernel/config-7.3.4`, `kernel/patches/` and `kernel/dts/rw20.dts`; the vendor image is 4.14.52 | `kernel/README.md`; history and the 4.14.52 measurements: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#kernel-history) |
+| Raspberry Pi 4 | pinned `raspberrypi/linux`, no U-Boot | `kernel/rpi4` |
+
+Asking Steelcase for their source is ruled out and needed for neither. The vendor kernel's forensics (what it carries that vanilla lacks): [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#the-vendor-kernel-and-what-an-image-of-ours-must-supply).
 
 **Module or image: decide it from the device's own config, not from the subsystem.** A feature whose
 symbols are tristate is reachable as an out-of-tree `.ko` built against this tree with no image at all —
 the `joydev`/`xpad`/`ff-memless` set is the worked precedent — and this kernel takes them readily
 (`CONFIG_MODULE_FORCE_LOAD=y`, `CONFIG_MODVERSIONS=y`, `CONFIG_MODULE_SIG` unset). A feature the vendor
-built **in** cannot be reached that way at all: the DSS and MUSB are both `=y`, so an overlay-plane change
+built **in** cannot be reached that way at all: (RW20) the DSS and MUSB are both `=y`, so an overlay-plane change
 or `CONFIG_USB_INVENTRA_DMA` needs the image and nothing cheaper will do. ⚠️ **A `=y` driver can still be
 evicted if its bus exposes `unbind`**, which is what decides whether a replacement can be rehearsed on a
 running vendor kernel — measured yes for `panjit_ts`, no for the panel.
@@ -2207,51 +1810,8 @@ image we may not redistribute; only our own image is supported now. **The argume
 stability, not performance.** The config defects a rebuild also fixes (USB host/DMA, `PREEMPT_NONE`/`HZ=100`) are
 real, but none of them limits anything measured.
 
-**Verification is the cost that scales, but the exposure is one step.** A kernel that fails to boot does
-not trigger recovery: U-Boot prints `Failure to load system kernel image` and lands at the `rw20 #`
-prompt with nothing changed ([Boot chain and recovery](#4-boot-chain-and-recovery)). Booting an alternate
-*filename* needs that prompt, so it needs the console; overwriting `uImage-system` does not, and its
-recovery is a card pull plus copying a backup back onto p1 (plain FAT). ⚠️ **Assert an image over SSH,
-never by the panel**, which stays blank until the panel driver exists; from SSH on, every panel and touch
-iteration is a `.ko` copied over, and touch itself still ends at an operator ([Touch](#33-touch)).
-
-**Mainline stays the policy, and the DRM/KMS reason does not apply.** `omapdrm` would give `/dev/fb0` only through
-`CONFIG_DRM_FBDEV_EMULATION`, a **fixed** pixel format, while this project switches bpp at runtime in three components
-([Display](#32-display)), and the DSS overlay sysfs is gone. That the emulation would *reject* the switch is **[inferred]**.
-Mainline 7.3.4 still carries `omapfb` (`drivers/video/fbdev/omap2/omapfb/`, own `dss/`), and `kernel/config-7.3.4` builds it with
-`DRM_OMAP` off, so the switch and the overlay sysfs stay as on 4.14 (panel lit and retro cores running, `.188`, 2026-11-14/15,
-[measured]; the 32/16 bpp switch itself was not isolated [unverified]).
-
-⚠️ **What a rebuild does not buy: enumeration.** "Recompile the kernel and the USB problems go away" is
-not true and has been proposed. It buys the config defects above and the *ability* to patch the driver.
-It does **not** buy enumeration reliability: a cold port stays dark because VBUS here is driven solely
-by the DEVCTL `SESSION` bit and nothing sets that bit on a port that probed with an empty socket
-([USB](#36-usb)) — no `.config` option changes which code writes that register, so this needs a
-**driver change**, which a rebuild enables rather than performs. The userspace one-tap RESCAN is the
-answer until such a change is written and measured; the refuted mechanisms are tabulated in
-`usb_host/README.md`.
-
 ---
 
 ## 8. Hardware policy
 
-**Use the device as delivered: no modification to the board.** Settled by the operator 2026-09-06, and it
-is a scope rule rather than a feasibility claim — several of the things it rules out are entirely doable.
-⚠️ **The no-soldering half has been spent once, deliberately:** the operator fitted the `P4` console
-header 2026-09, for the boot visibility an image we build otherwise has no way to get
-([Serial ports](#312-serial-ports)). The rule stands for everything else.
-
-**What it excludes.** Anything whose first step is a wire, a pad or an iron. The two worked examples:
-
-| Ruled out | Why it was tempting | What was actually possible |
-|---|---|---|
-| The six idle MADC general-purpose channels ([ADC and temperature](#311-adc-and-temperature-twl4030-madc)) | a potentiometer on one channel is a real analogue paddle, and two plus `/dev/dsp` is a whole controller with no USB | nothing in software reaches them — `ADCIN2..ADCIN7` have no populated test point, so an input device needs one physically wired to a channel |
-| XBee wireless | the header is on the board | closed on **value**, not on difficulty — a BGA pin could have been patched up |
-
-⚠️ **This is why an entry that reads "needs a reachable pad" is out of scope, not merely expensive** —
-and it is a different judgement from [Kernel policy](#7-kernel-policy), where the tree is ours to change
-and an image is the deliverable. Here the tree is fine and the *board* is the boundary.
-
-**What it does not exclude**, and these stay good candidates: every reading obtainable through a driver
-already probing. `in_voltage9` is the RTC supercap, `cat`-able today with no wire — a "backup cell low" warning is
-Control Panel work. The SoC temperature needs the OMAP3 thermal driver first ([ADC and temperature](#311-adc-and-temperature-twl4030-madc)). The rule bars adding a *sensor*, not surfacing one.
+**Use the device as delivered: no modification to the board** (operator, 2026-09-06). It is a scope rule, not a feasibility claim. RW20 specifics (the one spent exception, what the rule excludes and what it does not): [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#hardware-policy).
