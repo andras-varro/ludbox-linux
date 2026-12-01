@@ -126,30 +126,34 @@ smoke_parse_fbset() {
 # page without drawing it would otherwise show that page's stale frame. STRIDE is the
 # sysfs value when readable, else xres*bpp/8.
 smoke_blank_geom() {
-    local geo xres yres vx vy bpp st
+    local geo xres yres vy bpp st
     geo=$(smoke_parse_fbset "$1") || return 1
-    read -r xres yres vx vy bpp <<< "$geo"
+    read -r xres yres _ vy bpp <<< "$geo"
     st=$(smoke_info_tag "$1" STRIDE)
     printf '%s\n' "$st" | grep -Eq '^[1-9][0-9]*$' || st=$((xres * bpp / 8))
     [ "$st" -gt 0 ] && [ "$vy" -gt 0 ] || return 1
     echo "$st $vy"
 }
 
-# smoke_distinct <capture> <bpp> <xres> <yres> <yoffset>  →  count, or return 1
+# smoke_distinct <capture> <bpp> <xres> <yres> <yoffset> [stride]  →  count, or return 1
 # when the capture is shorter than the page it must contain. Counts over exactly
-# ONE page, the visible one. At 32bpp the X byte of XRGB8888 is masked off: it
+# ONE page, the visible one, at <stride> bytes per row (default packed xres*bpp/8):
+# the padding after each row is never counted (omapfb on the RW20 pads 800 px to 8192
+# bytes). At 32bpp the X byte of XRGB8888 is masked off: it
 # is not displayed, so it must not be able to make a black screen look varied.
 smoke_distinct() {
     local f="$1" bpp="$2" xres="$3" yres="$4" yoff="$5"
-    local bytes=$((bpp / 8)) page skip size
-    page=$((xres * yres * bytes)); skip=$((yoff * xres * bytes))
+    local bytes=$((bpp / 8)) rowb page skip size stride="${6:-$((xres * bpp / 8))}"
+    rowb=$((xres * bytes))
+    [ "$stride" -ge "$rowb" ] || return 1
+    page=$(((yres - 1) * stride + rowb)); skip=$((yoff * stride))
     [ -f "$f" ] || return 1; size=$(wc -c < "$f") || return 1
     [ "$size" -ge $((skip + page)) ] || return 1
     case "$bpp" in
         32) tail -c +$((skip + 1)) "$f" | head -c "$page" | od -An -v -tx4 -w4 \
-                | awk '{ print substr($1, 3) }' | sort -u | wc -l ;;
+                | awk -v w="$xres" -v s="$((stride / 4))" '(NR - 1) % s < w { print substr($1, 3) }' | sort -u | wc -l ;;
         16) tail -c +$((skip + 1)) "$f" | head -c "$page" | od -An -v -tx2 -w2 \
-                | sort -u | wc -l ;;
+                | awk -v w="$xres" -v s="$((stride / 2))" '(NR - 1) % s < w { print $1 }' | sort -u | wc -l ;;
         *)  return 1 ;;
     esac
 }
@@ -191,7 +195,7 @@ smoke_overlays_ok() {
 
 smoke_classify() {
     local launch="$1" info="$2" cap="$3" blanked="${4:-}"
-    local code geo xres yres vx vy bpp stride pan yoff n why
+    local code geo xres yres vy bpp stride pan yoff n why
 
     if printf '%s\n' "$launch" | grep -qx 'SMOKE_NOEXEC'; then
         echo "did-not-start binary missing or not executable"; return
@@ -215,15 +219,16 @@ smoke_classify() {
     if ! geo=$(smoke_parse_fbset "$info"); then
         echo "could-not-tell fbset output has no parsable geometry line"; return
     fi
-    read -r xres yres vx vy bpp <<< "$geo"
+    read -r xres yres _ vy bpp <<< "$geo"
     case "$bpp" in 16|32) ;; *) echo "could-not-tell unmodelled depth ${bpp}bpp"; return ;; esac
     if ! why=$(smoke_overlays_ok "$info"); then
         echo "could-not-tell $why"; return
     fi
     stride=$(smoke_info_tag "$info" STRIDE)
     pan=$(smoke_info_tag "$info" PAN)
-    if [ -n "$stride" ] && [ "$stride" != $((xres * bpp / 8)) ]; then
-        echo "could-not-tell stride $stride != ${xres}x${bpp}bpp (padded or vxres $vx)"; return
+    case "$stride" in ""|*[!0-9]*|0) stride=$((xres * bpp / 8)) ;; esac
+    if [ "$stride" -lt $((xres * bpp / 8)) ]; then
+        echo "could-not-tell stride $stride is shorter than a ${xres}x${bpp}bpp row"; return
     fi
     yoff=0
     if printf '%s\n' "$pan" | grep -Eq '^[0-9]+,[0-9]+$'; then
@@ -231,10 +236,10 @@ smoke_classify() {
     elif [ "$vy" -ne "$yres" ]; then
         echo "could-not-tell virtual height $vy > $yres and pan unreadable"; return
     fi
-    if [ -n "$blanked" ] && [ $(((yoff + yres) * xres * bpp / 8)) -gt "$blanked" ]; then
+    if [ -n "$blanked" ] && [ $(((yoff + yres - 1) * stride + xres * bpp / 8)) -gt "$blanked" ]; then
         echo "could-not-tell visible page at y=$yoff reaches past the $blanked bytes blanked before launch"; return
     fi
-    if ! n=$(smoke_distinct "$cap" "$bpp" "$xres" "$yres" "$yoff"); then
+    if ! n=$(smoke_distinct "$cap" "$bpp" "$xres" "$yres" "$yoff" "$stride"); then
         echo "could-not-tell capture shorter than one ${xres}x${yres}x${bpp}bpp page at y=$yoff"; return
     fi
     n=$((n + 0))
@@ -322,15 +327,19 @@ if kill -0 \$p 2>/dev/null; then echo SMOKE_ALIVE; else wait \$p; echo SMOKE_EXI
 # Optional PNG — only when python3 with PIL really runs (Git Bash's python3 is an
 # App Execution Alias that does not). The verdict never depends on it.
 smoke_png() {
-    local name="$1" cap="$2" out="$3" v="$4" geo bpp
+    local name="$1" cap="$2" out="$3" v="$4" geo bpp st pan yoff
     case "$v" in pass*|black-screen*) ;; *) return ;; esac
     [ -z "${SMOKE_NO_PNG:-}" ] || return
     python3 -c 'import PIL' >/dev/null 2>&1 || return
     geo=$(smoke_parse_fbset "$5") || return
     bpp=${geo##* }
-    # fb565_to_png.py assumes 800x480; skip any other geometry rather than mis-decode.
+    # Rows are decoded at the device stride (8192 on the RW20, not 800*bpp/8); packed when sysfs gave none.
+    st=$(smoke_info_tag "$5" STRIDE); pan=$(smoke_info_tag "$5" PAN); yoff=${pan#*,}
+    case "$st" in ""|*[!0-9]*|0) st=$((800 * bpp / 8)) ;; esac
+    case "$yoff" in ""|*[!0-9]*) yoff=0 ;; esac
+    # The decoder is run at 800x480 only; skip any other geometry rather than mis-decode.
     case "$geo" in "800 480 "*) ;; *) return ;; esac
-    python3 "$SMOKE_REPO_DIR/fb565_to_png.py" "$cap" "$out/$name.png" --bpp "$bpp" >/dev/null 2>&1
+    python3 "$SMOKE_REPO_DIR/fb565_to_png.py" "$cap" "$out/$name.png" --bpp "$bpp" --stride "$st" --offset $((yoff * st)) >/dev/null 2>&1
 }
 
 smoke_usage() {

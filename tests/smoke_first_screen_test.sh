@@ -136,7 +136,18 @@ assert_verdict could-not-tell "$(smoke_classify "$ALIVE" '' "$TMP/c32.raw")"    
 assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$(info 800 480 800 480 24)" "$TMP/c32.raw")" "C8 a depth it does not model"
 assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$I32" "$TMP/short32.raw")" "C9 a 32bpp geometry with a 16bpp-page-sized capture"
 assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$I32" "$TMP/absent.raw")"  "C10 no capture at all"
-assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$(info 800 480 800 480 32 3328)" "$TMP/c32.raw")" "C11 a padded stride"
+# Padded rows (omapfb on the RW20: 800 px at stride 8192): visible 3200 bytes of each row, padding after.
+# padv: varied visible, zero padding. padb: black visible, VARIED padding (a packed read would pass it).
+pad_rows() { # <packed-in> <out> <pad-source>
+    local d="$TMP/rows.$$" r; mkdir -p "$d"; split -b 3200 -d -a 3 "$1" "$d/r."
+    : > "$2"; for r in "$d"/r.*; do cat "$r" >> "$2"; if [ "$3" = zero ]; then head -c 4992 /dev/zero; else tail -c 4992 "$3"; fi >> "$2"; done
+    rm -rf "$d"
+}
+pad_rows "$TMP/c32.raw" "$TMP/padv.raw" zero
+pad_rows "$TMP/blk32.raw" "$TMP/padb.raw" "$TMP/c32.raw"
+assert_verdict pass         "$(smoke_classify "$ALIVE" "$(info 800 480 800 480 32 8192)" "$TMP/padv.raw")" "C11 a padded stride is graded on the visible 800 px (varied)"
+assert_verdict black-screen "$(smoke_classify "$ALIVE" "$(info 800 480 800 480 32 8192)" "$TMP/padb.raw")" "C11b ...and varied padding cannot make a black screen pass"
+assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$(info 800 480 800 480 32 3000)" "$TMP/c32.raw")" "C11c a stride shorter than a row"
 assert_verdict pass           "$(smoke_classify "$ALIVE" "$(info 800 480 800 960 32 3200 0,480)" "$TMP/two32.raw")" "C12 pan y=480 grades page 1"
 assert_verdict black-screen   "$(smoke_classify "$ALIVE" "$(info 800 480 800 960 32 3200 0,0)" "$TMP/two32.raw")"   "C13 pan y=0 grades page 0"
 assert_verdict could-not-tell "$(smoke_classify "$ALIVE" "$(info 800 480 800 960 32 3200 '')" "$TMP/two32.raw")"    "C14 virtual height > visible with no pan"

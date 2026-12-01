@@ -196,10 +196,10 @@ forces 32bpp and reports why on stderr. So the reason an app pins the depth is *
 appearance** — 16bpp bands every gradient, and how an app looks must not depend on which app ran
 before it — not memory safety.
 
-When screenshotting, decode at the bpp of whatever was running: `ssh root@<ip> cat /dev/fb0 > fb.raw`
-then `fb565_to_png.py fb.raw fb.png` (defaults to 32bpp; `--bpp 16` for ScummVM/VNC). One 32bpp
-frame is 800×480×4 = 1,536,000 bytes — coincidentally the same size as two 16bpp pages, which is
-why a wrong-bpp decode looks size-correct while producing garbage. **Run `fbset | grep geometry`
+When screenshotting: `./fbshot.sh <ip> out.png`, or by hand `cat /dev/fb0` then `fb565_to_png.py fb.raw fb.png
+--stride <bytes> [--bpp 16]`. **Rows sit at the framebuffer stride, not 800×bpp** (measured 2026-11-30: RW20
+omapfb 8192 bytes, Pi 4 3200; both 800×480 32bpp, pan 0,0, single-buffered). A packed 32bpp frame
+(1,536,000 bytes) is the size of two 16bpp pages, so a wrong-bpp decode looks size-correct but is garbage. **Run `fbset | grep geometry`
 and believe it** rather than inferring the depth from which app you launched: an app killed
 mid-session leaves the panel in a mode nothing running asked for. RGB565 read as 32bpp has a
 recognisable signature — R == B with a low G, e.g. (64,8,64), (96,16,96).

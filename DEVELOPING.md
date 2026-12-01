@@ -159,8 +159,7 @@ A generic card carries no key and refuses SSH until the panel opens it; the step
 
 ### Developing on a unit — update, then deploy
 
-This is the build/deploy loop, and what you want while writing code. The unit already runs our own root
-(from an imaged card, above) and is reachable by key-only SSH.
+Build/deploy loop for writing code; the unit runs our own root and takes key-only SSH. To look at the panel: `./fbshot.sh <ip> [out.png]` in WSL (one ssh, decoded at the device's own stride; keep the PNG outside the repo).
 
 ```bash
 # Update the system setup: backs the unit's per-unit state up first, installs, reboots

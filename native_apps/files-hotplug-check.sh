@@ -80,6 +80,9 @@ mkdir -p "$OUT" || pre "cannot create $OUT"
 TMPD=$(mktemp -d)
 rssh "[ -x /opt/games/arca_tap ]" || pre "/opt/games/arca_tap missing"
 rssh "fbset | grep geometry" 2>/dev/null | grep -q ' 800 480 800 480 32' || pre "fb0 is not 800x480 32bpp"
+# Row stride in bytes: 8192 on the RW20 (omapfb), 3200 on a Pi 4; packed rows when sysfs has none.
+STRIDE=$(rssh "cat /sys/class/graphics/fb0/stride" 2>/dev/null)
+case "$STRIDE" in ""|*[!0-9]*|0) STRIDE=3200 ;; esac
 
 # The first USB disk: sdX whose sysfs path runs through a hostN.
 # shellcheck disable=SC2016  # expands on the device
@@ -96,12 +99,12 @@ if ! rssh "grep -q '^remote_tap=1\$' $FH_CONF"; then
     ADDED_CONF=1; echo "  remote_tap=1 added (removed again at the end)"
 fi
 
-# crop_md5 <raw> <y0> <y1> <x0> <x1>: md5 of a rectangle of the 800x480 32bpp frame.
+# crop_md5 <raw> <y0> <y1> <x0> <x1>: md5 of a rectangle of the 800x480 32bpp frame (rows at STRIDE).
 # The top bar (CPU %, clock) changes by itself, so only the pane area is graded.
 crop_md5() {
     local y
     for ((y = $2; y < $3; y++)); do
-        dd if="$1" skip=$((y * 3200 + $4 * 4)) count=$((($5 - $4) * 4)) iflag=skip_bytes,count_bytes bs=4096 2>/dev/null
+        dd if="$1" skip=$((y * STRIDE + $4 * 4)) count=$((($5 - $4) * 4)) iflag=skip_bytes,count_bytes bs=4096 2>/dev/null
     done | md5sum | cut -d' ' -f1
 }
 # Right pane (x 400..790, y 70..345) and its 5th row (y 262..300): a USB stick adds
@@ -115,7 +118,7 @@ stable_capture() {
     # shellcheck disable=SC2034
     for i in 1 2 3 4 5; do
         rssh "cat /dev/fb0" > "$f" 2>/dev/null
-        [ "$(wc -c < "$f")" = 1536000 ] || fail "capture $1 is not 1536000 bytes"
+        [ "$(wc -c < "$f")" -ge $((STRIDE * 479 + 3200)) ] || fail "capture $1 is too short for 480 rows at stride $STRIDE"
         cur=$(pane_md5 "$f")
         [ "$cur" = "$prev" ] && { echo "$cur"; return 0; }
         prev=$cur
@@ -126,7 +129,7 @@ stable_capture() {
 png() {
     local f="$OUT/$1"
     python3 -c 'import PIL' >/dev/null 2>&1 \
-        && python3 "$(dirname "${BASH_SOURCE[0]}")/../fb565_to_png.py" "$f.raw" "$f.png" >/dev/null 2>&1 \
+        && python3 "$(dirname "${BASH_SOURCE[0]}")/../fb565_to_png.py" "$f.raw" "$f.png" --stride "$STRIDE" >/dev/null 2>&1 \
         && echo "  $f.png" || echo "  $f.raw (no PNG: python3+PIL missing)"
 }
 
