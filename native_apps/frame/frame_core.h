@@ -16,8 +16,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FRAME_MAX_W        1024     /* stored pictures never exceed this, whatever the caller asks */
-#define FRAME_MAX_H        1024
+#define FRAME_MAX_W        1920     /* stored pictures never exceed this on a large screen (see frame_cover_size) */
+#define FRAME_MAX_H        1200
+#define FRAME_MAX_SMALL    1024     /* the cap for a screen of 800x480 or less: unchanged from before, so the RW20 never stores or box-filters a bigger copy */
 #define FRAME_MAX_SRC_DIM  16384    /* source side limit; larger is refused before any pixel is decoded */
 #define FRAME_MAX_SRC_PIX  (64L * 1024 * 1024)
 #define FRAME_QUALITY      90       /* default JPEG quality for the stored picture */
@@ -59,7 +60,7 @@ int frame_load(const char *path, uint32_t *dst, int dst_w, int dst_h, int stride
 
 /* Cover size for a (oriented) ow x oh picture on an sw x sh screen: scaled so the copy covers the screen
  * (the relatively shorter edge reaches it: 4:3 -> 800x600 on 800x480), never enlarged, neither side above
- * FRAME_MAX_W / FRAME_MAX_H.  frame_import stores this size. */
+ * FRAME_MAX_W / FRAME_MAX_H (FRAME_MAX_SMALL on a screen of 800x480 pixels or fewer).  frame_import stores this size. */
 void frame_cover_size(int ow, int oh, int sw, int sh, int *dw, int *dh);
 
 /* Fill geometry for a pw x ph stored picture on an sw x sh screen: it is shown scaled to fw x fh (unscaled

@@ -149,10 +149,14 @@ static void message_screen(const char *title, const char *text)
     menu_run(&m, NULL);
 }
 
+/* Chrome keeps its physical size: fixed pixel constants and text scales grow with the screen (100 at 800x480, so the RW20 is unchanged). */
+static int US(int px) { return px * fb_ui_scale_pct() / 100; }
+static int TS(int s)  { int v = (s * fb_ui_scale_pct() + 50) / 100; return v < 1 ? 1 : v; }
+
 static void draw_centered(const char *text, int y, int scale, uint32_t color)
 {
-    int w = text_measure_width(text, scale);
-    fb_draw_text(&g_dev.fb, SCREEN_VISIBLE_LEFT + (SCREEN_VISIBLE_WIDTH - w) / 2, y, text, color, scale);
+    int w = text_measure_width(text, TS(scale));
+    fb_draw_text(&g_dev.fb, SCREEN_VISIBLE_LEFT + (SCREEN_VISIBLE_WIDTH - w) / 2, y, text, color, TS(scale));
 }
 
 /* ── library ────────────────────────────────────────────────────────────── */
@@ -252,7 +256,7 @@ static int jf_http(const char *path, const char *accept, char *buf, size_t cap, 
 static bool jf_get(const char *path, char *buf, size_t cap, size_t *len)
 {
     fb_clear(&g_dev.fb, COLOR_BLACK);
-    draw_centered("LOADING...", SCREEN_VISIBLE_TOP + SCREEN_VISIBLE_HEIGHT / 2 - 10, 3, COLOR_WHITE);
+    draw_centered("LOADING...", SCREEN_VISIBLE_TOP + SCREEN_VISIBLE_HEIGHT / 2 - US(10), 3, COLOR_WHITE);
     present();
     int st = 0;
     int r = jf_http(path, "Accept: application/json\r\n", buf, cap - 1, len, 8000, 30000, true, &st);
@@ -307,20 +311,20 @@ static void draw_progress(const char *verb, int n, int m, const char *src, uint3
     fb_clear(fb, COLOR_BLACK);
     snprintf(line, sizeof line, "%s %d OF %d", verb, n, m);
     int cy = SCREEN_VISIBLE_TOP + SCREEN_VISIBLE_HEIGHT / 2;
-    draw_centered(line, cy - 70, 3, COLOR_WHITE);
-    int bw = SCREEN_VISIBLE_WIDTH * 3 / 5, bh = 24;
+    draw_centered(line, cy - US(70), 3, COLOR_WHITE);
+    int bw = SCREEN_VISIBLE_WIDTH * 3 / 5, bh = US(24);
     int bx = SCREEN_VISIBLE_LEFT + (SCREEN_VISIBLE_WIDTH - bw) / 2;
-    fb_draw_rect(fb, bx, cy - 12, bw, bh, COLOR_WHITE);
+    fb_draw_rect(fb, bx, cy - US(12), bw, bh, COLOR_WHITE);
     int done = m > 0 ? (int)((long)(bw - 4) * (n - 1) / m) : 0;
-    if (done > 0) fb_fill_rect(fb, bx + 2, cy - 10, done, bh - 4, RGB(60, 160, 255));
+    if (done > 0) fb_fill_rect(fb, bx + 2, cy - US(12) + 2, done, bh - 4, RGB(60, 160, 255));
     /* file name, cut to fit */
     const char *base = strrchr(src, '/');
     base = base ? base + 1 : src;
     char nm[300];
     snprintf(nm, sizeof nm, "%s", base);
-    while (nm[0] && text_measure_width(nm, 2) > SCREEN_VISIBLE_WIDTH - 40) nm[strlen(nm) - 1] = 0;
-    draw_centered(nm, cy + 30, 2, COLOR_GRAY);
-    draw_centered("TOUCH OR ESC TO CANCEL", SCREEN_VISIBLE_BOTTOM - 50, 2, COLOR_GRAY);
+    while (nm[0] && text_measure_width(nm, TS(2)) > SCREEN_VISIBLE_WIDTH - US(40)) nm[strlen(nm) - 1] = 0;
+    draw_centered(nm, cy + US(30), 2, COLOR_GRAY);
+    draw_centered("TOUCH OR ESC TO CANCEL", SCREEN_VISIBLE_BOTTOM - US(50), 2, COLOR_GRAY);
     (void)now;
     present();
 }
@@ -388,7 +392,7 @@ static void import_dirs(const char *const *dirs, int ndirs)
 {
     Framebuffer *fb = &g_dev.fb;
     fb_clear(fb, COLOR_BLACK);
-    draw_centered("LOOKING FOR PICTURES", SCREEN_VISIBLE_TOP + SCREEN_VISIBLE_HEIGHT / 2 - 10, 3, COLOR_WHITE);
+    draw_centered("LOOKING FOR PICTURES", SCREEN_VISIBLE_TOP + SCREEN_VISIBLE_HEIGHT / 2 - US(10), 3, COLOR_WHITE);
     present();
     g_items = malloc(sizeof(Item) * MAX_FILES);
     if (!g_items) { message_screen("IMPORT", "OUT OF MEMORY"); return; }
@@ -496,10 +500,11 @@ static int album_list(const char *title, const FjItem *it, int n)
     Framebuffer *fb = &g_dev.fb;
     AlbumSrc as = { it, n };
     ListView lv;
-    int top = SCREEN_VISIBLE_TOP + 44, bh = 44;
-    UiRect back = { SCREEN_SAFE_LEFT + 10, SCREEN_SAFE_BOTTOM - bh - 4, 140, bh };
+    int top = SCREEN_VISIBLE_TOP + US(44), bh = US(44);
+    UiRect back = { SCREEN_SAFE_LEFT + US(10), SCREEN_SAFE_BOTTOM - bh - US(4), US(140), bh };
     lv_init(&lv, (LvSource){ album_count, album_row, &as },
-            (UiRect){ SCREEN_SAFE_LEFT, top, SCREEN_SAFE_WIDTH, back.y - 8 - top }, 40);
+            (UiRect){ SCREEN_SAFE_LEFT, top, SCREEN_SAFE_WIDTH, back.y - US(8) - top }, US(40));
+    lv.scale = TS(2);
     lv.active = true;
     int result = -1;
     bool redraw = true;
@@ -515,11 +520,11 @@ static int album_list(const char *title, const FjItem *it, int n)
         if (redraw) {
             char t[64];
             fb_clear(fb, COLOR_BLACK);
-            lv_fit(t, sizeof t, title, SCREEN_VISIBLE_WIDTH - 40, 3);
-            fb_draw_text(fb, SCREEN_VISIBLE_LEFT + 20, SCREEN_VISIBLE_TOP + 10, t, COLOR_WHITE, 3);
+            lv_fit(t, sizeof t, title, SCREEN_VISIBLE_WIDTH - US(40), TS(3));
+            fb_draw_text(fb, SCREEN_VISIBLE_LEFT + US(20), SCREEN_VISIBLE_TOP + US(10), t, COLOR_WHITE, TS(3));
             lv_draw(fb, &lv, "NO ALBUMS");
             fb_draw_rect(fb, back.x, back.y, back.w, back.h, COLOR_WHITE);
-            fb_draw_text(fb, back.x + 30, back.y + 14, "BACK", COLOR_WHITE, 2);
+            fb_draw_text(fb, back.x + US(30), back.y + US(14), "BACK", COLOR_WHITE, TS(2));
             present();
             redraw = false;
         }
@@ -720,11 +725,11 @@ static void blit(const Slot *s, bool hint)
     memcpy(fb->back_buffer, s->px, (size_t)fb->width * fb->height * 4);
     if (hint) {
         const char *t = "TAP CENTRE FOR THE MENU, ESC TO EXIT";
-        int w = text_measure_width(t, 2);
+        int w = text_measure_width(t, TS(2));
         int x = SCREEN_VISIBLE_LEFT + (SCREEN_VISIBLE_WIDTH - w) / 2;
-        int y = SCREEN_VISIBLE_BOTTOM - 34;
-        fb_fill_rect(fb, x - 8, y - 6, w + 16, 28, COLOR_BLACK);
-        fb_draw_text(fb, x, y, t, COLOR_WHITE, 2);
+        int y = SCREEN_VISIBLE_BOTTOM - US(34);
+        fb_fill_rect(fb, x - US(8), y - US(6), w + US(16), US(28), COLOR_BLACK);
+        fb_draw_text(fb, x, y, t, COLOR_WHITE, TS(2));
     }
     present();
 }
@@ -932,8 +937,13 @@ static bool backfill_thumbs(const Lib *l)
 }
 
 #define GRID_COLS 4
-#define GRID_GAP  8
-#define GRID_BAR  40
+/* Grid metrics in screen pixels, set by grid_metrics(): the tile is the stored 160x120 thumbnail at the RW20 and the same
+ * physical size (scaled) elsewhere. */
+static int g_tw = FRAME_THUMB_W, g_th = FRAME_THUMB_H, g_gap = 8, g_bar = 40;
+static void grid_metrics(void)
+{
+    g_tw = US(FRAME_THUMB_W); g_th = US(FRAME_THUMB_H); g_gap = US(8); g_bar = US(40);
+}
 
 typedef struct { int x, y, w, h; } GRect;
 
@@ -944,21 +954,25 @@ static void grid_button(const GRect *r, const char *t, bool on)
     Framebuffer *fb = &g_dev.fb;
     fb_fill_rect(fb, r->x, r->y, r->w, r->h, on ? RGB(40, 110, 200) : RGB(50, 50, 50));
     fb_draw_rect(fb, r->x, r->y, r->w, r->h, COLOR_GRAY);
-    fb_draw_text(fb, r->x + (r->w - text_measure_width(t, 2)) / 2, r->y + (r->h - 14) / 2, t, COLOR_WHITE, 2);
+    fb_draw_text(fb, r->x + (r->w - text_measure_width(t, TS(2))) / 2, r->y + (r->h - 7 * TS(2)) / 2, t, COLOR_WHITE, TS(2));
 }
 
-/* The thumbnails of one page, decoded into `tiles` (GRID tile buffers of FRAME_THUMB_W x FRAME_THUMB_H). */
+/* The thumbnails of one page, decoded into `tiles` (GRID tile buffers of g_tw x g_th). */
 static void grid_load_page(const Lib *l, const FrameGrid *g, int page, uint32_t *tiles)
 {
     int per = frame_grid_per_page(g);
     for (int s = 0; s < per; s++) {
-        uint32_t *t = tiles + (size_t)s * FRAME_THUMB_W * FRAME_THUMB_H;
-        memset(t, 0, (size_t)FRAME_THUMB_W * FRAME_THUMB_H * 4);
+        uint32_t *t = tiles + (size_t)s * g_tw * g_th;
+        memset(t, 0, (size_t)g_tw * g_th * 4);
         int i = frame_grid_index(g, page, s);
         char rel[160], path[300];
-        if (i < 0 || frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
+        if (i < 0) continue;
+        /* A tile larger than the stored 160x120 thumbnail is decoded from the picture itself (area-averaged down): sharp, and the
+         * thumbnail files stay one size on disk for both boards. */
+        if (g_tw > FRAME_THUMB_W) snprintf(rel, sizeof rel, "%s", l->name[i]);
+        else if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
         snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
-        frame_load(path, t, FRAME_THUMB_W, FRAME_THUMB_H, FRAME_THUMB_W, NULL);
+        frame_load(path, t, g_tw, g_th, g_tw, NULL);
     }
 }
 
@@ -970,22 +984,23 @@ static void library_grid(int interval_s, bool shuffle)
     lib_load(&lib);
     if (lib.n == 0) { lib_free(&lib); message_screen("NO PICTURES", ""); return; }
     if (!backfill_thumbs(&lib)) { lib_free(&lib); return; }
-    int avail = SCREEN_SAFE_HEIGHT - GRID_BAR - GRID_GAP;
-    int rows = (avail + GRID_GAP) / (FRAME_THUMB_H + GRID_GAP);
+    grid_metrics();
+    int avail = SCREEN_SAFE_HEIGHT - g_bar - g_gap;
+    int rows = (avail + g_gap) / (g_th + g_gap);
     if (rows < 1) rows = 1;
     if (rows > 3) rows = 3;
     uint8_t *marks = malloc((size_t)lib.n + 1);
-    uint32_t *tiles = malloc((size_t)GRID_COLS * rows * FRAME_THUMB_W * FRAME_THUMB_H * 4);
+    uint32_t *tiles = malloc((size_t)GRID_COLS * rows * g_tw * g_th * 4);
     if (!marks || !tiles) { free(marks); free(tiles); lib_free(&lib); message_screen("PICTURES", "OUT OF MEMORY"); return; }
     FrameGrid g;
     frame_grid_init(&g, lib.n, GRID_COLS, rows, marks);
-    int gw = GRID_COLS * FRAME_THUMB_W + (GRID_COLS - 1) * GRID_GAP;
-    int gx = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - gw) / 2, gy = SCREEN_SAFE_TOP + GRID_BAR + GRID_GAP;
-    GRect b_back = { SCREEN_SAFE_LEFT + 4, SCREEN_SAFE_TOP + 2, 96, GRID_BAR - 4 };
-    GRect b_sel  = { b_back.x + 104, b_back.y, 120, GRID_BAR - 4 };
-    GRect b_del  = { b_sel.x + 128, b_back.y, 200, GRID_BAR - 4 };
-    GRect b_next = { SCREEN_SAFE_RIGHT - 4 - 48, b_back.y, 48, GRID_BAR - 4 };
-    GRect b_prev = { b_next.x - 52 - 110, b_back.y, 48, GRID_BAR - 4 };
+    int gw = GRID_COLS * g_tw + (GRID_COLS - 1) * g_gap;
+    int gx = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - gw) / 2, gy = SCREEN_SAFE_TOP + g_bar + g_gap;
+    GRect b_back = { SCREEN_SAFE_LEFT + US(4), SCREEN_SAFE_TOP + US(2), US(96), g_bar - US(4) };
+    GRect b_sel  = { b_back.x + US(104), b_back.y, US(120), b_back.h };
+    GRect b_del  = { b_sel.x + US(128), b_back.y, US(200), b_back.h };
+    GRect b_next = { SCREEN_SAFE_RIGHT - US(4) - US(48), b_back.y, US(48), b_back.h };
+    GRect b_prev = { b_next.x - US(52) - US(110), b_back.y, US(48), b_back.h };
     bool select = false, dirty = true, touch_down = false;
     /* Delete and X are not latched buttons: text-entry mode queues them.  It also stops W/A/S/D/Space latching, so the
      * queue loop below gives those back; it is off around the slideshow and the confirm, which read them as buttons. */
@@ -1047,9 +1062,9 @@ static void library_grid(int interval_s, bool shuffle)
             else if (in_rect(&b_next, tx, ty)) { frame_grid_page_step(&g, 1); dirty = true; }
             else {
                 int cx = tx - gx, cy = ty - gy;
-                int col = cx / (FRAME_THUMB_W + GRID_GAP), row = cy / (FRAME_THUMB_H + GRID_GAP);
+                int col = cx / (g_tw + g_gap), row = cy / (g_th + g_gap);
                 if (cx >= 0 && cy >= 0 && col < GRID_COLS && row < rows &&
-                    cx % (FRAME_THUMB_W + GRID_GAP) < FRAME_THUMB_W && cy % (FRAME_THUMB_H + GRID_GAP) < FRAME_THUMB_H) {
+                    cx % (g_tw + g_gap) < g_tw && cy % (g_th + g_gap) < g_th) {
                     int i = frame_grid_index(&g, frame_grid_page(&g), row * GRID_COLS + col);
                     if (i >= 0) {
                         g.cursor = i;
@@ -1120,21 +1135,21 @@ static void library_grid(int interval_s, bool shuffle)
             grid_button(&b_next, ">", false);
             char pg[24];
             snprintf(pg, sizeof pg, "%d/%d", page + 1, frame_grid_pages(&g));
-            fb_draw_text(fb, b_prev.x + 52 + (58 - text_measure_width(pg, 2)) / 2, b_prev.y + 13, pg, COLOR_WHITE, 2);
+            fb_draw_text(fb, b_prev.x + US(52) + (US(58) - text_measure_width(pg, TS(2))) / 2, b_prev.y + US(13), pg, COLOR_WHITE, TS(2));
             for (int s = 0; s < frame_grid_per_page(&g); s++) {
                 int i = frame_grid_index(&g, page, s);
                 if (i < 0) break;
-                int x = gx + (s % GRID_COLS) * (FRAME_THUMB_W + GRID_GAP), y = gy + (s / GRID_COLS) * (FRAME_THUMB_H + GRID_GAP);
-                const uint32_t *t = tiles + (size_t)s * FRAME_THUMB_W * FRAME_THUMB_H;
-                for (int r = 0; r < FRAME_THUMB_H; r++)
-                    memcpy((uint32_t *)fb->back_buffer + (size_t)(y + r) * fb->width + x, t + (size_t)r * FRAME_THUMB_W, FRAME_THUMB_W * 4);
+                int x = gx + (s % GRID_COLS) * (g_tw + g_gap), y = gy + (s / GRID_COLS) * (g_th + g_gap);
+                const uint32_t *t = tiles + (size_t)s * g_tw * g_th;
+                for (int r = 0; r < g_th; r++)
+                    memcpy((uint32_t *)fb->back_buffer + (size_t)(y + r) * fb->width + x, t + (size_t)r * g_tw, g_tw * 4);
                 if (i == g.cursor)
-                    ui_focus_ring(fb, x, y, FRAME_THUMB_W, FRAME_THUMB_H, 0, true);
+                    ui_focus_ring(fb, x, y, g_tw, g_th, 0, true);
                 if (marks[i]) {
-                    fb_draw_rect(fb, x, y, FRAME_THUMB_W, FRAME_THUMB_H, RGB(60, 200, 90));
-                    fb_draw_rect(fb, x + 1, y + 1, FRAME_THUMB_W - 2, FRAME_THUMB_H - 2, RGB(60, 200, 90));
-                    fb_fill_rect(fb, x + FRAME_THUMB_W - 26, y + 4, 22, 22, RGB(60, 200, 90));
-                    fb_draw_text(fb, x + FRAME_THUMB_W - 22, y + 7, "X", COLOR_BLACK, 2);
+                    fb_draw_rect(fb, x, y, g_tw, g_th, RGB(60, 200, 90));
+                    fb_draw_rect(fb, x + 1, y + 1, g_tw - 2, g_th - 2, RGB(60, 200, 90));
+                    fb_fill_rect(fb, x + g_tw - US(26), y + US(4), US(22), US(22), RGB(60, 200, 90));
+                    fb_draw_text(fb, x + g_tw - US(22), y + US(7), "X", COLOR_BLACK, TS(2));
                 }
             }
             present();
@@ -1272,6 +1287,7 @@ int main(int argc, char *argv[])
     hw_set_backlight(100);
     memset(&g_dev, 0, sizeof g_dev);
     fb_set_bpp(g_fb_dev, 32);
+    fb_request_native_mode();           /* Pi: the monitor's own size; no-op on the RW20 */
     if (fb_init(&g_dev.fb, g_fb_dev) < 0) { fprintf(stderr, "frame: cannot open framebuffer %s\n", g_fb_dev); return 1; }
     if (touch_init(&g_dev.touch, g_touch_dev) == 0) {
         touch_set_screen_size(&g_dev.touch, g_dev.fb.width, g_dev.fb.height);

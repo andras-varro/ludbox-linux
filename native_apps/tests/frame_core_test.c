@@ -306,6 +306,9 @@ static void test_cover_fill(void)
     frame_cover_size(3000, 4000, 800, 480, &w, &h); CHECK(w == 768 && h == 1024, "cover portrait %dx%d", w, h);
     frame_cover_size(400, 300, 800, 480, &w, &h);   CHECK(w == 400 && h == 300, "cover never enlarges %dx%d", w, h);
     frame_cover_size(1000, 200, 800, 480, &w, &h);  CHECK(w == 1000 && h == 200, "cover keeps a small side %dx%d", w, h);
+    frame_cover_size(4000, 3000, 1920, 1200, &w, &h); CHECK(w == 1600 && h == 1200, "cover 4:3 on 1920x1200 %dx%d", w, h);
+    frame_cover_size(6000, 4000, 1920, 1200, &w, &h); CHECK(w == 1800 && h == 1200, "cover 3:2 on 1920x1200 %dx%d", w, h);
+    frame_cover_size(8000, 1000, 480, 800, &w, &h);   CHECK(w == 1024 && h == 128, "portrait RW20 keeps the small cap %dx%d", w, h);
     frame_cover_size(6000, 1000, 800, 480, &w, &h); CHECK(w == 1024 && h == 171, "cover capped at 1024 %dx%d", w, h);
     frame_fill_geom(800, 600, 800, 480, &fw, &fh, &cx, &cy); CHECK(fw == 800 && fh == 600 && cx == 0 && cy == 60, "crop of a cover copy %d %d %d %d", fw, fh, cx, cy);
     frame_fill_geom(640, 480, 800, 480, &fw, &fh, &cx, &cy); CHECK(fw == 800 && fh == 600 && cx == 0 && cy == 60, "old fit copy enlarged %d %d %d %d", fw, fh, cx, cy);

@@ -175,7 +175,7 @@ static void fit(int ow, int oh, int mw, int mh, int *dw, int *dh)
 }
 
 /* Cover size: scale so the copy covers sw x sh (the relatively shorter edge reaches the screen), never
- * enlarged, neither side above FRAME_MAX_W/H (a very wide picture then no longer covers; the display
+ * enlarged, neither side above FRAME_MAX_W/H, or FRAME_MAX_SMALL on a screen of 800x480 pixels or fewer (a very wide picture then no longer covers; the display
  * step's fill upscales that case). */
 void frame_cover_size(int ow, int oh, int sw, int sh, int *dw, int *dh)
 {
@@ -185,7 +185,9 @@ void frame_cover_size(int ow, int oh, int sw, int sh, int *dw, int *dh)
         else                                { h = sh; w = ((long)ow * sh + oh / 2) / oh; }
         if (w > ow || h > oh) { w = ow; h = oh; }       /* the source is smaller on this axis: keep it */
     }
-    if (w > FRAME_MAX_W || h > FRAME_MAX_H) fit((int)w, (int)h, FRAME_MAX_W, FRAME_MAX_H, dw, dh);
+    int mw = FRAME_MAX_W, mh = FRAME_MAX_H;
+    if ((long)sw * sh <= 800L * 480) mw = mh = FRAME_MAX_SMALL;     /* the RW20 (either rotation) and every thumbnail: as before */
+    if (w > mw || h > mh) fit((int)w, (int)h, mw, mh, dw, dh);
     else { *dw = (int)w; *dh = (int)h; }
     if (*dw < 1) *dw = 1;
     if (*dh < 1) *dh = 1;
