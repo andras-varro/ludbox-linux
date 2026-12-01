@@ -89,6 +89,8 @@ void jf_ui_listlen_label(const JfApp *app, char *buf, size_t cap);
 void jf_ui_tags_label(const JfApp *app, char *buf, size_t cap);
 /** The visualiser beat-flash row: "VISU FLASH: OFF" (the default) / "VISU FLASH: ON". */
 void jf_ui_visuflash_label(const JfApp *app, char *buf, size_t cap);
+/** The visualiser detail row: "VISU DETAIL: AUTO" (the default) / HIGH / MEDIUM / LOW. */
+void jf_ui_visudetail_label(const JfApp *app, char *buf, size_t cap);
 
 /** The file-tag lines of NOW PLAYING for a band w x h px (the small font): CONDUCTOR, WORK, WITH, ALBUM ARTIST, year and
  *  genres, each part wrapped to its line budget and clipped to the lines that fit the band.  Writes into ln, which holds

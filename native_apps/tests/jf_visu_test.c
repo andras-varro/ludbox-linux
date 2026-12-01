@@ -449,9 +449,80 @@ static void group_m(void) {   /* host timing; asserts skipped in a sanitized bui
     jf_visu_free(&v);
 }
 
+/* P: the VISU DETAIL starting divisor and the pure pacing decision (no clock, no framebuffer) */
+static int feed(JfVisuPace *p, int ms, int frames) { int n = p->n; for (int i = 0; i < frames; i++) n = jf_visu_pace(p, ms); return n; }
+static void group_p(void) {
+    CHECK(jf_visu_n_for(JF_VISU_DET_AUTO, 800) == 2 && jf_visu_n_for(JF_VISU_DET_AUTO, 480) == 2, "P AUTO on 800 or less starts at 2");
+    CHECK(jf_visu_n_for(JF_VISU_DET_AUTO, 1920) == 1 && jf_visu_n_for(JF_VISU_DET_AUTO, 1280) == 1, "P AUTO on a wide screen starts at 1");
+    CHECK(jf_visu_n_for(JF_VISU_DET_HIGH, 800) == 1 && jf_visu_n_for(JF_VISU_DET_MEDIUM, 1920) == 2 && jf_visu_n_for(JF_VISU_DET_LOW, 800) == 3, "P fixed settings: 1 / 2 / 3");
+    CHECK(jf_visu_n_for(99, 1920) == 1 && jf_visu_n_for(-1, 800) == 2, "P an unknown setting is AUTO");
+    CHECK(!strcmp(jf_visu_detail_name(0), "AUTO") && !strcmp(jf_visu_detail_name(1), "HIGH") && !strcmp(jf_visu_detail_name(2), "MEDIUM") && !strcmp(jf_visu_detail_name(3), "LOW") && !strcmp(jf_visu_detail_name(7), "AUTO"), "P names");
+    JfVisuPace p;
+    jf_visu_pace_init(&p, JF_VISU_DET_AUTO, 1920);
+    CHECK(p.n == 1 && p.cap == 3, "P init AUTO 1920: n %d cap %d", p.n, p.cap);
+    CHECK(feed(&p, 10, JF_VISU_WINDOW * 3) == 1, "P fast frames keep n 1");
+    CHECK(feed(&p, 30, JF_VISU_WINDOW - 1) == 1, "P a window not yet full does not decide");
+    CHECK(jf_visu_pace(&p, 30) == 2, "P a slow window steps to 2");
+    CHECK(feed(&p, 5, JF_VISU_WINDOW * 3) == 2, "P no step back up after fast frames");
+    CHECK(feed(&p, 40, JF_VISU_WINDOW) == 3, "P still slow: 3");
+    CHECK(feed(&p, 90, JF_VISU_WINDOW * 4) == 3, "P capped at jf_visu_factor (3)");
+    jf_visu_pace_init(&p, JF_VISU_DET_AUTO, 1920);
+    CHECK(feed(&p, JF_VISU_BUDGET_MS, JF_VISU_WINDOW * 2) == 1, "P a mean at the budget is not over it");
+    jf_visu_pace_init(&p, JF_VISU_DET_AUTO, 800);
+    CHECK(p.n == 2 && feed(&p, 500, JF_VISU_WINDOW * 4) == 2, "P 800 wide: AUTO never adapts");
+    for (int s = 1; s <= 3; s++) {
+        jf_visu_pace_init(&p, s, 1920);
+        CHECK(p.n == s && feed(&p, 500, JF_VISU_WINDOW * 4) == s, "P fixed %d never changes", s);
+    }
+    CHECK(JF_VISU_MAX_DIM >= 1920 && jf_visu_factor(1920) == 3 && jf_visu_factor(800) == 2, "P bounds raised, factor unchanged");
+    { static JfVisu big; CHECK(jf_visu_init(&big, 1920, 1200), "P init accepts 1920x1200 (n 1)"); jf_visu_free(&big); }
+}
+
+/* Q: at any size the picture covers the whole width. The radial tables once held 384 entries (r <= 363), so a map wider than
+ * 640 px read and wrote past them: every field was lopsided at 960x600 and 1920x1200 (the left of the screen stayed black). */
+static int quarter_min_max(const JfVisu *v, int *mx) {
+    const uint8_t *im = jf_visu_image(v); int w = v->w, h = v->h, q[4] = {0, 0, 0, 0};
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (im[y * w + x]) q[(x * 4) / w]++;
+    int mn = q[0]; *mx = q[0];
+    for (int i = 1; i < 4; i++) { if (q[i] < mn) mn = q[i]; if (q[i] > *mx) *mx = q[i]; }
+    return mn;
+}
+static void group_q(void) {
+    static const int sz[][2] = { {400, 240}, {640, 400}, {960, 600}, {1920, 1200} };
+    static JfVisu v;
+    uint32_t seed = 1;
+    for (int z = 0; z < 4; z++) {
+        int w = sz[z][0], h = sz[z][1];
+        CHECK(jf_visu_init(&v, w, h), "Q init %dx%d", w, h);
+        CHECK(v.rmaxi < JF_VISU_TAB, "Q %dx%d: rmaxi %d fits the %d-entry radial tables", w, h, v.rmaxi, JF_VISU_TAB);
+        jf_visu_set_scene(&v, JF_VISU_F_ZOOM, JF_VISU_W_SCOPE, 0);   /* frame 1 holds the trace alone: it must span the width */
+        {
+            int16_t s[512]; for (int i = 0; i < 512; i++) s[i] = (int16_t)lrint(9000 * sin(i * 0.1));
+            jf_visu_step(&v, s, 512, 0);
+            const uint8_t *im = jf_visu_image(&v); int lo = w, hi = -1;
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) if (im[y * w + x]) { if (x < lo) lo = x; if (x > hi) hi = x; }
+            CHECK(lo <= w / 5 && hi >= w - 1 - w / 5, "Q %dx%d: scope trace spans columns %d..%d of %d", w, h, lo, hi, w);
+        }
+        for (int f = 0; f < JF_VISU_NFIELDS; f += w > 640 ? 3 : 1) {
+            jf_visu_set_scene(&v, f, JF_VISU_W_SCOPE, 0);
+            for (int fr = 0; fr < 6; fr++) {
+                int16_t s[512];
+                for (int i = 0; i < 512; i++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    s[i] = (int16_t)lrint(7000 * sin(i * 0.2 + fr) + 4000 * sin(i * 0.7) + (int)((seed >> 16) & 2047) - 1024);
+                }
+                jf_visu_step(&v, s, 512, (uint32_t)fr * 100u);
+            }
+            int mx, mn = quarter_min_max(&v, &mx);
+            CHECK(mx > 0 && mn > 0 && mn * 64 >= mx, "Q %dx%d field %d: columns lit per quarter min %d max %d (a quarter is dark)", w, h, f, mn, mx);
+        }
+        jf_visu_free(&v);
+    }
+}
+
 int main(void) {
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
-    group_g(); group_h(); group_i(); group_j(); group_k(); group_l(); group_n(); group_o(); group_m();
+    group_g(); group_h(); group_i(); group_j(); group_k(); group_l(); group_n(); group_o(); group_p(); group_q(); group_m();
     printf("jf_visu_test: %s (%d failure(s))\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;
 }

@@ -355,10 +355,10 @@ static void settings_ui(void)
     snprintf(app.lists[JF_LIST_LIBS].items[1].name, sizeof app.lists[0].items[1].name, "JAZZ");
     int ids[JF_SET_COUNT];
     int cnt = jf_settings_rows(&app, ids);
-    CHECK(cnt == 6 && ids[0] == JF_SET_LIBRARY && ids[1] == JF_SET_TAP && ids[2] == JF_SET_LISTLEN && ids[3] == JF_SET_TAGS && ids[4] == JF_SET_VISUFLASH && ids[5] == JF_SET_SIGNOUT, "S: settings rows %d", cnt);
+    CHECK(cnt == 7 && ids[0] == JF_SET_LIBRARY && ids[1] == JF_SET_TAP && ids[2] == JF_SET_LISTLEN && ids[3] == JF_SET_TAGS && ids[4] == JF_SET_VISUFLASH && ids[5] == JF_SET_VISUDETAIL && ids[6] == JF_SET_SIGNOUT, "S: settings rows %d", cnt);
     jf_ui_init(&ui, &fb, &touch, NULL, &app);
     feed(&ui, 0, 0, false, false, false, 1000, ev, MINI_MAX);
-    CHECK(ui.lv.count == 6, "S: settings list has %d rows, want 6", ui.lv.count);
+    CHECK(ui.lv.count == 7, "S: settings list has %d rows, want 7", ui.lv.count);
     for (int r = 0; r < cnt; r++) {
         int y = ui.lv.rect.y + LV_BORDER + 40 * r + 20;
         n = tap_at(&ui, ui.lv.rect.x + ui.lv.rect.w / 2, y, 2000u + 1000u * (uint32_t)r, ev);
@@ -406,7 +406,7 @@ static void settings_ui(void)
     cnt = jf_settings_rows(&app, ids);
     jf_ui_init(&ui, &fb, &touch, NULL, &app);
     feed(&ui, 0, 0, false, false, false, 40000, ev, MINI_MAX);
-    CHECK(cnt == 5 && ids[0] == JF_SET_TAP && ids[1] == JF_SET_LISTLEN && ids[2] == JF_SET_TAGS && ids[3] == JF_SET_VISUFLASH && ids[4] == JF_SET_SIGNOUT && ui.lv.count == 5, "S: with one library the list has %d rows (want TAP, LIST LENGTH, FILE TAGS, VISU FLASH and SIGN OUT)", ui.lv.count);
+    CHECK(cnt == 6 && ids[0] == JF_SET_TAP && ids[1] == JF_SET_LISTLEN && ids[2] == JF_SET_TAGS && ids[3] == JF_SET_VISUFLASH && ids[4] == JF_SET_VISUDETAIL && ids[5] == JF_SET_SIGNOUT && ui.lv.count == 6, "S: with one library the list has %d rows (want TAP, LIST LENGTH, FILE TAGS, VISU FLASH, VISU DETAIL and SIGN OUT)", ui.lv.count);
     jf_ui_free(&ui);
 }
 

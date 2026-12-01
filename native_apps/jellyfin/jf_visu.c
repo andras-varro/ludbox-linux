@@ -213,8 +213,13 @@ static void line(const JfVisu *v, uint8_t *dst, int x0, int y0, int x1, int y1, 
 static void draw_scope(const JfVisu *v, uint8_t *dst, const int16_t *s, int m, int cy, int amp, bool mirror, int t) {
     const int w = v->w, h = v->h;
     int px = 0, py = 0, qy = 0;
+    /* Up to JF_VISU_AUTO_DIM wide the m samples sit one per pixel, right-aligned (the RW20's look, unchanged). A wider image
+     * stretches them over the whole width (16.16 step, no divide per point; lines join the points), else the trace covers
+     * only the right m px. */
+    const bool stretch = w > JF_VISU_AUTO_DIM && m > 1;
+    const uint32_t step = stretch ? ((uint32_t)(w - 1) << 16) / (uint32_t)(m - 1) : 0;
     for (int k = 0; k < m; k++) {
-        int x = w - m + k, y = clampi(cy + ((s[k] * amp) >> 15), 0, h - 1);
+        int x = stretch ? (int)(((uint32_t)k * step) >> 16) : w - m + k, y = clampi(cy + ((s[k] * amp) >> 15), 0, h - 1);
         int y2 = clampi(2 * (h / 2) - y, 0, h - 1);
         if (k) { line(v, dst, px, py, x, y, t); if (mirror) line(v, dst, px, qy, x, y2, t); }
         else { put_t(v, dst, x, y, t); if (mirror) put_t(v, dst, x, y2, t); }
@@ -364,7 +369,7 @@ static int angle_of(const JfVisu *v, int dx, int dy) {
 
 int jf_visu_factor(int fbw) {
     int n = 2;
-    while (n < 16 && (fbw + n - 1) / n > JF_VISU_MAX_DIM) n++;
+    while (n < 16 && (fbw + n - 1) / n > JF_VISU_AUTO_DIM) n++;
     return n;
 }
 
@@ -501,4 +506,28 @@ void jf_visu_set_flash(JfVisu *v, bool on) {
 void jf_visu_next_scene(JfVisu *v, uint32_t now_ms) {
     v->have_time = true;
     if (!v->building) v->next_ms = now_ms;   /* due now: the next step picks and starts the build; its end restarts the dwell */
+}
+
+int jf_visu_n_for(int setting, int fbw) {
+    int n = setting == JF_VISU_DET_HIGH ? 1 : setting == JF_VISU_DET_MEDIUM ? 2 : setting == JF_VISU_DET_LOW ? 3
+          : fbw <= JF_VISU_AUTO_NARROW ? 2 : 1;
+    while (n < 16 && (fbw + n - 1) / n > JF_VISU_MAX_DIM) n++;
+    return n;
+}
+
+void jf_visu_pace_init(JfVisuPace *p, int setting, int fbw) {
+    memset(p, 0, sizeof *p);
+    p->n = jf_visu_n_for(setting, fbw);
+    p->cap = jf_visu_factor(fbw);
+    if (p->cap < p->n) p->cap = p->n;
+    p->adaptive = (setting < JF_VISU_DET_HIGH || setting >= JF_VISU_DET_COUNT) && fbw > JF_VISU_AUTO_NARROW;
+}
+
+int jf_visu_pace(JfVisuPace *p, int frame_ms) {
+    if (!p->adaptive || p->n >= p->cap) return p->n;
+    p->sum += frame_ms < 0 ? 0 : frame_ms;
+    if (++p->cnt < JF_VISU_WINDOW) return p->n;
+    if (p->sum > JF_VISU_BUDGET_MS * p->cnt) p->n++;   /* a mean over the budget: less detail, for good */
+    p->sum = p->cnt = 0;
+    return p->n;
 }

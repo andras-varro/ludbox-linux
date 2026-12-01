@@ -237,6 +237,12 @@ static void test_library(void)
     a.visu_flash = 1; jf_settings_save(&a, spath); b.visu_flash = 0; jf_settings_load(&b, spath);
     CHECK(b.visu_flash == 1, "visu_flash round trip (%d)", b.visu_flash);
     a.visu_flash = 0;
+    CHECK(b.visu_detail == 0, "visu_detail defaults AUTO (%d)", b.visu_detail);
+    a.visu_detail = 3; jf_settings_save(&a, spath); b.visu_detail = 0; jf_settings_load(&b, spath);
+    CHECK(b.visu_detail == 3, "visu_detail round trip (%d)", b.visu_detail);
+    a.visu_detail = 9; jf_settings_save(&a, spath); jf_settings_load(&b, spath);
+    CHECK(b.visu_detail == 0, "visu_detail out of range loads as AUTO (%d)", b.visu_detail);
+    a.visu_detail = 0;
     a.tags_cut[0] = 0;
     jf_settings_save(&a, spath);
     jf_settings_load(&b, spath);

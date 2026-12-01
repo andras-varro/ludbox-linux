@@ -14,10 +14,10 @@ enum { JF_VISU_P_FIRE, JF_VISU_P_OCEAN, JF_VISU_P_NEON, JF_VISU_P_SUNSET, JF_VIS
 
 typedef struct { int field, wave, pal; } JfVisuScene;
 
-#define JF_VISU_TAB 384        /* radial table length: covers a 512x512 image (r <= 363) */
+#define JF_VISU_TAB 1360       /* radial table length: rmaxi + 1 on the largest image (JF_VISU_MAX_DIM square: r <= 1358); 384 here once overran at > 640 px */
 
 typedef struct {
-    int w, h;                  /* image size, 16..512 each */
+    int w, h;                  /* image size, 16..JF_VISU_MAX_DIM each */
     uint8_t *img[2];           /* double buffer; img[cur] is the finished frame */
     int cur;
     uint32_t *off[2];          /* two warp maps: source index of the top-left pixel */
@@ -56,13 +56,32 @@ typedef struct {
 
 /* The engine's largest side: the per-frame map work grows with the area, so the loop picks an integer factor that keeps the
  * image near 400-640 px wide (jf_visu_factor) and the surface shows it scaled up. */
-#define JF_VISU_MAX_DIM 640
+#define JF_VISU_MAX_DIM 1920   /* init bound: n 1 on the largest framebuffer (1920x1200) */
+#define JF_VISU_AUTO_DIM 640   /* the widest image jf_visu_factor picks, and AUTO's floor of detail */
 /* The integer upscale factor for a surface of fbw pixels: 2 up to 1280 wide (800 -> 400 px, the RW20's size; 1280 -> 640),
  * then the smallest factor that brings the image to 640 or fewer (1920 -> 3). */
 int jf_visu_factor(int fbw);
 /* The image side for a surface side and factor: rounded UP, so the image covers the surface and the present clips the
  * overhang (under n px), instead of leaving a black border. */
 int jf_visu_side(int fbside, int n);
+
+/* VISU DETAIL setting values (login.visu_detail): AUTO adapts on a wide screen, the others fix the divisor n of the screen size. */
+enum { JF_VISU_DET_AUTO = 0, JF_VISU_DET_HIGH, JF_VISU_DET_MEDIUM, JF_VISU_DET_LOW, JF_VISU_DET_COUNT };
+#define JF_VISU_BUDGET_MS 22     /* AUTO steps down when the mean (step + present) over a window exceeds this */
+#define JF_VISU_WINDOW 30        /* frames per decision */
+#define JF_VISU_AUTO_NARROW 800  /* a screen this wide or less is not adapted: AUTO = n 2 (the RW20) */
+/* The divisor a session STARTS at: HIGH 1, MEDIUM 2, LOW 3 (raised until the image fits JF_VISU_MAX_DIM); AUTO 2 on a screen
+ * of JF_VISU_AUTO_NARROW or less, else 1. */
+int jf_visu_n_for(int setting, int fbw);
+typedef struct { int n, cap, adaptive, sum, cnt; } JfVisuPace;
+void jf_visu_pace_init(JfVisuPace *p, int setting, int fbw);
+/* Pure (no clock): feed each frame's step+present ms, get the n to use.  Only AUTO on a wide screen ever changes it: at the end of
+ * a window whose mean exceeds JF_VISU_BUDGET_MS, n goes up one (less detail), never past jf_visu_factor(fbw), never back down. */
+int jf_visu_pace(JfVisuPace *p, int frame_ms);
+/* Setting label text: "AUTO" / "HIGH" / "MEDIUM" / "LOW" (out of range = AUTO). */
+static inline const char *jf_visu_detail_name(int setting) {
+    return setting == JF_VISU_DET_HIGH ? "HIGH" : setting == JF_VISU_DET_MEDIUM ? "MEDIUM" : setting == JF_VISU_DET_LOW ? "LOW" : "AUTO";
+}
 bool jf_visu_init(JfVisu *v, int w, int h);
 void jf_visu_free(JfVisu *v);
 /* ONE frame; mono may be NULL when n == 0. */

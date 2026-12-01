@@ -13,6 +13,7 @@
 #include "jf_app.h"
 #include "jf_art.h"
 #include "jf_fmt_icon.h"
+#include "jf_visu.h"
 #include "keyboard.h"
 #include "font.h"
 #include "audio_out.h"
@@ -248,6 +249,7 @@ static void src_row(void *ctx, int index, LvRow *out)
         else if (ids[index] == JF_SET_TAGS) jf_ui_tags_label(app, t, sizeof ui->rowtxt[0]);
         else if (ids[index] == JF_SET_LISTLEN) jf_ui_listlen_label(app, t, sizeof ui->rowtxt[0]);
         else if (ids[index] == JF_SET_VISUFLASH) jf_ui_visuflash_label(app, t, sizeof ui->rowtxt[0]);
+        else if (ids[index] == JF_SET_VISUDETAIL) jf_ui_visudetail_label(app, t, sizeof ui->rowtxt[0]);
         else {
             int r = chosen_lib_row(app);
             if (r == 0) snprintf(t, sizeof ui->rowtxt[0], "ALL LIBRARIES");
@@ -578,6 +580,11 @@ void jf_ui_listlen_label(const JfApp *app, char *buf, size_t cap)
 void jf_ui_visuflash_label(const JfApp *app, char *buf, size_t cap)
 {
     snprintf(buf, cap, "VISU FLASH: %s", app->login.visu_flash ? "ON" : "OFF");
+}
+
+void jf_ui_visudetail_label(const JfApp *app, char *buf, size_t cap)
+{
+    snprintf(buf, cap, "VISU DETAIL: %s", jf_visu_detail_name(app->login.visu_detail));
 }
 
 void jf_ui_tags_label(const JfApp *app, char *buf, size_t cap)

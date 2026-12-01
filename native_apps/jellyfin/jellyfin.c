@@ -45,6 +45,17 @@ static JfVisu visu;        /* the visualiser engine, alive only while the mode i
 static bool  visu_on;      /* visu holds an initialised engine */
 static int   visu_n = 2;   /* the integer upscale factor of the open visualiser */
 static uint32_t visu_t0;   /* when it opened, for the exit hint */
+static JfVisuPace visu_pace;   /* the detail decision of the open visualiser (pure; this file only measures) */
+static unsigned visu_frames;   /* frames drawn this session, and the summed step + present ms, for the exit receipt */
+static unsigned long visu_ms_sum;
+
+/* The receipt of one visualiser session: the setting, where it ended, and the measured mean cost of one frame. */
+static void visu_receipt(int setting)
+{
+    fprintf(stderr, JF_APP_BIN ": visualiser detail %s final n %d internal %dx%d mean frame %lu.%02lu ms (step+present) over %u frames\n",
+            jf_visu_detail_name(setting), visu_n, jf_visu_w(&visu), jf_visu_h(&visu),
+            visu_frames ? visu_ms_sum / visu_frames : 0UL, visu_frames ? (visu_ms_sum * 100UL / visu_frames) % 100UL : 0UL, visu_frames);
+}
 static bool  track_live;   /* a stream was started and its end is still to be reported */
 static const AudioFdIo stream_io = { http_stream_read, http_stream_close };
 static uint32_t track_t0;
@@ -423,7 +434,8 @@ int main(int argc, char *argv[])
              * not touch the audio pump, which keeps running below. */
             fb_set_native(&fb, true);
             touch_set_screen_size(&touch, fb.width, fb.height);
-            visu_n = jf_visu_factor((int)fb.width);
+            jf_visu_pace_init(&visu_pace, app.login.visu_detail, (int)fb.width);
+            visu_n = visu_pace.n; visu_frames = 0; visu_ms_sum = 0;
             visu_on = jf_visu_init(&visu, jf_visu_side((int)fb.width, visu_n), jf_visu_side((int)fb.height, visu_n));
             if (visu_on) { visu_t0 = now; touch_set_hide_multi(&touch, true); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
             if (!visu_on) {
@@ -433,6 +445,7 @@ int main(int argc, char *argv[])
                 pointer_invalidate(&ptr);
             }
         } else if (!vis && visu_on) {
+            visu_receipt(app.login.visu_detail);
             jf_visu_free(&visu);
             touch_set_hide_multi(&touch, false);   /* the setting is restored with the mode */
             visu_on = false;
@@ -459,8 +472,21 @@ int main(int argc, char *argv[])
             }
             jf_visu_set_flash(&visu, app.login.visu_flash != 0);
             if (jf_ui_visu_take_next(&ui)) jf_visu_next_scene(&visu, now);
+            uint32_t f0 = get_time_ms();
             jf_visu_step(&visu, smp, sn, now);
             fb_present_indexed(&fb, jf_visu_image(&visu), jf_visu_w(&visu), jf_visu_h(&visu), jf_visu_palette(&visu), visu_n);
+            int fms = (int)(get_time_ms() - f0);   /* step + present, monotonic */
+            visu_frames++; visu_ms_sum += (unsigned long)(fms < 0 ? 0 : fms);
+            int nn = jf_visu_pace(&visu_pace, fms);
+            if (nn != visu_n) {   /* less detail: rebuild the engine at the new size, keeping the scene on screen */
+                int sf, sw, sp;
+                jf_visu_scene(&visu, &sf, &sw, &sp);
+                jf_visu_free(&visu);
+                visu_n = nn;
+                visu_on = jf_visu_init(&visu, jf_visu_side((int)fb.width, nn), jf_visu_side((int)fb.height, nn));
+                if (visu_on) { jf_visu_set_scene(&visu, sf, sw, sp); jf_visu_set_flash(&visu, app.login.visu_flash != 0); }
+                else { fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; touch_set_hide_multi(&touch, false); fb_set_native(&fb, false); touch_set_screen_size(&touch, fb.width, fb.height); pointer_invalidate(&ptr); continue; }
+            }
             if (now - visu_t0 < TWO_FINGER_HINT_MS) {   /* the exit hint: drawn into the back buffer, then copied over the front one (the present above bypasses it) */
                 static const char *hint = "HOLD TWO FINGERS TO EXIT";
                 int hs = 2 * fb_ui_scale_pct() / 100;   /* physical size on a native surface */
@@ -472,7 +498,10 @@ int main(int argc, char *argv[])
                 fb_swap_rect(&fb, hx, hy, hw, hh);
             }
             pointer_invalidate(&ptr);   /* the present overwrote the cursor; none is painted while this is up */
-            usleep(FRAME_DELAY_ACTIVE_US);
+            {   /* the rest of the frame period after what this iteration already spent (floor 2 ms so the loop still yields) */
+                int spent_us = (int)(get_time_ms() - now) * 1000, left = FRAME_DELAY_ACTIVE_US - spent_us;
+                usleep(left < 2000 ? 2000 : left);
+            }
             continue;
         }
 
@@ -502,7 +531,7 @@ int main(int argc, char *argv[])
         for (int i = 0; i < 20; i++) { audio_pump(&audio); usleep(16667); }
         audio_close(&audio);
     }
-    if (visu_on) { jf_visu_free(&visu); visu_on = false; }
+    if (visu_on) { visu_receipt(app.login.visu_detail); jf_visu_free(&visu); visu_on = false; }
     if (keep_awake) hw_blank_set_enabled(true);
     jf_art_shutdown();
     jf_api_free(&api);
