@@ -2,18 +2,18 @@
 
 Ludbox Linux turns a small display device into a games and apps platform: a launcher, a Control Panel, media clients, tools, games and emulators. This manual describes what is on the screen and what each control does. Flashing, first start and developer topics are in [README.md](README.md). Screenshots were taken on a RoomWizard (RW20) unless a caption says "(Raspberry Pi)".
 
-Tags in the tables: `[touch]` needs a touchscreen, `[backlight]` needs a backlight control, `[LED]` needs the front LEDs, `[RW20]` RoomWizard only, `[Pi]` Raspberry Pi only, `[updater]` needs the updater installed, `[pad]` `[keyboard]` `[mouse]` `[touch]` on a control only that input reaches. No tag means every input reaches it. A control whose capability is missing is removed, not greyed out. `(unconfirmed)` marks a statement not verified on a device.
+The **Only with** column in the tables says when a control exists or which input reaches it: "touch" means only on a unit with a touchscreen, or only by touching; "keyboard, pad" means only with those devices; "backlight", "LEDs" and "updater" need that part; "RoomWizard" and "Raspberry Pi" name the only board that has it. An empty cell means it is always there and every input reaches it. A control whose capability is missing is removed, not greyed out.
 
 ## Input
 
 Touch, USB or Bluetooth keyboards, mice and Xbox-style pads all work through one shared layer, so the same keys work everywhere.
 
-| Device | How it is used | Tags |
+| Device | How it is used | Only with |
 |---|---|---|
-| Touchscreen | Tap and drag. A menu tap acts when the finger lifts over the item it pressed (slide off to cancel). Holding two fingers for about 1 s opens the pause dialog in games. | [touch] |
-| Keyboard | Arrows or W A S D move; Enter and Space act; Esc and Backspace go back; Tab / Shift+Tab switch panes; Page Up/Down, Home, End scroll lists. Text fields take typing directly. | [keyboard] |
-| Mouse | Moving it shows an arrow on the launcher and Control Panel; left click is a tap. | [mouse] |
-| Xbox-style pad | D-pad or left stick moves; A acts; B backs out; Start pauses; Select goes back; LB/RB switch panes; the right stick moves the mouse arrow and R3 clicks. Buttons can be remapped in `/etc/input_config.conf`. | [pad] |
+| Touchscreen | Tap and drag. A menu tap acts when the finger lifts over the item it pressed (slide off to cancel). Holding two fingers for about 1 s opens the pause dialog in games. | touch |
+| Keyboard | Arrows or W A S D move; Enter and Space act; Esc and Backspace go back; Tab / Shift+Tab switch panes; Page Up/Down, Home, End scroll lists. Text fields take typing directly. | keyboard |
+| Mouse | Works in almost every app: moving it shows an arrow, left click is a tap. | mouse |
+| Xbox-style pad | D-pad or left stick moves; A acts; B backs out; Start pauses; Select goes back; LB/RB switch panes; the right stick moves the mouse arrow and R3 clicks. Buttons can be remapped in `/etc/input_config.conf`. | pad |
 | Bluetooth | Keyboards, mice and pads pair on the Control Panel Bluetooth page and then act as their USB equivalents. | |
 
 | Action | Keyboard | Pad |
@@ -25,6 +25,8 @@ Touch, USB or Bluetooth keyboards, mice and Xbox-style pads all work through one
 | Pause (games); Back elsewhere | Esc | Start |
 | Next / previous pane | Tab / Shift+Tab | RB / LB |
 | Scroll lists by page, to the ends | Page Up/Down, Home, End | none |
+
+The pad column uses Xbox button names. Some pads (8BitDo, for example, and other Nintendo-style layouts) have A and B, and X and Y, swapped: press the button in the Xbox position, or remap it in `/etc/input_config.conf`.
 
 **Focus.** Menus show no focus until the first arrow or d-pad press; then a frame marks the item and arrows jump to the nearest item in that direction. Touching the screen hides the frame again. In the launcher and Control Panel the title bar is its own pane: Tab, Shift+Tab, RB, LB move between bar and body.
 
@@ -38,17 +40,17 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 
 ![On-screen keyboard](docs/manual/osk.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Keys | Add a character. Layout depends on the field: letters, letters and digits, full (case, digits, symbols) or digits with `.` and `:` | |
 | DEL / CLEAR | Delete the last character / empty the field | |
 | SHIFT, #+= | Case and symbol pages (full layout only) | |
 | ABC / QWE | Alphabetical or QWERTY key order (QWERTY default) | |
 | SPACE | Add a space (where allowed) | |
-| Eye button | Show or hide the typed text in password fields (unconfirmed) | |
+| Eye button | Show or hide the typed text in password fields | |
 | CANCEL / OK | Leave unchanged / accept | |
-| Physical keyboard | Types straight into the field; Backspace deletes | [keyboard] |
-| Arrows or d-pad | Move a frame over the keys; Space, Enter or A presses; Backspace or Select deletes; Esc or Start is OK | [pad] [keyboard] |
+| Physical keyboard | Types straight into the field; Backspace deletes | keyboard |
+| Arrows or d-pad | Move a frame over the keys; Space, Enter or A presses; Backspace or Select deletes; Esc or Start is OK | keyboard, pad |
 
 ## Launcher
 
@@ -56,20 +58,20 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 
 ![Launcher home](docs/manual/launcher-home.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Tile | Starts the app (acts on release over the same tile). Leaving the app returns here | |
-| Page arrow bands, page dots | Previous or next page | [touch] |
-| Arrows / d-pad | Move the selection ring (the first press only shows it); Left/Right wrap across pages | [pad] [keyboard] |
-| Enter, Space, A, X | Start the selected tile | [pad] [keyboard] |
-| LB/RB, Tab/Shift+Tab | Switch focus between grid and top bar | [pad] [keyboard] |
-| "NOT CALIBRATED" (top bar) | Shown while a touch unit has no calibration; tap it to open the Control Panel Input page | [touch] |
+| Page arrow bands, page dots | Previous or next page | touch |
+| Arrows / d-pad | Move the selection ring (the first press only shows it); Left/Right wrap across pages | keyboard, pad |
+| Enter, Space, A, X | Start the selected tile | keyboard, pad |
+| LB/RB, Tab/Shift+Tab | Switch focus between grid and top bar | keyboard, pad |
+| "NOT CALIBRATED" (top bar) | Shown while a touch unit has no calibration; tap it to open the Control Panel Input page | touch |
 | Exit X | Does not quit: opens the power dialog | |
-| Esc, Backspace, Start, Select | Open the power dialog | [pad] [keyboard] |
+| Esc, Backspace, Start, Select | Open the power dialog | keyboard, pad |
 
 ![Power dialog](docs/manual/launcher-power.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | SHUT DOWN | Turns the LEDs off and powers down. Unplug when the screen goes white or dark | |
 | REBOOT | Restarts the unit | |
@@ -77,18 +79,18 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 
 ## In-game menu
 
-Every game opens on the same arcade start menu: title, instruction lines and up to six entries in one column. Entries are plain text; the selected one is drawn as a boxed outline (some older pages say `> LABEL <`). Menu hint text varies per game and shows only the controls for the input you have.
+Every native game (the ones under [Games](#games); not the emulated games in Retro) opens on the same arcade start menu: title, instruction lines and up to six entries in one column. Entries are plain text; the selected one is drawn as a boxed outline (some older pages say `> LABEL <`). Menu hint text varies per game and shows only the controls for the input you have.
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | START | Begins the game | |
 | Choice entries (e.g. DIFFICULTY) | Tap, or Left/Right, cycles the value and wraps | |
 | 1 PLAYER / 2 PLAYERS | Same cycling; 2 PLAYERS needs two devices on P1 and P2, otherwise "CONNECT A SECOND CONTROLLER (INPUT PAGE)" | |
 | EXIT | Back to the launcher | |
-| Up / Down | Move the selection | [keyboard] [pad] |
-| Enter, Space, A, X | Activate | [keyboard] [pad] |
-| Esc, Backspace, Start, Select | Same as EXIT | [keyboard] [pad] |
-| First key after a touch | Only brings the selection back | [keyboard] [pad] |
+| Up / Down | Move the selection | keyboard, pad |
+| Enter, Space, A, X | Activate | keyboard, pad |
+| Esc, Backspace, Start, Select | Same as EXIT | keyboard, pad |
+| First key after a touch | Only brings the selection back | keyboard, pad |
 
 **Attract mode.** After 15 s idle the menu shows the game's demo (if it has one), then the high scores, then the menu again. Any input returns to the menu and does nothing else.
 
@@ -110,7 +112,7 @@ Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, 
 
 ![Audio page](docs/manual/cp-audio.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | AUDIO ENABLED | Master switch (default on). Off: no app opens a sound device and the rest of the page greys out | |
 | MUSIC / EFFECTS | Music and sound effects on or off for all apps; apply the next time an app starts | |
@@ -120,7 +122,7 @@ Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, 
 | EQUALISER | Shared equaliser and sound enhancer; DONE saves, CANCEL restores | |
 | VOL - / VOL + | System volume 0 to 14 (default 10; 0 is MUTE) | |
 
-Raspberry Pi: the OUT row is the same (there is no separate HDMI entry in the code, unconfirmed on a Pi).
+Raspberry Pi: the OUT row is the same; there is no separate HDMI entry.
 
 ![Audio page (Raspberry Pi)](docs/manual/pi-cp-audio.png)
 
@@ -128,17 +130,19 @@ Raspberry Pi: the OUT row is the same (there is no separate HDMI entry in the co
 
 ![Display page](docs/manual/cp-display.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| BACKLIGHT - bar + | Brightness in 10% steps, 20 to 100 (default 100); live | [backlight] |
+| BACKLIGHT - bar + | Brightness in 10% steps, 20 to 100 (default 100); live | backlight |
 | SCREEN OFF: NEVER / n MIN | Idle time before the screen blanks: NEVER, 1, 2, 5, 10, 30 MIN | |
-| ROTATION: 0 / 90 / 180 / 270 | Applies to the next app launch; calibrate touch at 0. "(NEEDS VRFB)" is appended when the hardware cannot do the angle. Needs root | [RW20] |
-| VISIBLE, EDGES, TOUCHABLE rows | Information: screen size, pixels hidden per side by the enclosure, area touch can reach (orange if the dead band is unusually large) | EDGES, TOUCHABLE: [touch] |
-| BACKLIGHT RAMP | Sweeps brightness down to 20% and back; any touch stops it | [backlight] |
+| ROTATION: 0 / 90 / 180 / 270 | Applies to the next app launch; calibrate touch at 0. "(NEEDS VRFB)" is appended when the hardware cannot do the angle. Needs root | RoomWizard |
+| VISIBLE, EDGES, TOUCHABLE rows | Information: screen size, pixels hidden per side by the enclosure, area touch can reach (orange if the dead band is unusually large) | touch (EDGES, TOUCHABLE) |
+| BACKLIGHT RAMP | Sweeps brightness down to 20% and back; any touch stops it | backlight |
 | TEST PATTERNS | Six pages: DISPLAY INFO, COLOR BARS, GRADIENT, PIXEL GRID, SAFE AREA (red visible, green touchable), ALPHA BLEND. Tap or Right/Enter next, Left back, top-right corner or Esc exit | |
-| SCREEN EDGES | Runs only the edge steps of the calibration wizard | [touch] |
+| SCREEN EDGES | Runs only the edge steps of the calibration wizard | touch |
 
 ![SAFE AREA test pattern](docs/manual/cp-display-safe-area.png)
+
+The Raspberry Pi screenshot below was taken while a test tool (`arca_tap`, Control Panel Input page, REMOTE TAP) was emulating a touchscreen, so it shows the touch rows (EDGES, TOUCHABLE) and SCREEN EDGES. A Pi 400 with no touchscreen does not show them; a Pi with a touchscreen shows them as here. EDGES are 0 because nothing hides the edges of an HDMI screen.
 
 ![Display page (Raspberry Pi)](docs/manual/pi-cp-display.png)
 
@@ -148,11 +152,11 @@ Front LEDs. The page is removed on a unit without LEDs.
 
 ![LED page](docs/manual/cp-led.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| LEDS ENABLED / DISABLED | Off turns the LEDs off for all apps; test and brightness buttons grey out | [LED] |
-| BRIGHTNESS - / + | 0 to 100 in steps of 10; previews on the LEDs | [LED] |
-| RED LED, GREEN LED, BOTH LEDS, PULSE, BLINK, COLORS | Full-screen LED tests (leave with Esc, B, Select or Start) | [LED] |
+| LEDS ENABLED / DISABLED | Off turns the LEDs off for all apps; test and brightness buttons grey out | LEDs |
+| BRIGHTNESS - / + | 0 to 100 in steps of 10; previews on the LEDs | LEDs |
+| RED LED, GREEN LED, BOTH LEDS, PULSE, BLINK, COLORS | Full-screen LED tests (leave with Esc, B, Select or Start) | LEDs |
 
 ### USB
 
@@ -160,7 +164,7 @@ Read-only list of what is plugged in.
 
 ![USB page](docs/manual/cp-usb.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | DETECTED USB DEVICES | One row per device: kind badge (HUB, AUDIO, BT, STORAGE, HID, VENDOR, USB), name, vendor:product id. Updates on plug and unplug | |
 | RESCAN | Re-reads the bus. On an RW20 with a dead-looking port (only hubs) it first re-probes the controller (a few seconds) | |
@@ -171,7 +175,7 @@ Needs `bluetoothctl`; otherwise the page shows BLUETOOTHCTL NOT RUNNING and RETR
 
 ![Bluetooth page](docs/manual/cp-bluetooth.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | POWER | Radio on or off | |
 | SCAN / STOP SCAN | Discover nearby devices; stops by itself after 30 s | |
@@ -191,12 +195,12 @@ Screenshots are from a Raspberry Pi (the RW20 has no Wi-Fi). Status lines: WI-FI
 
 ![Wi-Fi page (Raspberry Pi)](docs/manual/pi-cp-wifi.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | WI-FI | Switch (default off): starts or stops the Wi-Fi service and saves the choice for next boot | |
 | SCAN | Scan for networks (Wi-Fi must be on) | |
 | Network list | Found networks, lock mark for secured ones. Enter on the list = CONNECT | |
-| UP / DN | Scroll the list when longer than the screen | [touch] |
+| UP / DN | Scroll the list when longer than the screen | touch |
 | CONNECT | Joins the selected network. A new secured network opens the PASSWORD keyboard | |
 | DISCONNECT / FORGET | Drop the connection / delete a saved network and password after confirmation | |
 
@@ -210,9 +214,9 @@ Choose which apps appear on the launcher.
 
 ![Apps page](docs/manual/cp-apps.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| LAUNCHER TILES rows | SHOWN or HIDDEN; tap flips it, saved at once. A hidden app stays installed. Touch-only apps are listed only on units with a touchscreen | |
+| LAUNCHER TILES rows | SHOWN or HIDDEN; tap flips it, saved at once. A hidden app stays installed. Touch-only apps are listed only on units with a touchscreen. The Control Panel is not listed: it cannot be hidden | |
 | UP / DN | Scroll | |
 
 ### Update
@@ -221,11 +225,11 @@ Software update from the network. The page exists only if the updater is install
 
 ![Update page](docs/manual/cp-update.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| INSTALLED / STATE / UPDATE AVAILABLE | Installed version, progress state, YES / "NO, UP TO DATE" / NOT CHECKED | [updater] |
-| CHECK FOR UPDATE | Looks for a newer version (RETRY CHECK after a failure) | [updater] |
-| INSTALL UPDATE | Asks, then downloads, verifies, backs up, installs and restarts. Enabled only after a check found an update | [updater] |
+| INSTALLED / STATE / UPDATE AVAILABLE | Installed version, progress state, YES / "NO, UP TO DATE" / NOT CHECKED | updater |
+| CHECK FOR UPDATE | Looks for a newer version (RETRY CHECK after a failure) | updater |
+| INSTALL UPDATE | Asks, then downloads, verifies, backs up, installs and restarts. Enabled only after a check found an update | updater |
 
 ### Input
 
@@ -233,13 +237,13 @@ Touch tools, device testers and the player slots.
 
 ![Input page](docs/manual/cp-input.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| TOUCH: CALIBRATED / NOT CALIBRATED | Whether `/etc/touch_calibration.conf` exists | [touch] |
-| CALIBRATE | Starts the calibration wizard (below) | [touch] |
-| DIAGNOSTIC | Raw touch tool until it exits | [touch] |
-| MULTI-TOUCH | Full-screen finger tracker (slot, raw and screen position per finger, trail). Exit: top-right tap, Esc or B | [touch] |
-| RESET GEOMETRY | After confirmation restores the full hardware touch range and default edges (old file backed up). Needs root | [touch] |
+| TOUCH: CALIBRATED / NOT CALIBRATED | Whether `/etc/touch_calibration.conf` exists | touch |
+| CALIBRATE | Starts the calibration wizard (below) | touch |
+| DIAGNOSTIC | Raw touch tool until it exits | touch |
+| MULTI-TOUCH | Full-screen finger tracker (slot, raw and screen position per finger, trail). Exit: top-right tap, Esc or B | touch |
+| RESET GEOMETRY | After confirmation restores the full hardware touch range and default edges (old file backed up). Needs root | touch |
 | REMOTE TAP | Test-tool switch (default off): allows `arca_tap` to inject touches; off takes effect within a second | |
 | KBD TEST, MOUSE TEST, PAD TEST | Full-screen testers, greyed with "NONE FOUND" when no device of that kind is present. Show held keys and event log / crosshair, buttons and wheel / sticks, d-pad, buttons and triggers. Leave by holding Esc (keyboard), Esc or left+right (mouse), Select or Start (pad), or `< BACK` | |
 | P1 to P4 | One chooser per player slot: AUTO (plug order) or a specific pad or keyboard. The pin survives unplugging ("(UNPLUGGED)" in yellow). Greyed with nothing to choose between | |
@@ -248,11 +252,11 @@ Touch tools, device testers and the player slots.
 
 ![Calibration wizard](docs/manual/cp-calibrate.png)
 
-| Step | What it does | Tags |
+| Step | What it does | Only with |
 |---|---|---|
-| Tap targets | Tap the centre of each of the 11 targets (the screen shows "TARGET n/11 TAP n/3"); a tap far off is not counted. STOP aborts | [touch] |
-| CALIBRATION RESULT | CANCEL, REDO, RESET (hardware range), ACCEPT. A fit that barely overlaps the hardware range is rejected in red | [touch] |
-| Edge sweep | Slide one finger along each edge; each ends REACHES or FALLS SHORT. NEXT (SKIP until all four are done) | [touch] |
+| Tap targets | Tap the centre of each of the 11 targets (the screen shows "TARGET n/11 TAP n/3"); a tap far off is not counted. STOP aborts | touch |
+| CALIBRATION RESULT | CANCEL, REDO, RESET (hardware range), ACCEPT. A fit that barely overlaps the hardware range is rejected in red | touch |
+| Edge sweep | Slide one finger along each edge; each ends REACHES or FALLS SHORT. NEXT (SKIP until all four are done) | touch |
 | Edge margins | A [-] value [+] stepper per side sets pixels hidden by the enclosure. Pad/keys: Up/Down side, Left/Right 1 px, A next, B cancel | |
 | VISIBLE VS TOUCHABLE | Touch-safe inset per side (orange when unusually large). NEXT switches to the new mapping to try it | |
 | DOES THE NEW MAPPING WORK? | KEEP THESE saves (old config backed up). With no press it reverts after 20 s | |
@@ -263,7 +267,7 @@ Read-only, refreshes every 2 s. Use Wi-Fi to connect.
 
 ![Network page](docs/manual/cp-network.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | ROUTING: GATEWAY, DNS | Default gateway and name servers | |
 | INTERFACES | Each interface (not loopback): state (green UP, red DOWN), IP ADDR ("NO IPV4" if none), MAC | |
@@ -272,7 +276,7 @@ Read-only, refreshes every 2 s. Use Wi-Fi to connect.
 
 ![SSH page](docs/manual/cp-ssh.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | SSH ACCESS: OFF | Stops the SSH server and keeps it off after reboot | |
 | SSH ACCESS: KEY ONLY / KEY+PASS | Logins need a key / a key or a password. Open sessions are kept | |
@@ -289,7 +293,7 @@ Live and read-only, refreshed every second; it has no controls.
 
 ![Monitor page](docs/manual/cp-monitor.png)
 
-| Shown | What it is | Tags |
+| Shown | What it is | Only with |
 |---|---|---|
 | UPTIME, LOAD AVG | Time since boot, load averages | |
 | SOC TEMP, RTC CELL | Chip temperature and RTC battery voltage; each row only if readable | |
@@ -302,7 +306,7 @@ Clock and time zone.
 
 ![System page](docs/manual/cp-system.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | LOCAL, RTC | Current local time; hardware clock (green SYNCED within 2 s, yellow "OFF n S", or NOT READABLE) | |
 | `<` `>`, APPLY | Step through zones (UTC, New York, Chicago, Denver, Los Angeles, London, Berlin, Budapest, Tokyo, Sydney); APPLY asks, then sets the zone (a yellow name is not yet applied) | |
@@ -315,7 +319,7 @@ Copy settings and data to a FAT32 USB stick (folder `ludbox-backup`) and restore
 
 ![Backup page](docs/manual/cp-backup.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Item list (BACK UP THIS UNIT) | Tap a row to mark it; flags SECRET, UNIT, REBOOT. Secret items start unmarked. UP / DN scroll | |
 | EXPORT TO USB | Writes one backup with the marked items | |
@@ -327,14 +331,14 @@ Copy settings and data to a FAT32 USB stick (folder `ludbox-backup`) and restore
 
 ![Log page, ERRORS ONLY view](docs/manual/cp-log.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Title drop-down | SYSLOG, RESPAWN, KERNEL, then extra logs from `/opt/arca/logs.d` | |
 | ERRORS ONLY: OFF / ON | Only lines that look like errors | |
 | REFRESH | Re-read the log | |
 | TOP, PGUP, UP, DOWN, PGDN, END | Scroll strip; holding repeats | |
 | FOLLOW OFF / ON | Keep showing the newest lines (saved; scrolling up turns it off) | |
-| Drag in the text | Scroll | [touch] [mouse] |
+| Drag in the text | Scroll | touch, mouse |
 
 Shows the last 256 KB of a source, up to 4000 lines.
 
@@ -342,7 +346,7 @@ Shows the last 256 KB of a source, up to 4000 lines.
 
 ![Information page](docs/manual/cp-info.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | SYSTEM, KERNEL, HOSTNAME, DEFAULT APP, HARDWARE, FRAMEBUFFER, CONFIG | Read-only facts: image version, kernel, unit name, boot app, CPU, display format, settings file | |
 | RESET DEFAULTS | After confirmation resets backlight, LED, audio and orientation settings and makes all apps visible; touch calibration is kept | |
@@ -355,7 +359,7 @@ A music client for a Jellyfin server: browse the library, stream, queue, visuali
 
 ![Ludfin home](docs/manual/ludfin-home.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Title drop-down ("LUDFIN · ARTISTS") | Picks the category: ALBUMS, ARTISTS, PLAYLISTS, GENRES, SONGS | |
 | List row | Opens a folder row; a track plays per the TAP setting | |
@@ -363,11 +367,11 @@ A music client for a Jellyfin server: browse the library, stream, queue, visuali
 | + PLAYLIST | Adds the list to a playlist (picker with "+ NEW PLAYLIST", ADD, CLOSE) | |
 | Mini player strip | Tap opens NOW PLAYING; PAUSE/PLAY, VOL-, VOL+ | |
 | Scrolling | Drag (flick), mouse wheel, Up/Down/PgUp/PgDn/Home/End | |
-| B or Esc on home | Asks "EXIT?" | [pad] [keyboard] |
+| B or Esc on home | Asks "EXIT?" | keyboard, pad |
 
 ![Ludfin now playing](docs/manual/ludfin-nowplaying.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Progress bar | Tap or drag to seek; focus it and press Left/Right | |
 | Prev, pause, stop, next | Transport | |
@@ -381,7 +385,7 @@ Bluetooth speaker and keyboard media keys (play, pause, next, previous) work on 
 
 ![Ludfin queue](docs/manual/ludfin-queue.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Prev, pause, stop, next | Transport | |
 | SAVE | Saves the queue as a server playlist | |
@@ -390,20 +394,24 @@ Bluetooth speaker and keyboard media keys (play, pause, next, previous) work on 
 
 The queue is saved and restored (paused) on the next start.
 
+MIX on the now-playing screen opens this picker: tick what the mix should share with the playing track (same artist, same decade, genre), then START builds a new queue from the server, or CANCEL.
+
 ![Ludfin MIX picker](docs/manual/ludfin-mix.png)
+
+The visualiser (VISU on now playing):
 
 ![Ludfin visualiser](docs/manual/ludfin-visu.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Tap | Next scene | [touch] |
-| Enter, A, Right | Next scene | [keyboard] [pad] |
-| Hold two fingers about 1 s | Close | [touch] |
-| Esc, Backspace, B, Start | Close | [keyboard] [pad] |
+| Tap | Next scene | touch |
+| Enter, A, Right | Next scene | keyboard, pad |
+| Hold two fingers about 1 s | Close | touch |
+| Esc, Backspace, B, Start | Close | keyboard, pad |
 
 ![Ludfin settings](docs/manual/ludfin-settings.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | LIBRARY | Only with two or more music libraries: choose one or ALL | |
 | TAP: REPLACE QUEUE / ADD AND PLAY / ADD ONLY | What tapping a track does (default REPLACE QUEUE) | |
@@ -419,7 +427,7 @@ A Jellyfin video client: movies and shows streamed over the network (nothing is 
 
 ![Ludkino home](docs/manual/ludkino-home.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | CONTINUE / NEXT UP | Items to resume / next episodes (tiles shown only with content) | |
 | MOVIES / SHOWS | Poster grid of the library | |
@@ -428,34 +436,32 @@ A Jellyfin video client: movies and shows streamed over the network (nothing is 
 
 ![Ludkino movies grid](docs/manual/ludkino-movies.png)
 
-Posters open the item; a show opens seasons, then episodes. Banner shows "n OF total". `^` / `v` buttons scroll the grid one row [touch]; arrows past the last visible row do the same [pad] [keyboard].
+Posters open the item; a show opens seasons, then episodes. Banner shows "n OF total". `^` / `v` buttons scroll the grid one row (touch); with a keyboard or pad, arrows past the last visible row do the same.
 
 ![Ludkino item detail](docs/manual/ludkino-details.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | AUDIO / SUBTITLES | Cycle audio or text subtitle tracks (only if there is a choice) | |
 | PLAY / RESUME m:ss, FROM START | Start; continue at the saved position; start over | |
 | CAST, SIMILAR | Actors and their titles; similar titles | |
 
-(PLAY for a film with no saved progress is unconfirmed on screen.)
-
 ![Ludkino player](docs/manual/ludkino-player.png)
 
 Title and control bands appear on touch or key and hide after 4 s (they stay while paused).
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | `<<` / `>>` | Seek; presses in a burst grow the step: 10 s, 30 s, 1 min, 5 min | |
 | PAUSE, STOP | Pause; stop and forget the film (not offered to resume) | |
 | EQ, VOL-, VOL+, AUDIO, SUBS | Equaliser; volume; next audio track; next subtitle track or OFF | |
-| Progress bar, tap bare picture | Seek; hide or show the bands | [touch] |
+| Progress bar, tap bare picture | Seek; hide or show the bands | touch |
 | Title band `<` | Leave but remember the position | |
-| Left/Right, Space or A | Seek; pause | [keyboard] [pad] |
-| Up/Down, Tab, RB/LB, Enter | Show the bands and move along the buttons | [keyboard] [pad] |
-| Esc, Start, Backspace, Select | Hide the bands; when hidden, stop and forget | [keyboard] [pad] |
+| Left/Right, Space or A | Seek; pause | keyboard, pad |
+| Up/Down, Tab, RB/LB, Enter | Show the bands and move along the buttons | keyboard, pad |
+| Esc, Start, Backspace, Select | Hide the bands; when hidden, stop and forget | keyboard, pad |
 
-Settings are a text file `/home/root/data/ludkino/settings.conf` (`key=value`): `audio_lang` (default `default`), `sub_mode` (`off`, `lang`, `forced`, `foreign`; default `foreign`), `sub_lang` (default `hun`), `sub_scale` (2 or 3), `av_offset_onboard_ms` / `av_offset_usb_ms` (-500 to 500; the Bluetooth key's effect is unconfirmed), `agc` (loudness levelling, default true), `library_movies`, `library_shows`.
+Settings are a text file `/home/root/data/ludkino/settings.conf` (`key=value`): `audio_lang` (default `default`), `sub_mode` (`off`, `lang`, `forced`, `foreign`; default `foreign`), `sub_lang` (default `hun`), `sub_scale` (2 or 3), `av_offset_onboard_ms` / `av_offset_usb_ms` (-500 to 500; Bluetooth output uses the USB value), `agc` (loudness levelling, default true), `library_movies`, `library_shows`.
 
 ### Pictures
 
@@ -463,7 +469,7 @@ A digital picture frame: a library of screen-sized JPEG copies (originals are no
 
 ![Pictures start menu](docs/manual/frame-menu.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | START SLIDESHOW | Starts; with an empty library offers the import choices | |
 | INTERVAL | 5, 10, 20, 30 or 60 SEC (default 10) | |
@@ -473,7 +479,7 @@ A digital picture frame: a library of screen-sized JPEG copies (originals are no
 
 ![Library menu](docs/manual/frame-library.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | VIEW ALL PICTURES | Thumbnail grid | |
 | IMPORT FROM USB | Scans the stick (sub-folders to 4 levels, 5000 files) for jpg, jpeg, png; duplicates skipped | |
@@ -482,21 +488,21 @@ A digital picture frame: a library of screen-sized JPEG copies (originals are no
 
 ![Picture grid](docs/manual/frame-grid.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Thumbnail | Opens the slideshow there (4 per row, 3 rows per page) | |
-| `<` `>`, Page Up/Down | Previous or next page | [touch] / [keyboard] |
+| `<` `>`, Page Up/Down | Previous or next page | touch / keyboard |
 | SELECT (Tab, RB, Home) | Selection mode: mark pictures; DELETE (n) removes them after confirmation | |
 | BACK / CANCEL | Leave selection, or return to the library menu | |
 
 ![Slideshow](docs/manual/frame-slide.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Tap left 40% / right 40% / centre 20% | Previous / next / picture menu (RESUME, DELETE THIS PICTURE, EXIT SLIDESHOW) | [touch] |
-| Right, Down, PgDn, Enter, Space, A / Left, Up, PgUp | Next / previous | [keyboard] [pad] |
-| Tab, RB, Home | Picture menu | [keyboard] [pad] |
-| Esc, B, Start | Leave the slideshow | [keyboard] [pad] |
+| Tap left 40% / right 40% / centre 20% | Previous / next / picture menu (RESUME, DELETE THIS PICTURE, EXIT SLIDESHOW) | touch |
+| Right, Down, PgDn, Enter, Space, A / Left, Up, PgUp | Next / previous | keyboard, pad |
+| Tab, RB, Home | Picture menu | keyboard, pad |
+| Esc, B, Start | Leave the slideshow | keyboard, pad |
 
 ### Clock
 
@@ -508,16 +514,16 @@ Tap anywhere (or press any key) to open the menu. A green line shows an armed al
 
 ![Clock menu](docs/manual/clock-menu.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | ALARM `<time or OFF>`, TIMER | Open the alarm screen / timer menu | |
-| DIM: OFF / ON / hh:mm-hh:mm | Night dim screen | [backlight] (unconfirmed) |
+| DIM: OFF / ON / hh:mm-hh:mm | Night dim screen; absent without a backlight control | backlight |
 | DIGITS: SEG7 / TEXT | Digit style (default SEG7); saved | |
 | BACK TO CLOCK, EXIT | Close the menu (preselected); leave and restore the backlight | |
 
 ![Alarm screen](docs/manual/clock-alarm.png)
 
-ALARM ON/OFF, HOUR and MIN with `-` / `+` (hold repeats; defaults off, 07:00), DONE. Saved at once; Left/Right change a focused value [pad] [keyboard].
+ALARM ON/OFF, HOUR and MIN with `-` / `+` (hold repeats; defaults off, 07:00), DONE. Saved at once; with a keyboard or pad, Left/Right change a focused value.
 
 ![Night dim](docs/manual/clock-dim.png)
 
@@ -527,7 +533,7 @@ OFF never dims; ON dims until switched off; SET TIME opens DIM TIME and activate
 
 ![Timer menu](docs/manual/clock-timer.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | 1, 5, 10, 25 MIN | Start a countdown | |
 | POMODORO | 25 min work, 5 min break, every 4th break 15 min, repeating | |
@@ -545,10 +551,10 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 
 ![Files folders](docs/manual/files-folders.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Row (tap, then tap again) | Cursor; open a folder or file | [touch] |
-| Pane header | Active pane: folder list. Other pane: make it active | [touch] |
+| Row (tap, then tap again) | Cursor; open a folder or file | touch |
+| Pane header | Active pane: folder list. Other pane: make it active | touch |
 | RENAME, MKDIR, DELETE | Rename the cursor row; new folder; delete marked rows after "DELETE?" | |
 | EDIT | Opens a regular file in nano | |
 | COPY, MOVE | Into the other pane's folder, with progress; FILE EXISTS asks OVERWRITE, SKIP, ALL, CANCEL | |
@@ -559,7 +565,7 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 
 ![Files delete dialog](docs/manual/files-delete.png)
 
-Opening a file: pictures open in Pictures; small text files in nano (read-only unless in DATA or on a stick). Keyboard: arrows, Enter open, Backspace up, Tab or Left/Right switch pane, Shift focus the button bar, F2 RENAME, F3 SORT, F4 mode, F5 COPY, F6 MOVE, F7 MKDIR, F8 or Delete DELETE, Insert MARK, keypad + ALL, F9 RESCAN, F10 or Esc EXIT [keyboard]. Pad: d-pad moves and switches pane, A opens, X marks, Select up, B button bar, Start exit [pad] (letter mapping unconfirmed).
+Opening a file: pictures open in Pictures; small text files in nano (read-only unless in DATA or on a stick). Keyboard: arrows, Enter open, Backspace up, Tab or Left/Right switch pane, Shift focus the button bar, F2 RENAME, F3 SORT, F4 mode, F5 COPY, F6 MOVE, F7 MKDIR, F8 or Delete DELETE, Insert MARK, keypad + ALL, F9 RESCAN, F10 or Esc EXIT. Pad: d-pad moves and switches pane, A opens, X marks, Select up, B button bar, Start exit.
 
 ### Terminal
 
@@ -567,15 +573,15 @@ A text terminal running the normal login prompt (xterm-style, 256 colours). If r
 
 ![Terminal](docs/manual/terminal-main.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| EXIT | Close | [touch] [mouse] |
-| KBD | On-screen keyboard; text is sent as one line | [touch] [mouse] |
-| CTRL, ALT | Sticky: apply to the next key, then clear | [touch] [mouse] |
-| ESC, TAB, ENT, ^C, `<` `^` `v` `>` | Send those keys | [touch] [mouse] |
-| FONT | Small (6x9) or large (12x18) cells | [touch] [mouse] |
-| Physical keyboard | Types directly, including F1-F12 | [keyboard] |
-| Pad | D-pad arrows, A Enter, B Esc, X Tab, Start on-screen keyboard, Select Ctrl-C (held 1 s leaves), right stick/R3 mouse | [pad] |
+| EXIT | Close | touch, mouse |
+| KBD | On-screen keyboard; text is sent as one line | touch, mouse |
+| CTRL, ALT | Sticky: apply to the next key, then clear | touch, mouse |
+| ESC, TAB, ENT, ^C, `<` `^` `v` `>` | Send those keys | touch, mouse |
+| FONT | Small (6x9) or large (12x18) cells | touch, mouse |
+| Physical keyboard | Types directly, including F1-F12 | keyboard |
+| Pad | D-pad arrows, A Enter, B Esc, X Tab, Start on-screen keyboard, Select Ctrl-C (held 1 s leaves), right stick/R3 mouse | pad |
 
 ### Tap-a-Theremin
 
@@ -586,18 +592,41 @@ A touch instrument; needs a touchscreen and is hidden without one. Touch and sli
 
 ### Retro
 
-Plays retro games through libretro cores. Put games in `/home/root/data/retro/roms/<system>/`; the title bar drop-down picks "All games" or one system. No games or BIOS are included. Cores and file types: [retro/README.md](retro/README.md). Use a pad or keyboard in the emulator (no touch play).
+Plays games of older consoles and computers through emulators. No games or BIOS files are included: copy your own into `/home/root/data/retro/roms/<folder>/` (Files app or a USB stick), one folder per system. The title bar drop-down picks "All games" or one system. Use a pad or keyboard in the emulator (no touch play). A sub-folder counts as one game.
+
+| System | Folder | File types | BIOS (in `/home/root/data/retro/system`) |
+|---|---|---|---|
+| NES (and Famicom Disk System) | `nes` | .nes .fds .unf .zip | Only for disk games: `disksys.rom` |
+| SNES | `snes` | .sfc .smc .swc .fig .bs .st .zip | None |
+| Mega Drive, 32X, Master System, Game Gear | `megadrive` | .md .gen .smd .bin .32x .sms .gg .sg .zip | None |
+| PlayStation | `psx` | .cue .chd .pbp .iso .mdf .exe .m3u | Built in; a real `scph*.bin` is used if present |
+| Amiga | `amiga` | .adf .dms .zip .hdf .lha .uae | Built in; a Kickstart file (`kick34005.A500`, `kick40063.A600`, `kick40068.A1200`) is used if present |
+| Arcade (MAME 2003-Plus romsets) | `arcade` | .zip | Inside the romset |
+| DOS | `dos` | .zip .dosz .exe .com .bat .iso .chd .cue .img .ima .vhd .m3u .conf | None |
+
+**Multi-disk games** (PlayStation, DOS): put a plain text file ending in `.m3u` next to the disk files, with one disk file name per line (for example `Game (Disc 1).cue`, `Game (Disc 2).cue`). The list then shows the game once and hides the single disks. When the game asks for the next disk, open the pause menu and change it at `< Disk n/m >`. Amiga uses a `.uae` file instead (`floppy0=...` lines and `nr_floppies=`); it cannot swap disks while playing.
+
+**Per-game settings.** A text file next to the game, named like the game plus `.opt` (for `roms/dos/GAME.zip` it is `roms/dos/GAME.zip.opt`), changes emulator options for that game only: one `option=value` per line, `#` starts a comment. It mostly helps a game that stutters. Useful ones:
+
+| Option | What it does |
+|---|---|
+| `picodrive_renderer=fast` | Mega Drive: faster, less exact drawing (`accurate` default, `good`, `fast`) |
+| `dosbox_pure_cycles=<number>` | DOS: the speed of the emulated PC; lower for old games that run too fast or stutter (for example 315, 1320, 2750, 4720) |
+| `retro_start=GAME.EXE` | DOS: start that program directly instead of a DOS prompt |
+| `uae4arm_resolution=320x240` | Amiga: the cheapest picture size (already the default) |
+
+Every option of every emulator, and a settings file for all games of one emulator: [retro/README.md](retro/README.md) (developer detail).
 
 ![Retro game list](docs/manual/retro-list.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | Game row | Tap (or tap the cursor row again) to start; drag scrolls | |
 | Title | System drop-down | |
-| Up / Down, Left/Right or PgUp/PgDn | Cursor; page | [keyboard] [pad] |
-| RB/LB, Tab/Shift+Tab | Next or previous view | [keyboard] [pad] |
-| Enter, Space, A, X | Start the game | [keyboard] [pad] |
-| Esc, Backspace, B, Start, Select | Close the drop-down, else leave | [keyboard] [pad] |
+| Up / Down, Left/Right or PgUp/PgDn | Cursor; page | keyboard, pad |
+| RB/LB, Tab/Shift+Tab | Next or previous view | keyboard, pad |
+| Enter, Space, A, X | Start the game | keyboard, pad |
+| Esc, Backspace, B, Start, Select | Close the drop-down, else leave | keyboard, pad |
 
 ![Retro pause menu](docs/manual/retro-pause.png)
 
@@ -609,28 +638,28 @@ Classic point-and-click adventures. It opens ScummVM's own launcher (Start, Load
 
 ![ScummVM launcher](docs/manual/scummvm-launcher.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Tap / long-press 0.5 s | Left click / right click | [touch] |
-| Triple-tap bottom-right / bottom-left / top-right corner | Global Main Menu / virtual keyboard / Enter | [touch] |
-| F5, Ctrl+F5 | Save-load dialog, Global Main Menu | [keyboard] |
-| Mouse left / right / middle | Left click / right click / Global Main Menu | [mouse] |
-| Pad A / B, X / Y | Left / right click; Space / Esc | [pad] |
-| Pad Start / Select, LB / RB | Menu / save-load; skip text (unconfirmed) | [pad] |
-| D-pad, left stick | Move the cursor | [pad] |
+| Tap / long-press 0.5 s | Left click / right click | touch |
+| Triple-tap bottom-right / bottom-left / top-right corner | Global Main Menu / virtual keyboard / Enter | touch |
+| F5, Ctrl+F5 | Save-load dialog, Global Main Menu | keyboard |
+| Mouse left / right / middle | Left click / right click / Global Main Menu | mouse |
+| Pad A / B, X / Y | Left / right click; Space / Esc | pad |
+| Pad Start / Select, LB / RB | Menu / save-load; skip text | pad |
+| D-pad, left stick | Move the cursor | pad |
 
 `arca_content_area` in `/opt/games/scummvm.ini` (`safe` default, or `visible`) keeps the picture inside the pressable area or uses the whole screen.
 
 ### VNC client
 
-Shows and controls a remote desktop from a VNC server (VncAuth password, 16-bit colour), connecting at start from `/opt/vnc_client/vnc_client.conf` (or `--host`, `--port`, `--password`). No screenshots were taken (no server available).
+Shows and controls a remote desktop from a standard VNC server (16-bit colour). It speaks only the classic VNC password (at most 8 characters), so it works with open servers such as x11vnc (tested), TigerVNC or TightVNC; RealVNC Server in its default mode uses its own login and encryption and does not work. It connects at start from `/opt/vnc_client/vnc_client.conf` (or `--host`, `--port`, `--password`). No screenshots were taken (no server available).
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Touch | Pointer clicks on the remote | [touch] |
-| Hold top-left corner 3 s / hold Select 1.5 s / hold Esc 1.5 s | Open the settings screen | [touch] / [pad] / [keyboard] |
-| Keyboard, mouse | Forwarded (mouse acceleration 1x/2x/4x) | [keyboard] [mouse] |
-| Left stick or d-pad, A / B, LB / RB | Pointer; left / right button; wheel | [pad] |
+| Touch | Pointer clicks on the remote | touch |
+| Hold top-left corner 3 s / hold Select 1.5 s / hold Esc 1.5 s | Open the settings screen | touch / pad / keyboard |
+| Keyboard, mouse | Forwarded (mouse acceleration 1x/2x/4x) | keyboard, mouse |
+| Left stick or d-pad, A / B, LB / RB | Pointer; left / right button; wheel | pad |
 
 Settings screen: HOST, PORT (default 5900), PASSWORD (max 8), ENCODINGS, COMPRESS 1-9 (default 6), QUALITY 1-9 (default 5), CONTENT (SAFE fits the pressable area, FULL uses the whole screen), SAVE & RECONNECT, BACK, EXIT. A reconnect screen with a countdown offers CANCEL, SETTINGS and CONNECT NOW.
 
@@ -645,12 +674,12 @@ Clear 10 levels of bricks with a paddle and ball; 5 lives.
 ![Brick Breaker menu](docs/manual/brickbreaker-menu.png)
 ![Brick Breaker playing](docs/manual/brickbreaker-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Drag / mouse move | Paddle follows | [touch] [mouse] |
+| Drag / mouse move | Paddle follows | touch, mouse |
 | Tap / left click / Space, Enter, A, X | Launch the ball | |
-| Left/Right, A/D | Move the paddle | [keyboard] [pad] |
-| Left stick | Proportional movement | [pad] |
+| Left/Right, A/D | Move the paddle | keyboard, pad |
+| Left stick | Proportional movement | pad |
 | DIFFICULTY: NORMAL / EASY | EASY is practice: level 1 all explosive bricks, every brick drops a power-up from level 2 | |
 | Pause: RESUME, RETIRE, EXIT | RETIRE ends the run with the current score | |
 
@@ -663,10 +692,10 @@ Cross the road and river to the five lily pads; 3 lives, 30 s per attempt.
 ![Frogger menu](docs/manual/frogger-menu.png)
 ![Frogger playing](docs/manual/frogger-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Tap | Hop toward the tapped side of the frog | [touch] |
-| Arrows, d-pad | One hop per press | [keyboard] [pad] |
+| Tap | Hop toward the tapped side of the frog | touch |
+| Arrows, d-pad | One hop per press | keyboard, pad |
 | DIFFICULTY: EASY / NORMAL / HARD | Traffic speed 0.75x / 1x / 1.25x | |
 
 +10 per new row, +50 per pad plus 10 per second left, +500 for clearing all five.
@@ -678,12 +707,12 @@ Side-scrolling platformer through three office levels; stomp enemies, collect co
 ![Office Runner menu](docs/manual/officerunner-menu.png)
 ![Office Runner playing](docs/manual/officerunner-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Left/Right, A/D, d-pad or stick | Walk | [keyboard] [pad] |
-| Shift / B | Hold to run | [keyboard] [pad] |
-| Space / A | Jump (hold for higher) | [keyboard] [pad] |
-| Touch | Menus and pause only (no on-screen controls) | [touch] |
+| Left/Right, A/D, d-pad or stick | Walk | keyboard, pad |
+| Shift / B | Hold to run | keyboard, pad |
+| Space / A | Jump (hold for higher) | keyboard, pad |
+| Touch | Menus and pause only (no on-screen controls) | touch |
 | DIFFICULTY: NORMAL / EASY | 3 lives / 10 lives plus a free life every 50 coins | |
 
 Without a keyboard or pad the menu shows "NO CONTROLLER DETECTED". 100 per coin, 200 per stomp, 1000 per level.
@@ -695,12 +724,12 @@ First to 11 against the computer or a second controller. You are green.
 ![Pong menu](docs/manual/pong-menu.png)
 ![Pong playing](docs/manual/pong-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | 1 PLAYER / 2 PLAYERS | Needs two devices for 2 PLAYERS (2-player scores are not recorded) | |
 | DIFFICULTY: EASY / NORMAL / HARD | Computer paddle speed (1 player only) | |
-| Drag | Paddle follows; in 2 players each half steers one paddle | [touch] |
-| Up/Down (Left/Right in portrait), stick | Move at fixed speed; stick proportional | [keyboard] [pad] |
+| Drag | Paddle follows; in 2 players each half steers one paddle | touch |
+| Up/Down (Left/Right in portrait), stick | Move at fixed speed; stick proportional | keyboard, pad |
 
 ### SameGame
 
@@ -709,12 +738,12 @@ Remove groups of same-coloured blocks.
 ![SameGame menu](docs/manual/samegame-menu.png)
 ![SameGame playing](docs/manual/samegame-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | DIFFICULTY: EASY / NORMAL | 4 or 5 colours (default NORMAL) | |
-| Tap a block with a same-coloured neighbour, tap again | Highlight the group; remove it | [touch] [mouse] [pad] |
-| Right mouse button | Clear the highlight | [mouse] |
-| Right stick, R3 | Pointer arrow and click | [pad] |
+| Tap a block with a same-coloured neighbour, tap again | Highlight the group; remove it | touch, mouse, pad |
+| Right mouse button | Clear the highlight | mouse |
+| Right stick, R3 | Pointer arrow and click | pad |
 
 A group of n scores (n-1) squared; clearing the board adds 1000. The keyboard alone cannot pick a block.
 
@@ -724,11 +753,11 @@ Eat to grow; avoid the wall and yourself. The menu: Up/Down select, Left/Right c
 
 ![Snake menu](docs/manual/snake-menu.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
 | DIFFICULTY: EASY / NORMAL / HARD | Half, three-quarter, full speed (default NORMAL) | |
-| Tap | Turn toward the tapped side of the head | [touch] |
-| Arrows, d-pad | Turn (no reversing) | [keyboard] [pad] |
+| Tap | Turn toward the tapped side of the head | touch |
+| Arrows, d-pad | Turn (no reversing) | keyboard, pad |
 
 10 points per food; the snake speeds up as it grows. No in-play screenshot was taken.
 
@@ -737,13 +766,13 @@ Eat to grow; avoid the wall and yourself. The menu: Up/Down select, Left/Right c
 ![Tetris menu](docs/manual/tetris-menu.png)
 ![Tetris playing](docs/manual/tetris-play.png)
 
-| Control | What it does | Tags |
+| Control | What it does | Only with |
 |---|---|---|
-| Tap left / right of the board, centre, bottom strip | Move; rotate clockwise; hard drop | [touch] |
-| Left/Right (hold repeats) | Move | [keyboard] [pad] |
-| Up, A, Space / B, Shift | Rotate clockwise / counter-clockwise | [keyboard] [pad] |
-| Down (hold) | Soft drop, +1 per row | [keyboard] [pad] |
-| X, Enter | Hard drop, +2 per row | [keyboard] [pad] |
+| Tap left / right of the board, centre, bottom strip | Move; rotate clockwise; hard drop | touch |
+| Left/Right (hold repeats) | Move | keyboard, pad |
+| Up, A, Space / B, Shift | Rotate clockwise / counter-clockwise | keyboard, pad |
+| Down (hold) | Soft drop, +1 per row | keyboard, pad |
+| X, Enter | Hard drop, +2 per row | keyboard, pad |
 
 n rows at once score n x n x 100; every 10 rows raise the level (800 ms per row at level 1, 60 ms less per level, floor 120 ms).
 
