@@ -244,7 +244,7 @@ typedef struct {
     JfList *list;
     char user[64];
     char password[64];
-    char host[64];
+    char host[JF_HOST_MAX];
     int port;
     bool tls;            /* SET_SERVER: the server is reached over TLS */
     int fd;

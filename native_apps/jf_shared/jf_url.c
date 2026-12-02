@@ -50,6 +50,23 @@ static bool private_ipv4(const char *s, size_t n)
     return oct[0] == 10 || (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31) || (oct[0] == 192 && oct[1] == 168);
 }
 
+/* "/seg/seg": segments of [A-Za-z0-9._~-], none empty, none "." or "..".  Nothing that could end the path, start a query or be decoded. */
+static bool prefix_ok(const char *s, size_t n)
+{
+    size_t seg = 0;
+    for (size_t i = 0; i <= n; i++) {
+        if (i == n || s[i] == '/') {
+            const char *b = s + i - seg;
+            if (i > 0 && (seg == 0 || (seg == 1 && b[0] == '.') || (seg == 2 && b[0] == '.' && b[1] == '.'))) return false;
+            seg = 0;
+            continue;
+        }
+        if (!unreserved((unsigned char)s[i])) return false;
+        seg++;
+    }
+    return true;
+}
+
 JfServerResult jf_parse_server(const char *in, char *host, size_t host_cap, int *port, bool *tls)
 {
     if (!in || !host || host_cap == 0 || !port || !tls) return JF_SERVER_BAD;
@@ -62,9 +79,14 @@ JfServerResult jf_parse_server(const char *in, char *host, size_t host_cap, int 
     while (len > 0 && in[len - 1] == '/') len--;
     if (len == 0) return JF_SERVER_EMPTY;
 
-    const char *colon = memchr(in, ':', len);
-    size_t hlen = colon ? (size_t)(colon - in) : len;
-    if (hlen == 0 || hlen + 1 > host_cap) return JF_SERVER_BAD;
+    /* an optional path prefix ("/stable" for a server behind a reverse proxy) follows the authority */
+    const char *slash = memchr(in, '/', len);
+    size_t alen = slash ? (size_t)(slash - in) : len;
+    size_t plen_prefix = slash ? len - alen : 0;
+    if (slash && !prefix_ok(slash, plen_prefix)) return JF_SERVER_BAD;
+    const char *colon = memchr(in, ':', alen);
+    size_t hlen = colon ? (size_t)(colon - in) : alen;
+    if (hlen == 0 || hlen + plen_prefix + 1 > host_cap) return JF_SERVER_BAD;
     for (size_t i = 0; i < hlen; i++) {
         char c = in[i];
         bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
@@ -73,7 +95,7 @@ JfServerResult jf_parse_server(const char *in, char *host, size_t host_cap, int 
     }
     int p = 0;
     if (colon) {
-        size_t plen = len - hlen - 1;
+        size_t plen = alen - hlen - 1;
         if (plen == 0 || plen > 5) return JF_SERVER_BAD;
         for (size_t i = 0; i < plen; i++) {
             char c = colon[1 + i];
@@ -88,7 +110,8 @@ JfServerResult jf_parse_server(const char *in, char *host, size_t host_cap, int 
     bool secure = https || (!http && !priv);
     if (!colon) p = secure ? 443 : JF_DEFAULT_PORT;
     memcpy(host, in, hlen);
-    host[hlen] = '\0';
+    if (plen_prefix) memcpy(host + hlen, slash, plen_prefix);   /* host and prefix travel together; http_begin splits them */
+    host[hlen + plen_prefix] = '\0';
     *port = p;
     *tls = secure;
     return JF_SERVER_OK;

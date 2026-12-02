@@ -59,6 +59,11 @@ int http_build_request(char *out, size_t cap, const char *method, const char *ho
     if (!out || cap == 0 || !clean_token(method) || !clean_token(host)
         || !clean_token(path) || path[0] != '/' || port < 1 || port > 65535)
         return -1;
+    /* `host` may carry a path prefix after a slash ("h/stable"): it is the one place it goes on the wire,
+     * in front of every request path, and never into the Host: header. */
+    const char *pfx = strchr(host, '/');
+    int hl = pfx ? (int)(pfx - host) : (int)strlen(host);
+    if (!pfx) pfx = "";
     if (!extra_headers) extra_headers = "";
     /* A bare CR or LF, or a blank line, inside the extras would end the head early or
      * start a second one, so refuse it rather than send a different request. */
@@ -69,12 +74,12 @@ int http_build_request(char *out, size_t cap, const char *method, const char *ho
     bool need_crlf = xl > 0 && extra_headers[xl - 1] != '\n';
     bool want_len = body_len > 0 || strcmp(method, "POST") == 0 || strcmp(method, "PUT") == 0;
 
-    int n = snprintf(out, cap, "%s %s HTTP/1.0\r\n", method, path);
+    int n = snprintf(out, cap, "%s %s%s HTTP/1.0\r\n", method, pfx, path);
     if (n < 0 || (size_t)n >= cap) return -1;
     size_t len = (size_t)n;
 
-    if (port == (tls ? 443 : 80)) n = snprintf(out + len, cap - len, "Host: %s\r\n", host);
-    else            n = snprintf(out + len, cap - len, "Host: %s:%d\r\n", host, port);
+    if (port == (tls ? 443 : 80)) n = snprintf(out + len, cap - len, "Host: %.*s\r\n", hl, host);
+    else            n = snprintf(out + len, cap - len, "Host: %.*s:%d\r\n", hl, host, port);
     if (n < 0 || (size_t)n >= cap - len) return -1;
     len += (size_t)n;
 
@@ -438,10 +443,16 @@ void http_init(HttpReq *r)
     r->phase = PH_IDLE;
 }
 
-int http_begin(HttpReq *r, const char *host, int port, bool tls, const char *method,
+int http_begin(HttpReq *r, const char *host_in, int port, bool tls, const char *method,
                const char *path, const char *extra_headers, const char *body,
                size_t body_len, HttpMode mode, char *buf, size_t buf_size)
 {
+    /* the connect, DNS and certificate name are the part before a path prefix (see http_build_request) */
+    char host[256];
+    size_t hn = strcspn(host_in ? host_in : "", "/");
+    if (hn >= sizeof host) hn = sizeof host - 1;
+    memcpy(host, host_in ? host_in : "", hn);
+    host[hn] = '\0';
     /* A struct that still owns a socket (a begin without an end) must not leak it. */
     if (r->fd >= 0 && r->phase != PH_IDLE) close(r->fd);
     tls_free(r);
@@ -461,7 +472,7 @@ int http_begin(HttpReq *r, const char *host, int port, bool tls, const char *met
     r->body_out = body;
     r->body_out_len = body_len;
 
-    int rl = http_build_request(r->req, sizeof(r->req), method, host, port, tls, path,
+    int rl = http_build_request(r->req, sizeof(r->req), method, host_in, port, tls, path,
                                 extra_headers, body_len);
     if (rl < 0) { fail(r, "bad or oversized request", 0); return -1; }
     r->head_len = (size_t)rl;

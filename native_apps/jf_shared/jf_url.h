@@ -17,7 +17,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define JF_HOST_MAX      64
+#define JF_HOST_MAX      96     /**< host plus an optional path prefix, as jf_parse_server returns it */
 #define JF_DEFAULT_PORT  8096
 #define JF_ID_LEN        32     /**< hex digits of a Jellyfin id; buffers hold +1 */
 #define JF_SAVE_IDS_MAX  500    /**< track ids a saved playlist carries */
@@ -29,7 +29,8 @@ typedef enum { JF_SERVER_OK = 0, JF_SERVER_EMPTY, JF_SERVER_INSECURE, JF_SERVER_
 
 /**
  * Parse "host", "host:port", "1.2.3.4:8096", with an optional "http://" or
- * "https://" and a trailing "/".  On OK, `*tls` says whether the server is
+ * "https://", an optional path prefix ("https://h/stable") and a trailing "/".  The prefix (segments of [A-Za-z0-9._~-]) is returned
+ * after the host in `host` ("h/stable"); http_build_request() splits it off and puts it before every request path.  On OK, `*tls` says whether the server is
  * reached over TLS, and the port defaults to 443 for TLS and JF_DEFAULT_PORT
  * for plain HTTP.  The scheme decides, else the host does: a private IPv4
  * literal (10/8, 172.16/12, 192.168/16) is plain http, anything else https.

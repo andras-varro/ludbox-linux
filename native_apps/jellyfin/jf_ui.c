@@ -596,7 +596,7 @@ void jf_ui_tags_label(const JfApp *app, char *buf, size_t cap)
  * with "..." at its width, so the host (the tail) is what gives way.  No usable address: plain "SIGN OUT". */
 void jf_ui_signout_label(const JfApp *app, char *buf, size_t cap)
 {
-    char host[64];
+    char host[JF_HOST_MAX];
     int port = 0;
     bool tls = false;
     if (!app->login.server[0] || jf_parse_server(app->login.server, host, sizeof host, &port, &tls) != JF_SERVER_OK) {

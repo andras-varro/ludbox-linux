@@ -252,6 +252,19 @@ static void test_server(void)
     CHECK(t, "\"%s\": tls written on failure", in); } while (0)
 
     /* scheme given: https is TLS on 443; http is plain only to a private IPv4 literal */
+    /* a path prefix (a server behind a reverse proxy) is kept after the host, without a trailing slash */
+    SRV_OK("https://demo.jellyfin.org/stable", "demo.jellyfin.org/stable", 443, true);
+    SRV_OK("https://demo.jellyfin.org/stable/", "demo.jellyfin.org/stable", 443, true);
+    SRV_OK("https://h.example.com:8443/a/b-c_d.e~f", "h.example.com/a/b-c_d.e~f", 8443, true);
+    SRV_OK("http://192.168.1.5:9000/jf", "192.168.1.5/jf", 9000, false);
+    SRV_NO("http://nas.example.com/jf", JF_SERVER_INSECURE);
+    SRV_NO("https://h//x", JF_SERVER_BAD);
+    SRV_NO("https://h/a b", JF_SERVER_BAD);
+    SRV_NO("https://h/a?x=1", JF_SERVER_BAD);
+    SRV_NO("https://h/a%2f", JF_SERVER_BAD);
+    SRV_NO("https://h/../x", JF_SERVER_BAD);
+    SRV_NO("https://h/a\b", JF_SERVER_BAD);
+    SRV_NO("https://h:/a", JF_SERVER_BAD);
     SRV_OK("https://10.0.0.5", "10.0.0.5", 443, true);
     SRV_OK("https://8.8.8.8", "8.8.8.8", 443, true);
     SRV_OK("https://nas.example.com", "nas.example.com", 443, true);

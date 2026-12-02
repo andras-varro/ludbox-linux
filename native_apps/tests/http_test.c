@@ -58,6 +58,12 @@ static void test_builder(void)
     n = http_build_request(o, sizeof(o), "GET", "h", 80, false, "/", NULL, 0);
     CHECK(n > 0 && strcmp(o, "GET / HTTP/1.0\r\nHost: h\r\nConnection: close\r\n\r\n") == 0);
 
+    /* a path prefix rides in the host argument after a slash: it goes before the path, never into Host: */
+    n = http_build_request(o, sizeof(o), "GET", "demo.jellyfin.org/stable", 443, true, "/Users/Me", NULL, 0);
+    CHECK(n > 0 && strcmp(o, "GET /stable/Users/Me HTTP/1.0\r\nHost: demo.jellyfin.org\r\nConnection: close\r\n\r\n") == 0);
+    n = http_build_request(o, sizeof(o), "GET", "h/a/b", 81, false, "/x", NULL, 0);
+    CHECK(n > 0 && strcmp(o, "GET /a/b/x HTTP/1.0\r\nHost: h:81\r\nConnection: close\r\n\r\n") == 0);
+
     /* a missing final CRLF is added; a body adds Content-Length */
     n = http_build_request(o, sizeof(o), "POST", "h", 81, false, "/a", "X-A: 1", 7);
     CHECK(n > 0 && strcmp(o, "POST /a HTTP/1.0\r\nHost: h:81\r\nX-A: 1\r\n"

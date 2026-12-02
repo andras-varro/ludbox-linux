@@ -141,7 +141,7 @@ typedef struct {
     JfParseFn fn;
     void *dst;
     char user[64], password[64];
-    char host[64];
+    char host[JF_HOST_MAX];
     int port;
     bool tls;
     int fd;
