@@ -217,6 +217,66 @@ static void test_scroll(void)
     tp_free(&tp);
 }
 
+
+/* An in-page field anchors the popup: below it, or above when the room under it is smaller, clamped to the screen. */
+static void test_field(void)
+{
+    UiRect f = { 300, 200, 180, 30 };
+    UiRect p = tp_field_popup_rect(f, 5, &E);
+    CHECK(p.y == f.y + f.h + 4 && p.x == 300 && p.w == TP_W && p.h == 5 * TP_ROW_H + 2 * LV_BORDER);
+
+    /* a wide field gives the popup its own width; one near the right edge slides left */
+    UiRect wf = { 100, 100, 400, 30 };
+    CHECK(tp_field_popup_rect(wf, 3, &E).w == 400);
+    UiRect rf = { 700, 100, 90, 30 };
+    UiRect r = tp_field_popup_rect(rf, 3, &E);
+    CHECK(r.x + r.w <= 800 && r.x >= 0);
+
+    /* low on the screen with more room above: flipped above, the popup ends just over the field */
+    UiRect lf = { 300, 400, 180, 30 };
+    UiRect a = tp_field_popup_rect(lf, 5, &E);
+    CHECK(a.y + a.h == lf.y - 4 && a.y >= 0 && a.h == 5 * TP_ROW_H + 2 * LV_BORDER);
+
+    /* more entries than either side holds: the larger side, whole rows, inside the screen */
+    UiRect mf = { 300, 300, 180, 30 };
+    UiRect m = tp_field_popup_rect(mf, 30, &E);
+    CHECK(m.y >= 0 && m.y + m.h <= 480 && (m.h - 2 * LV_BORDER) % TP_ROW_H == 0 && m.h < 30 * TP_ROW_H);
+    CHECK(m.y + m.h == mf.y - 4);   /* 296 above beats 146 below */
+    UiRect tf = { 300, 20, 180, 30 };
+    UiRect t = tp_field_popup_rect(tf, 30, &E);
+    CHECK(t.y == tf.y + tf.h + 4 && t.y + t.h <= 480);
+
+    /* the pressable inset is honoured */
+    TpExt in = { 20, 60, 780, 400 };
+    UiRect nf = { 300, 70, 180, 30 };
+    UiRect n = tp_field_popup_rect(nf, 10, &in);
+    CHECK(n.y >= 60 && n.y + n.h <= 400);
+    UiRect zf = { 300, 200, 180, 30 };
+    CHECK(tp_field_popup_rect(zf, 0, &E).h == TP_ROW_H + 2 * LV_BORDER);
+
+    /* open on the choice, pick by key, by tap; close by Back and by a tap outside; the head rect is not used */
+    TopPick tp;
+    fresh(&tp, 4);
+    tp.sel = 2;
+    tp_field_open(&tp, f, &E);
+    CHECK(tp.up && tp.lv.cursor == 2 && tp.lv.rect.y == f.y + f.h + 4);
+    CHECK(press_key(&tp, BTN_ID_DOWN) == TP_CHANGED);
+    CHECK(press_key(&tp, BTN_ID_ACTION) == TP_PICKED && tp_take(&tp) == 3 && !tp.up);
+    tp_field_open(&tp, lf, &E);
+    CHECK(tp.lv.rect.y + tp.lv.rect.h == lf.y - 4);
+    UiRect q = tp.lv.rect;
+    CHECK(tap(&tp, q.x + 40, q.y + LV_BORDER + TP_ROW_H * 1 + 20) == TP_PICKED && tp_take(&tp) == 1);
+    tp_field_open(&tp, f, &E);
+    CHECK(press_key(&tp, BTN_ID_BACK) == TP_CLOSED && !tp.up && tp_take(&tp) == -1);
+    tp_field_open(&tp, f, &E);
+    CHECK(tap(&tp, 5, 5) == TP_CLOSED && !tp.up);
+    /* the field's own ACTION while it is up closes (RUN does), and a reopen starts on sel again */
+    tp_field_open(&tp, f, &E);
+    CHECK(tp.lv.cursor == 2);
+    tp_close(&tp);
+    tp_free(&tp);
+}
+
 int main(void)
 {
     for (int i = 0; i < 40; i++) { snprintf(nm[i], sizeof nm[i], "E%d", i); names[i] = nm[i]; }
@@ -224,6 +284,7 @@ int main(void)
     test_open_close();
     test_pick();
     test_scroll();
+    test_field();
     printf("top_pick_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

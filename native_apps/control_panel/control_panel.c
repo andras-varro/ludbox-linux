@@ -1216,6 +1216,7 @@ int main(int argc, char *argv[]) {
                 UiRect hd;
                 TopPick *htp = page_header(&state, &hd);
                 if (htp) tp_draw(&fb, htp);     /* the open drop-down, over the page */
+                else if (state.page->field && state.page->field()) tp_draw(&fb, state.page->field());
             } else {
                 draw_home(&fb, &state);
             }
@@ -1302,6 +1303,10 @@ int main(int argc, char *argv[]) {
          * activate it are the popup's instead. */
         UiRect pick_head;
         TopPick *pick = state.confirm_action == CONFIRM_NONE ? page_header(&state, &pick_head) : NULL;
+        if (!pick && state.confirm_action == CONFIRM_NONE && state.page && state.page->field) {
+            pick = state.page->field();      /* an in-page drop-down: no header, the page opens it */
+            memset(&pick_head, 0, sizeof pick_head);
+        }
         pick_up = pick && pick->up;
         if (pick_up) { key_back = false; key_dir = -1; key_act = false; }
         if (pick_up) g_list_keys = false;      /* the popup has the keys */

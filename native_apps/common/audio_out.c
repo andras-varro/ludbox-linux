@@ -731,7 +731,8 @@ AudioOutErr audio_out_alsa_classify(int err)
 #define AUDIO_BT_PCM      "plug:bluealsa"
 #define AUDIO_BT_SYSFS    "/sys/class/bluetooth"
 
-/** "onboard" | "usb" | "bluetooth" | "auto".  Defaults to auto: a Bluetooth sink
+/** "onboard" | "usb" | "bluetooth" | "auto" | "hdmi" | "headphones" (the last two force that
+ *  Pi card).  Defaults to auto: a Bluetooth sink
  *  when one is connected, else a USB DAC when one is plugged in, else the panel
  *  speaker. */
 static char audio_dev_pref[16] = "auto";
@@ -900,6 +901,18 @@ static bool read_small(const char *path, char *buf, size_t n)
 const char *audio_out_pcm_select(BoardId board, const char *cards_text, const char *fixed,
                                  const char *onboard_cards, bool usb, char *buf, size_t n)
 {
+    return audio_out_pcm_select_pref(board, cards_text, fixed, onboard_cards, NULL, usb, buf, n);
+}
+
+/* What each forced Pi output looks for in /proc/asound/cards: the HDMI card's id
+ * is "b1" and only its driver and name say HDMI (measured, Pi 400 and Pi 3B). */
+#define ONB_HDMI_NEEDLE  "HDMI"
+#define ONB_HP_NEEDLE    "Headphones"
+
+const char *audio_out_pcm_select_pref(BoardId board, const char *cards_text, const char *fixed,
+                                      const char *onboard_cards, const char *pref,
+                                      bool usb, char *buf, size_t n)
+{
     if (fixed && *fixed) {
         snprintf(buf, n, "%s", fixed);
         return buf;
@@ -911,6 +924,19 @@ const char *audio_out_pcm_select(BoardId board, const char *cards_text, const ch
             card = 1;
         }
     } else if (board == BOARD_RPI4) {
+        const char *needle = NULL;
+        if (pref && strcmp(pref, "hdmi") == 0)            needle = ONB_HDMI_NEEDLE;
+        else if (pref && strcmp(pref, "headphones") == 0) needle = ONB_HP_NEEDLE;
+        if (needle) {
+            card = audio_out_card_find(cards_text, needle);
+            if (card < 0) {
+                static bool said_forced = false;
+                if (!said_forced) {
+                    fprintf(stderr, "audio_out: %s requested but absent — using the auto order\n", pref);
+                    said_forced = true;
+                }
+            }
+        }
         char list[CONFIG_VAL_LEN];
         snprintf(list, sizeof(list), "%s", onboard_cards ? onboard_cards : "HDMI,Headphones");
         for (char *save = NULL, *tok = strtok_r(list, ",", &save); tok && card < 0;
@@ -942,10 +968,71 @@ static const char *pcm_resolved(bool usb)
     if (!read_small(probe_cards_path, text, sizeof(text))) {
         text[0] = '\0';
     }
-    return audio_out_pcm_select(board_profile(), text,
+    return audio_out_pcm_select_pref(board_profile(), text,
                                 config_get(&conf, usb ? "usb_pcm" : "onboard_pcm", ""),
-                                config_get(&conf, "onboard_cards", "HDMI,Headphones"), usb,
+                                config_get(&conf, "onboard_cards", "HDMI,Headphones"),
+                                audio_dev_pref, usb,
                                 usb ? usb_buf : onboard_buf, sizeof(onboard_buf));
+}
+
+int audio_out_entries(BoardId board, const char *cards_text, bool bt, bool usb,
+                      AudioOutEntry out[AUDIO_OUT_ENTRIES_MAX])
+{
+    int n = 0;
+    out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_AUTO, "auto", "AUTO" };
+    if (bt)  out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_BT,  "bluetooth", "BLUETOOTH" };
+    if (usb) out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_USB, "usb",       "USB" };
+    if (board == BOARD_RPI4) {
+        if (cards_text && audio_out_card_find(cards_text, ONB_HDMI_NEEDLE) >= 0)
+            out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_HDMI, "hdmi", "HDMI" };
+        if (cards_text && audio_out_card_find(cards_text, ONB_HP_NEEDLE) >= 0)
+            out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_HEADPHONES, "headphones", "HEADPHONES" };
+    } else {
+        out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_ONBOARD, "onboard", "SPEAKER" };
+    }
+    return n;
+}
+
+int audio_out_entry_active(BoardId board, const char *cards_text, const char *saved,
+                           bool bt, bool usb)
+{
+    AudioOutEntry list[AUDIO_OUT_ENTRIES_MAX];
+    int n = audio_out_entries(board, cards_text, bt, usb, list);
+    int want = audio_out_choice_of(saved);
+    /* Legacy "onboard" on a Pi: the card the auto order would play. */
+    if (want == AUDIO_OUT_CHOICE_ONBOARD && board == BOARD_RPI4) {
+        int first = AUDIO_OUT_CHOICE_AUTO;
+        for (int i = 0; i < n; i++)
+            if (list[i].choice == AUDIO_OUT_CHOICE_HDMI || list[i].choice == AUDIO_OUT_CHOICE_HEADPHONES) {
+                first = list[i].choice;
+                break;
+            }
+        return first;
+    }
+    for (int i = 0; i < n; i++)
+        if (list[i].choice == want) return want;
+    return AUDIO_OUT_CHOICE_AUTO;
+}
+
+static void cards_now(char *text, size_t n)
+{
+    if (!read_small(probe_cards_path, text, n)) text[0] = '\0';
+}
+
+int audio_out_entries_now(AudioOutEntry out[AUDIO_OUT_ENTRIES_MAX])
+{
+    char text[4096];
+    cards_now(text, sizeof(text));
+    return audio_out_entries(board_profile(), text, audio_out_bt_present(),
+                             audio_out_card_find(text, "]: USB-Audio") >= 0, out);
+}
+
+int audio_out_entry_active_now(const char *saved)
+{
+    char text[4096];
+    cards_now(text, sizeof(text));
+    return audio_out_entry_active(board_profile(), text, saved, audio_out_bt_present(),
+                                  audio_out_card_find(text, "]: USB-Audio") >= 0);
 }
 
 bool audio_out_usb_present(void)
@@ -1019,11 +1106,14 @@ static const struct {
     const char *label;
     bool        needs_usb;
     bool        needs_bt;
+    bool        card_only;   /* Pi card entries: listed by audio_out_entries(), never by the old cycle */
 } audio_out_choices[AUDIO_OUT_CHOICE_COUNT] = {
-    [AUDIO_OUT_CHOICE_ONBOARD] = { "onboard",   "ONBOARD",   false, false },
-    [AUDIO_OUT_CHOICE_USB]     = { "usb",       "USB",       true,  false },
-    [AUDIO_OUT_CHOICE_BT]      = { "bluetooth", "BLUETOOTH", false, true  },
-    [AUDIO_OUT_CHOICE_AUTO]    = { "auto",      "AUTO",      false, false },
+    [AUDIO_OUT_CHOICE_ONBOARD] = { "onboard",   "ONBOARD",   false, false, false },
+    [AUDIO_OUT_CHOICE_USB]     = { "usb",       "USB",       true,  false, false },
+    [AUDIO_OUT_CHOICE_BT]      = { "bluetooth", "BLUETOOTH", false, true,  false },
+    [AUDIO_OUT_CHOICE_AUTO]    = { "auto",      "AUTO",      false, false, false },
+    [AUDIO_OUT_CHOICE_HDMI]       = { "hdmi",       "HDMI",       false, false, true },
+    [AUDIO_OUT_CHOICE_HEADPHONES] = { "headphones", "HEADPHONES", false, false, true },
 };
 
 static int choice_valid(int c)
@@ -1051,6 +1141,7 @@ int audio_out_choice_of(const char *name)
 bool audio_out_choice_available(int choice, bool usb_present, bool bt_present)
 {
     if (choice < 0 || choice >= AUDIO_OUT_CHOICE_COUNT) return false;
+    if (audio_out_choices[choice].card_only) return false;
     return (!audio_out_choices[choice].needs_usb || usb_present) &&
            (!audio_out_choices[choice].needs_bt  || bt_present);
 }

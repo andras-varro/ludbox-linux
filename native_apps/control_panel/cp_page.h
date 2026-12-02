@@ -113,6 +113,12 @@ typedef struct CpPage {
      * tp_take() in input().  The panel closes the popup when the page is left
      * (leave()).  NULL = a plain title. */
     TopPick *(*header)(const char **title);
+
+    /* Optional.  The page holds an in-page drop-down (top_pick.h, a field anchor): returns its TopPick, or NULL.  The
+     * page opens it from input() (tp_field_open); while it is up the panel routes ALL input to it, draws it over the
+     * page and calls input() once with no touch when it closes, so the page reads the pick with tp_take().  The
+     * panel closes nothing: the page does, in leave().  NULL = none. */
+    TopPick *(*field)(void);
 } CpPage;
 
 extern const CpPage cp_led_page;       /* led_page.c */

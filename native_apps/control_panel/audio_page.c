@@ -7,8 +7,8 @@
  * as cp_audio_page (cp_page.h); its state and its audio bus live in this file.
  *
  * ⚠️ There is no SAVE button, on purpose — the LED page's rule.  Every toggle
- * and every OUT press writes its key the moment it changes, so TEST (which plays
- * the device the OUT button SHOWS) and a game (which plays the SAVED one) can
+ * and every OUTPUT pick writes its key the moment it changes, so TEST (which plays
+ * the device the OUTPUT field SHOWS) and a game (which plays the SAVED one) can
  * never be talking about two different outputs.
  */
 #include "cp_page.h"
@@ -52,10 +52,8 @@ static bool  page_audio_open;
 static int   page_audio_idx;            /* the dev_idx it was opened on */
 
 /* What the last paint showed for "is a USB DAC there" — input() compares the
- * live probe against it, so a DAC plugged in or pulled repaints the OUT button
+ * live probe against it, so a DAC plugged in or pulled repaints the OUTPUT field
  * without waiting for an unrelated touch. */
-static bool shown_usb;
-static bool shown_bt;
 
 /* Every value read through config.c's helpers, which are what common/audio.c
  * reads, so the switch on screen cannot disagree with what a game will do —
@@ -99,7 +97,7 @@ static void audio_persist(const AudioPageState *s, Config *mem) {
 }
 
 /* cp_page.h: OUT for another page's shortcut, through the same state and the
- * same persist as the OUT button, so there is one writer of audio_device.  An
+ * same persist as the OUTPUT pick, so there is one writer of audio_device.  An
  * open bus follows it on the Audio page's next input(). */
 int cp_audio_output(void) { return audio_state.dev_idx; }
 const char *cp_audio_bt_addr(void) { return audio_state.bt_addr; }
@@ -146,8 +144,11 @@ static void page_audio_reopen(void) {
                            audio_out_choice_name(audio_state.dev_idx)) == 0);
 }
 
-static void audio_page_enter(void) { page_audio_reopen(); }
-static void audio_page_leave(void) { page_audio_close(); }
+static bool out_refresh(void);
+static void out_pick_leave(void);
+static void out_pick_enter(void);
+static void audio_page_enter(void) { page_audio_reopen(); out_pick_enter(); }
+static void audio_page_leave(void) { page_audio_close(); out_pick_leave(); }
 
 /* The main loop's pacing question (cp_page.h): true exactly while the stream
  * is open, which is audio_pump_active()'s own answer — FRAME_DELAY_IDLE_US
@@ -175,7 +176,6 @@ static void audio_page_reset_defaults(Config *cfg) {
 
 static ToggleSwitch audio_toggle;
 static ToggleSwitch music_toggle, effects_toggle;
-static Button       audio_dev_btn;
 static Button       test_audio_btn;
 static Button       mix_test_btn;
 static Button       vol_dn_btn, vol_up_btn;   /* VOL row: minus, plus; the readout between is drawn text */
@@ -191,35 +191,76 @@ static Config      *eq_cfg;            /* the page's own Config, kept from input
 #define AUD_ROW2_Y     (AUD_SEC_Y + 54)
 #define AUD_ROW3_Y     (AUD_ROW2_Y + 54)
 #define AUD_ROW4_Y     (AUD_ROW3_Y + 54)
+#define AUD_ROW5_Y     (AUD_ROW4_Y + 44)
 #define AUD_VOL_BTN_W  50
 #define AUD_VOL_BTN_H  30
 #define AUD_TRACK_W    60
 #define AUD_TRACK_H    28
 
-/* ⚠️ The OUT button's scale is pinned to 1 deliberately.  scale 2 needs 144 px
- * of glyphs, which fits landscape and NOT the ~150 px row 2 has left in
- * portrait.  Pinning also keeps the button_init macro out of it: that macro
- * picks scale 3 for any box wider than 150 px, keyed off width alone.
- *
- * ⚠️ button_draw() centres the text and neither pads nor clips it, so a label
- * wider than its box paints outside the button in silence.  The box is therefore
- * measured from the WIDEST label in the whole choice table, listed or not, so the
- * row's geometry does not change when a DAC is plugged in. */
-#define AUD_OUT_PREFIX "OUT: "
+/* The OUTPUT field has its own row (5) and uses text scale 2 like the VOL row: HEADPHONES at scale 2 plus the label ends near 255 px, inside the portrait content width.
+ * The field is a Button for the input and the look (touch, focus, disabled, press feedback), with the drop-down
+ * arrow drawn over its right end; its box is measured from the WIDEST label the table can list (HEADPHONES, BLUETOOTH
+ * and whatever is listed now), so the geometry does not change when a DAC is plugged in.  A tap, or ACTION on the
+ * focused field, opens common/top_pick.h's popup anchored on it (tp_field_open); the panel then routes every input to
+ * the popup (CpPage.field) and the pick is saved the moment it is made. */
+#define AUD_OUT_MAX AUDIO_OUT_ENTRIES_MAX
+static AudioOutEntry out_ent[AUD_OUT_MAX];
+static int           out_n;
+static int           out_sig = -1;      /* what the field was built from; -1 = rebuild */
+static Button        out_field;
+static TopPick       out_pick;
+static bool          out_pick_ready;
 
-static void out_label(char *buf, size_t n, int choice) {
-    snprintf(buf, n, AUD_OUT_PREFIX "%s", audio_out_choice_label(choice));
+static int out_pick_count(void *ctx) { (void)ctx; return out_n; }
+static const char *out_pick_name(void *ctx, int i) { (void)ctx; return i >= 0 && i < out_n ? out_ent[i].label : ""; }
+
+static TopPick *audio_page_field(void) {
+    if (!out_pick_ready) {
+        TpSource src = { out_pick_count, out_pick_name, NULL };
+        tp_init(&out_pick, src);
+        out_pick_ready = true;
+    }
+    return &out_pick;
 }
 
-static int out_label_widest(void) {
-    int widest = 0;
-    char buf[32];
-    for (int c = 0; c < AUDIO_OUT_CHOICE_COUNT; c++) {
-        out_label(buf, sizeof(buf), c);
-        int w = text_measure_width(buf, 1);
-        if (w > widest) widest = w;
+static void out_pick_leave(void) { if (out_pick_ready) tp_close(&out_pick); }
+static void out_pick_enter(void) { out_sig = -1; out_refresh(); }
+
+static TpExt out_ext(void) {
+    TpExt e = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP, SCREEN_SAFE_RIGHT, SCREEN_SAFE_BOTTOM };
+    return e;
+}
+
+/* Re-reads the list (cards, DAC, Bluetooth) and the entry the saved value plays as; rebuilds the field ONLY when
+ * either changed, so the button keeps its press latch between frames.  Returns true when it changed.  Also puts the
+ * pick's choice on the active entry, which is where the popup opens. */
+static bool out_refresh(void) {
+    audio_page_field();
+    out_n = audio_out_entries_now(out_ent);
+    int active = audio_out_entry_active_now(audio_out_choice_name(audio_state.dev_idx));
+    int sel = 0;
+    int sig = active;
+    for (int i = 0; i < out_n; i++) {
+        sig = sig * 8 + out_ent[i].choice;
+        if (out_ent[i].choice == active) sel = i;
     }
-    return widest;
+    out_pick.sel = sel;
+    if (sig == out_sig) return false;
+    bool had = out_sig != -1;
+    out_sig = sig;
+    int lw = text_measure_width("HEADPHONES", 2);
+    int bw = text_measure_width("BLUETOOTH", 2);
+    if (bw > lw) lw = bw;
+    for (int i = 0; i < out_n; i++) {
+        int w = text_measure_width(out_ent[i].label, 2);
+        if (w > lw) lw = w;
+    }
+    int x = CONTENT_LEFT + 5 + text_measure_width("OUTPUT", 2) + 12;
+    button_init_full(&out_field, x, AUD_ROW5_Y, lw + 16 + TP_EXTRA, AUD_VOL_BTN_H,
+                     out_n ? out_ent[sel].label : "", BTN_COLOR_SECONDARY,
+                     COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    out_field.disabled = !audio_state.enabled;
+    return had;
 }
 
 /* A toggle's hit box right edge, as toggle_check_press() computes it. */
@@ -250,30 +291,20 @@ static void audio_page_layout(void) {
      * at CONTENT_LEFT + 5 — an indent read as a stray row rather than as a
      * child, so the subordination is carried by the disabled state instead. */
     int music_w   = AUD_TRACK_W + 8 + text_measure_width("MUSIC", 1);
-    int effects_w = AUD_TRACK_W + 8 + text_measure_width("EFFECTS", 1);
     toggle_init(&music_toggle, CONTENT_LEFT + 5, AUD_ROW2_Y,
                 AUD_TRACK_W, AUD_TRACK_H, "MUSIC", s->music);
     toggle_init(&effects_toggle, CONTENT_LEFT + 5 + music_w + 40, AUD_ROW2_Y,
                 AUD_TRACK_W, AUD_TRACK_H, "EFFECTS", s->effects);
 
-    /* OUT: the listed output choices as ONE button that cycles, because no
-     * multi-choice widget exists in this app.  To the RIGHT of EFFECTS, 40 px
-     * on — the gap this row already uses between MUSIC and EFFECTS. */
-    int out_x = CONTENT_LEFT + 5 + music_w + 40 + effects_w + 40;
-    int out_w = out_label_widest() + 16;                            /* 8 px each side */
-    char out_txt[32];
-    out_label(out_txt, sizeof(out_txt),
-              audio_out_choice_shown(s->dev_idx, audio_out_usb_present(),
-                                     audio_out_bt_present()));
-    button_init_full(&audio_dev_btn, out_x, AUD_ROW2_Y, out_w, AUD_TRACK_H,
-                     out_txt, BTN_COLOR_INFO, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
+    out_sig = -1;                       /* geometry changed: rebuild the OUTPUT field */
+    out_refresh();
 
     button_init_full(&test_audio_btn, CONTENT_RIGHT - 100, AUD_SEC_Y + 18,
                      90, 30, "TEST", BTN_COLOR_INFO, COLOR_WHITE,
                      BTN_COLOR_HIGHLIGHT, 2);
 
     /* Flush with the toggles, and sized from its own label at scale 2 plus
-     * 8 px a side — button_draw() neither pads nor clips (the OUT note above). */
+     * 8 px a side — button_draw() neither pads nor clips (the OUTPUT note above). */
     button_init_full(&mix_test_btn, CONTENT_LEFT + 5, AUD_ROW3_Y,
                      text_measure_width("MIX BUS TEST", 2) + 16, 30,
                      "MIX BUS TEST", BTN_COLOR_INFO, COLOR_WHITE,
@@ -303,17 +334,18 @@ static void audio_page_layout(void) {
                          "+", BTN_COLOR_INFO, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     }
 
+
     /* ⚠️ THE RECEIPT.  Everything here hangs off CONTENT_Y, which comes from a
      * per-unit touch inset, so a row pushed past the touchable rect looks
-     * perfect in a screenshot and is dead to a finger.  Row 4 (VOL) is the lowest
-     * row, so its buttons set the bottom.  Row 2 is the one exposed
+     * perfect in a screenshot and is dead to a finger.  Row 5 (OUTPUT) is the lowest
+     * row, so its field sets the bottom.  Row 2 is the one exposed
      * sideways — it stacks three text-derived widths left to right, and the
      * portrait content rect is only about 150 px wider than the first two, so
-     * the OUT button is the widget whose right edge can leave it.  All read off
+     * its last toggle is the widget whose right edge can leave it.  All read off
      * the widgets as placed. */
     {
-        int bottom = (vol_up_btn.y + vol_up_btn.height) - CONTENT_Y;
-        int right  = audio_dev_btn.x + audio_dev_btn.width;
+        int bottom = (out_field.y + out_field.height) - CONTENT_Y;
+        int right  = out_field.x + out_field.width;
         const ToggleSwitch *tg[3] = { &audio_toggle, &music_toggle, &effects_toggle };
         for (int i = 0; i < 3; i++)
             if (toggle_right(tg[i]) > right) right = toggle_right(tg[i]);
@@ -346,7 +378,7 @@ static void audio_sync_disabled(void) {
     bool off = !audio_state.enabled;
     music_toggle.disabled   = off;
     effects_toggle.disabled = off;
-    audio_dev_btn.disabled  = off;
+    out_field.disabled      = off;
     test_audio_btn.disabled = off;
     mix_test_btn.disabled   = off;
     eq_btn.disabled         = off;
@@ -369,19 +401,6 @@ static void audio_page_draw(Framebuffer *fb) {
     toggle_draw(fb, &music_toggle);
     toggle_draw(fb, &effects_toggle);
 
-    /* ⚠️ OUT lists only what is attached: with no /dev/dsp1 the USB entry (and
-     * with no Bluetooth sink the BLUETOOTH entry) is not
-     * in the cycle, and a saved "usb" SHOWS as AUTO — which is what it is doing,
-     * since audio_out_device_for() plays it onboard until the DAC returns.  The
-     * SAVED value is not touched (audio_out.h says why); the box keeps its
-     * table-wide width, so the row's geometry is card-independent. */
-    shown_usb = audio_out_usb_present();
-    shown_bt  = audio_out_bt_present();
-    char out_txt[32];
-    out_label(out_txt, sizeof(out_txt),
-              audio_out_choice_shown(s->dev_idx, shown_usb, shown_bt));
-    button_set_text(&audio_dev_btn, out_txt);
-    button_draw(fb, &audio_dev_btn);
 
     /* VOL readout: derived from the state each frame, between the two buttons. */
     char vol_txt[24];
@@ -393,6 +412,15 @@ static void audio_page_draw(Framebuffer *fb) {
     text_draw_centered(fb, vol_val_cx, vy, vol_txt, vc, 2);
     button_draw(fb, &vol_dn_btn);
     button_draw(fb, &vol_up_btn);
+
+    /* OUTPUT: a labelled drop-down field showing the entry the saved value plays as; the
+     * popup itself is drawn by the panel, over the page (CpPage.field).  Row 5, under VOL. */
+    out_refresh();
+    text_draw_centered(fb, CONTENT_LEFT + 5 + text_measure_width("OUTPUT", 2) / 2,
+                       AUD_ROW5_Y + AUD_VOL_BTN_H / 2, "OUTPUT", vc, 2);
+    button_draw(fb, &out_field);
+    UiRect fr = { out_field.x, out_field.y, out_field.width, out_field.height };
+    tp_draw_field_arrow(fb, fr);
 }
 
 static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
@@ -417,18 +445,23 @@ static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
     if (toggle_check_press(&effects_toggle, tx, ty, touching, now)) {
         s->effects = effects_toggle.state; changed = true;
     }
-    /* Steps from what the button SHOWS to the next LISTED choice, so with no DAC
-     * it cycles onboard -> auto and never offers usb.  The label is not written
-     * here; draw() derives it from the index every frame, so the two cannot
-     * disagree. */
-    if (button_update(&audio_dev_btn, tx, ty, touching, now)) {
-        bool usb = audio_out_usb_present(), bt = audio_out_bt_present();
-        s->dev_idx = audio_out_choice_next(audio_out_choice_shown(s->dev_idx, usb, bt),
-                                           usb, bt);
-        /* The pin is KEPT: it is a preference inside the Bluetooth tier, in
-         * force under BLUETOOTH and AUTO.  Only the Bluetooth page changes it —
-         * USE FOR AUDIO on another headset, or REMOVE on the pinned one. */
+    /* The drop-down field: a tap (or ACTION on the focused field) opens the popup over the
+     * saved choice, from a list re-read now.  The pick arrives here when the panel calls
+     * input() after the popup closes, and is saved at once.  The pin is KEPT: it is a
+     * preference inside the Bluetooth tier, in force under BLUETOOTH and AUTO.  Only the
+     * Bluetooth page changes it. */
+    out_refresh();
+    int picked = tp_take(&out_pick);
+    if (picked >= 0 && picked < out_n && s->dev_idx != out_ent[picked].choice) {
+        s->dev_idx = out_ent[picked].choice;
         changed = true;
+    }
+    if (picked >= 0) out_sig = -1;       /* relabel the field */
+    if (!out_pick.up && button_update(&out_field, tx, ty, touching, now)) {
+        TpExt oe = out_ext();
+        UiRect fr = { out_field.x, out_field.y, out_field.width, out_field.height };
+        tp_field_open(&out_pick, fr, &oe);
+        act = CP_PAGE_REDRAW;
     }
     if (changed) {
         audio_persist(s, cfg);
@@ -465,8 +498,8 @@ static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
      * the bus is open; a closed bus is a no-op here. */
     audio_pump(&page_audio);
 
-    if (audio_out_usb_present() != shown_usb || audio_out_bt_present() != shown_bt)
-        act = CP_PAGE_REDRAW;           /* a DAC or a BT sink came or went: relist OUT */
+    if (out_refresh())
+        act = CP_PAGE_REDRAW;           /* a DAC, a BT sink or a card came or went: relist OUT */
 
     /* Last, so neither REDRAW above can overwrite the queued run. */
     if (button_update(&mix_test_btn, tx, ty, touching, now))
@@ -589,7 +622,7 @@ static int audio_page_focusables(UiRect *out, int max) {
     int n = focus_add_toggle(out, 0, max, &audio_toggle);
     n = focus_add_toggle(out, n, max, &music_toggle);
     n = focus_add_toggle(out, n, max, &effects_toggle);
-    n = focus_add_button(out, n, max, &audio_dev_btn);
+    n = focus_add_button(out, n, max, &out_field);
     n = focus_add_button(out, n, max, &test_audio_btn);
     n = focus_add_button(out, n, max, &mix_test_btn);
     n = focus_add_button(out, n, max, &eq_btn);
@@ -611,4 +644,5 @@ const CpPage cp_audio_page = {
     .reset_defaults = audio_page_reset_defaults,
     .run_fullscreen = audio_page_run_fullscreen,
     .busy           = audio_page_busy,
+    .field          = audio_page_field,
 };

@@ -9,6 +9,7 @@
  *   C  onboard_cards reorders that preference; onboard_pcm / usb_pcm override it outright
  *   D  USB presence and the USB PCM follow the enumerated USB-Audio card, not /dev/dsp1
  *   E  the device functions read the injected card list and config file
+ *   F  the flat output list (AUTO, BLUETOOTH, USB, HDMI, HEADPHONES): entries per board, resolver, highlight
  */
 #include "audio_out.h"
 #include "board.h"
@@ -122,6 +123,106 @@ int main(void)
     audio_out_set_probe_paths("/nonexistent/cards", "/nonexistent/conf");
     check(!audio_out_usb_present(), "E5 missing card list means no USB");
     check(strcmp(audio_out_device_pcm("/dev/dsp"), "plughw:0,0") == 0, "E6 default onboard");
+    remove(cards);
+    remove(conf);
+
+    /* F  one flat output list: AUTO / BLUETOOTH / USB / HDMI / HEADPHONES (SPEAKER on rw20) */
+    static const char *CARDS_PI400 = /* measured on a Pi 400, 2026-12-02 */
+        " 0 [b1             ]: bcm2835_hdmi - bcm2835 HDMI 1\n"
+        "                      bcm2835 HDMI 1\n";
+    static const char *CARDS_PI3 = /* measured on a Pi 3B, 2026-12-02 */
+        " 0 [b1             ]: bcm2835_hdmi - bcm2835 HDMI 1\n"
+        "                      bcm2835 HDMI 1\n"
+        " 1 [Headphones     ]: bcm2835_headpho - bcm2835 Headphones\n"
+        "                      bcm2835 Headphones\n";
+    char fb[64];
+    AudioOutEntry en[AUDIO_OUT_ENTRIES_MAX];
+    /* the resolver */
+    check(strcmp(audio_out_pcm_select(BOARD_RPI4, CARDS_PI400, "", NULL, false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F1 the real Pi 400 text: HDMI matches by driver and name, not id");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "auto", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F2 auto = HDMI first");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "headphones", false, fb, sizeof fb),
+                 "plughw:1,0") == 0, "F3 headphones forced");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "hdmi", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F4 hdmi forced");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI400, "", NULL, "headphones", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F5 forced card absent falls back to auto order");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "onboard", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F6 legacy onboard = the board's own auto order");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "headphones", true, fb, sizeof fb),
+                 "plughw:1,0") == 0 /* no USB card: legacy plughw:1,0 */, "F7 usb path ignores the choice");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RW20, CARDS_PI3, "", NULL, "headphones", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "F8 rw20 ignores a forced card");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "plughw:5,1", NULL, "headphones", false, fb, sizeof fb),
+                 "plughw:5,1") == 0, "F9 onboard_pcm still wins");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", "Headphones,HDMI", "auto", false, fb, sizeof fb),
+                 "plughw:1,0") == 0, "F9b onboard_cards still reorders the auto order");
+    /* the choice names */
+    check(audio_out_choice_of("hdmi") == AUDIO_OUT_CHOICE_HDMI &&
+          audio_out_choice_of("headphones") == AUDIO_OUT_CHOICE_HEADPHONES &&
+          audio_out_choice_of("onboard") == AUDIO_OUT_CHOICE_ONBOARD &&
+          strcmp(audio_out_choice_name(AUDIO_OUT_CHOICE_HDMI), "hdmi") == 0 &&
+          strcmp(audio_out_choice_label(AUDIO_OUT_CHOICE_HEADPHONES), "HEADPHONES") == 0, "F10 new values");
+    /* the entry lists */
+    int n = audio_out_entries(BOARD_RW20, CARDS_RW20, false, false, en);
+    check(n == 2 && strcmp(en[0].value, "auto") == 0 && strcmp(en[1].value, "onboard") == 0 &&
+          strcmp(en[1].label, "SPEAKER") == 0, "F11 rw20 bare: AUTO, SPEAKER");
+    n = audio_out_entries(BOARD_RW20, CARDS_RW20, true, true, en);
+    check(n == 4 && strcmp(en[0].label, "AUTO") == 0 && strcmp(en[1].label, "BLUETOOTH") == 0 &&
+          strcmp(en[2].label, "USB") == 0 && strcmp(en[3].label, "SPEAKER") == 0, "F12 rw20 full order");
+    n = audio_out_entries(BOARD_RW20, CARDS_PI3, false, false, en);
+    check(n == 2, "F13 rw20 never lists HDMI or HEADPHONES, whatever the cards say");
+    n = audio_out_entries(BOARD_RPI4, CARDS_PI400, false, false, en);
+    check(n == 2 && strcmp(en[1].label, "HDMI") == 0 && strcmp(en[1].value, "hdmi") == 0,
+          "F14 Pi 400: AUTO, HDMI (no HEADPHONES, no ONBOARD)");
+    n = audio_out_entries(BOARD_RPI4, CARDS_PI3, false, false, en);
+    check(n == 3 && strcmp(en[1].label, "HDMI") == 0 && strcmp(en[2].label, "HEADPHONES") == 0,
+          "F15 Pi 3: AUTO, HDMI, HEADPHONES");
+    n = audio_out_entries(BOARD_RPI4, CARDS_PI3, true, true, en);
+    check(n == AUDIO_OUT_ENTRIES_MAX && strcmp(en[1].label, "BLUETOOTH") == 0 &&
+          strcmp(en[2].label, "USB") == 0 && strcmp(en[3].label, "HDMI") == 0 &&
+          strcmp(en[4].label, "HEADPHONES") == 0, "F16 Pi 3 with BT and USB: all five, in order");
+    n = audio_out_entries(BOARD_RPI4, CARDS_PI400, true, false, en);
+    check(n == 3 && strcmp(en[1].label, "BLUETOOTH") == 0 && strcmp(en[2].label, "HDMI") == 0,
+          "F17 Pi 400 with BT only");
+    n = audio_out_entries(BOARD_RPI4, "", false, false, en);
+    check(n == 1 && strcmp(en[0].value, "auto") == 0, "F18 Pi with no card text: AUTO only");
+    n = audio_out_entries(BOARD_RPI4, NULL, false, false, en);
+    check(n == 1, "F19 NULL card text");
+    /* which entry a saved value highlights */
+    check(audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "hdmi", false, false) == AUDIO_OUT_CHOICE_HDMI &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "headphones", false, false) == AUDIO_OUT_CHOICE_HEADPHONES,
+          "F20 forced cards highlight themselves");
+    check(audio_out_entry_active(BOARD_RPI4, CARDS_PI400, "headphones", false, false) == AUDIO_OUT_CHOICE_AUTO,
+          "F21 forced-absent highlights AUTO (that is what plays)");
+    check(audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "onboard", false, false) == AUDIO_OUT_CHOICE_HDMI &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI400, "onboard", false, false) == AUDIO_OUT_CHOICE_HDMI,
+          "F22 legacy onboard on a Pi highlights the card the resolver picks");
+    check(audio_out_entry_active(BOARD_RPI4, "", "onboard", false, false) == AUDIO_OUT_CHOICE_AUTO,
+          "F23 legacy onboard with no card: AUTO");
+    check(audio_out_entry_active(BOARD_RW20, CARDS_RW20, "onboard", false, false) == AUDIO_OUT_CHOICE_ONBOARD,
+          "F24 legacy onboard on rw20 is SPEAKER");
+    check(audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "usb", false, false) == AUDIO_OUT_CHOICE_AUTO &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "usb", false, true) == AUDIO_OUT_CHOICE_USB &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "bluetooth", false, true) == AUDIO_OUT_CHOICE_AUTO &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "bluetooth", true, false) == AUDIO_OUT_CHOICE_BT &&
+          audio_out_entry_active(BOARD_RPI4, CARDS_PI3, "auto", true, true) == AUDIO_OUT_CHOICE_AUTO,
+          "F25 usb / bluetooth highlight only while present");
+    check(audio_out_entry_active(BOARD_RW20, CARDS_RW20, "hdmi", false, false) == AUDIO_OUT_CHOICE_AUTO,
+          "F26 a stored hdmi on rw20 highlights AUTO");
+    /* the device functions follow the saved preference and ignore a stale onboard_out key */
+    write_file(cards, CARDS_PI3);
+    write_file(conf, "usb_pcm=plughw:9,0\nonboard_out=hdmi\n");
+    audio_out_set_probe_paths(cards, conf);
+    audio_out_set_device_pref("headphones");
+    check(strcmp(audio_out_device_pcm("/dev/dsp"), board_profile() == BOARD_RPI4 ? "plughw:1,0" : "plughw:0,0") == 0,
+          "F27 device_pcm follows a forced headphones (Pi) / is the speaker (rw20)");
+    audio_out_set_device_pref("onboard");
+    check(strcmp(audio_out_device_pcm("/dev/dsp"), "plughw:0,0") == 0 /* HDMI first on a Pi, card 0 on rw20 */,
+          "F28 legacy onboard, and a leftover onboard_out key is ignored");
+    audio_out_set_device_pref("auto");
+    audio_out_set_probe_paths("/nonexistent/cards", "/nonexistent/conf");
     remove(cards);
     remove(conf);
 

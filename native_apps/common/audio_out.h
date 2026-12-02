@@ -567,13 +567,15 @@ typedef enum {
     AUDIO_OUT_CHOICE_USB,
     AUDIO_OUT_CHOICE_BT,
     AUDIO_OUT_CHOICE_AUTO,
+    AUDIO_OUT_CHOICE_HDMI,         /* Pi only: the HDMI card; not in the old cycle (audio_out_choice_available false) */
+    AUDIO_OUT_CHOICE_HEADPHONES,   /* Pi only: the Headphones card; same */
     AUDIO_OUT_CHOICE_COUNT
 } AudioOutChoice;
 
-/** The persisted config value ("onboard" | "usb" | "bluetooth" | "auto").  Out of range reads
+/** The persisted config value ("onboard" | "usb" | "bluetooth" | "auto" | "hdmi" | "headphones").  Out of range reads
  *  as onboard. */
 const char *audio_out_choice_name(int choice);
-/** Upper-case button text ("ONBOARD" | "USB" | "BLUETOOTH" | "AUTO").  Out of range: onboard. */
+/** Upper-case button text ("ONBOARD" "USB" "BLUETOOTH" "AUTO" "HDMI" "HEADPHONES").  Out of range: onboard. */
 const char *audio_out_choice_label(int choice);
 /** The entry a config value names; NULL or unrecognised is ONBOARD — the same
  *  answer audio_out_device_for() gives it, so a page cannot show what no opener
@@ -613,6 +615,42 @@ int  audio_out_usb_card(const char *cards_text);
  *  this header, and there "config.h" is ScummVM's own, with the same guard. */
 const char *audio_out_pcm_select(BoardId board, const char *cards_text, const char *fixed,
                                  const char *onboard_cards, bool usb, char *buf, size_t n);
+
+/** `audio_out_pcm_select()` with the saved output preference (`"hdmi"` | `"headphones"`
+ *  force that Raspberry Pi card; anything else, NULL included, is the auto order
+ *  HDMI then Headphones, which is also what `"onboard"` means).  A forced card
+ *  that is not enumerated falls back to the auto order and says so once on stderr.
+ *  rw20 and the USB path ignore it.  The device functions pass the preference
+ *  `audio_out_set_device_pref()` holds, so ScummVM follows it too. */
+const char *audio_out_pcm_select_pref(BoardId board, const char *cards_text, const char *fixed,
+                                      const char *onboard_cards, const char *pref,
+                                      bool usb, char *buf, size_t n);
+
+/** One row of the Audio page's flat output list. */
+typedef struct {
+    int         choice;   /* AudioOutChoice */
+    const char *value;    /* the persisted audio_device value */
+    const char *label;    /* upper-case button text */
+} AudioOutEntry;
+#define AUDIO_OUT_ENTRIES_MAX 5
+
+/** The entries to show, in order: AUTO, BLUETOOTH (if `bt`), USB (if `usb`), then the
+ *  board's own output: rw20 one SPEAKER (value `onboard`); Raspberry Pi one HDMI and
+ *  one HEADPHONES entry, each only if its card is in `cards_text`.  AUTO is always
+ *  first.  Pure; returns the count (<= AUDIO_OUT_ENTRIES_MAX).  The page lists this
+ *  and nothing else decides visibility. */
+int audio_out_entries(BoardId board, const char *cards_text, bool bt, bool usb,
+                      AudioOutEntry out[AUDIO_OUT_ENTRIES_MAX]);
+/** Which entry's choice a saved `audio_device` value highlights: what the resolver
+ *  would actually play.  An absent Bluetooth/USB/forced card shows AUTO; legacy
+ *  `onboard` is SPEAKER on rw20 and the card the auto order picks on a Pi (AUTO with
+ *  none). */
+int audio_out_entry_active(BoardId board, const char *cards_text, const char *saved,
+                           bool bt, bool usb);
+/** audio_out_entries() / audio_out_entry_active() on this machine's board, card list,
+ *  and live Bluetooth / USB presence. */
+int audio_out_entries_now(AudioOutEntry out[AUDIO_OUT_ENTRIES_MAX]);
+int audio_out_entry_active_now(const char *saved);
 
 /** Whether `audio_out_device_path()` currently resolves to the panel speaker.
  *  The speaker amplifier (GPIO12) is switched on from boot by a gpio-hog in

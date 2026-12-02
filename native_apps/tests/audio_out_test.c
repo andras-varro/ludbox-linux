@@ -1320,7 +1320,7 @@ int main(void)
     {
         /* The persisted strings are the config file's contract, so they are
          * asserted by value: a renamed entry would orphan every saved setting. */
-        check(AUDIO_OUT_CHOICE_COUNT == 4 &&
+        check(AUDIO_OUT_CHOICE_COUNT == 6 &&
               strcmp(audio_out_choice_name(AUDIO_OUT_CHOICE_ONBOARD), "onboard") == 0 &&
               strcmp(audio_out_choice_name(AUDIO_OUT_CHOICE_USB),     "usb")     == 0 &&
               strcmp(audio_out_choice_name(AUDIO_OUT_CHOICE_BT),  "bluetooth")   == 0 &&

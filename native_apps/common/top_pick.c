@@ -112,6 +112,41 @@ int tp_take(TopPick *tp)
     return p;
 }
 
+UiRect tp_field_popup_rect(UiRect field, int count, const TpExt *e)
+{
+    int w = field.w > TP_W ? field.w : TP_W;
+    if (w > e->safe_r - e->safe_l) w = e->safe_r - e->safe_l;
+    int x = field.x;
+    if (x + w > e->safe_r) x = e->safe_r - w;
+    if (x < e->safe_l) x = e->safe_l;
+    int below_y = field.y + field.h + 4;
+    int rb = lv_vis_rows(e->safe_b - below_y, TP_ROW_H);
+    if (rb > count) rb = count;
+    int ra = lv_vis_rows(field.y - 4 - e->safe_t, TP_ROW_H);
+    if (ra > count) ra = count;
+    int rows = rb, y = below_y;
+    if (rb < count && ra > rb) { rows = ra; y = field.y - 4 - (ra * TP_ROW_H + 2 * LV_BORDER); }
+    if (rows < 1) rows = 1;
+    UiRect r = { x, y, w, rows * TP_ROW_H + 2 * LV_BORDER };
+    return r;
+}
+
+void tp_field_open(TopPick *tp, UiRect field, const TpExt *e)
+{
+    lv_sync(&tp->lv);
+    tp->lv.rect = tp_field_popup_rect(field, tp->lv.count, e);
+    tp->lv.active = true;
+    lv_reset(&tp->lv);
+    lv_move_to(&tp->lv, tp->sel);
+    tp->up = true;
+    tp->head_press = false;
+}
+
+void tp_draw_field_arrow(Framebuffer *fb, UiRect field)
+{
+    icon_draw(fb, ICON_DROPDOWN, field.x + field.w - TP_GAP - TP_ARROW, field.y + (field.h - TP_ARROW) / 2, TP_ARROW, COLOR_WHITE);
+}
+
 void tp_draw_arrow(Framebuffer *fb, int title_x, int title_w, int top, int h)
 {
     icon_draw(fb, ICON_DROPDOWN, title_x + title_w + TP_GAP, top + (h - TP_ARROW) / 2, TP_ARROW, COLOR_WHITE);
