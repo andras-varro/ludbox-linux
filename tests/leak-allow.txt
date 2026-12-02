@@ -5,3 +5,5 @@
 *.img* COMPANY 120
 *.img* SUBSTR 5
 *apps-*.tar.gz SUBSTR 5
+*update-*.tar.gz COMPANY 10
+*update-*.tar.gz SUBSTR 5

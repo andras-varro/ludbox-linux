@@ -19,7 +19,7 @@
 #   2. The pad, USB-audio and USB-storage drivers are in-tree modules of the 7.3.4 image
 #      (kernel/build-image.sh modules_install; loaded by modprobe from the device scripts),
 #      so this component builds and ships no .ko.
-#   3. fsck.fat, from the Buildroot tree (~/br-rw/target/sbin/fsck.fat), stripped
+#   3. fsck.fat, from the Buildroot build dir (~/br-rw/build/dosfstools-*/src/fsck.fat), stripped
 #      into fsck-staging/ and installed to /sbin/fsck.fat. arca-storage runs it
 #      before mounting a stick. Optional: when the source is absent this script
 #      warns and goes on without it.
@@ -108,7 +108,10 @@ USB_ARTIFACTS=()   # fsck.fat is appended below when Buildroot has built it
 # fsck.fat is built by Buildroot (rootfs/), not by this component. The copy shipped is
 # STRIPPED, staged under fsck-staging/ so the Buildroot tree is never touched. The ARM gate
 # reads the UNSTRIPPED source instead (see step 3). Absent source is a warning, not a failure.
-FSCK_SRC="$HOME/br-rw/target/sbin/fsck.fat"
+# The source is the package build dir, not target/sbin: arca_defconfig sets BR2_STRIP_strip,
+# so the target copy is already stripped and the gate cannot judge it.
+FSCK_CANDS=("$HOME"/br-rw/build/dosfstools-*/src/fsck.fat)   # unmatched: stays literal, fails -f
+FSCK_SRC="${FSCK_CANDS[0]}"
 FSCK_STRIP="$HOME/br-rw/host/bin/arm-buildroot-linux-gnueabi-strip"
 FSCK_STAGED="$SCRIPT_DIR/fsck-staging/fsck.fat"
 if [[ -f "$FSCK_SRC" && -x "$FSCK_STRIP" ]]; then

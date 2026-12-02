@@ -151,8 +151,8 @@ if ! { autoreconf --install \
        && CC="$TC-gcc" \
           CFLAGS="-O2 $ARMFLAGS $GLIB_PIN" \
           LDFLAGS="-L$SYSROOT/lib/$TC -L$MULTIARCH -Wl,--allow-shlib-undefined" \
-          ALSA_CFLAGS="-I$ALSA_PREFIX/include" ALSA_LIBS="-L$ALSA_PREFIX/lib -lasound" \
-          BLUEZ_CFLAGS="-I$BLUEZ_STAGING/usr/include" BLUEZ_LIBS="-L$BLUEZ_STAGING/usr/lib -lbluetooth" \
+          ALSA_CFLAGS="-I$ALSA_PREFIX/include" ALSA_LIBS="-Wl,$ALSA_PREFIX/lib/libasound.so" \
+          BLUEZ_CFLAGS="-I$BLUEZ_STAGING/usr/include" BLUEZ_LIBS="$BLUEZ_STAGING/usr/lib/libbluetooth.so" \
           SBC_CFLAGS="-I$SBC_PREFIX/usr/include" SBC_LIBS="$SBC_PREFIX/usr/lib/libsbc.a" \
           ./configure --host="$TC" --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
             --with-alsaplugindir=/usr/lib/alsa-lib --with-alsaconfdir=/etc/alsa/conf.d \
@@ -185,6 +185,10 @@ for f in "${ARTIFACTS[@]}"; do
     [ -f "$f" ] || refuse "$f was not installed"
     if "$TC-readelf" -A "$f" | grep -q 'Tag_ABI_VFP_args'; then
         refuse "$f is hard-float; the device cannot load it"
+    fi
+    # A RUNPATH names the build host's tree; the device finds libasound in /usr/lib.
+    if "$TC-readelf" -d "$f" | grep -qE '\((RPATH|RUNPATH)\)'; then
+        refuse "$f carries an RPATH/RUNPATH (build-host path leak)"
     fi
 done
 # The plugins load into every ALSA client, so they may need only what the device ships

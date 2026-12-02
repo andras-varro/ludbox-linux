@@ -131,7 +131,15 @@ WIFI_ARTIFACTS=(
     "0755|$STAGING/libnl-3.so.200|/usr/lib/libnl-3.so.200"
     "0755|$STAGING/libnl-genl-3.so.200|/usr/lib/libnl-genl-3.so.200"
 )
-ARM_TARGETS=("$STAGING/wpa_supplicant" "$STAGING/libnl-3.so.200" "$STAGING/libnl-genl-3.so.200")
+# The gate reads the UNSTRIPPED originals, not the shipped copies: arca_defconfig sets
+# BR2_STRIP_strip, so target/ is stripped and the gate cannot judge it (exit 2). Buildroot
+# strips only target/; the sysroot libraries and the package build output keep symbols.
+BR_TOP="$(dirname "$BR_TARGET")"
+ARM_TARGETS=("$BR_TOP/staging/usr/lib/libnl-3.so.200" "$BR_TOP/staging/usr/lib/libnl-genl-3.so.200")
+WPA_CANDS=("$BR_TOP"/build/wpa_supplicant-*/wpa_supplicant/wpa_supplicant)   # unmatched: stays literal
+WPA_UNSTRIPPED="${WPA_CANDS[0]}"
+[[ -f "$WPA_UNSTRIPPED" ]] || err "no unstripped wpa_supplicant under $BR_TOP/build — rebuild the rootfs"
+ARM_TARGETS+=("$WPA_UNSTRIPPED")
 
 # ── 2. the ARM-safety gate ──────────────────────────────────────────────────
 # No hardware divide on Cortex-A8. Exit 2 ("could not judge": stripped) is a refusal.
