@@ -30,11 +30,17 @@
 #define JV_STREAM_PI_MAX_W 1280   /**< Raspberry Pi 4/400: pl_mpeg decodes 1280x720 at ~120 fps (measured), 74 with the YUV->RGB step */
 #define JV_STREAM_PI_H     720
 #define JV_STREAM_PI_VBITRATE 4000000
+#define JV_STREAM_PI3_MAX_W 800   /**< Raspberry Pi 3: pl_mpeg 800x480 at ~107 fps, 59 with the YUV->RGB step; 1280x720 only 26 (measured) */
+#define JV_STREAM_PI3_H     480
+#define JV_STREAM_PI3_VBITRATE 2000000
+
+/** Which decoder budget applies: the RW20, a Pi 4/400, a Pi 3. */
+enum { JV_TIER_RW20 = 0, JV_TIER_PI4 = 1, JV_TIER_PI3 = 2 };
 
 /** The three limits of the stream request.  Runtime values because the board decides: the RW20 keeps exactly 400x240 at 800 kbit/s. */
 typedef struct { int max_w, max_h, vbitrate; } JvStreamLimits;
-/** The limits for the board: `is_pi` = board_profile() == BOARD_RPI4.  Pure. */
-JvStreamLimits jv_stream_limits(int is_pi);
+/** The limits for the decoder tier (JV_TIER_*; any other value = RW20).  Pure. */
+JvStreamLimits jv_stream_limits(int tier);
 
 /** Lists.  `lib` is a library id or ""/NULL for all libraries; page = start/limit. */
 int jv_path_resume(char *out, size_t cap, const char *uid, int limit);

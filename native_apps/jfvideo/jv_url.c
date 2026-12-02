@@ -97,12 +97,14 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id)
     return fin(snprintf(out, cap, "/Users/%s/Items/%s?Fields=People,Overview,Genres,MediaSources", uid, id), cap);
 }
 
-JvStreamLimits jv_stream_limits(int is_pi)
+JvStreamLimits jv_stream_limits(int tier)
 {
-    JvStreamLimits l;
-    l.max_w = is_pi ? JV_STREAM_PI_MAX_W : JV_STREAM_MAX_W;
-    l.max_h = is_pi ? JV_STREAM_PI_H : JV_STREAM_H;
-    l.vbitrate = is_pi ? JV_STREAM_PI_VBITRATE : JV_STREAM_VBITRATE;
+    JvStreamLimits l = { JV_STREAM_MAX_W, JV_STREAM_H, JV_STREAM_VBITRATE };
+    if (tier == JV_TIER_PI4) {
+        l.max_w = JV_STREAM_PI_MAX_W; l.max_h = JV_STREAM_PI_H; l.vbitrate = JV_STREAM_PI_VBITRATE;
+    } else if (tier == JV_TIER_PI3) {
+        l.max_w = JV_STREAM_PI3_MAX_W; l.max_h = JV_STREAM_PI3_H; l.vbitrate = JV_STREAM_PI3_VBITRATE;
+    }
     return l;
 }
 

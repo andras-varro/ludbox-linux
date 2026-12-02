@@ -6,7 +6,7 @@
  *   A  the pure classifier: each known compatible list, list order, unknown, empty, truncated
  *   B  board_id() reads the injected file, caches it, and re-reads after the path changes
  *   C  an unreadable or unrecognised file is BOARD_UNKNOWN, never a default board
- *   D  board_profile() gives an unknown board the rw20 defaults
+ *   D  board_profile() gives an unknown board the rw20 defaults, and a Pi 3 the rpi4 ones
  */
 #include "board.h"
 
@@ -44,7 +44,11 @@ int main(void)
     check(board_from_compatible(LIST("raspberrypi,400\0brcm,bcm2711")) == BOARD_RPI4, "A3 pi 400");
     check(board_from_compatible(LIST("raspberrypi,4-compute-module\0brcm,bcm2711")) == BOARD_RPI4, "A4 cm4");
     check(board_from_compatible(LIST("brcm,bcm2711\0raspberrypi,4-model-b")) == BOARD_RPI4, "A5 known name not first");
-    check(board_from_compatible(LIST("raspberrypi,3-model-b\0brcm,bcm2837")) == BOARD_UNKNOWN, "A6 pi 3 is unknown");
+    check(board_from_compatible(LIST("raspberrypi,3-model-b\0brcm,bcm2837")) == BOARD_RPI3, "A6 pi 3b");
+    check(board_from_compatible(LIST("raspberrypi,3-model-b-plus\0brcm,bcm2837")) == BOARD_RPI3, "A6b pi 3b+");
+    check(board_from_compatible(LIST("raspberrypi,3-model-a-plus\0brcm,bcm2837")) == BOARD_RPI3, "A6c pi 3a+");
+    check(board_from_compatible(LIST("raspberrypi,3-compute-module\0brcm,bcm2837")) == BOARD_RPI3, "A6d cm3");
+    check(board_from_compatible(LIST("brcm,bcm2837")) == BOARD_UNKNOWN, "A6e soc alone is unknown");
     check(board_from_compatible(LIST("ti,omap3-rw20x")) == BOARD_UNKNOWN, "A7 no prefix match");
     check(board_from_compatible(LIST("xti,omap3-rw20")) == BOARD_UNKNOWN, "A8 no suffix match");
     check(board_from_compatible("", 0) == BOARD_UNKNOWN, "A9 empty");
@@ -78,6 +82,10 @@ int main(void)
     write_bytes(p1, "raspberrypi,400\0", 16);
     board_set_compat_path(p1);
     check(board_profile() == BOARD_RPI4, "D2 rpi4 profile");
+    write_bytes(p1, "raspberrypi,3-model-b\0brcm,bcm2837\0", 34);
+    board_set_compat_path(p1);
+    check(board_id() == BOARD_RPI3 && board_profile() == BOARD_RPI4, "D3 pi 3 runs the rpi4 profile");
+    check(strcmp(board_name(BOARD_RPI3), "rpi3") == 0, "D4 pi 3 name");
 
     remove(p1);
     remove(p2);

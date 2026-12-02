@@ -109,7 +109,10 @@ for SH in dash bash; do
     maps "a list whose last string has no NUL" 'brcm,bcm2711\0raspberrypi,4-model-b' rpi4
     unknown "brcm,bcm2711 alone" 'brcm,bcm2711\0'
     unknown "an empty list" ''
-    unknown "a Pi 3" 'raspberrypi,3-model-b\0brcm,bcm2837\0'
+    maps "a Pi 3 Model B (the Pi 3 runs the rpi4 image)" 'raspberrypi,3-model-b\0brcm,bcm2837\0' rpi4
+    maps "a Pi 3 Model B+" 'raspberrypi,3-model-b-plus\0brcm,bcm2837\0' rpi4
+    maps "a Pi 3 Model A+" 'raspberrypi,3-model-a-plus\0brcm,bcm2837\0' rpi4
+    maps "a CM3" 'raspberrypi,3-compute-module\0brcm,bcm2837\0' rpi4
     unknown "a CM4S" 'raspberrypi,4-compute-module-s\0brcm,bcm2711\0'
     unknown "a longer rw20 string" 'ti,omap3-rw20x\0ti,omap3\0'
     unknown "the rw20 string in upper case" 'TI,OMAP3-RW20\0'
@@ -247,8 +250,12 @@ tbl_sh() {
 }
 tbl_c() {
     sed -n 's/^[[:space:]]*{ "\([^"]*\)",[[:space:]]*BOARD_\([A-Z0-9]*\) },$/\1 \2/p' "$1" \
-        | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort
+        | tr '[:upper:]' '[:lower:]' \
+        | sed 's/^\(raspberrypi,3-model-b\|raspberrypi,3-model-b-plus\|raspberrypi,3-model-a-plus\|raspberrypi,3-compute-module\) rpi3$/\1 rpi4/' \
+        | LC_ALL=C sort
 }
+# The one sanctioned difference: C tells a Pi 3 (rpi3) from a Pi 4, the shell name picks the image
+# family and a Pi 3 runs the rpi4 image. tbl_c folds exactly those four rows' rpi3 to rpi4.
 TBL_SH=$(tbl_sh "$LIB")
 BOARDS=$(bash -c '. "$1"; echo "$ARCA_BOARDS"' sh "$LIB" | tr ' ' '\n' | LC_ALL=C sort -u)
 [ -n "$TBL_SH" ] && [ "$BOARDS" = "$(echo "$TBL_SH" | cut -d' ' -f2 | LC_ALL=C sort -u)" ]
@@ -259,6 +266,12 @@ if [ -f "$BOARD_C" ]; then
     grep -v '"raspberrypi,400"' "$BOARD_C" > "$T/board.c"
     differs "$BOARD_C" "$T/board.c" "board.c without the 400"
     [ "$(tbl_c "$T/board.c")" != "$TBL_SH" ]; chk "D negative control: a board.c without the 400's row is told apart"
+    sed 's/^\([[:space:]]*{ "raspberrypi,3-model-b",[[:space:]]*\)BOARD_RPI3/\1BOARD_RW20/' "$BOARD_C" > "$T/board.pi3rw.c"
+    differs "$BOARD_C" "$T/board.pi3rw.c" "board.c with a Pi 3 row on the rw20"
+    [ "$(tbl_c "$T/board.pi3rw.c")" != "$TBL_SH" ]; chk "D negative control: a Pi 3 row mapped to the rw20 is told apart"
+    sed 's/^\([[:space:]]*{ "raspberrypi,400",[[:space:]]*\)BOARD_RPI4/\1BOARD_RPI3/' "$BOARD_C" > "$T/board.400pi3.c"
+    differs "$BOARD_C" "$T/board.400pi3.c" "board.c with the 400 as a Pi 3"
+    [ "$(tbl_c "$T/board.400pi3.c")" != "$TBL_SH" ]; chk "D negative control: only the four Pi 3 rows may say rpi3 where the shell says rpi4"
 else
     skip "D the C table (no $BOARD_C)"
 fi
@@ -339,7 +352,7 @@ sed 's/^arm_64bit=0$/arm_64bit=1/' "$CONFIG" > "$T/config.64"
 differs "$CONFIG" "$T/config.64" "config 64-bit"
 ! config_ok "$T/config.64"; chk "E negative control: a 64-bit config.txt"
 
-# fw_ok LIST: well-formed and pinned, start4/fixup4 on p1, a licence document per source commit.
+# fw_ok LIST: well-formed and pinned, start4/fixup4 and bootcode/start/fixup on p1, a licence document per source commit.
 # Prints the first defect.
 RE_P1='^p1:[A-Za-z0-9._-]+$'
 RE_P3='^p3:/[A-Za-z0-9._/-]+$'
@@ -364,7 +377,7 @@ fw_ok() {
         case " $srcs " in *" $src "*) ;; *) srcs="$srcs $src" ;; esac
         case "$dest" in p3:/usr/share/doc/arca-licenses/firmware/*) docs="$docs $src" ;; esac
     done < "$1"
-    for s in p1:start4.elf p1:fixup4.dat; do
+    for s in p1:start4.elf p1:fixup4.dat p1:bootcode.bin p1:start.elf p1:fixup.dat; do
         case " $seen " in *" $s "*) ;; *) echo "no $s"; return 1 ;; esac
     done
     for s in $srcs; do

@@ -97,6 +97,9 @@ int main(void)
                "&videoBitRate=4000000&PlaySessionId=" SES "&DeviceId=d");
         n = jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, rw.max_w, rw.max_h, rw.vbitrate, 2, 0, SES, "arca-1a2b-v");
         CHECK(strstr(b, "maxWidth=400&maxHeight=240&videoBitRate=800000&") != NULL, "RW20 request is byte-for-byte the old one");
+        JvStreamLimits p3 = jv_stream_limits(JV_TIER_PI3);
+        CHECK(p3.max_w == 800 && p3.max_h == 480 && p3.vbitrate == 2000000, "Pi 3 limits 800x480 / 2M");
+        CHECK(jv_stream_limits(JV_TIER_PI4).max_w == 1280 && jv_stream_limits(JV_TIER_RW20).max_w == 400, "tier names map");
     }
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 400, 240, 800000, 0, -1, SES, "d") == -1, "negative start refused");
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 100, 400, 240, 800000, 0, 0, SES, "d") == -1, "silly rate refused");

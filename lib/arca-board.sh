@@ -9,6 +9,8 @@
 # table knows decides:
 #   ti,omap3-rw20                                                       rw20
 #   raspberrypi,4-model-b, raspberrypi,400, raspberrypi,4-compute-module rpi4
+#   raspberrypi,3-model-b, -3-model-b-plus, -3-model-a-plus, -3-compute-module rpi4 (the Pi 3 runs
+#   the rpi4 card image and bundle; only the C side tells it apart, board.c BOARD_RPI3)
 # A list with none of them is an error, never a default board.
 
 ARCA_BOARDS="rw20 rpi4"
@@ -18,6 +20,7 @@ _arca_board_of() {
     case "$1" in
         ti,omap3-rw20) echo rw20 ;;
         raspberrypi,4-model-b|raspberrypi,400|raspberrypi,4-compute-module) echo rpi4 ;;
+        raspberrypi,3-model-b|raspberrypi,3-model-b-plus|raspberrypi,3-model-a-plus|raspberrypi,3-compute-module) echo rpi4 ;;
     esac
 }
 

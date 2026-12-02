@@ -401,8 +401,8 @@ int main(int argc, char *argv[])
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate and max_w keep the core's defaults */
-    {   /* what the board's decoder can take: the RW20 keeps exactly 400x240 at 800k, a Pi asks up to 1280x720 at 4M */
-        JvStreamLimits sl = jv_stream_limits(pi_board);
+    {   /* what the board's decoder can take: the RW20 keeps exactly 400x240 at 800k, a Pi 4 asks up to 1280x720 at 4M, a Pi 3 800x480 at 2M */
+        JvStreamLimits sl = jv_stream_limits(!pi_board ? JV_TIER_RW20 : board_id() == BOARD_RPI3 ? JV_TIER_PI3 : JV_TIER_PI4);
         core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
     }
 

@@ -15,6 +15,10 @@ static const BoardRow board_table[] = {
     { "raspberrypi,4-model-b",        BOARD_RPI4 },
     { "raspberrypi,400",              BOARD_RPI4 },
     { "raspberrypi,4-compute-module", BOARD_RPI4 },
+    { "raspberrypi,3-model-b",        BOARD_RPI3 },
+    { "raspberrypi,3-model-b-plus",   BOARD_RPI3 },
+    { "raspberrypi,3-model-a-plus",   BOARD_RPI3 },
+    { "raspberrypi,3-compute-module", BOARD_RPI3 },
 };
 
 static const char *compat_path = BOARD_COMPAT_PATH;
@@ -64,12 +68,14 @@ const char *board_name(BoardId id) {
     switch (id) {
     case BOARD_RW20: return "rw20";
     case BOARD_RPI4: return "rpi4";
+    case BOARD_RPI3: return "rpi3";
     default:         return "unknown";
     }
 }
 
 BoardId board_profile(void) {
     BoardId id = board_id();
+    if (id == BOARD_RPI3) return BOARD_RPI4;    /* same image, same defaults */
     return id == BOARD_UNKNOWN ? BOARD_RW20 : id;
 }
 
