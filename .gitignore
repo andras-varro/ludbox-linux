@@ -525,6 +525,7 @@ dumpwav/
 # doc screenshot needs `git add -f`, so in practice nobody ever does.
 !Screenshots/*.png
 !Screenshots/*.jpg
+!docs/manual/*.png
 .deps/
 *.o
 
