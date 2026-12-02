@@ -35,9 +35,13 @@ expect() { # name want cmd...
 }
 
 [ -n "${ARCA_SIGTOOL:-}" ] || expect "good signature accepted" 0 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/asset.sig"
-cp "$T/asset" "$T/flip"; printf '\x55' | dd of="$T/flip" bs=1 seek=1000 conv=notrunc 2>/dev/null
+# The asset is random: write 0xAA where the byte already is 0x55, or the "flip" is a no-op one run in 256.
+flipb='\x55'; [ "$(od -An -tx1 -j1000 -N1 "$T/asset" | tr -d ' ')" = 55 ] && flipb='\xaa'
+cp "$T/asset" "$T/flip"; printf "%b" "$flipb" | dd of="$T/flip" bs=1 seek=1000 conv=notrunc 2>/dev/null
+cmp -s "$T/asset" "$T/flip" && bad "harness: the flipped copy equals the asset"
 expect "flipped byte in the asset refused" 1 "$TOOL" verify "$T/p1.pem" "$T/flip" "$T/asset.sig"
-cp "$T/asset.sig" "$T/sigflip"; printf '\x55' | dd of="$T/sigflip" bs=1 seek=5 conv=notrunc 2>/dev/null
+flipb='\x55'; [ "$(od -An -tx1 -j5 -N1 "$T/asset.sig" | tr -d ' ')" = 55 ] && flipb='\xaa'
+cp "$T/asset.sig" "$T/sigflip"; printf "%b" "$flipb" | dd of="$T/sigflip" bs=1 seek=5 conv=notrunc 2>/dev/null
 expect "flipped byte in the signature refused" 1 "$TOOL" verify "$T/p1.pem" "$T/asset" "$T/sigflip"
 expect "wrong key refused" 1 "$TOOL" verify "$T/p2.pem" "$T/asset" "$T/asset.sig"
 head -c 63 "$T/asset.sig" > "$T/trunc"
