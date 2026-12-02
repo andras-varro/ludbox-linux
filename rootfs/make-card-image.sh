@@ -258,7 +258,7 @@ for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV" "$KOUT" "$FIRMWARE"
 done
 MODSRC=""
 # The DTBs of the boards lib/arca-board.sh maps to rpi4; any other board's DTB stays off p1.
-PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb"
+PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2837-rpi-3-a-plus.dtb"
 if [ "$BOARD" = rpi4 ]; then
     # kernel/rpi4/build-image.sh's out directory; checked ahead of the root check (no root needed).
     [ -s "$KOUT/kernel.release" ] || die "--kernel-out $KOUT has no kernel.release: not the out directory of kernel/rpi4/build-image.sh"
@@ -299,6 +299,10 @@ if [ "$BOARD" = rpi4 ]; then
     done < "$FW_LIST"
     case " $FW_P1 " in *" start4.elf="*) ;; *) die "$FW_LIST puts no start4.elf on p1" ;; esac
     case " $FW_P1 " in *" fixup4.dat="*) ;; *) die "$FW_LIST puts no fixup4.dat on p1" ;; esac
+    # The Pi 3 (BCM2837) boots bootcode.bin, start.elf and fixup.dat; the Pi 4 boots from its EEPROM and start4.elf.
+    for f in bootcode.bin start.elf fixup.dat; do
+        case " $FW_P1 " in *" $f="*) ;; *) die "$FW_LIST puts no $f on p1" ;; esac
+    done
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
 fi

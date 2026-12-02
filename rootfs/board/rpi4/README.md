@@ -22,7 +22,7 @@ rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out <rootfs.ta
 
 `fetch-firmware.sh` checks every download against its pin before it moves the file into place and keeps a file that is already there with the right hash. The card builder checks each hash again, refuses a list entry it cannot place, and installs each file with mode 0644. `--firmware <dir>` points it at another cache.
 
-p1 holds `start4.elf`, `fixup4.dat`, `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the DTBs of the three boards above and `overlays/`. The DTB of any other board, the CM4S included, stays off p1: `lib/arca-board.sh` knows no such board and the boot scripts would refuse it.
+p1 holds `start4.elf`, `fixup4.dat` (Pi 4 family), `bootcode.bin`, `start.elf`, `fixup.dat` (Pi 3, which boots from p1 with no EEPROM), `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the DTBs of the three boards above plus `bcm2710-rpi-3-b`, `-3-b-plus` and `-3-a-plus`, and `overlays/`. The DTB of any other board, the CM4S included, stays off p1: `lib/arca-board.sh` knows no such board and the boot scripts would refuse it.
 
 ## Firmware and its licences
 
@@ -30,16 +30,16 @@ The licence of each file is the one its source repository records: `LICENCE.broa
 
 | Destination | Source | Licence as recorded |
 |---|---|---|
-| p1 `start4.elf`, `fixup4.dat` | `raspberrypi/firmware`, `boot/` | `LICENCE.broadcom`: binary redistribution without modification, use limited to Raspberry Pi devices |
+| p1 `start4.elf`, `fixup4.dat`, `bootcode.bin`, `start.elf`, `fixup.dat` | `raspberrypi/firmware`, `boot/` | `LICENCE.broadcom`: binary redistribution without modification, use limited to Raspberry Pi devices |
 | p1 `LICENCE.broadcom`, `/usr/share/doc/arca-licenses/firmware/LICENCE.broadcom` | `raspberrypi/firmware`, `boot/` | the licence text itself |
-| `/lib/firmware/brcm/BCM4345C0.hcd`, `/lib/firmware/brcm/BCM4345C5.hcd` | `RPi-Distro/bluez-firmware`, `debian/firmware/broadcom/` | Cypress Wireless Connectivity Devices Driver End User License Agreement |
+| `/lib/firmware/brcm/BCM4345C0.hcd`, `/lib/firmware/brcm/BCM4345C5.hcd`, `/lib/firmware/brcm/BCM43430A1.hcd` | `RPi-Distro/bluez-firmware`, `debian/firmware/broadcom/` | Cypress Wireless Connectivity Devices Driver End User License Agreement |
 | `/usr/share/doc/arca-licenses/firmware/bluez-firmware.copyright` | `RPi-Distro/bluez-firmware`, `debian/copyright` | the licence record itself |
-| `/lib/firmware/brcm/brcmfmac43455-sdio.bin`, `/lib/firmware/brcm/brcmfmac43455-sdio.clm_blob` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `binary-redist-Cypress` (the stanza `debian/added-firmware/*/*43455*`) |
-| `/lib/firmware/brcm/brcmfmac43455-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/brcm/` | open question: the glob above gives it to `binary-redist-Cypress`, but the same `debian/copyright` lists upstream `brcm/brcmfmac43455-sdio.*.txt` NVRAM files under GPL-2 |
+| `/lib/firmware/brcm/brcmfmac43455-sdio.bin`, `/lib/firmware/brcm/brcmfmac43455-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43430-sdio.bin`, `/lib/firmware/brcm/brcmfmac43430-sdio.clm_blob` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `binary-redist-Cypress` (the stanzas `debian/added-firmware/*/*43455*` and `*43430*`) |
+| `/lib/firmware/brcm/brcmfmac43455-sdio.txt`, `/lib/firmware/brcm/brcmfmac43430-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/brcm/` | open question: the glob above gives it to `binary-redist-Cypress`, but the same `debian/copyright` lists upstream `brcm/brcmfmac43455-sdio.*.txt` NVRAM files under GPL-2 |
 | `/lib/firmware/brcm/brcmfmac43456-sdio.bin`, `/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43456-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `Synaptics` end user licence agreement (the stanza `debian/added-firmware/*/*43456*`) |
 | `/usr/share/doc/arca-licenses/firmware/firmware-nonfree.copyright` | `RPi-Distro/firmware-nonfree`, `debian/copyright` | the licence record itself |
 
-The commits are in `firmware.list`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4. The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400.
+The commits are in `firmware.list`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4, 43430A1 on the 3 Model B. The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400, 43430 the 3 Model B.
 
 ## Console and touch
 

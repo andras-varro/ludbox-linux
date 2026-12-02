@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-image.sh - Build the Raspberry Pi 4 kernel for Arca: zImage, the BCM2711 device trees,
+# build-image.sh - Build the Raspberry Pi 4 and 3 kernel for Arca: zImage, the BCM2711 and BCM2710 device trees,
 # the firmware overlays and the module tree, from the Raspberry Pi fork (rpi-6.12.y) pinned in
 # linux.hash. 32-bit (ARCH=arm), the same host cross-compiler as kernel/build-image.sh.
 # Run it in WSL. Every host package comes from ../../setup-build-env.sh (the core and kmod groups).
@@ -23,7 +23,7 @@ KERNEL_URL="https://github.com/raspberrypi/linux/archive/${KERNEL_COMMIT}.tar.gz
 KERNEL_RELEASE="6.12.61-v7l"
 HASH_FILE="${SCRIPT_DIR}/linux.hash"
 FRAGMENT="${SCRIPT_DIR}/arca.config"
-DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4"
+DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4 bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus"
 # Modules the device scripts load by name, and the drivers of the board's own chips.
 WANT_MODULES="btusb.ko hci_uart.ko xpad.ko joydev.ko ff-memless.ko uinput.ko uhid.ko usb-storage.ko
 snd-usb-audio.ko snd-bcm2835.ko brcmfmac.ko raspberrypi-ts.ko edt-ft5x06.ko rfcomm.ko bnep.ko hidp.ko"

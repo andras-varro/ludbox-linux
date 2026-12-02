@@ -283,7 +283,7 @@ mkdir -p "$KO/dtbs" "$KO/overlays" "$KO/modules/lib/modules/$KR/kernel/drivers"
 echo "$KR" > "$KO/kernel.release"
 # An ARM zImage carries 0x016f2818 at offset 0x24, little-endian.
 { head -c 36 /dev/zero; printf '\030\050\157\001'; head -c 24 /dev/zero; } > "$KO/zImage"
-for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
+for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4 bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo dtb > "$KO/dtbs/$d.dtb"; done
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
@@ -298,10 +298,12 @@ cp "$MCID/../lib/arca-board.sh" "$MCID/../lib/arca-identify.sh" "$PT/lib/"
 cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$PT/rootfs/board/rpi4/boot/"
 FWF="$TMP/fwfix"; mkdir -p "$FWF"
 fwblob() { local s; printf '%s\n' "$1" > "$TMP/blob"; s=$(sha256sum "$TMP/blob" | cut -d' ' -f1); mv "$TMP/blob" "$FWF/$s"; echo "$s"; }
-S_START=$(fwblob start4); S_FIXUP=$(fwblob fixup4); S_BT=$(fwblob bt)
+S_START=$(fwblob start4); S_FIXUP=$(fwblob fixup4); S_BT=$(fwblob bt); S_P3A=$(fwblob bootcode); S_P3B=$(fwblob start); S_P3C=$(fwblob fixup)
 U=https://example.invalid/blob
 P1START="p1:start4.elf $S_START $U"; P1FIXUP="p1:fixup4.dat $S_FIXUP $U"; P3BT="p3:/lib/firmware/brcm/BCM4345C0.hcd $S_BT $U"
-fwlist() { printf '%s\n' "# fixture" "$@" > "$PFW"; }
+# P1PI3: the Pi 3 boot files every list carries unless a case drops one (P1PI3 is reassigned there).
+P1PI3=("p1:bootcode.bin $S_P3A $U" "p1:start.elf $S_P3B $U" "p1:fixup.dat $S_P3C $U")
+fwlist() { printf '%s\n' "# fixture" "$@" "${P1PI3[@]}" > "$PFW"; }
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
 # pi <args...>: the fixture tree's copy, for --board rpi4.
 pi() { rm -f "$NEVER"; bash "$PMCI" --board rpi4 "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
@@ -360,7 +362,16 @@ fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x $S_BT"; pi --kernel-out "$KO" -
 refuses_with 1 "malformed line for p3:/lib/firmware/x" "a line without its URL is refused"
 fwlist "$P1START" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "puts no fixup4.dat on p1" "a list without fixup4.dat is refused"
+P1PI3=("p1:bootcode.bin $S_P3A $U" "p1:fixup.dat $S_P3C $U"); fwlist "$P1START" "$P1FIXUP" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "puts no start.elf on p1" "a list without start.elf (the Pi 3 pair) is refused"
+P1PI3=("p1:bootcode.bin $S_P3A $U" "p1:start.elf $S_P3B $U"); fwlist "$P1START" "$P1FIXUP" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "puts no fixup.dat on p1" "a list without fixup.dat is refused"
+P1PI3=("p1:start.elf $S_P3B $U" "p1:fixup.dat $S_P3C $U"); fwlist "$P1START" "$P1FIXUP" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "puts no bootcode.bin on p1" "a list without bootcode.bin is refused"
+P1PI3=("p1:bootcode.bin $S_P3A $U" "p1:start.elf $S_P3B $U" "p1:fixup.dat $S_P3C $U")
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
+kocase; rm "$TMP/ko2/dtbs/bcm2710-rpi-3-b.dtb"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no dtbs/bcm2710-rpi-3-b.dtb" "a --kernel-out without the Pi 3 Model B DTB is refused"
 
 CMDL="$PT/rootfs/board/rpi4/boot/cmdline.txt"; cp "$CMDL" "$TMP/cmdline.keep"
 sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
