@@ -1,5 +1,7 @@
 # Ludbox Linux
 
+User manual (every screen and control): [MANUAL.md](MANUAL.md).
+
 Ludbox Linux turns small display devices into a games and apps box: touch games, a touch
 instrument, a terminal, a classic-adventure engine (ScummVM), a music and video player for
 your own Jellyfin server, a picture frame, a clock, a remote-desktop viewer and a settings
