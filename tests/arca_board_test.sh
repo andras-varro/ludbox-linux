@@ -275,9 +275,31 @@ if [ -f "$BOARD_C" ]; then
 else
     skip "D the C table (no $BOARD_C)"
 fi
-MCI_DTBS=$(sed -n 's/^PI_DTBS="\(.*\)"$/\1/p' "$REPO_DIR/rootfs/make-card-image.sh")
-KB_DTBS=$(sed -n 's/^DTBS="\(.*\)"$/\1/p' "$REPO_DIR/kernel/rpi4/build-image.sh" | sed 's/\([^ ]\+\)/\1.dtb/g')
-[ -n "$MCI_DTBS" ] && [ "$MCI_DTBS" = "$KB_DTBS" ]; chk "D the card's PI_DTBS are the DTBs kernel/rpi4/build-image.sh builds"
+MCI="$REPO_DIR/rootfs/make-card-image.sh"
+KB="$REPO_DIR/kernel/rpi4/build-image.sh"
+# mci_dtbs FILE BOARD: the card's DTB list for BOARD (rpi4 is the PI_DTBS line, rpi3 the override under it).
+mci_dtbs() {
+# shellcheck disable=SC2016  # the $ is the regex anchor and the literal $CARD of the script under test
+    if [ "$2" = rpi3 ]; then sed -n 's/^\[ "\$CARD" != rpi3 \] || PI_DTBS="\(.*\)"$/\1/p' "$1"
+    else sed -n 's/^PI_DTBS="\(.*\)"$/\1/p' "$1"; fi
+}
+# kb_dtbs FILE BOARD: the DTBs build-image.sh builds for BOARD (the DTBS= line under its case label), as .dtb names.
+kb_dtbs() {
+    awk -v b="$2)" '$1 == b { on = 1; next } on && /^[[:space:]]*DTBS="/ { sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; exit }' "$1" \
+        | sed 's/\([^ ]\+\)/\1.dtb/g'
+}
+for b in rpi4 rpi3; do
+    M=$(mci_dtbs "$MCI" $b); K=$(kb_dtbs "$KB" $b)
+    [ -n "$M" ] && [ "$M" = "$K" ]; chk "D the $b card's PI_DTBS are the DTBs kernel/rpi4/build-image.sh --board $b builds"
+done
+[ "$(mci_dtbs "$MCI" rpi4)" != "$(mci_dtbs "$MCI" rpi3)" ]; chk "D the two boards' DTB lists differ (a single shared list would pass the loop above)"
+    # shellcheck disable=SC2016  # the $ is the regex anchor and the literal $CARD of the script under test
+sed '/^\[ "\$CARD" != rpi3 \] || PI_DTBS=/s/ bcm2837-rpi-3-a-plus\.dtb//' "$MCI" > "$T/mci.dtb"
+differs "$MCI" "$T/mci.dtb" "card builder without a Pi 3 DTB"
+[ "$(mci_dtbs "$T/mci.dtb" rpi3)" != "$(kb_dtbs "$KB" rpi3)" ]; chk "D negative control: a card DTB list missing a Pi 3 DTB is told apart"
+sed '/^        DTBS="bcm2711/s/ bcm2711-rpi-cm4//' "$KB" > "$T/kb.dtb"
+differs "$KB" "$T/kb.dtb" "build-image.sh without the cm4 DTB"
+[ "$(kb_dtbs "$T/kb.dtb" rpi4)" != "$(mci_dtbs "$MCI" rpi4)" ]; chk "D negative control: a build-image.sh DTB list missing a Pi 4 DTB is told apart"
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo ""
@@ -287,7 +309,7 @@ ARCA_INITTAB="$REPO_DIR/rootfs/board/arca/overlay/etc/inittab"
 PI_INITTAB="$PI_DIR/overlay/etc/inittab"
 CMDLINE="$PI_DIR/boot/cmdline.txt"
 CONFIG="$PI_DIR/boot/config.txt"
-FWLIST="$PI_DIR/firmware.list"
+FWLIST="$PI_DIR/firmware.list"; FWLIST4="$FWLIST"
 README="$PI_DIR/README.md"
 RULES="$REPO_DIR/device-files/provision-rules.conf"
 
@@ -352,14 +374,16 @@ sed 's/^arm_64bit=0$/arm_64bit=1/' "$CONFIG" > "$T/config.64"
 differs "$CONFIG" "$T/config.64" "config 64-bit"
 ! config_ok "$T/config.64"; chk "E negative control: a 64-bit config.txt"
 
-# fw_ok LIST: well-formed and pinned, start4/fixup4 and bootcode/start/fixup on p1, a licence document per source commit.
+# fw_ok LIST BOARD: well-formed and pinned, the BOARD's p1 boot files (rpi4: start4/fixup4; rpi3: bootcode/start/fixup) and none of the other's, a licence document per source commit.
 # Prints the first defect.
 RE_P1='^p1:[A-Za-z0-9._-]+$'
-RE_P3='^p3:/[A-Za-z0-9._/-]+$'
+RE_P3='^p3:/[A-Za-z0-9._/,-]+$'
 RE_SHA='^[0-9a-f]{64}$'
 RE_URL='^https://raw\.githubusercontent\.com/([^/]+/[^/]+/[0-9a-f]{40})/'
 fw_ok() {
-    local dest sha url extra src seen="" srcs="" docs="" s
+    local dest sha url extra src seen="" srcs="" docs="" s need not
+    if [ "$2" = rpi3 ]; then need="p1:bootcode.bin p1:start.elf p1:fixup.dat"; not="p1:start4.elf p1:fixup4.dat"
+    else need="p1:start4.elf p1:fixup4.dat"; not="p1:bootcode.bin p1:start.elf p1:fixup.dat"; fi
     while read -r dest sha url extra; do
         case "$dest" in ''|'#'*) continue ;; esac
         if [ -z "$url" ] || [ -n "$extra" ]; then
@@ -377,18 +401,22 @@ fw_ok() {
         case " $srcs " in *" $src "*) ;; *) srcs="$srcs $src" ;; esac
         case "$dest" in p3:/usr/share/doc/arca-licenses/firmware/*) docs="$docs $src" ;; esac
     done < "$1"
-    for s in p1:start4.elf p1:fixup4.dat p1:bootcode.bin p1:start.elf p1:fixup.dat; do
+    for s in $need; do
         case " $seen " in *" $s "*) ;; *) echo "no $s"; return 1 ;; esac
+    done
+    for s in $not; do
+        case " $seen " in *" $s "*) echo "$s: the other Pi's firmware"; return 1 ;; esac
     done
     for s in $srcs; do
         case " $docs " in *" $s "*) ;; *) echo "$s: no licence document"; return 1 ;; esac
     done
 }
-WHY=$(fw_ok "$FWLIST"); chk "E firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
+WHY=$(fw_ok "$FWLIST" rpi4); chk "E rpi4 firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
 # fw_bad LABEL EXPECT: the fixture $T/fw.list must fail fw_ok with EXPECT in its reason.
+FWB=rpi4
 fw_bad() {
     differs "$FWLIST" "$T/fw.list" "$1"
-    ! WHY=$(fw_ok "$T/fw.list") && [[ "$WHY" == *"$2"* ]]; chk "E negative control: firmware.list $1 ($WHY)"
+    ! WHY=$(fw_ok "$T/fw.list" "$FWB") && [[ "$WHY" == *"$2"* ]]; chk "E negative control: $FWB firmware.list $1 ($WHY)"
 }
 sed -E '0,/^p1:start4\.elf /s/ ([0-9a-f]{63})[0-9a-f] / \1 /' "$FWLIST" > "$T/fw.list"; fw_bad "with a 63-digit pin" "64 hex"
 sed -E '/BCM4345C0/s#(githubusercontent\.com/[^/]+/[^/]+)/[0-9a-f]{40}/#\1/master/#' "$FWLIST" > "$T/fw.list"; fw_bad "with a url on a branch" "pinned"
@@ -397,6 +425,19 @@ grep -v '^p1:fixup4\.dat ' "$FWLIST" > "$T/fw.list"; fw_bad "without fixup4.dat"
 grep -v 'bluez-firmware\.copyright' "$FWLIST" > "$T/fw.list"; fw_bad "without the bluez-firmware licence" "no licence document"
 sed 's|^p3:/lib/firmware/brcm/BCM4345C0\.hcd |p3:/lib/../BCM4345C0.hcd |' "$FWLIST" > "$T/fw.list"; fw_bad "with a .. destination" "component"
 sed 's|^p1:start4\.elf |p1:boot/start4.elf |' "$FWLIST" > "$T/fw.list"; fw_bad "with a p1 path" "neither"
+# The Pi 3 list: the same checks under the Pi 3 rules, and each board's list refused under the other's.
+FWLIST3="$REPO_DIR/rootfs/board/rpi3/firmware.list"
+WHY=$(fw_ok "$FWLIST3" rpi3); chk "E rpi3 firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
+! fw_ok "$FWLIST3" rpi4 > /dev/null; chk "E negative control: the rpi3 list fails the rpi4 rules (it carries no start4.elf)"
+! fw_ok "$FWLIST" rpi3 > /dev/null; chk "E negative control: the rpi4 list fails the rpi3 rules (it carries no bootcode.bin)"
+FWB=rpi3; FWLIST="$FWLIST3"
+sed -E '0,/^p1:bootcode\.bin /s/ ([0-9a-f]{63})[0-9a-f] / \1 /' "$FWLIST" > "$T/fw.list"; fw_bad "with a 63-digit pin" "64 hex"
+grep -v '^p1:start\.elf ' "$FWLIST" > "$T/fw.list"; fw_bad "without start.elf" "no p1:start.elf"
+grep -v '^p1:bootcode\.bin ' "$FWLIST" > "$T/fw.list"; fw_bad "without bootcode.bin" "no p1:bootcode.bin"
+grep -v '^p1:fixup\.dat ' "$FWLIST" > "$T/fw.list"; fw_bad "without fixup.dat" "no p1:fixup.dat"
+{ cat "$FWLIST"; grep -m1 '^p1:' "$FWLIST4" | sed 's|^p1:bootcode.bin|p1:start4.elf|'; } > "$T/fw.list"; fw_bad "carrying start4.elf" "other Pi"
+grep -v 'firmware-nonfree\.copyright' "$FWLIST" > "$T/fw.list"; fw_bad "without the firmware-nonfree licence" "no licence document"
+FWLIST="$FWLIST4"; FWB=rpi4
 
 # readme_ok LIST README: the README names every destination (a p1 name, a p3 path).
 readme_ok() {

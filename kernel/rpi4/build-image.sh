@@ -1,5 +1,5 @@
 #!/bin/bash
-# build-image.sh - Build the Raspberry Pi 4 and 3 kernel for Arca: zImage, the BCM2711 and BCM2710 device trees,
+# build-image.sh - Build the Raspberry Pi 4 or 3 kernel (--board) for Arca: zImage, the BCM2711 and BCM2710 device trees,
 # the firmware overlays and the module tree, from the Raspberry Pi fork (rpi-6.12.y) pinned in
 # linux.hash. 32-bit (ARCH=arm), the same host cross-compiler as kernel/build-image.sh.
 # Run it in WSL. Every host package comes from ../../setup-build-env.sh (the core and kmod groups).
@@ -7,7 +7,7 @@
 # Produces, in <out>:
 #   zImage, dtbs/*.dtb, overlays/*.dtbo (+ overlays/README), modules/lib/modules/<release>/,
 #   kernel.release, config (the final .config)
-# rootfs/make-card-image.sh --board rpi4 puts the first three on p1 and the module tree on p3.
+# rootfs/make-card-image.sh --board rpi4 (or rpi3) puts the first three on p1 and the module tree on p3.
 
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -19,11 +19,11 @@ REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 KERNEL_COMMIT="21b410140c47ffab5668399f6f143c7d7b935c8b"
 KERNEL_URL="https://github.com/raspberrypi/linux/archive/${KERNEL_COMMIT}.tar.gz"
-# The release string every module is stamped with: 6.12.61 plus the defconfig's LOCALVERSION.
-KERNEL_RELEASE="6.12.61-v7l"
+# The release string every module is stamped with: 6.12.61 plus the defconfig's LOCALVERSION (set per board below).
+KERNEL_RELEASE=""
 HASH_FILE="${SCRIPT_DIR}/linux.hash"
 FRAGMENT="${SCRIPT_DIR}/arca.config"
-DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4 bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus"
+DTBS=""
 # Modules the device scripts load by name, and the drivers of the board's own chips.
 WANT_MODULES="btusb.ko hci_uart.ko xpad.ko joydev.ko ff-memless.ko uinput.ko uhid.ko usb-storage.ko
 snd-usb-audio.ko snd-bcm2835.ko brcmfmac.ko raspberrypi-ts.ko edt-ft5x06.ko rfcomm.ko bnep.ko hidp.ko"
@@ -31,20 +31,24 @@ CROSS_COMPILE="arm-linux-gnueabihf-"
 ARCH="arm"
 
 DL_DIR="${HOME}/arca-rpi4-dl/linux"
-WORK_DIR="${HOME}/rpi4-kbuild"
+WORK_DIR=""
+BOARD=rpi4
 OUT_DIR=""
 REUSE=0
 KEEP_TREE=0
 
 usage() {
     cat <<'USAGE'
-Usage: kernel/rpi4/build-image.sh [--work <dir>] [--out <dir>] [--dl <dir>] [--reuse] [--keep-tree]
+Usage: kernel/rpi4/build-image.sh [--board rpi4|rpi3] [--work <dir>] [--out <dir>] [--dl <dir>] [--reuse] [--keep-tree]
 
 Fetch the raspberrypi/linux archive of the commit pinned in kernel/rpi4/linux.hash (sha256-checked
-before tar xf), configure bcm2711_defconfig + kernel/rpi4/arca.config + olddefconfig, assert every
+before tar xf), configure the board's defconfig + kernel/rpi4/arca.config + olddefconfig, assert every
 fragment line in the result, build zImage, modules and dtbs, and copy the outputs to <out>.
 
-  --work <dir>   Build tree parent, in the WSL filesystem (default: ~/rpi4-kbuild).
+  --board <b>    rpi4 (default): bcm2711_defconfig, release 6.12.61-v7l, the Pi 4 family DTBs.
+                 rpi3: bcm2709_defconfig, release 6.12.61-v7, the three Pi 3 DTBs, default work
+                 directory ~/rpi3-kbuild. Same source, patches and arca.config for both.
+  --work <dir>   Build tree parent, in the WSL filesystem (default: ~/rpi4-kbuild, rpi3: ~/rpi3-kbuild).
                  Refused under /mnt: a kernel build on DrvFs is many times slower.
   --out <dir>    Where the outputs go (default: <work>/out).
   --dl <dir>     Download directory for the tarball (default: ~/arca-rpi4-dl/linux).
@@ -53,13 +57,14 @@ fragment line in the result, build zImage, modules and dtbs, and copy the output
                  copied, because it holds several GB of objects nothing else reads.
   -h, --help     This text.
 
-Nothing in the repo is written. Modules carry the release string 6.12.61-v7l and load only on a
+Nothing in the repo is written. Modules carry the release string 6.12.61-v7l (rpi3: 6.12.61-v7) and load only on a
 zImage from this script.
 USAGE
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --board)     shift; BOARD="${1:?--board needs rpi4 or rpi3}" ;;
         --work)      shift; WORK_DIR="${1:?--work needs a directory}" ;;
         --out)       shift; OUT_DIR="${1:?--out needs a directory}" ;;
         --dl)        shift; DL_DIR="${1:?--dl needs a directory}" ;;
@@ -70,6 +75,21 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+# One source tree, patches and fragment for both boards; the defconfig, release string and DTBs differ.
+# rpi4: bcm2711_defconfig (v7l, LPAE). rpi3: bcm2709_defconfig (v7, no LPAE), what Raspberry Pi OS runs on a 3.
+case "$BOARD" in
+    rpi4)
+        DEFCONFIG="bcm2711_defconfig"
+        KERNEL_RELEASE="6.12.61-v7l"
+        DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4"
+        WORK_DIR="${WORK_DIR:-${HOME}/rpi4-kbuild}" ;;
+    rpi3)
+        DEFCONFIG="bcm2709_defconfig"
+        KERNEL_RELEASE="6.12.61-v7"
+        DTBS="bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus"
+        WORK_DIR="${WORK_DIR:-${HOME}/rpi3-kbuild}" ;;
+    *) echo "Unknown board: ${BOARD} (rpi4 or rpi3)" >&2; exit 2 ;;
+esac
 OUT_DIR="${OUT_DIR:-${WORK_DIR}/out}"
 KERNEL_DIR="${WORK_DIR}/linux-${KERNEL_COMMIT}"
 KERNEL_TARBALL="${DL_DIR}/linux-${KERNEL_COMMIT}.tar.gz"
@@ -126,8 +146,8 @@ export SOURCE_DATE_EPOCH="$EPOCH" KBUILD_BUILD_TIMESTAMP KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_USER=arca KBUILD_BUILD_HOST=build
 echo "  Build epoch: ${EPOCH} (${KBUILD_BUILD_TIMESTAMP})"
 
-echo; echo "[2/6] Configuring bcm2711_defconfig + $(basename "$FRAGMENT") + olddefconfig..."
-"${KMAKE[@]}" bcm2711_defconfig
+echo; echo "[2/6] Configuring ${DEFCONFIG} + $(basename "$FRAGMENT") + olddefconfig..."
+"${KMAKE[@]}" "$DEFCONFIG"
 (cd "$KERNEL_DIR" && ARCH="$ARCH" scripts/kconfig/merge_config.sh -m .config "$FRAGMENT")
 "${KERNEL_DIR}/scripts/config" --file "${KERNEL_DIR}/.config" --disable LOCALVERSION_AUTO
 "${KMAKE[@]}" olddefconfig

@@ -53,7 +53,7 @@
 # script's own verify pass checks them. It asks nothing and cleans nothing: the tree is
 # ours, with no vendor stack. p1 is not mounted by that step.
 #
-# --board rpi4 builds the same three partitions for a Raspberry Pi 4 (the default board is rw20, the
+# --board rpi4 builds the same three partitions for a Raspberry Pi 4 (--board rpi3: a Pi 3, with rootfs/board/rpi3/{firmware.list,boot} and the kernel of build-image.sh --board rpi3; everything else is shared) (the default board is rw20, the
 # RoomWizard, and everything above describes it). p1 then holds the GPU firmware and its licence from
 # rootfs/board/rpi4/firmware.list (each file checked against its pinned sha256 in --firmware, the
 # directory rootfs/board/rpi4/fetch-firmware.sh fills), config.txt and cmdline.txt from
@@ -73,11 +73,13 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
                           [--modules <dir>] (--modules-tree <dir> | --no-modules)
                           [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
                           [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
-       make-card-image.sh --board rpi4 --kernel-out <dir> [--firmware <dir>]
+       make-card-image.sh --board rpi4|rpi3 --kernel-out <dir> [--firmware <dir>]
                           [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
                           [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
 
-  --board <board>  the board the card is for: rw20 (default, the RoomWizard) or rpi4 (Raspberry Pi 4).
+  --board <board>  the board the card is for: rw20 (default, the RoomWizard), rpi4 (Raspberry Pi 4, 400, CM4) or rpi3
+                   (Raspberry Pi 3; same rootfs, apps and rpi4 provision group, its own firmware.list, boot files and
+                   kernel from kernel/rpi4/build-image.sh --board rpi3)
                    --mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules
                    are rw20's; --kernel-out and --firmware are rpi4's
   --kernel-out <d> rpi4: the out directory of kernel/rpi4/build-image.sh (zImage, dtbs/, overlays/,
@@ -179,7 +181,11 @@ done
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1090,SC1091
 . "$SCRIPT_DIR/../lib/arca-board.sh" || die "cannot source arca-board.sh"
-arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS" >&2; exit 2; }
+# rpi3 is a card recipe, not a runtime board: lib/arca-board.sh maps a Pi 3 to the rpi4 board group, so the
+# provision plan, overlay and rootfs stay shared and only the boot files, firmware list and kernel differ.
+CARD="$BOARD"
+[ "$BOARD" != rpi3 ] || BOARD=rpi4
+arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS rpi3" >&2; exit 2; }
 case "$BOARD" in
     rw20)
         if [ -n "$KOUT$FIRMWARE" ]; then
@@ -246,7 +252,7 @@ if [ "$BOARD" = rw20 ]; then
     fi
 else
     # The Pi firmware hands the kernel the first line of cmdline.txt and nothing else.
-    PIBOOT="$SCRIPT_DIR/board/rpi4/boot"
+    PIBOOT="$SCRIPT_DIR/board/$CARD/boot"
     [ "$(wc -l < "$PIBOOT/cmdline.txt")" -eq 1 ] || die "$PIBOOT/cmdline.txt is not exactly one line"
     PI_ROOT=$(tr ' ' '\n' < "$PIBOOT/cmdline.txt" | grep '^root=')
     [ "$PI_ROOT" = "root=/dev/mmcblk0p$ROOT_PART" ] \
@@ -257,8 +263,9 @@ for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV" "$KOUT" "$FIRMWARE"
     [ -z "$a" ] || [ ! -b "$a" ] || die "$a is a block device; this script only writes an image file"
 done
 MODSRC=""
-# The DTBs of the boards lib/arca-board.sh maps to rpi4; any other board's DTB stays off p1.
-PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2837-rpi-3-a-plus.dtb"
+# The DTBs of the card's own boards (rpi4 family, or the three Pi 3 boards for --board rpi3); any other DTB stays off p1.
+PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb"
+[ "$CARD" != rpi3 ] || PI_DTBS="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2837-rpi-3-a-plus.dtb"
 if [ "$BOARD" = rpi4 ]; then
     # kernel/rpi4/build-image.sh's out directory; checked ahead of the root check (no root needed).
     [ -s "$KOUT/kernel.release" ] || die "--kernel-out $KOUT has no kernel.release: not the out directory of kernel/rpi4/build-image.sh"
@@ -279,7 +286,7 @@ if [ "$BOARD" = rpi4 ]; then
     done
     # firmware.list: <dest> <sha256> <url>; dest p1:<name> or p3:<absolute path>. Every file is
     # checked against its pin here, before any image exists.
-    FW_LIST="$SCRIPT_DIR/board/rpi4/firmware.list"
+    FW_LIST="$SCRIPT_DIR/board/$CARD/firmware.list"
     [ -d "$FIRMWARE" ] || die "no firmware directory $FIRMWARE (run rootfs/board/rpi4/fetch-firmware.sh)"
     FW_P1=""; FW_P3=""
     while read -r dest sha url extra; do
@@ -297,12 +304,18 @@ if [ "$BOARD" = rpi4 ]; then
         [ -f "$FIRMWARE/$sha" ] || die "no $FIRMWARE/$sha for $dest (run rootfs/board/rpi4/fetch-firmware.sh)"
         [ "$(sha256sum "$FIRMWARE/$sha" | cut -d' ' -f1)" = "$sha" ] || die "$FIRMWARE/$sha does not hash to its pin ($dest)"
     done < "$FW_LIST"
-    case " $FW_P1 " in *" start4.elf="*) ;; *) die "$FW_LIST puts no start4.elf on p1" ;; esac
-    case " $FW_P1 " in *" fixup4.dat="*) ;; *) die "$FW_LIST puts no fixup4.dat on p1" ;; esac
-    # The Pi 3 (BCM2837) boots bootcode.bin, start.elf and fixup.dat; the Pi 4 boots from its EEPROM and start4.elf.
-    for f in bootcode.bin start.elf fixup.dat; do
+    # The Pi 4 family boots from its EEPROM into start4.elf; the Pi 3 (BCM2837) has none and boots bootcode.bin,
+    # start.elf and fixup.dat from p1. Each card carries its own board's set and refuses the other's.
+    if [ "$CARD" = rpi3 ]; then PI_FW_NEED="bootcode.bin start.elf fixup.dat"; PI_FW_NOT="start4.elf fixup4.dat"
+    else PI_FW_NEED="start4.elf fixup4.dat"; PI_FW_NOT="bootcode.bin start.elf fixup.dat"; fi
+    for f in $PI_FW_NEED; do
         case " $FW_P1 " in *" $f="*) ;; *) die "$FW_LIST puts no $f on p1" ;; esac
     done
+    for f in $PI_FW_NOT; do
+        case " $FW_P1 " in *" $f="*) die "$FW_LIST puts $f on p1: that is the other Pi's firmware, not ${CARD}'s" ;; esac
+    done
+    # Modules are stamped with the release: -v7l is the LPAE Pi 4 build, -v7 the Pi 3's.
+    case "$CARD:$KVER" in rpi3:*-v7|rpi4:*-v7l) ;; *) die "--kernel-out $KOUT is release $KVER, not a $CARD kernel (kernel/rpi4/build-image.sh --board $CARD)" ;; esac
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
 fi

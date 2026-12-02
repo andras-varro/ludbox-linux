@@ -1,5 +1,5 @@
 # Raspberry Pi 4 firmware configuration for Arca, on p1 (rootfs/make-card-image.sh --board rpi4).
-# The firmware picks the DTB from p1 by itself: bcm2711-rpi-4-b, -400, -cm4 or bcm2710-rpi-3-b, -3-b-plus, -3-a-plus.
+# The firmware picks the DTB from p1 by itself: bcm2711-rpi-4-b, -400 or -cm4 (the Pi 3 has its own card: rpi3/boot).
 
 # Our 32-bit kernel from kernel/rpi4/build-image.sh.
 arm_64bit=0

@@ -22,7 +22,7 @@ rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out <rootfs.ta
 
 `fetch-firmware.sh` checks every download against its pin before it moves the file into place and keeps a file that is already there with the right hash. The card builder checks each hash again, refuses a list entry it cannot place, and installs each file with mode 0644. `--firmware <dir>` points it at another cache.
 
-p1 holds `start4.elf`, `fixup4.dat` (Pi 4 family), `bootcode.bin`, `start.elf`, `fixup.dat` (Pi 3, which boots from p1 with no EEPROM), `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the DTBs of the three boards above plus `bcm2710-rpi-3-b`, `-3-b-plus` and `-3-a-plus`, and `overlays/`. The DTB of any other board, the CM4S included, stays off p1: `lib/arca-board.sh` knows no such board and the boot scripts would refuse it.
+p1 holds `start4.elf`, `fixup4.dat`, `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the DTBs of the three boards above and `overlays/`. A Pi 3 card is a separate recipe, `--board rpi3`, with its own pack in [`../rpi3/`](../rpi3/) (`firmware.list`, `boot/config.txt`, `boot/cmdline.txt`): its p1 holds `bootcode.bin`, `start.elf` and `fixup.dat` instead of the two Pi 4 files (the Pi 3 has no EEPROM), and the DTBs `bcm2710-rpi-3-b`, `-3-b-plus` and `-3-a-plus`. The card builder refuses a list that carries the other board's boot files and a `--kernel-out` whose release is not `-v7l` (Pi 4) or `-v7` (Pi 3). The Pi 3 card has not been booted [unverified]; it shares the overlay and everything else here.
 
 ## Firmware and its licences
 
@@ -39,7 +39,7 @@ The licence of each file is the one its source repository records: `LICENCE.broa
 | `/lib/firmware/brcm/brcmfmac43456-sdio.bin`, `/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43456-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `Synaptics` end user licence agreement (the stanza `debian/added-firmware/*/*43456*`) |
 | `/usr/share/doc/arca-licenses/firmware/firmware-nonfree.copyright` | `RPi-Distro/firmware-nonfree`, `debian/copyright` | the licence record itself |
 
-The commits are in `firmware.list`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4, 43430A1 on the 3 Model B. The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400, 43430 the 3 Model B.
+The commits are in `firmware.list` (Pi 4 family) and `../rpi3/firmware.list` (Pi 3); the licence rows above cover both, and the Pi 3 files are listed again in `LICENSE.md`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4, 43430A1 on the 3 Model B (Pi 3 list only). The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400, 43430 the 3 Model B (Pi 3 list only).
 
 ## Console and touch
 

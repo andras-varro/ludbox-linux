@@ -1,0 +1,27 @@
+# Raspberry Pi 3 firmware for rootfs/make-card-image.sh --board rpi3. fetch-firmware.sh --board rpi3 downloads each
+# URL into <dir>/<sha256>; the card builder checks the hash again and installs the file with mode 0644.
+# <destination> <sha256> <url>
+# p1:<name> is a file on the FAT boot partition, p3:<path> a file on the root filesystem.
+# Licence of each blob: rootfs/board/rpi4/README.md. The Pi 4 family's list is rootfs/board/rpi4/firmware.list.
+
+# raspberrypi/firmware release 1.20260408, commit dce3a7f35498e1a6340748f599e7d74d9001c1fe: the GPU firmware
+# of the Pi 3 (bootcode.bin, start.elf, fixup.dat; it has no EEPROM, so the boot ROM reads them from p1).
+p1:bootcode.bin e8b59fe10a4daa3cd2b127479f40b9856cfe3677154e8f24ae2aa70e3bb7c8eb https://raw.githubusercontent.com/raspberrypi/firmware/dce3a7f35498e1a6340748f599e7d74d9001c1fe/boot/bootcode.bin
+p1:start.elf 6e96ec6693735621d139850cfdef416f1a6707ad43436fc438922a0526dc69d0 https://raw.githubusercontent.com/raspberrypi/firmware/dce3a7f35498e1a6340748f599e7d74d9001c1fe/boot/start.elf
+p1:fixup.dat 96ea3daddfac8e1fb0c991c177f6d9b50fdef49367b0c8c0b7fa7216b60c6ef3 https://raw.githubusercontent.com/raspberrypi/firmware/dce3a7f35498e1a6340748f599e7d74d9001c1fe/boot/fixup.dat
+p1:LICENCE.broadcom c7283ff51f863d93a275c66e3b4cb08021a5dd4d8c1e7acc47d872fbe52d3d6b https://raw.githubusercontent.com/raspberrypi/firmware/dce3a7f35498e1a6340748f599e7d74d9001c1fe/boot/LICENCE.broadcom
+p3:/usr/share/doc/arca-licenses/firmware/LICENCE.broadcom c7283ff51f863d93a275c66e3b4cb08021a5dd4d8c1e7acc47d872fbe52d3d6b https://raw.githubusercontent.com/raspberrypi/firmware/dce3a7f35498e1a6340748f599e7d74d9001c1fe/boot/LICENCE.broadcom
+
+# RPi-Distro/bluez-firmware, commit 924fde7d1f0613d796e4512ac44ac33e4b91c4e3 (branch pios/trixie):
+# the Bluetooth patch file btbcm loads on the 3 Model B (BCM43430A1).
+p3:/lib/firmware/brcm/BCM43430A1.hcd c096ad4a5c3f06ed7d69eba246bf89ada9acba64a5b6f51b1e9c12f99bb1e1a7 https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/924fde7d1f0613d796e4512ac44ac33e4b91c4e3/debian/firmware/broadcom/BCM43430A1.hcd
+p3:/usr/share/doc/arca-licenses/firmware/bluez-firmware.copyright 5f6acad870790f7e23150a30cab85c643f926266bf16e6a63acbde4257b957d4 https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/924fde7d1f0613d796e4512ac44ac33e4b91c4e3/debian/copyright
+
+# RPi-Distro/firmware-nonfree, commit b1833f18a816cf8fd73ca86e27f9eecea11bf991 (branch trixie): the Wi-Fi
+# firmware brcmfmac loads on the 3 Model B (43430), under the generic names it falls back to.
+p3:/lib/firmware/brcm/brcmfmac43430-sdio.bin 0717f8e798f3962230e76e9d840385ba127a38d31d6a55acd5c97cf53e4acc9d https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/cypress/cyfmac43430-sdio.bin
+p3:/lib/firmware/brcm/brcmfmac43430-sdio.clm_blob 3376b9c9b32d16bf762e21c7fafb665365070ae240d092498d0d1987c22022aa https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/cypress/cyfmac43430-sdio.clm_blob
+p3:/lib/firmware/brcm/brcmfmac43430-sdio.txt fc3949a4c32f07c18308e7e145c7615be314158e7d714a80e04e4791f16495f9 https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/brcm/brcmfmac43430-sdio.txt
+# brcmfmac tries the board-specific name first. Raspberry Pi OS links it to the 43436s build (7.45.96.s1) on the 3 Model B; ours, with only the generic Cypress build above, got ASSOC-REJECT (cause inferred, not yet re-tested).
+p3:/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.bin 68b9bcc9855d91733cd44c21de4cb507c91b0d32d838c0696def5eb96c99e2de https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/added-firmware/brcm/brcmfmac43436s-sdio.bin
+p3:/usr/share/doc/arca-licenses/firmware/firmware-nonfree.copyright 07082fd0bb65e32c73af39a2292dd6c83f169be7427d338ba1fe34f9b86c0e30 https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/b1833f18a816cf8fd73ca86e27f9eecea11bf991/debian/copyright
