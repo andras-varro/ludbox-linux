@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh — host-side driver for the neutral build container (build-env/Dockerfile).
 #
-#   build-env/run.sh --out <host-dir> [--commit <rev>] [--deny <file>] [--privileged]
+#   build-env/run.sh --out <host-dir> [--commit <rev>] [--deny <file>] [--key <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
 # Stages are those of build-env/build-rw20.sh (bundle, rootfs, kernel, uboot, image, all).
@@ -22,6 +22,8 @@
 #   4. copies /build/out to --out (a host directory, outside the repo).
 # --deny <file> mounts a local leak-gate deny file read-only at the path release.sh expects;
 # it is never copied into the image or the volumes.
+# --key <pem> mounts the update signing key read-only and sets ARCA_UPDATE_SIGNING_KEY to it, the
+# same way; release.sh refuses to stage without a key (or --unsigned-update).
 # --privileged is needed only for the `image` stage (loop devices).
 set -euo pipefail
 
@@ -32,13 +34,14 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE=ludbox-build
-OUT="" COMMIT=HEAD DENY="" PRIV=() FRESH=0 BUILD_IMAGE=1
+OUT="" COMMIT=HEAD DENY="" KEY="" PRIV=() FRESH=0 BUILD_IMAGE=1
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
         --commit) COMMIT="${2:?--commit needs a rev}"; shift 2 ;;
         --deny) DENY="${2:?--deny needs a file}"; shift 2 ;;
+        --key) KEY="${2:?--key needs a file}"; shift 2 ;;
         --privileged) PRIV=(--privileged); shift ;;
         --fresh) FRESH=1; shift ;;
         --no-build-image) BUILD_IMAGE=0; shift ;;
@@ -83,6 +86,9 @@ ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-kb:/build/rw-kbuild-73 -v arca-out:/build/out
       -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e "GIT_LFS_SKIP_SMUDGE=1")
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
+if [ -n "$KEY" ]; then
+    ARGS+=(-v "$(win "$KEY"):/in-key/update-signing.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY=/in-key/update-signing.pem")
+fi
 rc=0
 "$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-rw20.sh "$@" || rc=$?
 mkdir -p "$OUT"
