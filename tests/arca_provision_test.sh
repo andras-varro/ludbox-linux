@@ -634,8 +634,8 @@ if arca_provision_plan_component "$RULES" bluetooth > "$BPLAN" 2>/dev/null; then
 else
     bad "F12b the bluetooth component plan compiles"
 fi
-assert_eq "6" "$(awk -F'\t' '$1 == "install"' "$BPLAN" | wc -l | tr -d ' ')" \
-    "F12b the bluetooth group installs the init script, two dbus policies, main.conf, input.conf and 20-bluealsa.conf"
+assert_eq "7" "$(awk -F'\t' '$1 == "install"' "$BPLAN" | wc -l | tr -d ' ')" \
+    "F12b the bluetooth group installs the init script, two dbus policies, main.conf, input.conf, 20-bluealsa.conf and the xpadneo udev rule"
 # CVE-2023-45866: BlueZ 5.66 accepts HID input from an unbonded device unless input.conf
 # says otherwise (the default flipped only in 5.71). The record and the uncommented key
 # are both needed — a commented-out key is 5.66's own shipped file, which protects nothing.
@@ -831,6 +831,7 @@ echo "J. board groups: enabled by the board, never by a flag"
 # ═══════════════════════════════════════════════════════════════════════════
 PI_INITTAB="$(printf 'install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc/inittab')"
 PI_BRCMFMAC="$(printf 'install	0644	/etc/modprobe.d/brcmfmac.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/brcmfmac.conf')"
+PI_HCIUART="$(printf 'install	0644	/etc/modprobe.d/hci_uart.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/hci_uart.conf')"
 J=$(arca_provision_board_groups rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J1 rw20 has no board group"
 J=$(arca_provision_board_groups rpi4); JRC=$?
@@ -844,7 +845,8 @@ for b in x86 "" "rw20 rpi4" RPI4; do
 done
 J=$(arca_provision_plan_board "$RULES" rpi4); JRC=$?
 assert_eq "0:$PI_INITTAB
-$PI_BRCMFMAC" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab and the brcmfmac options, at 0644"
+$PI_BRCMFMAC
+$PI_HCIUART" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab, the brcmfmac options and the hci_uart blacklist, at 0644"
 J=$(arca_provision_plan_board "$RULES" rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J5 the rw20 board plan is empty"
 if arca_provision_plan_board "$RULES" x86 >/dev/null 2>&1; then

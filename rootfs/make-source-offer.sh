@@ -402,7 +402,7 @@ Finding the source of a program on the card
                their source archives in sources/ and licence texts in licenses/.
                buildroot/packages-file-list.txt says which package installed which file.
  kernel/       Linux 7.3.4 as released. Our patches, device tree, driver sources and
-               configuration are in repo/ (kernel/patches, kernel/dts, kernel/drivers,
+               configuration are in repo/ (kernel/patches, kernel/dts, kernel/drivers, kernel/3rdparty/xpadneo (hid-xpadneo, upstream source),
                kernel/config-7.3.4 and usb_host/device_config); the kernel build script
                kernel/build-image.sh applies them and produces uImage-system and the .ko files.
  uboot/        U-Boot, the tagged commit; our patch is uboot/rw20-board.patch in repo/.

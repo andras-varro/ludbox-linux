@@ -79,6 +79,10 @@ for src in "${SCRIPT_DIR}"/drivers/*/; do
         built=$((built + 1))
     done
 done
+# hid-xpadneo (kernel/3rdparty/xpadneo/) is third-party source, built by its own script from the same tree.
+bash "${SCRIPT_DIR}/build-xpadneo.sh" --kdir "$KERNEL_DIR" --out "$OUT_DIR" --cross "$CROSS_COMPILE" --arch "$ARCH"
+BUILT_KOS+=("${OUT_DIR}/hid-xpadneo.ko")
+built=$((built + 1))
 [ "$built" -gt 0 ] || { echo "ERROR: no module was built (no kernel/drivers/*/Kbuild?)."; exit 1; }
 
 [ -n "$DEVICE_IP" ] || exit 0

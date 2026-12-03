@@ -644,6 +644,16 @@ fill() {   # fill <partnum> <rootfs tar>
                 NKO=$((NKO + 1))
             done
             [ -f "$EXTRA/cy8ctmg120_ts.ko" ] || die "cy8ctmg120_ts.ko did not land in p3"
+            [ -f "$EXTRA/hid-xpadneo.ko" ] || die "hid-xpadneo.ko did not land in p3 (kernel/build-modules.sh builds it into --modules)"
+        else
+            # Pi: the third-party modules kernel/rpi4/build-image.sh built against the tree, same extra/ directory.
+            mkdir -p "$EXTRA" || die "mkdir $EXTRA"
+            for ko in "$KOUT"/modules-extra/*.ko; do
+                [ -f "$ko" ] || continue
+                install -m 0644 -o 0 -g 0 "$ko" "$EXTRA/" || die "install $ko"
+                NKO=$((NKO + 1))
+            done
+            [ -f "$EXTRA/hid-xpadneo.ko" ] || die "hid-xpadneo.ko did not land in p3 (rebuild --kernel-out with kernel/rpi4/build-image.sh)"
         fi
         if [ "$NO_MODULES" -eq 0 ]; then
             # After the extra/ copy, so modules.dep names the touch driver too.

@@ -6,7 +6,7 @@
 #
 # Produces, in <out>:
 #   zImage, dtbs/*.dtb, overlays/*.dtbo (+ overlays/README), modules/lib/modules/<release>/,
-#   kernel.release, config (the final .config)
+#   kernel.release, config (the final .config), modules-extra/hid-xpadneo.ko (kernel/3rdparty/xpadneo, built last)
 # rootfs/make-card-image.sh --board rpi4 (or rpi3) puts the first three on p1 and the module tree on p3.
 
 # shellcheck source-path=SCRIPTDIR
@@ -217,6 +217,12 @@ if [ -n "$(find "${MODTREE}" -name '*.ko.*' -print -quit)" ]; then
     exit 1
 fi
 echo "  Module tree: ${MODTREE} ($(find "${MODTREE}" -name '*.ko' | wc -l) modules, $(du -sh "${MODTREE}" | cut -f1))"
+# Out-of-tree modules (hid-xpadneo, third party) are built against this very tree, which step 6 deletes, so
+# now. rootfs/make-card-image.sh installs <out>/modules-extra/*.ko into <release>/extra/ before depmod.
+rm -rf "${OUT_DIR}/modules-extra"
+bash "${REPO_DIR}/kernel/build-xpadneo.sh" --kdir "$KERNEL_DIR" --out "${OUT_DIR}/modules-extra" \
+    --cross "$CROSS_COMPILE" --arch "$ARCH"
+[ -s "${OUT_DIR}/modules-extra/hid-xpadneo.ko" ] || { echo "ERROR: hid-xpadneo.ko was not built"; exit 1; }
 
 echo; echo "[6/6] Cleaning up..."
 if [ "$KEEP_TREE" -eq 1 ]; then

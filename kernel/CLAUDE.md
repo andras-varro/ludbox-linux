@@ -33,3 +33,4 @@ Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
 - The Raspberry Pi 4 kernel is a separate tree with its own rules: [`rpi4/CLAUDE.md`](rpi4/CLAUDE.md).
 - `3rdparty/<vendor>/<subsystem>/` holds **unmodified** vendor blobs (firmware), each beside its licence
   text and a `README.md` with measured provenance. Never edit or compress one; replace it from upstream.
+- `3rdparty/xpadneo/` is the exception: unmodified **source** of a GPL-2.0 module, built by `build-xpadneo.sh --kdir <built tree> --out <dir>` (needs `Module.symvers`; `build-modules.sh` calls it for the RW20, `rpi4/build-image.sh` for the Pi).

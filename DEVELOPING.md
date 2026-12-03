@@ -114,7 +114,7 @@ sudo ./rootfs/make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uIma
 ```
 
 `MLO` and `u-boot.img` come from `uboot/build.sh`, `<uImage>` from `kernel/build-image.sh`, the kernel modules from
-`kernel/build-modules.sh --out <dir>` (`--modules`; `--help` has the default), the in-tree module tree (`<out>/modules` of `kernel/build-image.sh`, `--modules-tree`; required unless `--no-modules`), `<rootfs.tar>` from `rootfs/build-rootfs.sh`. The partition table is
+`kernel/build-modules.sh --out <dir>` (`--modules`; `--help` has the default; it also runs `kernel/build-xpadneo.sh --kdir <built tree> --out <dir>`, which builds the third-party `hid-xpadneo.ko` against any built tree and which `kernel/rpi4/build-image.sh` calls for the Pi), the in-tree module tree (`<out>/modules` of `kernel/build-image.sh`, `--modules-tree`; required unless `--no-modules`), `<rootfs.tar>` from `rootfs/build-rootfs.sh`. The partition table is
 generated at fixed positions, so no donor card and no vendor file is an input; write the finished image to the card from Windows.
 
 **Common to both boards.** Make a bundle with

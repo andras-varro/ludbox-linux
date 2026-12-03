@@ -1,0 +1,4 @@
+# Bind the xpadneo driver to the Xbox pads it supports, even when the in-tree hid-microsoft got there first.
+# Written for this image (eudev); the IDs are the Microsoft entries of the table in kernel/3rdparty/xpadneo/src/xpadneo/core.c.
+# On a kernel without hid-xpadneo.ko the "bind" attribute does not exist and the rule does nothing.
+ACTION=="bind", SUBSYSTEM=="hid", DRIVER!="xpadneo", KERNEL=="0005:045E:02FD.*|0005:045E:02E0.*|0005:045E:0B05.*|0005:045E:0B13.*|0005:045E:0B20.*|0005:045E:0B22.*", TEST!="/sys/bus/hid/drivers/xpadneo/%k", TEST=="/sys/bus/hid/drivers/xpadneo", ATTR{driver/unbind}="%k", ATTR{[drivers/hid:xpadneo]bind}="%k"

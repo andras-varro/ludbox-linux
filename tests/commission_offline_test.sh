@@ -76,6 +76,8 @@ done
 # The rpi4 group's install source; the validator wants every source to exist.
 mkdir -p "$REPO/rootfs/board/rpi4/overlay/etc" \
     && cp "$REPO_DIR/rootfs/board/rpi4/overlay/etc/inittab" "$REPO/rootfs/board/rpi4/overlay/etc/"
+mkdir -p "$REPO/rootfs/board/rpi4/overlay/etc/modprobe.d" \
+    && cp "$REPO_DIR"/rootfs/board/rpi4/overlay/etc/modprobe.d/*.conf "$REPO/rootfs/board/rpi4/overlay/etc/modprobe.d/"
 cp -a "$REPO_DIR/device-files" "$REPO/device-files"
 cp "$REPO_DIR/native_apps/check-arm-safe.sh" "$REPO/native_apps/"
 # lib/product.sh reads the product name from here (the one home for it).
