@@ -1,0 +1,110 @@
+#!/bin/bash
+# build-release.sh — the release build for every board, run INSIDE the container (build-env/run.sh starts it).
+#   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4 all
+#   (rootfs FIRST: native_apps links OpenSSL from its staging dir; an image-* stage needs rootfs, bundle and its kernel-*)
+# Everything lands under /build/out (the only directory run.sh copies back):
+#   bundle/        release.sh --stage-only output (the offline bundle tarball; includes ScummVM)
+#   rootfs/        rootfs.tar and legal-info/ (Buildroot, rootfs/build-rootfs.sh)
+#   kernel/        RW20 kernel/build-image.sh output; vmlinux is never copied
+#   uboot/         MLO and u-boot.img (uboot/build.sh)
+#   image/         the RW20 card image (needs --privileged)
+#   kernel-rpi3/, kernel-rpi4/   kernel/rpi4/build-image.sh --board <b> output
+#   image-rpi3/, image-rpi4/     the Pi card images (need --privileged)
+# `all` runs every stage in that order. The ScummVM clone is cached in the volume arca-sv; retro is not built here.
+set -euo pipefail
+cd /build/src
+OUT=/build/out
+log() { printf '== %s  %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+t0=$SECONDS
+
+# The ScummVM tree is gitignored, so the cloned source has none: clone upstream once into the
+# volume arca-sv, then give this run a local clone and let setup-build-env.sh pin it and restore
+# our backend (the same code a developer host runs).
+ensure_scummvm() {
+    local cache=/build/sv-cache/scummvm pin
+    pin="$(sed -n 's/^\([0-9a-f]\{40\}\)$/\1/p' scummvm-arca/upstream-commit | head -n 1)"
+    [ -n "$pin" ] || { echo "no pin in scummvm-arca/upstream-commit" >&2; exit 1; }
+    if [ ! -d "$cache/.git" ]; then
+        log "scummvm: cloning upstream into the cache"
+        rm -rf "$cache"; mkdir -p /build/sv-cache
+        git clone -q https://github.com/scummvm/scummvm.git "$cache"
+    elif ! git -C "$cache" cat-file -e "$pin^{commit}" 2>/dev/null; then
+        git -C "$cache" fetch -q origin
+    fi
+    rm -rf /build/src/scummvm
+    git clone -q "$cache" /build/src/scummvm
+    bash setup-build-env.sh --scummvm >/dev/null || true
+    [ "$(git -C /build/src/scummvm rev-parse HEAD)" = "$pin" ] || { echo "scummvm is not at the pin" >&2; exit 1; }
+}
+stage_bundle() {
+    ensure_scummvm
+    log "bundle: release.sh --stage-only"
+    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
+        --component native_apps --component vnc_client --component scummvm-arca \
+        --component bluetooth --component wifi --component usb_host
+}
+stage_rootfs() {
+    log "rootfs: build-rootfs.sh"
+    bash rootfs/build-rootfs.sh
+    mkdir -p "$OUT/rootfs"
+    cp /build/br-rw-out/rootfs.tar "$OUT/rootfs/"
+    cp -r /build/br-rw/legal-info "$OUT/rootfs/legal-info"
+}
+stage_kernel() {
+    log "kernel: build-image.sh"
+    bash kernel/build-image.sh --out "$OUT/kernel"
+    rm -f "$OUT/kernel/vmlinux"
+    # build/ and source/ point into the work tree (dangling outside it; the image builder drops them),
+    # and a Windows copy-out cannot create symlinks
+    find "$OUT/kernel/modules" -type l -delete
+}
+stage_uboot() {
+    log "uboot: build.sh"
+    bash uboot/build.sh --out "$OUT/uboot"
+}
+stage_image() {
+    log "image: make-card-image.sh (needs --privileged: loop devices)"
+    mkdir -p "$OUT/image"
+    sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
+        --mlo "$OUT/uboot/MLO" --uboot "$OUT/uboot/u-boot.img" --kernel "$OUT/kernel/uImage-test" \
+        --modules "$OUT/kernel/modules-extra" --modules-tree "$OUT/kernel/modules" \
+        --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
+        "$OUT/rootfs/rootfs.tar" "$OUT/image/ludbox-rw20.img"
+    sudo chown -R arca:arca "$OUT/image"
+}
+
+# Pi kernels, firmware and card images. The work tree sits in the arca-kb volume, the tarball and
+# firmware downloads in arca-dl; --board picks bcm2709 (rpi3, release *-v7) or bcm2711 (rpi4, *-v7l).
+pi_kernel() {
+    log "kernel-$1: kernel/rpi4/build-image.sh --board $1"
+    rm -rf "$OUT/kernel-$1"
+    bash kernel/rpi4/build-image.sh --board "$1" --work "/build/rw-kbuild-73/$1" \
+        --dl /build/br-dl/linux-rpi --out "$OUT/kernel-$1"
+}
+pi_image() {
+    log "image-$1: make-card-image.sh --board $1 (needs --privileged: loop devices)"
+    bash rootfs/board/rpi4/fetch-firmware.sh --board "$1" --dir "/build/br-dl/firmware-$1"
+    mkdir -p "$OUT/image-$1"
+    sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
+        --board "$1" --kernel-out "$OUT/kernel-$1" --firmware "/build/br-dl/firmware-$1" \
+        --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
+        "$OUT/rootfs/rootfs.tar" "$OUT/image-$1/ludbox-$1.img"
+    sudo chown -R arca:arca "$OUT/image-$1"
+}
+stage_kernel-rpi3() { pi_kernel rpi3; }
+stage_kernel-rpi4() { pi_kernel rpi4; }
+stage_image-rpi3() { pi_image rpi3; }
+stage_image-rpi4() { pi_image rpi4; }
+
+[ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
+for s in "$@"; do
+    case "$s" in
+        all) set -- rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4; break ;;
+    esac
+done
+for s in "$@"; do
+    case "$s" in
+        bundle|rootfs|kernel|uboot|image|kernel-rpi3|kernel-rpi4|image-rpi3|image-rpi4) "stage_$s"; log "$s done after $((SECONDS - t0)) s" ;;
+        *) echo "unknown stage: $s" >&2; exit 2 ;;
+    esac
+done

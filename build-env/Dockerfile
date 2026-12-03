@@ -9,7 +9,7 @@
 # mount of the checkout), runs with --hostname build and copies the output out. By hand:
 #   docker build -f build-env/Dockerfile -t ludbox-build .
 #   docker run --hostname build ludbox-build <command>     (add --privileged ONLY for
-#   rootfs/make-card-image.sh, whose loop devices and mounts need it)
+#   an image stage, i.e. rootfs/make-card-image.sh, whose loop devices and mounts need it)
 # The fixed layout (/build/src, /build/out, HOME=/build, host `build`, UTC) is what makes the
 # strings in an artifact the same on every host: the notes are in build-env/run.sh.
 FROM ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
@@ -18,7 +18,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends sudo git git-lfs ca-certificates lsb-release locales tzdata \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -u 1000 -d /build -M -s /bin/bash arca \
- && mkdir -p /build/src /build/out /build/br-dl /build/br-rw /build/rw-kbuild-73 /build/.config/arca \
+ && mkdir -p /build/src /build/out /build/br-dl /build/br-rw /build/rw-kbuild-73 /build/sv-cache /build/.config/arca \
  && chown -R arca:arca /build \
  && echo 'arca ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/arca \
  && chmod 0440 /etc/sudoers.d/arca

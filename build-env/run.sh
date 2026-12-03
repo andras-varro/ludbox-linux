@@ -4,7 +4,8 @@
 #   build-env/run.sh --out <host-dir> [--commit <rev>] [--deny <file>] [--key <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
-# Stages are those of build-env/build-rw20.sh (bundle, rootfs, kernel, uboot, image, all).
+# Stages are those of build-env/build-release.sh: bundle (with ScummVM), rootfs, kernel, uboot, image (RW20),
+# kernel-rpi3, kernel-rpi4, image-rpi3, image-rpi4 (Raspberry Pi), and all (every one, in that order).
 # Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
 #
 # What it does:
@@ -16,15 +17,16 @@
 #   3. runs with --hostname build and these named volumes, kept between runs:
 #        arca-dl /build/br-dl     Buildroot and kernel downloads
 #        arca-br /build/br-rw     the Buildroot output tree (also /build/br-src)
-#        arca-kb /build/rw-kbuild-73   kernel work tree
+#        arca-kb /build/rw-kbuild-73   kernel work trees (RW20; the Pi kernels in subdirectories)
+#        arca-sv /build/sv-cache  the cached upstream ScummVM clone
 #        arca-out /build/out      the artifacts
-#      `--fresh` also drops arca-src, arca-br, arca-kb, arca-out (not the download cache);
+#      `--fresh` also drops arca-src, arca-br, arca-kb, arca-sv, arca-out (not the download cache);
 #   4. copies /build/out to --out (a host directory, outside the repo).
 # --deny <file> mounts a local leak-gate deny file read-only at the path release.sh expects;
 # it is never copied into the image or the volumes.
 # --key <pem> mounts the update signing key read-only and sets ARCA_UPDATE_SIGNING_KEY to it, the
 # same way; release.sh refuses to stage without a key (or --unsigned-update).
-# --privileged is needed only for the `image` stage (loop devices).
+# --privileged is needed only for the image stages (`image`, `image-rpi3`, `image-rpi4`: loop devices).
 set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"
@@ -78,19 +80,19 @@ if [ -s "$WORK/lfs.lst" ]; then
 fi
 
 if [ "$FRESH" -eq 1 ]; then
-    for v in arca-src arca-br arca-kb arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
+    for v in arca-src arca-br arca-kb arca-sv arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
 fi
 # The Dockerfile creates these directories owned by arca, so a new named volume inherits that.
 ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
-      -v arca-kb:/build/rw-kbuild-73 -v arca-out:/build/out
+      -v arca-kb:/build/rw-kbuild-73 -v arca-sv:/build/sv-cache -v arca-out:/build/out
       -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e "GIT_LFS_SKIP_SMUDGE=1")
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 if [ -n "$KEY" ]; then
     ARGS+=(-v "$(win "$KEY"):/in-key/update-signing.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY=/in-key/update-signing.pem")
 fi
 rc=0
-"$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-rw20.sh "$@" || rc=$?
+"$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-release.sh "$@" || rc=$?
 mkdir -p "$OUT"
 "$DOCKER" cp "$CID:/build/out/." "$(win "$OUT")" || { echo "copy-out failed" >&2; rc=1; }
 exit "$rc"
