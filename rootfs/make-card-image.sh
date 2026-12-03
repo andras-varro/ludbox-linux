@@ -657,7 +657,7 @@ fill() {   # fill <partnum> <rootfs tar>
         fi
         # After the licence documents, which make the directory the firmware licence files go in.
         NFW=0
-        for e in $FW_P3; do
+        for e in ${FW_P3:-}; do   # set only on a Pi card
             t="$MNT/p${e%%=*}"
             if [ -e "$t" ] || [ -L "$t" ]; then
                 umount "$MNT/p"; rm -f "$OUTABS"
