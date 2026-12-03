@@ -504,6 +504,10 @@ echo "== loop device $LOOP"
 for n in 1 2 3; do
     PD=$(arca_part_dev "$LOOP" "$n")
     for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b "$PD" ] && break; sleep 0.5; done
+    # A container has no udev: the kernel made the partition (sysfs has its numbers) but /dev has no node.
+    if [ ! -b "$PD" ] && [ -r "/sys/class/block/${PD##*/}/dev" ]; then
+        IFS=: read -r maj min < "/sys/class/block/${PD##*/}/dev" && mknod "$PD" b "$maj" "$min"
+    fi
     [ -b "$PD" ] || die "$PD did not appear"
 done
 
