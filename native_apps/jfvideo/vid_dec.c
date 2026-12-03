@@ -151,7 +151,7 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
         if (!audio_end && (double)vid_pring_fill(pcm) < target && vid_pring_space(pcm) >= AUDIO_BLK) {
             plm_samples_t *s = plm_decode_audio(d->plm);
             if (stopped(d)) { rc = 1; break; }
-            if (!s) audio_end = 1;
+            if (!s) { if (d->at_end) audio_end = 1; else worked = 1; }   /* NULL = this packet ended inside a frame; only source EOF ends the audio */
             else {
                 int n = (int)s->count;
                 if (n > AUDIO_BLK) n = AUDIO_BLK;
@@ -168,7 +168,7 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
             if (slot) {
                 plm_frame_t *f = plm_decode_video(d->plm);
                 if (stopped(d)) { rc = 1; break; }
-                if (!f) video_end = 1;
+                if (!f) { if (d->at_end) video_end = 1; else worked = 1; }
                 else {
                     copy_plane(slot->y,  slot->ys, frames->hp,     &f->y);
                     copy_plane(slot->cb, slot->cs, frames->hp / 2, &f->cb);

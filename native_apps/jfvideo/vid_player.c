@@ -103,7 +103,10 @@ static bool voice_add(VidPlayer *p)
     int peak = voice_peak(p), want = peak;
     if (peak < 1) peak = 1;                 /* as before; a mute is applied just below */
     int slot = audio_mix_add_sample_ch(&p->audio->mix, vp_fill, p, p->vbuf, VBUF_FRAMES, VOICE_TOTAL, peak, p->pr.nch);
-    if (slot < 0) { p->fill_on = false; return false; }
+    if (slot < 0) {
+        if (p->log) LOG_INFO(p->log, "player: voice add FAILED slot %d mix rate %d nch %d", slot, p->audio->mix.rate, p->pr.nch);
+        p->fill_on = false; return false;
+    }
     p->slot = slot; p->gen = audio_mix_voice_gen(&p->audio->mix, slot); p->voice = true; p->clk_on = false;
     if (want < 1) audio_mix_set_voice_peak(&p->audio->mix, slot, p->gen, 0);
     return true;
@@ -504,6 +507,15 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
             if (voice_add(p)) p->buf_since = 0;
         }
         if (!p->voice && p->buf_since == 0) p->buf_since = mono;
+        {   /* a buffering wait over 2 s logs what the voice start waits on, every 2 s (a stall leaves its cause in the log) */
+            static double diag_next;
+            if (p->log && !p->voice && p->buf_since && mono - p->buf_since >= 2.0 && mono >= diag_next) {
+                diag_next = mono + 2.0;
+                LOG_INFO(p->log, "player: wait pcm %u/%u fq %u voice %d base_set %d clk_on %d first_set %d done %d buf %.1f s decoded %ld",
+                         pcm, rate, fq, (int)p->voice, (int)p->base_set, (int)p->clk_on, (int)p->first_set, (int)done,
+                         p->buf_since ? mono - p->buf_since : 0.0, (long)atomic_load(&vid_dec_stats(p->dec)->frames));
+            }
+        }
         if (!p->voice && !done && mono - p->buf_since > STALL_MS / 1000.0) return finish(p, 0, "stalled");
         if (p->voice && p->base_set) {
             if (!p->clk_on) {
