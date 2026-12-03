@@ -4,7 +4,7 @@
 #   build-env/run.sh --out <host-dir> [--commit <rev>] [--tag <tag>] [--deny <file>] [--key <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
-# Stages are those of build-env/build-release.sh: bundle (with ScummVM), rootfs, kernel, uboot, image (RW20),
+# Stages are those of build-env/build-release.sh: bundle (with ScummVM and retro), rootfs, kernel, uboot, image (RW20),
 # kernel-rpi3, kernel-rpi4, image-rpi3, image-rpi4 (Raspberry Pi), and all (every one, in that order).
 # Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
 #
@@ -19,8 +19,9 @@
 #        arca-br /build/br-rw     the Buildroot output tree (also /build/br-src)
 #        arca-kb /build/rw-kbuild-73   kernel work trees (RW20; the Pi kernels in subdirectories)
 #        arca-sv /build/sv-cache  the cached upstream ScummVM clone
+#        arca-retro /build/retro-build  the libretro core clones (retro/build-cores.sh pins each) and build logs
 #        arca-out /build/out      the artifacts
-#      `--fresh` also drops arca-src, arca-br, arca-kb, arca-sv, arca-out (not the download cache);
+#      `--fresh` also drops arca-src, arca-br, arca-kb, arca-sv, arca-retro, arca-out (not the download cache);
 #   4. copies /build/out to --out (a host directory, outside the repo).
 # --deny <file> mounts a local leak-gate deny file read-only at the path release.sh expects;
 # it is never copied into the image or the volumes.
@@ -89,12 +90,12 @@ if [ -s "$WORK/lfs.lst" ]; then
 fi
 
 if [ "$FRESH" -eq 1 ]; then
-    for v in arca-src arca-br arca-kb arca-sv arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
+    for v in arca-src arca-br arca-kb arca-sv arca-retro arca-out; do "$DOCKER" volume rm -f "$v" >/dev/null 2>&1 || true; done
 fi
 # The Dockerfile creates these directories owned by arca, so a new named volume inherits that.
 ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
-      -v arca-kb:/build/rw-kbuild-73 -v arca-sv:/build/sv-cache -v arca-out:/build/out
+      -v arca-kb:/build/rw-kbuild-73 -v arca-sv:/build/sv-cache -v arca-retro:/build/retro-build -v arca-out:/build/out
       -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" ${TAG:+-e "ARCA_RELEASE_TAG=$TAG"} -e "GIT_LFS_SKIP_SMUDGE=1")
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 if [ -n "$KEY" ]; then

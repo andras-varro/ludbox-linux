@@ -18,7 +18,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends sudo git git-lfs ca-certificates lsb-release locales tzdata \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd -u 1000 -d /build -M -s /bin/bash arca \
- && mkdir -p /build/src /build/out /build/br-dl /build/br-rw /build/rw-kbuild-73 /build/sv-cache /build/.config/arca \
+ && mkdir -p /build/src /build/out /build/br-dl /build/br-rw /build/rw-kbuild-73 /build/sv-cache /build/retro-build /build/.config/arca \
  && chown -R arca:arca /build \
  && echo 'arca ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/arca \
  && chmod 0440 /etc/sudoers.d/arca

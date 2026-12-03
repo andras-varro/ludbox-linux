@@ -3,7 +3,7 @@
 #   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4 all
 #   (rootfs FIRST: native_apps links OpenSSL from its staging dir; an image-* stage needs rootfs, bundle and its kernel-*)
 # Everything lands under /build/out (the only directory run.sh copies back):
-#   bundle/        release.sh --stage-only output (the offline bundle, includes ScummVM)
+#   bundle/        release.sh --stage-only output (the offline bundle, includes ScummVM and retro)
 #   release/       the three files release.sh writes outside --out, so run.sh can copy them:
 #                  ludbox-apps-<tag>.tar.gz, ludbox-update-rw20.tar.gz and its .sig (the .sig only
 #                  with a signing key, which is then required to exist)
@@ -15,7 +15,10 @@
 #   image-rpi3/, image-rpi4/     the Pi card images (need --privileged)
 # ARCA_RELEASE_TAG (run.sh --tag) names the bundle and is passed as --source-tag to every make-card-image.sh call; unset, the
 # bundle is named by date and the card images warn that they have no source tag.
-# `all` runs every stage in that order. The ScummVM clone is cached in the volume arca-sv; retro is not built here.
+# `all` runs every stage in that order. The ScummVM clone is cached in the volume arca-sv. retro IS built here (release.sh stages
+# it: retro/build-and-deploy.sh --bundle runs retro/build-cores.sh, which clones each core at its pin into HOME/retro-build and
+# builds it); that directory is the volume arca-retro, so a re-run reuses the clones (checked out at the pin, git clean -fdx) and
+# recompiles every core. IMAGE_EXCLUDE cores (vice, fuse, ep128emu) are neither built nor staged.
 set -euo pipefail
 cd /build/src
 OUT=/build/out
@@ -51,7 +54,7 @@ stage_bundle() {
     rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig
     bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
         --component native_apps --component vnc_client --component scummvm-arca \
-        --component bluetooth --component wifi --component usb_host
+        --component bluetooth --component wifi --component usb_host --component retro
     rm -rf "$OUT/release"; mkdir -p "$OUT/release"
     local f n=0
     for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig; do

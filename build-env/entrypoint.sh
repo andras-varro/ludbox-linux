@@ -18,7 +18,13 @@ if [ -f /in/repo.bundle ]; then
     git clone -q /in/repo.bundle /build/src
     git -C /build/src checkout -q "${ARCA_COMMIT:?}"
     # LFS-tracked files arrive as pointers in a bundle; run.sh sends the real content.
-    if [ -f /in/lfs.tar ]; then tar -xf /in/lfs.tar -C /build/src; fi
+    if [ -f /in/lfs.tar ]; then
+        tar -xf /in/lfs.tar -C /build/src
+        # The overlaid files differ from the pointer blobs in the index, so `git describe --dirty`
+        # (rootfs/board/arca/post-build.sh, VERSION_ID) and `git status` would call this clean
+        # clone dirty. Tell git not to compare exactly those files; anything else still counts.
+        tar -tf /in/lfs.tar | grep -v '/$' | git -C /build/src update-index --assume-unchanged --stdin
+    fi
 fi
 # The time every embedded timestamp uses: the commit's, so two builds of one commit agree.
 if [ -d /build/src/.git ]; then
