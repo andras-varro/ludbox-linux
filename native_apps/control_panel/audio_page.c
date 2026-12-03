@@ -550,6 +550,13 @@ static void audio_page_run_eq(Framebuffer *fb, TouchInput *touch) {
         gamepad_tick(cp_gamepad(), now);
         if (page_audio_open) audio_pump(&page_audio);
 
+        /* This loop owns the input while the panel is up, so main()'s pointer_update() does not run: without it a mouse click
+         * never becomes a TouchState and the arrow is never drawn (the Pi has no touch screen).  The panel reads only ts. */
+        bool nav = false;
+        for (int i = 0; i < BTN_ID_COUNT; i++)
+            if (in.buttons[i].pressed) nav = true;
+        pointer_update(cp_pointer(), &in, ts.pressed, nav, &ts);
+
         EqPanelEvent ev = eq_panel_input(&p, &ts, &in, now);
         if (ev != EQP_NONE && page_audio_open) {
             audio_set_eq(&page_audio, eq_panel_gains(&p));
@@ -563,11 +570,15 @@ static void audio_page_run_eq(Framebuffer *fb, TouchInput *touch) {
         if (eq_panel_take_dirty(&p)) {
             eq_panel_draw(&p, fb);
             fb_swap(fb);
+            pointer_invalidate(cp_pointer());   /* the full frame lacks the arrow */
         }
+        pointer_paint(cp_pointer(), fb);
         usleep(16000);
     }
     fb_set_bpp(FB_DEVICE, 32);
     touch_drain_events(touch);
+    pointer_drain(cp_pointer());   /* the click that pressed DONE must not replay on the page */
+    pointer_invalidate(cp_pointer());
 }
 
 static void audio_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
