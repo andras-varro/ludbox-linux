@@ -35,6 +35,27 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ---
 
+## Bugs
+
+### B81. The Wi-Fi country does not follow a time zone change until Wi-Fi restarts — open, read from the code 2026-12-02
+
+`device-files/wifi` rewrites the `country=` line of `wpa_supplicant.conf` (from `/opt/games/wifi_country`, which maps the
+time zone) only in `start`, so a time zone changed in the Control Panel leaves the old regulatory domain in force until
+Wi-Fi is switched off and on [inferred from the script; met on a Pi 3 Model B where the zone was changed mid-session]. Fix:
+have the time zone writer restart Wi-Fi when it is on, or have the Wi-Fi page set the country before each connect.
+
+**Done when** a time zone change is followed by `iw reg get` naming the new country with no manual Wi-Fi restart.
+
+### B82. Mix bus test does not start on a Pi 3 — open, reported 2026-12-02, not investigated
+
+Operator report on the first Pi 3 Model B card: the Mix bus test does not start. Plain audio works on the same unit. Start
+from `/var/log/arca/app_stdout.log` and `respawn.log` on the unit; compare with the Pi 400, where it was
+not reported.
+
+**Done when** the test starts and plays on a Pi 3.
+
+---
+
 ## Features
 
 Userspace.
