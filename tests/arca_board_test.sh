@@ -359,6 +359,16 @@ sed 's/ttyS0/ttyAMA0/g' "$PI_INITTAB" > "$T/inittab.ama"
 differs "$PI_INITTAB" "$T/inittab.ama" "getty on ttyAMA0"
 ! console_ok "$CMDLINE" "$T/inittab.ama"; chk "E negative control: a getty on another tty"
 
+# has_quiet FILE: a quiet token. The Pi 3 B Bluetooth UART has no flow control and console output at boot overruns it.
+has_quiet() { tr ' ' '\n' < "$1" | grep -qx quiet; }
+CMDLINE3="$REPO_DIR/rootfs/board/rpi3/boot/cmdline.txt"
+has_quiet "$CMDLINE3"; chk "E the Pi 3 cmdline.txt carries quiet (Bluetooth UART overrun at boot)"
+! has_quiet "$CMDLINE"; chk "E the Pi 4 cmdline.txt does not carry quiet"
+sed 's/ quiet\( \|$\)/\1/' "$CMDLINE3" > "$T/cmdline3.noquiet"
+differs "$CMDLINE3" "$T/cmdline3.noquiet" "Pi 3 cmdline without quiet"
+! has_quiet "$T/cmdline3.noquiet"; chk "E negative control: a Pi 3 cmdline.txt without quiet"
+one_line "$CMDLINE3"; chk "E the Pi 3 cmdline.txt is one line"
+
 # config_ok FILE: 32-bit, our zImage, the UART the console is on.
 config_ok() {
     local l
