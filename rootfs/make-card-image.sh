@@ -571,6 +571,8 @@ licence_docs_install() {
     local root="$1" repo="$2" legal="$3" tag="$4" url="$5" d asset
     d="$root/usr/share/doc/arca-licenses"
     asset="${PRODUCT_STEM}-source-${tag}.tar"
+    # A Pi card's offer is the one make-source-offer.sh --board rpi names, with -rpi on its stem.
+    [ "${BOARD:-rw20}" = rw20 ] || asset="${PRODUCT_STEM}-source-${tag}-rpi.tar"
     mkdir -p "$d" || return 1
     [ -f "$repo/LICENSE.md" ] || { echo "no $repo/LICENSE.md" >&2; return 1; }
     install -m 0644 "$repo/LICENSE.md" "$d/LICENSE.md" || return 1
@@ -766,7 +768,9 @@ if [ -z "$LEGAL" ]; then
     echo "WARNING:         no --legal-info: the package licence texts are NOT on this image. Do not publish it."
 fi
 if [ -n "$SOURCE_TAG" ]; then
-    echo "source offer:    names ${PRODUCT_STEM}-source-${SOURCE_TAG}.tar: publish that file under release $SOURCE_TAG with this image"
+    offer="${PRODUCT_STEM}-source-${SOURCE_TAG}.tar"
+    [ "$BOARD" = rw20 ] || offer="${PRODUCT_STEM}-source-${SOURCE_TAG}-rpi.tar"
+    echo "source offer:    names $offer: publish that file under release $SOURCE_TAG with this image"
 else
     echo "WARNING:         no source tag (--source-tag, or a tagged --bundle): the offer names no source file. Do not publish it."
 fi
