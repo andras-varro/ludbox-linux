@@ -830,6 +830,7 @@ echo ""
 echo "J. board groups: enabled by the board, never by a flag"
 # ═══════════════════════════════════════════════════════════════════════════
 PI_INITTAB="$(printf 'install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc/inittab')"
+PI_BRCMFMAC="$(printf 'install	0644	/etc/modprobe.d/brcmfmac.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/brcmfmac.conf')"
 J=$(arca_provision_board_groups rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J1 rw20 has no board group"
 J=$(arca_provision_board_groups rpi4); JRC=$?
@@ -842,7 +843,8 @@ for b in x86 "" "rw20 rpi4" RPI4; do
     fi
 done
 J=$(arca_provision_plan_board "$RULES" rpi4); JRC=$?
-assert_eq "0:$PI_INITTAB" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab at 0644"
+assert_eq "0:$PI_INITTAB
+$PI_BRCMFMAC" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab and the brcmfmac options, at 0644"
 J=$(arca_provision_plan_board "$RULES" rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J5 the rw20 board plan is empty"
 if arca_provision_plan_board "$RULES" x86 >/dev/null 2>&1; then

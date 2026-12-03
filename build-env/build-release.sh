@@ -80,6 +80,8 @@ pi_kernel() {
     rm -rf "$OUT/kernel-$1"
     bash kernel/rpi4/build-image.sh --board "$1" --work "/build/rw-kbuild-73/$1" \
         --dl /build/br-dl/linux-rpi --out "$OUT/kernel-$1"
+    # build/ and source/ are dangling outside the work tree, the image builder drops them, and a Windows copy-out cannot create symlinks
+    find "$OUT/kernel-$1/modules" -type l -delete
 }
 pi_image() {
     log "image-$1: make-card-image.sh --board $1 (needs --privileged: loop devices)"
