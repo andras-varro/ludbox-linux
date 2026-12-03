@@ -721,8 +721,11 @@ int main(int argc, char *argv[])
 
     TouchInput touch;
     if (touch_init(&touch, touch_dev) < 0) {
-        fprintf(stderr, "audio_mix_test: cannot open %s\n", touch_dev);
-        fb_close(&fb); audio_close(&audio); return 1;
+        /* touch_init() leaves a usable no-touch struct (touch_input.h): a board
+         * with no touchscreen, as a Raspberry Pi has none, runs this tool from
+         * the pad, keyboard and mouse.  Exiting here made the Control Panel's
+         * MIX BUS TEST flash back to the page on every Pi. */
+        fprintf(stderr, "audio_mix_test: no touch at %s, continuing without it\n", touch_dev);
     }
     touch_set_screen_size(&touch, screen_base_width, screen_base_height);
 

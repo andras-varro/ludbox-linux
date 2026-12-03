@@ -35,18 +35,6 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ---
 
-## Bugs
-
-### B82. Mix bus test does not start on a Pi 3 — open, reported 2026-12-02, not investigated
-
-Operator report on the first Pi 3 Model B card: the Mix bus test does not start. Plain audio works on the same unit. Start
-from `/var/log/arca/app_stdout.log` and `respawn.log` on the unit; compare with the Pi 400, where it was
-not reported.
-
-**Done when** the test starts and plays on a Pi 3.
-
----
-
 ## Features
 
 Userspace.
