@@ -64,6 +64,13 @@ bool hw_blank_note_activity(void);
 void hw_blank_keepalive(void);
 void hw_blank_poll(void);
 void hw_blank_set_enabled(bool enabled);
+/* Called after the display is unblanked on a board with no backlight node (a
+ * Pi over HDMI), at the wake and then about once a second for 10 s: the panel
+ * can come back black while /dev/fb0 still holds the frame, and only a write
+ * shows it again (measured on a Pi 3 and a Pi 400: an idle launcher stayed
+ * black except where the mouse pointer repainted).  framebuffer.c registers a
+ * full re-present of the back buffer; NULL unregisters. */
+void hw_blank_set_wake_hook(void (*fn)(void *arg), void *arg);
 
 /**
  * Set individual LED brightness

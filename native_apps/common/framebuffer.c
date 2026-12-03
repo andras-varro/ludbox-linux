@@ -651,6 +651,11 @@ static int fb_surface_setup(Framebuffer *fb, const struct fb_var_screeninfo *vin
     return 0;
 }
 
+/* hardware.c calls this after an HDMI unblank (hw_blank_set_wake_hook): the
+ * back buffer holds the last full frame, so re-present it. */
+static void fb_present_full(Framebuffer *fb);
+static void fb_wake_repaint(void *arg) { fb_present_full((Framebuffer *)arg); }
+
 int fb_init(Framebuffer *fb, const char *device) {
     struct fb_var_screeninfo vinfo;
     struct fb_fix_screeninfo finfo;
@@ -696,12 +701,14 @@ int fb_init(Framebuffer *fb, const char *device) {
     fb_ui_native = fb->native_mode;
 
     if (fb_surface_setup(fb, &vinfo, &finfo, device) < 0) return -1;
+    hw_blank_set_wake_hook(fb_wake_repaint, fb);
     fb_announced = true;
     fb_note = LOG_LEVEL_INFO;   // a later explicit fb_load_bezel() still reports
     return 0;
 }
 
 void fb_close(Framebuffer *fb) {
+    hw_blank_set_wake_hook(NULL, NULL);
     // A native-mode surface goes back to the boot mode on a clean exit (the
     // launcher re-inits right after); a crash is healed by the next fb_init.
     if (fb->native_mode && fb->fd != -1) {

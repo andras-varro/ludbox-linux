@@ -466,11 +466,35 @@ static bool blank_fb(bool dark) {
     return r == 0;
 }
 
+/* The repaint after an HDMI unblank (hardware.h, hw_blank_set_wake_hook).  The
+ * picture can be lost a moment after the unblank, not at it (inferred: the
+ * monitor re-syncs out of standby), so the hook runs at the wake and then once
+ * a second until WAKE_REPAINT_MS has passed, from hw_blank_poll. */
+#define WAKE_REPAINT_MS 10000
+static void    (*wake_hook)(void *) = NULL;
+static void     *wake_hook_arg = NULL;
+static long long wake_at_ms = -1;          /* -1: no repaint window open */
+static long long wake_last_ms = 0;
+
+void hw_blank_set_wake_hook(void (*fn)(void *arg), void *arg) {
+    wake_hook = fn;
+    wake_hook_arg = arg;
+}
+
+static void wake_repaint(long long now) {
+    wake_last_ms = now;
+    if (wake_hook) wake_hook(wake_hook_arg);
+}
+
+static long long blank_now_ms(void);
+
 static void blank_wake_panel(void) {
-    if (hw_backlight_present())
+    if (hw_backlight_present()) {
         hw_set_backlight(100);      /* scaled by the configured level */
-    else
-        blank_fb(false);
+    } else if (blank_fb(false) && blank_dark) {
+        wake_at_ms = blank_now_ms();
+        wake_repaint(wake_at_ms);
+    }
     blank_dark = false;
 }
 
@@ -513,6 +537,10 @@ void hw_blank_poll(void) {
     blank_last_poll_ms = now;
     blank_apply(blank_decide(now - blank_last_in_ms, hw_blank_minutes,
                              blank_dark, false, blank_enabled));
+    if (wake_at_ms >= 0) {
+        if (blank_dark || now - wake_at_ms > WAKE_REPAINT_MS) wake_at_ms = -1;
+        else if (now - wake_last_ms >= 1000) wake_repaint(now);
+    }
 }
 
 bool hw_blank_note_activity(void) {
