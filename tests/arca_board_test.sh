@@ -359,14 +359,21 @@ sed 's/ttyS0/ttyAMA0/g' "$PI_INITTAB" > "$T/inittab.ama"
 differs "$PI_INITTAB" "$T/inittab.ama" "getty on ttyAMA0"
 ! console_ok "$CMDLINE" "$T/inittab.ama"; chk "E negative control: a getty on another tty"
 
-# has_quiet FILE: a quiet token. The Pi 3 B Bluetooth UART has no flow control and console output at boot overruns it.
-has_quiet() { tr ' ' '\n' < "$1" | grep -qx quiet; }
+# console_level FILE: the console loglevel the command line sets; the last quiet (4) or loglevel=N wins.
+# errors_off_console FILE: that level is 3 or lower, so KERN_ERR lines stay off the console. The Pi 3 B Bluetooth
+# UART has no flow control, and console output overruns it: at boot, and at a pad's connect, whose HID probe
+# failures are KERN_ERR.
+console_level() { tr ' ' '\n' < "$1" | sed -n 's/^quiet$/4/p; s/^loglevel=\([0-9]*\)$/\1/p' | tail -n 1; }
+errors_off_console() { local l; l=$(console_level "$1"); [ -n "$l" ] && [ "$l" -le 3 ]; }
 CMDLINE3="$REPO_DIR/rootfs/board/rpi3/boot/cmdline.txt"
-has_quiet "$CMDLINE3"; chk "E the Pi 3 cmdline.txt carries quiet (Bluetooth UART overrun at boot)"
-! has_quiet "$CMDLINE"; chk "E the Pi 4 cmdline.txt does not carry quiet"
-sed 's/ quiet\( \|$\)/\1/' "$CMDLINE3" > "$T/cmdline3.noquiet"
-differs "$CMDLINE3" "$T/cmdline3.noquiet" "Pi 3 cmdline without quiet"
-! has_quiet "$T/cmdline3.noquiet"; chk "E negative control: a Pi 3 cmdline.txt without quiet"
+errors_off_console "$CMDLINE3"; chk "E the Pi 3 cmdline.txt keeps errors off the console (Bluetooth UART overrun)"
+[ -z "$(console_level "$CMDLINE")" ]; chk "E the Pi 4 cmdline.txt leaves the console level alone"
+sed 's/ loglevel=3//' "$CMDLINE3" > "$T/cmdline3.quietonly"
+differs "$CMDLINE3" "$T/cmdline3.quietonly" "Pi 3 cmdline with quiet only"
+! errors_off_console "$T/cmdline3.quietonly"; chk "E negative control: a Pi 3 cmdline.txt with quiet only (level 4)"
+sed 's/ quiet loglevel=3/ loglevel=3 quiet/' "$CMDLINE3" > "$T/cmdline3.order"
+differs "$CMDLINE3" "$T/cmdline3.order" "Pi 3 cmdline with quiet after loglevel=3"
+! errors_off_console "$T/cmdline3.order"; chk "E negative control: quiet after loglevel=3 wins (level 4)"
 one_line "$CMDLINE3"; chk "E the Pi 3 cmdline.txt is one line"
 
 # config_ok FILE: 32-bit, our zImage, the UART the console is on.
