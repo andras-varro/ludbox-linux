@@ -48,7 +48,7 @@ card image that is not our own code (our own code is the repo archive inside it)
   --rev <commit>          commit whose tree is archived (default HEAD); a tag predating a fix to
                           this script: run the fixed script with --rev <tag>
   --board <id>            rw20 (default), rpi4 or rpi3: which card the offer is for. rw20 carries
-                          linux 7.3.4 and U-Boot; a Pi carries linux-rpi and rpi-firmware instead
+                          linux 7.3.4 and U-Boot; a Pi carries linux-rpi and rpi-firmware instead; a Pi offer is named <product>-source-<tag>-rpi and serves both Pi cards
   --image <file>          a file of the image the source belongs to; its md5 is recorded
                           (repeatable: MLO, u-boot.img, uImage-system, rootfs.tar, the .img)
   --allow-dev             development build: accept a dirty tree or an unpushed commit. The
@@ -162,6 +162,7 @@ BR_FILELIST="$(dirname "$LEGAL")/build/packages-file-list.txt"
 
 # ── assemble ────────────────────────────────────────────────────────────────
 NAME="${PRODUCT_STEM}-source-${TAG}"
+[ "$BOARD" = rw20 ] || NAME="${NAME}-rpi"   # one Pi offer: rpi3 and rpi4 emit the same components
 [ "$DIRTY" -eq 0 ] || NAME="${NAME}-dev"
 STAGE="$OUT_ABS/$NAME"
 rm -rf "$STAGE" "$OUT_ABS/$NAME.tar" "$OUT_ABS/$NAME.tar.sha256"
