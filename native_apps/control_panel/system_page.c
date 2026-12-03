@@ -355,6 +355,11 @@ static void apply_zone(Config *cfg) {
         cp_status("ZONE SET, TIMEZONE FILE FAILED", false);
     } else {
         cp_status("TIMEZONE SET", true);
+        /* The Wi-Fi regulatory domain follows the zone; the script is a no-op with Wi-Fi off. */
+        if (access("/etc/init.d/wifi", X_OK) == 0) {
+            char *const wargv[] = { "/etc/init.d/wifi", "country", NULL };
+            (void)run_cmd(wargv);
+        }
     }
     unsetenv("TZ");
     tzset();

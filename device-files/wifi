@@ -11,7 +11,7 @@
 #
 # /etc/wpa_supplicant/wpa_supplicant.conf (0600) is a fixed header plus the network blocks
 # wpa_supplicant itself writes (update_config=1 + SAVE_CONFIG over the control socket), so
-# no other code writes a PSK. start rewrites only the country= line, from
+# no other code writes a PSK. start (and the country verb, after a time zone change) rewrites only the country= line, from
 # /opt/games/wifi_country (timezone to ISO code; 00, the world domain, when it is absent or
 # prints anything but two capitals).
 #
@@ -154,6 +154,20 @@ do_start() {
   return 0
 }
 
+# Re-derive country= from the current time zone and make the running wpa_supplicant adopt it:
+# SIGHUP is its reconfigure (re-reads the file, pushes a changed country to the driver). Does
+# nothing when Wi-Fi is off or not running; the Control Panel calls it after a time zone change.
+do_country() {
+  enabled || return 0
+  pids=$(exe_pids wpa_supplicant)
+  [ -n "$pids" ] || return 0
+  write_conf || { log "cannot write $WPA_CONF"; return 1; }
+  # shellcheck disable=SC2086 # one word per PID
+  kill -HUP $pids 2>/dev/null
+  log "country $(country)"
+  return 0
+}
+
 do_stop() {
   if [ -f "$WATCHPID" ]; then
     kill "$(cat "$WATCHPID")" 2>/dev/null
@@ -171,6 +185,7 @@ case "$1" in
   start) do_start ;;
   stop) do_stop ;;
   restart) do_stop; do_start ;;
+  country) do_country ;;
   status)
     if [ -n "$(exe_pids wpa_supplicant)" ]; then
       echo "wpa_supplicant running (pid $(exe_pids wpa_supplicant))"
@@ -178,6 +193,6 @@ case "$1" in
       echo "wpa_supplicant not running"
       exit 1
     fi ;;
-  *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+  *) echo "Usage: $0 {start|stop|restart|status|country}" >&2; exit 1 ;;
 esac
 exit 0
