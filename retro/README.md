@@ -163,6 +163,8 @@ menu (Left/Right or OK: eject, select, insert). The grouping is data: a plain `.
 per line (`#` lines ignored). The picker lists the playlist as one game and **hides the files any `.m3u` in that folder names**; `m3u` must be in
 `exts=` of a system whose core loads playlists. Playlists name copyrighted content, so they live on the device only.
 
+**Picker lists** (`native_apps/retro_picker/retro_lists.c`; the user how-to is in `MANUAL.md`, section Retro). `/home/root/data/retro/favourites` and `/home/root/data/retro/recent` hold one `<system id><TAB><file>` line per game; `recent` keeps the last 20 launched, newest first, and favourites are shown sorted by title. An entry whose file or system is missing is hidden but kept, so it returns when the card or core does. The last view is stored in `/home/root/data/retro/last-view`, with the keys `fav`, `recent`, `all` or a system id. The backup item `retro/backup.d/retro-lists.item` carries `favourites` and `recent` (`unit=no`, `secret=no`, `reboot=no`). The search text is not stored. Because a USB keyboard types into the search field, the picker no longer reads W/A/S/D or Space as pad buttons from a keyboard.
+
 ### How core options are applied
 
 `native_apps/retro/retro_main.c` (header comment, `builtin_defaults[]`, `add_ovr`, `ovr_get`) builds one option set per run from these layers, **last wins**:

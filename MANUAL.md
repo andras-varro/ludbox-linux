@@ -617,15 +617,24 @@ Plays games of older consoles and computers through emulators. No games or BIOS 
 
 Every option of every emulator, and a settings file for all games of one emulator: [retro/README.md](retro/README.md) (developer detail).
 
-![Retro game list](docs/manual/retro-list.png)
+![Retro game list: All games, with the empty search field above the list](docs/manual/retro-list.png)
+
+**Favourites and Recent.** The title drop-down lists Favourites and Recent (each only once it has a game), All games, then each system. Hold a game row for about half a second (touch), or hold Enter or A (or X), to add it to Favourites or take it off again; a message strip says which. A short press starts the game. Favourites are sorted by title; Recent holds the last 20 games you started, newest first. A favourite shows a `*` in the row (`* <System>` in All games and Recent). The list reopens on the view you left. Developer detail: [retro/README.md](retro/README.md).
+
+![Retro Favourites view with one game](docs/manual/retro-favourites.png)
+
+**Search.** The field above the list narrows the current view to games whose title contains what you type (capitals do not matter). It stays when you change view and is cleared when the Retro list starts again. Touch: tap the field, type on the on-screen keyboard, OK; X clears it. USB keyboard: just type; Backspace deletes (on an empty search it leaves, as before), and Esc clears the search first. Typing searches, so W/A/S/D and Space do not act as pad buttons in this list: use the arrows and Enter. Pad: Up from the first row goes to the field, Up again opens the drop-down, A on the field opens the keyboard, Right then A clears. "NO MATCHES" shows when nothing fits.
+
+![Retro search for "run" narrowing the list](docs/manual/retro-search.png)
 
 | Control | What it does | Only with |
 |---|---|---|
-| Game row | Tap (or tap the cursor row again) to start; drag scrolls | |
-| Title | System drop-down | |
+| Game row | Tap (or tap the cursor row again) to start; hold to add or remove a favourite; drag scrolls | |
+| Title | View drop-down | |
+| Search field | Tap for the keyboard; X clears | |
 | Up / Down, Left/Right or PgUp/PgDn | Cursor; page | keyboard, pad |
 | RB/LB, Tab/Shift+Tab | Next or previous view | keyboard, pad |
-| Enter, Space, A, X | Start the game | keyboard, pad |
+| Enter, A, X | Start the game (on release); hold to add or remove a favourite | keyboard, pad |
 | Esc, Backspace, B, Start, Select | Close the drop-down, else leave | keyboard, pad |
 
 ![Retro pause menu](docs/manual/retro-pause.png)

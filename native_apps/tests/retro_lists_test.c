@@ -1,0 +1,96 @@
+/* Host regression for retro_picker/retro_lists.c, the Favourites and Recent lists.
+ *
+ *   cd native_apps && gcc -Wall -Wextra -I retro_picker -o build/retro_lists_test \
+ *       tests/retro_lists_test.c retro_picker/retro_lists.c && ./build/retro_lists_test
+ *
+ *   A  toggle: add appends, a second toggle removes, other entries keep their order
+ *   B  push_front: newest first, a replay moves to the front without a duplicate, max trims the oldest
+ *   C  save + load round trip, and the save leaves no .tmp behind
+ *   D  load skips malformed lines (no TAB, empty field, over-long) and duplicates
+ *   E  a missing file loads as an empty list
+ */
+#include "retro_lists.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int fails, checks;
+
+static void check(int ok, const char *what)
+{
+    checks++;
+    if (!ok) { fails++; printf("FAIL: %s\n", what); }
+}
+
+static int is(const RlList *l, int i, const char *sys, const char *file)
+{
+    return i < l->n && !strcmp(l->e[i].sys, sys) && !strcmp(l->e[i].file, file);
+}
+
+int main(void)
+{
+    char dir[] = "/tmp/retro_lists_XXXXXX";
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
+    char path[256], tmp[300];
+    snprintf(path, sizeof path, "%s/favourites", dir);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+
+    /* A */
+    RlList f = {0};
+    check(rl_toggle(&f, "c64", "/r/c64/a.d64") == 1, "A toggle adds");
+    check(rl_toggle(&f, "nes", "/r/nes/b.nes") == 1, "A second add");
+    check(rl_toggle(&f, "c64", "-") == 1, "A a no-content entry is a game too");
+    check(f.n == 3 && is(&f, 0, "c64", "/r/c64/a.d64") && is(&f, 2, "c64", "-"), "A appended in order");
+    check(rl_toggle(&f, "c64", "/r/c64/a.d64") == 0 && f.n == 2, "A second toggle removes");
+    check(is(&f, 0, "nes", "/r/nes/b.nes") && is(&f, 1, "c64", "-"), "A the others keep their order");
+    check(rl_find(&f, "nes", "/r/c64/a.d64") == -1, "A find matches system AND path");
+
+    /* B */
+    RlList r = {0};
+    rl_push_front(&r, "c64", "a", 3);
+    rl_push_front(&r, "nes", "b", 3);
+    rl_push_front(&r, "snes", "c", 3);
+    check(r.n == 3 && is(&r, 0, "snes", "c") && is(&r, 2, "c64", "a"), "B newest first");
+    rl_push_front(&r, "c64", "a", 3);
+    check(r.n == 3 && is(&r, 0, "c64", "a") && is(&r, 1, "snes", "c") && is(&r, 2, "nes", "b"),
+          "B a replay moves to the front, no duplicate");
+    rl_push_front(&r, "gb", "d", 3);
+    check(r.n == 3 && is(&r, 0, "gb", "d") && rl_find(&r, "nes", "b") == -1, "B max drops the oldest");
+
+    /* C */
+    check(rl_save(&f, path) == 0, "C save");
+    check(access(tmp, F_OK) != 0, "C no .tmp left");
+    RlList g = {0};
+    check(rl_load(&g, path) == 2 && is(&g, 0, "nes", "/r/nes/b.nes") && is(&g, 1, "c64", "-"), "C round trip");
+
+    /* D */
+    FILE *w = fopen(path, "w");
+    fprintf(w, "no-tab-line\n\t/empty/sys\nc64\t\nnes\t/ok/one\r\nnes\t/ok/one\nsnes\t");
+    for (int i = 0; i < RL_FILE_MAX + 20; i++) fputc('x', w);
+    fprintf(w, "\ngb\t/ok/two\n");
+    fclose(w);
+    check(rl_load(&g, path) == 2 && is(&g, 0, "nes", "/ok/one") && is(&g, 1, "gb", "/ok/two"),
+          "D malformed, over-long and duplicate lines skipped, CRLF accepted");
+
+    /* E */
+    unlink(path);
+    check(rl_load(&g, path) == 0 && g.n == 0, "E missing file = empty list");
+
+    /* F */
+    check(rl_title_match("Super Mario Bros", "") == 1, "F empty query matches");
+    check(rl_title_match("Super Mario Bros", NULL) == 1, "F NULL query matches");
+    check(rl_title_match("Super Mario Bros", "mario") == 1, "F lower-case query, mixed-case title");
+    check(rl_title_match("super mario bros", "MARIO") == 1, "F upper-case query, lower-case title");
+    check(rl_title_match("Super Mario Bros", "o b") == 1, "F substring across a space");
+    check(rl_title_match("Super Mario Bros", "luigi") == 0, "F no match");
+    check(rl_title_match("Mario", "Mario Bros") == 0, "F query longer than title");
+    check(rl_title_match("", "a") == 0, "F empty title, non-empty query");
+    check(rl_title_match("Zelda", "z") == 1 && rl_title_match("Zelda", "a") == 1, "F first and last character");
+
+    rl_free(&f); rl_free(&r); rl_free(&g);
+    rmdir(dir);
+    printf("retro_lists_test: %d/%d checks passed\n", checks - fails, checks);
+    return fails ? 1 : 0;
+}

@@ -3,10 +3,17 @@
  * runs the libretro frontend `retro` on the chosen game and comes back to the
  * list when it exits.
  *
- * Screen: the common top bar (X exits) whose title is a drop-down: "All games"
- * plus one entry per installed system.  The list below shows the chosen view
- * (in All games each row carries its system name as a right-aligned detail).
+ * Screen: the common top bar (X exits) whose title is a drop-down: "Favourites",
+ * "Recent", "All games", then one entry per installed system.  The list below
+ * shows the chosen view (outside a system view each row carries its system name
+ * as a right-aligned detail; a favourite's detail starts with "*").
  * The last view is kept in <data>/last-view and restored on the next start.
+ *
+ * Favourites and Recent are lists of games (retro_lists.h) in <data>/favourites
+ * and <data>/recent.  Recent is the last RL_RECENT_MAX games started, newest
+ * first; Favourites is sorted by title.  A listed game whose system or file is
+ * gone (a USB stick out) is not shown and stays in the file.  Each view is in the
+ * drop-down only while it shows a game: an empty view is left out, not greyed.
  *
  * Systems are DATA, not code: one INI-like file per system in
  * <data>/systems/<id>.sys (default data dir /home/root/data/retro):
@@ -29,8 +36,10 @@
  * Input: touch (tap a row, drag to scroll, tap the title for the drop-down, X to
  * exit); keyboard and pad: Up/Down move (Up on the first row opens the drop-down),
  * Left/Right and PgUp/PgDn page, RB/LB or Tab/Shift+Tab cycle the views,
- * Enter/Space/A/X launch, Esc/Backspace/B/Start/Select close the drop-down if
- * open, else exit.  B never launches.
+ * Enter/Space/A/X launch on release, Esc/Backspace/B/Start/Select close the
+ * drop-down if open, else exit.  B never launches.  A row held LONG_PRESS_MS
+ * (finger or mouse button still on it, or Enter/Space/A/X held) adds the game to
+ * Favourites or takes it out, and launches nothing.
  *
  * Launch model mirrors app_launcher: release pad, touch and framebuffer, fork +
  * exec, waitpid, restore 32bpp, re-open everything, swallow the keys still held.
@@ -48,6 +57,10 @@
 #include "../common/top_bar.h"
 #include "../common/top_pick.h"
 #include "../common/board.h"
+#include "../common/keyboard.h"
+#include "../common/focus_ring.h"
+#include "../common/term_keymap.h"
+#include "retro_lists.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -67,6 +80,7 @@
 #define DEFAULT_BIN  "/opt/games/retro"
 #define MAX_SYSTEMS  32
 #define RETURN_COOLDOWN_MS 500
+#define LONG_PRESS_MS 600       /* a row held this long toggles its favourite */
 
 typedef struct {
     char id[32], name[48], core[256], corepath[400], exts[96], opts[256], roms[256], video[16];
@@ -79,9 +93,19 @@ typedef struct { char file[600]; char title[256]; int sys; } Game;   /* sys: ind
 
 static System  g_sys[MAX_SYSTEMS];
 static int     g_nsys;
-static Game   *g_games;
+static Game   *g_games;                /* the rows shown: g_full filtered by g_query */
 static int     g_ngames;
-static int     g_view;                 /* 0 = All games, n = g_sys[n - 1] */
+static Game   *g_full;                 /* the whole current view */
+static int     g_nfull;
+#define SEARCH_MAX 40
+static char    g_query[SEARCH_MAX + 1];   /* the search text; kept across views, not saved */
+static int     g_sfocus;               /* pad/keyboard focus: 0 the list, 1 the search field, 2 its clear box */
+enum { VK_FAV, VK_RECENT, VK_ALL, VK_SYS };
+typedef struct { int kind, sys; } View;  /* sys: index into g_sys for VK_SYS */
+static View    g_views[MAX_SYSTEMS + 3];
+static int     g_nviews;
+static int     g_view;                 /* index into g_views */
+static RlList  g_fav, g_recent;
 static char    g_data[200] = DEFAULT_DATA;
 static char    g_bin[200]  = DEFAULT_BIN;
 static char    g_msg[80];
@@ -197,7 +221,26 @@ static int cmp_game(const void *a, const void *b)
     return strcasecmp(((const Game *)a)->title, ((const Game *)b)->title);
 }
 
-static void free_games(void) { free(g_games); g_games = NULL; g_ngames = 0; }
+static void free_games(void) { free(g_games); free(g_full); g_games = g_full = NULL; g_ngames = g_nfull = 0; }
+
+/* g_games = the rows of g_full whose title holds g_query (every row for an empty query). */
+static void refilter(void)
+{
+    free(g_games);
+    g_games = g_nfull ? malloc((size_t)g_nfull * sizeof *g_games) : NULL;
+    g_ngames = 0;
+    for (int i = 0; g_games && i < g_nfull; i++)
+        if (rl_title_match(g_full[i].title, g_query)) g_games[g_ngames++] = g_full[i];
+}
+
+/* build_view has filled g_games with the whole view: keep it as g_full and filter. */
+static void filter_built(void)
+{
+    g_full = g_games;
+    g_nfull = g_ngames;
+    g_games = NULL;
+    refilter();
+}
 
 /* Is `name` listed by a .m3u playlist in dir?  A playlist is one game with several
  * disks/sides; the disks it lists are not offered on their own (the playlist is).
@@ -318,8 +361,10 @@ static void load_systems(void)
 }
 
 /* ── views ──────────────────────────────────────────────────────────────── */
-/* View 0 is "All games"; view n >= 1 is g_sys[n - 1].  The choice is kept in
- * <data>/last-view (the system id, or "all") and restored on the next start. */
+/* g_views is rebuilt by build_views() whenever a list changes: Favourites and
+ * Recent first, each only while it shows a game, then All games, then the
+ * systems.  The choice is kept in <data>/last-view ("fav", "recent", "all" or
+ * the system id) and restored on the next start. */
 
 static int cmp_game_all(const void *a, const void *b)
 {
@@ -328,11 +373,94 @@ static int cmp_game_all(const void *a, const void *b)
     return c ? c : strcasecmp(g_sys[x->sys].name, g_sys[y->sys].name);
 }
 
-/* Fill g_games for view v.  "nogame" entries (BASIC...) belong to their own system view only. */
+static void list_path(char *p, size_t n, const char *name) { snprintf(p, n, "%s/%s", g_data, name); }
+
+/* A game's name in a list: its content path, "-" for the no-content entry. */
+static const char *list_file(const Game *g) { return g->file[0] ? g->file : "-"; }
+
+/* The Game a list entry names, titled as scan_games titles it (a file in the
+ * system's roms dir by its name without the extension, a file in a game folder
+ * by the folder).  0 when its system is not installed or its file is gone. */
+static int entry_game(const RlEntry *e, Game *out)
+{
+    int s = -1;
+    for (int i = 0; i < g_nsys && s < 0; i++) if (!strcmp(g_sys[i].id, e->sys)) s = i;
+    if (s < 0) return 0;
+    memset(out, 0, sizeof *out);
+    out->sys = s;
+    if (!strcmp(e->file, "-")) {
+        if (!g_sys[s].nogame[0]) return 0;
+        copy_str(out->title, sizeof out->title, g_sys[s].nogame);
+        return 1;
+    }
+    if (access(e->file, R_OK) != 0) return 0;
+    copy_str(out->file, sizeof out->file, e->file);
+    char dir[RL_FILE_MAX];
+    copy_str(dir, sizeof dir, e->file);
+    char *slash = strrchr(dir, '/');
+    const char *base = slash ? slash + 1 : dir;
+    if (slash) *slash = 0;
+    if (slash && strcmp(dir, g_sys[s].roms) != 0) {          /* a game folder: its name */
+        char *up = strrchr(dir, '/');
+        copy_str(out->title, sizeof out->title, up ? up + 1 : dir);
+    } else {
+        copy_str(out->title, sizeof out->title, base);
+        char *dot = strrchr(out->title, '.');
+        if (dot && dot != out->title) *dot = 0;
+    }
+    return 1;
+}
+
+/* Fill g_games from a list (append order); returns the count. */
+static int games_from_list(const RlList *l, Game **out)
+{
+    Game *arr = l->n ? malloc((size_t)l->n * sizeof *arr) : NULL;
+    int n = 0;
+    for (int i = 0; arr && i < l->n; i++) if (entry_game(&l->e[i], &arr[n])) n++;
+    if (out) *out = arr; else free(arr);
+    return n;
+}
+
+static void build_views(void)
+{
+    g_nviews = 0;
+    if (games_from_list(&g_fav, NULL) > 0)    g_views[g_nviews++] = (View){ VK_FAV, -1 };
+    if (games_from_list(&g_recent, NULL) > 0) g_views[g_nviews++] = (View){ VK_RECENT, -1 };
+    g_views[g_nviews++] = (View){ VK_ALL, -1 };
+    for (int i = 0; i < g_nsys; i++) g_views[g_nviews++] = (View){ VK_SYS, i };
+}
+
+static const char *view_key(int v)
+{
+    switch (g_views[v].kind) {
+    case VK_FAV:    return "fav";
+    case VK_RECENT: return "recent";
+    case VK_ALL:    return "all";
+    default:        return g_sys[g_views[v].sys].id;
+    }
+}
+
+/* The view with this key, else All games. */
+static int find_view(const char *key)
+{
+    int all = 0;
+    for (int v = 0; v < g_nviews; v++) {
+        if (!strcmp(view_key(v), key)) return v;
+        if (g_views[v].kind == VK_ALL) all = v;
+    }
+    return all;
+}
+
+/* Fill g_games for view v.  "nogame" entries (BASIC...) belong to their own
+ * system view, and to Favourites and Recent when put there. */
 static void build_view(int v)
 {
     free_games();
-    if (v == 0) {
+    int kind = g_views[v].kind;
+    if (kind == VK_FAV || kind == VK_RECENT) {
+        g_ngames = games_from_list(kind == VK_FAV ? &g_fav : &g_recent, &g_games);
+        if (kind == VK_FAV && g_ngames > 1) qsort(g_games, (size_t)g_ngames, sizeof *g_games, cmp_game_all);
+    } else if (kind == VK_ALL) {
         for (int i = 0; i < g_nsys; i++) {
             Game *a = NULL;
             int n = scan_games(&g_sys[i], i, &a);
@@ -347,51 +475,69 @@ static void build_view(int v)
         }
         if (g_ngames > 1) qsort(g_games, (size_t)g_ngames, sizeof *g_games, cmp_game_all);
     } else {
-        g_ngames = scan_games(&g_sys[v - 1], v - 1, &g_games);
-        add_nogame(&g_sys[v - 1], v - 1);
+        int s = g_views[v].sys;
+        g_ngames = scan_games(&g_sys[s], s, &g_games);
+        add_nogame(&g_sys[s], s);
     }
+    filter_built();
 }
-
-static void view_path(char *p, size_t n) { snprintf(p, n, "%s/last-view", g_data); }
 
 static void save_view(void)
 {
     char p[260];
-    view_path(p, sizeof p);
+    list_path(p, sizeof p, "last-view");
     FILE *f = fopen(p, "w");
     if (!f) return;
-    fprintf(f, "%s\n", g_view > 0 ? g_sys[g_view - 1].id : "all");
+    fprintf(f, "%s\n", view_key(g_view));
     fclose(f);
 }
 
 static int load_view(void)
 {
     char p[260], line[64] = "";
-    view_path(p, sizeof p);
+    list_path(p, sizeof p, "last-view");
     FILE *f = fopen(p, "r");
-    if (!f) return 0;
-    if (!fgets(line, sizeof line, f)) line[0] = 0;
-    fclose(f);
-    char *id = trim(line);
-    for (int i = 0; i < g_nsys; i++) if (!strcmp(id, g_sys[i].id)) return i + 1;
-    return 0;
+    if (f) {
+        if (!fgets(line, sizeof line, f)) line[0] = 0;
+        fclose(f);
+    }
+    return find_view(trim(line));
 }
 
-static const char *view_name(int v) { return v == 0 ? "All games" : g_sys[v - 1].name; }
+static const char *view_name(int v)
+{
+    switch (g_views[v].kind) {
+    case VK_FAV:    return "Favourites";
+    case VK_RECENT: return "Recent";
+    case VK_ALL:    return "All games";
+    default:        return g_sys[g_views[v].sys].name;
+    }
+}
 
 /* ── list and drop-down sources ─────────────────────────────────────────── */
 
 static int game_count(void *c) { (void)c; return g_ngames; }
 
+static int is_fav(const Game *g) { return rl_find(&g_fav, g_sys[g->sys].id, list_file(g)) >= 0; }
+
 static void game_row(void *c, int i, LvRow *out)
 {
     (void)c;
-    out->title = g_games[i].title;
+    static char detail[16][64];                 /* a ring: the rows of one draw each keep their own */
+    static int  slot;
+    const Game *g = &g_games[i];
+    int kind = g_views[g_view].kind;
+    bool star = kind != VK_FAV && is_fav(g);
+    out->title = g->title;
     out->glyph = LV_GLYPH_FILE;
-    if (g_view == 0) out->detail = g_sys[g_games[i].sys].name;   /* All games: say which system */
+    if (kind == VK_SYS && !star) return;
+    char *d = detail[slot++ % 16];
+    if (kind == VK_SYS) snprintf(d, 64, "*");                                  /* the system is in the title */
+    else snprintf(d, 64, "%s%s", star ? "* " : "", g_sys[g->sys].name);        /* say which system */
+    out->detail = d;
 }
 
-static int         pick_count(void *c) { (void)c; return g_nsys + 1; }
+static int         pick_count(void *c) { (void)c; return g_nviews; }
 static const char *pick_name(void *c, int i) { (void)c; return view_name(i); }
 
 
@@ -410,6 +556,7 @@ static int dev_open(Dev *d)
         touch_drain_events(&d->touch);
     }
     gamepad_init(&d->gp);
+    gamepad_text_entry(&d->gp, true);     /* typed keys reach the search field (gamepad_take_keys) */
     pointer_init(&d->ptr);        /* after touch_init: SCREEN_SAFE_* */
     return 0;
 }
@@ -525,14 +672,67 @@ static TpExt pick_ext(void)
     return te;
 }
 
-/* Bar and list against the live screen: call after fb_init() + touch_init() and after every dev_open(). */
+static UiRect   g_sr;           /* the search field, clear box included */
+
+/* Bar, search field and list against the live screen: call after fb_init() + touch_init() and after every dev_open(). */
 static void layout(void)
 {
     g_bar.title = g_nsys ? view_name(g_view) : "RETRO";
     g_bar.title_extra = g_nsys ? TP_EXTRA : 0;
     top_bar_layout(&g_bar);
     int top = g_bar.L.bottom + 7, bot = SCREEN_SAFE_BOTTOM - MSG_H;
+    int sh = fb_ui_pc(36);
+    g_sr = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, sh };
+    top += sh + fb_ui_pc(6);
     g_lv.rect = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, bot - top };
+}
+
+/* 1 = the text part of the search field, 2 = its clear box (shown only with a query), 0 = neither. */
+static int search_hit(int x, int y)
+{
+    const UiRect *r = &g_sr;
+    if (x < r->x || x >= r->x + r->w || y < r->y || y >= r->y + r->h) return 0;
+    if (g_query[0] && x >= r->x + r->w - r->h) return 2;
+    return 1;
+}
+
+static void draw_search(Framebuffer *fb)
+{
+    const UiRect *r = &g_sr;
+    int sh = r->h, sc = fb_ui_text(2), cw = 6 * sc, ty = r->y + (sh - 7 * sc) / 2, tx = r->x + fb_ui_pc(10);
+    fb_fill_rect(fb, r->x, r->y, r->w, sh, RGB(36, 38, 56));
+    fb_draw_rect(fb, r->x, r->y, r->w, sh, RGB(90, 95, 130));
+    if (g_query[0]) {
+        int room = (r->w - sh - fb_ui_pc(20)) / cw, n = (int)strlen(g_query);
+        fb_draw_text(fb, tx, ty, g_query + (n > room && room > 0 ? n - room : 0), COLOR_WHITE, sc);
+        fb_draw_rect(fb, r->x + r->w - sh, r->y, sh, sh, RGB(90, 95, 130));
+        text_draw_centered(fb, r->x + r->w - sh / 2, r->y + sh / 2, "X", COLOR_ORANGE, sc);
+    } else {
+        fb_draw_text(fb, tx, ty, "SEARCH", RGB(130, 134, 160), sc);
+    }
+    if (g_sfocus == 1) ui_focus_ring(fb, r->x, r->y, g_query[0] ? r->w - sh : r->w, sh, 0, false);
+    if (g_sfocus == 2) ui_focus_ring(fb, r->x + r->w - sh, r->y, sh, sh, 0, false);
+}
+
+/* The query changed: refilter the current view and put the list back on its first row. */
+static void query_changed(void)
+{
+    refilter();
+    lv_reset(&g_lv);
+    lv_sync(&g_lv);
+    if (!g_query[0] && g_sfocus == 2) g_sfocus = 1;
+}
+
+/* The on-screen keyboard edits the query (it applies on OK). */
+static void edit_query(Dev *d)
+{
+    char buf[SEARCH_MAX + 1];
+    copy_str(buf, sizeof buf, g_query);
+    int r = keyboard_enter(&d->fb, &d->touch, &d->gp, "SEARCH", buf, SEARCH_MAX, KB_LAYOUT_FULL);
+    gamepad_text_entry(&d->gp, true);                 /* the keyboard switched it off */
+    if (r == KB_RESULT_OK) { copy_str(g_query, sizeof g_query, buf); query_changed(); }
+    touch_drain_events(&d->touch);
+    pointer_drain(&d->ptr);
 }
 
 static UiRect head_rect(void)
@@ -570,12 +770,60 @@ static void set_view(Dev *d, int v)
     layout();
 }
 
+/* A list changed: rebuild the drop-down, stay in the view (All games if it
+ * just emptied) and keep the cursor on game `at` (a row of the current list),
+ * else on the same row number. */
+static void lists_changed(Dev *d, int at)
+{
+    Game cur;
+    int have = at >= 0 && at < g_ngames;
+    if (have) cur = g_games[at];
+    char key[40];
+    copy_str(key, sizeof key, view_key(g_view));
+    int kind = g_views[g_view].kind;
+    build_views();
+    g_view = find_view(key);
+    if (kind == VK_FAV || kind == VK_RECENT || strcmp(view_key(g_view), key) != 0) {
+        loading_frame(d);
+        build_view(g_view);
+        lv_reset(&g_lv);
+        lv_sync(&g_lv);
+        int to = at;
+        for (int i = 0; have && i < g_ngames; i++)
+            if (g_games[i].sys == cur.sys && !strcmp(g_games[i].file, cur.file)) { to = i; break; }
+        if (g_ngames) lv_move_to(&g_lv, to < 0 ? 0 : to >= g_ngames ? g_ngames - 1 : to);
+    }
+    save_view();
+    layout();
+}
+
+static void toggle_fav(Dev *d, int i)
+{
+    const Game *g = &g_games[i];
+    int r = rl_toggle(&g_fav, g_sys[g->sys].id, list_file(g));
+    char p[260];
+    list_path(p, sizeof p, "favourites");
+    if (r < 0 || rl_save(&g_fav, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE FAVOURITES");
+    else snprintf(g_msg, sizeof g_msg, r ? "ADDED TO FAVOURITES" : "REMOVED FROM FAVOURITES");
+    g_msg_ms = get_time_ms();
+    lists_changed(d, i);
+}
+
+static void record_recent(const Game *g)
+{
+    char p[260];
+    list_path(p, sizeof p, "recent");
+    if (rl_push_front(&g_recent, g_sys[g->sys].id, list_file(g), RL_RECENT_MAX) == 0)
+        rl_save(&g_recent, p);
+}
+
 static void draw_screen(Dev *d, uint32_t now)
 {
     Framebuffer *fb = &d->fb;
     fb_clear(fb, COLOR_BG);
     lv_sync(&g_lv);
-    lv_draw(fb, &g_lv, g_nsys ? "NO GAMES FOUND" : "NO SYSTEMS INSTALLED");
+    lv_draw(fb, &g_lv, !g_nsys ? "NO SYSTEMS INSTALLED" : (g_query[0] && g_nfull) ? "NO MATCHES" : "NO GAMES FOUND");
+    draw_search(fb);
     top_bar_draw(fb, &g_bar);
     if (g_nsys) tp_draw_arrow(fb, g_bar.L.title_x, g_bar.L.title_w, g_bar.L.top, g_bar.L.h);
     if (g_msg[0] && now - g_msg_ms < 8000)
@@ -619,12 +867,21 @@ int main(int argc, char **argv)
 
     load_systems();
     printf("retro_picker: %d system(s) from %s/systems\n", g_nsys, g_data);
+    char lp[260];
+    list_path(lp, sizeof lp, "favourites");
+    rl_load(&g_fav, lp);
+    list_path(lp, sizeof lp, "recent");
+    rl_load(&g_recent, lp);
+    build_views();
     g_view = load_view();
     build_view(g_view);
     lv_reset(&g_lv);
     layout();
 
     bool redraw = true, exit_press = false, swallow_touch = false;
+    bool key_armed = false, lp_on = false;      /* a launch key, a finger: held toward LONG_PRESS_MS */
+    uint32_t key_ms = 0, lp_ms = 0;
+    int lp_x = 0, lp_y = 0;
     uint32_t cooldown_until = 0;
     InputState in;
     memset(&in, 0, sizeof in);
@@ -652,9 +909,32 @@ int main(int argc, char **argv)
 
         if (top_bar_info_due(&g_bar, now) && top_bar_info_sample(&g_bar)) redraw = true;
 
-        bool go_back = bt[BTN_ID_BACK].pressed || bt[BTN_ID_CANCEL].pressed || bt[BTN_ID_PAUSE].pressed;
-        bool was_up = g_pick.up, open = false, quit = false;
-        int  want_view = -1;
+        bool was_up = g_pick.up, open = false, quit = false, edit = false;
+        int  want_view = -1, fav_row = -1;
+
+        /* Typed keys (gamepad_text_entry is on): printable ones extend the search, Backspace
+         * trims it (and then is not a Back), Esc / Start clear it before they mean Back. */
+        bool bs_eaten = false, esc_clear = false, typed = false;
+        {
+            GamepadKeyEv ke[GAMEPAD_KEYQ_MAX];
+            int nk = gamepad_take_keys(&dev.gp, ke, GAMEPAD_KEYQ_MAX);
+            for (int k = 0; k < nk && !was_up; k++) {
+                size_t ql = strlen(g_query);
+                if (ke[k].code == KEY_BACKSPACE) {
+                    if (ql) { g_query[ql - 1] = 0; bs_eaten = typed = true; }
+                    continue;
+                }
+                TermKeyOut o = term_keymap(ke[k].code, ke[k].shift ? TMOD_SHIFT : 0, ke[k].caps);
+                if (o.kind == TK_CHAR && o.ch >= 0x20 && o.ch <= 0x7e && ql < SEARCH_MAX) {
+                    g_query[ql] = (char)o.ch; g_query[ql + 1] = 0; typed = true;
+                }
+            }
+            if (!was_up && bt[BTN_ID_PAUSE].pressed && g_query[0]) { g_query[0] = 0; esc_clear = typed = true; }
+            if (typed) { query_changed(); redraw = true; }
+        }
+        bool go_back = (bt[BTN_ID_BACK].pressed && !bs_eaten) || bt[BTN_ID_CANCEL].pressed ||
+                       (bt[BTN_ID_PAUSE].pressed && !esc_clear);
+        g_lv.active = g_sfocus == 0;
 
         if (was_up) {
             /* The drop-down owns every input (Back / Start close it). */
@@ -664,7 +944,7 @@ int main(int argc, char **argv)
                 redraw = true;
             if (ev == TP_PICKED) {
                 int v = tp_take(&g_pick);
-                if (v >= 0 && v <= g_nsys) want_view = v;
+                if (v >= 0 && v < g_nviews) want_view = v;
             }
             if (ev == TP_PICKED || ev == TP_CLOSED) swallow_touch = ts.held || ts.released;   /* the finger that closed it acts on nothing below */
             exit_press = false;
@@ -678,8 +958,18 @@ int main(int argc, char **argv)
             }
             if (lts == &ts) {
                 TbHit h = top_bar_hit(&g_bar.L, ts.x, ts.y);
-                if (ts.pressed) exit_press = h == TB_EXIT;
-                if (ts.released) { if (exit_press && h == TB_EXIT) quit = true; exit_press = false; }
+                static int s_press;                 /* search_hit() at the press, acted on at the release */
+                if (ts.pressed) { exit_press = h == TB_EXIT; s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
+                if (ts.released) {
+                    if (exit_press && h == TB_EXIT) quit = true;
+                    exit_press = false;
+                    int sh = search_hit(ts.x, ts.y);
+                    if (!quit && s_press && s_press == sh) {
+                        if (sh == 2) { g_query[0] = 0; query_changed(); redraw = true; }
+                        else edit = true;
+                    }
+                    s_press = 0;
+                }
                 if (g_nsys && !quit) {
                     InputState nokeys;
                     memset(&nokeys, 0, sizeof nokeys);
@@ -691,22 +981,63 @@ int main(int argc, char **argv)
                     }
                 }
             }
-            if (!go_back && !quit && !g_pick.up) {
-                if (g_nsys && bt[BTN_ID_UP].pressed && g_lv.cursor == 0) {
-                    /* Up on the first row: the header drop-down */
-                    open_pick();
+            if (!go_back && !quit && !g_pick.up && !edit) {
+                if (g_sfocus == 1 && bt[BTN_ID_UP].pressed) {
+                    /* Up on the search field: the header drop-down */
+                    if (g_nsys) open_pick();
+                    key_armed = lp_on = false;
                     redraw = true;
+                } else if (g_sfocus == 0 && bt[BTN_ID_UP].pressed && g_lv.cursor == 0) {
+                    /* Up on the first row: the search field */
+                    g_sfocus = 1;
+                    g_lv.active = false;
+                    key_armed = lp_on = false;
+                    redraw = true;
+                } else if (g_sfocus) {
+                    if (g_nsys && bt[BTN_ID_NEXT].pressed)
+                        want_view = (g_view + ((bt[BTN_ID_RUN].held && !bt[BTN_ID_CANCEL].held) ? -1 : 1) + g_nviews) % g_nviews;
+                    if (g_nsys && bt[BTN_ID_PREV].pressed) want_view = (g_view - 1 + g_nviews) % g_nviews;
+                    if (bt[BTN_ID_DOWN].pressed) { g_sfocus = 0; g_lv.active = true; redraw = true; }
+                    if (bt[BTN_ID_LEFT].pressed && g_sfocus == 2) { g_sfocus = 1; redraw = true; }
+                    if (bt[BTN_ID_RIGHT].pressed && g_sfocus == 1 && g_query[0]) { g_sfocus = 2; redraw = true; }
+                    if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) {
+                        if (g_sfocus == 2) { g_query[0] = 0; query_changed(); }
+                        else edit = true;
+                        redraw = true;
+                    }
+                    key_armed = lp_on = false;
                 } else {
                     int step = 0;
                     if (g_nsys && bt[BTN_ID_NEXT].pressed)
                         step = (bt[BTN_ID_RUN].held && !bt[BTN_ID_CANCEL].held) ? -1 : 1;   /* Tab / RB next, Shift+Tab previous */
                     if (g_nsys && bt[BTN_ID_PREV].pressed) step = -1;
-                    if (step) want_view = (g_view + step + g_nsys + 1) % (g_nsys + 1);
+                    if (step) want_view = (g_view + step + g_nviews) % g_nviews;
                     if (bt[BTN_ID_LEFT].pressed)  { lv_key(&g_lv, LV_KEY_PGUP); redraw = true; }
                     if (bt[BTN_ID_RIGHT].pressed) { lv_key(&g_lv, LV_KEY_PGDN); redraw = true; }
                     LvEvent ev = lv_input(&g_lv, lts, &in, now);
                     if (ev != LV_EV_NONE) redraw = true;
-                    open = ev == LV_EV_TAP || ev == LV_EV_ACTIVATE || bt[BTN_ID_JUMP].pressed;
+
+                    /* A launch key launches on release; held LONG_PRESS_MS it toggles the favourite. */
+                    bool kdown = bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed;
+                    bool kheld = bt[BTN_ID_JUMP].held || bt[BTN_ID_ACTION].held;
+                    if (kdown) { key_armed = true; key_ms = now; }
+                    else if (key_armed && kheld && now - key_ms >= LONG_PRESS_MS) { key_armed = false; fav_row = g_lv.cursor; }
+                    else if (key_armed && !kheld) { key_armed = false; open = true; }
+                    if ((ev == LV_EV_TAP || ev == LV_EV_ACTIVATE) && !kdown && !key_armed) open = true;   /* a tap (the list's ACTIVATE on Enter is the key's) */
+
+                    /* A finger (or mouse button) still on a row for LONG_PRESS_MS toggles it; its release then taps nothing. */
+                    UiRect r = g_lv.rect;
+                    if (lts->pressed && lts->x >= r.x && lts->x < r.x + r.w && lts->y >= r.y && lts->y < r.y + r.h) {
+                        lp_on = true; lp_ms = now; lp_x = lts->x; lp_y = lts->y;
+                    } else if (lp_on && (!lts->held || abs(lts->x - lp_x) > LV_DRAG_DEADZONE ||
+                                         abs(lts->y - lp_y) > LV_DRAG_DEADZONE)) {
+                        lp_on = false;
+                    } else if (lp_on && now - lp_ms >= LONG_PRESS_MS) {
+                        lp_on = false;
+                        int row = lv_hit_row(g_lv.top, lp_y - (r.y + LV_BORDER), g_lv.row_h,
+                                             lv_visible_rows(&g_lv), g_lv.count);
+                        if (row >= 0) { fav_row = row; g_lv.swallow_tap = true; }
+                    }
                 }
             }
         }
@@ -716,16 +1047,29 @@ int main(int argc, char **argv)
         if (want_view >= 0 && want_view != g_view) {
             set_view(&dev, want_view);
             redraw = true;
+        } else if (edit) {
+            edit_query(&dev);
+            memset(&in, 0, sizeof in);
+            cooldown_until = get_time_ms() + RETURN_COOLDOWN_MS;
+            exit_press = false;
+            key_armed = lp_on = false;
+            top_bar_info_invalidate(&g_bar);
+            redraw = true;
+        } else if (fav_row >= 0 && fav_row < g_ngames) {
+            toggle_fav(&dev, fav_row);
+            redraw = true;
         } else if (open && g_lv.count > 0) {
             int i = g_lv.cursor;
             if (i >= 0 && i < g_ngames) {
+                record_recent(&g_games[i]);
                 run_game(&dev, &g_sys[g_games[i].sys], &g_games[i]);
                 memset(&in, 0, sizeof in);
                 pointer_drain(&dev.ptr);      /* the click that launched it must not replay */
                 cooldown_until = get_time_ms() + RETURN_COOLDOWN_MS;
                 exit_press = false;
+                key_armed = lp_on = false;
                 top_bar_info_invalidate(&g_bar);
-                layout();
+                lists_changed(&dev, i);       /* Recent may be new, or reordered */
             }
             redraw = true;
         }
