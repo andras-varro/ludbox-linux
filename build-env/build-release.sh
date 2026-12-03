@@ -3,17 +3,24 @@
 #   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4 all
 #   (rootfs FIRST: native_apps links OpenSSL from its staging dir; an image-* stage needs rootfs, bundle and its kernel-*)
 # Everything lands under /build/out (the only directory run.sh copies back):
-#   bundle/        release.sh --stage-only output (the offline bundle tarball; includes ScummVM)
+#   bundle/        release.sh --stage-only output (the offline bundle, includes ScummVM)
+#   release/       the three files release.sh writes outside --out, so run.sh can copy them:
+#                  ludbox-apps-<tag>.tar.gz, ludbox-update-rw20.tar.gz and its .sig (the .sig only
+#                  with a signing key, which is then required to exist)
 #   rootfs/        rootfs.tar and legal-info/ (Buildroot, rootfs/build-rootfs.sh)
 #   kernel/        RW20 kernel/build-image.sh output; vmlinux is never copied
 #   uboot/         MLO and u-boot.img (uboot/build.sh)
 #   image/         the RW20 card image (needs --privileged)
 #   kernel-rpi3/, kernel-rpi4/   kernel/rpi4/build-image.sh --board <b> output
 #   image-rpi3/, image-rpi4/     the Pi card images (need --privileged)
+# ARCA_RELEASE_TAG (run.sh --tag) names the bundle and is passed as --source-tag to every make-card-image.sh call; unset, the
+# bundle is named by date and the card images warn that they have no source tag.
 # `all` runs every stage in that order. The ScummVM clone is cached in the volume arca-sv; retro is not built here.
 set -euo pipefail
 cd /build/src
 OUT=/build/out
+TAG="${ARCA_RELEASE_TAG:-}"
+SRCTAG=(); [ -z "$TAG" ] || SRCTAG=(--source-tag "$TAG")
 log() { printf '== %s  %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 t0=$SECONDS
 
@@ -39,9 +46,24 @@ ensure_scummvm() {
 stage_bundle() {
     ensure_scummvm
     log "bundle: release.sh --stage-only"
+    # release.sh writes the tarball, the update asset and its signature into /build/src/build, a volume that is
+    # not copied out: clear stale ones (an old tag or date) first, then copy this run's into $OUT/release.
+    rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig
     bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
         --component native_apps --component vnc_client --component scummvm-arca \
         --component bluetooth --component wifi --component usb_host
+    rm -rf "$OUT/release"; mkdir -p "$OUT/release"
+    local f n=0
+    for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig; do
+        [ -f "$f" ] || continue
+        cp "$f" "$OUT/release/"; n=$((n + 1))
+    done
+    ls build/ludbox-apps-*.tar.gz >/dev/null 2>&1 || { echo "release.sh produced no ludbox-apps tarball" >&2; exit 1; }
+    ls build/ludbox-update-*.tar.gz >/dev/null 2>&1 || { echo "release.sh produced no update asset" >&2; exit 1; }
+    if [ -n "${ARCA_UPDATE_SIGNING_KEY:-}" ]; then
+        ls build/ludbox-update-*.tar.gz.sig >/dev/null 2>&1 || { echo "a signing key was given and the update asset has no .sig" >&2; exit 1; }
+    fi
+    log "bundle: copied $n release file(s) to $OUT/release"
 }
 stage_rootfs() {
     log "rootfs: build-rootfs.sh"
@@ -68,7 +90,7 @@ stage_image() {
     sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
         --mlo "$OUT/uboot/MLO" --uboot "$OUT/uboot/u-boot.img" --kernel "$OUT/kernel/uImage-test" \
         --modules "$OUT/kernel/modules-extra" --modules-tree "$OUT/kernel/modules" \
-        --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
+        ${SRCTAG[@]+"${SRCTAG[@]}"} --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
         "$OUT/rootfs/rootfs.tar" "$OUT/image/ludbox-rw20.img"
     sudo chown -R arca:arca "$OUT/image"
 }
@@ -89,7 +111,7 @@ pi_image() {
     mkdir -p "$OUT/image-$1"
     sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
         --board "$1" --kernel-out "$OUT/kernel-$1" --firmware "/build/br-dl/firmware-$1" \
-        --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
+        ${SRCTAG[@]+"${SRCTAG[@]}"} --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
         "$OUT/rootfs/rootfs.tar" "$OUT/image-$1/ludbox-$1.img"
     sudo chown -R arca:arca "$OUT/image-$1"
 }

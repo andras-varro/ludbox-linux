@@ -126,6 +126,7 @@ usage() {
     echo "  --unsigned-update Build the update asset WITHOUT a signature (no key). Devices"
     echo "                    refuse it; for local tests only, refused with --tag. Otherwise"
     echo "                    ARCA_UPDATE_SIGNING_KEY=<private key pem> signs ludbox-update-<board>.tar.gz."
+    echo "  ARCA_RELEASE_TAG=<tag>  Names a --stage-only build as that tag (tarball, NOTICE, bundle.info); publishes nothing."
     echo "  --tag <tag>       The above, then publish with 'gh release create <tag>'."
     echo "                    Required: --source-offer. There is no override."
     echo "  --out <dir>       Where to stage (default: build/release)."
@@ -284,8 +285,10 @@ if ! git -C "$SCRIPT_DIR" diff --quiet 2>/dev/null \
 fi
 
 # One name for the release's tag, used by the bundle tarball, NOTICE and the source file, so
-# that they cannot disagree: without --tag it is the date, as the tarball always was.
-RELEASE_TAG="${TAG:-$(date -u '+%Y%m%d')}"
+# that they cannot disagree: without --tag it is ARCA_RELEASE_TAG (build-env/run.sh --tag: a stage-only build in a
+# clone that has no tags) and otherwise the date, as the tarball always was.
+RELEASE_TAG="${TAG:-${ARCA_RELEASE_TAG:-$(date -u '+%Y%m%d')}}"
+case "$RELEASE_TAG" in *[!A-Za-z0-9._-]*) err "the release tag may contain only letters, digits, . _ -" ;; esac
 # make-source-offer.sh appends -dev to a development build, which is what a dirty tree is.
 SOURCE_FILE="${PRODUCT_STEM}-source-${RELEASE_TAG}${GIT_DIRTY:+-dev}.tar"
 # ── publish preflight ───────────────────────────────────────────────────────
@@ -495,7 +498,7 @@ echo " Bundle"
 echo "────────────────────────────────────────"
 
 {
-    echo "tag=${TAG:-$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || echo untagged)}"
+    echo "tag=${TAG:-${ARCA_RELEASE_TAG:-$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || echo untagged)}}"
     echo "built=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     echo "commit=${GIT_REV}${GIT_DIRTY}"
     echo "components=$(arca_bundle_components "$OUT_ABS" | tr '\n' ' ')"

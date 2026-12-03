@@ -1,7 +1,7 @@
 #!/bin/bash
 # run.sh — host-side driver for the neutral build container (build-env/Dockerfile).
 #
-#   build-env/run.sh --out <host-dir> [--commit <rev>] [--deny <file>] [--key <pem>] [--privileged]
+#   build-env/run.sh --out <host-dir> [--commit <rev>] [--tag <tag>] [--deny <file>] [--key <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
 # Stages are those of build-env/build-release.sh: bundle (with ScummVM), rootfs, kernel, uboot, image (RW20),
@@ -26,6 +26,9 @@
 # it is never copied into the image or the volumes.
 # --key <pem> mounts the update signing key read-only and sets ARCA_UPDATE_SIGNING_KEY to it, the
 # same way; release.sh refuses to stage without a key (or --unsigned-update).
+# --tag <tag> names the build: the tag must exist in this checkout and point at the commit being built (else refused).
+# It reaches the container as ARCA_RELEASE_TAG, so the bundle tarball carries it and every card image gets --source-tag.
+# Without it the bundle is named by date and the images warn "no source tag". Nothing is published either way.
 # --privileged is needed only for the image stages (`image`, `image-rpi3`, `image-rpi4`: loop devices).
 set -euo pipefail
 
@@ -36,12 +39,13 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE=ludbox-build
-OUT="" COMMIT=HEAD DENY="" KEY="" PRIV=() FRESH=0 BUILD_IMAGE=1
+OUT="" COMMIT=HEAD TAG="" DENY="" KEY="" PRIV=() FRESH=0 BUILD_IMAGE=1
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT="${2:?--out needs a directory}"; shift 2 ;;
         --commit) COMMIT="${2:?--commit needs a rev}"; shift 2 ;;
+        --tag) TAG="${2:?--tag needs a tag}"; shift 2 ;;
         --deny) DENY="${2:?--deny needs a file}"; shift 2 ;;
         --key) KEY="${2:?--key needs a file}"; shift 2 ;;
         --privileged) PRIV=(--privileged); shift ;;
@@ -65,6 +69,11 @@ WORK="$(mktemp -d)"; CID="arca-build-$$"
 trap 'rm -rf "$WORK"; "$DOCKER" rm -f "$CID" >/dev/null 2>&1 || true' EXIT
 git -C "$(win "$REPO")" rev-parse --verify -q "$COMMIT^{commit}" >/dev/null || { echo "no such commit: $COMMIT" >&2; exit 2; }
 SHA="$(git -C "$(win "$REPO")" rev-parse "$COMMIT")"
+if [ -n "$TAG" ]; then
+    case "$TAG" in *[!A-Za-z0-9._-]*) echo "--tag may contain only letters, digits, . _ -" >&2; exit 2 ;; esac
+    TSHA="$(git -C "$(win "$REPO")" rev-parse --verify -q "refs/tags/$TAG^{commit}")" || { echo "no such tag: $TAG" >&2; exit 2; }
+    [ "$TSHA" = "$SHA" ] || { echo "tag $TAG points at $TSHA, not at the commit being built ($SHA)" >&2; exit 2; }
+fi
 git -C "$(win "$REPO")" update-ref refs/arca-build/head "$SHA"
 git -C "$(win "$REPO")" bundle create "$(win "$WORK")/repo.bundle" refs/arca-build/head >/dev/null 2>&1
 git -C "$(win "$REPO")" update-ref -d refs/arca-build/head
@@ -86,7 +95,7 @@ fi
 ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
       -v arca-kb:/build/rw-kbuild-73 -v arca-sv:/build/sv-cache -v arca-out:/build/out
-      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" -e "GIT_LFS_SKIP_SMUDGE=1")
+      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" ${TAG:+-e "ARCA_RELEASE_TAG=$TAG"} -e "GIT_LFS_SKIP_SMUDGE=1")
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 if [ -n "$KEY" ]; then
     ARGS+=(-v "$(win "$KEY"):/in-key/update-signing.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY=/in-key/update-signing.pem")
