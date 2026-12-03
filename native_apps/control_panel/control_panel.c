@@ -1131,6 +1131,7 @@ int main(int argc, char *argv[]) {
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
+    uint32_t t_start = get_time_ms();
     hw_init();
     hw_set_backlight(100);
 
@@ -1144,16 +1145,26 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     g_fb = &fb;
+    /* First frame before anything slow: the screen stays black until one is shown
+     * (the page loads and icon reads below are slow on a card still doing
+     * first-boot disk work).  fb->width/height are the logical (rotated) size. */
+    fb_clear(&fb, COLOR_BG);
+    text_draw_centered(&fb, fb.width / 2, fb.height / 2, "LOADING...", COLOR_WHITE, fb_ui_text(3));
+    fb_swap(&fb);
+    uint32_t t_fb = get_time_ms();
 
     TouchInput touch;
     if (touch_init(&touch, TOUCH_DEVICE) < 0) {
         fprintf(stderr, "no touch input, continuing from the gamepad and keyboard\n");
     }
     g_touch = &touch;
+    home_pages_select();   /* again: the first pass ran before g_touch existed, so cp_caps().touch was false */
 
     /* Keyboard and pad: focus navigation (the focus block above).  Returns 0
      * with no device present; hot-plug is gamepad_tick()'s, every frame. */
+    uint32_t t_touch = get_time_ms();
     gamepad_init(&g_pad);
+    uint32_t t_pad = get_time_ms();
 
     AppState state;
     memset(&state, 0, sizeof(state));
@@ -1165,11 +1176,16 @@ int main(int argc, char *argv[]) {
     for (int i = 0; i < HOME_PAGE_COUNT; i++)
         home_pages[i]->load(&state.cfg);
 
+    uint32_t t_load = get_time_ms();
     top_bar_init(&bar, false, true);   /* home first; set_view() follows the view */
     rebuild_ui(&state);
     home_load_icons();   /* the home grid is the startup view */
     if (start_page) set_view(&state, start_page);   /* BACK then reaches the home grid */
     pointer_init(&g_pointer);   /* after touch_init: SCREEN_SAFE_* */
+    printf("control_panel: startup ms: hw+fb %u, touch %u, pad %u, config+page loads %u, ui+icons %u, total %u\n",
+           (unsigned)(t_fb - t_start), (unsigned)(t_touch - t_fb), (unsigned)(t_pad - t_touch),
+           (unsigned)(t_load - t_pad), (unsigned)(get_time_ms() - t_load),
+           (unsigned)(get_time_ms() - t_start));
 
     bool needs_redraw = true;  /* first frame always draws */
     bool pick_up = false;      /* a title drop-down's popup is open: it owns every input */
