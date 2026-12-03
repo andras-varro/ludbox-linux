@@ -242,33 +242,114 @@ static void filter_built(void)
     refilter();
 }
 
-/* Is `name` listed by a .m3u playlist in dir?  A playlist is one game with several
- * disks/sides; the disks it lists are not offered on their own (the playlist is).
+/* The names the .m3u playlists of one folder list, read once per scan.  A playlist is one
+ * game with several disks/sides; the disks it lists are not offered on their own (the playlist is).
  * Lines are matched by file name only, '#' lines and blanks are skipped.
- * Called only for a system whose exts lists m3u: elsewhere a playlist is not a game, so hides nothing. */
-static int listed_by_m3u(const char *dir, const char *name)
+ * Built only for a system whose exts lists m3u: elsewhere a playlist is not a game, so hides nothing. */
+typedef struct { char *base; int pl; } M3uLine;   /* pl: index into M3uIndex.pl */
+typedef struct { M3uLine *line; int nline, capline; char (*pl)[256]; int npl, cappl; } M3uIndex;
+
+static int cmp_m3u_line(const void *a, const void *b)
 {
-    DIR *d = opendir(dir);
-    if (!d) return 0;
-    struct dirent *e;
-    int hit = 0;
-    while (!hit && (e = readdir(d))) {
-        if (e->d_name[0] == '.' || !ext_rank("m3u", e->d_name) || !strcasecmp(e->d_name, name)) continue;
-        char p[600], line[600];
-        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-        FILE *f = fopen(p, "r");
-        if (!f) continue;
-        while (!hit && fgets(line, sizeof line, f)) {
-            line[strcspn(line, "\r\n")] = 0;
-            if (!line[0] || line[0] == '#') continue;
-            char *b = line, *s;
-            while ((s = strpbrk(b, "/\\"))) b = s + 1;
-            hit = !strcmp(b, name);
+    return strcmp(((const M3uLine *)a)->base, ((const M3uLine *)b)->base);
+}
+
+static void m3u_free(M3uIndex *x)
+{
+    for (int i = 0; i < x->nline; i++) {
+        free(x->line[i].base);
+    }
+    free(x->line);
+    free(x->pl);
+    memset(x, 0, sizeof *x);
+}
+
+static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname)
+{
+    char p[600], line[600];
+    snprintf(p, sizeof p, "%s/%s", dir, plname);
+    FILE *f = fopen(p, "r");
+    if (!f) {
+        return;
+    }
+    if (x->npl == x->cappl) {
+        int nc = x->cappl ? x->cappl * 2 : 8;
+        void *np = realloc(x->pl, (size_t)nc * sizeof *x->pl);
+        if (!np) {
+            fclose(f);
+            return;
         }
-        fclose(f);
+        x->pl = np;
+        x->cappl = nc;
+    }
+    copy_str(x->pl[x->npl], sizeof x->pl[0], plname);
+    int pl = x->npl++;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0] || line[0] == '#') {
+            continue;
+        }
+        char *b = line, *s;
+        while ((s = strpbrk(b, "/\\"))) {
+            b = s + 1;
+        }
+        if (x->nline == x->capline) {
+            int nc = x->capline ? x->capline * 2 : 64;
+            void *nl = realloc(x->line, (size_t)nc * sizeof *x->line);
+            if (!nl) {
+                break;
+            }
+            x->line = nl;
+            x->capline = nc;
+        }
+        char *dup = strdup(b);
+        if (!dup) {
+            break;
+        }
+        x->line[x->nline].base = dup;
+        x->line[x->nline].pl = pl;
+        x->nline++;
+    }
+    fclose(f);
+}
+
+static void m3u_load(M3uIndex *x, const char *dir)
+{
+    memset(x, 0, sizeof *x);
+    DIR *d = opendir(dir);
+    if (!d) {
+        return;
+    }
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] != '.' && ext_rank("m3u", e->d_name)) {
+            m3u_add_playlist(x, dir, e->d_name);
+        }
     }
     closedir(d);
-    return hit;
+    if (x->nline > 1) {
+        qsort(x->line, (size_t)x->nline, sizeof *x->line, cmp_m3u_line);
+    }
+}
+
+/* Is `name` listed by a playlist other than itself? */
+static int m3u_listed(const M3uIndex *x, const char *name)
+{
+    int lo = 0, hi = x->nline;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(x->line[mid].base, name) < 0) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    for (int i = lo; i < x->nline && !strcmp(x->line[i].base, name); i++) {
+        if (strcasecmp(x->pl[x->line[i].pl], name)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Scan s->roms (system index sidx): each matching file, and each subfolder holding
@@ -280,6 +361,11 @@ static int scan_games(const System *s, int sidx, Game **out)
     if (!d) return 0;
     int cap = 0, n = 0;
     Game *arr = NULL;
+    M3uIndex m3u = {0};
+    int use_m3u = ext_rank(s->exts, "x.m3u");
+    if (use_m3u) {
+        m3u_load(&m3u, s->roms);
+    }
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
@@ -293,7 +379,7 @@ static int scan_games(const System *s, int sidx, Game **out)
             copy_str(dir, sizeof dir, full);
             if (!pick_in_folder(s->exts, dir, e->d_name, full, sizeof full)) continue;
         } else if (!S_ISREG(st.st_mode) || !ext_rank(s->exts, e->d_name) ||
-                   (ext_rank(s->exts, "x.m3u") && listed_by_m3u(s->roms, e->d_name))) {
+                   (use_m3u && m3u_listed(&m3u, e->d_name))) {
             continue;
         }
         if (n == cap) {
@@ -309,6 +395,7 @@ static int scan_games(const System *s, int sidx, Game **out)
         if (dot && !folder) *dot = 0;
         n++;
     }
+    m3u_free(&m3u);
     closedir(d);
     if (n > 1) qsort(arr, (size_t)n, sizeof *arr, cmp_game);
     if (!out) { free(arr); return n; }
