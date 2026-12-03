@@ -269,6 +269,10 @@ EOT
     # make-card-image.sh writes is the table arca_is_card_disk recognises.
     if build_table "$TMP/script.img" "$(arca_layout_sfdisk_script)"; then
         expect_disk yes "$TMP/script.img" "the table arca_layout_sfdisk_script prints is accepted"
+        # MBR bytes 440-443 are the disk signature, little-endian: 0x41726361 is "acrA" on disk. A zero there
+        # makes Windows stamp its own into the card as soon as it mounts p1, so a flashed card stops matching its image.
+        SIG=$(od -An -tx1 -j440 -N4 "$TMP/script.img" | tr -d ' \n')
+        if [ "$SIG" = 61637241 ]; then ok "the written table carries the nonzero disk signature 0x41726361"; else bad "the written table carries the nonzero disk signature 0x41726361 (MBR bytes 440-443 are $SIG)"; fi
     else
         skipped "arca_layout_sfdisk_script table" "sfdisk could not write the table"
     fi
@@ -295,7 +299,7 @@ expect_eq "3293184" "$(arca_layout_end)" "the image ends at sector 3293184 (p3 s
 expect_eq "3" "${ARCA_LAYOUT_GROW:-}" "p3 is the growable partition"
 
 EXPECT_SCRIPT='label: dos
-label-id: 0x00000000
+label-id: 0x41726361
 unit: sectors
 
 x1 : start=63, size=144522, type=c, bootable
@@ -476,19 +480,19 @@ echo "  $PASS passed, $FAIL failed, $SKIP skipped"
 # A harness that runs nothing reports success.  The non-skippable cases are
 # (counted by RUNNING the file, per section, not by hand):
 #   7  arca_is_rootfs
-#  10  arca_is_card_disk (synthetic tables, incl. the directory) -- these need sfdisk
+#  11  arca_is_card_disk (synthetic tables, incl. the directory) -- these need sfdisk
 #   4  arca_layout_end / arca_layout_sfdisk_script
 #   6  arca_uboot_root_ok
 #   4  arca_part_dev
 #   9  ARCA_PART_ROLES (4 role lines + no-data) + 5 forbidden-partition assertions
 #  15  arca_offline_path (8) + arca_offline_base_ok (7)
 #   3  arca_check_card_mounts
-# = 58.   The
-# real card images are gitignored, so they are not counted.  The 10 synthetic
+# = 59.   The
+# real card images are gitignored, so they are not counted.  The 11 synthetic
 # arca_is_card_disk cases need sfdisk, so on a host without it the floor drops to
 # 48 -- otherwise fixing the skip above just trades a red FAIL for a red harness
 # error, which is the same defect wearing a different label.
-MIN_CASES=58
+MIN_CASES=59
 [ "$HAVE_SFDISK" = no ] && MIN_CASES=48
 if [ "$TOTAL" -lt "$MIN_CASES" ]; then
     echo -e "  ${RED}HARNESS ERROR${NC}: only $TOTAL cases ran, expected at least $MIN_CASES."

@@ -62,6 +62,9 @@ ARCA_ROOTFS_OURS="etc/arca-rootfs"
 # and that card is still an Arca. Type is not compared.
 ARCA_LAYOUT="1:63:144522:c 2:147456:2097152:83 3:2244608:1048576:83"
 ARCA_LAYOUT_GROW=3
+# The MBR disk signature (label-id), fixed so a built image is reproducible. Not 0: Windows stamps
+# a new signature into a card whose signature is 0 as soon as it mounts p1.
+ARCA_DISK_ID="0x41726361"
 
 # ---------------------------------------------------------------------------
 # arca_layout_sfdisk_script
@@ -73,7 +76,7 @@ ARCA_LAYOUT_GROW=3
 arca_layout_sfdisk_script() {
     local e n s z t
     echo "label: dos"
-    echo "label-id: 0x00000000"
+    echo "label-id: $ARCA_DISK_ID"
     echo "unit: sectors"
     echo
     for e in $ARCA_LAYOUT; do
