@@ -76,19 +76,6 @@ Recorded so they are not lost; none has an owner or a design.
 
 ## Structural and cleanup
 
-### D19. A Pi 4 card cannot be published yet — open
-
-Both gaps are on the release path only; the card builds without them.
-
-- `rootfs/make-source-offer.sh` emits neither `linux-rpi` nor `rpi-firmware`, the components `rootfs/source-map.tsv` maps a Pi
-  card's kernel, modules and p1 firmware to, so the offer for a Pi card is not assembled ([`LICENSE.md`](LICENSE.md), the Pi
-  kernel paragraph). Fix: add both components to `make-source-offer.sh`, and check the result with `check-source-offer.sh`.
-- The licence of p3 `/lib/firmware/brcm/brcmfmac43455-sdio.txt` is an open question in `LICENSE.md`'s Pi firmware table:
-  `debian/copyright` in `RPi-Distro/firmware-nonfree` gives it to Cypress by one glob and lists the upstream NVRAM files as GPL-2.
-  Fix: settle it from that package's history and record the answer there.
-
-**Done when** `check-source-offer.sh` passes a Pi card's offer and `LICENSE.md` holds no open question for the Pi card.
-
 ### C10. Make a deep game state reachable without playing to it — open
 
 `brick_breaker`'s indestructible bricks only exist from **level 5 up**, so verifying them costs a full

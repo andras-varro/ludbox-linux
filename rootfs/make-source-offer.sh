@@ -45,6 +45,10 @@ card image that is not our own code (our own code is the repo archive inside it)
   --cache <dir>           download cache for the Ubuntu glibc source (default ~/ludbox-source-cache)
   --uboot-src <dir>       U-Boot git checkout holding the tag (default ~/rw-uboot-build/u-boot-clone)
   --scummvm-src <dir>     ScummVM git tree at the pinned commit (default <repo>/scummvm)
+  --rev <commit>          commit whose tree is archived (default HEAD); a tag predating a fix to
+                          this script: run the fixed script with --rev <tag>
+  --board <id>            rw20 (default), rpi4 or rpi3: which card the offer is for. rw20 carries
+                          linux 7.3.4 and U-Boot; a Pi carries linux-rpi and rpi-firmware instead
   --image <file>          a file of the image the source belongs to; its md5 is recorded
                           (repeatable: MLO, u-boot.img, uImage-system, rootfs.tar, the .img)
   --allow-dev             development build: accept a dirty tree or an unpushed commit. The
@@ -60,7 +64,7 @@ info() { echo "  -> $*"; }
 
 TAG="" OUT="" RB="${HOME}/br-rw" LEGAL="" CACHE="${HOME}/ludbox-source-cache"
 UBOOT_SRC="${HOME}/rw-uboot-build/u-boot-clone" SCUMMVM_SRC="${REPO}/scummvm"
-DEV=0
+DEV=0 BOARD=rw20 REVARG=HEAD
 IMAGES=()
 # Every tar this script writes records root, numeric 0/0, not the building user (git archive
 # already does).
@@ -75,6 +79,8 @@ while [ "$#" -gt 0 ]; do
         --cache)          [ "$#" -ge 2 ] || die "--cache needs a value"; CACHE="$2"; shift 2 ;;
         --uboot-src)      [ "$#" -ge 2 ] || die "--uboot-src needs a value"; UBOOT_SRC="$2"; shift 2 ;;
         --scummvm-src)    [ "$#" -ge 2 ] || die "--scummvm-src needs a value"; SCUMMVM_SRC="$2"; shift 2 ;;
+        --board)          [ "$#" -ge 2 ] || die "--board needs a value"; BOARD="$2"; shift 2 ;;
+        --rev)            [ "$#" -ge 2 ] || die "--rev needs a value"; REVARG="$2"; shift 2 ;;
         --image)          [ "$#" -ge 2 ] || die "--image needs a value"; IMAGES+=("$2"); shift 2 ;;
         --allow-dev)      DEV=1; shift ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -85,6 +91,7 @@ done
 [ -n "$TAG" ] || die "--tag is required"
 case "$TAG" in *[!A-Za-z0-9._-]*|"") die "--tag may contain only letters, digits, . _ -" ;; esac
 [ -n "$OUT" ] || die "--out is required"
+case "$BOARD" in rw20|rpi4|rpi3) ;; *) die "--board is rw20, rpi4 or rpi3" ;; esac
 # Resolve the target without creating it: a refusal must leave nothing behind.
 OUT_PARENT="$(cd "$(dirname "$OUT")" 2>/dev/null && pwd -P)" || die "the parent of --out does not exist"
 OUT_ABS="$OUT_PARENT/$(basename "$OUT")"
@@ -104,9 +111,9 @@ if ! git -C "$REPO" diff --quiet 2>/dev/null || ! git -C "$REPO" diff --cached -
 else
     DIRTY=0
 fi
-REV="$(git -C "$REPO" rev-parse HEAD)"
-if [ "$DEV" -eq 0 ] && [ -z "$(git -C "$REPO" branch -r --contains HEAD 2>/dev/null)" ]; then
-    die "HEAD ($REV) is not on any remote branch: the repo archive in the offer would name an unpublished commit. Push first, or pass --allow-dev."
+REV="$(git -C "$REPO" rev-parse --verify "${REVARG}^{commit}")" || die "--rev $REVARG is not a commit"
+if [ "$DEV" -eq 0 ] && [ -z "$(git -C "$REPO" branch -r --contains "$REV" 2>/dev/null)" ]; then
+    die "$REVARG ($REV) is not on any remote branch: the repo archive in the offer would name an unpublished commit. Push first, or pass --allow-dev."
 fi
 
 # ── pins, read from the build scripts that own them ─────────────────────────
@@ -120,14 +127,21 @@ UBOOT_TAG="$(sed -n 's/^UBOOT_TAG="\(.*\)"$/\1/p' "$REPO/uboot/build.sh" | head 
 UBOOT_COMMIT="$(pin_hex "$REPO/uboot/build.sh" "UBOOT_COMMIT=" 40)"
 SCUMMVM_COMMIT="$(pin_hex "$REPO/scummvm-arca/upstream-commit" "" 40)"
 BR_VERSION="$(sed -n 's/^BR_VERSION="\(.*\)"$/\1/p' "$REPO/rootfs/build-rootfs.sh" | head -n 1)"
-if [ -z "$UBOOT_TAG" ] || [ -z "$UBOOT_COMMIT" ]; then die "uboot/build.sh pins no UBOOT_TAG / UBOOT_COMMIT"; fi
+RPI_KERNEL_COMMIT="$(pin_hex "$REPO/kernel/rpi4/linux.hash" "sha256" 40)"
+RPI_FW_COMMIT="$(pin_hex "$REPO/rootfs/board/rpi4/firmware.list" "p1:LICENCE.broadcom" 40)"
+if [ "$BOARD" = rw20 ]; then
+    if [ -z "$UBOOT_TAG" ] || [ -z "$UBOOT_COMMIT" ]; then die "uboot/build.sh pins no UBOOT_TAG / UBOOT_COMMIT"; fi
+else
+    [ -n "$RPI_KERNEL_COMMIT" ] || die "kernel/rpi4/linux.hash pins no raspberrypi/linux commit"
+    [ -n "$RPI_FW_COMMIT" ] || die "rootfs/board/rpi4/firmware.list pins no raspberrypi/firmware commit"
+fi
 [ -n "$SCUMMVM_COMMIT" ] || die "scummvm-arca/upstream-commit holds no commit"
 [ -n "$BR_VERSION" ] || die "rootfs/build-rootfs.sh has no BR_VERSION"
 
 # The sources must be what the pins say before anything is copied.
 [ "$(git -C "$SCUMMVM_SRC" rev-parse HEAD 2>/dev/null || true)" = "$SCUMMVM_COMMIT" ] \
     || die "$SCUMMVM_SRC is not at the pinned ScummVM commit $SCUMMVM_COMMIT"
-[ "$(git -C "$UBOOT_SRC" rev-parse -q --verify "refs/tags/${UBOOT_TAG}^{commit}" 2>/dev/null || true)" = "$UBOOT_COMMIT" ] \
+[ "$BOARD" != rw20 ] || [ "$(git -C "$UBOOT_SRC" rev-parse -q --verify "refs/tags/${UBOOT_TAG}^{commit}" 2>/dev/null || true)" = "$UBOOT_COMMIT" ] \
     || die "$UBOOT_SRC has no tag $UBOOT_TAG at the pinned commit $UBOOT_COMMIT"
 
 mkdir -p "$OUT_ABS"
@@ -193,7 +207,7 @@ add_made() {
 
 info "repo archive"
 if [ "$DIRTY" -eq 0 ]; then
-    git -C "$REPO" archive --format=tar --prefix="arca-${TAG}/" HEAD -- . ':!boards/rw20/photos' | xz -T0 -6 >"$STAGE/repo/arca-${TAG}.tar.xz"
+    git -C "$REPO" archive --format=tar --prefix="arca-${TAG}/" "$REV" -- . ':!boards/rw20/photos' | xz -T0 -6 >"$STAGE/repo/arca-${TAG}.tar.xz"
 else
     # A development build packs the tracked files as they are on disk (staged additions
     # included), so a change that is not yet committed is in the archive.
@@ -212,14 +226,17 @@ cp -a "$LEGAL" "$STAGE/buildroot/legal-info"
 rm -rf "$STAGE/buildroot/legal-info/host-sources" "$STAGE/buildroot/legal-info/host-licenses" "$STAGE/buildroot/legal-info/host-manifest.csv"
 [ -z "$BR_FILELIST" ] || cp "$BR_FILELIST" "$STAGE/buildroot/packages-file-list.txt"
 # The kernel tarball is shipped once, under kernel/; the legal-info copy becomes a pointer.
+# (A Pi offer carries no 7.3.4 tarball under kernel/, so its legal-info copy stays.)
 for d in "$STAGE"/buildroot/legal-info/sources/linux-headers-*; do
     [ -d "$d" ] || continue
+    [ "$BOARD" = rw20 ] || continue
     rm -rf "$d"; mkdir -p "$d"
     echo "see ../../../../kernel/linux-7.3.4.tar.xz" >"$d/POINTER.txt"
 done
 echo "Buildroot's own packages: sources/ and licenses/ here, listed in manifest.csv. The host tools Buildroot compiled to build the image (compilers, make, python) are not part of the image and are not offered." \
     >"$STAGE/buildroot/legal-info/NOT-INCLUDED.txt"
 
+if [ "$BOARD" = rw20 ]; then
 info "kernel"
 add "linux" "7.3.4" "GPL-2.0-only" "uImage-system, uImage-fallback, every .ko" "kernel/linux-7.3.4.tar.xz" \
     "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.4.tar.xz" "${ARCA_KERNEL_TARBALL:-$HOME/rw-kbuild-73/linux-7.3.4.tar.xz}" \
@@ -232,6 +249,19 @@ add_made "u-boot" "$UBOOT_TAG" "GPL-2.0-or-later" "MLO, u-boot.img" "uboot/u-boo
 echo "$UBOOT_COMMIT" >"$STAGE/uboot/u-boot-${UBOOT_TAG}.COMMIT"
 add_made "u-boot-commit" "$UBOOT_TAG" "-" "the git commit of the tag" "uboot/u-boot-${UBOOT_TAG}.COMMIT" \
     "https://source.denx.de/u-boot/u-boot.git" "content:uboot/build.sh:UBOOT_COMMIT="
+else
+# One kernel source for both Pi cards (kernel/rpi4/build-image.sh builds the rpi4 and rpi3 kernels
+# from the same commit); the GPU firmware is binary only, so its row carries the licence text.
+info "kernel (raspberrypi/linux ${RPI_KERNEL_COMMIT})"
+add "linux-rpi" "6.12.61" "GPL-2.0-only" "zImage, DTBs, overlays, every .ko" "kernel/linux-${RPI_KERNEL_COMMIT}.tar.gz" \
+    "https://github.com/raspberrypi/linux/archive/${RPI_KERNEL_COMMIT}.tar.gz" \
+    "${ARCA_RPI_KERNEL_TARBALL:-$HOME/arca-rpi4-dl/linux/linux-${RPI_KERNEL_COMMIT}.tar.gz}" \
+    "grep:kernel/rpi4/linux.hash:linux-${RPI_KERNEL_COMMIT}.tar.gz"
+info "rpi-firmware ${RPI_FW_COMMIT} (licence text; the blobs have no source)"
+add "rpi-firmware" "$RPI_FW_COMMIT" "Broadcom-binary-redistribution" "p1 GPU firmware: start4.elf, fixup4.dat (rpi3: bootcode.bin, start.elf, fixup.dat)" \
+    "licenses/LICENCE.broadcom" "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FW_COMMIT}/boot/LICENCE.broadcom" \
+    "$CACHE/LICENCE.broadcom-${RPI_FW_COMMIT}" "grep:rootfs/board/rpi4/firmware.list:p1:LICENCE.broadcom"
+fi
 
 info "ScummVM $SCUMMVM_COMMIT (this is the largest member)"
 git -C "$SCUMMVM_SRC" archive --format=tar --prefix="scummvm-${SCUMMVM_COMMIT}/" "$SCUMMVM_COMMIT" | xz -T0 -6 >"$STAGE/scummvm/scummvm-${SCUMMVM_COMMIT}.tar.xz"

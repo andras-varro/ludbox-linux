@@ -3,7 +3,7 @@
 # fails any program on the image that matches neither this table nor Buildroot's own
 # packages-file-list.txt, so a new binary needs a row here (or a line in the build that
 # makes Buildroot install it). A row names a component the offer of that image carries: the rw20
-# card's offer has linux, a Raspberry Pi card's has linux-rpi and rpi-firmware, and a row whose
+# card's offer has linux, a Raspberry Pi card's (rpi4 or rpi3) has linux-rpi and rpi-firmware, and a row whose
 # component the offer lacks does not map.
 p1/MLO	u-boot
 p1/u-boot.img	u-boot
@@ -17,8 +17,12 @@ p1/cmdline.txt	arca
 p1/start4.elf	rpi-firmware
 p1/fixup4.dat	rpi-firmware
 p1/LICENCE.broadcom	rpi-firmware
+p1/bootcode.bin	rpi-firmware
+p1/start.elf	rpi-firmware
+p1/fixup.dat	rpi-firmware
 lib/modules/7.3.4/*	linux
 lib/modules/6.12.61-v7l/*	linux-rpi
+lib/modules/6.12.61-v7/*	linux-rpi
 */bluetoothd	bluez
 */bluetoothctl	bluez
 */btmon	bluez
