@@ -238,6 +238,7 @@ CTEST_ROWS=(
     "board_test|-I common|common/board.c"
     "fb_native_test|-I common|common/fb_native.c common/board.c"
     "retro_scale_test|-I retro|retro/retro_scale.c"
+    "retro_dir_test|-I retro|retro/retro_dir.c"
     "retro_lists_test|-I retro_picker|retro_picker/retro_lists.c"
     "hardware_board_test|-I common|common/hardware.c common/board.c common/config.c"
     "audio_pcm_test|-I common|common/audio_out.c common/board.c common/config.c common/audio_eq.c common/audio_enh.c common/audio_gen.c"
