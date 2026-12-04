@@ -1,0 +1,24 @@
+diff --git a/dosbox_pure_libretro.cpp b/dosbox_pure_libretro.cpp
+index 1a9f93a..3770874 100644
+--- a/dosbox_pure_libretro.cpp
++++ b/dosbox_pure_libretro.cpp
+@@ -643,8 +643,8 @@ void DBP_SetRealModeCycles()
+ 	const int year = (machine != MCH_PCJR ? dbp_content_year : 1981);
+ 	DBP_SetCyclesByYear(year, 1996);
+ 
+-	// When auto switching to a high-speed CPU, enable auto adjust so low spec hardware is allowed to throttle down
+-	if (year >= 1995)
++	// From the 1990 speed (14000 cycles) up, enable auto adjust so low spec hardware is allowed to throttle down below the year speed
++	if (year >= 1990)
+ 		CPU_CycleAutoAdjust = true;
+ }
+ 
+@@ -1785,7 +1785,7 @@ static bool GFX_AdvanceFrame(bool force_skip, bool force_no_auto_adjust)
+ 
+ 			Bit32s limit = 4000000;
+ 			if (CPU_CycleLimit > 0) limit = CPU_CycleLimit;
+-			else if (!cpu.pmode && dbp_content_year >= 1995) limit = DBP_CyclesForYear(dbp_content_year, 1996); // enforce max from DBP_SetRealModeCycles
++			else if (!cpu.pmode && dbp_content_year >= 1990) limit = DBP_CyclesForYear(dbp_content_year, 1996); // enforce max from DBP_SetRealModeCycles
+ 			if (limit > (Bit64s)recentEmulator * 280) limit = (Bit32s)(recentEmulator * 280);
+ 			if (CPU_CycleMax > limit) CPU_CycleMax = limit;
+ 			if (CPU_CycleMax < (cpu.pmode ? 10000 : 1000)) CPU_CycleMax = (cpu.pmode ? 10000 : 1000);
