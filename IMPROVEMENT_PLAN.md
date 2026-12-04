@@ -82,14 +82,6 @@ tiles load none; scrolling up a long way recovers it, after which it moves one s
 mouse-wheel scrolling, here and in the other apps' lists. **Done when** fast scrolling reaches the end with posters
 loading, and PgDn and the wheel scroll every list.
 
-### B91. Ludkino playback stalls for seconds on the Pi 400 — open, confirmed 2026-12-03
-
-Measured from the player's 10 s stats lines (`vid_player.c`, `player: decoded … shown … dropped`) on the Pi 400, MPEG-1
-1280x692: steady windows show 240 frames shown, none dropped, A/V error about 7 ms, so decoding keeps up. In the stall
-window the decoder still produced its usual count, but 136 frames were dropped as *starved* (frame ring empty, then late),
-A/V error peaked at 3650 ms, and audio had no underrun. So frames reach the frame ring seconds late in a burst while audio
-stays fed; the cause is not found. **Done when** the cause is named and a long playback shows no starved-drop window.
-
 ### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
 
 The eight libretro cores shipped under `home/root/data/retro/cores/` (pins and URLs in `retro/build-cores.sh`) are GPL
