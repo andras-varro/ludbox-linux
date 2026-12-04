@@ -22,6 +22,9 @@
 #include <stdatomic.h>
 #include "vid_ring.h"
 
+/** Default cap on the bytes one plm_decode_audio() may demux (MPEG-PS from Jellyfin carries audio ~10 s of video late). */
+#define VID_DEC_CHASE_BYTES (256 * 1024)
+
 typedef struct VidDec VidDec;
 
 typedef struct {
@@ -38,6 +41,9 @@ typedef struct {
     void (*pcm_cb)(void *user, const float *in, int frames, int16_t *out);
     void  *user;
     double pcm_target_s;     /**< keep this much PCM queued (0: 1.0 s)          */
+    /** Most bytes one audio chase may demux before control returns to the loop
+     *  (0: VID_DEC_CHASE_BYTES).  See vid_dec_run(). */
+    long   audio_chase_bytes;
 } VidDecCfg;
 
 /** Counters, written by the decoder thread, readable from any thread. */
@@ -46,6 +52,15 @@ typedef struct {
     _Atomic long pcm_frames; /**< PCM frames written                            */
     _Atomic long bytes_in;   /**< bytes read from the fd                        */
     _Atomic int  state;      /**< VID_DEC_* below                               */
+    /* Diagnostics for the 10 s stats line; the reader takes them with atomic_exchange(.., 0). */
+    _Atomic long dbg_wait_max_us;  /**< longest single block in the fd read      */
+    _Atomic long dbg_vgap_max_us;  /**< longest wall gap between video commits   */
+    _Atomic long dbg_gap_skew_ms;  /**< at that gap: last audio pts - video pts   */
+    _Atomic long dbg_gap_pcm_ms;   /**< at that gap: PCM ring fill               */
+    _Atomic long dbg_gap_abl;      /**< at that gap: audio blocks decoded in it  */
+    _Atomic long dbg_gap_rd_kb;    /**< at that gap: KB read in it               */
+    _Atomic long dbg_vbuf_max_kb;  /**< largest pl_mpeg video buffer backlog     */
+    _Atomic long dbg_rd_gap_max_kb; /**< most KB read from the fd between two video commits (deterministic) */
 } VidDecStats;
 
 enum { VID_DEC_OPEN, VID_DEC_RUNNING, VID_DEC_EOF, VID_DEC_STOPPED, VID_DEC_ERROR };

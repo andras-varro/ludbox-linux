@@ -45,6 +45,9 @@ struct VidDec {
     int          at_end;          /* the load callback saw EOF / error / stop      */
 };
 
+static long now_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long)t.tv_sec * 1000000L + t.tv_nsec / 1000; }
+static void amax(_Atomic long *a, long v) { if (v > atomic_load_explicit(a, memory_order_relaxed)) atomic_store_explicit(a, v, memory_order_relaxed); }
+
 static int stopped(const VidDec *d) { return atomic_load_explicit(d->stop, memory_order_acquire); }
 
 /* plm_buffer load callback: block (in POLL_MS slices) until some bytes arrive,
@@ -54,6 +57,7 @@ static void load_cb(plm_buffer_t *b, void *u)
     VidDec *d = u;
     uint8_t tmp[READ_MAX];
     if (d->at_end) { plm_buffer_signal_end(b); return; }
+    long t0 = now_us();
     for (;;) {
         if (stopped(d)) break;
         struct pollfd p = { .fd = d->fd, .events = POLLIN };
@@ -65,6 +69,7 @@ static void load_cb(plm_buffer_t *b, void *u)
         if (n == 0) break;
         plm_buffer_write(b, tmp, (size_t)n);
         atomic_fetch_add_explicit(&d->st.bytes_in, (long)n, memory_order_relaxed);
+        amax(&d->st.dbg_wait_max_us, now_us() - t0);
         return;
     }
     d->at_end = 1;
@@ -136,11 +141,16 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
         atomic_store(&d->st.state, VID_DEC_ERROR);
         return -1;
     }
+    long chase = cfg->audio_chase_bytes > 0 ? cfg->audio_chase_bytes : VID_DEC_CHASE_BYTES;
+    plm_set_read_budget(d->plm, (size_t)chase);   /* pl_mpeg.h (ARCA): one decode call demuxes at most this many bytes */
     double target_s = cfg->pcm_target_s > 0 ? cfg->pcm_target_s : 1.0;
     double target = target_s * d->info.audio_rate;
     float   fbuf[AUDIO_BLK * 2];
     int16_t sbuf[AUDIO_BLK * 2];
     int audio_end = !audio, video_end = 0, rc = 0;
+    long last_vt = now_us(), gap_abl = 0, gap_rd0 = atomic_load_explicit(&d->st.bytes_in, memory_order_relaxed);   /* open() already read the headers */
+    int skip_audio = 0;           /* the last audio chase hit its byte cap without a block: give video one turn */
+    double last_apts = 0;
 
     atomic_store(&d->st.state, VID_DEC_RUNNING);
     for (;;) {
@@ -148,10 +158,19 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
         if (audio_end && video_end) break;
         int worked = 0;
 
-        if (!audio_end && (double)vid_pring_fill(pcm) < target && vid_pring_space(pcm) >= AUDIO_BLK) {
+        /* Video first when the last audio chase hit its byte cap without a block, or when the frame
+         * ring runs low (< 4 frames) and the PCM ring holds a quarter second: video that is far ahead
+         * of the audio in the stream must not wait behind a long audio search. */
+        int slot_ok = !video_end && vid_fring_prod_slot(frames) != NULL;
+        int video_first = slot_ok && audio && !audio_end
+                          && (skip_audio || (vid_fring_count(frames) < 4
+                                             && (double)vid_pring_fill(pcm) >= 0.25 * d->info.audio_rate));
+        int try_audio = !audio_end && !video_first && (double)vid_pring_fill(pcm) < target && vid_pring_space(pcm) >= AUDIO_BLK;
+        skip_audio = 0;
+        if (try_audio) {
             plm_samples_t *s = plm_decode_audio(d->plm);
             if (stopped(d)) { rc = 1; break; }
-            if (!s) { if (d->at_end) audio_end = 1; else worked = 1; }   /* NULL = this packet ended inside a frame; only source EOF ends the audio */
+            if (!s) { if (d->at_end) audio_end = 1; else { worked = 1; skip_audio = 1; } }   /* NULL = this packet ended inside a frame; only source EOF ends the audio */
             else {
                 int n = (int)s->count;
                 if (n > AUDIO_BLK) n = AUDIO_BLK;
@@ -161,6 +180,7 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
                 else for (int i = 0; i < n * nch; i++) sbuf[i] = clamp16(fbuf[i]);
                 if (vid_pring_write(pcm, sbuf, (unsigned)n, s->time))
                     atomic_fetch_add_explicit(&d->st.pcm_frames, n, memory_order_relaxed);
+                last_apts = s->time; gap_abl++;
                 worked = 1;
             }
         } else if (!video_end) {
@@ -176,6 +196,21 @@ int vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCf
                     slot->pts = f->time;
                     vid_fring_prod_commit(frames);
                     atomic_fetch_add_explicit(&d->st.frames, 1, memory_order_relaxed);
+                    long tn = now_us(), gap = tn - last_vt;
+                    if (gap > atomic_load_explicit(&d->st.dbg_vgap_max_us, memory_order_relaxed)) {
+                        long rd = atomic_load_explicit(&d->st.bytes_in, memory_order_relaxed);
+                        atomic_store(&d->st.dbg_vgap_max_us, gap);
+                        atomic_store(&d->st.dbg_gap_skew_ms, (long)((last_apts - f->time) * 1000.0));
+                        atomic_store(&d->st.dbg_gap_pcm_ms, audio ? (long)(vid_pring_fill(pcm) * 1000.0 / d->info.audio_rate) : 0);
+                        atomic_store(&d->st.dbg_gap_abl, gap_abl);
+                        atomic_store(&d->st.dbg_gap_rd_kb, (rd - gap_rd0) / 1024);
+                    }
+                    amax(&d->st.dbg_rd_gap_max_kb, (atomic_load_explicit(&d->st.bytes_in, memory_order_relaxed) - gap_rd0) / 1024);
+                    last_vt = tn; gap_abl = 0; gap_rd0 = atomic_load_explicit(&d->st.bytes_in, memory_order_relaxed);
+                    {
+                        plm_buffer_t *vb = d->plm->video_buffer;
+                        if (vb) amax(&d->st.dbg_vbuf_max_kb, (long)((vb->length - (vb->bit_index >> 3)) / 1024));
+                    }
                     worked = 1;
                 }
             }

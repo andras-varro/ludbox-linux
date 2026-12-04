@@ -393,6 +393,11 @@ void plm_rewind(plm_t *self);
 int plm_get_loop(plm_t *self);
 void plm_set_loop(plm_t *self, int loop);
 
+// ARCA addition: cap the bytes one plm_decode_video()/plm_decode_audio() call may
+// demux while hunting for a packet of its own type (0 = unlimited, the default).
+// When the cap is hit the call returns NULL and may simply be called again.
+void plm_set_read_budget(plm_t *self, size_t bytes);
+
 
 // Get whether the file has ended. If looping is enabled, this will always
 // return FALSE.
@@ -856,6 +861,7 @@ struct plm_t {
 	int has_ended;
 	int loop;
 	int has_decoders;
+	size_t read_budget; // ARCA: see plm_set_read_budget()
 
 	int video_enabled;
 	int video_packet_type;
@@ -1111,6 +1117,10 @@ int plm_get_loop(plm_t *self) {
 	return self->loop;
 }
 
+void plm_set_read_budget(plm_t *self, size_t bytes) {
+	self->read_budget = bytes;
+}
+
 void plm_set_loop(plm_t *self, int loop) {
 	self->loop = loop;
 }
@@ -1249,6 +1259,7 @@ void plm_read_audio_packet(plm_buffer_t *buffer, void *user) {
 
 void plm_read_packets(plm_t *self, int requested_type) {
 	plm_packet_t *packet;
+	size_t spent = 0; // ARCA: bytes demuxed for other types, against read_budget
 	while ((packet = plm_demux_decode(self->demux))) {
 		if (packet->type == self->video_packet_type) {
 			plm_buffer_write(self->video_buffer, packet->data, packet->length);
@@ -1257,6 +1268,12 @@ void plm_read_packets(plm_t *self, int requested_type) {
 			plm_buffer_write(self->audio_buffer, packet->data, packet->length);
 		}
 
+		if (packet->type != requested_type) {
+			spent += packet->length;
+			if (self->read_budget && spent >= self->read_budget) {
+				return; // ARCA: give control back; the caller sees "no data yet" and retries
+			}
+		}
 		if (packet->type == requested_type) {
 			return;
 		}
@@ -3357,7 +3374,13 @@ void plm_video_process_macroblock(
 	unsigned int di = (self->mb_row * dw + self->mb_col) * block_size;
 	
 	unsigned int max_address = (dw * (self->mb_height * block_size - block_size + 1) - block_size);
-	if (si > max_address || di > max_address) {
+	// ARCA: the half-pel cases also read one row (odd_v) and one column (odd_h)
+	// past the block, so a source start that passes the plain check could read
+	// up to dw bytes beyond the plane on a corrupt motion vector.  Tighten the
+	// source limit by exactly what the case reads; di is only written, and
+	// only inside the block.  (No division: the Cortex-A8 has none.)
+	unsigned int max_si = max_address - (odd_v ? (unsigned int)dw : 0u) - (odd_h ? 1u : 0u);
+	if (si > max_si || di > max_address) {
 		return; // corrupt video
 	}
 
@@ -3414,7 +3437,7 @@ void plm_video_decode_block(plm_video_t *self, int block) {
 		self->dc_predictor[plane_index] = self->block_data[0];
 
 		// Dequantize + premultiply
-		self->block_data[0] <<= (3 + 5);
+		self->block_data[0] *= (1 << (3 + 5)); // ARCA: was <<=, undefined for a negative DC (corrupt stream)
 
 		quant_matrix = self->intra_quant_matrix;
 		n = 1;

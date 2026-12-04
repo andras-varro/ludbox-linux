@@ -166,6 +166,9 @@ static int16_t refpcm(const Ref *r, size_t i, int nch, int ch)
     return v >= 32767.0f ? 32767 : v <= -32768.0f ? -32768 : (int16_t)v;
 }
 
+/* PCM frames the consumer may take this call (< 0: all); lag_case paces it like a sound device. */
+static long g_pcm_allow = -1;
+
 static void drain_once(Dec *x, const Ref *r, Got *g, int nch, int *progress)
 {
     const VidFrame *f;
@@ -184,7 +187,7 @@ static void drain_once(Dec *x, const Ref *r, Got *g, int nch, int *progress)
     int16_t buf[2048 * 2];
     double pts;
     unsigned n;
-    while ((n = vid_pring_read(x->pr, buf, 2048, &pts)) > 0) {
+    while ((g_pcm_allow < 0 || g_pcm_allow > 0) && (n = vid_pring_read(x->pr, buf, g_pcm_allow < 0 || g_pcm_allow > 2048 ? 2048 : (unsigned)g_pcm_allow, &pts)) > 0) {
         if (pts + 1e-9 < g->last_ppts) g->bad_pts++;
         g->last_ppts = pts;
         for (unsigned i = 0; i < n; i++)
@@ -195,6 +198,7 @@ static void drain_once(Dec *x, const Ref *r, Got *g, int nch, int *progress)
                 if (d < -2 || d > 2) g->bad_pcm++;
             }
         g->pcm += (long)n;
+        if (g_pcm_allow > 0) g_pcm_allow -= (long)n;
         *progress = 1;
     }
 }
@@ -297,16 +301,228 @@ static void stop_case(const char *name, const Ref *r, int mode)
     dec_teardown(&x);
 }
 
+/* DELIBERATELY BROKEN remux, kept as the "corrupt stream" generator for corrupt_case: a whole
+ * pack counts as audio if C0 appears in its first 48 bytes, so on the nine packs of the lag
+ * fixture that carry both C0 and E0 PES, video bytes are displaced and the decoder sees
+ * wild motion vectors.  Do NOT use it to build a good stream (remux_audio_bursts does). */
+static size_t remux_corrupt(const uint8_t *in, size_t n, uint8_t *out, size_t burst)
+{
+    uint8_t *aq = malloc(n);
+    size_t on = 0, an = 0, vsince = 0, i = 0;
+    while (i < n) {
+        size_t j = i + 4;
+        while (j + 4 <= n && !(in[j] == 0 && in[j + 1] == 0 && in[j + 2] == 1 && in[j + 3] == 0xBA)) j++;
+        if (j + 4 > n) j = n;
+        int audio = 0;
+        for (size_t k = i; k + 4 <= j && k < i + 48; k++)
+            if (in[k] == 0 && in[k + 1] == 0 && in[k + 2] == 1 && in[k + 3] == 0xC0) audio = 1;
+        if (audio) { memcpy(aq + an, in + i, j - i); an += j - i; }
+        else {
+            memcpy(out + on, in + i, j - i); on += j - i; vsince += j - i;
+            if (vsince >= burst && an) { memcpy(out + on, aq, an); on += an; an = 0; vsince = 0; }
+        }
+        i = j;
+    }
+    memcpy(out + on, aq, an); on += an;
+    free(aq);
+    return on;
+}
+
+/* Pack header length at in[i] (00 00 01 BA): MPEG-1 12 bytes, MPEG-2 14 + stuffing. */
+static size_t ps_pack_hdr(const uint8_t *in, size_t i, size_t j)
+{
+    if (i + 14 <= j && (in[i + 4] & 0xC0) == 0x40) return 14 + (in[i + 13] & 7);
+    return 12;
+}
+
+/* End of the length-prefixed packet (system header, PES, padding) starting at in[q], or 0
+ * when there is no 00 00 01 xx start code with a 16-bit length there. */
+static size_t ps_pkt_end(const uint8_t *in, size_t q, size_t j)
+{
+    if (q + 6 > j || in[q] || in[q + 1] || in[q + 2] != 1 || in[q + 3] < 0xB9) return 0;
+    size_t e = q + 6 + ((size_t)in[q + 4] << 8 | in[q + 5]);
+    return e > j ? j : e;
+}
+
+/* Re-order an MPEG-PS so that audio arrives in bursts, each after `burst` bytes of video:
+ * the byte layout Jellyfin's transcode shows (audio ~10 s of video late, in clusters).
+ * Packs are cut at every 00 00 01 BA.  A pack with C0 PES and no E0 PES moves whole; a pack
+ * with both keeps its header and its non-audio packets in place and only the C0 PES move
+ * (bare, appended to the audio queue).  Video elementary-stream bytes therefore stay
+ * identical and in order; lag_case asserts it.  Length unchanged.  Returns the new length. */
+static size_t remux_audio_bursts(const uint8_t *in, size_t n, uint8_t *out, size_t burst)
+{
+    uint8_t *aq = malloc(n);
+    size_t on = 0, an = 0, vsince = 0, i = 0;
+    while (i < n) {
+        size_t j = i + 4;
+        while (j + 4 <= n && !(in[j] == 0 && in[j + 1] == 0 && in[j + 2] == 1 && in[j + 3] == 0xBA)) j++;
+        if (j + 4 > n) j = n;
+        size_t hl = ps_pack_hdr(in, i, j), q, e;
+        int has_c0 = 0, has_e0 = 0;
+        for (q = i + hl; (e = ps_pkt_end(in, q, j)) != 0; q = e) {
+            if (in[q + 3] == 0xC0) has_c0 = 1;
+            else if (in[q + 3] >= 0xE0 && in[q + 3] <= 0xEF) has_e0 = 1;
+        }
+        if (has_c0 && !has_e0) { memcpy(aq + an, in + i, j - i); an += j - i; }
+        else {
+            size_t o0 = on;
+            if (hl > j - i) hl = j - i;
+            memcpy(out + on, in + i, hl); on += hl;
+            for (q = i + hl; q < j; q = e) {
+                e = ps_pkt_end(in, q, j);
+                if (!e) e = j;                      /* trailing bytes that are no packet: keep in place */
+                if (e > q + 3 && in[q + 3] == 0xC0 && ps_pkt_end(in, q, j)) { memcpy(aq + an, in + q, e - q); an += e - q; }
+                else { memcpy(out + on, in + q, e - q); on += e - q; }
+            }
+            vsince += on - o0;
+            if (vsince >= burst && an) { memcpy(out + on, aq, an); on += an; an = 0; vsince = 0; }
+        }
+        i = j;
+    }
+    memcpy(out + on, aq, an); on += an;
+    free(aq);
+    return on;
+}
+
+/* Video elementary stream (the payloads of PES stream ids 0xE0-0xEF, MPEG-1 or MPEG-2 PES headers) of a PS, walked
+ * by packet length.  Returns its length, copied to `es` (n bytes room) when non-NULL. */
+static size_t ps_video_es(const uint8_t *in, size_t n, uint8_t *es)
+{
+    size_t total = 0, q = 0;
+    while (q + 4 <= n) {
+        if (in[q] || in[q + 1] || in[q + 2] != 1) { q++; continue; }
+        if (in[q + 3] == 0xBA) { q += ps_pack_hdr(in, q, n); continue; }
+        size_t e = ps_pkt_end(in, q, n);
+        if (!e) { q++; continue; }
+        if (in[q + 3] >= 0xE0 && in[q + 3] <= 0xEF) {
+            size_t p = q + 6;
+            if (p < e && (in[p] & 0xC0) == 0x80) p += 3 + (p + 2 < e ? in[p + 2] : 0);
+            else {
+                while (p < e && in[p] == 0xFF) p++;
+                if (p < e && (in[p] & 0xC0) == 0x40) p += 2;
+                if (p < e && (in[p] & 0xF0) == 0x20) p += 5;
+                else if (p < e && (in[p] & 0xF0) == 0x30) p += 10;
+                else if (p < e) p++;                /* 0x0F: no timestamp */
+            }
+            if (p < e) { if (es) memcpy(es + total, in + p, e - p); total += e - p; }
+        }
+        q = e;
+    }
+    return total;
+}
+
+/* The remuxed stream must carry exactly the original's video elementary stream. */
+/* 1 when both streams carry the same video elementary stream; prints the sizes and hashes. */
+static int video_es_equal(const uint8_t *orig, size_t on, const uint8_t *mx, size_t mn)
+{
+    uint8_t *a = malloc(on), *b = malloc(mn);
+    size_t al = ps_video_es(orig, on, a), bl = ps_video_es(mx, mn, b);
+    CHECK(al > 1000, "video ES of the original is empty (%zu)", al);
+    int eq = al == bl && memcmp(a, b, al) == 0;
+    printf("  video ES %zu vs %zu bytes, fnv %016llx vs %016llx\n",
+           al, bl, (unsigned long long)fnv(a, al), (unsigned long long)fnv(b, bl));
+    free(a); free(b);
+    return eq;
+}
+
+static void check_video_es_equal(const uint8_t *orig, size_t on, const uint8_t *mx, size_t mn)
+{
+    CHECK(video_es_equal(orig, on, mx, mn), "remux changed the video ES");
+}
+
+/* A corrupt stream (the old broken remux of the lag fixture: displaced video bytes, wild
+ * motion vectors) must decode to its end with no sanitizer report: the half-pel reads of
+ * plm_video_process_macroblock stay inside the plane (ARCA bound in pl_mpeg.h). */
+static void corrupt_case(const char *path)
+{
+    printf("case: corrupt video stream decodes without an out-of-bounds read (%s)\n", path);
+    Ref r; memset(&r, 0, sizeof r);
+    if (load_ref(&r, path)) { printf("  SKIP: cannot load %s\n", path); return; }
+    uint8_t *mx = malloc(r.flen);
+    size_t mxn = remux_corrupt(r.file, r.flen, mx, 48 * 1024);
+    /* Negative control for the ES-equality check the lag case relies on: this remux is known to displace video. */
+    CHECK(!video_es_equal(r.file, r.flen, mx, mxn), "the ES-equality check cannot see the corrupt remux");
+    plm_t *p = plm_create_with_memory(mx, mxn, 0);
+    CHECK(p != NULL, "plm_create");
+    int frames = 0;
+    if (p) {
+        plm_set_audio_enabled(p, 0);
+        while (plm_decode_video(p) && frames < 100000) frames++;
+        printf("  decoded %d frames of the corrupt stream\n", frames);
+        CHECK(frames > 100, "decode stopped early (%d frames)", frames);
+        plm_destroy(p);
+    }
+    free(mx); free(r.file); free(r.yh); free(r.ch); free(r.aud);
+}
+
+/* Audio arrives in bursts, each after ~48 KB of video (Jellyfin MPEG-PS: audio ~10 s of video
+ * late).  One unbounded audio chase would demux a whole burst without decoding a video frame;
+ * the bytes read between two consecutive video commits (dbg_rd_gap_max_kb: deterministic,
+ * unlike wall time) must stay near the chase cap.  The cap is 16 KB here so a small fixture
+ * shows it; the default is VID_DEC_CHASE_BYTES.  Fixture: ffmpeg testsrc 192x112 mpeg1 120k +
+ * mp2 mono, audio -itsoffset 6, 10 s, remuxed in memory by remux_audio_bursts. */
+static void lag_case(const char *path)
+{
+    printf("case: audio lags video (%s)\n", path);
+    Ref r; memset(&r, 0, sizeof r);
+    if (load_ref(&r, path)) { printf("  SKIP: cannot load %s\n", path); return; }
+    int pfd[2];
+    if (pipe(pfd)) { CHECK(0, "pipe"); return; }
+    Writer w; memset(&w, 0, sizeof w);
+    uint8_t *mx = malloc(r.flen);
+    size_t mxn = remux_audio_bursts(r.file, r.flen, mx, 48 * 1024);
+    CHECK(mxn == r.flen, "remux length %zu vs %zu", mxn, r.flen);
+    check_video_es_equal(r.file, r.flen, mx, mxn);
+    w.fd = pfd[1]; w.data = mx; w.len = mxn;
+    pthread_create(&w.th, NULL, writer_main, &w);
+    atomic_int stop = 0;
+    Dec x;
+    if (dec_setup(&x, pfd[0], &stop, 2)) { CHECK(0, "open failed"); return; }
+    x.cfg.audio_chase_bytes = 16 * 1024;
+    pthread_create(&x.th, NULL, dec_main, &x);
+    Got g; memset(&g, 0, sizeof g);
+    double t0 = now_s();
+    int idle_after_done = 0;
+    while (now_s() - t0 < 20) {
+        int prog = 0;
+        { long a = (long)((now_s() - t0) * 8.0 * r.rate) - g.pcm; g_pcm_allow = a > 0 ? a : 0; }   /* 8x real time */
+        if (atomic_load(&x.done)) g_pcm_allow = -1;
+        drain_once(&x, &r, &g, 2, &prog);
+        if (atomic_load(&x.done)) { if (++idle_after_done > 1) break; }
+        else if (!prog) msleep(1);
+    }
+    g_pcm_allow = -1;
+    CHECK(atomic_load(&x.done), "decoder did not finish");
+    pthread_join(x.th, NULL);
+    close(pfd[0]); pthread_join(w.th, NULL);
+    long gap_kb = atomic_load(&vid_dec_stats(x.d)->dbg_rd_gap_max_kb);
+    printf("  frames %d/%d, pcm %ld/%zu, max KB read between video frames %ld, wall gap max %ld us\n",
+           g.frames, r.nframes, g.pcm, r.acount, gap_kb, atomic_load(&vid_dec_stats(x.d)->dbg_vgap_max_us));
+    CHECK(g.frames == r.nframes && g.bad_hash == 0, "video content (frames %d/%d, bad %d)", g.frames, r.nframes, g.bad_hash);
+    CHECK((size_t)g.pcm == r.acount && g.bad_pcm == 0, "pcm content");
+    CHECK(gap_kb <= 32, "video starved: %ld KB read between two video frames (cap 16 KB; the audio-first decoder reads 48)", gap_kb);
+    dec_teardown(&x);
+    free(mx);     free(r.file); free(r.yh); free(r.ch); free(r.aud);
+}
+
 int main(int argc, char **argv)
 {
     char clip[512];
     snprintf(clip, sizeof clip, "%s/vid_test.mpg", scratch_dir());
     const char *path = argc > 1 ? argv[1] : clip;
+    setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
+    {   /* needs no generated clip: the fixture is in the tree (run from native_apps/) */
+        const char *lag = getenv("ARCA_LAG_CLIP");
+        lag_case(lag && *lag ? lag : "tests/fixtures/vid_ps_audio_lag.mpg");
+        corrupt_case(lag && *lag ? lag : "tests/fixtures/vid_ps_audio_lag.mpg");
+    }
     if (access(path, R_OK)) {
         printf("SKIP: clip not found (generate with ffmpeg -y -f lavfi -i testsrc=size=400x216:rate=24000/1001 "
                "-f lavfi -i sine=f=440:r=44100 -t 10 -c:v mpeg1video -c:a mp2 -ac 1 -f mpeg %s)\n", path);
-        return 0;
+        if (g_fail) printf("FAILED: %d check(s)\n", g_fail);
+        return g_fail ? 1 : 0;
     }
     static Ref ref;
     if (load_ref(&ref, path)) { printf("cannot load %s\n", path); return 1; }
