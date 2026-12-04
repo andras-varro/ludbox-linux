@@ -7,7 +7,7 @@ Anything installed by more than one path lives here, never in a heredoc: `arca-a
 init script — it carries the name it is *deployed* as rather than a `.sh` one), `audio-enable`,
 `time-sync`, `touch-module`, `arcamond`, `sysctl.conf`, the three USB module loaders
 `xpad-modules` / `usb-audio-modules` / `usb-storage-modules`, the Bluetooth files `bluetooth` / `bluetooth.conf` /
-`bluetooth-main.conf` / `bluetooth-input.conf` / `60-xpadneo.rules` (udev: binds the Xbox pads to xpadneo) / `bluealsa.conf` / `20-bluealsa.conf`, `avahi-daemon.conf`,
+`bluetooth-main.conf` / `bluetooth-input.conf` / `60-xpadneo.rules` (udev: binds the Xbox pads to xpadneo) / `bluealsa.conf` / `20-bluealsa.conf`, `avahi-daemon.conf`, `arca-trial` (rcS.d boot hook of the update trial), `arca-selftest` (not installed: `release.sh` ships it inside the update asset),
 plus `provision-rules.conf`. Both `provision.sh` (over SSH) and
 `rootfs/commission-offline.sh` (onto a mounted card) install those same bytes, and **neither
 decides what to install — both read the rules.**

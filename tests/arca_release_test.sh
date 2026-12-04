@@ -169,6 +169,7 @@ build_tree() {
     mkdir -p "$t/native_apps/update" "$t/device-files"
     cp "$REPO_DIR/native_apps/update/arca_sigtool.c" "$t/native_apps/update/"
     cp "$REPO_DIR/device-files/provision-rules.conf" "$t/device-files/"
+    cp "$REPO_DIR/device-files/arca-selftest" "$t/device-files/"
     awk -F'\t' '$1 == "install" && $0 !~ /^[ \t]*#/ {print $5}' "$REPO_DIR/device-files/provision-rules.conf" | sort -u | while read -r src; do
         mkdir -p "$t/$(dirname "$src")"
         cp "$REPO_DIR/$src" "$t/$src"
@@ -1008,7 +1009,7 @@ run_update() {
     OUT_TXT=$(PATH="$E2E/$n/syncbin:$PATH" ARCA_UPDATE_CONF="${E2E_CONF:-$E2E/conf}" ARCA_UPDATE_STATE_DIR="$E2E/$n/st" ARCA_UPDATE_WORK="$E2E/$n/w" \
         ARCA_UPDATE_ROOT="$E2E/$n/inst" ARCA_UPDATE_FETCH="$E2E/bin/fetch" ARCA_UPDATE_SIGTOOL="$VERIFY" \
         ARCA_UPDATE_PUBKEY="$pub" ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" \
-        ARCA_UPDATE_APPLIED="$E2E/$n/applied" ARCA_UPDATE_BASE_URL=unused \
+        ARCA_UPDATE_APPLIED="$E2E/$n/applied" ARCA_UPDATE_TRIAL="$E2E/$n/trial" ARCA_UPDATE_BASE_URL=unused \
         sh "$REPO_DIR/device-files/arca-update" run 2>&1)
     ST=$?
 }
@@ -1062,7 +1063,7 @@ if [ -x "$VERIFY" ] && [ -f "$GASSET_PI.sig" ]; then
     mkdir -p "$E2E/sl/inst" "$E2E/sl/syncbin"; printf '#!/bin/sh\nexit 0\n' > "$E2E/sl/syncbin/sync"; chmod +x "$E2E/sl/syncbin/sync"
     OUT_TXT=$(PATH="$E2E/sl/syncbin:$PATH" ARCA_UPDATE_CONF="$E2E/conf" ARCA_UPDATE_STATE_DIR="$E2E/sl/st" ARCA_UPDATE_WORK="$E2E/sl/w" \
         ARCA_UPDATE_ROOT="$E2E/sl/inst" ARCA_UPDATE_FETCH=/nonexistent ARCA_UPDATE_SIGTOOL="$VERIFY" ARCA_UPDATE_PUBKEY="$TMP/test-pub.pem" \
-        ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" ARCA_UPDATE_APPLIED="$E2E/sl/applied" \
+        ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" ARCA_UPDATE_APPLIED="$E2E/sl/applied" ARCA_UPDATE_TRIAL="$E2E/sl/trial" \
         sh "$REPO_DIR/device-files/arca-update" run --from "$E2E/side" 2>&1); ST=$?
     assert_eq "0" "$ST" "G13 arca-update run --from <dir> accepts the asset release.sh produced (no fetcher exists)"
     exists "$E2E/sl/inst/usr/sbin/arca-update" "G13b and installed it"

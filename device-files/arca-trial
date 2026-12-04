@@ -1,0 +1,8 @@
+#!/bin/sh
+# Early-boot hook of the update trial (rcS.d, before any rc5.d service and so before the app launcher).
+# A boot after the trial boot with the update not kept restores the shadow and reboots; the trial boot
+# itself starts the self-test, detached. All of it is `arca-update boot` (device-files/arca-update).
+case "$1" in
+    start) [ -x /usr/sbin/arca-update ] && /usr/sbin/arca-update boot ;;
+esac
+exit 0

@@ -841,9 +841,11 @@ build_update_asset() {
         awk -F'\t' '$1 == "link" || $1 == "link-opt"' "$uw/rules.plan"
     } > "$uw/a/update/plan"
     arca_provision_online_script > "$uw/a/update/executor.sh"
+    # the post-update self-test: arca-update runs it after the trial boot (no SSH)
+    cp "$SCRIPT_DIR/device-files/arca-selftest" "$uw/a/update/selftest.sh" || err "update asset: cannot stage device-files/arca-selftest"
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777
     chmod -R u+rwX,go+rX,go-w "$uw/a"
-    ( cd "$uw/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0update/BOARD\0'; } \
+    ( cd "$uw/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0update/BOARD\0update/selftest.sh\0'; } \
         | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
         || err "update asset: cannot write MANIFEST.md5"
     [[ -s "$uw/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"

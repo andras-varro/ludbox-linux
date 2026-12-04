@@ -39,50 +39,17 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
 
-### B83. SELECT drops a native game to its main menu with no confirmation — open, operator report 2026-12-03
-
-Pressing SELECT in a running native game leaves it for the game's main menu at once, losing the session. Expected: the
-same confirm-before-leaving step the games give elsewhere. Seen across games, so look for the mapping in the shared input
-layer (`native_apps/common/start_menu.c`, `common/gamepad.c`) before any one game. **Done when** SELECT mid-game asks
-before leaving, in every native game, by pad and keyboard.
-
-### B84. Ludfin breaks now and then on the Pi 3 and Pi 4 — open, operator report 2026-12-03
-
-Triggers seen: starting the visualiser (low resolution), and sometimes just moving the mouse. Whether it is a crash or a
-freeze is not known; read the app's log and `app_stdout.log` on the unit first. **Done when** the cause is named and
-neither trigger breaks it.
-
-### B85. Pictures, Import from Jellyfin: the top face button selects — open, operator report 2026-12-03
-
-Everywhere else the bottom face button selects; in this screen the top one (X) does. **Done when** the screen uses the
-shared mapping.
-
-### B86. Files: keyboard navigation differs from every other app — open, operator report 2026-12-03
-
-**Done when** `file_manager` moves, selects and backs out with the same keys as the other list apps.
-
-### B87. Mix-bus test GUI: header, exit and navigation unlike the other apps — open, operator report 2026-12-03
-
-**Done when** it uses the shared header, exit path and focus navigation the other apps use.
-
-### B88. Control Panel SSH page shows the password in clear — open, operator report 2026-12-03
-
-The Wi-Fi password field already masks its input. **Done when** the SSH password field masks the same way, through the
-same widget.
-
 ### B89. Networking stops after an address change until reboot — open, operator report 2026-12-03, future
 
 Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
 an address or interface change keeps the unit reachable without a reboot.
 
-### B90. Ludkino tile grid stops scrolling and loses posters — open, operator report 2026-12-03
+### B90. Ludkino poster loading wins over scrolling — open, operator report 2026-12-04
 
-The poster grid is on the shared tile grid (`common/tile_grid.c`): measured 2026-12-04 on the Pi 400 test unit, a swipe flings
-about 14 rows, posters keep loading, and 30 PgDn presses reached 360 of 750 with no stall. Not yet seen: the end of a
-750-item list, the mouse wheel anywhere, and PgDn in the other apps' lists. Operator 2026-12-04: scrolling works but is
-dicey, poster loading wins over scrolling (posters decode on the drawing thread, `jv_ui.c`/`common/jf_img.c` [inferred]);
-idea: at most one decode per frame while the grid moves. **Done when** those three are checked and work and a fling stays
-smooth while posters load.
+Scrolling, the wheel, PgDn and the list end work on the shared tile grid (`common/tile_grid.c`, operator-checked
+2026-12-04), but a fling stutters while posters load: they decode on the drawing thread (`jv_ui.c`/`common/jf_img.c`
+[inferred]). Idea: at most one decode per frame while the grid moves. **Done when** a fling stays smooth while posters
+load, on the RW20 and a Pi.
 
 ### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
 
@@ -144,6 +111,8 @@ both Pis); they exist for this. Rulings the same day:
 - **Automatic kernel revert on every board**, the Pi 3 and the BeagleBone included, and after a revert the next boot shows a
   short message saying what happened. Suckless: one small mechanism. Proposal, not yet agreed: U-Boot's boot counter
   (`bootcount`/`bootlimit`/`altbootcmd`) on all boards, the hardware watchdog turning a hang into a counted failed boot.
+- **One package per board carries apps and kernel together**, so app and kernel versions never mix; the kernel is
+  written only when its version (`7.3.4-arca<N>`) differs from the running one.
 
 ### F172. Ludkino picks its decoder by capability, not by board name — open, operator request 2026-12-04
 

@@ -8,12 +8,12 @@ fail=0; pass=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/inst" "$T/bin"
 # asset
-A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file" ; echo rw20 > "$A/update/BOARD"
-printf 'install\tbase\t0644\t/opt/x/file\t-\twhy\n' > "$A/update/plan"
+A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file" ; echo rw20 > "$A/update/BOARD"; echo "exit 0" > "$A/update/selftest.sh"
+printf 'install\t0644\t/opt/x/file\t-\n' > "$A/update/plan"
 cat > "$A/update/executor.sh" <<'EX'
 T=$(printf '	'); while IFS="$T" read -r k m t s; do [ -f "$ARCA_PROVISION_ROOT$t" ] && echo "installed $t"; done < "$1"; exit 0
 EX
-( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh update/BOARD > update/MANIFEST.md5 )
+( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh update/BOARD update/selftest.sh > update/MANIFEST.md5 )
 ( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root ); echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
 # fakes
 cat > "$T/bin/fetch" <<EX
@@ -50,18 +50,19 @@ chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
   ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY=/dev/null ARCA_UPDATE_BACKUP="$T/bin/backup" \
-  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
+  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
-run run >/dev/null 2>&1; ok $? "run succeeds"
+run run >"$T/out0" 2>&1; ok $? "run succeeds"
 [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "overlay file installed"
 [ "$(cat "$T/exported" 2>/dev/null)" = "wifi touch" ]; ok $? "backup exported every item id, and only ids"
 [ -f "$T/rebooted" ]; ok $? "rebooted"
 run status | grep -q 'state=rebooting'; ok $? "status says rebooting"
 run check | grep -q 'available=no'; ok $? "check: nothing available after applying"
 # negative: bad signature
-rm -rf "$T/inst" "$T/rebooted" "$T/st" "$T/applied"; mkdir -p "$T/inst"; echo BAD > "$T/srv/ludbox-update-rw20.tar.gz.sig"
+rm -rf "$T/inst" "$T/rebooted" "$T/st" "$T/applied" "$T/trial"; mkdir -p "$T/inst"; echo BAD > "$T/srv/ludbox-update-rw20.tar.gz.sig"
 if run run >/dev/null 2>&1; then ok 1 "bad signature: run fails"; else ok 0 "bad signature: run fails"; fi
 [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -d "$T/w/stage/update" ]; ok $? "bad signature: nothing unpacked, installed or rebooted"
+[ ! -e "$T/w/asset.sig" ]; ok $? "bad signature: asset.sig is removed from the work dir"
 run status | grep -q 'state=failed'; ok $? "bad signature: status failed"
 # negative: md5 mismatch
 echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"; echo tampered > "$A/root/opt/x/file"
@@ -77,18 +78,20 @@ mv "$T/sig.away" "$T/srv/ludbox-update-rw20.tar.gz.sig"
 mkasset() {   # mkasset DIR BOARD-OR-"-"(no BOARD file) : rebuild the good asset into DIR with that board
     rm -rf "$A/update/BOARD"; [ "$2" = "-" ] || echo "$2" > "$A/update/BOARD"
     echo new > "$A/root/opt/x/file"
-    ( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh > update/MANIFEST.md5 \
+    ( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh update/selftest.sh > update/MANIFEST.md5 \
       && { [ "$2" = "-" ] || md5sum update/BOARD >> update/MANIFEST.md5; } \
       && tar -czf "$1" update root )
 }
-reset() { rm -rf "$T/inst" "$T/rebooted" "$T/st" "$T/applied" "$T/w" "$T/exported" "$T/fetchlog"; mkdir -p "$T/inst"; }
+reset() { rm -rf "$T/trial" "$T/inst" "$T/rebooted" "$T/st" "$T/applied" "$T/w" "$T/exported" "$T/fetchlog"; mkdir -p "$T/inst"; }
 echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
 mkasset "$T/srv/ludbox-update-rw20.tar.gz" rpi4; reset
 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 9 ]; ok $? "wrong board: an rpi4 asset on an rw20 unit exits 9"
 grep -q "asset is for board 'rpi4', this unit is 'rw20'" "$T/out"; ok $? "wrong board: the log line names both boards"
 [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/exported" ]; ok $? "wrong board: nothing installed, backed up or rebooted"
 mkasset "$T/srv/ludbox-update-rw20.tar.gz" -; reset
-run run >/dev/null 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "no update/BOARD in the asset: refused, nothing installed"
+run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 9 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "no update/BOARD in the asset: exits 9, nothing installed"
+grep -q "the asset names no board" "$T/out"; ok $? "no update/BOARD: the message says the asset names no board"
+[ ! -e "$T/w/asset.sig" ] && [ ! -e "$T/w/asset.tar.gz" ]; ok $? "no update/BOARD: no downloaded asset or .sig left in the work dir"
 # ── side-loading ──
 SL="$T/sideload"; mkdir -p "$SL"
 mkasset "$SL/ludbox-update-rw20.tar.gz" rw20; echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"
@@ -99,6 +102,7 @@ run run --from "$SL" >"$T/out" 2>&1; ok $? "--from: a signed asset in a director
 [ ! -s "$T/fetchlog" ]; ok $? "--from: the fetcher was never called (control: no network path)"
 reset; echo BAD > "$SL/ludbox-update-rw20.tar.gz.sig"
 run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 5 ]; ok $? "--from: a bad signature exits 5"
+[ ! -e "$T/w/asset.sig" ] && [ ! -e "$T/w/asset.tar.gz" ]; ok $? "--from: bad signature leaves no asset.sig behind"
 [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -d "$T/w/stage/update" ]; ok $? "--from: bad signature, nothing unpacked, installed or rebooted"
 echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"; reset
 rm "$SL/ludbox-update-rw20.tar.gz.sig"

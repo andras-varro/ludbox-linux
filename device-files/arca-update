@@ -19,7 +19,19 @@
 #
 # Status file ($STATE_DIR/status): state=idle|checking|downloading|verifying|backing-up|
 # applying|rebooting|done|failed, message=<one line>, ts=<epoch>, plus available= after a check.
-# Test hooks (all env): ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+#
+# TRIAL: an applied update is not final until the user keeps it. Files live in $TRIAL
+# (/opt/arca/update-trial): state (installing|pending|trial-passed|kept|reverted|revert-failed),
+# message (one line), revert-notice (one sentence, present only after a rollback; the launcher
+# shows it once and deletes it), shadow/ (copy of every file the update overwrote or removed),
+# shadowed.list, added.list, boots, had-sound, selftest.sh (shipped in the asset). Commands:
+#   boot      early-boot hook (/etc/init.d/arca-trial, rcS.d): first boot after the apply = the trial
+#             boot (starts `trialtest` detached); any later boot while not kept = rollback + reboot
+#   trialtest runs update/selftest.sh (no SSH): pass -> trial-passed, fail -> rollback + reboot
+#   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
+# /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
+# that targets them is refused before anything is written. Exit 10: a trial is pending.
+# Test hooks (all env): ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _BACKUP, _REBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
@@ -33,6 +45,11 @@ REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
 APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
 STATUS="$STATE_DIR/status"
+
+TRIAL="${ARCA_UPDATE_TRIAL:-/opt/arca/update-trial}"   # persistent (rootfs, not /run): survives the reboots of a trial
+DEVDIR="${ARCA_UPDATE_DEV:-/dev}"
+SPAWN="${ARCA_UPDATE_SPAWN:-nohup setsid}"
+TAB=$(printf '\t')
 
 UPDATE_REPO=""; UPDATE_ASSET_STEM=""
 # shellcheck disable=SC1090
@@ -57,7 +74,7 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
     } > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
 }
 
-fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; exit "${2:-1}"; }
+fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.tar.gz"; exit "${2:-1}"; }
 
 SRC_DIR=""      # set by --from: the asset is copied from here instead of downloaded
 
@@ -103,8 +120,122 @@ cmd_start() {
     echo started
 }
 
+trial_state() { cat "$TRIAL/state" 2>/dev/null; }
+trial_active() { case "$(trial_state)" in installing|pending|trial-passed) return 0 ;; esac; return 1; }
+trial_set() {   # trial_set STATE MESSAGE
+    mkdir -p "$TRIAL"
+    printf '%s\n' "$2" > "$TRIAL/message"
+    printf '%s\n' "$1" > "$TRIAL/state.tmp" && mv "$TRIAL/state.tmp" "$TRIAL/state"
+}
+trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out"; }
+
+# trial_targets: every absolute path the staged asset would write or remove, from the asset itself
+# (files under root/, the install/link/link-opt/unlink targets of the plan); unlink globs are expanded now.
+trial_targets() {
+    ( cd "$WORK/stage/root" 2>/dev/null && find . \( -type f -o -type l \) | sed 's|^\.||' )
+    while IFS="$TAB" read -r kind _ target _; do
+        case "$kind" in
+            install|link|link-opt) echo "$target" ;;
+            unlink) for m in "$ROOT${target%/*}"/${target##*/}; do
+                        if [ -e "$m" ] || [ -L "$m" ]; then echo "${m#"$ROOT"}"; fi
+                    done ;;
+        esac
+    done < "$WORK/stage/update/plan"
+}
+
+# trial_prepare: before ANYTHING is written to the system. Refuses user data, shadows what exists, lists what is new.
+trial_prepare() {
+    trial_clear; mkdir -p "$TRIAL/shadow"
+    trial_targets | LC_ALL=C sort -u > "$TRIAL/targets.list"
+    while read -r p; do
+        case "$p" in
+            /home/root/data|/home/root/data/*|/home/root/log|/home/root/log/*|*/../*|*/..|/..*|[!/]*)
+                trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
+        esac
+    done < "$TRIAL/targets.list"
+    : > "$TRIAL/shadowed.list"; : > "$TRIAL/added.list"
+    while read -r p; do
+        if [ -f "$ROOT$p" ] || [ -L "$ROOT$p" ]; then
+            mkdir -p "$TRIAL/shadow${p%/*}"
+            cp -a "$ROOT$p" "$TRIAL/shadow$p" || { trial_clear; fail "cannot shadow $p, nothing installed" 8; }
+            echo "$p" >> "$TRIAL/shadowed.list"
+        elif [ -e "$ROOT$p" ]; then
+            trial_clear; fail "refused: $p is a directory on this unit, nothing installed" 6
+        else
+            echo "$p" >> "$TRIAL/added.list"
+        fi
+    done < "$TRIAL/targets.list"
+    rm -f "$TRIAL/targets.list"
+    if [ -f "$APPLIED" ]; then cp "$APPLIED" "$TRIAL/applied.old"; fi
+    if ls "$DEVDIR"/snd/pcmC* >/dev/null 2>&1; then echo yes; else echo no; fi > "$TRIAL/had-sound"
+}
+
+# trial_restore: shadow back byte-identical (copy beside, then rename: the running script may be one of them), added files gone.
+trial_restore() {
+    while read -r p; do
+        [ -n "$p" ] || continue
+        mkdir -p "$ROOT${p%/*}"
+        cp -a "$TRIAL/shadow$p" "$ROOT$p.arcatmp" && mv -f "$ROOT$p.arcatmp" "$ROOT$p" || return 1
+    done < "$TRIAL/shadowed.list"
+    while read -r p; do [ -n "$p" ] && rm -f "$ROOT$p"; done < "$TRIAL/added.list"
+    return 0
+}
+
+# trial_revert SENTENCE: roll back, record the one-shot notice, reboot.
+trial_revert() {
+    if [ ! -f "$TRIAL/shadowed.list" ] || [ ! -f "$TRIAL/added.list" ] || ! trial_restore; then
+        trial_set revert-failed "rollback failed, the shadow is still in $TRIAL"; echo "arca-update: rollback failed" >&2; return 1
+    fi
+    if [ -f "$TRIAL/applied.old" ]; then cp "$TRIAL/applied.old" "$APPLIED"; else rm -f "$APPLIED"; fi
+    printf '%s\n' "$1" > "$TRIAL/revert-notice"
+    trial_clear
+    trial_set reverted "$1"
+    sync
+    $REBOOT
+}
+
 cmd_status() {
     if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
+    if [ -r "$TRIAL/state" ]; then echo "trial=$(trial_state)"; echo "trial_message=$(cat "$TRIAL/message" 2>/dev/null)"; fi
+}
+
+cmd_boot() {
+    b=$(cat "$TRIAL/boots" 2>/dev/null); b="${b:-0}"
+    case "$(trial_state)" in
+        installing) trial_revert "The update was reverted because its installation was interrupted." ;;
+        pending|trial-passed)
+            if [ "$b" = 0 ]; then
+                echo 1 > "$TRIAL/boots"
+                ( $SPAWN "$0" trialtest >"$STATE_DIR/trialtest.log" 2>&1 </dev/null & )
+            else
+                trial_revert "The update was reverted because it was not kept."
+            fi ;;
+    esac
+}
+
+cmd_trialtest() {
+    [ "$(trial_state)" = pending ] || exit 0
+    [ -n "${ARCA_SELFTEST_HADSOUND:-}" ] || ARCA_SELFTEST_HADSOUND=$(cat "$TRIAL/had-sound" 2>/dev/null)
+    export ARCA_SELFTEST_HADSOUND
+    sh "$TRIAL/selftest.sh" > "$TRIAL/selftest.out" 2>&1; rc=$?
+    reason=$(tail -n 1 "$TRIAL/selftest.out" | tr -d '\r')
+    if [ "$rc" -eq 0 ]; then
+        trial_set trial-passed "self-test passed: $reason"
+    else
+        trial_revert "The update was reverted because the self-test failed: ${reason:-no reason given}."
+    fi
+}
+
+cmd_keep() {
+    if [ "$(trial_state)" != trial-passed ]; then echo "arca-update: nothing to keep (the self-test has not passed)" >&2; exit 1; fi
+    trial_clear
+    trial_set kept "update kept"
+    echo kept
+}
+
+cmd_revert() {
+    if ! trial_active; then echo "arca-update: no update trial to revert" >&2; exit 1; fi
+    trial_revert "The update was reverted on request."
 }
 
 cmd_scan() {
@@ -129,6 +260,7 @@ cmd_run() {
     mkdir "$STATE_DIR/lock" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
     echo $$ > "$STATE_DIR/lock/pid"
     trap 'rm -rf "$STATE_DIR/lock"' EXIT
+    if trial_active; then fail "an update trial is pending ($(trial_state)): keep or revert it first" 10; fi
     rm -rf "$WORK/stage"; mkdir -p "$WORK/stage"
 
     setstate downloading "fetching $ASSET"
@@ -142,7 +274,8 @@ cmd_run() {
     # The pipeline's status is tar's; a damaged stream is caught by the md5 check below.
     gzip -dc "$WORK/asset.tar.gz" | tar -xf - -C "$WORK/stage" || fail "cannot unpack the asset" 6
     rm -f "$WORK/asset.tar.gz"
-    for f in plan executor.sh MANIFEST.md5 BOARD; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh, MANIFEST.md5 or BOARD" 6; done
+    [ -f "$WORK/stage/update/BOARD" ] || fail "refused: the asset names no board" 9
+    for f in plan executor.sh MANIFEST.md5 selftest.sh; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh, MANIFEST.md5 or selftest.sh" 6; done
     ab=$(cat "$WORK/stage/update/BOARD"); mb=$(board)
     if [ "$ab" != "$mb" ]; then
         echo "arca-update: asset is for board '$ab', this unit is '$mb': refused, nothing installed" >&2
@@ -150,6 +283,8 @@ cmd_run() {
     fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
+    setstate backing-up "shadowing the files the update replaces"
+    trial_prepare
     setstate backing-up "exporting settings"
     # `items` prints "item <id> unit=... <name>" plus "note <id> <text>" lines (arca-backup header).
     ids=$("$BACKUP" items 2>/dev/null | awk '$1 == "item" {print $2}')
@@ -160,12 +295,17 @@ cmd_run() {
     fi
 
     setstate applying "installing files"
+    cp "$WORK/stage/update/selftest.sh" "$TRIAL/selftest.sh" || fail "cannot keep the self-test, nothing installed" 8
+    echo 0 > "$TRIAL/boots"
+    trial_set installing "update being installed"
     if [ -d "$WORK/stage/root" ]; then
-        ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) || fail "copying files failed part-way: re-run the update" 8
+        ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) \
+            || { trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "copying files failed part-way, the files were restored: re-run the update" 8; }
     fi
     ARCA_PROVISION_ROOT="$ROOT" sh "$WORK/stage/update/executor.sh" "$WORK/stage/update/plan" >"$STATE_DIR/apply.log" 2>&1 \
-        || fail "the plan reported errors, see apply.log" 8
+        || { trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "the plan reported errors, the files were restored, see apply.log" 8; }
     cp "$WORK/asset.sig" "$APPLIED" 2>/dev/null
+    trial_set pending "update applied: waiting for the trial boot"
     rm -rf "$WORK/stage" "$WORK/asset.sig"
     sync
     setstate rebooting "update applied, restarting"
@@ -190,5 +330,9 @@ case "$CMD" in
     status) cmd_status ;;
     run) cmd_run ;;
     scan) cmd_scan ;;
-    *) echo "usage: arca-update check | start [--from DIR] | status | run [--from DIR] | scan" >&2; exit 2 ;;
+    boot) mkdir -p "$STATE_DIR"; cmd_boot ;;
+    trialtest) cmd_trialtest ;;
+    keep) cmd_keep ;;
+    revert) cmd_revert ;;
+    *) echo "usage: arca-update check | start [--from DIR] | status | run [--from DIR] | scan | keep | revert" >&2; exit 2 ;;
 esac
