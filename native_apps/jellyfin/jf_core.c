@@ -17,7 +17,7 @@ static const int PAGE[JF_LIST_COUNT] = { JF_PAGE_ARTISTS, JF_PAGE_ALBUMS, JF_PAG
 
 static void copy(char *dst, size_t cap, const char *src)
 {
-    snprintf(dst, cap, "%s", src);
+    if (cap) snprintf(dst, cap, "%.*s", (int)(cap - 1), src);   /* display text: a longer source is cut to the field */
 }
 
 const JfItem *jf_now(const JfApp *app)

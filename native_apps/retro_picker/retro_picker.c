@@ -123,7 +123,17 @@ static void on_signal(int sig)
 
 /* ── system files ───────────────────────────────────────────────────────── */
 
-static void copy_str(char *dst, size_t n, const char *s) { snprintf(dst, n, "%s", s); }
+/* Text copy: a longer source is cut to the field (names, titles).  Paths go through set_path(). */
+static void copy_str(char *dst, size_t n, const char *s) { if (n) snprintf(dst, n, "%.*s", (int)(n - 1), s); }
+
+/* Path copy: 0 on success; a path that does not fit is refused (-1, dst left empty), never used truncated. */
+static int set_path(char *dst, size_t n, const char *s)
+{
+    size_t len = strlen(s);
+    if (len >= n) { if (n) dst[0] = 0; return -1; }
+    memcpy(dst, s, len + 1);
+    return 0;
+}
 
 static char *trim(char *s)
 {
@@ -140,6 +150,7 @@ static int parse_sys(const char *path, const char *id, System *s)
     if (!f) return -1;
     memset(s, 0, sizeof *s);
     copy_str(s->id, sizeof s->id, id);
+    int path_bad = 0;
     char line[512], board_key[16], board_core[sizeof s->core] = "";
     snprintf(board_key, sizeof board_key, "core.%s", board_name(board_profile()));
     while (fgets(line, sizeof line, f)) {
@@ -150,11 +161,11 @@ static int parse_sys(const char *path, const char *id, System *s)
         *eq = 0;
         char *k = trim(l), *v = trim(eq + 1);
         if      (!strcmp(k, "name"))  copy_str(s->name,  sizeof s->name,  v);
-        else if (!strcmp(k, "core"))  copy_str(s->core,  sizeof s->core,  v);
-        else if (!strcmp(k, board_key)) copy_str(board_core, sizeof board_core, v);
+        else if (!strcmp(k, "core"))  { if (set_path(s->core, sizeof s->core, v) < 0) path_bad = 1; }
+        else if (!strcmp(k, board_key)) { if (set_path(board_core, sizeof board_core, v) < 0) path_bad = 1; }
         else if (!strcmp(k, "exts"))  copy_str(s->exts,  sizeof s->exts,  v);
         else if (!strcmp(k, "opts"))  copy_str(s->opts,  sizeof s->opts,  v);
-        else if (!strcmp(k, "roms"))  copy_str(s->roms,  sizeof s->roms,  v);
+        else if (!strcmp(k, "roms"))  { if (set_path(s->roms, sizeof s->roms, v) < 0) path_bad = 1; }
         else if (!strcmp(k, "video")) copy_str(s->video, sizeof s->video, v);
         else if (!strcmp(k, "nogame")) copy_str(s->nogame, sizeof s->nogame, v);
     }
@@ -162,9 +173,13 @@ static int parse_sys(const char *path, const char *id, System *s)
     if (!s->core[0] || !s->exts[0]) return -1;
     if (board_core[0]) copy_str(s->core, sizeof s->core, board_core);
     if (!s->name[0]) copy_str(s->name, sizeof s->name, id);
-    if (!s->roms[0]) snprintf(s->roms, sizeof s->roms, "%s/roms/%s", g_data, id);
-    if (strchr(s->core, '/')) copy_str(s->corepath, sizeof s->corepath, s->core);
-    else snprintf(s->corepath, sizeof s->corepath, "%s/cores/%s", g_data, s->core);
+    if (!s->roms[0] && snprintf(s->roms, sizeof s->roms, "%s/roms/%s", g_data, id) >= (int)sizeof s->roms) path_bad = 1;
+    if (strchr(s->core, '/')) { if (set_path(s->corepath, sizeof s->corepath, s->core) < 0) path_bad = 1; }
+    else if (snprintf(s->corepath, sizeof s->corepath, "%s/cores/%s", g_data, s->core) >= (int)sizeof s->corepath) path_bad = 1;
+    if (path_bad) {                                          /* a path that does not fit is refused, never used cut */
+        fprintf(stderr, "retro_picker: %s: roms or core path too long, system skipped\n", path);
+        return -1;
+    }
     return 0;
 }
 
@@ -924,8 +939,14 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) g_fb_dev = argv[1];
     if (argc > 2) g_touch_dev = argv[2];
-    if (getenv("RETRO_DATA")) copy_str(g_data, sizeof g_data, getenv("RETRO_DATA"));
-    if (getenv("RETRO_BIN"))  copy_str(g_bin,  sizeof g_bin,  getenv("RETRO_BIN"));
+    if (getenv("RETRO_DATA")) {
+        if (strlen(getenv("RETRO_DATA")) < sizeof g_data) set_path(g_data, sizeof g_data, getenv("RETRO_DATA"));
+        else fprintf(stderr, "retro_picker: RETRO_DATA too long, ignored\n");
+    }
+    if (getenv("RETRO_BIN")) {
+        if (strlen(getenv("RETRO_BIN")) < sizeof g_bin) set_path(g_bin, sizeof g_bin, getenv("RETRO_BIN"));
+        else fprintf(stderr, "retro_picker: RETRO_BIN too long, ignored\n");
+    }
 
     int lock_fd = acquire_instance_lock("retro_picker");
     if (lock_fd < 0) { fprintf(stderr, "retro_picker: another instance is already running\n"); return 1; }

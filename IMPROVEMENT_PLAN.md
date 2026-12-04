@@ -144,6 +144,11 @@ Operator 2026-12-04, three more parts, in this order:
    separate library); today `native_apps/update/arca_sigtool.c` is Ed25519 only. Needs an OpenSSL with ML-DSA (3.5+) on the
    device and on the signing host: check the Buildroot version. TLS and SSH key exchange get post-quantum groups by keeping
    OpenSSL and OpenSSH current.
+4. **Side-loading for testing:** apply a signed update from a USB stick (`usb0/update`) and from one fixed directory on
+   the device, through the same verify-backup-install path as a download.
+
+Operator 2026-12-04: the kernel update with fallback may be implemented and tested on the three desk test units (RW20 and
+both Pis); they exist for this.
 
 ### F171. One shared tile grid for posters and thumbnails — open, operator request 2026-12-04
 

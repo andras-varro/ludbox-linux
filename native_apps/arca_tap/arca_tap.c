@@ -218,8 +218,8 @@ static int uinput_create(char *node, size_t node_len) {
         DIR *d = opendir(dir);
         struct dirent *e;
         while (d && (e = readdir(d)) != NULL)
-            if (strncmp(e->d_name, "event", 5) == 0)
-                snprintf(node, node_len, "%s", e->d_name);
+            if (strncmp(e->d_name, "event", 5) == 0 && strlen(e->d_name) < node_len)
+                memcpy(node, e->d_name, strlen(e->d_name) + 1);
         if (d) closedir(d);
         if (!node[0]) usleep(100000);
     }
@@ -445,7 +445,8 @@ static bool node_in_use(const char *node) {
         DIR *fd = opendir(path);
         struct dirent *f;
         while (fd && !found && (f = readdir(fd)) != NULL) {
-            snprintf(path, sizeof(path), "/proc/%s/fd/%s", p->d_name, f->d_name);
+            if (snprintf(path, sizeof(path), "/proc/%s/fd/%s", p->d_name, f->d_name) >= (int)sizeof(path))
+                continue;
             ssize_t n = readlink(path, t, sizeof(t) - 1);
             if (n > 0) { t[n] = '\0'; found = strcmp(t, want) == 0; }
         }

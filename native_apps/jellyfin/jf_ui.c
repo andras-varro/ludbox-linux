@@ -1586,7 +1586,7 @@ static int wrap_with(const JfTags *tg, int lines, int w, char out[][160])
         for (; k < tg->perf_n; k++) {
             char ent[160], cand[160];
             perf_text(tg, k, ent, sizeof ent);
-            snprintf(cand, sizeof cand, "%s%s%s", ln, taken ? ", " : "", ent);
+            if (snprintf(cand, sizeof cand, "%s%s%s", ln, taken ? ", " : "", ent) >= (int)sizeof cand) break;   /* 160 bytes never fit the line */
             if (text_measure_width(cand, TAG_FONT) > w) break;
             snprintf(ln, sizeof ln, "%s", cand);
             taken++;
@@ -1594,7 +1594,7 @@ static int wrap_with(const JfTags *tg, int lines, int w, char out[][160])
         if (taken == 0) {                            /* one performer wider than the line: cut it */
             char ent[160], cand[160];
             perf_text(tg, k, ent, sizeof ent);
-            snprintf(cand, sizeof cand, "%s%s", prefix, ent);
+            if (snprintf(cand, sizeof cand, "%s%s", prefix, ent) >= (int)sizeof cand) cand[sizeof cand - 1] = '\0';   /* cut anyway, below */
             lv_fit(ln, sizeof ln, cand, w, TAG_FONT);
             k++;
         }
@@ -1667,7 +1667,10 @@ int jf_ui_tag_lines(const JfItem *it, const JfTags *tg, int w, int h, char ln[][
     bool has_c = tg && tg->conductor[0], has_w = tg && tg->work[0], has_p = tg && tg->perf_n > 0;
     bool has_a = jf_tags_show_album_artist(it->artist, it->album_artist);
 
-    if (has_c) snprintf(ln[nl++], 160, "CONDUCTOR: %s", tg->conductor);
+    if (has_c) {
+        if (snprintf(ln[nl], 160, "CONDUCTOR: %s", tg->conductor) >= 160) ln[nl][159] = '\0';   /* display text: cut to the line */
+        nl++;
+    }
     if (has_w) {
         char wt[160 + JF_TAGS_NAME_MAX];
         snprintf(wt, sizeof wt, "WORK: %s", tg->work);
@@ -1691,7 +1694,8 @@ int jf_ui_tag_lines(const JfItem *it, const JfTags *tg, int w, int h, char ln[][
             else g[gi++] = *s;
         }
         g[gi] = '\0';
-        snprintf(yg + o, sizeof yg - o, "%s%s", o ? "   " : "", g);
+        if (snprintf(yg + o, sizeof yg - o, "%s%s", o ? "   " : "", g) >= (int)(sizeof yg - o))
+            yg[sizeof yg - 1] = '\0';                /* display text: cut to the line */
     }
     if (yg[0]) {
         lv_fit(ln[nl], 160, yg, w, TAG_FONT);

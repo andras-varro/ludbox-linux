@@ -75,7 +75,7 @@ int logsrc_scan(const char *dir, LogSource *out, int max) {
 
     for (int i = 0; i < nn && kept < max; i++) {
         char path[256], text[LOGSRC_ITEM_MAX + 1];
-        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        if (snprintf(path, sizeof path, "%s/%s", dir, names[i]) >= (int)sizeof path) continue;
         FILE *f = fopen(path, "r");
         if (!f) continue;
         size_t got = fread(text, 1, LOGSRC_ITEM_MAX, f);

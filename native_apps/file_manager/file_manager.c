@@ -241,7 +241,7 @@ static void expert_detail(const Pane *p, const FmEntry *e, char *out, size_t n) 
     int pick = 3;
     for (int i = 0; i < 4; i++)
         if (text_measure_width(c[i], p->lv.scale) <= budget) { pick = i; break; }
-    snprintf(out, n, "%s", c[pick]);
+    if (n) snprintf(out, n, "%.*s", (int)(n - 1), c[pick]);   /* display text: cut to the caller's buffer */
 }
 
 static void pane_row(void *ctx, int i, LvRow *out) {

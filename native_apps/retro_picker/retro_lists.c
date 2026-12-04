@@ -44,8 +44,8 @@ int rl_load(RlList *l, const char *path)
         if (!fits(sys, RL_SYS_MAX) || !fits(file, RL_FILE_MAX)) continue;
         if (rl_find(l, sys, file) >= 0) continue;            /* a hand-edited duplicate counts once */
         if (rl_reserve(l, l->n + 1) < 0) break;
-        snprintf(l->e[l->n].sys, RL_SYS_MAX, "%s", sys);
-        snprintf(l->e[l->n].file, RL_FILE_MAX, "%s", file);
+        memcpy(l->e[l->n].sys, sys, strlen(sys) + 1);        /* fits() above: both fields are known to fit */
+        memcpy(l->e[l->n].file, file, strlen(file) + 1);
         l->n++;
     }
     fclose(f);
