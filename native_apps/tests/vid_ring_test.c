@@ -126,6 +126,16 @@ int main(void)
     CHECK(pts_back == 0, "%d pts went backwards", pts_back);
     CHECK(got == total, "samples %u of %u", got, total);
     vid_fring_free(&fr); vid_pring_free(&pr);
+    {   /* XRGB slots: one plane, stride w*4, no chroma pointers; the frame survives commit/peek */
+        VidFrameRing xr;
+        CHECK(vid_fring_init_fmt(&xr, 4, 100, 30, VID_FMT_XRGB) == 0 && xr.fmt == VID_FMT_XRGB, "xrgb init");
+        VidFrame *s = vid_fring_prod_slot(&xr);
+        CHECK(s && s->ys == 400 && s->cb == NULL && s->cr == NULL, "xrgb slot shape");
+        if (s) { memset(s->y, 0xAB, (size_t)s->ys * 30); s->y[(size_t)399 + 400 * 29] = 0xCD; s->pts = 1.5; vid_fring_prod_commit(&xr); }
+        const VidFrame *g = vid_fring_peek(&xr);
+        CHECK(g && g->y[(size_t)399 + 400 * 29] == 0xCD && g->pts == 1.5, "xrgb slot last byte");
+        vid_fring_free(&xr);
+    }
     printf("vid_ring_test: %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

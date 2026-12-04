@@ -108,6 +108,32 @@ JvStreamLimits jv_stream_limits(int tier)
     return l;
 }
 
+JvStreamLimits jv_stream_limits_hw(int surface_w, int surface_h)
+{
+    JvStreamLimits l = { surface_w > JV_STREAM_HW_MAX_W ? JV_STREAM_HW_MAX_W : surface_w,
+                         surface_h > JV_STREAM_HW_H ? JV_STREAM_HW_H : surface_h,
+                         JV_STREAM_HW_VBITRATE };
+    return l;
+}
+
+/* The parameters both stream shapes end with: the optional audio index and start time, then the session and device. */
+static int stream_tail(char *out, size_t cap, size_t n, int audio_index, long start_ms, const char *session_id, const char *dev)
+{
+    int r;
+    if (audio_index >= 0) {
+        r = fin(snprintf(out + n, cap - n, "&AudioStreamIndex=%d", audio_index), cap - n);
+        if (r < 0) return -1;
+        n += (size_t)r;
+    }
+    if (start_ms > 0) {
+        r = fin(snprintf(out + n, cap - n, "&StartTimeTicks=%lld", (long long)start_ms * 10000LL), cap - n);
+        if (r < 0) return -1;
+        n += (size_t)r;
+    }
+    r = fin(snprintf(out + n, cap - n, "&PlaySessionId=%s&DeviceId=%s", session_id, dev), cap - n);
+    return r < 0 ? -1 : (int)(n + (size_t)r);
+}
+
 int jv_path_stream(char *out, size_t cap, const char *id, const char *media_source_id, int channels, int rate,
                    int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id)
 {
@@ -123,18 +149,25 @@ int jv_path_stream(char *out, size_t cap, const char *id, const char *media_sour
                      id, media_source_id, channels == 2 ? 2 : 1, rate, max_w, max_h, vbitrate), cap);
     if (r < 0) return -1;
     n = (size_t)r;
-    if (audio_index >= 0) {
-        r = fin(snprintf(out + n, cap - n, "&AudioStreamIndex=%d", audio_index), cap - n);
-        if (r < 0) return -1;
-        n += (size_t)r;
-    }
-    if (start_ms > 0) {
-        r = fin(snprintf(out + n, cap - n, "&StartTimeTicks=%lld", (long long)start_ms * 10000LL), cap - n);
-        if (r < 0) return -1;
-        n += (size_t)r;
-    }
-    r = fin(snprintf(out + n, cap - n, "&PlaySessionId=%s&DeviceId=%s", session_id, dev), cap - n);
-    return r < 0 ? -1 : (int)(n + (size_t)r);
+    return stream_tail(out, cap, n, audio_index, start_ms, session_id, dev);
+}
+
+int jv_path_stream_hw(char *out, size_t cap, const char *id, const char *media_source_id, int rate,
+                      int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id)
+{
+    char dev[160];
+    size_t n;
+    int r;
+    if (!jf_id_valid(id) || !jf_id_valid(media_source_id) || !jf_id_valid(session_id)) return -1;
+    if (!device_id || !device_id[0] || jf_url_encode(dev, sizeof dev, device_id) < 0) return -1;
+    if (rate < 8000 || rate > 48000 || max_w < JV_STREAM_MIN_W || max_w > JV_STREAM_HW_MAX_W || max_h < 1 || max_h > JV_STREAM_HW_H
+        || vbitrate < 1 || vbitrate > JV_STREAM_HW_VBITRATE || start_ms < 0) return -1;
+    r = fin(snprintf(out, cap, "/Videos/%s/stream.ts?container=ts&videoCodec=h264&audioCodec=mp2"
+                     "&audioChannels=2&audioSampleRate=%d&maxWidth=%d&maxHeight=%d&videoBitRate=%d"
+                     "&MediaSourceId=%s", id, rate, max_w, max_h, vbitrate, media_source_id), cap);
+    if (r < 0) return -1;
+    n = (size_t)r;
+    return stream_tail(out, cap, n, audio_index, start_ms, session_id, dev);
 }
 
 int jv_path_subtitle(char *out, size_t cap, const char *id, const char *media_source_id, int index)

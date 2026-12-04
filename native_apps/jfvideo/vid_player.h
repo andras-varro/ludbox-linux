@@ -21,6 +21,7 @@ typedef struct {
     bool tls;             /**< the fd is a TLS stream (read it through http_stream_read) */
     long start_ms;        /**< media time of the stream's first picture */
     int  sub_scale;       /**< 2 or 3 */
+    bool hw;              /**< the stream is H.264/TS: decode on the hardware decoder (vid_dec_hw), XRGB frames */
 } VidPlayerCfg;
 
 VidPlayer *vid_player_new(Audio *audio, bool audio_ok, Framebuffer *fb, Logger *log);

@@ -107,6 +107,28 @@ int main(void)
     CHECK(jv_path_stream(b, sizeof b, SER, "zz", 1, 44100, 400, 240, 800000, 0, 0, SES, "d") == -1, "bad source id refused");
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 400, 240, 800000, 0, 0, "short", "d") == -1, "bad session id refused");
 
+    /* the hardware tier: H.264 in TS with stereo 48 kHz MP2; the surface is capped at 1920x1080 and the bitrate at 8 Mbit */
+    n = jv_path_stream_hw(b, sizeof b, SER, SEA, 44100, 1920, 1080, 8000000, 2, 0, SES, "arca-1a2b-v");
+    EXPECT("hw stream from start", n, b, "/Videos/" SER "/stream.ts?container=ts&videoCodec=h264&audioCodec=mp2"
+           "&audioChannels=2&audioSampleRate=44100&maxWidth=1920&maxHeight=1080&videoBitRate=8000000"
+           "&MediaSourceId=" SEA "&AudioStreamIndex=2&PlaySessionId=" SES "&DeviceId=arca-1a2b-v");
+    n = jv_path_stream_hw(b, sizeof b, SER, SEA, 48000, 800, 480, 8000000, -1, 3723456, SES, "a b");
+    EXPECT("hw stream seek, no audio index", n, b, "/Videos/" SER "/stream.ts?container=ts&videoCodec=h264&audioCodec=mp2"
+           "&audioChannels=2&audioSampleRate=48000&maxWidth=800&maxHeight=480&videoBitRate=8000000"
+           "&MediaSourceId=" SEA "&StartTimeTicks=37234560000&PlaySessionId=" SES "&DeviceId=a%20b");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 100, 1920, 1080, 8000000, 0, 0, SES, "d") == -1, "hw silly rate refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 44100, 1921, 1080, 8000000, 0, 0, SES, "d") == -1, "hw width over 1920 refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 44100, 1920, 1081, 8000000, 0, 0, SES, "d") == -1, "hw height over 1080 refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 44100, 1920, 1080, 8000001, 0, 0, SES, "d") == -1, "hw bitrate over 8 Mbit refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 44100, 1920, 1080, 8000000, 0, -1, SES, "d") == -1, "hw negative start refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, SEA, 100, 1920, 1080, 8000000, 0, 0, SES, "d") == -1, "hw silly rate refused");
+    CHECK(jv_path_stream_hw(b, sizeof b, SER, "zz", 44100, 1920, 1080, 8000000, 0, 0, SES, "d") == -1, "hw bad source id refused");
+    {   /* the hardware limits clamp the surface to 1920x1080 and fix the bitrate at 8 Mbit; a smaller surface keeps its size */
+        JvStreamLimits big = jv_stream_limits_hw(3840, 2160), small = jv_stream_limits_hw(800, 480);
+        CHECK(big.max_w == 1920 && big.max_h == 1080 && big.vbitrate == 8000000, "hw limits clamp 3840x2160 to 1920x1080 at 8M");
+        CHECK(small.max_w == 800 && small.max_h == 480 && small.vbitrate == 8000000, "hw limits keep a 800x480 surface");
+    }
+
     n = jv_path_subtitle(b, sizeof b, SER, SEA, 5);
     EXPECT("subtitle", n, b, "/Videos/" SER "/" SEA "/Subtitles/5/0/Stream.srt");
     CHECK(jv_path_subtitle(b, sizeof b, SER, SEA, -1) == -1, "negative subtitle index refused");

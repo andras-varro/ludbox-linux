@@ -210,6 +210,7 @@ CTEST_ROWS=(
     "clock_core_test|-I clock -fsanitize=undefined,address|clock/clock_core.c"
     "seg7_test|-I clock -fsanitize=undefined,address|clock/seg7.c"
     "vid_ring_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_ring.c|-lpthread"
+    "vid_ts_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_ts.c|"
     "vid_clock_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_clock.c|-lm"
     "vid_level_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_level.c|-lm"
     "vid_srt_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_srt.c"

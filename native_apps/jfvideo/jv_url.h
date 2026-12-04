@@ -42,6 +42,14 @@ typedef struct { int max_w, max_h, vbitrate; } JvStreamLimits;
 /** The limits for the decoder tier (JV_TIER_*; any other value = RW20).  Pure. */
 JvStreamLimits jv_stream_limits(int tier);
 
+/* The hardware tier: the board's H.264 decoder takes H.264 in TS, stereo 48 kHz MP2 audio, up to 1920x1080 at 8 Mbit. */
+#define JV_STREAM_HW_MAX_W 1920
+#define JV_STREAM_HW_H     1080
+#define JV_STREAM_HW_VBITRATE 8000000
+
+/** The hardware tier's limits: the surface size clamped to 1920x1080, the bitrate fixed at 8 Mbit.  Pure. */
+JvStreamLimits jv_stream_limits_hw(int surface_w, int surface_h);
+
 /** Lists.  `lib` is a library id or ""/NULL for all libraries; page = start/limit. */
 int jv_path_resume(char *out, size_t cap, const char *uid, int limit);
 int jv_path_next_up(char *out, size_t cap, const char *uid, int limit);
@@ -67,6 +75,13 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id);
  */
 int jv_path_stream(char *out, size_t cap, const char *id, const char *media_source_id, int channels, int rate,
                    int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id);
+/**
+ * The hardware tier's stream: H.264 in TS with stereo MP2 at `rate` (the sink's granted rate, 8000..48000: the mixer does not resample, so a stream at any other rate plays slow); there is no channel argument.
+ * `max_w` 64..JV_STREAM_HW_MAX_W, `max_h` 1..JV_STREAM_HW_H, `vbitrate` 1..JV_STREAM_HW_VBITRATE (take them from
+ * jv_stream_limits_hw()); the other arguments mean what they mean for jv_path_stream().
+ */
+int jv_path_stream_hw(char *out, size_t cap, const char *id, const char *media_source_id, int rate,
+                      int max_w, int max_h, int vbitrate, int audio_index, long start_ms, const char *session_id, const char *device_id);
 /** The subtitle track as SRT (the server converts every text codec); `index` is the stream index, >= 0. */
 int jv_path_subtitle(char *out, size_t cap, const char *id, const char *media_source_id, int index);
 /** DELETE target that ends a transcode job; both values are checked (device id percent-encoded). */

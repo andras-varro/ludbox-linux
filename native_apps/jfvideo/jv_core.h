@@ -158,6 +158,7 @@ typedef struct {
     long start_ms;            /**< media time of the first picture: the stream's pts restart near zero */
     long runtime_ms;
     int channels, rate, max_w, max_h, vbitrate;
+    int hw;                   /**< 1 = the H.264 request (jv_path_stream_hw); channels and rate are then 2 and 48000 */
     unsigned generation;
 } JvPlayReq;
 
@@ -198,6 +199,7 @@ typedef struct {
     JvLast last;                     /* the last-played record: the loop reads the file into it before JV_EV_START; .id[0] = none */
     JfLogin login;
     int channels, rate, max_w, max_h, vbitrate;   /* the loop's sink facts and stream limits; defaults 1, 44100, the RW20 JV_STREAM_* */
+    int hw;                          /* 1 = the board has the H.264 decoder: the stream request is the TS/H.264 one (set by the loop at start) */
     JvSessionFn session_fn;          /* NULL = jf_session_id */
 
     /* ── private ───────────────────────────────────────────────────────── */

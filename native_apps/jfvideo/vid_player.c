@@ -19,6 +19,7 @@
 #include "utf8.h"
 #include "vid_clock.h"
 #include "vid_dec.h"
+#include "vid_dec_hw.h"
 #include "vid_level.h"
 #include "vid_ring.h"
 #include "vid_srt.h"
@@ -45,7 +46,7 @@ struct VidPlayer {
     int fd, dec_fd, relay_w;                 /* stream; what vid_dec reads; relay pipe write end (-1: none) */
     pthread_t th, relay_th; bool th_up, relay_up;
     atomic_int stop, ready, done, result;    /* ready: rings built; done: thread over; result: vid_dec_run's */
-    VidDec *dec; VidDecInfo info; VidFrameRing fr; VidPcmRing pr; VidLevel lvl;
+    VidDec *dec; VidDecHw *dhw; VidDecInfo info; VidFrameRing fr; VidPcmRing pr; VidLevel lvl;
     int16_t vbuf[VBUF_FRAMES * 2]; int slot; uint32_t gen; bool voice, fill_on, base_set; double base_pts;
     long long padded; unsigned underruns;
     VidClock clk; bool clk_on; double first_pts; bool first_set; double mono0; double wait_s; bool wait_set;
@@ -115,12 +116,29 @@ static bool voice_add(VidPlayer *p)
 /* ── threads ─────────────────────────────────────────────────────────────── */
 static void pcm_cb(void *u, const float *in, int frames, int16_t *out) { vid_level_process(u, in, frames, out); }
 
+static const VidDecStats *dec_stats(const VidPlayer *p) { return p->dhw ? vid_dec_hw_stats(p->dhw) : vid_dec_stats(p->dec); }
+
 static void *dec_main(void *arg)
 {
     VidPlayer *p = arg;
     setpriority(PRIO_PROCESS, 0, 5);         /* this thread only (Linux), normal scheduling class */
     int rc = -1;
-    if (vid_dec_open(&p->dec, p->dec_fd, &p->stop) == 0) {
+    if (p->cfg.hw) {
+        if (vid_dec_hw_open(&p->dhw, p->dec_fd, &p->stop) == 0) {
+            p->info = *vid_dec_hw_info(p->dhw);
+            int nch = p->cfg.channels == 2 ? 2 : 1;
+            int rate = p->info.audio_rate > 0 ? p->info.audio_rate : 48000;
+            if (vid_fring_init_fmt(&p->fr, 8, p->info.w, p->info.h, VID_FMT_XRGB) == 0 &&
+                vid_pring_init(&p->pr, PCM_FRAMES, nch, rate) == 0) {
+                vid_level_init(&p->lvl, rate, nch);
+                vid_level_set(&p->lvl, p->cfg.agc, 6.0f);
+                vid_clock_init(&p->clk, rate);
+                VidDecCfg dc = { .out_channels = nch, .pcm_cb = pcm_cb, .user = &p->lvl, .pcm_target_s = 1.0 };
+                atomic_store_explicit(&p->ready, 1, memory_order_release);
+                rc = vid_dec_hw_run(p->dhw, &p->fr, &p->pr, &dc);
+            }
+        }
+    } else if (vid_dec_open(&p->dec, p->dec_fd, &p->stop) == 0) {
         p->info = *vid_dec_info(p->dec);
         int nch = p->cfg.channels == 2 ? 2 : 1;
         int rate = p->info.audio_rate > 0 ? p->info.audio_rate : 44100;
@@ -297,8 +315,33 @@ static void present_1to1(VidPlayer *p, const VidFrame *f)
 }
 
 /* YUV420 -> XRGB 2x straight into the panel page: one converted row, written twice (sequential stores, no divide) */
+static void present_xrgb(VidPlayer *p, const VidFrame *f)
+{
+    Framebuffer *fb = p->fb;
+    int k = p->unit == 1 ? 1 : 2;                    /* 1: rows copied as they are; else each pixel and row twice */
+    int cw = f->w > (int)fb->width / k ? (int)fb->width / k : f->w;
+    int ch = f->h > (int)fb->height / k ? (int)fb->height / k : f->h;
+    int cx = (f->w - cw) >> 1, cy = (f->h - ch) >> 1;
+    p->pw = cw * k; p->ph = ch * k;
+    p->px0 = ((int)fb->width - p->pw) >> 1; p->py0 = ((int)fb->height - p->ph) >> 1;
+    int bot0 = (int)fb->height - p->band_bot;
+    for (int y = 0; y < ch; y++) {
+        const uint32_t *src = (const uint32_t *)(const void *)(f->y + (size_t)(y + cy) * (size_t)f->ys) + cx;
+        for (int r = 0; r < k; r++) {
+            int ly = p->py0 + k * y + r;
+            if (ly < p->band_top || ly >= bot0) continue;
+            uint32_t *o = (uint32_t *)(void *)((uint8_t *)fb->buffer + (size_t)(fb->view_y + (uint32_t)ly) * fb->line_length)
+                        + fb->view_x + p->px0;
+            if (k == 1) { memcpy(o, src, (size_t)cw * 4); continue; }
+            if (r == 1) { memcpy(o, (uint8_t *)o - fb->line_length, (size_t)p->pw * 4); continue; }
+            for (int x = 0; x < cw; x++) { o[2 * x] = src[x]; o[2 * x + 1] = src[x]; }
+        }
+    }
+}
+
 static void present(VidPlayer *p, const VidFrame *f)
 {
+    if (p->fr.fmt == VID_FMT_XRGB) { present_xrgb(p, f); return; }
     if (p->unit == 1) { present_1to1(p, f); return; }
     Framebuffer *fb = p->fb;
     int w = f->w, h = f->h;
@@ -373,6 +416,7 @@ void vid_player_stop(VidPlayer *p)
     if (p->relay_up) pthread_join(p->relay_th, NULL);
     p->th_up = p->relay_up = false;
     if (p->dec) { vid_dec_close(p->dec); p->dec = NULL; }
+    if (p->dhw) { vid_dec_hw_close(p->dhw); p->dhw = NULL; }
     if (atomic_load(&p->ready)) { vid_fring_free(&p->fr); vid_pring_free(&p->pr); }
     if (p->dec_fd >= 0 && p->dec_fd != p->fd) close(p->dec_fd);
     if (p->relay_w >= 0) { close(p->relay_w); p->relay_w = -1; }
@@ -513,7 +557,7 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
                 diag_next = mono + 2.0;
                 LOG_INFO(p->log, "player: wait pcm %u/%u fq %u voice %d base_set %d clk_on %d first_set %d done %d buf %.1f s decoded %ld",
                          pcm, rate, fq, (int)p->voice, (int)p->base_set, (int)p->clk_on, (int)p->first_set, (int)done,
-                         p->buf_since ? mono - p->buf_since : 0.0, (long)atomic_load(&vid_dec_stats(p->dec)->frames));
+                         p->buf_since ? mono - p->buf_since : 0.0, (long)atomic_load(&dec_stats(p)->frames));
             }
         }
         if (!p->voice && !done && mono - p->buf_since > STALL_MS / 1000.0) return finish(p, 0, "stalled");
@@ -598,7 +642,7 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
         p->wait_set = true;
     }
     if (mono >= p->stats_next && p->log) {
-        const VidDecStats *st = vid_dec_stats(p->dec);
+        const VidDecStats *st = dec_stats(p);
         LOG_INFO(p->log, "player: decoded %ld shown %ld dropped %ld (late %ld starved %ld) empty-ticks %ld underruns %u av-err mean %.1f max %.1f ms",
                  atomic_load(&st->frames), p->shown - p->last_shown, p->dropped - p->last_dropped,
                  p->drop_late - p->last_late, p->drop_starved - p->last_starved, p->empty_ticks - p->last_empty, p->underruns,
@@ -606,6 +650,10 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
         p->last_shown = p->shown; p->last_dropped = p->dropped; p->err_sum = p->err_max = 0; p->err_n = 0;
         p->last_late = p->drop_late; p->last_starved = p->drop_starved; p->last_empty = p->empty_ticks;
         p->stats_next = mono + STATS_MS / 1000.0;
+        _Atomic long *ds = (_Atomic long *)&st->dbg_wait_max_us;   /* const view; the decoder writes them */
+        LOG_INFO(p->log, "player: dec read-wait max %ld ms, video gap max %ld ms (skew %ld ms, pcm %ld ms, %ld audio blk, %ld KB read), vbuf max %ld KB",
+                 atomic_exchange(&ds[0], 0) / 1000, atomic_exchange(&ds[1], 0) / 1000, atomic_load(&ds[2]), atomic_load(&ds[3]),
+                 atomic_load(&ds[4]), atomic_load(&ds[5]), atomic_exchange(&ds[6], 0));
     }
     return -1;
 }

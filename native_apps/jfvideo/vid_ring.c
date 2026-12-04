@@ -30,23 +30,26 @@ static int pow2(unsigned n) { return n && !(n & (n - 1)); }
 
 /* ---- frames ---------------------------------------------------------------- */
 
-int vid_fring_init(VidFrameRing *r, unsigned slots, int w, int h)
+int vid_fring_init(VidFrameRing *r, unsigned slots, int w, int h) { return vid_fring_init_fmt(r, slots, w, h, VID_FMT_YUV420); }
+
+int vid_fring_init_fmt(VidFrameRing *r, unsigned slots, int w, int h, int fmt)
 {
     memset(r, 0, sizeof *r);
     if (!pow2(slots) || w <= 0 || h <= 0) return -1;
     int wp = (w + 15) & ~15, hp = (h + 15) & ~15;
-    size_t ysz = (size_t)wp * hp, csz = (size_t)(wp / 2) * (hp / 2), per = ysz + 2 * csz;
+    int xr = fmt == VID_FMT_XRGB;
+    size_t ysz = xr ? (size_t)w * 4 * h : (size_t)wp * hp, csz = xr ? 0 : (size_t)(wp / 2) * (hp / 2), per = ysz + 2 * csz;
     r->slot = calloc(slots, sizeof *r->slot);
     r->mem  = malloc(per * slots);
     if (!r->slot || !r->mem) { vid_fring_free(r); return -1; }
     for (unsigned i = 0; i < slots; i++) {
         VidFrame *f = &r->slot[i];
         f->y = r->mem + per * i;
-        f->cb = f->y + ysz;
-        f->cr = f->cb + csz;
-        f->ys = wp; f->cs = wp / 2; f->w = w; f->h = h;
+        f->cb = xr ? NULL : f->y + ysz;
+        f->cr = xr ? NULL : f->cb + csz;
+        f->ys = xr ? w * 4 : wp; f->cs = xr ? 0 : wp / 2; f->w = w; f->h = h;
     }
-    r->mask = slots - 1; r->w = w; r->h = h; r->hp = hp;
+    r->mask = slots - 1; r->w = w; r->h = h; r->hp = hp; r->fmt = fmt;
     return 0;
 }
 

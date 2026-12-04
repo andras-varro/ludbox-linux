@@ -377,8 +377,12 @@ static void del_tick(JvCore *c, JvCmds *out)
 static void request_stream(JvCore *c, JvCmds *out)
 {
     char p[JF_API_PATH_MAX];
-    if (jv_path_stream(p, sizeof p, c->play.item_id, c->play.media_source_id, c->play.channels, c->play.rate, c->play.max_w, c->play.max_h, c->play.vbitrate,
-                       c->play.audio_index, c->play.start_ms, c->play.session_id, c->login.device_id) < 0) {
+    int built = c->play.hw
+        ? jv_path_stream_hw(p, sizeof p, c->play.item_id, c->play.media_source_id, c->play.rate, c->play.max_w, c->play.max_h, c->play.vbitrate,
+                            c->play.audio_index, c->play.start_ms, c->play.session_id, c->login.device_id)
+        : jv_path_stream(p, sizeof p, c->play.item_id, c->play.media_source_id, c->play.channels, c->play.rate, c->play.max_w, c->play.max_h, c->play.vbitrate,
+                         c->play.audio_index, c->play.start_ms, c->play.session_id, c->login.device_id);
+    if (built < 0) {
         c->play_state = JV_PLAY_IDLE; banner(c, "BAD REQUEST"); return;
     }
     JvCmd *s = emit(out, JV_CMD_REQUEST);
@@ -431,6 +435,8 @@ static void on_play(JvCore *c, JvCmds *out, long start_ms)
     c->play.audio_index = audio_index(c); c->play.sub_index = sub_index(c);
     c->play.runtime_ms = (long)c->detail.it.b.runtime_s * 1000L;
     c->play.channels = c->channels; c->play.rate = c->rate; c->play.max_w = c->max_w; c->play.max_h = c->max_h; c->play.vbitrate = c->vbitrate;
+    c->play.hw = c->hw;
+    if (c->hw) c->play.channels = 2;   /* the H.264 request is stereo; the rate stays the sink's: the mixer has no resampler, so any other rate plays slow and starves the audio clock */
     c->play.start_ms = start_ms < 0 ? 0 : start_ms;
     c->play.generation = 1;
     c->started_sent = false; c->restarted_once = false; c->seek_pending = false;

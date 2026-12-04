@@ -255,6 +255,12 @@ static void test_detail_play_url(void)
     CHECK(d && core.screen == JV_SCR_DETAILS && strstr(d->path, "/Items/") && d->fn == jv_parse_detail && d->group == JV_GRP_DETAIL, "detail requested");
     reply_fixture(d, "detail.json");
     CHECK(core.detail_ready && core.sel_audio == 1 && core.sel_sub == 1, "preferences chose audio %d sub %d", core.sel_audio, core.sel_sub);
+    /* the hardware tier asks for the sink's rate, not a fixed 48 kHz: the mixer does not resample, so 48 kHz MP2 into a 44.1 kHz device plays 8% slow */
+    core.hw = 1; core.channels = 2; core.rate = 44100;
+    step(JV_EV_PLAY, 90000);
+    const JvCmd *hs = req(JF_KIND_STREAM, 1);
+    CHECK(hs && strstr(hs->path, "stream.ts") && strstr(hs->path, "audioSampleRate=44100"), "hw stream url follows the sink rate: %s", hs ? hs->path : "(none)");
+    core.hw = 0; core.play_state = JV_PLAY_IDLE; core.screen = JV_SCR_DETAILS; sess_n = 0;
     core.channels = 2; core.rate = 48000;
     step(JV_EV_PLAY, 90000);
     const JvCmd *s = req(JF_KIND_STREAM, 1);

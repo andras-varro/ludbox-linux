@@ -36,9 +36,13 @@ typedef struct {
     uint8_t         *mem;
     unsigned         mask;               /**< slots - 1 */
     int              w, h, hp;           /**< hp: h rounded up to 16 */
+    int              fmt;                /**< VID_FMT_*: XRGB slots hold one plane (y, stride ys = w*4); cb, cr are NULL */
     _Atomic unsigned head, tail;
 } VidFrameRing;
 
+enum { VID_FMT_YUV420 = 0, VID_FMT_XRGB = 1 };
+/** As vid_fring_init() with a slot format. */
+int  vid_fring_init_fmt(VidFrameRing *r, unsigned slots, int w, int h, int fmt);
 /** `slots` must be a power of two.  Planes are sized for w x h padded to 16.  0 ok, -1 failure. */
 int  vid_fring_init(VidFrameRing *r, unsigned slots, int w, int h);
 void vid_fring_free(VidFrameRing *r);

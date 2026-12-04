@@ -32,6 +32,7 @@
 #include "vid_plan.h"
 #include "board.h"
 #include "jv_url.h"
+#include "vid_v4l2.h"
 #include "audio.h"
 #include "config.h"
 #include "eq_panel.h"
@@ -123,6 +124,7 @@ static void player_start(const JvCmd *c)
     cfg.tls = art_tls;
     cfg.start_ms = core.play.start_ms;
     cfg.sub_scale = core.set.sub_scale;
+    cfg.hw = core.play.hw != 0;
     if (vid_player_start(vp, c->fd, &cfg) < 0) push_type(JV_EV_PLAYER_ENDED, 0);
 }
 static void player_stop(void) { if (vp) vid_player_stop(vp); }
@@ -405,9 +407,15 @@ int main(int argc, char *argv[])
         JvStreamLimits sl = jv_stream_limits(!pi_board ? JV_TIER_RW20 : board_id() == BOARD_RPI3 ? JV_TIER_PI3 : JV_TIER_PI4);
         core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
     }
+    core.hw = vid_v4l2_available();   /* the H.264 decoder is present: ask for TS/H.264 up to 1920x1080: the player sizes the fb surface to the picture, so the startup surface is no limit */
+    if (core.hw) {
+        JvStreamLimits hl = jv_stream_limits_hw(JV_STREAM_HW_MAX_W, JV_STREAM_HW_H);
+        core.max_w = hl.max_w; core.max_h = hl.max_h; core.vbitrate = hl.vbitrate;
+    }
 
     jv_ui_init(&ui, &fb, &touch, &gp, &core, JF_ART_CACHE_DIR);
     audio_ok = audio_init(&audio) == 0;
+    if (audio_ok && audio.sample_rate >= 8000 && audio.sample_rate <= 48000) core.rate = audio.sample_rate;   /* the granted rate: the stream is requested at it, the mixer does not resample */
     vp = vid_player_new(&audio, audio_ok, &fb, &logger);
     if (!vp) LOG_ERROR(&logger, "player: out of memory");
     volume_step(0);   /* shows the system level */
