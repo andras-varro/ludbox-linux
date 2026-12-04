@@ -101,7 +101,10 @@ static int victim(JfArt *g)
     for (int i = 0; i < g->nslots; i++) {
         Slot *s = &g->slot[i];
         if (s->state == SL_EMPTY) return i;
-        if (s->state == SL_WANT || s->state == SL_LOADING) continue;
+        if (s->state == SL_LOADING) continue;       /* the fetch in flight owns its slot */
+        /* A WANT slot holds nothing yet, so the oldest ask is a fair victim: a fast-scrolling grid asks for far more tiles than the
+         * poll fetches, and slots kept for asks nobody repeats starve the tiles on screen (one visible tile flickering in the one
+         * free slot, the rest never loading). */
         if (best < 0 || s->used < g->slot[best].used) best = i;
     }
     return best;

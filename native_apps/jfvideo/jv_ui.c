@@ -718,6 +718,25 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         }
     }
 
+    /* grid: Page Up/Down scroll a screen, the mouse wheel a row per detent (+ = up); the cursor keeps its slot */
+    if (is_grid(c) && in && z[Z_MAIN].n > 0) {
+        int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
+        int max_top = total_rows > JV_UI_ROWS ? total_rows - JV_UI_ROWS : 0;
+        int d = 0;
+        if (bp(in, BTN_ID_PGDN)) d += JV_UI_ROWS;
+        if (bp(in, BTN_ID_PGUP)) d -= JV_UI_ROWS;
+        d -= in->mouse_wheel;
+        int top = ui->gtop + d;
+        top = top < 0 ? 0 : top > max_top ? max_top : top;
+        if (top != ui->gtop) {
+            ui->gtop = top;
+            int cnt = grid_slots(ui);
+            if (ui->zf.id >= cnt) { UiZone z2[UZ_ZONES]; build_zones(ui, z2); uz_focus(&ui->zf, z2, Z_N, Z_MAIN, cnt - 1); }
+            ui->dirty = true;
+            build_zones(ui, z);
+        }
+    }
+
     UzOut zo;
     uz_input(&ui->zf, z, Z_N, zin, ts->pressed, &zo);
     if (zo.moved) ui->dirty = true;

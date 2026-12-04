@@ -530,7 +530,7 @@ static void test_instances(void)
     jf_art_request_ex(thumb, id1, "ab");
     CHECK(jf_art_busy_ex(thumb) && !jf_art_busy_ex(poster) && !jf_art_busy());     /* a request lands in its own instance only */
     jf_art_request_ex(poster, id1, "ab");
-    jf_art_request_ex(poster, id2, "ab");                      /* one slot, already wanted: the second waits for the caller's next ask */
+    jf_art_request_ex(poster, id2, "ab");                      /* one slot: the newer ask takes it from the older, which has fetched nothing yet */
     CHECK(jf_art_busy_ex(poster));
     CHECK(jf_art_get_ex(thumb, id1, "ab") == NULL && jf_art_get_ex(poster, id1, "ab") == NULL);   /* nothing ready yet */
     for (long long t = 1000; t < 1000 + 4 * JF_ART_TOTAL_MS; t += 500) {    /* no server set: every want fails, none hangs */
@@ -540,9 +540,45 @@ static void test_instances(void)
     CHECK(jf_art_generation_ex(thumb) == 0 && jf_art_generation_ex(poster) == 0 && jf_art_generation() == jf_art_generation());
     jf_art_destroy(thumb);
     CHECK(!jf_art_busy_ex(poster));                            /* destroying one leaves the other usable */
-    jf_art_request_ex(poster, id2, "ab");
+    jf_art_request_ex(poster, id1, "ab");
     CHECK(jf_art_busy_ex(poster));
     jf_art_destroy(poster);
+}
+
+/* A grid that scrolls fast leaves wanted-but-never-fetched tiles hogging every slot: the visible tiles must still all load. */
+static void art_id(char *o, int n) { snprintf(o, 33, "%032x", 0x1000 + n); }
+
+static void test_scroll_starvation(void)
+{
+    enum { S = 64, COLS = 5, VIS = 10, SLOTS = 20 };
+    char dir[300], key[JF_IMG_KEY_MAX], id[33];
+    snprintf(dir, sizeof dir, "%s/starve", g_root);
+    Buf jpeg = make_jpeg(60, 64, 0);
+    JfImgCache c;
+    CHECK(jf_img_cache_open(&c, dir));
+    for (int n = 0; n < 400; n++) {                     /* every tile is already on disk: the poll decodes one per call, no network */
+        art_id(id, n);
+        CHECK(jf_img_key(key, sizeof key, id, TAG, S) > 0);
+        CHECK(jf_img_cache_put(&c, key, (const uint8_t *)jpeg.p, jpeg.n));
+    }
+    JfArt *g = jf_art_create(dir, S, SLOTS);
+    CHECK(g != NULL);
+    if (!g) return;
+    long long t = 1000;
+    for (int top = 0; top < 300; top += COLS) {         /* a fast scroll: one new row per frame, one poll per frame */
+        for (int i = 0; i < VIS; i++) { art_id(id, top + i); jf_art_request_ex(g, id, TAG); (void)jf_art_get_ex(g, id, TAG); }
+        jf_art_poll_ex(g, t += 33);
+    }
+    int top = 300, ready = 0;
+    for (int f = 0; f < 200; f++) {                     /* then it stops: the window is stable */
+        ready = 0;
+        for (int i = 0; i < VIS; i++) { art_id(id, top + i); jf_art_request_ex(g, id, TAG); if (jf_art_get_ex(g, id, TAG)) ready++; }
+        jf_art_poll_ex(g, t += 33);
+    }
+    printf("starvation: %d of %d visible tiles loaded after 200 frames\n", ready, VIS);
+    CHECK(ready == VIS);
+    jf_art_destroy(g);
+    free(jpeg.p);
 }
 
 int main(void)
@@ -551,7 +587,7 @@ int main(void)
     snprintf(g_root, sizeof g_root, "/tmp/jf_art_test_XXXXXX");
     if (!mkdtemp(g_root)) { perror("mkdtemp"); return 2; }
 
-    test_fit(); test_decode(); test_key(); test_evict(); test_cache(); test_glue(); test_instances();
+    test_fit(); test_decode(); test_key(); test_evict(); test_cache(); test_glue(); test_instances(); test_scroll_starvation();
 
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_root);
