@@ -8,16 +8,17 @@ fail=0; pass=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/inst" "$T/bin"
 # asset
-A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file"
+A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file" ; echo rw20 > "$A/update/BOARD"
 printf 'install\tbase\t0644\t/opt/x/file\t-\twhy\n' > "$A/update/plan"
 cat > "$A/update/executor.sh" <<'EX'
 T=$(printf '	'); while IFS="$T" read -r k m t s; do [ -f "$ARCA_PROVISION_ROOT$t" ] && echo "installed $t"; done < "$1"; exit 0
 EX
-( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh > update/MANIFEST.md5 )
+( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh update/BOARD > update/MANIFEST.md5 )
 ( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root ); echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
 # fakes
 cat > "$T/bin/fetch" <<EX
 #!/bin/sh
+echo "${1##*/}" >> "$T/fetchlog"
 [ -f "$T/srv/\${1##*/}" ] || { printf "arca_fetch: GET\narca_fetch: http status 404\n" >&2; exit 1; }
 cp "$T/srv/\${1##*/}" "\$2"
 EX
@@ -72,6 +73,59 @@ mv "$T/srv/ludbox-update-rw20.tar.gz.sig" "$T/sig.away"
 run check >/dev/null 2>&1
 run status | grep -qx 'message=the latest release has no ludbox-update-rw20.tar.gz.sig (not published for this board yet)'; ok $? "404: status names the missing asset, on one line"
 mv "$T/sig.away" "$T/srv/ludbox-update-rw20.tar.gz.sig"
+# ── board check: the asset's update/BOARD must be this unit's board ──
+mkasset() {   # mkasset DIR BOARD-OR-"-"(no BOARD file) : rebuild the good asset into DIR with that board
+    rm -rf "$A/update/BOARD"; [ "$2" = "-" ] || echo "$2" > "$A/update/BOARD"
+    echo new > "$A/root/opt/x/file"
+    ( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh > update/MANIFEST.md5 \
+      && { [ "$2" = "-" ] || md5sum update/BOARD >> update/MANIFEST.md5; } \
+      && tar -czf "$1" update root )
+}
+reset() { rm -rf "$T/inst" "$T/rebooted" "$T/st" "$T/applied" "$T/w" "$T/exported" "$T/fetchlog"; mkdir -p "$T/inst"; }
+echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
+mkasset "$T/srv/ludbox-update-rw20.tar.gz" rpi4; reset
+run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 9 ]; ok $? "wrong board: an rpi4 asset on an rw20 unit exits 9"
+grep -q "asset is for board 'rpi4', this unit is 'rw20'" "$T/out"; ok $? "wrong board: the log line names both boards"
+[ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/exported" ]; ok $? "wrong board: nothing installed, backed up or rebooted"
+mkasset "$T/srv/ludbox-update-rw20.tar.gz" -; reset
+run run >/dev/null 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "no update/BOARD in the asset: refused, nothing installed"
+# ── side-loading ──
+SL="$T/sideload"; mkdir -p "$SL"
+mkasset "$SL/ludbox-update-rw20.tar.gz" rw20; echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"
+rm -f "$T/srv/ludbox-update-rw20.tar.gz" "$T/srv/ludbox-update-rw20.tar.gz.sig"   # the network has nothing: only --from can succeed
+reset
+run run --from "$SL" >"$T/out" 2>&1; ok $? "--from: a signed asset in a directory applies"
+[ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ] && [ -f "$T/rebooted" ]; ok $? "--from: installed and rebooted through the same path"
+[ ! -s "$T/fetchlog" ]; ok $? "--from: the fetcher was never called (control: no network path)"
+reset; echo BAD > "$SL/ludbox-update-rw20.tar.gz.sig"
+run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 5 ]; ok $? "--from: a bad signature exits 5"
+[ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -d "$T/w/stage/update" ]; ok $? "--from: bad signature, nothing unpacked, installed or rebooted"
+echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"; reset
+rm "$SL/ludbox-update-rw20.tar.gz.sig"
+run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "--from: a missing .sig is refused"
+echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"; reset
+run run --from "$T/nonexistent" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 2 ]; ok $? "--from a directory that does not exist is a usage error"
+# tampered side-loaded asset: signature good for the original bytes (fake: SIGOK), content changed so the MANIFEST disagrees
+echo tampered > "$A/root/opt/x/file"; ( cd "$A" && tar -czf "$SL/ludbox-update-rw20.tar.gz" update root ); reset
+run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 6 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "--from: a tampered asset fails the MANIFEST and installs nothing"
+# a symlinked asset is refused
+mkasset "$T/real.tar.gz" rw20; rm -f "$SL/ludbox-update-rw20.tar.gz"; ln -s "$T/real.tar.gz" "$SL/ludbox-update-rw20.tar.gz" 2>/dev/null
+if [ -L "$SL/ludbox-update-rw20.tar.gz" ]; then
+    reset; run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "--from: a symlinked asset is refused"
+fi
+rm -f "$SL/ludbox-update-rw20.tar.gz"
+# ── scan ──
+INBOX="$T/inbox"; USB="$T/usb0/update"; mkdir -p "$INBOX" "$USB"
+scan() { ARCA_UPDATE_SCAN_DIRS="$USB $INBOX $T/usbnone/update" ARCA_UPDATE_STORAGE=/nonexistent run scan; }
+scan >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 1 ] && ! grep -q '^found' "$T/out"; ok $? "scan: empty inbox and stick finds nothing (exit 1)"
+mkasset "$INBOX/ludbox-update-rw20.tar.gz" rw20; echo SIGOK > "$INBOX/ludbox-update-rw20.tar.gz.sig"
+scan >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && grep -qx "found $INBOX" "$T/out"; ok $? "scan: finds the asset in the inbox"
+cp "$INBOX/ludbox-update-rw20.tar.gz" "$USB/ludbox-update-rpi4.tar.gz"
+scan >"$T/out" 2>&1; grep -q "^skipped $USB/ludbox-update-rpi4.tar.gz" "$T/out" && ! grep -qx "found $USB" "$T/out"; ok $? "scan: another board's asset on the stick is reported skipped, not found"
+cp "$INBOX/ludbox-update-rw20.tar.gz" "$USB/"; cp "$INBOX/ludbox-update-rw20.tar.gz.sig" "$USB/"
+scan >"$T/out" 2>&1; grep -qx "found $USB" "$T/out" && grep -qx "found $INBOX" "$T/out"; ok $? "scan: finds both the stick and the inbox"
+# scan feeds --from: what it found applies
+reset; run run --from "$INBOX" >/dev/null 2>&1; ok $? "scan then run --from <found dir> applies"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"

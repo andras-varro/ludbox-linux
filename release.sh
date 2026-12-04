@@ -791,13 +791,13 @@ ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
 #   root/<device path>   the bytes: the bundle's artifacts plus every file the rules install
 # The bundle's files enter the plan as install records (mode from manifest.d/*.list, the
 # declared authority), after the rules' own installs and before their links.
-UPDATE_BOARD=rw20     # the bundle is the rw20 build; the rpi4 port builds its own
-UPDATE_ASSET="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${UPDATE_BOARD}.tar.gz"
-UPDATE_SIG="$UPDATE_ASSET.sig"
+# One asset per runtime board (ARCA_BOARDS): the bundle is one soft-float build for every board,
+# what differs is the provision groups (arca_provision_board_groups) and update/BOARD, which the
+# device checks against its own board before it unpacks into /.
+UPDATE_BOARDS="$ARCA_BOARDS"
+UPDATE_ASSETS=(); UPDATE_SIGS=()
 UPDATE_SIGTOOL=""
 UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
-info "Update asset: $UPDATE_ASSET"
-mkdir -p "$UPDATE_WORK/a/update" "$UPDATE_WORK/a/root"
 
 # the host signer: the same source the device verifies with, plus the signing half
 if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
@@ -806,41 +806,54 @@ if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
         || err "cannot build the host signer (needs gcc and libssl-dev) — see tests/arca_sigtool_test.sh"
 fi
 
-# plan: the rules' unlinks and installs, then the bundle's installs, then the rules' links
-UPDATE_GROUPS="$(arca_provision_default_groups) $(arca_provision_board_groups "$UPDATE_BOARD")"
-arca_provision_plan "$SCRIPT_DIR/device-files/provision-rules.conf" "$UPDATE_GROUPS" > "$UPDATE_WORK/rules.plan" \
-    || err "the provision rules do not compile — no update asset"
-# the rules' installs: bytes under root/<target>
-while IFS=$'\t' read -r u_kind u_mode u_tgt u_src <&3; do
-    [[ "$u_kind" == install ]] || continue
-    [[ -f "$SCRIPT_DIR/$u_src" ]] || err "update asset: the rules install $u_tgt from $u_src, which does not exist"
-    mkdir -p "$UPDATE_WORK/a/root$(dirname "$u_tgt")"
-    cp "$SCRIPT_DIR/$u_src" "$UPDATE_WORK/a/root$u_tgt" || err "update asset: cannot stage $u_src"
-done 3< "$UPDATE_WORK/rules.plan"
-# the bundle's artifacts, refusing a target the rules also install (one of the two would win silently)
-arca_bundle_entries "$OUT_ABS" | while read -r u_mode u_tgt; do
-    printf 'install\t%s\t%s\tbundle\n' "$u_mode" "$u_tgt"
-done > "$UPDATE_WORK/bundle.plan"
-dups="$(cut -f3 "$UPDATE_WORK/rules.plan" "$UPDATE_WORK/bundle.plan" | LC_ALL=C sort | uniq -d)"
-[[ -z "$dups" ]] || err "update asset: both the rules and the bundle install: $dups"
-cp -a "$OUT_ABS/root/." "$UPDATE_WORK/a/root/" || err "update asset: cannot copy the bundle's files"
-{
-    awk -F'\t' '$1 != "link" && $1 != "link-opt"' "$UPDATE_WORK/rules.plan"
-    cat "$UPDATE_WORK/bundle.plan"
-    awk -F'\t' '$1 == "link" || $1 == "link-opt"' "$UPDATE_WORK/rules.plan"
-} > "$UPDATE_WORK/a/update/plan"
-arca_provision_online_script > "$UPDATE_WORK/a/update/executor.sh"
-# deterministic file modes in the archive: the checkout's own are DrvFs's 0777
-chmod -R u+rwX,go+rX,go-w "$UPDATE_WORK/a"
-( cd "$UPDATE_WORK/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0'; } \
-    | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
-    || err "update asset: cannot write MANIFEST.md5"
-[[ -s "$UPDATE_WORK/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"
-tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-    -cf - -C "$UPDATE_WORK/a" update root | gzip -n > "$UPDATE_ASSET"
-rc_tar=("${PIPESTATUS[@]}")
-[[ "${rc_tar[0]}" -eq 0 && "${rc_tar[1]}" -eq 0 ]] || err "update asset: tar failed (${rc_tar[*]})"
-ok "Update asset: $(du -h "$UPDATE_ASSET" | cut -f1), $(grep -c . "$UPDATE_WORK/a/update/plan") plan record(s)"
+# build_update_asset BOARD: stage and tar the asset for one board
+build_update_asset() {
+    local ub="$1" uw="$UPDATE_WORK/$1" ua
+    ua="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz"
+    UPDATE_ASSETS+=("$ua"); UPDATE_SIGS+=("$ua.sig")
+    info "Update asset: $ua"
+    mkdir -p "$uw/a/update" "$uw/a/root"
+    echo "$ub" > "$uw/a/update/BOARD"
+
+    # plan: the rules' unlinks and installs, then the bundle's installs, then the rules' links
+    local groups
+    groups="$(arca_provision_default_groups) $(arca_provision_board_groups "$ub")"
+    arca_provision_plan "$SCRIPT_DIR/device-files/provision-rules.conf" "$groups" > "$uw/rules.plan" \
+        || err "the provision rules do not compile for board $ub — no update asset"
+    # the rules' installs: bytes under root/<target>
+    while IFS=$'\t' read -r u_kind u_mode u_tgt u_src <&3; do
+        [[ "$u_kind" == install ]] || continue
+        [[ -f "$SCRIPT_DIR/$u_src" ]] || err "update asset: the rules install $u_tgt from $u_src, which does not exist"
+        mkdir -p "$uw/a/root$(dirname "$u_tgt")"
+        cp "$SCRIPT_DIR/$u_src" "$uw/a/root$u_tgt" || err "update asset: cannot stage $u_src"
+    done 3< "$uw/rules.plan"
+    # the bundle's artifacts, refusing a target the rules also install (one of the two would win silently)
+    arca_bundle_entries "$OUT_ABS" | while read -r u_mode u_tgt; do
+        printf 'install\t%s\t%s\tbundle\n' "$u_mode" "$u_tgt"
+    done > "$uw/bundle.plan"
+    local dups
+    dups="$(cut -f3 "$uw/rules.plan" "$uw/bundle.plan" | LC_ALL=C sort | uniq -d)"
+    [[ -z "$dups" ]] || err "update asset: both the rules and the bundle install: $dups"
+    cp -a "$OUT_ABS/root/." "$uw/a/root/" || err "update asset: cannot copy the bundle's files"
+    {
+        awk -F'\t' '$1 != "link" && $1 != "link-opt"' "$uw/rules.plan"
+        cat "$uw/bundle.plan"
+        awk -F'\t' '$1 == "link" || $1 == "link-opt"' "$uw/rules.plan"
+    } > "$uw/a/update/plan"
+    arca_provision_online_script > "$uw/a/update/executor.sh"
+    # deterministic file modes in the archive: the checkout's own are DrvFs's 0777
+    chmod -R u+rwX,go+rX,go-w "$uw/a"
+    ( cd "$uw/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0update/BOARD\0'; } \
+        | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
+        || err "update asset: cannot write MANIFEST.md5"
+    [[ -s "$uw/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"
+    tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+        -cf - -C "$uw/a" update root | gzip -n > "$ua"
+    local rc_tar=("${PIPESTATUS[@]}")
+    [[ "${rc_tar[0]}" -eq 0 && "${rc_tar[1]}" -eq 0 ]] || err "update asset: tar failed (${rc_tar[*]})"
+    ok "Update asset ($ub): $(du -h "$ua" | cut -f1), $(grep -c . "$uw/a/update/plan") plan record(s)"
+}
+for ub in $UPDATE_BOARDS; do build_update_asset "$ub"; done
 
 # ── the build-host leak gate ────────────────────────────────────────────────
 # After the tar, before anything is published: no artifact may carry the build host's
@@ -849,28 +862,31 @@ ok "Update asset: $(du -h "$UPDATE_ASSET" | cut -f1), $(grep -c . "$UPDATE_WORK/
 # offer is upstream source and is not scanned.  Preflight for a missing deny file is above.
 info "Leak gate: tests/leak_gate.sh"
 leak_rc=0
-bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "$UPDATE_ASSET" "${IMAGES[@]}" || leak_rc=$?
+bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "${UPDATE_ASSETS[@]}" "${IMAGES[@]}" || leak_rc=$?
 if [[ $leak_rc -ne 0 ]]; then
-    rm -f "$TARBALL" "$UPDATE_ASSET" "$UPDATE_SIG"
+    rm -f "$TARBALL" "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"
     rm -rf "${UPDATE_WORK:?}"
     rm -rf "${OUT_ABS:?}"
     err "leak gate exited $leak_rc — the staged bundle and tarball were removed. Nothing was published."
 fi
 ok "No build-host leak in the artifacts"
 
-# ── sign the update asset: after the leak gate, so a leaking asset is never signed ──
-rm -f "$UPDATE_SIG"
+# ── sign the update assets: after the leak gate, so a leaking asset is never signed ──
+rm -f "${UPDATE_SIGS[@]}"
 if [[ $UNSIGNED_UPDATE -eq 1 ]]; then
-    warn "UNSIGNED UPDATE ASSET: no .sig was written and every device will REFUSE this asset. Local testing only."
+    warn "UNSIGNED UPDATE ASSETS: no .sig was written and every device will REFUSE them. Local testing only."
 else
-    "$UPDATE_SIGTOOL" sign "$UPDATE_KEY" "$UPDATE_ASSET" "$UPDATE_SIG" \
-        || { rm -f "$UPDATE_ASSET" "$UPDATE_SIG"; err "signing the update asset failed — it was removed. Nothing was published."; }
-    [[ "$(wc -c < "$UPDATE_SIG")" -eq 64 ]] || { rm -f "$UPDATE_ASSET" "$UPDATE_SIG"; err "the update signature is not 64 bytes — removed"; }
-    ok "Update asset signed ($(basename "$UPDATE_SIG"))"
+    for i in "${!UPDATE_ASSETS[@]}"; do
+        u_a="${UPDATE_ASSETS[$i]}"; u_s="${UPDATE_SIGS[$i]}"
+        "$UPDATE_SIGTOOL" sign "$UPDATE_KEY" "$u_a" "$u_s" \
+            || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"; err "signing the update asset failed — they were removed. Nothing was published."; }
+        [[ "$(wc -c < "$u_s")" -eq 64 ]] || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"; err "the update signature is not 64 bytes — removed"; }
+        ok "Update asset signed ($(basename "$u_s"))"
+    done
 fi
 rm -rf "${UPDATE_WORK:?}"
 
-md5sum "$TARBALL" "$UPDATE_ASSET" | sed 's/^/    /'
+md5sum "$TARBALL" "${UPDATE_ASSETS[@]}" | sed 's/^/    /'
 [[ $SOURCE_OFFER -eq 0 ]] || echo "    source: $SOURCE_OUT/$SOURCE_FILE"
 
 # ── publish ─────────────────────────────────────────────────────────────────
@@ -931,7 +947,7 @@ else
         } > "$NOTES_FILE"
     fi
 
-    ASSETS=("$TARBALL" "$UPDATE_ASSET" "$UPDATE_SIG")   # --tag refuses --unsigned-update, so the .sig exists
+    ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig"); done   # --tag refuses --unsigned-update, so the .sig exists
     if [[ $SOURCE_OFFER -eq 1 ]]; then
         ASSETS+=("$SOURCE_OUT/$SOURCE_FILE" "$SOURCE_OUT/$SOURCE_FILE.sha256")
         ASSETS+=("${IMAGES[@]}")

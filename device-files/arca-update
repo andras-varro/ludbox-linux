@@ -2,9 +2,11 @@
 # arca-update - on-device update from a signed GitHub release asset.
 #
 #   arca-update check     one line "available=yes|no ..." ; downloads only the 64-byte .sig
-#   arca-update start     run a full update detached (returns at once; poll `status`)
+#   arca-update start [--from DIR]  run a full update detached (returns at once; poll `status`)
 #   arca-update status    the machine-readable status file, key=value lines
-#   arca-update run       the update itself, in the foreground (what `start` detaches)
+#   arca-update run [--from DIR]    the update itself, in the foreground (what `start` detaches)
+#   arca-update scan      list side-load candidates: <stem>-<board>.tar.gz + .sig in /media/usb*/update/
+#                         and /home/root/data/update/inbox/ (one "found DIR" line each; exit 1 when none)
 #
 # Flow of `run`: download <stem>-<board>.tar.gz and .sig from
 # https://github.com/<repo>/releases/latest/download/, verify the Ed25519 signature
@@ -17,7 +19,7 @@
 #
 # Status file ($STATE_DIR/status): state=idle|checking|downloading|verifying|backing-up|
 # applying|rebooting|done|failed, message=<one line>, ts=<epoch>, plus available= after a check.
-# Test hooks (all env): ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+# Test hooks (all env): ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _BACKUP, _REBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
@@ -28,6 +30,7 @@ SIGTOOL="${ARCA_UPDATE_SIGTOOL:-/opt/games/arca_sigtool}"
 PUBKEY="${ARCA_UPDATE_PUBKEY:-/etc/arca-update-pubkey.pem}"
 BACKUP="${ARCA_UPDATE_BACKUP:-/usr/sbin/arca-backup}"
 REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
+STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
 APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
 STATUS="$STATE_DIR/status"
 
@@ -56,7 +59,20 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
 
 fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; exit "${2:-1}"; }
 
+SRC_DIR=""      # set by --from: the asset is copied from here instead of downloaded
+
+# copy_from NAME DEST MINFREE_MB: the side-load twin of fetch_to. Same destination, same
+# free-space floor, and everything after it (signature, MANIFEST, backup, install) is shared.
+copy_from() {
+    src="$SRC_DIR/$1"
+    if [ ! -f "$src" ] || [ -L "$src" ]; then fail "side-load: $src is missing or is a symlink" 3; fi
+    free=$(df -Pk "$(dirname "$2")" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}')
+    if [ -n "$free" ] && [ "$free" -lt "$3" ]; then fail "side-load: only ${free} MB free, need $3" 3; fi
+    cp "$src" "$2" || fail "side-load: cannot copy $src" 3
+}
+
 fetch_to() {   # fetch_to NAME DEST MINFREE_MB
+    if [ -n "$SRC_DIR" ]; then copy_from "$1" "$2" "$3"; return; fi
     "$FETCH" "$BASE/$1" "$2" "$3" 2>"$STATE_DIR/fetch.err" && return 0
     # One line: the status file is key=value lines, so a newline from the fetcher would end the message early.
     err=$(tr '\n' ' ' < "$STATE_DIR/fetch.err")
@@ -83,12 +99,29 @@ cmd_start() {
         rm -rf "$STATE_DIR/lock"            # a dead run's lock
     fi
     setstate downloading "starting"
-    ( nohup setsid "$0" run >"$STATE_DIR/run.log" 2>&1 </dev/null & )
+    ( nohup setsid "$0" run ${FROM:+--from "$FROM"} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
     echo started
 }
 
 cmd_status() {
     if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
+}
+
+cmd_scan() {
+    # A stick the file manager has not opened is not mounted yet; mounting is idempotent.
+    [ -x "$STORAGE" ] && "$STORAGE" mount >/dev/null 2>&1
+    n=0
+    for d in ${ARCA_UPDATE_SCAN_DIRS:-/media/usb*/update /home/root/data/update/inbox}; do
+        [ -d "$d" ] || continue
+        if [ -f "$d/$ASSET" ] && [ -f "$d/$ASSET.sig" ]; then
+            echo "found $d"; n=$((n + 1))
+        else
+            for o in "$d/$UPDATE_ASSET_STEM"-*.tar.gz; do
+                [ -f "$o" ] && echo "skipped $o (not $ASSET: another board, or no .sig)"
+            done
+        fi
+    done
+    [ "$n" -gt 0 ]
 }
 
 cmd_run() {
@@ -109,7 +142,12 @@ cmd_run() {
     # The pipeline's status is tar's; a damaged stream is caught by the md5 check below.
     gzip -dc "$WORK/asset.tar.gz" | tar -xf - -C "$WORK/stage" || fail "cannot unpack the asset" 6
     rm -f "$WORK/asset.tar.gz"
-    for f in plan executor.sh MANIFEST.md5; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh or MANIFEST.md5" 6; done
+    for f in plan executor.sh MANIFEST.md5 BOARD; do [ -f "$WORK/stage/update/$f" ] || fail "asset is missing update/plan, executor.sh, MANIFEST.md5 or BOARD" 6; done
+    ab=$(cat "$WORK/stage/update/BOARD"); mb=$(board)
+    if [ "$ab" != "$mb" ]; then
+        echo "arca-update: asset is for board '$ab', this unit is '$mb': refused, nothing installed" >&2
+        fail "refused: the asset is for board $ab, this unit is $mb" 9
+    fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
     setstate backing-up "exporting settings"
@@ -134,10 +172,23 @@ cmd_run() {
     $REBOOT
 }
 
-case "${1:-}" in
+CMD="${1:-}"; [ $# -gt 0 ] && shift
+FROM=""
+case "$CMD" in
+    start|run)
+        case "${1:-}" in
+            --from) if [ -z "${2:-}" ] || [ ! -d "$2" ]; then echo "arca-update: --from needs an existing directory" >&2; exit 2; fi
+                    FROM="$2"; shift 2 ;;
+        esac
+        [ $# -eq 0 ] || { echo "usage: arca-update $CMD [--from DIR]" >&2; exit 2; } ;;
+esac
+SRC_DIR="$FROM"
+
+case "$CMD" in
     check) cmd_check ;;
     start) cmd_start ;;
     status) cmd_status ;;
     run) cmd_run ;;
-    *) echo "usage: arca-update check | start | status | run" >&2; exit 2 ;;
+    scan) cmd_scan ;;
+    *) echo "usage: arca-update check | start [--from DIR] | status | run [--from DIR] | scan" >&2; exit 2 ;;
 esac

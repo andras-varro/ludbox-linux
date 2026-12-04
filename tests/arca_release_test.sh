@@ -617,7 +617,7 @@ fi
 ARCA_STUB_LEAK_MARKER="$LEAK_MARK" \
     run_full "$TREE" --out "$TMP/f-pass" --skip-tests
 assert_eq "0" "$ST" "F4 a clean verdict lets the release stage (control for F1-F3)"
-assert_eq "check scan 2" "$(tr '\n' ' ' < "$LEAK_MARK" | sed 's/ $//')" "F4b preflight, then one scan of the tarball and the update asset"
+assert_eq "check scan 3" "$(tr '\n' ' ' < "$LEAK_MARK" | sed 's/ $//')" "F4b preflight, then one scan of the tarball and both update assets"
 exists "$(find "$TREE/build" -maxdepth 1 -name '*.tar.gz' | head -1)" "F4c and the tarball is kept"
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -978,7 +978,7 @@ assert_eq "0" "$(gcount)" "G7f and leaves no asset"
 gclean; : > "$TMP/leak-g.log"
 ARCA_STUB_LEAK_MARKER="$TMP/leak-g.log" ARCA_STUB_LEAK_RC=1 run_g g8
 assert_eq "0" "$(gcount)" "G8 a leak verdict removes the asset and its signature"
-assert_eq "check scan 2" "$(tr '\n' ' ' < "$TMP/leak-g.log" | sed 's/ $//')" "G8b the scan was handed the tarball and the asset"
+assert_eq "check scan 3" "$(tr '\n' ' ' < "$TMP/leak-g.log" | sed 's/ $//')" "G8b the scan was handed the tarball and both assets"
 
 # publishing an unsigned asset is refused, nothing run
 reset_logs
@@ -1005,7 +1005,7 @@ run_update() {
     mkdir -p "$E2E/$n/inst"
     # arca-update's global `sync` blocks on WSL's /mnt/c 9p mount; a no-op shim keeps the run off it.
     mkdir -p "$E2E/$n/syncbin"; printf '#!/bin/sh\nexit 0\n' > "$E2E/$n/syncbin/sync"; chmod +x "$E2E/$n/syncbin/sync"
-    OUT_TXT=$(PATH="$E2E/$n/syncbin:$PATH" ARCA_UPDATE_CONF="$E2E/conf" ARCA_UPDATE_STATE_DIR="$E2E/$n/st" ARCA_UPDATE_WORK="$E2E/$n/w" \
+    OUT_TXT=$(PATH="$E2E/$n/syncbin:$PATH" ARCA_UPDATE_CONF="${E2E_CONF:-$E2E/conf}" ARCA_UPDATE_STATE_DIR="$E2E/$n/st" ARCA_UPDATE_WORK="$E2E/$n/w" \
         ARCA_UPDATE_ROOT="$E2E/$n/inst" ARCA_UPDATE_FETCH="$E2E/bin/fetch" ARCA_UPDATE_SIGTOOL="$VERIFY" \
         ARCA_UPDATE_PUBKEY="$pub" ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" \
         ARCA_UPDATE_APPLIED="$E2E/$n/applied" ARCA_UPDATE_BASE_URL=unused \
@@ -1027,6 +1027,45 @@ if [ -x "$VERIFY" ] && [ -f "$GSIG" ]; then
     if [ ! -e "$E2E/rebooted" ]; then ok "G10h and nothing rebooted"; else bad "G10h a refused asset rebooted"; fi
 else
     bad "G10 no verifier or no signature — the producer/consumer case could not run"
+fi
+
+# ── one asset per runtime board ──
+GASSET_PI="$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz"
+exists "$GASSET_PI" "G11 an rpi4 update asset is staged next to the rw20 one"
+exists "$GASSET_PI.sig" "G11b and it is signed"
+GXP="$TMP/gxp"; mkdir -p "$GXP"; tar -xzf "$GASSET_PI" -C "$GXP" 2>/dev/null
+assert_eq "rw20" "$(cat "$GX/update/BOARD" 2>/dev/null)" "G11c the rw20 asset records its board"
+assert_eq "rpi4" "$(cat "$GXP/update/BOARD" 2>/dev/null)" "G11d the rpi4 asset records its board"
+assert_eq "1" "$(grep -c '/etc/modprobe.d/brcmfmac.conf' "$GXP/update/plan")" "G11e the rpi4 asset carries the rpi4 provision group"
+assert_eq "0" "$(grep -c '/etc/modprobe.d/brcmfmac.conf' "$GX/update/plan")" "G11f (control) the rw20 asset does not"
+assert_eq "0" "$(cd "$GXP" && md5sum -c update/MANIFEST.md5 >/dev/null 2>&1; echo $?)" "G11g the rpi4 asset's MANIFEST.md5 verifies (and covers update/BOARD)"
+assert_eq "1" "$(grep -c ' update/BOARD$' "$GXP/update/MANIFEST.md5")" "G11h MANIFEST.md5 lists update/BOARD"
+if [ -x "$VERIFY" ] && [ -f "$GASSET_PI.sig" ]; then
+    "$VERIFY" verify "$TMP/test-pub.pem" "$GASSET_PI" "$GASSET_PI.sig" >/dev/null 2>&1; rc=$?
+    assert_eq "0" "$rc" "G11i the rpi4 signature verifies under the matching public key"
+    # a unit asks for its own board's name; a renamed foreign asset must be refused by the content check
+    cp "$GASSET_PI" "$E2E/srv/${PRODUCT_STEM}-update-rw20.tar.gz"; cp "$GASSET_PI.sig" "$E2E/srv/${PRODUCT_STEM}-update-rw20.tar.gz.sig"
+    rm -f "$E2E/rebooted"
+    run_update wrongboard "$TMP/test-pub.pem"
+    assert_eq "9" "$ST" "G12 a validly signed rpi4 asset on an rw20 unit is refused with exit 9"
+    assert_eq "0" "$(find "$E2E/wrongboard/inst" -type f | wc -l | tr -d ' ')" "G12b and nothing was installed"
+    printf '%s\n' "$OUT_TXT" | grep -q "board 'rpi4', this unit is 'rw20'"; assert_eq "0" "$?" "G12c and the log names both boards"
+    cp "$GASSET" "$E2E/srv/${PRODUCT_STEM}-update-rw20.tar.gz"; cp "$GSIG" "$E2E/srv/${PRODUCT_STEM}-update-rw20.tar.gz.sig"
+    # the rpi4 unit takes the rpi4 asset
+    cp "$GASSET_PI" "$E2E/srv/"; cp "$GASSET_PI.sig" "$E2E/srv/"
+    printf 'UPDATE_REPO=acme/widget\nUPDATE_ASSET_STEM=%s-update\nUPDATE_BOARD=rpi4\n' "$PRODUCT_STEM" > "$E2E/conf-rpi4"
+    E2E_CONF="$E2E/conf-rpi4" run_update pi "$TMP/test-pub.pem"
+    assert_eq "0" "$ST" "G12d an rpi4 unit accepts the rpi4 asset"
+    exists "$E2E/pi/inst/etc/modprobe.d/brcmfmac.conf" "G12e and the rpi4 group's file reached its root"
+    # side-load: the same asset from a directory, with the network path unusable
+    mkdir -p "$E2E/side"; cp "$GASSET" "$GSIG" "$E2E/side/"
+    mkdir -p "$E2E/sl/inst" "$E2E/sl/syncbin"; printf '#!/bin/sh\nexit 0\n' > "$E2E/sl/syncbin/sync"; chmod +x "$E2E/sl/syncbin/sync"
+    OUT_TXT=$(PATH="$E2E/sl/syncbin:$PATH" ARCA_UPDATE_CONF="$E2E/conf" ARCA_UPDATE_STATE_DIR="$E2E/sl/st" ARCA_UPDATE_WORK="$E2E/sl/w" \
+        ARCA_UPDATE_ROOT="$E2E/sl/inst" ARCA_UPDATE_FETCH=/nonexistent ARCA_UPDATE_SIGTOOL="$VERIFY" ARCA_UPDATE_PUBKEY="$TMP/test-pub.pem" \
+        ARCA_UPDATE_BACKUP="$E2E/bin/backup" ARCA_UPDATE_REBOOT="$E2E/bin/reboot" ARCA_UPDATE_APPLIED="$E2E/sl/applied" \
+        sh "$REPO_DIR/device-files/arca-update" run --from "$E2E/side" 2>&1); ST=$?
+    assert_eq "0" "$ST" "G13 arca-update run --from <dir> accepts the asset release.sh produced (no fetcher exists)"
+    exists "$E2E/sl/inst/usr/sbin/arca-update" "G13b and installed it"
 fi
 
 echo ""
