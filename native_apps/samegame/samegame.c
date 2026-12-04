@@ -1525,10 +1525,9 @@ static void handle_input(void) {
         return;
     }
 
-    /* BTN_BACK returns to the start menu — not on GAME OVER, whose flow owns
-     * its input (BACK must not lose a high-score name) */
-    if (input.buttons[BTN_ID_BACK].pressed && current_screen != SCREEN_GAME_OVER) {
-        return_to_menu();
+    /* BTN_BACK (pad Select) opens the pause dialog, whose EXIT is the confirmation; it never leaves the run by itself, so one press cannot lose a session. */
+    if (input.buttons[BTN_ID_BACK].pressed && current_screen == SCREEN_PLAYING) {
+        enter_pause();
         return;
     }
 
