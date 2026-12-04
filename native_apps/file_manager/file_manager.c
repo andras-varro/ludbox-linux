@@ -35,6 +35,7 @@
 #include "../common/list_view.h"
 #include "../common/pointer.h"
 #include "../common/top_bar.h"
+#include "../common/ui_zone.h"
 #include "../common/ui_flow.h"
 #include "../common/usb_watch.h"
 #include "fm_core.h"
@@ -532,7 +533,10 @@ static Button  btn[B_COUNT];
 static const char *mode_label(void) { return expert ? "SIMPLE" : "EXPERT"; }
 static TopBar  bar;
 static int     status_y;
-static int     bar_focus = -1;      /* the action-bar button the pad or keyboard is on */
+/* Pad / keyboard focus: ui_zone cycle mode, the model Ludfin uses.  Tab / RB next pane, Shift+Tab / LB previous, arrows stay inside the pane. */
+enum { Z_BAR, Z_LEFT, Z_RIGHT, Z_ACT, Z_N };
+_Static_assert(B_COUNT <= UZ_BUTTONS, "every action-bar button must fit one ui_zone button zone");
+static UiZoneFocus zf;
 
 static Framebuffer    *g_fb;
 static TouchInput     *g_touch;
@@ -542,6 +546,24 @@ static void set_active(int k) {
     act = k;
     P[0].lv.active = k == 0;
     P[1].lv.active = k == 1;
+    zf.zone = Z_LEFT + k;      /* a tap, a header or a pane switch puts the pad focus on that list */
+    zf.id = -1;
+}
+
+/* The focus zones of this frame, rebuilt from what is present: the top bar's X, the two lists, the enabled action buttons. */
+static void build_zones(UiZone z[UZ_ZONES]) {
+    memset(z, 0, UZ_ZONES * sizeof z[0]);
+    z[Z_BAR].n = 1;
+    z[Z_BAR].r[0] = top_bar_ring_rect(&bar.L, TB_EXIT);
+    z[Z_BAR].id[0] = 0;
+    z[Z_LEFT].lv = &P[0].lv;
+    z[Z_RIGHT].lv = &P[1].lv;
+    for (int i = 0; i < B_COUNT; i++) {
+        if (btn[i].disabled || z[Z_ACT].n >= UZ_BUTTONS) continue;
+        int n = z[Z_ACT].n++;
+        z[Z_ACT].r[n] = (UiRect){ btn[i].x, btn[i].y, btn[i].width, btn[i].height };
+        z[Z_ACT].id[n] = i;
+    }
 }
 
 /* Everything below the top bar, from SCREEN_SAFE_* so every target is pressable. */
@@ -859,17 +881,20 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y, cut, status_color, 2);
     } else {
         const char *hint = in && in->keyboard_connected
-            ? "TAB PANE  SHIFT MENU  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  INS MARK  F9 RESCAN  F10 EXIT"
+            ? "TAB PANE  ENTER OPEN  BKSP UP  INS MARK  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  F9 RESCAN  F10 EXIT"
             : in && in->gamepad_connected
-            ? "PAD: DPAD MOVE / PANE   A MARK   X OPEN   SELECT UP   B BUTTON BAR   START EXIT"
+            ? "PAD: DPAD MOVE   A OR X OPEN   LB RB PANE   B OR SELECT UP   MARK AND EXIT ARE BUTTONS"
             : "TAP A ROW, TAP AGAIN TO OPEN   TAP A HEADER FOR THE FOLDER LIST   DRAG TO SCROLL";
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y + 3, hint, RGB(130, 130, 150), 1);
     }
 
     for (int i = 0; i < B_COUNT; i++) button_draw(fb, &btn[i]);
-    if (bar_focus >= 0) {
-        const Button *b = &btn[bar_focus];
-        ui_focus_ring(fb, b->x, b->y, b->width, b->height, 0, true);
+    if (zf.shown && !dlg.active) {
+        if (zf.zone == Z_BAR) top_bar_draw_focus(fb, &bar.L, TB_EXIT);
+        else if (zf.zone == Z_ACT && zf.id >= 0 && zf.id < B_COUNT) {
+            const Button *b = &btn[zf.id];
+            ui_focus_ring(fb, b->x, b->y, b->width, b->height, 0, true);
+        }
     }
     modal_dialog_draw(&dlg, fb);
 }
@@ -1152,16 +1177,6 @@ static void do_action(Act a) {
     }
 }
 
-/* The next enabled bar button from `from` in direction `step` (wraps). */
-static int bar_next(int from, int step) {
-    int i = from;
-    for (int n = 0; n < B_COUNT; n++) {
-        i = (i + step + B_COUNT) % B_COUNT;
-        if (!btn[i].disabled) return i;
-    }
-    return from;
-}
-
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(int argc, char *argv[]) {
@@ -1219,6 +1234,8 @@ int main(int argc, char *argv[]) {
     int sticks = refresh_roots();
     printf("file_manager: %d root(s), %d stick(s), helper %s\n", n_roots, sticks, have_helper ? "present" : "absent");
     for (int k = 0; k < 2; k++) { P[k].sort = FM_SORT_NAME; pane_open_roots(&P[k]); }
+    uz_begin_cycle(&zf, Z_LEFT);
+    for (int k = 0; k < 2; k++) P[k].lv.lr_page = true;   /* Left / Right page the list, as in Ludfin */
     set_active(0);
     if (n_roots > 0) pane_enter_root(&P[0], 0);
     if (n_roots > 0) {
@@ -1257,7 +1274,6 @@ int main(int argc, char *argv[]) {
             btn[B_EDIT].disabled = edit_off;
             if (edit_off != prev_edit_off) { prev_edit_off = edit_off; needs_redraw = true; }
         }
-        if (bar_focus >= 0 && btn[bar_focus].disabled) bar_focus = bar_next(bar_focus, 1);
 
         /* A plug or pull in /dev: not while a copy runs or a dialog is open. */
         if (!job_active && !dlg.active && usb_follow(now)) needs_redraw = true;
@@ -1327,15 +1343,29 @@ int main(int argc, char *argv[]) {
             InputState lin = in;
             lin.buttons[BTN_ID_PGUP] = lin.buttons[BTN_ID_PGDN] =
                 lin.buttons[BTN_ID_HOME] = lin.buttons[BTN_ID_END] = (ButtonState){ false, false, false };
+
+            /* pad and abstract keys: one uz_input call per frame (Tab / RB, Shift+Tab / LB change pane; arrows stay in it;
+             * Enter / Space / A / X activate; Esc / Backspace / B / Select are back) */
+            UiZone zones[UZ_ZONES];
+            build_zones(zones);
+            UzOut zo;
+            uz_input(&zf, zones, Z_N, &lin, ts.pressed, &zo);
+            if (zo.moved) needs_redraw = true;
+            if (zf.zone == Z_LEFT || zf.zone == Z_RIGHT) {
+                if (zf.zone - Z_LEFT != act) { int keep = zf.zone; set_active(keep - Z_LEFT); zf.zone = keep; }
+            }
             for (int k = 0; k < 2; k++) {
-                LvEvent ev = lv_input(&P[k].lv, &ts, (k == act && bar_focus < 0) ? &lin : NULL, now);
+                P[k].lv.ring_hidden = !(zf.shown && zf.zone == Z_LEFT + k);
+                LvEvent ev = lv_input(&P[k].lv, &ts, (zf.zone == Z_LEFT + k) ? zo.list_in : NULL, now);
                 if (ev == LV_EV_TAP && k != act) set_active(k);
                 else if (ev == LV_EV_ACTIVATE) pane_activate(&P[k]);
                 if (ev != LV_EV_NONE) needs_redraw = true;
             }
+            if (zo.activate_row >= 0) pane_activate(&P[act]);
+            if (zo.activate >= 0) action = zf.zone == Z_BAR ? A_EXIT : btn_act[zo.activate];
+            if (zo.back) action = (P[act].mode == PM_DIR) ? A_UP : A_EXIT;
 
             /* keyboard */
-            if (rk_take(KEY_TAB))      action = A_SWITCH;
             if (rk_take(KEY_F2))       action = A_REN;
             if (rk_take(KEY_F3))       action = A_SORT;
             if (rk_take(KEY_F4))       action = A_MODE;
@@ -1353,26 +1383,9 @@ int main(int argc, char *argv[]) {
                 { KEY_HOME, LV_KEY_HOME }, { KEY_END, LV_KEY_END },
             };
             for (unsigned i = 0; i < sizeof nav / sizeof nav[0]; i++)
-                while (rk_take(nav[i].code)) lv_key(&P[act].lv, nav[i].key);
+                while (rk_take(nav[i].code)) { lv_key(&P[act].lv, nav[i].key); zf.shown = true; }
             rk_qn = 0;
 
-            /* pad and the abstract keys */
-            if (bar_focus < 0) {
-                if (bt[BTN_ID_LEFT].pressed && act != 0)  action = A_SWITCH;
-                if (bt[BTN_ID_RIGHT].pressed && act != 1) action = A_SWITCH;
-                if (bt[BTN_ID_JUMP].pressed)  action = A_MARK;
-                if (bt[BTN_ID_BACK].pressed)  action = A_UP;
-                if (bt[BTN_ID_PAUSE].pressed) action = A_EXIT;
-                if (bt[BTN_ID_RUN].pressed)   bar_focus = bar_next(-1, 1);
-            } else {
-                if (bt[BTN_ID_LEFT].pressed)  bar_focus = bar_next(bar_focus, -1);
-                if (bt[BTN_ID_RIGHT].pressed) bar_focus = bar_next(bar_focus, 1);
-                if (bt[BTN_ID_UP].pressed && bar_focus >= BAR_ROW1)  bar_focus -= BAR_ROW1;
-                if (bt[BTN_ID_DOWN].pressed && bar_focus < BAR_ROW1) bar_focus = bar_focus + BAR_ROW1 < B_COUNT ? bar_focus + BAR_ROW1 : B_COUNT - 1;
-                if (btn[bar_focus].disabled) bar_focus = bar_next(bar_focus, 1);
-                if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) { action = btn_act[bar_focus]; bar_focus = -1; }
-                else if (bt[BTN_ID_RUN].pressed || bt[BTN_ID_BACK].pressed || bt[BTN_ID_PAUSE].pressed) bar_focus = -1;
-            }
             if (action != A_NONE) { do_action(action); needs_redraw = true; }
         }
 

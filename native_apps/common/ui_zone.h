@@ -22,7 +22,7 @@
 #include "list_view.h"   /* ListView */
 
 #define UZ_ZONES    5
-#define UZ_BUTTONS 12
+#define UZ_BUTTONS 16
 
 #define UZ_TRAP 0x1      /* Up/Down that finds no neighbour inside this zone is reported (out.left), not moved: the action bar = dismiss */
 #define UZ_SLIDER 0x2    /* cycle mode: Left/Right on this pane are reported (out.left_right = -1/+1), not moved: a seek bar */
