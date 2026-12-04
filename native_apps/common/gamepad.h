@@ -80,6 +80,7 @@ typedef struct {
     bool held;      /* Currently held down (level) */
     bool pressed;   /* Just pressed this frame (edge) */
     bool released;  /* Just released this frame (edge) */
+    bool repeat;    /* Navigation buttons only: true on one poll at GAMEPAD_REPEAT_DELAY_MS after the press, then every GAMEPAD_REPEAT_INTERVAL_MS while held */
 } ButtonState;
 
 /* Abstract input buttons (unified across gamepad/keyboard/touch) */
@@ -103,6 +104,17 @@ typedef enum {
     BTN_ID_STICK_CLICK, /* Gamepad R3 (BTN_THUMBR), fixed code: the pointer's left button (pointer.c); not in the config file */
     BTN_ID_COUNT
 } ButtonId;
+
+/* Key repeat for the navigation buttons (UP/DOWN/LEFT/RIGHT, PGUP/PGDN,
+ * HOME/END), computed once in gamepad_poll() so every menu steps the same way
+ * and the pad D-pad, which has no kernel repeat, repeats too.  The first pulse
+ * comes DELAY after the press, then one per INTERVAL while held. */
+#define GAMEPAD_REPEAT_DELAY_MS    400
+#define GAMEPAD_REPEAT_INTERVAL_MS  80
+
+/* A menu step: the press itself, or a repeat pulse of a held navigation
+ * button.  Games read `.pressed` only, so they never see `.repeat`. */
+static inline bool btn_step(const ButtonState *b) { return b->pressed || b->repeat; }
 
 /**
  * Configurable gamepad button mapping.
@@ -229,6 +241,15 @@ typedef struct {
      * the any-device state, and of each player */
     bool prev_held[BTN_ID_COUNT];
     bool player_prev[INPUT_SLOTS][BTN_ID_COUNT];
+
+    /* When each button's next repeat pulse is due (gamepad_poll()'s clock),
+     * for the any-device state and for each player.  Only read while held. */
+    uint32_t rep_due[BTN_ID_COUNT];
+    uint32_t player_rep_due[INPUT_SLOTS][BTN_ID_COUNT];
+
+    /* The millisecond clock the repeat pulses run on; NULL = CLOCK_MONOTONIC.
+     * A seam so a host test can step time without sleeping. */
+    uint32_t (*clock_ms)(void);
 
     /* Level state for the event-driven sources (gamepad keys, D-pad hat,
      * keyboard), per slot plus GAMEPAD_NO_SLOT.  Those arrive as discrete

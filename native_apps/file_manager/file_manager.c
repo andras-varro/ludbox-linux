@@ -807,8 +807,7 @@ static void rk_poll(uint32_t now) {
         while ((r = read(rk_nodes[i].fd, &ev, sizeof ev)) == (ssize_t)sizeof ev) {
             if (input_syn_drop_skip(&sd, &ev)) continue;
             if (ev.type != EV_KEY) continue;
-            bool paging = ev.code == KEY_PAGEUP || ev.code == KEY_PAGEDOWN;
-            if ((ev.value == 1 || (ev.value == 2 && paging)) && rk_qn < (int)(sizeof rk_q / sizeof rk_q[0]))
+            if (ev.value == 1 && rk_qn < (int)(sizeof rk_q / sizeof rk_q[0]))
                 rk_q[rk_qn++] = ev.code;
         }
         if (r < 0 && errno == ENODEV) { rk_n = input_scan_drop(rk_nodes, rk_n, i); i--; }
@@ -1295,7 +1294,7 @@ int main(int argc, char *argv[]) {
         rk_poll(now);
         const ButtonState *bt = in.buttons;
         bool navkey = false;
-        for (int i = 0; i < BTN_ID_COUNT; i++) if (bt[i].pressed) navkey = true;
+        for (int i = 0; i < BTN_ID_COUNT; i++) if (btn_step(&bt[i])) navkey = true;
         pointer_update(&ptr, &in, ts.pressed, navkey || rk_qn > 0, &ts);
         bool touching = ts.pressed || ts.held;
         if (ts.pressed || ts.released || navkey || rk_qn > 0) needs_redraw = true;
@@ -1337,13 +1336,11 @@ int main(int argc, char *argv[]) {
                 exit_press = false;
                 hdr_press = -1;
             }
-
-            /* the lists: touch on both, keys on the active one.  Paging keys
-             * arrive through the raw reader above (kernel repeat included), so
-             * the abstract copies of them are cleared or they would move twice. */
+            /* the lists: touch on both, keys on the active one.  Paging keys (and their repeat) come
+             * from gamepad.c through list_view; a paging key also reveals the focus ring. */
             InputState lin = in;
-            lin.buttons[BTN_ID_PGUP] = lin.buttons[BTN_ID_PGDN] =
-                lin.buttons[BTN_ID_HOME] = lin.buttons[BTN_ID_END] = (ButtonState){ false, false, false };
+            for (int pb = BTN_ID_PGUP; pb <= BTN_ID_END; pb++)
+                if (btn_step(&in.buttons[pb])) zf.shown = true;
 
             /* Pad X and keyboard Space mark the cursor row and step down (A_MARK) and never open.  gamepad.c
              * latches X as ACTION (Keyboard Enter does too) and Space as JUMP (pad A does too), so the raw
@@ -1397,12 +1394,6 @@ int main(int argc, char *argv[]) {
             if (rk_take(KEY_INSERT))   action = A_MARK;
             if (rk_take(KEY_KPPLUS))   action = A_ALL;
             if (rk_take(KEY_KPMINUS))  action = A_CLEAR;
-            struct { int code; LvKey key; } nav[] = {
-                { KEY_PAGEUP, LV_KEY_PGUP }, { KEY_PAGEDOWN, LV_KEY_PGDN },
-                { KEY_HOME, LV_KEY_HOME }, { KEY_END, LV_KEY_END },
-            };
-            for (unsigned i = 0; i < sizeof nav / sizeof nav[0]; i++)
-                while (rk_take(nav[i].code)) { lv_key(&P[act].lv, nav[i].key); zf.shown = true; }
             rk_qn = 0;
 
             if (action != A_NONE) { do_action(action); needs_redraw = true; }

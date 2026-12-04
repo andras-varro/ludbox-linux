@@ -32,6 +32,8 @@ enum { A_SIGNIN = 3, A_EXIT = 4, A_REUSE = 5, A_SEARCH = 6, A_AUDIO = 0, A_SUB =
 static bool in_rect(UiRect r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 static void zone_add(UiZone *z, UiRect r, int id) { if (z->n < UZ_BUTTONS) { z->r[z->n] = r; z->id[z->n] = id; z->n++; } }
 static bool bp(const InputState *in, int id) { return in && in->buttons[id].pressed; }
+/* A menu step: the press, or a held arrow's repeat pulse (gamepad.c); only the four arrows ever pulse. */
+static bool bs(const InputState *in, int id) { return in && btn_step(&in->buttons[id]); }
 
 static int emit(JvEvent *out, int *n, int max, JvEventType type)
 {
@@ -453,7 +455,7 @@ static void overlay_input(JvUi *ui, const TouchState *ts, const InputState *in, 
     }
     int a = modal_dialog_input(&ui->dlg, in, ui->dlg.button_count - 1);
     if (a < 0) a = modal_dialog_update(&ui->dlg, ts->x, ts->y, ts->pressed || ts->held, now);
-    if (ts->pressed || ts->released || bp(in, BTN_ID_UP) || bp(in, BTN_ID_DOWN) || bp(in, BTN_ID_LEFT) || bp(in, BTN_ID_RIGHT))
+    if (ts->pressed || ts->released || bs(in, BTN_ID_UP) || bs(in, BTN_ID_DOWN) || bs(in, BTN_ID_LEFT) || bs(in, BTN_ID_RIGHT))
         ui->dirty = true;
     if (a >= 0) {
         bool retry = (c->overlay_buttons & JV_BTN_RETRY) && a == 0;
@@ -673,7 +675,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     ui->dlg_up = false;
     if (c->screen == JV_SCR_PLAYER) { player_input(ui, ts, in, now, out, &n, max); return n; }
 
-    bool pad_nav = bp(in, BTN_ID_UP) || bp(in, BTN_ID_DOWN) || bp(in, BTN_ID_LEFT) || bp(in, BTN_ID_RIGHT) ||
+    bool pad_nav = bs(in, BTN_ID_UP) || bs(in, BTN_ID_DOWN) || bs(in, BTN_ID_LEFT) || bs(in, BTN_ID_RIGHT) ||
                    bp(in, BTN_ID_JUMP) || bp(in, BTN_ID_ACTION) || bp(in, BTN_ID_NEXT) || bp(in, BTN_ID_PREV);
     if (ts->pressed) ui->zf.shown = false;
     if (pad_nav) ui->zf.shown = true;
@@ -737,8 +739,8 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
         int slot = ui->zf.id < 0 ? 0 : ui->zf.id, row = slot / JV_UI_COLS;
         int scroll = 0;
-        if (bp(in, BTN_ID_DOWN) && row == JV_UI_ROWS - 1 && ui->gtop + JV_UI_ROWS < total_rows) scroll = 1;
-        if (bp(in, BTN_ID_UP) && row == 0 && ui->gtop > 0) scroll = -1;
+        if (bs(in, BTN_ID_DOWN) && row == JV_UI_ROWS - 1 && ui->gtop + JV_UI_ROWS < total_rows) scroll = 1;
+        if (bs(in, BTN_ID_UP) && row == 0 && ui->gtop > 0) scroll = -1;
         if (scroll) {
             kin = *in;
             kin.buttons[BTN_ID_UP].pressed = kin.buttons[BTN_ID_DOWN].pressed = false;

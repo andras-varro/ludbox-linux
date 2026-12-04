@@ -101,8 +101,8 @@ static void cycle_input(UiZoneFocus *f, const UiZone *z, int nz, const InputStat
     bool next = b[BTN_ID_NEXT].pressed && !b[BTN_ID_RUN].held;
     bool prev = b[BTN_ID_PREV].pressed || (b[BTN_ID_NEXT].pressed && b[BTN_ID_RUN].held);
     bool act = b[BTN_ID_ACTION].pressed || b[BTN_ID_JUMP].pressed;
-    bool up = b[BTN_ID_UP].pressed, down = b[BTN_ID_DOWN].pressed;
-    bool left = b[BTN_ID_LEFT].pressed, right = b[BTN_ID_RIGHT].pressed;
+    bool up = btn_step(&b[BTN_ID_UP]), down = btn_step(&b[BTN_ID_DOWN]);
+    bool left = btn_step(&b[BTN_ID_LEFT]), right = btn_step(&b[BTN_ID_RIGHT]);
     if (b[BTN_ID_PAUSE].pressed || b[BTN_ID_BACK].pressed || b[BTN_ID_CANCEL].pressed) out->back = true;
     if (next || prev || up || down || left || right || act) {
         if (!f->shown) { f->shown = true; out->moved = true; }
@@ -172,10 +172,14 @@ void uz_input(UiZoneFocus *f, const UiZone *z, int nz, const InputState *in, boo
         if (in) cycle_input(f, z, nz, in, out);
         return;
     }
-    bool up = in && in->buttons[BTN_ID_UP].pressed;
-    bool down = in && in->buttons[BTN_ID_DOWN].pressed;
-    bool left = in && in->buttons[BTN_ID_LEFT].pressed;
-    bool right = in && in->buttons[BTN_ID_RIGHT].pressed;
+    /* Moving inside a pane repeats; crossing into another pane takes a fresh press (up_new/down_new), so a held
+     * arrow stops at the pane edge instead of running on into the next one. */
+    bool up = in && btn_step(&in->buttons[BTN_ID_UP]);
+    bool up_new = in && in->buttons[BTN_ID_UP].pressed;
+    bool down = in && btn_step(&in->buttons[BTN_ID_DOWN]);
+    bool down_new = in && in->buttons[BTN_ID_DOWN].pressed;
+    bool left = in && btn_step(&in->buttons[BTN_ID_LEFT]);
+    bool right = in && btn_step(&in->buttons[BTN_ID_RIGHT]);
     bool act = in && (in->buttons[BTN_ID_ACTION].pressed || in->buttons[BTN_ID_JUMP].pressed);
     if ((up || down || left || right || act) && !f->shown) { f->shown = true; out->moved = true; }
 
@@ -183,8 +187,8 @@ void uz_input(UiZoneFocus *f, const UiZone *z, int nz, const InputState *in, boo
     if (cz->lv) {
         /* One direction decides: leaving the list this frame means the list does not also take the key. */
         int to = -1;
-        if (up && cz->lv->cursor <= 0) to = adjacent(z, nz, f->zone, -1);
-        else if (!up && down && cz->lv->cursor >= cz->lv->count - 1) to = adjacent(z, nz, f->zone, +1);
+        if (up_new && cz->lv->cursor <= 0) to = adjacent(z, nz, f->zone, -1);
+        else if (!up && down_new && cz->lv->cursor >= cz->lv->count - 1) to = adjacent(z, nz, f->zone, +1);
         if (to >= 0) {
             enter(f, z, to);
             out->moved = true;
@@ -221,6 +225,7 @@ void uz_input(UiZoneFocus *f, const UiZone *z, int nz, const InputState *in, boo
         out->left = f->zone;
         return;
     }
+    if (!(dir == UI_DIR_UP ? up_new : down_new)) return;
     int to = adjacent(z, nz, f->zone, dir == UI_DIR_UP ? -1 : +1);
     if (to >= 0) {
         enter(f, z, to);

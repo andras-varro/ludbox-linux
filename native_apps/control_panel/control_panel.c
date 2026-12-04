@@ -640,7 +640,7 @@ static bool rect_eq(const UiRect *a, const UiRect *b) {
  * apply one arrow and/or one activation.  dir < 0 = no arrow.  real_press is
  * a real finger's press edge this frame, never the synthetic tap's. */
 static void focus_update(AppState *state, int dir, bool activate, int pane, bool bar_back,
-                         bool real_press) {
+                         bool real_press, bool fresh) {
     UiRect r[FOCUS_MAX];
     const void *ctx;
     int n_tiles;
@@ -656,7 +656,7 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
         home_focus.shown = focus_shown;
         int act = icon_grid_focus_frame(&home_grid, HOME_PAGE_COUNT,
                                         &state->home_page, &home_focus,
-                                        real_press, dir, activate, false, pane, bar_back);
+                                        real_press, dir, activate, false, pane, bar_back, fresh);
         focus_shown = home_focus.shown;
         n = focus_collect(state, r, &ctx, &n_tiles);   /* the page may move */
         int sel = home_focus.sel;
@@ -1293,10 +1293,12 @@ int main(int argc, char *argv[]) {
         gamepad_poll(&g_pad, &g_pad_in, 0, 0, false);
         gamepad_tick(&g_pad, now);
         const ButtonState *kb = g_pad_in.buttons;
-        int  key_dir = icon_grid_focus_dir(kb[BTN_ID_UP].pressed,
-                                           kb[BTN_ID_DOWN].pressed,
-                                           kb[BTN_ID_LEFT].pressed,
-                                           kb[BTN_ID_RIGHT].pressed);
+        int  key_dir = icon_grid_focus_dir(btn_step(&kb[BTN_ID_UP]),
+                                           btn_step(&kb[BTN_ID_DOWN]),
+                                           btn_step(&kb[BTN_ID_LEFT]),
+                                           btn_step(&kb[BTN_ID_RIGHT]));
+        bool key_fresh = icon_grid_focus_dir(kb[BTN_ID_UP].pressed, kb[BTN_ID_DOWN].pressed,
+                                             kb[BTN_ID_LEFT].pressed, kb[BTN_ID_RIGHT].pressed) == key_dir;
         bool key_act  = kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
         bool key_back = kb[BTN_ID_BACK].pressed   || kb[BTN_ID_PAUSE].pressed
                         || kb[BTN_ID_CANCEL].pressed;          /* pad B */
@@ -1409,7 +1411,7 @@ int main(int argc, char *argv[]) {
 
         /* Focus follows the state input() just left: a new view, a list that
          * moved, then this frame's arrow and Enter/Space. */
-        focus_update(&state, key_dir, key_act, key_pane, bar_back, real_press);
+        focus_update(&state, key_dir, key_act, key_pane, bar_back, real_press, key_fresh);
         list_look(&state);
 
         /* --- Detect visual state changes after input ---

@@ -77,7 +77,7 @@ int main(void) {
             for (int count = 1; count <= 20; count++)
                 for (int cur = 0; cur < count; cur++)
                     for (int d = UI_DIR_UP; d <= UI_DIR_RIGHT; d++) {
-                        int got = icon_grid_nav(&g, count, cur, (UiDir)d);
+                        int got = icon_grid_nav(&g, count, cur, (UiDir)d, true);
                         int want = launcher_ref(g.cols, count, cur, (UiDir)d);
                         if (got != want) {
                             if (bad < 5)
@@ -93,19 +93,19 @@ int main(void) {
     printf("group 2  the cases by name (3x2 per page, 9 tiles: the Control Panel home)\n");
     {
         IconGrid g = grid_of(3, 2);
-        expect("Right along the top row: 0 -> 1",          icon_grid_nav(&g, 9, 0, UI_DIR_RIGHT), 1);
-        expect("Right off the top row: 2 -> 3 (bottom)",   icon_grid_nav(&g, 9, 2, UI_DIR_RIGHT), 3);
-        expect("Right off page 1: 5 -> 6 (page 2)",        icon_grid_nav(&g, 9, 5, UI_DIR_RIGHT), 6);
-        expect("Right on the last tile wraps: 8 -> 0",     icon_grid_nav(&g, 9, 8, UI_DIR_RIGHT), 0);
-        expect("Left on the first tile wraps: 0 -> 8",     icon_grid_nav(&g, 9, 0, UI_DIR_LEFT), 8);
-        expect("Left back onto page 1: 6 -> 5",            icon_grid_nav(&g, 9, 6, UI_DIR_LEFT), 5);
-        expect("Down: 1 -> 4",                             icon_grid_nav(&g, 9, 1, UI_DIR_DOWN), 4);
-        expect("Down off page 1's bottom row: 4 -> 7",     icon_grid_nav(&g, 9, 4, UI_DIR_DOWN), 7);
-        expect("Down with no tile below stays: 7",         icon_grid_nav(&g, 9, 7, UI_DIR_DOWN), 7);
-        expect("Down past count stays: 5 (8 is last)",     icon_grid_nav(&g, 9, 5, UI_DIR_DOWN), 8);
-        expect("Up on the first row stays: 2",             icon_grid_nav(&g, 9, 2, UI_DIR_UP), 2);
-        expect("Up onto page 1: 6 -> 3",                   icon_grid_nav(&g, 9, 6, UI_DIR_UP), 3);
-        expect("cur -1 is returned unchanged",             icon_grid_nav(&g, 9, -1, UI_DIR_RIGHT), -1);
+        expect("Right along the top row: 0 -> 1",          icon_grid_nav(&g, 9, 0, UI_DIR_RIGHT, true), 1);
+        expect("Right off the top row: 2 -> 3 (bottom)",   icon_grid_nav(&g, 9, 2, UI_DIR_RIGHT, true), 3);
+        expect("Right off page 1: 5 -> 6 (page 2)",        icon_grid_nav(&g, 9, 5, UI_DIR_RIGHT, true), 6);
+        expect("Right on the last tile wraps: 8 -> 0",     icon_grid_nav(&g, 9, 8, UI_DIR_RIGHT, true), 0);
+        expect("Left on the first tile wraps: 0 -> 8",     icon_grid_nav(&g, 9, 0, UI_DIR_LEFT, true), 8);
+        expect("Left back onto page 1: 6 -> 5",            icon_grid_nav(&g, 9, 6, UI_DIR_LEFT, true), 5);
+        expect("Down: 1 -> 4",                             icon_grid_nav(&g, 9, 1, UI_DIR_DOWN, true), 4);
+        expect("Down off page 1's bottom row: 4 -> 7",     icon_grid_nav(&g, 9, 4, UI_DIR_DOWN, true), 7);
+        expect("Down with no tile below stays: 7",         icon_grid_nav(&g, 9, 7, UI_DIR_DOWN, true), 7);
+        expect("Down past count stays: 5 (8 is last)",     icon_grid_nav(&g, 9, 5, UI_DIR_DOWN, true), 8);
+        expect("Up on the first row stays: 2",             icon_grid_nav(&g, 9, 2, UI_DIR_UP, true), 2);
+        expect("Up onto page 1: 6 -> 3",                   icon_grid_nav(&g, 9, 6, UI_DIR_UP, true), 3);
+        expect("cur -1 is returned unchanged",             icon_grid_nav(&g, 9, -1, UI_DIR_RIGHT, true), -1);
     }
 
     printf("group 3  the exit X is a pane of its own: arrows on a tile never reach it\n");
@@ -113,30 +113,30 @@ int main(void) {
         IconGrid g = grid_of(3, 2);
         int from = 1;
         expect("Up from page 1 top row stays (was: -> X)",
-               icon_grid_nav_exit(&g, 9, 0, 1, &from, UI_DIR_UP, false), 1);
+               icon_grid_nav_exit(&g, 9, 0, 1, &from, UI_DIR_UP, false, true), 1);
         expect("  and records nothing (was: remembered the tile)", from, 1);
         expect("Down from the X -> the remembered tile",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false), 1);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false, true), 1);
         expect("Left on the X stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, false), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, false, true), ICON_GRID_NAV_EXIT);
         expect("Right on the X stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_RIGHT, false), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_RIGHT, false, true), ICON_GRID_NAV_EXIT);
         expect("Up on the X stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, false), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, false, true), ICON_GRID_NAV_EXIT);
         expect("Up from page 2 top row (6) stays (was: -> X)",
-               icon_grid_nav_exit(&g, 9, 1, 6, &from, UI_DIR_UP, false), 6);
+               icon_grid_nav_exit(&g, 9, 1, 6, &from, UI_DIR_UP, false, true), 6);
         from = 6;
         expect("Down from the X, page shown is 2 -> 6",
-               icon_grid_nav_exit(&g, 9, 1, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false), 6);
+               icon_grid_nav_exit(&g, 9, 1, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false, true), 6);
         expect("Down from the X, remembered tile on another page -> page start",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false), 0);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false, true), 0);
         from = -1;
         expect("Down from the X with nothing remembered -> page start",
-               icon_grid_nav_exit(&g, 9, 1, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false), 6);
+               icon_grid_nav_exit(&g, 9, 1, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false, true), 6);
         expect("Up from the bottom row is ordinary: 4 -> 1",
-               icon_grid_nav_exit(&g, 9, 0, 4, &from, UI_DIR_UP, false), 1);
+               icon_grid_nav_exit(&g, 9, 0, 4, &from, UI_DIR_UP, false, true), 1);
         expect("Right is the launcher's: 5 -> 6",
-               icon_grid_nav_exit(&g, 9, 0, 5, &from, UI_DIR_RIGHT, false), 6);
+               icon_grid_nav_exit(&g, 9, 0, 5, &from, UI_DIR_RIGHT, false, true), 6);
     }
 
     printf("group 4  the bar's message beside the X, inside the bar pane\n");
@@ -144,27 +144,27 @@ int main(void) {
         IconGrid g = grid_of(3, 2);
         int from = 0;
         expect("Left from the X -> message",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, true), ICON_GRID_NAV_MSG);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, true, true), ICON_GRID_NAV_MSG);
         expect("Up from the X stays (was: -> message)",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, true), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, true, true), ICON_GRID_NAV_EXIT);
         expect("Right on the X stays (message present)",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_RIGHT, true), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_RIGHT, true, true), ICON_GRID_NAV_EXIT);
         expect("Down from the X goes to the tile",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, true), 0);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, true, true), 0);
         expect("Right on the message -> X",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_RIGHT, true), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_RIGHT, true, true), ICON_GRID_NAV_EXIT);
         expect("Down on the message -> the grid (was: -> X)",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, true), 0);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, true, true), 0);
         expect("Left on the message stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_LEFT, true), ICON_GRID_NAV_MSG);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_LEFT, true, true), ICON_GRID_NAV_MSG);
         expect("Up on the message stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_UP, true), ICON_GRID_NAV_MSG);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_UP, true, true), ICON_GRID_NAV_MSG);
         expect("Left on the X with no message stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, false), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, false, true), ICON_GRID_NAV_EXIT);
         expect("Up on the X with no message stays",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, false), ICON_GRID_NAV_EXIT);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_UP, false, true), ICON_GRID_NAV_EXIT);
         expect("a stale message selection with none showing acts as the X: Down -> tile",
-               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, false), 0);
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, false, true), 0);
     }
 
     printf("group 5  touch gesture: a swipe never activates, a tap keeps the old rule\n");
@@ -221,6 +221,19 @@ int main(void) {
         r = gesture_release(&s, &g, -1, 300, 200, 0, 3, &flip);
         expect("swipe from a gap flips", r, ICON_GRID_G_FLIP);
         expect("the dead zone is at least LV_DRAG_DEADZONE", icon_grid_gesture_deadzone() >= 10, 1);
+    }
+
+    printf("group 6  a held key (fresh=false) stops at the edge and at the bar/grid boundary\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        int from = 0;
+        expect("held Right on the last tile stays: 8",    icon_grid_nav(&g, 9, 8, UI_DIR_RIGHT, false), 8);
+        expect("held Left on the first tile stays: 0",    icon_grid_nav(&g, 9, 0, UI_DIR_LEFT, false), 0);
+        expect("held Right mid-row still moves: 1 -> 2",  icon_grid_nav(&g, 9, 1, UI_DIR_RIGHT, false), 2);
+        expect("held Down from the X stays on the X",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_DOWN, false, false), ICON_GRID_NAV_EXIT);
+        expect("held Down from the message stays on it",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, true, false), ICON_GRID_NAV_MSG);
     }
 
 

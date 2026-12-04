@@ -106,7 +106,7 @@ int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_n
  * step -/+cols and do nothing past an edge.  The page is the caller's to
  * follow (idx / per_page).  cur < 0 = nothing selected: returned unchanged —
  * where the first key lands is the caller's choice. */
-int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d);
+int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 
 /* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own: ICON_GRID_NAV_EXIT
  * (the X) and, with has_msg, ICON_GRID_NAV_MSG (the bar's message, LEFT of the X).
@@ -119,7 +119,7 @@ int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d);
 #define ICON_GRID_NAV_EXIT (-2)
 #define ICON_GRID_NAV_MSG  (-3)
 int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
-                        int *from, UiDir d, bool has_msg);
+                        int *from, UiDir d, bool has_msg, bool fresh);
 
 /* ── The home-grid focus model ───────────────────────────────────────────────
  * The keyboard/pad selection on a paged grid, ONE model for the launcher and
@@ -160,7 +160,8 @@ int  icon_grid_focus_dir(bool up, bool down, bool left, bool right);
  * its own meaning for it on the grid, so ask whether sel < -1 first). */
 int  icon_grid_focus_frame(const IconGrid *g, int count, int *page,
                            IconGridFocus *f, bool touch_press, int dir,
-                           bool enter, bool has_msg, int pane, bool back);
+                           bool enter, bool has_msg, int pane, bool back,
+                           bool fresh);
 
 /* Item idx was used (tapped or Entered): select it and show its page.  The
  * ring keeps its state — hidden after a tap, shown after Enter — so coming

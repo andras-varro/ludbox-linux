@@ -260,10 +260,13 @@ int main(void) {
     InputState in; memset(&in, 0, sizeof(in));
     in.buttons[BTN_ID_DOWN].pressed = in.buttons[BTN_ID_DOWN].held = true;
     CHECK(lv_input(&lv, NULL, &in, 1000) == LV_EV_CHANGED && lv.cursor == 1);
-    in.buttons[BTN_ID_DOWN].pressed = false;
+    in.buttons[BTN_ID_DOWN].pressed = false;      /* held; gamepad.c now makes the pulses, so the test sets them */
     CHECK(lv_input(&lv, NULL, &in, 1200) == LV_EV_NONE && lv.cursor == 1);   /* inside the delay */
+    in.buttons[BTN_ID_DOWN].repeat = true;
     CHECK(lv_input(&lv, NULL, &in, 1400) == LV_EV_CHANGED && lv.cursor == 2); /* repeat starts */
+    in.buttons[BTN_ID_DOWN].repeat = false;
     CHECK(lv_input(&lv, NULL, &in, 1440) == LV_EV_NONE && lv.cursor == 2);    /* inside the interval */
+    in.buttons[BTN_ID_DOWN].repeat = true;
     CHECK(lv_input(&lv, NULL, &in, 1480) == LV_EV_CHANGED && lv.cursor == 3);
     lv.active = false;
     in.buttons[BTN_ID_DOWN].pressed = true;
@@ -272,7 +275,6 @@ int main(void) {
     memset(&in, 0, sizeof(in));
     in.buttons[BTN_ID_ACTION].pressed = true;
     CHECK(lv_input(&lv, NULL, &in, 2100) == LV_EV_ACTIVATE);
-    CHECK(lv_repeat_due(0xFFFFFF00u, 0xFFFFFF00u, 0x00000400u));              /* clock wrap */
     lv_free(&lv);
     /* 8b. mouse wheel: a detent is 3 rows through the keys path, only when active */
     make(&lv, 100, 402, 40);
@@ -295,6 +297,7 @@ int main(void) {
     int after_one = lv.cursor;
     in.buttons[BTN_ID_PGDN].pressed = false;
     CHECK(lv_input(&lv, NULL, &in, 5200) == LV_EV_NONE && lv.cursor == after_one);
+    in.buttons[BTN_ID_PGDN].repeat = true;
     CHECK(lv_input(&lv, NULL, &in, 5400) == LV_EV_CHANGED && lv.cursor > after_one);   /* repeat */
     memset(&in, 0, sizeof(in));
     in.buttons[BTN_ID_END].pressed = in.buttons[BTN_ID_END].held = true;

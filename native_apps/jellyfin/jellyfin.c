@@ -359,7 +359,7 @@ int main(int argc, char *argv[])
         gamepad_poll(&gp, &in, 0, 0, false);
         gamepad_tick(&gp, now);
         bool navkey = false;
-        for (int i = 0; i < BTN_ID_COUNT; i++) if (in.buttons[i].pressed) navkey = true;
+        for (int i = 0; i < BTN_ID_COUNT; i++) if (btn_step(&in.buttons[i])) navkey = true;
         pointer_update(&ptr, &in, ts.pressed, navkey, &ts);
 
         {   /* the visualiser's gestures: the hold latch is taken every frame so it never goes stale */

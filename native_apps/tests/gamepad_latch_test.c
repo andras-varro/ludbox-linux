@@ -626,6 +626,88 @@ static void test_mouse_follows_runtime_resize(void) {
     screen_base_width = save_w; screen_base_height = save_h;
 }
 
+/* ═══ 12. Key repeat on the navigation buttons ══════════════════════════════
+ * The clock is a stub, so time steps without sleeping.  A kernel autorepeat
+ * (EV_KEY value 2) re-sets an already set latch and must add no pulse of its
+ * own: only the central clock makes `.repeat`. */
+static uint32_t fake_now;
+static uint32_t fake_clock(void) { return fake_now; }
+
+static void key_event(int fd, int code, int value) {
+    if (ftruncate(fd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(fd);
+    if (code) feed(fd, EV_KEY, code, value);
+    rewind_fd(fd);
+}
+
+/* Hold `code` from t=0 for `ms`, polling every 10 ms; `kernel_repeat` also
+ * feeds value 2 each poll.  Returns the pulses of `id`; *first gets the time of
+ * the first, *step the gap to the second (0 when there are fewer). */
+static int hold_pulses(int code, ButtonId id, int ms, bool kernel_repeat,
+                       uint32_t *first, uint32_t *step) {
+    GamepadManager gm;
+    InputState st;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+    gm.clock_ms = fake_clock;
+    int kfd = fake_fd();
+    gm.keyboard_fds[0] = kfd;
+    gm.keyboard_count = 1;
+
+    int n = 0, pressed_polls = 0;
+    uint32_t t_first = 0, t_second = 0;
+    fake_now = 1000;                       /* not 0: a clock may start anywhere */
+    key_event(kfd, code, 1);
+    for (int t = 0; t <= ms; t += 10) {
+        fake_now = 1000 + t;
+        gamepad_poll(&gm, &st, 0, 0, false);
+        if (st.buttons[id].pressed) pressed_polls++;
+        if (st.buttons[id].repeat) {
+            if (n == 0) t_first = t; else if (n == 1) t_second = t;
+            n++;
+        }
+        key_event(kfd, kernel_repeat ? code : 0, 2);
+    }
+    if (pressed_polls != 1) { printf("  FAIL pressed fired %d times\n", pressed_polls); fails++; }
+    /* release stops it */
+    key_event(kfd, code, 0);
+    fake_now += 10;
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("release: no repeat pulse", st.buttons[id].repeat, false);
+    key_event(kfd, 0, 0);
+    fake_now += 1000;
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_bool("after release: still none", st.buttons[id].repeat, false);
+
+    close(kfd);
+    gamepad_close(&gm);
+    if (first) *first = t_first;
+    if (step) *step = n > 1 ? t_second - t_first : 0;
+    return n;
+}
+
+static void test_key_repeat(void) {
+    printf("\nKey repeat: navigation buttons pulse at 400 ms, then every 80 ms\n");
+    uint32_t first, step;
+
+    /* 400, 480, ... 960 inside 1000 ms = 8 pulses */
+    expect_int("DOWN held 1 s: pulses", hold_pulses(KEY_DOWN, BTN_ID_DOWN, 1000, false, &first, &step), 8);
+    expect_int("DOWN: first pulse at the delay", (int)first, GAMEPAD_REPEAT_DELAY_MS);
+    expect_int("DOWN: pulses are one interval apart", (int)step, GAMEPAD_REPEAT_INTERVAL_MS);
+    expect_int("DOWN held 390 ms: no pulse yet", hold_pulses(KEY_DOWN, BTN_ID_DOWN, 390, false, NULL, NULL), 0);
+
+    expect_int("kernel autorepeat: DOWN still 8 pulses", hold_pulses(KEY_DOWN, BTN_ID_DOWN, 1000, true, NULL, NULL), 8);
+    expect_int("kernel autorepeat: LEFT still 8 pulses", hold_pulses(KEY_LEFT, BTN_ID_LEFT, 1000, true, NULL, NULL), 8);
+    expect_int("PGDN held 1 s: pulses", hold_pulses(KEY_PAGEDOWN, BTN_ID_PGDN, 1000, false, NULL, NULL), 8);
+    expect_int("HOME held 1 s: pulses", hold_pulses(KEY_HOME, BTN_ID_HOME, 1000, false, NULL, NULL), 8);
+
+    /* activate and pane switch never repeat, with or without the kernel's */
+    expect_int("SPACE (JUMP) held 2 s: no pulse", hold_pulses(KEY_SPACE, BTN_ID_JUMP, 2000, true, NULL, NULL), 0);
+    expect_int("ENTER (ACTION) held 2 s: no pulse", hold_pulses(KEY_ENTER, BTN_ID_ACTION, 2000, true, NULL, NULL), 0);
+    expect_int("TAB (NEXT) held 2 s: no pulse", hold_pulses(KEY_TAB, BTN_ID_NEXT, 2000, true, NULL, NULL), 0);
+    expect_int("ESC (PAUSE) held 2 s: no pulse", hold_pulses(KEY_ESC, BTN_ID_PAUSE, 2000, true, NULL, NULL), 0);
+}
+
 int main(void) {
     printf("gamepad held-state regression (latched events vs per-frame positions)\n");
 
@@ -640,6 +722,7 @@ int main(void) {
     test_two_mice_two_keyboards();
     test_tab_and_shift_tab();
     test_mouse_follows_runtime_resize();
+    test_key_repeat();
 
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "PASSED",
            fails, fails == 1 ? "" : "s");

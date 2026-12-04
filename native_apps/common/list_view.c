@@ -6,8 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define LV_REPEAT_DELAY_MS 400
-#define LV_REPEAT_EVERY_MS  80
 #define LV_THUMB_MIN        fb_ui_pc(12)
 
 /* The look follows the Bluetooth page rows. */
@@ -92,11 +90,6 @@ void lv_thumb(int count, int vis, int top, int track_h, int *off, int *len) {
     }
     *off = o;
     *len = l;
-}
-
-bool lv_repeat_due(uint32_t since, uint32_t last, uint32_t now) {
-    return (uint32_t)(now - since) >= LV_REPEAT_DELAY_MS &&
-           (uint32_t)(now - last) >= LV_REPEAT_EVERY_MS;
 }
 
 void lv_fit(char *dest, int size, const char *src, int max_w, int scale) {
@@ -211,7 +204,6 @@ void lv_init(ListView *lv, LvSource src, UiRect rect, int row_h) {
     lv->row_h = row_h;
     /* the row height is in the caller's pixels, so judge it in design pixels */
     lv->scale = fb_ui_text(row_h * 100 / fb_ui_scale_pct() >= 28 ? 2 : 1);
-    lv->held_key = -1;
     lv_sync(lv);
 }
 
@@ -261,7 +253,6 @@ void lv_reset(ListView *lv) {
     lv->nsamples = 0;
     lv->swallow_tap = false;
     fling_stop(lv);
-    lv->held_key = -1;
     lv_sync(lv);
     lv->top = 0;
 }
@@ -426,7 +417,6 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
     if (ts) ev = touch_input_frame(lv, ts, now_ms);
     if (lv->fling_v != 0 && fling_step(lv, now_ms) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
     if (!in || !lv->active) {
-        lv->held_key = -1;
         return ev;
     }
 
@@ -443,18 +433,8 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
     const unsigned nmap = lv->lr_page ? sizeof(map) / sizeof(map[0]) : sizeof(map) / sizeof(map[0]) - 2;
     for (unsigned i = 0; i < nmap; i++) {
         const ButtonState *b = &in->buttons[map[i].btn];
-        if (b->pressed) {
-            lv->held_key = (int)map[i].key;
-            lv->held_since = lv->held_last = now_ms;
-            if (lv_key(lv, map[i].key) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
-        } else if (b->held && lv->held_key == (int)map[i].key) {
-            if (lv_repeat_due(lv->held_since, lv->held_last, now_ms)) {
-                lv->held_last = now_ms;
-                if (lv_key(lv, map[i].key) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
-            }
-        } else if (lv->held_key == (int)map[i].key) {
-            lv->held_key = -1;
-        }
+        /* the press and the repeat pulses both come from gamepad.c (btn_step) */
+        if (btn_step(b) && lv_key(lv, map[i].key) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
     }
     /* A wheel detent is three rows, through the same key path: up = LV_KEY_UP */
     for (int n = in->mouse_wheel; n != 0; n += (n > 0) ? -1 : 1) {

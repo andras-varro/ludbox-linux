@@ -34,6 +34,7 @@ static LogLevel gp_note = LOG_LEVEL_INFO;
 #include <fcntl.h>
 #include <unistd.h>
 #include <math.h>
+#include <time.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
 #include <linux/input-event-codes.h>
@@ -1333,13 +1334,45 @@ static void poll_touch(GamepadManager *gm, bool *derived,
 }
 
 /* ── Edge detection (abstract buttons) ──────────────────────────────────── */
-static void compute_edges(bool *prev_held, const bool *tapped, InputState *state) {
+
+/* The buttons that pulse `.repeat`: movement only.  Activate, pane switch,
+ * back and pause must never repeat, or a held ACTION opens a row per tick. */
+static bool repeats_when_held(int id) {
+    switch (id) {
+    case BTN_ID_UP: case BTN_ID_DOWN: case BTN_ID_LEFT: case BTN_ID_RIGHT:
+    case BTN_ID_PGUP: case BTN_ID_PGDN: case BTN_ID_HOME: case BTN_ID_END:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Milliseconds on the manager's clock (CLOCK_MONOTONIC unless a test set one). */
+static uint32_t gp_now_ms(const GamepadManager *gm) {
+    if (gm->clock_ms) return gm->clock_ms();
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)(ts.tv_sec * 1000u + ts.tv_nsec / 1000000);
+}
+
+/* `.repeat` is derived from the level, not from the kernel's value-2 events
+ * (the pad has none), so a keyboard's autorepeat adds no pulse of its own. */
+static void compute_edges(bool *prev_held, uint32_t *rep_due, uint32_t now_ms,
+                          const bool *tapped, InputState *state) {
     for (int i = 0; i < BTN_ID_COUNT; i++) {
         bool now  = state->buttons[i].held;
         bool prev = prev_held[i];
         bool tap = tapped[i] && !now && !prev;   /* down and up within one poll */
         state->buttons[i].pressed  = (now && !prev) || tap;
         state->buttons[i].released = (!now && prev) || tap;
+        state->buttons[i].repeat   = false;
+        if (now && !prev) {
+            rep_due[i] = now_ms + GAMEPAD_REPEAT_DELAY_MS;
+        } else if (now && prev && repeats_when_held(i) &&
+                   (int32_t)(now_ms - rep_due[i]) >= 0) {
+            state->buttons[i].repeat = true;
+            rep_due[i] = now_ms + GAMEPAD_REPEAT_INTERVAL_MS;
+        }
         prev_held[i] = now;
     }
 }
@@ -1373,7 +1406,7 @@ static void compute_mouse_edges(GamepadManager *gm, InputState *state) {
 
 /* Rebuild each player's InputState from its slot's bucket: the latched levels,
  * the stick (and its D-pad contribution), the edges, and what it holds. */
-static void build_players(GamepadManager *gm) {
+static void build_players(GamepadManager *gm, uint32_t now_ms) {
     for (int s = 0; s < INPUT_SLOTS; s++) {
         InputState *ps = &gm->players[s];
         const int *axis = gm->bucket_axis[s];
@@ -1385,7 +1418,8 @@ static void build_players(GamepadManager *gm) {
             ps->buttons[i].held = gm->held_latched[s][i] || derived[i];
         ps->axis_lx = axis[0]; ps->axis_ly = axis[1];
         ps->axis_rx = axis[2]; ps->axis_ry = axis[3];
-        compute_edges(gm->player_prev[s], gm->held_down_ev[s], ps);
+        compute_edges(gm->player_prev[s], gm->player_rep_due[s], now_ms,
+                      gm->held_down_ev[s], ps);
     }
     for (int p = 0; p < GAMEPAD_MAX_PADS; p++)
         if (gm->pad_fds[p] >= 0 && gm->pad_slot[p] >= 0)
@@ -1452,10 +1486,11 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
     for (int i = 0; i < BTN_ID_COUNT; i++)
         state->buttons[i].held = latched[i] || derived[i];
 
-    /* Compute pressed/released edges */
-    compute_edges(gm->prev_held, tapped, state);
+    /* Compute pressed/released edges and the repeat pulse */
+    uint32_t now_ms = gp_now_ms(gm);
+    compute_edges(gm->prev_held, gm->rep_due, now_ms, tapped, state);
     compute_mouse_edges(gm, state);
-    build_players(gm);
+    build_players(gm, now_ms);
 }
 
 const InputState *gamepad_player(const GamepadManager *gm, int slot) {

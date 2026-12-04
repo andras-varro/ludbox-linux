@@ -798,10 +798,10 @@ ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
         pick = cancel;
     else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed)
         pick = dlg->focus;
-    else if (b[BTN_ID_UP].pressed)    modal_dialog_focus_step(dlg, UI_DIR_UP);
-    else if (b[BTN_ID_DOWN].pressed)  modal_dialog_focus_step(dlg, UI_DIR_DOWN);
-    else if (b[BTN_ID_LEFT].pressed)  modal_dialog_focus_step(dlg, UI_DIR_LEFT);
-    else if (b[BTN_ID_RIGHT].pressed) modal_dialog_focus_step(dlg, UI_DIR_RIGHT);
+    else if (btn_step(&b[BTN_ID_UP]))    modal_dialog_focus_step(dlg, UI_DIR_UP);
+    else if (btn_step(&b[BTN_ID_DOWN]))  modal_dialog_focus_step(dlg, UI_DIR_DOWN);
+    else if (btn_step(&b[BTN_ID_LEFT]))  modal_dialog_focus_step(dlg, UI_DIR_LEFT);
+    else if (btn_step(&b[BTN_ID_RIGHT])) modal_dialog_focus_step(dlg, UI_DIR_RIGHT);
 
     if (pick < 0 || pick >= dlg->button_count) return MODAL_ACTION_NONE;
     dlg->active = false;

@@ -102,8 +102,6 @@ void lv_thumb(int count, int vis, int top, int track_h, int *off, int *len);
 bool lv_pick_due(bool reorder, bool dragging, uint32_t down_ms, uint32_t now_ms);
 /* The drop row for a picked row: the row under local y (from the top of the first row), clamped into the visible rows and the list. */
 int  lv_drop_index(int top, int y, int row_h, int vis, int count);
-/* Key auto-repeat: true once `since` is 400 ms old and `last` 80 ms (wrap-safe). */
-bool lv_repeat_due(uint32_t since, uint32_t last, uint32_t now);
 /* Cut src with "..." to max_w px at `scale`, case kept (text_truncate upcases,
  * which would rewrite file names).  Always NUL-terminated; size 0 writes nothing. */
 void lv_fit(char *dest, int size, const char *src, int max_w, int scale);
@@ -170,8 +168,6 @@ typedef struct {
     LvDrag   drag;
     uint8_t *marks;      /* bitmap, malloc'd, owned */
     int      marks_cap;  /* bits */
-    int      held_key;   /* auto-repeat: LvKey held, or -1 */
-    uint32_t held_since, held_last;
     bool     reorder;    /* opt-in (default off): a press held LV_PICK_MS without leaving the dead zone picks a row up; its drop reports LV_EV_REORDER */
     bool     picked;     /* a row is held by the finger */
     int      pick_from, pick_to;  /* valid while picked, and for the LV_EV_REORDER it reports */

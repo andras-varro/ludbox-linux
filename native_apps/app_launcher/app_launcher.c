@@ -479,8 +479,11 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
         return -1;
     }
 
-    int dir = icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
-                                  b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed);
+    int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                  btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
+    /* A held arrow repeats: only a fresh press wraps or crosses from the bar. */
+    bool fresh = icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
+                                     b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed) == dir;
     bool enter = b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed;
     int pane = b[BTN_ID_NEXT].pressed ? 1 : b[BTN_ID_PREV].pressed ? -1 : 0;
 
@@ -488,7 +491,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
      * whether it is showing is passed in each frame. */
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
                                     &l->focus, touch_press, dir, enter,
-                                    l->msg != NULL, pane, bar_back);
+                                    l->msg != NULL, pane, bar_back, fresh);
     if (act == ICON_GRID_NAV_MSG) return TOUCH_MESSAGE;   /* as a tap on it */
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
         open_power_dialog();
@@ -729,8 +732,8 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
     }
 
     const ButtonState *b = inp->buttons;
-    int dir = icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
-                                  b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed);
+    int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                  btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
     if (dir >= 0) modal_dialog_focus_step(&power_dialog, (UiDir)dir);
     if (b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed)
         choose_power(l, PWR_CANCEL);

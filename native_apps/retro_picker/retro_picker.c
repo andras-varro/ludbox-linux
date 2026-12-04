@@ -1110,7 +1110,7 @@ int main(int argc, char **argv)
                     if (kdown) { key_armed = true; key_ms = now; }
                     else if (key_armed && kheld && now - key_ms >= LONG_PRESS_MS) { key_armed = false; fav_row = g_lv.cursor; }
                     else if (key_armed && !kheld) { key_armed = false; open = true; }
-                    if ((ev == LV_EV_TAP || ev == LV_EV_ACTIVATE) && !kdown && !key_armed) open = true;   /* a tap (the list's ACTIVATE on Enter is the key's) */
+                    if (ev == LV_EV_ACTIVATE && !kdown && !key_armed) open = true;   /* the second tap on the selected row (the first only selects; the list's ACTIVATE on Enter is the key's) */
 
                     /* A finger (or mouse button) still on a row for LONG_PRESS_MS toggles it; its release then taps nothing. */
                     UiRect r = g_lv.rect;
