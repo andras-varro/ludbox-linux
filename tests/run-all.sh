@@ -216,6 +216,7 @@ CTEST_ROWS=(
     "vid_srt_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_srt.c"
     "vid_plan_test|-I jfvideo -fsanitize=undefined,address|jfvideo/vid_plan.c"
     "vid_dec_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_dec.c jfvideo/vid_ring.c|-lpthread -lm"
+    "vid_dec_hw_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_dec_hw.c jfvideo/vid_ts.c jfvideo/vid_dec.c jfvideo/vid_ring.c|-lpthread -lm"
     "jv_url_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_url.c jf_shared/jf_url.c"
     "jv_tracks_test|-I jfvideo -fsanitize=undefined,address|jfvideo/jv_tracks.c"
     "jv_model_test|-I jfvideo -I jf_shared -I common -fsanitize=undefined,address|jfvideo/jv_model.c jfvideo/jv_tracks.c jf_shared/jf_model.c common/json.c"

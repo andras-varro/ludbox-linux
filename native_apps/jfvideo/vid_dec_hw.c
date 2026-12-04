@@ -37,6 +37,8 @@
 #define AQ_CAP     (2u << 20)        /* audio bytes queued ahead: ~60 s of 256 kbit/s MP2 */
 #define AUDIO_BLK  PLM_AUDIO_SAMPLES_PER_FRAME
 #define OPEN_PES   8                 /* video PES to see in open() for the frame period */
+#define AUDIO_WAIT_B  (8u << 20)     /* bytes read, at most, while open() waits for the first audio PES (it gives the rate) */
+#define AUDIO_WAIT_US 5000000L       /* ... and the time it may wait */
 
 typedef struct Pkt { struct Pkt *next; int64_t pts; size_t len; uint8_t data[]; } Pkt;
 typedef struct { Pkt *head, *tail; size_t bytes; long n; } Queue;
@@ -164,12 +166,16 @@ int vid_dec_hw_open(VidDecHw **out, int fd, atomic_int *stop)
 
     /* until the decoder knows the size, and enough video PES were seen for the frame period (or the stream ended) */
     int w = 0, h = 0;
+    long t_open = now_us();
     for (;;) {
         if (stopped(d)) { vid_dec_hw_close(d); return -1; }
         int worked = 0;
         if (feed_video(d, &worked) < 0 || vid_v4l2_pump(d->v4, 0) < 0) { vid_dec_hw_close(d); return -1; }
         int sized = vid_v4l2_size(d->v4, &w, &h);
-        if (sized && (d->nvpts >= OPEN_PES || d->at_end)) break;
+        /* the PMT names an MP2 stream but its first PES (Jellyfin muxes audio ~0.8 s behind video) has not arrived: no rate yet, so keep reading, bounded */
+        int await_audio = vid_ts_codec(d->ts, VID_TS_AUDIO) == VID_TS_CODEC_MP2 && !d->info.audio_rate && !d->at_end
+                          && atomic_load_explicit(&d->st.bytes_in, memory_order_relaxed) < (long)AUDIO_WAIT_B && now_us() - t_open < AUDIO_WAIT_US && d->vq.bytes < VQ_CAP;
+        if (sized && (d->nvpts >= OPEN_PES || d->at_end) && !await_audio) break;
         if (d->at_end && !d->vq.head) {
             if (!sized) { vid_v4l2_eos(d->v4); vid_v4l2_pump(d->v4, 200); if (vid_v4l2_size(d->v4, &w, &h)) break; }
             vid_dec_hw_close(d); return -1;
