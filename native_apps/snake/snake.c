@@ -504,9 +504,9 @@ void handle_input() {
     if (current_screen == SCREEN_GAME_OVER)
         return;
 
-    // BTN_BACK during play/pause returns to the start menu
-    if (input.buttons[BTN_ID_BACK].pressed) {
-        return_to_menu();
+    /* BTN_BACK (pad Select) opens the pause dialog, whose EXIT is the confirmation; it never leaves the run by itself, so one press cannot lose a session. */
+    if (input.buttons[BTN_ID_BACK].pressed && current_screen == SCREEN_PLAYING) {
+        enter_pause();
         return;
     }
     
