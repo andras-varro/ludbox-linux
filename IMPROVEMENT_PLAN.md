@@ -102,10 +102,6 @@ When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`
 without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
 instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
 
-### B94. Retro picker message strip is small and short-lived — open, awaiting operator answer
-
-Bigger, longer, or both is the operator's call and was not answered. **Done when** answered and applied.
-
 ---
 
 ## Features
