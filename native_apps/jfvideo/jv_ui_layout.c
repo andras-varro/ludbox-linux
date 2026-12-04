@@ -10,7 +10,6 @@
 #define GAP        6
 #define FIELD_H   52
 #define TRK_H     40
-#define SCROLL_W  48
 #define POSTER_W  200
 #define P_TOP_H    40   /* player: the title band below the safe top */
 #define P_PROG_H   28   /* player: the progress row */
@@ -39,16 +38,8 @@ void jv_ui_layout(JvLayout *L, const JvExtents *e)
     L->list = rect_of(sl, top, sw, e->safe_b - top);
     L->list_s = rect_of(sl, top, sw, rowy - 4 - top);
     L->sbtn = rect_of(sl, rowy, sw, JV_UI_BTN_H);
-
-    /* poster grid: the cells tile the area left of the scroll column exactly, so none overlaps */
-    int gw = sw - SCROLL_W - GAP;
-    int cw = gw / JV_UI_COLS, ch = (e->safe_b - top) / JV_UI_ROWS;
-    for (int i = 0; i < JV_UI_CELLS; i++) {
-        int r = i / JV_UI_COLS, c = i - r * JV_UI_COLS;
-        L->cell[i] = rect_of(sl + c * cw, top + r * ch, cw, ch);
-    }
-    L->gup = rect_of(sl + sw - SCROLL_W, top, SCROLL_W, JV_UI_BTN_H);
-    L->gdn = rect_of(sl + sw - SCROLL_W, e->safe_b - JV_UI_BTN_H, SCROLL_W, JV_UI_BTN_H);
+    /* poster grid: one rect, the whole list area; the TileGrid (common/tile_grid.c) lays the cells out inside it */
+    L->grid = rect_of(sl, top, sw, e->safe_b - top);
 
     for (int i = 0; i < JV_UI_FIELDS; i++)
         L->field[i] = rect_of(sl, top + 4 + i * (FIELD_H + GAP), sw, FIELD_H);

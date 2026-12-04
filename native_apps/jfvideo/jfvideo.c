@@ -595,7 +595,7 @@ int main(int argc, char *argv[])
         }
         bool ptr_moved = !redraw && pointer_paint(&ptr, &fb);
         fb_overtemp_poll(&fb);
-        bool active = redraw || ptr_moved || core.busy || lv_needs_frames(&ui.lv);
+        bool active = redraw || ptr_moved || core.busy || lv_needs_frames(&ui.lv) || tg_needs_frames(&ui.tg);
 #ifdef JV_LOOP_PROFILE
         PROF_MARK(4);
         prof_iter++;

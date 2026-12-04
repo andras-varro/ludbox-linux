@@ -1,7 +1,7 @@
 /* Host regression for the video client's screen layout (jfvideo/jv_ui_layout.c, jv_ui_layout):
  * the function the app draws and hit-tests with, run against several extents.
  *
- *   A  every pressable rect of a screen (sign-in rows and buttons, home tiles, grid cells and scroll buttons,
+ *   A  every pressable rect of a screen (sign-in rows and buttons, home tiles, the poster grid area,
  *      list, search rows, details text, track rows, action row, player back, bottom-bar buttons and progress track) lies inside SAFE;
  *   B  within one screen no two rects overlap;
  *   C  the drawn-only rects (banner, details poster, player info) lie inside VISIBLE; the poster does not
@@ -31,8 +31,6 @@ static bool disjoint(UiRect a, UiRect b)
 
 static const char *const N_FIELD[JV_UI_FIELDS] = { "field0", "field1", "field2" };
 static const char *const N_TILE[JV_UI_TILES] = { "tile0", "tile1", "tile2", "tile3", "tile4", "tile5" };
-static const char *const N_CELL[JV_UI_CELLS] = { "cell0", "cell1", "cell2", "cell3", "cell4",
-                                                 "cell5", "cell6", "cell7", "cell8", "cell9" };
 static const char *const N_TRK[JV_UI_TRK] = { "trk0", "trk1" };
 static const char *const N_ACT[JV_UI_ACT] = { "act0", "act1", "act2", "act3" };
 static const char *const N_PBTN[JV_UI_PBTN] = { "seek-", "play", "seek+", "stop", "eq", "vol-", "vol+", "audio", "subs" };
@@ -94,9 +92,7 @@ static void run(const char *tag, const JvExtents *e)
     group_flush(&g, e, tag);
 
     memset(&g, 0, sizeof g); g.screen = "grid"; g.hit = true;
-    for (int i = 0; i < JV_UI_CELLS; i++) add(&g, N_CELL[i], L.cell[i]);
-    add(&g, "gup", L.gup);
-    add(&g, "gdn", L.gdn);
+    add(&g, "grid", L.grid);
     group_flush(&g, e, tag);
 
     memset(&g, 0, sizeof g); g.screen = "list"; g.hit = true;

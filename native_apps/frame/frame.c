@@ -42,6 +42,7 @@
 #include "frame_jf.h"
 #include "../common/http.h"
 #include "../common/list_view.h"
+#include "../common/tile_grid.h"
 #include "../jf_shared/jf_login.h"
 #include "../jf_shared/jf_url.h"
 
@@ -975,26 +976,72 @@ static void grid_button(const GRect *r, const char *t, bool on)
     fb_draw_text(fb, r->x + (r->w - text_measure_width(t, TS(2))) / 2, r->y + (r->h - 7 * TS(2)) / 2, t, COLOR_WHITE, TS(2));
 }
 
-/* The thumbnails of one page, decoded into `tiles` (GRID tile buffers of g_tw x g_th). */
-static void grid_load_page(const Lib *l, const FrameGrid *g, int page, uint32_t *tiles)
+/* The thumbnails the library grid is showing: a bounded LRU of decoded tile-size thumbnails (a TileGrid asks for one per
+ * cell it draws).  Capacity is (whole rows that fit + 2) * columns, so one frame's cells always fit and an entry used
+ * this frame is never the victim.  At most THUMB_DECODES_PER_FRAME are decoded per frame (a fling over a big library
+ * would otherwise stall on the decodes); a cell over the budget shows its placeholder and `pending` asks for another frame. */
+#define THUMB_DECODES_PER_FRAME 4
+
+typedef struct { int idx; uint32_t stamp; uint32_t *px; } ThumbEnt;
+
+typedef struct {
+    const Lib *lib;
+    const uint8_t *marks;
+    ThumbEnt *ent;
+    int cap;
+    uint32_t clock;     /* bumped once per frame; an entry's stamp is the frame it was last drawn */
+    int decoded;        /* decodes so far this frame */
+    bool pending;       /* a cell was left without its image this frame */
+} ThumbCache;
+
+static void thumb_cache_frame(ThumbCache *c) { c->clock++; c->decoded = 0; c->pending = false; }
+
+static void thumb_cache_flush(ThumbCache *c)
 {
-    int per = frame_grid_per_page(g);
-    for (int s = 0; s < per; s++) {
-        uint32_t *t = tiles + (size_t)s * g_tw * g_th;
-        memset(t, 0, (size_t)g_tw * g_th * 4);
-        int i = frame_grid_index(g, page, s);
-        char rel[160], path[300];
-        if (i < 0) continue;
-        /* The tile-size thumbnail (backfill_thumbs made it for this tile).  Fit mode scales the WHOLE thumbnail into the tile
-         * (letterboxed); frame_load does not scale, so it showed a tile-sized piece of the middle of the picture. */
-        if (frame_thumb_name(l->name[i], rel, sizeof rel) < 0) continue;
-        snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
-        frame_load_mode(path, t, g_tw, g_th, g_tw, 0, NULL);
-    }
+    for (int k = 0; k < c->cap; k++) c->ent[k].idx = -1;
 }
 
-/* VIEW ALL PICTURES: a paged grid of thumbnails.  Tap / Enter opens the picture in the slideshow; SELECT marks
- * pictures for DELETE (n).  Redraws only when something changed. */
+static int tgs_count(void *ctx) { return ((ThumbCache *)ctx)->lib->n; }
+
+static void tgs_cell(void *ctx, int i, TgCell *out)
+{
+    ThumbCache *c = ctx;
+    if (i >= 0 && i < c->lib->n && c->marks[i]) out->flags |= TG_CELL_MARKED;
+}
+
+static const LvIcon *tgs_image(void *ctx, int i)
+{
+    static LvIcon ic;       /* the grid blits it before asking again */
+    ThumbCache *c = ctx;
+    if (i < 0 || i >= c->lib->n) return NULL;
+    ThumbEnt *e = NULL, *victim = &c->ent[0];
+    for (int k = 0; k < c->cap && !e; k++) {
+        ThumbEnt *t = &c->ent[k];
+        if (t->idx == i) e = t;
+        else if (victim->idx >= 0 && (t->idx < 0 || t->stamp < victim->stamp)) victim = t;
+    }
+    if (!e) {
+        if (c->decoded >= THUMB_DECODES_PER_FRAME) { c->pending = true; return NULL; }
+        char rel[160], path[300];
+        e = victim;
+        c->decoded++;
+        e->idx = -1;
+        memset(e->px, 0, (size_t)g_tw * g_th * 4);
+        if (frame_thumb_name(c->lib->name[i], rel, sizeof rel) < 0) return NULL;
+        snprintf(path, sizeof path, "%s/%s", LIB_DIR, rel);
+        /* The tile-size thumbnail (backfill_thumbs made it for this tile).  Fit mode scales the WHOLE thumbnail into the tile
+         * (letterboxed); frame_load does not scale, so it showed a tile-sized piece of the middle of the picture. */
+        frame_load_mode(path, e->px, g_tw, g_th, g_tw, 0, NULL);   /* a failed decode leaves the tile black: kept, not retried */
+        e->idx = i;
+    }
+    e->stamp = c->clock;
+    ic.pixels = e->px; ic.w = g_tw; ic.h = g_th;
+    return &ic;
+}
+
+/* VIEW ALL PICTURES: a scrolling grid of thumbnails (a TileGrid: drag and fling, a swipe never opens one).  Tap selects,
+ * a second tap / Enter opens the picture in the slideshow; SELECT marks pictures for DELETE (n) (a tap or Enter then
+ * toggles the tile's mark). */
 static void library_grid(int interval_s, bool shuffle)
 {
     Lib lib;
@@ -1002,27 +1049,29 @@ static void library_grid(int interval_s, bool shuffle)
     if (lib.n == 0) { lib_free(&lib); message_screen("NO PICTURES", ""); return; }
     if (!backfill_thumbs(&lib)) { lib_free(&lib); return; }
     grid_metrics();
-    int avail = SCREEN_SAFE_HEIGHT - g_bar - g_gap;
-    int rows = (avail + g_gap) / (g_th + g_gap);
-    if (rows < 1) rows = 1;
-    if (rows > 3) rows = 3;
-    uint8_t *marks = malloc((size_t)lib.n + 1);
-    uint32_t *tiles = malloc((size_t)GRID_COLS * rows * g_tw * g_th * 4);
-    if (!marks || !tiles) { free(marks); free(tiles); lib_free(&lib); message_screen("PICTURES", "OUT OF MEMORY"); return; }
+    UiRect area = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP + g_bar + g_gap, SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT - g_bar - g_gap };
+    int vis = (area.h + g_gap) / (g_th + g_gap);
+    if (vis < 1) vis = 1;
+    uint8_t *marks = calloc((size_t)lib.n + 1, 1);
+    ThumbCache tc = { .lib = &lib, .marks = marks, .cap = (vis + 2) * GRID_COLS };
+    tc.ent = calloc((size_t)tc.cap, sizeof *tc.ent);
+    uint32_t *pool = malloc((size_t)tc.cap * g_tw * g_th * 4);
+    if (!marks || !tc.ent || !pool) { free(marks); free(tc.ent); free(pool); lib_free(&lib); message_screen("PICTURES", "OUT OF MEMORY"); return; }
+    for (int k = 0; k < tc.cap; k++) tc.ent[k].px = pool + (size_t)k * g_tw * g_th;
+    thumb_cache_flush(&tc);
     FrameGrid g;
-    frame_grid_init(&g, lib.n, GRID_COLS, rows, marks);
-    int gw = GRID_COLS * g_tw + (GRID_COLS - 1) * g_gap;
-    int gx = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - gw) / 2, gy = SCREEN_SAFE_TOP + g_bar + g_gap;
+    frame_grid_init(&g, lib.n, GRID_COLS, 1, marks);   /* the marks' store; the TileGrid owns the cursor and the scrolling */
+    TgSource src = { tgs_count, tgs_cell, tgs_image, NULL, &tc };
+    TileGrid tg;
+    tg_init(&tg, src, TG_SCROLL, area, GRID_COLS, g_tw, g_th, g_th, g_gap);
+    tg.active = true;
     GRect b_back = { SCREEN_SAFE_LEFT + US(4), SCREEN_SAFE_TOP + US(2), US(96), g_bar - US(4) };
     GRect b_sel  = { b_back.x + US(104), b_back.y, US(120), b_back.h };
     GRect b_del  = { b_sel.x + US(128), b_back.y, US(200), b_back.h };
-    GRect b_next = { SCREEN_SAFE_RIGHT - US(4) - US(48), b_back.y, US(48), b_back.h };
-    GRect b_prev = { b_next.x - US(52) - US(110), b_back.y, US(48), b_back.h };
-    bool select = false, dirty = true, touch_down = false;
+    bool select = false, dirty = true, bar_down = false;
     /* Delete and X are not latched buttons: text-entry mode queues them.  It also stops W/A/S/D/Space latching, so the
      * queue loop below gives those back; it is off around the slideshow and the confirm, which read them as buttons. */
     gamepad_text_entry(&g_dev.gp, true);
-    int loaded_page = -1;
 
     while (g_running) {
         uint32_t now = get_time_ms();
@@ -1033,63 +1082,50 @@ static void library_grid(int interval_s, bool shuffle)
         /* Select / Backspace with pictures marked deletes them (a confirm follows); B, Esc and Start leave the marking. */
         if (select && frame_grid_marked(&g) > 0 && bt[BTN_ID_BACK].pressed) do_delete = true;
         else if (back_pressed()) { if (select) { select = false; frame_grid_clear_marks(&g); dirty = true; } else leave = true; }
-        if (bt[BTN_ID_LEFT].pressed)  { frame_grid_move(&g, -1, 0); dirty = true; }
-        if (bt[BTN_ID_RIGHT].pressed) { frame_grid_move(&g, 1, 0); dirty = true; }
-        if (bt[BTN_ID_UP].pressed)    { frame_grid_move(&g, 0, -1); dirty = true; }
-        if (bt[BTN_ID_DOWN].pressed)  { frame_grid_move(&g, 0, 1); dirty = true; }
-        if (bt[BTN_ID_PGUP].pressed)  { frame_grid_page_step(&g, -1); dirty = true; }
-        if (bt[BTN_ID_PGDN].pressed)  { frame_grid_page_step(&g, 1); dirty = true; }
         if (bt[BTN_ID_NEXT].pressed || bt[BTN_ID_HOME].pressed) {
             select = !select;
             frame_grid_clear_marks(&g);
             dirty = true;
         }
-        if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) {
-            if (select) { frame_grid_toggle(&g, g.cursor); dirty = true; }
-            else act = g.cursor;
-        }
+        /* The grid reads the arrows, Enter (ACTION), PgUp / PgDn, Home / End and the wheel from `kin`: the buttons as polled,
+         * plus what text-entry mode takes off the latches (W/A/S/D, Space) given back as the same buttons. */
+        InputState kin = g_in;
+        kin.buttons[BTN_ID_HOME].pressed = false;      /* Home toggles SELECT above */
+        if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) kin.buttons[BTN_ID_ACTION].pressed = true;
         GamepadKeyEv ke[8];
         int nk = gamepad_take_keys(&g_dev.gp, ke, 8);
         for (int k = 0; k < nk; k++) {
+            int id = -1;
             switch (ke[k].code) {
-            case KEY_W: frame_grid_move(&g, 0, -1); dirty = true; break;
-            case KEY_S: frame_grid_move(&g, 0, 1); dirty = true; break;
-            case KEY_A: frame_grid_move(&g, -1, 0); dirty = true; break;
-            case KEY_D: frame_grid_move(&g, 1, 0); dirty = true; break;
-            case KEY_SPACE:
-                if (ke[k].repeat) break;
-                if (select) { frame_grid_toggle(&g, g.cursor); dirty = true; }
-                else act = g.cursor;
-                break;
+            case KEY_W: id = BTN_ID_UP; break;
+            case KEY_S: id = BTN_ID_DOWN; break;
+            case KEY_A: id = BTN_ID_LEFT; break;
+            case KEY_D: id = BTN_ID_RIGHT; break;
+            case KEY_SPACE: if (!ke[k].repeat) kin.buttons[BTN_ID_ACTION].pressed = true; break;
             case KEY_DELETE:
             case KEY_X:
                 if (!ke[k].repeat && select && frame_grid_marked(&g) > 0) do_delete = true;
                 break;
             default: break;
             }
+            if (id >= 0) { if (ke[k].repeat) kin.buttons[id].repeat = true; else kin.buttons[id].pressed = true; }
         }
-        if (g_ts.pressed) touch_down = true;
-        if (g_ts.released && touch_down) {
-            touch_down = false;
+        /* The bar's buttons: act where the finger lifts, if it also went down on the bar (the grid below takes its own touch). */
+        if (g_ts.pressed) bar_down = in_rect(&b_back, g_ts.x, g_ts.y) || in_rect(&b_sel, g_ts.x, g_ts.y) ||
+                                     (select && in_rect(&b_del, g_ts.x, g_ts.y));
+        if (g_ts.released && bar_down) {
+            bar_down = false;
             int tx = g_ts.x, ty = g_ts.y;
             if (in_rect(&b_back, tx, ty)) { if (select) { select = false; frame_grid_clear_marks(&g); } else leave = true; dirty = true; }
             else if (in_rect(&b_sel, tx, ty)) { select = !select; frame_grid_clear_marks(&g); dirty = true; }
             else if (select && frame_grid_marked(&g) > 0 && in_rect(&b_del, tx, ty)) do_delete = true;
-            else if (in_rect(&b_prev, tx, ty)) { frame_grid_page_step(&g, -1); dirty = true; }
-            else if (in_rect(&b_next, tx, ty)) { frame_grid_page_step(&g, 1); dirty = true; }
-            else {
-                int cx = tx - gx, cy = ty - gy;
-                int col = cx / (g_tw + g_gap), row = cy / (g_th + g_gap);
-                if (cx >= 0 && cy >= 0 && col < GRID_COLS && row < rows &&
-                    cx % (g_tw + g_gap) < g_tw && cy % (g_th + g_gap) < g_th) {
-                    int i = frame_grid_index(&g, frame_grid_page(&g), row * GRID_COLS + col);
-                    if (i >= 0) {
-                        g.cursor = i;
-                        if (select) frame_grid_toggle(&g, i); else act = i;
-                        dirty = true;
-                    }
-                }
-            }
+        }
+        tg_sync(&tg);
+        TgEvent ev = tg_input(&tg, bar_down ? NULL : &g_ts, &kin, now);
+        if (ev != TG_EV_NONE) dirty = true;
+        if (tg.cursor >= 0) {
+            if (ev == TG_EV_ACTIVATE) { if (select) frame_grid_toggle(&g, tg.cursor); else act = tg.cursor; }
+            else if (ev == TG_EV_TAP && select) frame_grid_toggle(&g, tg.cursor);
         }
         if (leave) break;
         if (do_delete) {
@@ -1115,31 +1151,32 @@ static void library_grid(int interval_s, bool shuffle)
             }
             memset(&g_in, 0, sizeof g_in);
             pointer_drain(&g_dev.ptr);
-            touch_down = false;
-            loaded_page = -1;
+            bar_down = false;
+            thumb_cache_flush(&tc);
             dirty = true;
             continue;
         }
         if (act >= 0) {
+            int top = tg_top_index(&tg), cur = tg.cursor;
             gamepad_text_entry(&g_dev.gp, false);
             slideshow(interval_s, shuffle, lib.name[act]);
             gamepad_text_entry(&g_dev.gp, true);
             memset(&g_in, 0, sizeof g_in);
             pointer_drain(&g_dev.ptr);
-            touch_down = false;
+            bar_down = false;
             lib_free(&lib);
             lib_load(&lib);
             if (lib.n == 0) break;
             frame_grid_resize(&g, lib.n);
             select = false;
-            loaded_page = -1;
+            thumb_cache_flush(&tc);
+            tg_sync(&tg);
+            tg_set_view(&tg, top < lib.n ? top : 0, cur);   /* back where it was; clamps the cursor */
             dirty = true;
             continue;
         }
-        if (dirty || g_ts.pressed || g_ts.released) {
+        if (dirty || tg_needs_frames(&tg) || tc.pending) {
             Framebuffer *fb = &g_dev.fb;
-            int page = frame_grid_page(&g);
-            if (page != loaded_page) { grid_load_page(&lib, &g, page, tiles); loaded_page = page; }
             fb_clear(fb, COLOR_BLACK);
             grid_button(&b_back, select ? "CANCEL" : "BACK", false);
             grid_button(&b_sel, "SELECT", select);
@@ -1148,36 +1185,19 @@ static void library_grid(int interval_s, bool shuffle)
                 snprintf(t, sizeof t, "DELETE (%d)", frame_grid_marked(&g));
                 grid_button(&b_del, t, frame_grid_marked(&g) > 0);
             }
-            grid_button(&b_prev, "<", false);
-            grid_button(&b_next, ">", false);
-            char pg[24];
-            snprintf(pg, sizeof pg, "%d/%d", page + 1, frame_grid_pages(&g));
-            fb_draw_text(fb, b_prev.x + US(52) + (US(58) - text_measure_width(pg, TS(2))) / 2, b_prev.y + US(13), pg, COLOR_WHITE, TS(2));
-            for (int s = 0; s < frame_grid_per_page(&g); s++) {
-                int i = frame_grid_index(&g, page, s);
-                if (i < 0) break;
-                int x = gx + (s % GRID_COLS) * (g_tw + g_gap), y = gy + (s / GRID_COLS) * (g_th + g_gap);
-                const uint32_t *t = tiles + (size_t)s * g_tw * g_th;
-                for (int r = 0; r < g_th; r++)
-                    memcpy((uint32_t *)fb->back_buffer + (size_t)(y + r) * fb->width + x, t + (size_t)r * g_tw, g_tw * 4);
-                if (i == g.cursor)
-                    ui_focus_ring(fb, x, y, g_tw, g_th, 0, true);
-                if (marks[i]) {
-                    fb_draw_rect(fb, x, y, g_tw, g_th, RGB(60, 200, 90));
-                    fb_draw_rect(fb, x + 1, y + 1, g_tw - 2, g_th - 2, RGB(60, 200, 90));
-                    fb_fill_rect(fb, x + g_tw - US(26), y + US(4), US(22), US(22), RGB(60, 200, 90));
-                    fb_draw_text(fb, x + g_tw - US(22), y + US(7), "X", COLOR_BLACK, TS(2));
-                }
-            }
+            thumb_cache_frame(&tc);
+            tg_sync(&tg);
+            tg_draw(fb, &tg, "NO PICTURES");
             present();
-            dirty = false;
+            dirty = tc.pending;
         }
         bool moved = pointer_paint(&g_dev.ptr, &g_dev.fb);
         usleep(moved ? 8000 : 16000);
     }
     gamepad_text_entry(&g_dev.gp, false);
     free(marks);
-    free(tiles);
+    free(tc.ent);
+    free(pool);
     lib_free(&lib);
 }
 

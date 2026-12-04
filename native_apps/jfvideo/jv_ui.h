@@ -23,6 +23,7 @@
 #include "jf_art.h"
 #include "eq_panel.h"
 #include "jv_core.h"
+#include "tile_grid.h"
 
 #define JV_UI_FIELDS    3     /* sign-in: SERVER, USER, PASSWORD */
 #define JV_UI_TILES     6     /* home: slots for CONTINUE, NEXT UP, MOVIES, SHOWS, SEARCH (present ones fill from slot 0) */
@@ -53,8 +54,7 @@ typedef struct {
     UiRect list;                    /* a list screen's rows: pressable */
     UiRect list_s;                  /* the same above the SEARCH button (search hits) */
     UiRect sbtn;                    /* NEW SEARCH under the search hits; pressable */
-    UiRect cell[JV_UI_CELLS];       /* poster grid cells, row-major; pressable */
-    UiRect gup, gdn;                /* poster grid scroll buttons; pressable */
+    UiRect grid;                    /* poster grid area (one TileGrid: cells, drag, scroll bar); pressable */
     UiRect field[JV_UI_FIELDS];     /* sign-in rows; pressable */
     UiRect signin, reuse, signexit; /* sign-in buttons; pressable */
     UiRect tile[JV_UI_TILES];       /* home tiles; pressable */
@@ -110,9 +110,8 @@ typedef struct {
     bool lv_ready;
     char fields[JV_UI_FIELDS][64];       /* server, user, password (wiped after the POST) */
     char pre_server[64], pre_user[64];   /* the core's prefill as last copied into the fields */
-    int  gtop, gcur;                     /* poster grid: first visible row, cursor item */
+    TileGrid tg;                         /* the poster grid (view state, gesture, keys); built by begin_screen for a grid screen */
     int  press_zone, press_id;           /* the widget a finger went down on, -1 none */
-    LvDrag gdrag;                        /* the grid's touch drag: past its dead zone a press is a scroll, not a tap */
     bool exit_press, back_press;
     bool dirty;
     unsigned seen_restore;

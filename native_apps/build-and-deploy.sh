@@ -264,6 +264,7 @@ step "16/40" "ppm";          $CC "${WARN[@]}" -O2 -c common/ppm.c             -o
                               $CC "${WARN[@]}" -O2 -c common/top_pick.c        -o build/top_pick.o
                               $CC "${WARN[@]}" -O2 -c common/ui_focus.c        -o build/ui_focus.o
                               $CC "${WARN[@]}" -O2 -c common/list_view.c       -o build/list_view.o
+                              $CC "${WARN[@]}" -O2 -c common/tile_grid.c       -o build/tile_grid.o
                               $CC "${WARN[@]}" -O2 -c common/ui_zone.c         -o build/ui_zone.o
                               $CC "${WARN[@]}" -O2 -c common/pointer.c         -o build/pointer.o
                               $CC "${WARN[@]}" -O2 -c common/start_menu.c      -o build/start_menu.o
@@ -409,7 +410,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijellyfin -Ijf_shared jellyfin/jellyfin.c com
 # ludkino: video client (jfvideo/ sources + the generic Jellyfin layer in jf_shared/).  jv_core/jv_model/jv_url/jv_settings/jv_tracks are screen-free;
 # jv_ui.c + jv_ui_layout.c draw, jfvideo.c is the loop.  The decoder (vid_*.c) joins the link when the player lands.
 step "36/40" "ludkino"
-$CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jfvideo/jfvideo.c common/eq_panel.c jfvideo/jv_ui.c jfvideo/jv_ui_layout.c jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jfvideo/jv_tracks.c jfvideo/vid_player.c jfvideo/vid_plan.c jfvideo/vid_dec.c jfvideo/vid_ts.c jfvideo/vid_v4l2.c jfvideo/vid_dec_hw.c jfvideo/vid_dec_lavc.c jfvideo/vid_ring.c jfvideo/vid_clock.c jfvideo/vid_level.c jfvideo/vid_srt.c jf_shared/jf_api.c jf_shared/jf_tags.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c jf_shared/jf_art.c common/icons.c common/jf_img.c build/http.o build/json.o build/list_view.o build/ui_zone.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o control_panel/cpu_load.c common/status_line.c common/logger.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/ludkino -lm "${FFMPEG_LIBS[@]}" "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}" -lpthread
+$CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jfvideo/jfvideo.c common/eq_panel.c jfvideo/jv_ui.c jfvideo/jv_ui_layout.c jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jfvideo/jv_tracks.c jfvideo/vid_player.c jfvideo/vid_plan.c jfvideo/vid_dec.c jfvideo/vid_ts.c jfvideo/vid_v4l2.c jfvideo/vid_dec_hw.c jfvideo/vid_dec_lavc.c jfvideo/vid_ring.c jfvideo/vid_clock.c jfvideo/vid_level.c jfvideo/vid_srt.c jf_shared/jf_api.c jf_shared/jf_tags.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c jf_shared/jf_art.c common/icons.c common/jf_img.c build/http.o build/json.o build/list_view.o build/tile_grid.o build/ui_zone.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o control_panel/cpu_load.c common/status_line.c common/logger.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/ludkino -lm "${FFMPEG_LIBS[@]}" "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}" -lpthread
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"
@@ -421,7 +422,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon retro_picker/retro_picker.c retro_picker/retro
 
 # frame: the picture frame (library import + slideshow). Carries its own stb_image in frame_core.c, so no common/jf_img.c.
 step "39/40" "frame"
-$CC "${WARN[@]}" -O2 -I. -Icommon -Iframe frame/frame.c frame/frame_core.c frame/frame_logic.c frame/frame_grid.c frame/frame_jf.c jf_shared/jf_url.c jf_shared/jf_login.c build/http.o build/json.o -Ijf_shared build/list_view.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/frame -lm "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iframe frame/frame.c frame/frame_core.c frame/frame_logic.c frame/frame_grid.c frame/frame_jf.c jf_shared/jf_url.c jf_shared/jf_login.c build/http.o build/json.o -Ijf_shared build/list_view.o build/tile_grid.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/frame -lm "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}"
 
 # clock: the full-screen clock (alarm, timer, night dim); clock_core.c is its host-tested logic.
 step "40/40" "clock"

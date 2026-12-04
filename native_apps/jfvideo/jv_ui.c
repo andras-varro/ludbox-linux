@@ -112,6 +112,55 @@ static void src_row(void *ctx, int index, LvRow *out)
     if (id[0] && ui->art_thumb) { jf_art_request_ex(ui->art_thumb, id, tag); out->icon = jf_art_get_ex(ui->art_thumb, id, tag); }
 }
 
+/* ── poster grid source (a TileGrid) ───────────────────────────────────── */
+
+static int tgs_count(void *ctx) { return item_count(((JvUi *)ctx)->core); }
+
+static void tgs_cell(void *ctx, int i, TgCell *out)
+{
+    JvUi *ui = ctx;
+    if (!ui->core->list || i < 0 || i >= ui->core->list->n) return;
+    const JvItem *it = &ui->core->list->items[i];
+    out->caption = it->b.name;
+    if (it->b.year > 0) {
+        char *t = ui->rowtxt[ui->rowtxt_i++ & 31];
+        snprintf(t, 64, "%d", it->b.year);
+        out->sub = t;
+    }
+    if (it->b.position_s > 0) out->badge = ">";
+}
+
+static const LvIcon *tgs_image(void *ctx, int i)
+{
+    JvUi *ui = ctx;
+    if (!ui->art_grid || !ui->core->list || i < 0 || i >= ui->core->list->n) return NULL;
+    const char *id, *tag;
+    jv_item_art(&ui->core->list->items[i], &id, &tag);
+    if (!id[0]) return NULL;
+    jf_art_request_ex(ui->art_grid, id, tag);
+    return jf_art_get_ex(ui->art_grid, id, tag);
+}
+
+/* More pages exist and none is on its way: the core's own conditions for JV_EV_NEED_MORE. */
+static bool tgs_more(void *ctx)
+{
+    const JvCore *c = ((JvUi *)ctx)->core;
+    return c->list && c->list->n > 0 && c->list->n < c->list->total && !c->list->full && !c->list->pending && !c->busy;
+}
+
+/* (Re)build the grid for the layout's rect: 5 columns across it, tiles cell_w wide with the art box on top and two caption lines. */
+static void grid_setup(JvUi *ui)
+{
+    TgSource src = { tgs_count, tgs_cell, tgs_image, tgs_more, ui };
+    int gap = fb_ui_pc(6), s = (fb_ui_scale_pct() + 50) / 100;
+    if (s < 1) s = 1;
+    int pad = fb_ui_pc(4), th = text_measure_height(s);
+    int cw = (ui->L.grid.w - (JV_UI_COLS - 1) * gap) / JV_UI_COLS;
+    int ih = JV_UI_ART_GRID, chh = ih + pad + th + pad / 2 + th + pad;
+    tg_init(&ui->tg, src, TG_SCROLL, ui->L.grid, JV_UI_COLS, cw, chh, ih, gap);
+    ui->tg.text_scale = s;
+}
+
 /* ── details text ──────────────────────────────────────────────────────── */
 
 static void add_wrapped(JvUi *ui, const char *s, int width)
@@ -208,7 +257,7 @@ bool jv_ui_view(const JvUi *ui, int *top, int *cursor)
 {
     const JvCore *c = ui->core;
     if (c->screen != ui->last_screen) return false;
-    if (is_grid(c)) { *top = ui->gtop * JV_UI_COLS; *cursor = ui->gcur; return true; }
+    if (is_grid(c)) { *top = tg_top_index(&ui->tg); *cursor = ui->tg.cursor < 0 ? 0 : ui->tg.cursor; return true; }
     if (!lv_screen(c) || c->screen == JV_SCR_DETAILS || c->screen == JV_SCR_CAST) return false;
     *top = ui->lv.top; *cursor = ui->lv.cursor;
     return true;
@@ -243,20 +292,6 @@ static int act_ids(const JvCore *c, int ids[JV_UI_ACT])
     return n;
 }
 
-/* The furthest item the grid has brought into view or onto the cursor. The scroll arrows, PgDn and the wheel move gtop and
- * leave gcur where it was, so keying the next-page request on gcur alone stopped fetching once the arrows were used. */
-static int grid_reach(const JvUi *ui)
-{
-    int last = (ui->gtop + JV_UI_ROWS) * JV_UI_COLS - 1;
-    return last > ui->gcur ? last : ui->gcur;
-}
-
-static int grid_slots(const JvUi *ui)
-{
-    int left = item_count(ui->core) - ui->gtop * JV_UI_COLS;
-    return left < 0 ? 0 : left > JV_UI_CELLS ? JV_UI_CELLS : left;
-}
-
 static int build_zones(JvUi *ui, UiZone z[UZ_ZONES])
 {
     const JvCore *c = ui->core;
@@ -286,7 +321,7 @@ static int build_zones(JvUi *ui, UiZone z[UZ_ZONES])
         break;
     }
     default:
-        if (is_grid(c)) { int n = grid_slots(ui); for (int i = 0; i < n; i++) zone_add(&z[Z_MAIN], L->cell[i], i); }
+        if (is_grid(c)) zone_add(&z[Z_MAIN], L->grid, 0);   /* one entry for the whole TileGrid: it takes the grid's keys and touch itself */
         else {
             z[Z_MAIN].lv = &ui->lv;
             if (c->screen == JV_SCR_LIST && c->kind == JV_K_SEARCH) zone_add(&z[Z_B2], L->sbtn, A_SEARCH);
@@ -322,8 +357,8 @@ static void begin_screen(JvUi *ui)
     ui->bar.has_back = c->screen != JV_SCR_SIGNIN && c->screen != JV_SCR_HOME;
     ui->bar.has_exit = true;
     top_bar_layout(&ui->bar);
-    ui->gtop = ui->gcur = 0;
-    ui->press_zone = ui->press_id = -1; ui->gdrag.active = false;
+    ui->press_zone = ui->press_id = -1;
+    if (is_grid(c)) { grid_setup(ui); ui->tg.active = true; }
     ui->detail_for[0] = '\0';
     ui->nlines = 0;
     if (c->screen == JV_SCR_SIGNIN) {
@@ -352,9 +387,8 @@ static void restore_view(JvUi *ui)
     if (cnt <= c->restore_cursor && more) return;
     ui->restore_pend = false;
     if (is_grid(c)) {
-        ui->gtop = c->restore_top / JV_UI_COLS;
-        ui->gcur = c->restore_cursor < cnt ? c->restore_cursor : (cnt > 0 ? cnt - 1 : 0);
-        if (ui->gtop * JV_UI_COLS >= cnt) ui->gtop = 0;
+        tg_sync(&ui->tg);
+        tg_set_view(&ui->tg, c->restore_top < cnt ? c->restore_top : 0, c->restore_cursor);   /* clamps the cursor */
     } else {
         lv_sync(&ui->lv);
         ui->lv.top = c->restore_top; ui->lv.cursor = c->restore_cursor; ui->lv.cursor_dragged = false;
@@ -432,11 +466,7 @@ static void act(JvUi *ui, int zone, int id, Pointer *ptr, JvEvent *out, int *n, 
         break;
     default:
         if (zone == Z_B2) do_search(ui, ptr, out, n, max);
-        else if (zone == Z_MAIN && is_grid(c)) {
-            int k = emit(out, n, max, JV_EV_ACTIVATE);
-            if (k >= 0) { out[k].i = ui->gtop * JV_UI_COLS + id; ui->gcur = out[k].i; }
-        }
-        break;
+        break;   /* the poster grid reports its own taps and activations (jv_ui_input) */
     }
 }
 
@@ -690,93 +720,54 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y);
         if (h == TB_BACK && ui->bar.has_back) { ui->press_zone = Z_BAR; ui->press_id = 0; }
         else if (h == TB_EXIT && ui->bar.has_exit) { ui->press_zone = Z_BAR; ui->press_id = 1; }
-        else for (int zi = Z_MAIN; zi < Z_N && ui->press_zone < 0; zi++)
+        else for (int zi = Z_MAIN; zi < Z_N && ui->press_zone < 0; zi++) if (!(zi == Z_MAIN && is_grid(c)))   /* the TileGrid hit-tests its own touch */
             for (int b = 0; b < z[zi].n; b++) if (in_rect(z[zi].r[b], ts->x, ts->y)) { ui->press_zone = zi; ui->press_id = z[zi].id[b]; break; }
-        if (is_grid(c) && ui->press_zone != Z_BAR) lv_drag_begin(&ui->gdrag, ts->y);
-        else ui->gdrag.active = false;
-    }
-    /* grid: a vertical drag scrolls whole rows under the finger. Past the dead zone the press is no tap (see the release), because a
-     * poster is taller than a swipe and the release would otherwise land in the poster the swipe began on. The next-page request
-     * below reads gtop through grid_reach, so a drag toward the end fetches like the arrows and the wheel. */
-    bool dragged = false;
-    if (is_grid(c) && ui->gdrag.active && (ts->pressed || ts->held || ts->released) && ui->L.cell[0].h > 0) {
-        int d = lv_drag_move_dz(&ui->gdrag, ts->y, ui->L.cell[0].h, lv_drag_deadzone());
-        dragged = ui->gdrag.dragging;
-        if (d) {
-            int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
-            int max_top = total_rows > JV_UI_ROWS ? total_rows - JV_UI_ROWS : 0;
-            int top = ui->gtop + d;
-            top = top < 0 ? 0 : top > max_top ? max_top : top;
-            if (top != ui->gtop) {
-                ui->gtop = top;
-                int cnt = grid_slots(ui);
-                if (ui->zf.id >= cnt) { UiZone z2[UZ_ZONES]; build_zones(ui, z2); uz_focus(&ui->zf, z2, Z_N, Z_MAIN, cnt - 1); }
-                ui->dirty = true;
-                build_zones(ui, z);
-            }
-        }
     }
     if (ts->released) {
         int pz = ui->press_zone, pid = ui->press_id;
         ui->press_zone = ui->press_id = -1;
-        ui->gdrag.active = false;
         bool hit = false;
-        if (dragged) { pz = -1; pid = -1; }
-        else if (pz == Z_BAR) { TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y); hit = h == (pid == 0 ? TB_BACK : TB_EXIT); }
+        if (pz == Z_BAR) { TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y); hit = h == (pid == 0 ? TB_BACK : TB_EXIT); }
         else if (pz >= Z_MAIN) for (int b = 0; b < z[pz].n; b++) if (z[pz].id[b] == pid && in_rect(z[pz].r[b], ts->x, ts->y)) hit = true;
         if (hit) { act(ui, pz, pid, ptr, out, &n, max); return n; }
-        if (is_grid(c) && !dragged) {   /* the scroll buttons */
-            int rows_total = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
-            if (in_rect(ui->L.gup, ts->x, ts->y) && ui->gtop > 0) { ui->gtop--; ui->dirty = true; }
-            if (in_rect(ui->L.gdn, ts->x, ts->y) && ui->gtop + JV_UI_ROWS < rows_total) { ui->gtop++; ui->dirty = true; }
-        }
     }
 
-    /* grid: the pad scrolls a row when it presses past the first or last visible row */
+    /* poster grid: the TileGrid owns its keys, wheel, drag and fling. It has the focus while the main zone does; the zone
+     * focus never sees an arrow or ACTION it consumed. Up/Left from the first row is an EDGE: focus goes to the top bar. */
     const InputState *zin = in;
     InputState kin;
-    if (is_grid(c) && in && ui->zf.zone == Z_MAIN && z[Z_MAIN].n > 0) {
-        int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
-        int slot = ui->zf.id < 0 ? 0 : ui->zf.id, row = slot / JV_UI_COLS;
-        int scroll = 0;
-        if (bs(in, BTN_ID_DOWN) && row == JV_UI_ROWS - 1 && ui->gtop + JV_UI_ROWS < total_rows) scroll = 1;
-        if (bs(in, BTN_ID_UP) && row == 0 && ui->gtop > 0) scroll = -1;
-        if (scroll) {
+    if (is_grid(c)) {
+        ui->tg.rect = ui->L.grid;
+        tg_sync(&ui->tg);
+        bool gfocus = ui->zf.zone == Z_MAIN;
+        ui->tg.active = gfocus;
+        ui->tg.ring_hidden = !ui->zf.shown;
+        if (in && gfocus) {
             kin = *in;
-            kin.buttons[BTN_ID_UP].pressed = kin.buttons[BTN_ID_DOWN].pressed = false;
+            static const int keys[] = { BTN_ID_UP, BTN_ID_DOWN, BTN_ID_LEFT, BTN_ID_RIGHT, BTN_ID_ACTION };
+            for (size_t k = 0; k < sizeof keys / sizeof keys[0]; k++) { kin.buttons[keys[k]].pressed = false; kin.buttons[keys[k]].repeat = false; }
             zin = &kin;
-            ui->gtop += scroll;
-            int cnt = grid_slots(ui);
-            if (slot >= cnt) { UiZone z2[UZ_ZONES]; build_zones(ui, z2); uz_focus(&ui->zf, z2, Z_N, Z_MAIN, cnt - 1); }
-            ui->dirty = true;
-            build_zones(ui, z);
         }
-    }
-
-    /* grid: Page Up/Down scroll a screen, the mouse wheel a row per detent (+ = up); the cursor keeps its slot */
-    if (is_grid(c) && in && z[Z_MAIN].n > 0) {
-        int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
-        int max_top = total_rows > JV_UI_ROWS ? total_rows - JV_UI_ROWS : 0;
-        int d = 0;
-        if (bp(in, BTN_ID_PGDN)) d += JV_UI_ROWS;
-        if (bp(in, BTN_ID_PGUP)) d -= JV_UI_ROWS;
-        d -= in->mouse_wheel;
-        int top = ui->gtop + d;
-        top = top < 0 ? 0 : top > max_top ? max_top : top;
-        if (top != ui->gtop) {
-            ui->gtop = top;
-            int cnt = grid_slots(ui);
-            if (ui->zf.id >= cnt) { UiZone z2[UZ_ZONES]; build_zones(ui, z2); uz_focus(&ui->zf, z2, Z_N, Z_MAIN, cnt - 1); }
-            ui->dirty = true;
-            build_zones(ui, z);
+        TgEvent ev = tg_input(&ui->tg, ts, in, now);
+        if (ev != TG_EV_NONE) ui->dirty = true;
+        if (ev == TG_EV_TAP || ev == TG_EV_ACTIVATE || ev == TG_EV_LONGPRESS) {   /* touch on a tile: the grid takes the focus */
+            if (ui->zf.zone != Z_MAIN) { build_zones(ui, z); uz_focus(&ui->zf, z, Z_N, Z_MAIN, 0); ui->zf.shown = false; }
         }
+        if (ev == TG_EV_ACTIVATE && ui->tg.cursor >= 0) {
+            int k = emit(out, &n, max, JV_EV_ACTIVATE);
+            if (k >= 0) out[k].i = ui->tg.cursor;
+        } else if (ev == TG_EV_EDGE && ui->tg.edge == UI_DIR_UP && (ui->bar.has_back || ui->bar.has_exit)) {
+            build_zones(ui, z);
+            uz_focus(&ui->zf, z, Z_N, Z_BAR, 0);
+            ui->zf.shown = true;
+        } else if (ev == TG_EV_NEED_MORE) emit(out, &n, max, JV_EV_NEED_MORE);   /* same dedupe as before: the core's pending / busy conditions in tgs_more */
+        if (tg_needs_frames(&ui->tg)) ui->dirty = true;
     }
 
     UzOut zo;
     uz_input(&ui->zf, z, Z_N, zin, ts->pressed, &zo);
     if (zo.moved) ui->dirty = true;
     if (zo.back && c->screen != JV_SCR_HOME && c->screen != JV_SCR_SIGNIN) emit(out, &n, max, JV_EV_BACK);
-    if (is_grid(c) && ui->zf.zone == Z_MAIN && ui->zf.id >= 0 && ui->zf.id < grid_slots(ui)) ui->gcur = ui->gtop * JV_UI_COLS + ui->zf.id;
 
     if (lv_screen(c)) {
         ui->lv.active = ui->zf.zone == Z_MAIN;
@@ -795,9 +786,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         if (c->screen != JV_SCR_CAST && c->screen != JV_SCR_DETAILS && c->list && ui->zf.zone == Z_MAIN && src_count(ui) > 0 &&
             ui->lv.cursor >= src_count(ui) - 6 && src_count(ui) < c->list->total && !c->list->full && !c->list->pending && !c->busy)
             emit(out, &n, max, JV_EV_NEED_MORE);
-    } else if (is_grid(c) && c->list && grid_reach(ui) >= item_count(c) - 2 * JV_UI_COLS && item_count(c) > 0 &&
-               item_count(c) < c->list->total && !c->list->full && !c->list->pending && !c->busy)
-        emit(out, &n, max, JV_EV_NEED_MORE);
+    }
 
     if (zo.activate >= 0 && !(ts->released && n)) act(ui, ui->zf.zone, zo.activate, ptr, out, &n, max);
     return n;
@@ -853,26 +842,10 @@ static void draw_banner(JvUi *ui)
 
 static void draw_grid(JvUi *ui)
 {
-    const JvCore *c = ui->core;
-    int n = grid_slots(ui);
-    for (int i = 0; i < n; i++) {
-        UiRect r = ui->L.cell[i];
-        const JvItem *it = &c->list->items[ui->gtop * JV_UI_COLS + i];
-        const char *id, *tag;
-        jv_item_art(it, &id, &tag);
-        UiRect box = { r.x + (r.w - JV_UI_ART_GRID) / 2, r.y + 4, JV_UI_ART_GRID, JV_UI_ART_GRID };
-        const LvIcon *ic = NULL;
-        if (id[0] && ui->art_grid) { jf_art_request_ex(ui->art_grid, id, tag); ic = jf_art_get_ex(ui->art_grid, id, tag); }
-        blit_box(ui, ic, box);
-        char t[40];
-        lv_fit(t, sizeof t, it->b.name, r.w - 8, 1);
-        fb_draw_text(ui->fb, r.x + 4, box.y + box.h + 6, t, COLOR_WHITE, 1);
-        if (it->b.year > 0) { char y[16]; snprintf(y, sizeof y, "%d", it->b.year); fb_draw_text(ui->fb, r.x + 4, box.y + box.h + 18, y, DIM, 1); }
-        if (it->b.position_s > 0) fb_draw_text(ui->fb, box.x + 4, box.y + box.h - 12, ">", RING, 1);
-        if (ui->zf.shown && ui->zf.zone == Z_MAIN && ui->zf.id == i) ring(ui, (UiRect){ box.x, box.y, box.w, box.h });
-    }
-    draw_btn(ui, ui->L.gup, "^", 2, BTN_BG);
-    draw_btn(ui, ui->L.gdn, "v", 2, BTN_BG);
+    tg_sync(&ui->tg);
+    ui->tg.active = ui->zf.zone == Z_MAIN;
+    ui->tg.ring_hidden = !ui->zf.shown;
+    tg_draw(ui->fb, &ui->tg, ui->core->busy ? "" : "NO ITEMS");
 }
 
 static void trk_label(const JvCore *c, bool audio, char *out, size_t cap)
@@ -1029,7 +1002,6 @@ void jv_ui_draw(JvUi *ui)
     case JV_SCR_DETAILS: draw_details(ui); break;
     default:
         if (is_grid(c)) {
-            if (!item_count(c)) fb_draw_text(fb, L->list.x + 8, L->list.y + 8, c->busy ? "" : "NO ITEMS", DIM, 2);
             draw_grid(ui);
         } else {
             lv_sync(&ui->lv);
@@ -1095,6 +1067,7 @@ void jv_ui_relayout(JvUi *ui)
     JvExtents e;
     jv_ui_extents_live(&e);
     jv_ui_layout(&ui->L, &e);
+    if (is_grid(ui->core)) { int top = tg_top_index(&ui->tg), cur = ui->tg.cursor; grid_setup(ui); tg_sync(&ui->tg); tg_set_view(&ui->tg, top, cur); }
     ui->lv.rect = ui->L.list;   /* the next screen change sets it again; this keeps a list that is on screen consistent */
     ui->dirty = ui->bands_dirty = true;
 }
