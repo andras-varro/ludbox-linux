@@ -33,3 +33,11 @@ lib/modules/6.12.61-v7/*	linux-rpi
 */libasound_module_*_bluealsa.so	bluez-alsa
 opt/*/*	arca
 usr/local/bin/*	arca
+*/fceumm_libretro.so	retro-fceumm
+*/picodrive_libretro.so	retro-picodrive
+*/uae4arm_libretro.so	retro-uae4arm
+*/pcsx_rearmed_libretro.so	retro-pcsx_rearmed
+*/snes9x2002_libretro.so	retro-snes9x2002
+*/snes9x2002_noasm_libretro.so	retro-snes9x2002-noasm
+*/mame2003_plus_libretro.so	retro-mame2003-plus
+*/dosbox_pure_libretro.so	retro-dosbox-pure

@@ -7,7 +7,7 @@
 #   release/       the three files release.sh writes outside --out, so run.sh can copy them:
 #                  ludbox-apps-<tag>.tar.gz, ludbox-update-rw20.tar.gz and its .sig (the .sig only
 #                  with a signing key, which is then required to exist)
-#   rootfs/        rootfs.tar and legal-info/ (Buildroot, rootfs/build-rootfs.sh)
+#   rootfs/        rootfs.tar, legal-info/ and build/packages-file-list.txt (Buildroot, rootfs/build-rootfs.sh; the source offer needs the list beside legal-info/)
 #   kernel/        RW20 kernel/build-image.sh output; vmlinux is never copied
 #   uboot/         MLO and u-boot.img (uboot/build.sh)
 #   image/         the RW20 card image (needs --privileged)
@@ -74,6 +74,9 @@ stage_rootfs() {
     mkdir -p "$OUT/rootfs"
     cp /build/br-rw-out/rootfs.tar "$OUT/rootfs/"
     cp -r /build/br-rw/legal-info "$OUT/rootfs/legal-info"
+    # the source offer needs build/packages-file-list.txt as a sibling of legal-info/ (make-source-offer.sh refuses without it)
+    mkdir -p "$OUT/rootfs/build"
+    cp /build/br-rw/build/packages-file-list.txt "$OUT/rootfs/build/packages-file-list.txt"
 }
 stage_kernel() {
     log "kernel: build-image.sh"

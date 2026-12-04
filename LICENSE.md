@@ -134,9 +134,9 @@ multiarch, so each component builds its own copies
 is that *nothing here is redistributed as source by this repository* — the obligations attach to the
 **binaries** a release publishes, which is the next section.
 
-**The libretro emulator cores are built and never distributed.** `retro/build-cores.sh` builds each from a
+**The libretro emulator cores on an image are offered as source** (`rootfs/make-source-offer.sh`, `retro/` in the offer). `retro/build-cores.sh` builds each from a
 pinned upstream commit, and `retro/build-and-deploy.sh` copies the `.so` files to a unit's data partition;
-neither an image nor a release carries a core. Each core's licence, read at its pin, is in the
+an image carries every core except the `IMAGE_EXCLUDE` three (VICE, Fuse, ep128emu, below). Each core's licence, read at its pin, is in the
 [candidate cores table](retro/README.md#3-content-and-licensing-policy-operator-rule): GPL, or a non-commercial
 licence named there (MAME 2003-Plus, Snes9x, PicoDrive), which this non-commercial project accepts. **uae4arm is
 taken as GPL-2.0-or-later, by assumption (operator, 2026-10-29).** The repository has no `COPYING`; 27 of its

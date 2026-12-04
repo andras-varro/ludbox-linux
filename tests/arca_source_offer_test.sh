@@ -259,6 +259,45 @@ if [ "$rc" = 0 ] && grep -q -- '--legal-info' "$T/out" && grep -q -- '--source-t
 if grep -qF 'licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL"' "$MCI"; then
     ok "F12 the p3 fill calls it with the legal-info tree, the tag and the URL"; else bad "F12 fill does not call licence_docs_install with its arguments"; fi
 
+# ── G ───────────────────────────────────────────────────────────────────────
+# libretro cores: every core the image ships needs its source rows, and the real tables must agree
+# shellcheck source=../rootfs/check-source-offer.sh
+. "$CSO"
+# retro_offer <dir>: the miniature offer, plus one shipped core (zzcore) described in the repo archive
+retro_offer() {
+    local o="$1" r="$1.repo/arca-t"
+    build_offer "$o"
+    mkdir -p "$r/retro/systems"
+    printf '%s\n' 'declare -A CORE_URL=(' '    [zz-core]=https://example.invalid/zz' ')' \
+        'declare -A CORE_COMMIT=(' "    [zz-core]=$H40" ')' 'declare -A CORE_SO=(' '    [zz-core]=zz_core_libretro.so' ')' >"$r/retro/build-cores.sh"
+    printf '%s\n' 'IMAGE_EXCLUDE=(' '    "vice:vice_libretro.so:"' ')' >"$r/retro/build-and-deploy.sh"
+    printf 'core=zz_core_libretro.so\n' >"$r/retro/systems/zz.sys"
+    printf '%s\t%s\n' '*/zz_core_libretro.so' retro-zz-core >>"$r/rootfs/source-map.tsv"
+    ( cd "$o.repo" && tar -cf - arca-t | xz -6 >"$o/repo/arca-t.tar.xz" )
+    mkdir -p "$o/retro"; echo zz-src >"$o/retro/zz.tar.xz"; echo "$H40" >"$o/retro/zz-core.COMMIT"
+    sed -i "s|^\(arca,1,GPL,bins,repo/arca-t.tar.xz,http://x,\)[0-9a-f]*|\1$(sha "$o/repo/arca-t.tar.xz")|; s|^\(buildroot,1,GPL,bins,repo/arca-t.tar.xz,http://x,\)[0-9a-f]*|\1$(sha "$o/repo/arca-t.tar.xz")|" "$o/SOURCES.csv"
+    printf '%s\n' "retro-zz-core,1,GPL,zz.so,retro/zz.tar.xz,http://x,$(sha "$o/retro/zz.tar.xz"),none:" \
+        "retro-zz-core-commit,1,-,c,retro/zz-core.COMMIT,http://x,$(sha "$o/retro/zz-core.COMMIT"),content:retro/build-cores.sh:[zz-core]=" >>"$o/SOURCES.csv"
+}
+rm -rf "$T/o" "$T/o.repo"; retro_offer "$T/o"
+expect "G1 an offer holding the shipped core's rows passes" 0 "$(run "$T/o")" "retro cores: 1 shipped"
+rm -rf "$T/o" "$T/o.repo"; retro_offer "$T/o"; sed -i '/^retro-zz-core,/d' "$T/o/SOURCES.csv"
+expect "G2 a shipped core missing from the offer fails (negative control)" 1 "$(run "$T/o")" "no row retro-zz-core in SOURCES.csv"
+rm -rf "$T/o" "$T/o.repo"; retro_offer "$T/o"; sed -i 's|^\(retro-zz-core-commit.*content:retro/build-cores.sh:\)\[zz-core\]=|\1[nope]=|' "$T/o/SOURCES.csv"
+expect "G3 a core whose pin the build table does not hold fails" 1 "$(run "$T/o")" "retro-zz-core-commit"
+n="$(retro_shipped_cores "$REPO_DIR" | wc -l)"
+if [ "$n" = 8 ]; then ok "G4 the real tree ships 8 cores"; else bad "G4 retro_shipped_cores found $n cores, not 8"; fi
+miss=0
+while IFS=$'\t' read -r cid cso _ _; do
+    grep -q -P "^\*/$cso\tretro-$cid\$" "$REPO_DIR/rootfs/source-map.tsv" || { miss=$((miss+1)); echo "no map row: $cid"; }
+done < <(retro_shipped_cores "$REPO_DIR")
+if [ "$miss" = 0 ] && [ "$n" -gt 0 ]; then ok "G5 every shipped core's .so has a rootfs/source-map.tsv row"; else bad "G5 $miss shipped cores unmapped"; fi
+# make-source-offer.sh needs real caches before it reaches the package-list step, so it is read as text
+# shellcheck disable=SC2016
+if grep -qF 'packages-file-list.txt" ] || BR_FILELIST=""' "$MSO"; then bad "G6 make-source-offer.sh still ignores a missing package list"
+elif grep -q '^\[ -f "\$BR_FILELIST" \] || die' "$MSO"; then ok "G6 make-source-offer.sh refuses when build/packages-file-list.txt is missing"
+else bad "G6 no refusal for the package list found"; fi
+
 total=$((pass+fail))
 echo ""
 echo "  $pass passed, $fail failed, $total total"

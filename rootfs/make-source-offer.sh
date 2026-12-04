@@ -40,9 +40,9 @@ card image that is not our own code (our own code is the repo archive inside it)
   --tag <tag>             release tag the image is published under (required)
   --out <dir>             where to write; must be outside the repository (required)
   --rootfs-build <dir>    Buildroot output tree (default ~/br-rw)
-  --legal-info-dir <dir>  use an existing legal-info tree instead of running
+  --legal-info-dir <dir>  use an existing legal-info tree (build/packages-file-list.txt must sit beside it) instead of running
                           'make legal-info' (default <rootfs-build>/legal-info after a run)
-  --cache <dir>           download cache for the Ubuntu glibc source (default ~/ludbox-source-cache)
+  --cache <dir>           download cache for the Ubuntu glibc source and the libretro core clones (default ~/ludbox-source-cache)
   --uboot-src <dir>       U-Boot git checkout holding the tag (default ~/rw-uboot-build/u-boot-clone)
   --scummvm-src <dir>     ScummVM git tree at the pinned commit (default <repo>/scummvm)
   --rev <commit>          commit whose tree is archived (default HEAD); a tag predating a fix to
@@ -158,7 +158,7 @@ if [ -z "$LEGAL" ]; then
 fi
 [ -f "$LEGAL/manifest.csv" ] || die "$LEGAL/manifest.csv missing"
 BR_FILELIST="$(dirname "$LEGAL")/build/packages-file-list.txt"
-[ -f "$BR_FILELIST" ] || BR_FILELIST=""
+[ -f "$BR_FILELIST" ] || die "$BR_FILELIST is missing: Buildroot's build/packages-file-list.txt must sit beside legal-info/ (without it the check cannot map the image's programs to packages). Export it with the legal-info tree, e.g. from the Docker volume arca-br: docker run --rm -v arca-br:/b -v <dir>:/o alpine sh -c 'mkdir -p /o/build && cp /b/build/packages-file-list.txt /o/build/'"
 
 # ── assemble ────────────────────────────────────────────────────────────────
 NAME="${PRODUCT_STEM}-source-${TAG}"
@@ -166,7 +166,7 @@ NAME="${PRODUCT_STEM}-source-${TAG}"
 [ "$DIRTY" -eq 0 ] || NAME="${NAME}-dev"
 STAGE="$OUT_ABS/$NAME"
 rm -rf "$STAGE" "$OUT_ABS/$NAME.tar" "$OUT_ABS/$NAME.tar.sha256"
-mkdir -p "$STAGE"/{repo,buildroot,kernel,uboot,scummvm,vnc_client,bluetooth,native_apps,scummvm-deps,host-libc,licenses}
+mkdir -p "$STAGE"/{repo,buildroot,kernel,uboot,scummvm,vnc_client,bluetooth,native_apps,scummvm-deps,host-libc,licenses,retro}
 CSV="$STAGE/SOURCES.csv"
 echo "component,version,licence,binaries,member,url,sha256,pin" >"$CSV"
 
@@ -225,7 +225,7 @@ add "buildroot" "$BR_VERSION" "GPL-2.0-or-later;mixed" "build system of the root
     "$BR_TARBALL" "grep:rootfs/build-rootfs.sh:BR_SHA256="
 cp -a "$LEGAL" "$STAGE/buildroot/legal-info"
 rm -rf "$STAGE/buildroot/legal-info/host-sources" "$STAGE/buildroot/legal-info/host-licenses" "$STAGE/buildroot/legal-info/host-manifest.csv"
-[ -z "$BR_FILELIST" ] || cp "$BR_FILELIST" "$STAGE/buildroot/packages-file-list.txt"
+cp "$BR_FILELIST" "$STAGE/buildroot/packages-file-list.txt"
 # The kernel tarball is shipped once, under kernel/; the legal-info copy becomes a pointer.
 # (A Pi offer carries no 7.3.4 tarball under kernel/, so its legal-info copy stays.)
 for d in "$STAGE"/buildroot/legal-info/sources/linux-headers-*; do
@@ -337,6 +337,55 @@ add "glibc-host-dsc" "$UBUNTU_GLIBC_VERSION" "$GL" "$GB" "host-libc/glibc_${UBUN
     "${UBUNTU_GLIBC_BASE}/glibc_${UBUNTU_GLIBC_VERSION}.dsc" "$CACHE/glibc_${UBUNTU_GLIBC_VERSION}.dsc" \
     "grep:rootfs/make-source-offer.sh:UBUNTU_GLIBC_DSC_SHA256="
 
+# The libretro cores on the image (retro/build-cores.sh pins each; which of them ship is
+# retro_shipped_cores, check-source-offer.sh). Each is cloned here at its pin into the download
+# cache, never into a build tree, and archived without .git; the patch that the build applies is
+# retro/patches/<id>.patch in the repo archive. Licences as read at the pins (retro/README.md).
+info "libretro cores"
+retro_licence() {
+    case "$1" in
+        fceumm|pcsx_rearmed) echo "GPL-2.0-only" ;;
+        uae4arm) echo "GPL-2.0-or-later;AROS-Public-License (aros.rom)" ;;
+        dosbox-pure) echo "GPL-2.0-or-later" ;;
+        mame2003-plus) echo "MAME-classic-non-commercial" ;;
+        snes9x2002|snes9x2002-noasm) echo "Snes9x-non-commercial" ;;
+        picodrive) echo "PicoDrive-non-commercial" ;;
+        *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
+    esac
+}
+RETRO_N=0
+while IFS=$'\t' read -r rid rso rcommit rurl; do
+    [ -n "$rid" ] || continue
+    if [ -z "$rcommit" ] || [ -z "$rurl" ]; then die "retro/build-cores.sh pins no commit or URL for $rid"; fi
+    RETRO_N=$((RETRO_N + 1))
+    rname="$(basename "$rurl")"
+    rmember="retro/${rname}-${rcommit}.tar.xz"
+    if [ ! -f "$STAGE/$rmember" ]; then
+        rsrc="$CACHE/retro-src/${rname}-${rcommit}"
+        if [ ! -d "$rsrc/.git" ]; then
+            info "$rid: cloning $rurl"
+            rm -rf "$rsrc"; mkdir -p "$(dirname "$rsrc")"
+            git clone -q "$rurl" "$rsrc" || die "$rid: cannot clone $rurl"
+        fi
+        git -C "$rsrc" cat-file -e "${rcommit}^{commit}" 2>/dev/null || git -C "$rsrc" fetch -q origin
+        git -C "$rsrc" checkout -f -q "$rcommit" || die "$rid: $rcommit is not in $rurl"
+        git -C "$rsrc" clean -fdxq
+        [ "$(git -C "$rsrc" rev-parse HEAD)" = "$rcommit" ] || die "$rid: HEAD is not $rcommit"
+        # picodrive carries its Cyclone, libchdr, emu2413, dr_libs and libpicofe submodules; the
+        # build runs 'git submodule update --init --recursive' too.
+        git -C "$rsrc" submodule update --init --recursive -q || die "$rid: submodule update failed"
+        git -C "$rsrc" submodule foreach --recursive -q 'git clean -ffdxq'
+        rtime="$(git -C "$rsrc" log -1 --format=%ct "$rcommit")"
+        ( cd "$rsrc" && tar "${TAR_OWNER[@]}" --sort=name --mtime="@$rtime" --exclude=.git \
+              --transform "s|^\./|${rname}-${rcommit}/|" -cf - . ) | xz -T0 -6 >"$STAGE/$rmember"
+    fi
+    add_made "retro-$rid" "$rcommit" "$(retro_licence "$rid")" "$rso" "$rmember" "$rurl" "none:"
+    echo "$rcommit" >"$STAGE/retro/${rid}.COMMIT"
+    add_made "retro-$rid-commit" "$rcommit" "-" "the git commit of the tree" "retro/${rid}.COMMIT" "$rurl" \
+        "content:retro/build-cores.sh:[${rid}]="
+done < <(retro_shipped_cores "$REPO")
+[ "$RETRO_N" -gt 0 ] || die "retro_shipped_cores found no shipped core in $REPO/retro"
+
 info "licence texts"
 # Notices that must travel with binaries whose source we are not obliged to offer.
 cp "$REPO/kernel/3rdparty/realtek/bluetooth/LICENCE.rtlwifi_firmware.txt" "$STAGE/licenses/LICENCE.rtlwifi_firmware.txt"
@@ -409,6 +458,8 @@ Finding the source of a program on the card
  scummvm/      ScummVM at the pinned commit; our backend and configure.patch are in repo/
                (scummvm-arca/backend-files).
  vnc_client/ bluetooth/ native_apps/ scummvm-deps/   the libraries those programs link.
+ retro/        the libretro emulator cores on the image, each at its pinned upstream commit (the
+               build patches are retro/patches in repo/); SOURCES.csv names each one's licence.
  host-libc/    the Ubuntu glibc source: the host cross-toolchain links its static libc.a into
                vnc_client, which is therefore an LGPL-covered binary.
  repo/         our own code (native apps, launcher, build and deploy scripts, rootfs/ external
