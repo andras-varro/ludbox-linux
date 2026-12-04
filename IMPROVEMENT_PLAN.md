@@ -79,8 +79,10 @@ an address or interface change keeps the unit reachable without a reboot.
 
 Scrolling down fast: after a while the grid will not go further down, the top-left tile flickers a poster and the other
 tiles load none; scrolling up a long way recovers it, after which it moves one screen at a time. Also wanted: PgDn and
-mouse-wheel scrolling, here and in the other apps' lists. **Done when** fast scrolling reaches the end with posters
-loading, and PgDn and the wheel scroll every list.
+mouse-wheel scrolling, here and in the other apps' lists. The list cap (now 3000, `jv_core.h`) is fixed; operator
+2026-12-04: a swipe moves about one row, with no free rolling (the drag steps `gtop` by whole rows, `jv_ui.c`, and there
+is no fling). **Done when** fast scrolling reaches the end with posters loading, a swipe rolls freely and keeps rolling
+after release, and PgDn and the wheel scroll every list; F171 is the intended route.
 
 ### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
 
@@ -93,6 +95,27 @@ shipped core at its pin with `source-map.tsv` rows, and the built-in check passe
 When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`, `make-source-offer.sh` leaves it out
 without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
 instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
+
+### B94. Ludkino on the RW20: every film plays a black screen with the libavcodec decoder — open, confirmed 2026-12-04
+
+The RW20 software path moved from pl_mpeg to libavcodec (FFmpeg 6.1.2 static, LGPL: `native_apps/build-ffmpeg.sh`,
+`jfvideo/vid_dec_lavc.c`; request 800x480 MPEG-1/MP2 at 2.5 Mbit/s, `jfvideo/jv_url.h`; 1:1 draw, `jfvideo/vid_plan.c`).
+On the RW20 test unit the stream request returns 200, then `ludkino.log` has no `player:` line and no error (measured); the path fails
+silently. swscale's NEON store needs a 16-byte-aligned frame ring (`vid_ring.c`, a SIGBUS without it). **Done when** a film
+plays with picture and sound on the RW20, every lavc open/probe failure logs a line, the `player:` stats and CPU are recorded,
+and the docs that still describe the RW20 stream as 400 wide (`boards/rpi4/README.md`, `boards/rw20/SYSTEM.md`,
+`native_apps/CLAUDE.md` video section) and `make-source-offer.sh` (an FFmpeg row) match.
+
+### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall about once a minute — open, confirmed 2026-12-03
+
+Hardware-decoded playback. The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
+236 of 240 frames shown per 10 s and an A/V error near 112 ms. **Done when** the present/consumer side of
+`jfvideo/vid_player.c` is instrumented over a ten-minute run, the cause is named, and the stall is gone.
+
+### B96. The native_apps build is not at zero warnings — open, measured 2026-12-03
+
+`native_apps/CLAUDE.md` says it is; the build prints pre-existing `-Wformat-truncation` warnings (`log_sources`, `arca_tap`,
+`file_manager`, `jf_ui`, `jf_core`, `jv_ui`, `retro_*`). **Done when** `build-and-deploy.sh` prints none.
 
 ---
 
@@ -108,6 +131,36 @@ Two package kinds: a ready-to-use generic card image (`.img`) and a bundle updat
 (per component), and the upstream it fetches from is configurable (today `deploy-all.sh --from-release` fixes one). A bundle-based
 update normally avoids reflashing, so the unit keeps its host keys. **Done when** a unit updates from a bundle with only the changed
 components installed, from a configured upstream.
+
+Operator 2026-12-04, three more parts, in this order:
+
+1. **Pi 3 and Pi 4 updates.** The device side already picks its asset by board: `device-files/arca-update` `board()` reads
+   `/proc/device-tree/compatible` and asks for `<stem>-update-rw20` or `-rpi4` (a Pi 3 also maps to `rpi4`). The gap is
+   `release.sh`, which builds and signs only `UPDATE_BOARD=rw20`. Build, sign and publish one asset per board, each with
+   that board's provision groups (`arca_provision_board_groups`); a board-specific step goes in the asset's own plan.
+2. **Kernel and deeper system parts**, with a way back: the RW20's U-Boot fallback kernel and the Pi's `tryboot`
+   (boot the new kernel once, commit only after it comes up). Not designed.
+3. **Hybrid update signing, Ed25519 plus ML-DSA**, both required to verify, through OpenSSL (no own cryptography, no
+   separate library); today `native_apps/update/arca_sigtool.c` is Ed25519 only. Needs an OpenSSL with ML-DSA (3.5+) on the
+   device and on the signing host: check the Buildroot version. TLS and SSH key exchange get post-quantum groups by keeping
+   OpenSSL and OpenSSH current.
+
+### F171. One shared tile grid for posters and thumbnails — open, operator request 2026-12-04
+
+Ludkino's poster grid (`jfvideo/jv_ui.c`) and the Pictures library (`frame/frame.c` `library_grid`, its own paged
+four-column grid that acts at the release point only, so a swipe opens a picture) are two copies of one control. Build
+`common/tile_grid.c` beside `icon_grid.c`: a pure model plus draw like `list_view`, a source with count/cell/image/has-more,
+events changed/tap/activate/need-more/long-press, touch through `LvDrag` and the `IconGridGesture` rule (a swipe never
+activates), pixel scrolling that follows the finger with fling (B90), central key repeat, and a scroll or paged mode the
+**app** picks at init (not a user setting). Ludkino and Pictures move first; the launcher and Control Panel home move onto
+the paged mode later. **Done when** both apps use it, a swipe rolls freely and never opens a tile, and host tests cover
+the gesture and both modes.
+
+### F172. Ludkino picks its decoder by capability, not by board name — open, operator request 2026-12-04
+
+Today `jfvideo/jfvideo.c` sets `cfg.lavc = !cfg.hw && board_profile() != BOARD_RPI4`, and the requested stream size is
+per board (`jfvideo/jv_url.h`). **Done when** a V4L2 memory-to-memory decoder that is present is used, libavcodec is the
+fallback on any board, and the stream request follows the screen and the chosen decoder.
 
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
@@ -159,6 +212,17 @@ close can fail the gate on unrelated documentation.** Narrow the scan rather tha
 on a line that also carries a key-binding marker (`Ctrl+`, `Alt+`, `Shift+`), or one inside a two-column
 key table, is not a citation. ⚠️ Needs a control in both directions — a real bare citation must still fire,
 and it must fire in a file of the same kind, or the scan goes blind where it used to see.
+
+### C20. Shared controls: fold the per-app tuning into the widgets — open, read-only audit 2026-12-04
+
+The same tuning is repeated around the shared controls; each becomes a widget option or helper: (1) the list focus glue
+(`active`, `ring_hidden`, `tap2_any` set by hand per zone, seven sites in five apps; retro_picker's ring never hides) into
+one helper or `uz_input`; (2) JUMP as activate behind a `list_view` option, deleting Control Panel's `cp_list_fold_keys` and
+the Pictures workaround; (3) tap-able page arrows owned by `list_view`, replacing the own up/down buttons in three Control
+Panel pages and Ludkino; (4) top-bar helpers (touch, the clock tick, adding it as a zone), repeated in six apps;
+(5) one `icon_grid_touch` call for the launcher and Control Panel home; (6) `lv_mark_set` for Ludfin and Backup.
+Row content, the Files mark keys, two-pane switching and Control Panel's focus model stay in the apps. **Done when** each
+is in the widget and no app keeps a copy.
 
 ---
 
