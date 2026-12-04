@@ -5,8 +5,10 @@
  *
  *   A  a missing folder (whose parent exists) is created and is a directory
  *   B  a folder that already exists is not an error and keeps its content
- *   C  a missing parent is not created: the call fails and says why (errno)
+ *   C  missing parents are created too (mkdir -p): the default <data>/retro/saves needs <data>/retro as well
  *   D  a path that is a regular file fails with ENOTDIR
+ *   E  a regular file in the middle of the path fails with ENOTDIR
+ *   F  a trailing slash is accepted
  */
 #include "retro.h"
 
@@ -42,7 +44,7 @@ int main(void)
 
     snprintf(p, sizeof p, "%s/no/such/saves", root);
     errno = 0;
-    check(retro_ensure_dir(p) != 0 && errno == ENOENT, "C a missing parent is not created, errno ENOENT");
+    check(retro_ensure_dir(p) == 0 && stat(p, &st) == 0 && S_ISDIR(st.st_mode), "C missing parents are created too");
 
     snprintf(p, sizeof p, "%s/afile", root);
     f = fopen(p, "w");
@@ -51,6 +53,13 @@ int main(void)
     }
     errno = 0;
     check(retro_ensure_dir(p) != 0 && errno == ENOTDIR, "D a regular file at the path is an error, errno ENOTDIR");
+
+    snprintf(p, sizeof p, "%s/afile/saves", root);
+    errno = 0;
+    check(retro_ensure_dir(p) != 0 && errno == ENOTDIR, "E a regular file in the middle of the path is an error, errno ENOTDIR");
+
+    snprintf(p, sizeof p, "%s/slash/saves/", root);
+    check(retro_ensure_dir(p) == 0 && stat(p, &st) == 0 && S_ISDIR(st.st_mode), "F a trailing slash is accepted");
 
     snprintf(q, sizeof q, "rm -rf '%s'", root);
     if (system(q)) { }

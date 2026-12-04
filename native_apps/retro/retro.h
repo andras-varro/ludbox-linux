@@ -42,7 +42,7 @@ int  video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw,
  * subsystem present: overlay and fbdev as named, anything else (sw, none) is sw. Without it the
  * plane ioctls of sw and overlay do not exist, so every request is fbdev. */
 const char *video_resolve(const char *name, int omap_present);
-/* Creates the folder if it is missing (its parent must exist). 0 when it is now a directory, else -1 with errno set. */
+/* Creates the folder and any missing parents (mkdir -p). 0 when it is now a directory, else -1 with errno set. */
 int  retro_ensure_dir(const char *path);
 int  fb0_open(void);       /* shared: fd of /dev/fb0, 16bpp 2-page mode */
 void fb0_restore(void);
