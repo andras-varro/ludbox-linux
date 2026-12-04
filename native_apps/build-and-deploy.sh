@@ -356,7 +356,7 @@ $CC "${WARN[@]}" -O2 -I. arca_tap/arca_tap.c common/remote_tap.c "${COMMON_OBJ[@
 # arithmetic; whether two sounds are AUDIBLE as two, and whether the ~60 ms
 # minimum-tone rule survives a stream that is never reset, need an ear at the panel.
 step "31/40" "audio_mix_test"
-$CC "${WARN[@]}" -O2 -I. tests/audio_mix_test.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ui_focus.o -o build/audio_mix_test -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. tests/audio_mix_test.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ui_focus.o build/top_bar.o common/status_line.c control_panel/cpu_load.c -o build/audio_mix_test -lm "${AUDIO_LIBS[@]}"
 
 # The Monitor page's history daemon, started at boot by /etc/init.d/arcamond.
 # From common/ it links only hardware.c (+ config.c), for the over-temperature

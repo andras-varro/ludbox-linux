@@ -160,6 +160,17 @@
 #include "../common/pointer.h"
 #include "../common/ui_focus.h"
 #include "../common/focus_ring.h"
+#include "../common/top_bar.h"
+
+/* The common top bar (title "MIX BUS", the X exits).  Its periodic CPU/clock
+ * sampling is never started: top_bar_info_due() is not called, so the right-hand
+ * text stays empty and the worst-frame timing is not disturbed by a /proc read. */
+static TopBar   g_bar;
+/* Content starts this far under SCREEN_SAFE_TOP: the bar's height, its rule and
+ * the gap below it (TOP_BAR_GRID_RESERVE, the same reserve an icon grid takes).
+ * Set once in main() after fb_init()/touch_init(), before rows_layout(). */
+static int      g_hdr = 0;
+#define CONTENT_TOP  (SCREEN_SAFE_TOP + g_hdr)
 
 static volatile bool running = true;
 static void sig_handler(int s) { (void)s; running = false; }
@@ -350,7 +361,7 @@ static void row_geom(int count, int index, int gap, int *x, int *w)
  *      rather than silently rendered — a bottom row 6 px outside the touchable
  *      band looks completely normal on a screenshot.
  */
-#define ROWS_TOP       72   /* below the voice meter at SCREEN_SAFE_TOP+56, h 8 */
+#define ROWS_TOP       72   /* below the voice meter at CONTENT_TOP+56, h 8 */
 #define ROWS_BOTTOM_M   4   /* keep the last row off the very last safe pixel   */
 #define ROW_COUNT       5
 #define ROW_GAP_NOM    10
@@ -367,7 +378,7 @@ static void rows_layout(void)
     int nom = 0;
     for (int i = 0; i < ROW_COUNT; i++) { row_h[i] = row_nom_h[i]; nom += row_nom_h[i]; }
 
-    int avail = SCREEN_SAFE_HEIGHT - ROWS_TOP - ROWS_BOTTOM_M;
+    int avail = SCREEN_SAFE_HEIGHT - g_hdr - ROWS_TOP - ROWS_BOTTOM_M;
 
     row_gap = ROW_GAP_NOM;
     while (row_gap > ROW_GAP_MIN && nom + row_gap * (ROW_COUNT - 1) > avail) row_gap--;
@@ -381,7 +392,7 @@ static void rows_layout(void)
         over--;
     }
 
-    int y = SCREEN_SAFE_TOP + ROWS_TOP;
+    int y = CONTENT_TOP + ROWS_TOP;
     for (int i = 0; i < ROW_COUNT; i++) { row_y[i] = y; y += row_h[i] + row_gap; }
 
     /* The receipt.  `over` is the pixels the safe area could NOT absorb, so a
@@ -390,10 +401,10 @@ static void rows_layout(void)
                     "y=%d/%d/%d/%d/%d bottom=%d over=%d\n",
             SCREEN_SAFE_HEIGHT, avail, row_gap,
             row_h[0], row_h[1], row_h[2], row_h[3], row_h[4],
-            row_y[0] - SCREEN_SAFE_TOP, row_y[1] - SCREEN_SAFE_TOP,
-            row_y[2] - SCREEN_SAFE_TOP, row_y[3] - SCREEN_SAFE_TOP,
-            row_y[4] - SCREEN_SAFE_TOP,
-            row_y[4] + row_h[4] - SCREEN_SAFE_TOP, over);
+            row_y[0] - CONTENT_TOP, row_y[1] - CONTENT_TOP,
+            row_y[2] - CONTENT_TOP, row_y[3] - CONTENT_TOP,
+            row_y[4] - CONTENT_TOP,
+            row_y[4] + row_h[4] - CONTENT_TOP, over);
     if (over > 0)
         fprintf(stderr, "mix: ⚠ row 5 overflows the touch-safe area by %d px — "
                         "it is drawn but may not be pressable\n", over);
@@ -569,22 +580,20 @@ static void set_toggle_labels(Pad *limit_pad, Pad *level_pad, const Audio *audio
 #define MIX_BG  RGB(10, 12, 20)
 
 /* The readout band: everything above the pad rows that changes during play.
- * Its bottom is the voice meter's (SCREEN_SAFE_TOP+56, h 8) plus a margin that
+ * Its bottom is the voice meter's (CONTENT_TOP+56, h 8) plus a margin that
  * stays short of ROWS_TOP, so an in-place repaint can never touch a pad. */
-#define READOUT_BAND_BOTTOM  (SCREEN_SAFE_TOP + 66)
+#define READOUT_BAND_BOTTOM  (CONTENT_TOP + 66)
 
 /* Draw the readout band's contents into the back buffer — no clear, no present.
  * draw_screen() and present_readout() both call it, so the two paths cannot
  * show different text. */
 static void draw_readout(Framebuffer *fb, const View *v, int rate)
 {
-    /* Title and the two readout lines live in the visible band above the pads:
-     * they are read, never pressed.  INFO_X clears "MIX BUS" at scale 3 —
-     * 7 chars x 6 px x 3 plus the left margin — measured rather than guessed,
-     * because the first version overlapped and printed "4100 Hz". */
-    fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, SCREEN_VISIBLE_TOP + 4,
-                 "MIX BUS", RGB(255, 200, 80), 3);
-    int info_x = SCREEN_SAFE_LEFT + 8 + text_measure_width("MIX BUS", 3) + 12;
+    /* The readout lines live in the band under the top bar: they are read,
+     * never pressed. */
+    /* The readout's left edge is the content's.  INFO_X used to clear the title
+     * here; the title now belongs to the bar. */
+    int info_x = SCREEN_SAFE_LEFT + 4;
 
     /* ⚠️ The lead comes off the LIBRARY and carries its arithmetic with it, and
      * "not measured yet" is printed as such rather than as the header's request —
@@ -601,7 +610,7 @@ static void draw_readout(Framebuffer *fb, const View *v, int rate)
     char line[144];
     snprintf(line, sizeof(line), "%d Hz  %s  %d voices  worst frame %lu ms",
              rate, lead, AUDIO_MAX_VOICES, (unsigned long)v->max_gap);
-    fb_draw_text(fb, info_x, SCREEN_VISIBLE_TOP + 6,
+    fb_draw_text(fb, info_x, CONTENT_TOP + 0,
                  line, (lead_ms > 0 && v->max_gap > (uint32_t)lead_ms)
                        ? RGB(255, 180, 60) : RGB(130, 140, 160), 1);
 
@@ -616,21 +625,21 @@ static void draw_readout(Framebuffer *fb, const View *v, int rate)
              (unsigned long)v->starved, (unsigned long)v->lost,
              (unsigned long)v->dropped,
              v->music_on ? "ON wraps" : "off wraps", v->music_loops);
-    fb_draw_text(fb, info_x, SCREEN_VISIBLE_TOP + 20,
+    fb_draw_text(fb, info_x, CONTENT_TOP + 14,
                  line, (v->clipped || v->starved || v->lost)
                        ? RGB(255, 180, 60) : RGB(130, 200, 140), 1);
 
     if (v->last[0])
-        fb_draw_text(fb, info_x, SCREEN_VISIBLE_TOP + 34,
+        fb_draw_text(fb, info_x, CONTENT_TOP + 28,
                      v->last, RGB(160, 160, 200), 1);
 
     /* The system volume (VOL- / VOL+), not the per-voice ladder rung. */
     if (v->sysvol <= 0) snprintf(line, sizeof(line), "VOL MUTE");
     else snprintf(line, sizeof(line), "VOL %d/%d", v->sysvol, AUDIO_VOLUME_MAX);
-    fb_draw_text(fb, info_x, SCREEN_VISIBLE_TOP + 44, line, RGB(255, 200, 80), 1);
+    fb_draw_text(fb, info_x, CONTENT_TOP + 38, line, RGB(255, 200, 80), 1);
 
     /* Voice meter: one cell per slot, lit for as many as are sounding. */
-    int meter_y = SCREEN_SAFE_TOP + 56;
+    int meter_y = CONTENT_TOP + 56;
     for (int i = 0; i < AUDIO_MAX_VOICES; i++) {
         int cw = 22, cx = SCREEN_SAFE_LEFT + 4 + i * (cw + 4);
         uint32_t c = (i < v->voices) ? RGB(80, 230, 120) : RGB(35, 40, 50);
@@ -638,8 +647,7 @@ static void draw_readout(Framebuffer *fb, const View *v, int rate)
     }
 }
 
-static void draw_screen(Framebuffer *fb, Button *exit_btn, const View *v,
-                        int rate)
+static void draw_screen(Framebuffer *fb, const View *v, int rate)
 {
     fb_clear(fb, MIX_BG);
     draw_readout(fb, v, rate);
@@ -647,25 +655,31 @@ static void draw_screen(Framebuffer *fb, Button *exit_btn, const View *v,
         button_draw(fb, &pads[i].btn);
         if (g_focus == 1 + i) focus_ring_item(fb, &pads[i].btn);
     }
-    draw_exit_button(fb, exit_btn);
-    if (g_focus == 0) focus_ring_item(fb, exit_btn);
+    top_bar_draw(fb, &g_bar);
+    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_EXIT);
+}
+
+/* The bar alone: repainted after a focus move onto or off the X, and the only
+ * thing that paints the bar outside draw_screen().  Its rows are the bar's. */
+static void bar_present(Framebuffer *fb)
+{
+    top_bar_draw(fb, &g_bar);
+    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_EXIT);
+    present_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
+                 SCREEN_VISIBLE_WIDTH, g_bar.L.bottom + 1 - SCREEN_VISIBLE_TOP);
 }
 
 /* DRAW PAD's readout refresh: clear and redraw only the readout band in the back
- * buffer and copy that band to the panel — no fb_clear(), no fb_swap().  The EXIT
- * button sits top-right inside the band, so it is redrawn whole after the fill
- * (the part of it below the band is untouched in both buffers). */
-static void present_readout(Framebuffer *fb, Button *exit_btn, const View *v,
-                            int rate)
+ * buffer and copy that band to the panel — no fb_clear(), no fb_swap().  The band
+ * starts under the top bar (CONTENT_TOP), so the bar is never repainted here. */
+static void present_readout(Framebuffer *fb, const View *v, int rate)
 {
     uint32_t t0 = mono_us();
-    int h = READOUT_BAND_BOTTOM - SCREEN_VISIBLE_TOP;
-    fb_fill_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
+    int h = READOUT_BAND_BOTTOM - CONTENT_TOP;
+    fb_fill_rect(fb, SCREEN_VISIBLE_LEFT, CONTENT_TOP,
                  SCREEN_VISIBLE_WIDTH, h, MIX_BG);
     draw_readout(fb, v, rate);
-    draw_exit_button(fb, exit_btn);
-    if (g_focus == 0) focus_ring_item(fb, exit_btn);
-    present_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
+    present_rect(fb, SCREEN_VISIBLE_LEFT, CONTENT_TOP,
                  SCREEN_VISIBLE_WIDTH, h);
     note_pad_us(t0);
 }
@@ -739,10 +753,16 @@ int main(int argc, char *argv[])
     UiTap tap;
     memset(&tap, 0, sizeof tap);
 
-    Button exit_btn;
-    button_init_full(&exit_btn, LAYOUT_EXIT_BTN_X, SCREEN_SAFE_TOP + 4,
-                     BTN_EXIT_WIDTH, BTN_EXIT_HEIGHT, "",
-                     BTN_EXIT_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, 2);
+    /* The top bar: MIX BUS, and the X exits (no back).  Laid out after
+     * touch_init(), which the bar's geometry needs. */
+    top_bar_init(&g_bar, false, true);
+    g_bar.title = "MIX BUS";
+    g_bar.title_color = COLOR_WHITE;
+    g_bar.title_scale = 3;
+    g_bar.title_cut = false;
+    top_bar_layout(&g_bar);
+    g_hdr = TOP_BAR_GRID_RESERVE;
+    top_bar_receipt(&g_bar, "audio_mix_test");
 
     /* ── rows.  Everything is laid out from SCREEN_SAFE_*, so it is right on a
      * calibrated panel and unchanged on one whose reach has never been swept.
@@ -856,7 +876,7 @@ int main(int argc, char *argv[])
      * once from the very Button rectangles the hit-test and the painters use. */
     UiRect frects[MAX_PADS + 1];
     int    fcount = 0;
-    frects[fcount++] = (UiRect){ exit_btn.x, exit_btn.y, exit_btn.width, exit_btn.height };
+    frects[fcount++] = top_bar_ring_rect(&g_bar.L, TB_EXIT);
     for (int i = 0; i < pad_count; i++)
         frects[fcount++] = (UiRect){ pads[i].btn.x, pads[i].btn.y,
                                      pads[i].btn.width, pads[i].btn.height };
@@ -935,10 +955,7 @@ int main(int argc, char *argv[])
                     int idx = k ? g_focus : old;
                     if (idx < 0) continue;
                     if (idx == 0) {
-                        draw_exit_button(&fb, &exit_btn);
-                        if (g_focus == 0) focus_ring_item(&fb, &exit_btn);
-                        present_rect(&fb, exit_btn.x, exit_btn.y,
-                                     exit_btn.width, exit_btn.height);
+                        bar_present(&fb);
                     } else {
                         repaint_pad(&fb, &pads[idx - 1]);
                     }
@@ -957,7 +974,7 @@ int main(int argc, char *argv[])
         if (prev_now != 0 && (now - prev_now) > v.max_gap) v.max_gap = now - prev_now;
         prev_now = now;
 
-        if (button_check_tap(&exit_btn, &ts, now)) running = false;
+        if (button_check_tap(&g_bar.exit, &ts, now)) running = false;
 
         for (int i = 0; i < pad_count && running; i++) {
             if (!button_check_tap(&pads[i].btn, &ts, now)) continue;
@@ -1201,7 +1218,7 @@ int main(int argc, char *argv[])
         bool drew = needs_redraw || paint_readout;
         if (needs_redraw) {
             uint32_t t0 = mono_us();
-            draw_screen(&fb, &exit_btn, &v, audio.sample_rate);
+            draw_screen(&fb, &v, audio.sample_rate);
             fb_swap(&fb);
             pointer_invalidate(&g_ptr);   /* the frame has no arrow in it */
             uint32_t d = mono_us() - t0;
@@ -1211,7 +1228,7 @@ int main(int argc, char *argv[])
             readout_dirty = false;          /* the full frame carried it */
             shown_gap     = v.max_gap;
         } else if (paint_readout) {
-            present_readout(&fb, &exit_btn, &v, audio.sample_rate);
+            present_readout(&fb, &v, audio.sample_rate);
             readout_dirty = false;
             shown_gap     = v.max_gap;
         }
