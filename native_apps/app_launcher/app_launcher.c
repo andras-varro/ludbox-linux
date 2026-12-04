@@ -35,6 +35,7 @@
 #include "common/hardware.h"
 #include "common/config.h"
 #include "common/status_line.h"
+#include "common/update_trial.h"
 #include "common/top_bar.h"
 #include "common/product.h"
 #include "common/board.h"
@@ -90,8 +91,10 @@ static IconGrid grid;
 /* ── The power dialog behind the exit X ──────────────────────────────────────
  * Three stacked ModalDialog buttons.  No message line: with three buttons the
  * stack starts at the height ModalDialog draws a message, so one would collide. */
-enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2 };
+/* PWR_KEEP is the fourth button, present only while an update is on trial. */
+enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
 static ModalDialog power_dialog;
+static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
 static bool exit_pressed;        /* the current touch went down on the X */
 static int  power_press = -1;    /* dialog button the current touch went down on */
 static IconGridGesture home_gesture;   /* the touch that went down on the grid */
@@ -173,6 +176,7 @@ static bool status_refresh(Launcher *l, uint32_t now_ms, bool *info_only) {
     l->status_ctx.calibrated = (access("/etc/touch_calibration.conf", F_OK) == 0) ||
                                board_profile() == BOARD_RPI4;
     l->status_ctx.no_touch = !touch_present(&l->touch);
+    l->status_ctx.trial = update_trial_banner_wanted(update_trial_read());
     const StatusMsg *msg = status_msg_pick(&l->status_ctx);
 
     bool changed = text_changed || msg != l->msg;
@@ -389,6 +393,7 @@ static void draw_launcher(Launcher *l) {
 
     /* The dialog highlights its focused button itself, always. */
     modal_dialog_draw(&power_dialog, &l->fb);
+    modal_dialog_draw(&notice_dialog, &l->fb);
 
     fb_swap(&l->fb);
 }
@@ -452,7 +457,30 @@ static int handle_touch(Launcher *l, const TouchState *ts) {
 /*  Gamepad / keyboard navigation                                          */
 /* ════════════════════════════════════════════════════════════════════════ */
 
+/* Three buttons, or four while an update is on trial.  Keep is LAST so the
+ * three that always exist keep their indices (and so their actions), and the
+ * stacked column reads SHUT DOWN, REBOOT, CANCEL, KEEP UPDATE.  ("Keep update and
+ * reboot" is 22 glyphs, 264 px at text scale 2, in a 200 px button: it would
+ * overrun, so the label is the shorter one.) */
+static void power_dialog_setup(bool keep) {
+    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, keep ? 4 : 3);
+    modal_dialog_set_button(&power_dialog, PWR_SHUTDOWN, "SHUT DOWN", BTN_COLOR_DANGER, COLOR_WHITE);
+    modal_dialog_set_button(&power_dialog, PWR_REBOOT,   "REBOOT",    BTN_COLOR_WARNING, COLOR_WHITE);
+    modal_dialog_set_button(&power_dialog, PWR_CANCEL,   "CANCEL",    RGB(100, 100, 100), COLOR_WHITE);
+    if (keep)
+        modal_dialog_set_button(&power_dialog, PWR_KEEP, "KEEP UPDATE", BTN_COLOR_PRIMARY, COLOR_WHITE);
+}
+
+/* The one-button notice: the revert notice at start-up, a failed Keep. */
+static void show_notice(const char *text) {
+    modal_dialog_init(&notice_dialog, "UPDATE", text, 1);
+    modal_dialog_set_button(&notice_dialog, 0, "OK", RGB(100, 100, 100), COLOR_WHITE);
+    modal_dialog_set_focus(&notice_dialog, 0);
+    modal_dialog_show(&notice_dialog);
+}
+
 static void open_power_dialog(void) {
+    power_dialog_setup(update_trial_keep_wanted(update_trial_read()));
     modal_dialog_set_focus(&power_dialog, PWR_CANCEL);   /* the safe default */
     power_press = -1;
     modal_dialog_show(&power_dialog);
@@ -634,6 +662,10 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
 
 static void launch_message(Launcher *l, const char *fb_dev, const char *touch_dev) {
     if (!l->msg) return;
+    if (l->msg->exec[0] == '\0') {   /* the sentinel: Keep lives in the power dialog */
+        open_power_dialog();
+        return;
+    }
     AppEntry app;
     memset(&app, 0, sizeof(app));
     snprintf(app.name, sizeof(app.name), "%s", l->msg->text);
@@ -708,6 +740,15 @@ static void choose_power(Launcher *l, int idx) {
     power_press = -1;
     if (idx == PWR_SHUTDOWN || idx == PWR_REBOOT)
         execute_power_action(l, idx);
+    else if (idx == PWR_KEEP) {
+        int rc = system("/usr/sbin/arca-update keep");
+        if (rc != -1 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0) {
+            execute_power_action(l, PWR_REBOOT);
+        } else {
+            LOG_ERROR(&l->logger, "arca-update keep failed (rc=%d)", rc);
+            show_notice("Could not keep the update.");
+        }
+    }
 }
 
 static int power_button_at(int x, int y) {
@@ -826,10 +867,22 @@ int main(int argc, char *argv[]) {
 
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
-    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, 3);
-    modal_dialog_set_button(&power_dialog, PWR_SHUTDOWN, "SHUT DOWN", BTN_COLOR_DANGER, COLOR_WHITE);
-    modal_dialog_set_button(&power_dialog, PWR_REBOOT,   "REBOOT",    BTN_COLOR_WARNING, COLOR_WHITE);
-    modal_dialog_set_button(&power_dialog, PWR_CANCEL,   "CANCEL",    RGB(100, 100, 100), COLOR_WHITE);
+    power_dialog_setup(false);
+
+    /* A rollback leaves one sentence for us: show it once, then delete it.  The
+     * flag keeps it to once per process even if the unlink fails. */
+    {
+        static bool notice_done;
+        char notice[128];
+        if (!notice_done) {
+            notice_done = true;
+            if (update_trial_read_notice(notice, sizeof notice)) {
+                show_notice(notice);
+                if (!update_trial_remove_notice())
+                    LOG_WARN(&launcher.logger, "could not delete the revert notice");
+            }
+        }
+    }
 
     /* Scan for installed apps */
     int count = scan_apps(&launcher);
@@ -843,6 +896,7 @@ int main(int argc, char *argv[]) {
         int old_count    = launcher.app_count;
         bool old_dialog  = modal_dialog_is_active(&power_dialog);
         int  old_focus   = power_dialog.focus;
+        bool old_notice  = modal_dialog_is_active(&notice_dialog);
 
         /* Poll touch (non-blocking) */
         touch_poll(&launcher.touch);
@@ -892,7 +946,12 @@ int main(int argc, char *argv[]) {
                            nav, &ts);
         }
 
-        if (modal_dialog_is_active(&power_dialog)) {
+        if (modal_dialog_is_active(&notice_dialog)) {
+            /* The one-shot notice takes all input; any answer closes it. */
+            ModalDialogAction na = modal_dialog_input(&notice_dialog, &launcher.input, 0);
+            if (na == MODAL_ACTION_NONE)
+                modal_dialog_update(&notice_dialog, ts.x, ts.y, ts.pressed, now);
+        } else if (modal_dialog_is_active(&power_dialog)) {
             /* Closing it (or a failed command's screen) repaints via old_dialog. */
             handle_power_dialog(&launcher, &ts);
         } else {
@@ -938,7 +997,8 @@ int main(int argc, char *argv[]) {
         }
 
         /* Detect any visual state changes from input handling */
-        if (modal_dialog_is_active(&power_dialog) != old_dialog ||
+        if (modal_dialog_is_active(&notice_dialog) != old_notice ||
+            modal_dialog_is_active(&power_dialog) != old_dialog ||
             power_dialog.focus != old_focus ||
             launcher.focus.sel   != old_sel.sel   ||
             launcher.focus.shown != old_sel.shown ||

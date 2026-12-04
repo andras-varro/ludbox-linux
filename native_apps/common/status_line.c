@@ -4,12 +4,15 @@
 #include <stdio.h>
 
 static bool not_calibrated(const StatusCtx *ctx) { return !ctx->calibrated && !ctx->no_touch; }
+static bool update_trial_msg(const StatusCtx *ctx) { return ctx->trial; }
 
 /* The message table: first active entry wins, so order is priority.  Without
  * a calibration file the raw touch mapping is uncorrected, and the touch wizard
  * lives on control_panel's Input page. */
 static const StatusMsg messages[] = {
     { not_calibrated, "NOT CALIBRATED", "/opt/games/control_panel", "input" },
+    /* An empty exec is a sentinel: the launcher opens its power dialog (Keep) instead of running anything. */
+    { update_trial_msg, "UPDATE ON TRIAL: KEEP IT FROM THE POWER MENU", "", NULL },
 };
 
 const StatusMsg *status_msg_pick(const StatusCtx *ctx) {

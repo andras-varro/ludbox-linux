@@ -1,0 +1,101 @@
+/* Host-side regression for the update trial's state reader (common/update_trial.c).
+ *
+ *   cd native_apps && gcc -Wall -Wextra -I. -o build/update_trial_test \
+ *       tests/update_trial_test.c common/update_trial.c && ./build/update_trial_test
+ *
+ * What it asserts:
+ *   A  every state word parses; CR / LF / space / tab after it are ignored;
+ *      empty, unknown, a prefix of a word and NULL are TRIAL_NONE;
+ *   B  the state file is read from the directory the test hook names, and a
+ *      missing directory or file is TRIAL_NONE;
+ *   C  the banner and the Keep button are wanted for trial-passed and for no
+ *      other state;
+ *   D  the revert notice is read trimmed, an empty or absent one is "none",
+ *      and removing it works, twice (an absent file counts as removed).
+ */
+#include "common/update_trial.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static void put(const char *dir, const char *name, const char *text) {
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    FILE *f = fopen(p, "w");
+    if (!f) { fails++; printf("FAIL: cannot write %s\n", p); return; }
+    fputs(text, f);
+    fclose(f);
+}
+
+int main(void) {
+    /* A — parse */
+    static const struct { const char *w; UpdateTrialState s; } tab[] = {
+        { "installing", TRIAL_INSTALLING }, { "pending", TRIAL_PENDING },
+        { "trial-passed", TRIAL_PASSED }, { "kept", TRIAL_KEPT },
+        { "reverted", TRIAL_REVERTED }, { "revert-failed", TRIAL_REVERT_FAILED },
+    };
+    static const char *const tails[] = { "", "\n", "\r\n", " ", " \n", "\t\r\n" };
+    for (size_t i = 0; i < sizeof tab / sizeof tab[0]; i++)
+        for (size_t t = 0; t < sizeof tails / sizeof tails[0]; t++) {
+            char b[64];
+            snprintf(b, sizeof b, "%s%s", tab[i].w, tails[t]);
+            CHECK(update_trial_parse(b) == tab[i].s, "parse '%s' (tail %zu)", tab[i].w, t);
+        }
+    CHECK(update_trial_parse("") == TRIAL_NONE, "empty");
+    CHECK(update_trial_parse("\n") == TRIAL_NONE, "newline only");
+    CHECK(update_trial_parse("bogus\n") == TRIAL_NONE, "unknown");
+    CHECK(update_trial_parse("trial") == TRIAL_NONE, "prefix of a word");
+    CHECK(update_trial_parse("trial-passed-x") == TRIAL_NONE, "word plus suffix");
+    CHECK(update_trial_parse("Kept") == TRIAL_NONE, "case matters");
+    CHECK(update_trial_parse(NULL) == TRIAL_NONE, "NULL");
+
+    /* B — files */
+    char dir[] = "/tmp/update_trial_test_XXXXXX";
+    if (!mkdtemp(dir)) { printf("mkdtemp failed\n"); return 1; }
+    update_trial_set_dir(dir);
+    CHECK(update_trial_read() == TRIAL_NONE, "missing state file");
+    put(dir, "state", "trial-passed\n");
+    CHECK(update_trial_read() == TRIAL_PASSED, "state file trial-passed");
+    put(dir, "state", "reverted\r\n");
+    CHECK(update_trial_read() == TRIAL_REVERTED, "state file CRLF");
+    put(dir, "state", "");
+    CHECK(update_trial_read() == TRIAL_NONE, "empty state file");
+    update_trial_set_dir("/nonexistent/update-trial-dir");
+    CHECK(update_trial_read() == TRIAL_NONE, "missing directory");
+    update_trial_set_dir(dir);
+
+    /* C — predicates */
+    for (int s = TRIAL_NONE; s <= TRIAL_REVERT_FAILED; s++) {
+        bool want = (s == TRIAL_PASSED);
+        CHECK(update_trial_banner_wanted((UpdateTrialState)s) == want, "banner for state %d", s);
+        CHECK(update_trial_keep_wanted((UpdateTrialState)s) == want, "keep for state %d", s);
+    }
+
+    /* D — notice */
+    char buf[128];
+    CHECK(!update_trial_read_notice(buf, sizeof buf), "no notice yet");
+    CHECK(update_trial_remove_notice(), "removing an absent notice counts as gone");
+    put(dir, "revert-notice", "");
+    CHECK(!update_trial_read_notice(buf, sizeof buf), "empty notice is none");
+    put(dir, "revert-notice", "The update was rolled back.\r\n");
+    CHECK(update_trial_read_notice(buf, sizeof buf), "notice present");
+    CHECK(strcmp(buf, "The update was rolled back.") == 0, "notice trimmed: '%s'", buf);
+    char small[8];
+    CHECK(update_trial_read_notice(small, sizeof small) && strlen(small) < sizeof small, "small buffer terminates");
+    CHECK(update_trial_remove_notice(), "remove notice");
+    char p[300];
+    snprintf(p, sizeof p, "%s/revert-notice", dir);
+    CHECK(access(p, F_OK) != 0, "notice file gone");
+    CHECK(!update_trial_read_notice(buf, sizeof buf), "read after remove");
+    CHECK(update_trial_remove_notice(), "second remove");
+
+    snprintf(p, sizeof p, "%s/state", dir); unlink(p);
+    rmdir(dir);
+    printf(fails ? "update_trial_test: %d FAILED\n" : "update_trial_test: all passed\n", fails);
+    return fails ? 1 : 0;
+}

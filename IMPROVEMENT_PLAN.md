@@ -63,9 +63,9 @@ When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`
 without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
 instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
 
-### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall about once a minute — open, confirmed 2026-12-03
+### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall every few minutes — open, confirmed 2026-12-03
 
-Hardware-decoded playback. The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
+Hardware-decoded playback; the operator re-tested 2026-12-04: once every 2–3 minutes (was about once a minute). The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
 236 of 240 frames shown per 10 s and an A/V error near 112 ms. **Done when** the present/consumer side of
 `jfvideo/vid_player.c` is instrumented over a ten-minute run, the cause is named, and the stall is gone.
 

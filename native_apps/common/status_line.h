@@ -17,6 +17,7 @@
 typedef struct {
     bool calibrated;     /* /etc/touch_calibration.conf exists */
     bool no_touch;       /* no touchscreen on this unit: nothing to calibrate */
+    bool trial;          /* an installed update is on trial and can be kept (the launcher alone sets it) */
 } StatusCtx;
 
 /* One message: shown while active() is true; a tap or Enter on it launches

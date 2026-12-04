@@ -1,0 +1,71 @@
+/* update_trial.c — see update_trial.h. */
+#include "common/update_trial.h"
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#define TRIAL_DEFAULT_DIR "/opt/arca/update-trial"
+static char trial_dir[256] = TRIAL_DEFAULT_DIR;
+
+static const struct { const char *word; UpdateTrialState state; } words[] = {
+    { "installing",    TRIAL_INSTALLING },
+    { "pending",       TRIAL_PENDING },
+    { "trial-passed",  TRIAL_PASSED },
+    { "kept",          TRIAL_KEPT },
+    { "reverted",      TRIAL_REVERTED },
+    { "revert-failed", TRIAL_REVERT_FAILED },
+};
+
+static bool is_trim(char c) { return c == '\n' || c == '\r' || c == ' ' || c == '\t'; }
+
+UpdateTrialState update_trial_parse(const char *text) {
+    if (!text) return TRIAL_NONE;
+    size_t len = strlen(text);
+    while (len > 0 && is_trim(text[len - 1])) len--;
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        if (strlen(words[i].word) == len && strncmp(text, words[i].word, len) == 0)
+            return words[i].state;
+    return TRIAL_NONE;
+}
+
+int update_trial_read_line(const char *path, char *buf, size_t n) {
+    if (n == 0) return -1;
+    buf[0] = '\0';
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    if (!fgets(buf, (int)n, f)) buf[0] = '\0';
+    fclose(f);
+    size_t len = strlen(buf);
+    while (len > 0 && is_trim(buf[len - 1])) buf[--len] = '\0';
+    return (int)len;
+}
+
+void update_trial_set_dir(const char *dir) {
+    snprintf(trial_dir, sizeof trial_dir, "%s", dir ? dir : TRIAL_DEFAULT_DIR);
+}
+
+static void trial_path(char *out, size_t n, const char *name) {
+    snprintf(out, n, "%s/%s", trial_dir, name);
+}
+
+UpdateTrialState update_trial_read(void) {
+    char path[300], line[64];
+    trial_path(path, sizeof path, "state");
+    if (update_trial_read_line(path, line, sizeof line) < 0) return TRIAL_NONE;
+    return update_trial_parse(line);
+}
+
+bool update_trial_read_notice(char *buf, size_t n) {
+    char path[300];
+    trial_path(path, sizeof path, "revert-notice");
+    return update_trial_read_line(path, buf, n) > 0;
+}
+
+bool update_trial_remove_notice(void) {
+    char path[300];
+    trial_path(path, sizeof path, "revert-notice");
+    return unlink(path) == 0 || access(path, F_OK) != 0;
+}
+
+bool update_trial_banner_wanted(UpdateTrialState s) { return s == TRIAL_PASSED; }
+bool update_trial_keep_wanted(UpdateTrialState s)   { return s == TRIAL_PASSED; }
