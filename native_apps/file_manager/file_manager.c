@@ -19,8 +19,9 @@
  * Input: touch (tap a row, tap the cursor row again to open it, drag to
  * scroll, tap a header to switch pane or open the root list), keyboard (Tab,
  * arrows, Enter, Backspace, F2-F10, Insert, Delete, PgUp/PgDn/Home/End,
- * keypad + and -), pad (D-pad, A mark, X open, B the action bar, Select up,
- * Start exit).  gamepad.c turns a keyboard into nine abstract buttons and has
+ * keypad + and -), pad (D-pad, A activate, X or Space-key mark the cursor row and step down,
+ * B / Select / Start back (up a folder, or exit at a non-folder pane), LB/RB switch pane, no Y
+ * mapping).  Enter opens; Space never opens.  gamepad.c turns a keyboard into nine abstract buttons and has
  * no function keys, so the function keys are read from the keyboard nodes
  * here, the way terminal.c reads its keys.
  */
@@ -1344,8 +1345,25 @@ int main(int argc, char *argv[]) {
             lin.buttons[BTN_ID_PGUP] = lin.buttons[BTN_ID_PGDN] =
                 lin.buttons[BTN_ID_HOME] = lin.buttons[BTN_ID_END] = (ButtonState){ false, false, false };
 
+            /* Pad X and keyboard Space mark the cursor row and step down (A_MARK) and never open.  gamepad.c
+             * latches X as ACTION (Keyboard Enter does too) and Space as JUMP (pad A does too), so the raw
+             * keyboard reader says which key this frame was: Enter keeps ACTION, Space takes JUMP.  The
+             * stripped copy is cleared before uz_input, so the zone code cannot also activate on it. */
+            /* rk_poll reads after gamepad_poll, so a key landing between the two reaches the raw queue one
+             * frame before the abstract latch: the owed flags carry that key into the next frame only. */
+            static bool space_owed, enter_owed;
+            bool kb_enter = rk_take(KEY_ENTER);
+            bool kb_space = rk_take(KEY_SPACE);
+            bool enter_now = kb_enter || enter_owed, space_now = space_owed;
+            enter_owed = kb_enter && !lin.buttons[BTN_ID_ACTION].pressed;
+            space_owed = kb_space && !lin.buttons[BTN_ID_JUMP].pressed;
+            bool mark_key = kb_space;
+            if (kb_space || space_now) lin.buttons[BTN_ID_JUMP].pressed = false;
+            if (lin.buttons[BTN_ID_ACTION].pressed && !enter_now) { mark_key = true; lin.buttons[BTN_ID_ACTION].pressed = false; }
+            if (mark_key) zf.shown = true;
+
             /* pad and abstract keys: one uz_input call per frame (Tab / RB, Shift+Tab / LB change pane; arrows stay in it;
-             * Enter / Space / A / X activate; Esc / Backspace / B / Select are back) */
+             * Enter / A activate; X / Space mark; Esc / Backspace / B / Select / Start are back) */
             UiZone zones[UZ_ZONES];
             build_zones(zones);
             UzOut zo;
@@ -1364,6 +1382,7 @@ int main(int argc, char *argv[]) {
             if (zo.activate_row >= 0) pane_activate(&P[act]);
             if (zo.activate >= 0) action = zf.zone == Z_BAR ? A_EXIT : btn_act[zo.activate];
             if (zo.back) action = (P[act].mode == PM_DIR) ? A_UP : A_EXIT;
+            if (mark_key) action = A_MARK;      /* mark_next(): toggle the cursor row, step down */
 
             /* keyboard */
             if (rk_take(KEY_F2))       action = A_REN;
