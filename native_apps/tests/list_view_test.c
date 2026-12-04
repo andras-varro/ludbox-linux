@@ -557,6 +557,26 @@ int main(void) {
         CHECK(green_in(38, 35, 40, 35) == 0);                   /* bottom-right corner empty */
     }
 
+    /* 10 a caller-chosen dead zone (a scaled screen needs a wider one): inside it a press is still a tap, past it a drag */
+    {
+        fb_ui_scale_test_override(100);
+        CHECK(lv_drag_deadzone() == LV_DRAG_DEADZONE);
+        fb_ui_scale_test_override(240);
+        CHECK(lv_drag_deadzone() == fb_ui_pc(LV_DRAG_DEADZONE) && lv_drag_deadzone() == 24);
+        int dz = lv_drag_deadzone();
+        LvDrag d;
+        lv_drag_begin(&d, 100);
+        CHECK(lv_drag_move_dz(&d, 100 + dz, 170, dz) == 0 && !d.dragging);      /* exactly at the limit: still a tap */
+        CHECK(lv_drag_move_dz(&d, 100 + LV_DRAG_DEADZONE + 5, 170, dz) == 0 && !d.dragging);   /* the unscaled limit is passed, the scaled one is not */
+        CHECK(lv_drag_move_dz(&d, 100 + dz + 1, 170, dz) == 0 && d.dragging);   /* crossing it starts the drag, scrolling nothing yet */
+        CHECK(lv_drag_move_dz(&d, 100 + dz + 1 - 170, 170, dz) == 1 && d.dragging);   /* a row's travel up = one row later */
+        CHECK(lv_drag_move_dz(&d, 100 + dz + 1 - 170, 170, dz) == 0);           /* the same point scrolls no further */
+        lv_drag_begin(&d, 100);
+        CHECK(lv_drag_move(&d, 100 + dz, 170) == 0 && d.dragging);              /* the fixed-limit form is unchanged */
+        fb_ui_scale_test_override(0);
+    }
+
+
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

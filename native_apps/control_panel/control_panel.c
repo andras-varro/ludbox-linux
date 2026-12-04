@@ -406,7 +406,8 @@ static void handle_page_bar_input(AppState *state, int tx, int ty,
 
 static IconGrid  home_grid;
 static uint32_t *home_icons[HOME_PAGE_MAX];
-static int       home_press = -2;   /* tile index pressed, -1 = exit X, -2 = none */
+static int       home_press = -2;   /* tile index pressed, -1 = exit X, -3 = gap, -2 = none */
+static IconGridGesture home_gesture; /* the touch that went down on the grid */
 /* Home's selection and ring: the launcher's model (icon_grid_focus_frame).
  * Its `shown` mirrors focus_shown while home is the view. */
 static IconGridFocus home_focus = { -1, false, -1 };
@@ -454,15 +455,27 @@ static void draw_home(Framebuffer *fb, AppState *state) {
  * finger lifting over whatever widget sits where the tile was. */
 static void handle_home_input(AppState *state, const TouchState *ts) {
     int start = state->home_page * home_grid.per_page;
+    int pages = icon_grid_pages(&home_grid, HOME_PAGE_COUNT);
     if (ts->pressed) {
         int tile = icon_grid_hit(&home_grid, home_count_on_page(state->home_page),
                                  ts->x, ts->y);
         home_press = top_bar_hit(&bar.L, ts->x, ts->y) == TB_EXIT ? -1
                    : tile >= 0 ? tile : -2;
-        if (home_press == -2)
-            state->home_page += icon_grid_page_hit(ts->x, state->home_page,
-                                                   icon_grid_pages(&home_grid, HOME_PAGE_COUNT));
+        home_gesture.armed = false;
+        if (home_press == -2) {
+            int flip = icon_grid_page_hit(ts->x, state->home_page, pages);
+            if (flip) state->home_page += flip;     /* an edge band, on the press */
+            else {                                  /* a swipe may start in a gap */
+                icon_grid_gesture_press(&home_gesture, -1, ts->x, ts->y);
+                home_press = -3;
+            }
+        } else if (home_press >= 0) {
+            icon_grid_gesture_press(&home_gesture, start + home_press, ts->x, ts->y);
+        }
     }
+    /* A swipe is latched while the finger is down, so a release that lands
+     * back on the tile still does not open it. */
+    if (ts->held || ts->released) icon_grid_gesture_move(&home_gesture, ts->x, ts->y);
     /* No else: a quick tap delivers press and release in the same poll. */
     if (!ts->released || home_press == -2) return;
 
@@ -472,13 +485,17 @@ static void handle_home_input(AppState *state, const TouchState *ts) {
         if (top_bar_hit(&bar.L, ts->x, ts->y) == TB_EXIT) running = false;
         return;
     }
-    if (icon_grid_hit(&home_grid, home_count_on_page(state->home_page),
-                      ts->x, ts->y) != pressed)
-        return;
+    int tile_now = icon_grid_hit(&home_grid, home_count_on_page(state->home_page),
+                                 ts->x, ts->y);
+    int flip = 0;
+    int r = icon_grid_gesture_release(&home_gesture, &home_grid,
+                                      tile_now >= 0 ? start + tile_now : -1,
+                                      ts->x, ts->y, state->home_page, pages, &flip);
+    if (r == ICON_GRID_G_FLIP) { state->home_page += flip; return; }
+    if (r < 0) return;
     /* Back from the page, home's selection is the tile that was used. */
-    icon_grid_focus_land(&home_grid, &home_focus, &state->home_page,
-                         start + pressed);
-    set_view(state, home_pages[start + pressed]);
+    icon_grid_focus_land(&home_grid, &home_focus, &state->home_page, r);
+    set_view(state, home_pages[r]);
 }
 
 /* ── Keyboard / pad focus ─────────────────────────────────────────────────

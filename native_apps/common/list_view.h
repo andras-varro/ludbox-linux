@@ -120,6 +120,10 @@ void lv_drag_begin(LvDrag *d, int y);
 /* Feed the finger's y; returns the rows to ADD to top (dragging down shows
  * earlier rows, so it is negative then).  0 inside the dead zone. */
 int  lv_drag_move(LvDrag *d, int y, int row_h);
+/* The same with the dead zone given: an app on a scaled screen widens it, because a finger covers more panel pixels there. */
+int  lv_drag_move_dz(LvDrag *d, int y, int row_h, int deadzone);
+/* LV_DRAG_DEADZONE at the live UI scale, never below the design value (LV_DRAG_DEADZONE itself stays unscaled). */
+static inline int lv_drag_deadzone(void) { int s = fb_ui_pc(LV_DRAG_DEADZONE); return s > LV_DRAG_DEADZONE ? s : LV_DRAG_DEADZONE; }
 
 /* Fling: momentum after a fast swipe.  Velocity is in milli-rows per second
  * (positive scrolls toward later rows), measured over the last

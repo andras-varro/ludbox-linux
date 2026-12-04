@@ -5,6 +5,7 @@
 #include "icon_grid.h"
 #include "common.h"
 #include "focus_ring.h"
+#include "list_view.h"      /* lv_drag_deadzone(): the one dead-zone value, shared with the lists */
 #include "ppm.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,41 @@ int icon_grid_page_hit(int x, int page, int pages) {
     if (x < SCREEN_SAFE_LEFT + PAGE_EDGE_BAND && page > 0) return -1;
     if (x > SCREEN_SAFE_RIGHT - PAGE_EDGE_BAND && page < pages - 1) return 1;
     return 0;
+}
+
+int icon_grid_gesture_deadzone(void) { return lv_drag_deadzone(); }
+
+void icon_grid_gesture_press(IconGridGesture *s, int tile, int x, int y) {
+    s->armed = true;
+    s->swipe = false;
+    s->tile = tile;
+    s->x0 = x;
+    s->y0 = y;
+}
+
+void icon_grid_gesture_move(IconGridGesture *s, int x, int y) {
+    if (!s->armed || s->swipe) return;     /* a swipe stays one if the finger returns */
+    int dx = x - s->x0, dy = y - s->y0;
+    int z = icon_grid_gesture_deadzone();
+    if (dx > z || dx < -z || dy > z || dy < -z) s->swipe = true;
+}
+
+int icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_now,
+                              int x, int y, int page, int pages, int *flip) {
+    *flip = 0;
+    if (!s->armed) return ICON_GRID_G_NONE;
+    icon_grid_gesture_move(s, x, y);
+    s->armed = false;
+    if (!s->swipe)
+        return (s->tile >= 0 && tile_now == s->tile) ? s->tile : ICON_GRID_G_NONE;
+    int dx = x - s->x0, dy = y - s->y0;
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    if (adx < g->tile_w / 3 || adx <= ady) return ICON_GRID_G_NONE;  /* vertical or short: cancel */
+    int dir = dx < 0 ? 1 : -1;
+    int np = page + dir;
+    if (np < 0 || np > pages - 1) return ICON_GRID_G_NONE;
+    *flip = dir;
+    return ICON_GRID_G_FLIP;
 }
 
 uint32_t *icon_grid_load_icon(const char *path) {

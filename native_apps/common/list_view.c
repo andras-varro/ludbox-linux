@@ -126,12 +126,14 @@ void lv_drag_begin(LvDrag *d, int y) {
     d->anchor_y = y;
 }
 
-int lv_drag_move(LvDrag *d, int y, int row_h) {
+int lv_drag_move(LvDrag *d, int y, int row_h) { return lv_drag_move_dz(d, y, row_h, LV_DRAG_DEADZONE); }
+
+int lv_drag_move_dz(LvDrag *d, int y, int row_h, int deadzone) {
     if (!d->active || row_h <= 0) return 0;
     if (!d->dragging) {
         int dy = y - d->down_y;
         if (dy < 0) dy = -dy;
-        if (dy <= LV_DRAG_DEADZONE) return 0;
+        if (dy <= deadzone) return 0;
         d->dragging = true;
         d->anchor_y = y;     /* the dead zone itself is not scrolled */
         return 0;

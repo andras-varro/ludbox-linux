@@ -321,7 +321,7 @@ static void begin_screen(JvUi *ui)
     ui->bar.has_exit = true;
     top_bar_layout(&ui->bar);
     ui->gtop = ui->gcur = 0;
-    ui->press_zone = ui->press_id = -1;
+    ui->press_zone = ui->press_id = -1; ui->gdrag.active = false;
     ui->detail_for[0] = '\0';
     ui->nlines = 0;
     if (c->screen == JV_SCR_SIGNIN) {
@@ -690,15 +690,40 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         else if (h == TB_EXIT && ui->bar.has_exit) { ui->press_zone = Z_BAR; ui->press_id = 1; }
         else for (int zi = Z_MAIN; zi < Z_N && ui->press_zone < 0; zi++)
             for (int b = 0; b < z[zi].n; b++) if (in_rect(z[zi].r[b], ts->x, ts->y)) { ui->press_zone = zi; ui->press_id = z[zi].id[b]; break; }
+        if (is_grid(c) && ui->press_zone != Z_BAR) lv_drag_begin(&ui->gdrag, ts->y);
+        else ui->gdrag.active = false;
+    }
+    /* grid: a vertical drag scrolls whole rows under the finger. Past the dead zone the press is no tap (see the release), because a
+     * poster is taller than a swipe and the release would otherwise land in the poster the swipe began on. The next-page request
+     * below reads gtop through grid_reach, so a drag toward the end fetches like the arrows and the wheel. */
+    bool dragged = false;
+    if (is_grid(c) && ui->gdrag.active && (ts->pressed || ts->held || ts->released) && ui->L.cell[0].h > 0) {
+        int d = lv_drag_move_dz(&ui->gdrag, ts->y, ui->L.cell[0].h, lv_drag_deadzone());
+        dragged = ui->gdrag.dragging;
+        if (d) {
+            int total_rows = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
+            int max_top = total_rows > JV_UI_ROWS ? total_rows - JV_UI_ROWS : 0;
+            int top = ui->gtop + d;
+            top = top < 0 ? 0 : top > max_top ? max_top : top;
+            if (top != ui->gtop) {
+                ui->gtop = top;
+                int cnt = grid_slots(ui);
+                if (ui->zf.id >= cnt) { UiZone z2[UZ_ZONES]; build_zones(ui, z2); uz_focus(&ui->zf, z2, Z_N, Z_MAIN, cnt - 1); }
+                ui->dirty = true;
+                build_zones(ui, z);
+            }
+        }
     }
     if (ts->released) {
         int pz = ui->press_zone, pid = ui->press_id;
         ui->press_zone = ui->press_id = -1;
+        ui->gdrag.active = false;
         bool hit = false;
-        if (pz == Z_BAR) { TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y); hit = h == (pid == 0 ? TB_BACK : TB_EXIT); }
+        if (dragged) { pz = -1; pid = -1; }
+        else if (pz == Z_BAR) { TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y); hit = h == (pid == 0 ? TB_BACK : TB_EXIT); }
         else if (pz >= Z_MAIN) for (int b = 0; b < z[pz].n; b++) if (z[pz].id[b] == pid && in_rect(z[pz].r[b], ts->x, ts->y)) hit = true;
         if (hit) { act(ui, pz, pid, ptr, out, &n, max); return n; }
-        if (is_grid(c)) {   /* the scroll buttons */
+        if (is_grid(c) && !dragged) {   /* the scroll buttons */
             int rows_total = (item_count(c) + JV_UI_COLS - 1) / JV_UI_COLS;
             if (in_rect(ui->L.gup, ts->x, ts->y) && ui->gtop > 0) { ui->gtop--; ui->dirty = true; }
             if (in_rect(ui->L.gdn, ts->x, ts->y) && ui->gtop + JV_UI_ROWS < rows_total) { ui->gtop++; ui->dirty = true; }

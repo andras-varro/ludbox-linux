@@ -112,6 +112,7 @@ typedef struct {
     char pre_server[64], pre_user[64];   /* the core's prefill as last copied into the fields */
     int  gtop, gcur;                     /* poster grid: first visible row, cursor item */
     int  press_zone, press_id;           /* the widget a finger went down on, -1 none */
+    LvDrag gdrag;                        /* the grid's touch drag: past its dead zone a press is a scroll, not a tap */
     bool exit_press, back_press;
     bool dirty;
     unsigned seen_restore;

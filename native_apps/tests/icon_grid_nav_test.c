@@ -49,6 +49,24 @@ static IconGrid grid_of(int cols, int rows) {
     return g;
 }
 
+/* NEW names the shared gesture; with -DOLD_RULE the wrappers are the rule the
+ * homes had before it (no dead zone: act on release over the tile pressed) so
+ * the same assertions can be seen to fail against it. */
+#ifdef OLD_RULE
+static int old_tile;
+static void gesture_press(IconGridGesture *s, int t, int x, int y) { (void)s; (void)x; (void)y; old_tile = t; }
+static void gesture_move(IconGridGesture *s, int x, int y) { (void)s; (void)x; (void)y; }
+static int gesture_release(IconGridGesture *s, const IconGrid *g, int now, int x, int y,
+                           int page, int pages, int *flip) {
+    (void)s; (void)g; (void)x; (void)y; (void)page; (void)pages; *flip = 0;
+    return (old_tile >= 0 && now == old_tile) ? old_tile : ICON_GRID_G_NONE;
+}
+#else
+#define gesture_press   icon_grid_gesture_press
+#define gesture_move    icon_grid_gesture_move
+#define gesture_release icon_grid_gesture_release
+#endif
+
 int main(void) {
     printf("group 1  agrees with the launcher's former inline navigation\n");
     {
@@ -148,6 +166,63 @@ int main(void) {
         expect("a stale message selection with none showing acts as the X: Down -> tile",
                icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, false), 0);
     }
+
+    printf("group 5  touch gesture: a swipe never activates, a tap keeps the old rule\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        g.tile_w = 200;
+        IconGridGesture s;
+        int flip, r;
+
+        /* tap on the pressed tile */
+        gesture_press(&s, 4, 100, 100);
+        r = gesture_release(&s, &g, 4, 103, 102, 0, 3, &flip);
+        expect("tap on the tile activates it", r, 4);
+        /* the old rule's failing case: moved well inside one tile, released on it */
+        gesture_press(&s, 4, 100, 100);
+        gesture_move(&s, 130, 100);
+        r = gesture_release(&s, &g, 4, 130, 100, 0, 3, &flip);
+        expect("a swipe inside one tile does not activate", r == 4, 0);
+        /* released on another tile, no swipe: abort */
+        gesture_press(&s, 4, 100, 100);
+        r = gesture_release(&s, &g, 5, 105, 100, 0, 3, &flip);
+        expect("release over another tile aborts", r, ICON_GRID_G_NONE);
+        /* a swipe that returns to its start is still a swipe */
+        gesture_press(&s, 4, 100, 100);
+        gesture_move(&s, 160, 100);
+        gesture_move(&s, 100, 100);
+        r = gesture_release(&s, &g, 4, 100, 100, 0, 3, &flip);
+        expect("out and back is still a swipe, no activation", r == 4, 0);
+        /* left swipe: next page */
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 300, 205, 0, 3, &flip);
+        expect("left swipe flips", r, ICON_GRID_G_FLIP);
+        expect("left swipe is next page", flip, 1);
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 500, 195, 1, 3, &flip);
+        expect("right swipe flips", r, ICON_GRID_G_FLIP);
+        expect("right swipe is previous page", flip, -1);
+        /* ends clamp like the edge bands */
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 300, 200, 2, 3, &flip);
+        expect("left swipe on the last page does nothing", r, ICON_GRID_G_NONE);
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 500, 200, 0, 3, &flip);
+        expect("right swipe on the first page does nothing", r, ICON_GRID_G_NONE);
+        /* too short, or vertical: cancel */
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 400 - 60, 200, 0, 3, &flip);
+        expect("a short sideways swipe (< tile_w/3) cancels", r, ICON_GRID_G_NONE);
+        gesture_press(&s, 4, 400, 200);
+        r = gesture_release(&s, &g, 4, 330, 400, 0, 3, &flip);
+        expect("a mostly vertical swipe cancels", r, ICON_GRID_G_NONE);
+        /* a swipe that began in a gap (tile -1) still flips */
+        gesture_press(&s, -1, 400, 200);
+        r = gesture_release(&s, &g, -1, 300, 200, 0, 3, &flip);
+        expect("swipe from a gap flips", r, ICON_GRID_G_FLIP);
+        expect("the dead zone is at least LV_DRAG_DEADZONE", icon_grid_gesture_deadzone() >= 10, 1);
+    }
+
 
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",
            fails, fails == 1 ? "" : "s");

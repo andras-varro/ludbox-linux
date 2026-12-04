@@ -70,6 +70,36 @@ int  icon_grid_hit(const IconGrid *g, int count_on_page, int x, int y);
 /* -1 = flip to the previous page, +1 = next, 0 = not a page-flip tap. */
 int  icon_grid_page_hit(int x, int page, int pages);
 
+/* ── The touch gesture on a home grid ────────────────────────────────────────
+ * ONE rule for the launcher and the Control Panel home, pure (no framebuffer
+ * state beyond fb_ui_pc): a press arms it; once the finger has moved past the
+ * dead zone it is a swipe and never activates a tile on release.  Without a
+ * swipe a release acts on the tile it went down on and aborts over another (a
+ * finger can slide off to cancel).  A swipe flips the page when it is mostly
+ * horizontal and longer than a third of a tile; left = next, right = previous,
+ * clamped at the ends like the edge bands (no wrap).  Kept here, not on
+ * list_view's LvDrag, because the launcher does not link list_view.o. */
+typedef struct {
+    bool armed;     /* a press began on the grid */
+    bool swipe;     /* the finger has left the dead zone since */
+    int  tile;      /* absolute index pressed, -1 = none */
+    int  x0, y0;    /* where it began */
+} IconGridGesture;
+
+#define ICON_GRID_G_NONE  (-1)   /* nothing to do */
+#define ICON_GRID_G_FLIP  (-2)   /* *flip is -1 or +1 */
+
+/* The dead zone in px: max(LV_DRAG_DEADZONE, its scaled value). */
+int  icon_grid_gesture_deadzone(void);
+void icon_grid_gesture_press(IconGridGesture *s, int tile, int x, int y);
+/* Feed every frame the finger is down, and the release point too. */
+void icon_grid_gesture_move(IconGridGesture *s, int x, int y);
+/* The release at (x,y) over `tile_now` (absolute, -1 none), on `page` of
+ * `pages`.  Disarms.  Returns the absolute tile to activate (>= 0),
+ * ICON_GRID_G_FLIP with *flip set, or ICON_GRID_G_NONE. */
+int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_now,
+                               int x, int y, int page, int pages, int *flip);
+
 /* Keyboard/pad movement over ABSOLUTE item indices, the launcher's model:
  * Left/Right step -1/+1 in reading order (off the end of a row onto the next,
  * off the end of a page onto the next page, wrapping last <-> first); Up/Down
