@@ -38,7 +38,7 @@
 #define JV_PAGE_SEARCH     40
 #define JV_PAGE_PEOPLE     10
 #define JV_PAGE_SIMILAR    12
-#define JV_CAP_LIST       300
+#define JV_CAP_LIST      3000     /* a whole library: a fixed store (static, so untouched pages cost nothing), and paging stops at full */
 #define JV_CAP_PROBE       24
 #define JV_CAP_LIBS        16
 #define JV_NAV_MAX         12

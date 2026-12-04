@@ -60,7 +60,7 @@ static unsigned long long prof_now_us(void)
 static volatile sig_atomic_t running = 1;
 static void signal_handler(int sig) { (void)sig; running = 0; }
 
-static JvCore core;                 /* ~0.2 MB: static */
+static JvCore core;                 /* static: its list store (JV_CAP_LIST items) is too big for the stack */
 static JfApi  api[API_N];
 static Logger logger;
 static JvUi   ui;
