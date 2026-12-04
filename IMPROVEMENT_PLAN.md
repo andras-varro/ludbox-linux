@@ -77,12 +77,9 @@ an address or interface change keeps the unit reachable without a reboot.
 
 ### B90. Ludkino tile grid stops scrolling and loses posters — open, operator report 2026-12-03
 
-Scrolling down fast: after a while the grid will not go further down, the top-left tile flickers a poster and the other
-tiles load none; scrolling up a long way recovers it, after which it moves one screen at a time. Also wanted: PgDn and
-mouse-wheel scrolling, here and in the other apps' lists. The list cap (now 3000, `jv_core.h`) is fixed; operator
-2026-12-04: a swipe moves about one row, with no free rolling (the drag steps `gtop` by whole rows, `jv_ui.c`, and there
-is no fling). **Done when** fast scrolling reaches the end with posters loading, a swipe rolls freely and keeps rolling
-after release, and PgDn and the wheel scroll every list; F171 is the intended route.
+The poster grid is on the shared tile grid (`common/tile_grid.c`): measured 2026-12-04 on the Pi 400 test unit, a swipe flings
+about 14 rows, posters keep loading, and 30 PgDn presses reached 360 of 750 with no stall. Not yet seen: the end of a
+750-item list, the mouse wheel anywhere, and PgDn in the other apps' lists. **Done when** those three are checked and work.
 
 ### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
 
@@ -96,26 +93,11 @@ When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`
 without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
 instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
 
-### B94. Ludkino on the RW20: every film plays a black screen with the libavcodec decoder — open, confirmed 2026-12-04
-
-The RW20 software path moved from pl_mpeg to libavcodec (FFmpeg 6.1.2 static, LGPL: `native_apps/build-ffmpeg.sh`,
-`jfvideo/vid_dec_lavc.c`; request 800x480 MPEG-1/MP2 at 2.5 Mbit/s, `jfvideo/jv_url.h`; 1:1 draw, `jfvideo/vid_plan.c`).
-On the RW20 test unit the stream request returns 200, then `ludkino.log` has no `player:` line and no error (measured); the path fails
-silently. swscale's NEON store needs a 16-byte-aligned frame ring (`vid_ring.c`, a SIGBUS without it). **Done when** a film
-plays with picture and sound on the RW20, every lavc open/probe failure logs a line, the `player:` stats and CPU are recorded,
-and the docs that still describe the RW20 stream as 400 wide (`boards/rpi4/README.md`, `boards/rw20/SYSTEM.md`,
-`native_apps/CLAUDE.md` video section) and `make-source-offer.sh` (an FFmpeg row) match.
-
 ### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall about once a minute — open, confirmed 2026-12-03
 
 Hardware-decoded playback. The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
 236 of 240 frames shown per 10 s and an A/V error near 112 ms. **Done when** the present/consumer side of
 `jfvideo/vid_player.c` is instrumented over a ten-minute run, the cause is named, and the stall is gone.
-
-### B96. The native_apps build is not at zero warnings — open, measured 2026-12-03
-
-`native_apps/CLAUDE.md` says it is; the build prints pre-existing `-Wformat-truncation` warnings (`log_sources`, `arca_tap`,
-`file_manager`, `jf_ui`, `jf_core`, `jv_ui`, `retro_*`). **Done when** `build-and-deploy.sh` prints none.
 
 ---
 
@@ -149,17 +131,6 @@ Operator 2026-12-04, three more parts, in this order:
 
 Operator 2026-12-04: the kernel update with fallback may be implemented and tested on the three desk test units (RW20 and
 both Pis); they exist for this.
-
-### F171. One shared tile grid for posters and thumbnails — open, operator request 2026-12-04
-
-Ludkino's poster grid (`jfvideo/jv_ui.c`) and the Pictures library (`frame/frame.c` `library_grid`, its own paged
-four-column grid that acts at the release point only, so a swipe opens a picture) are two copies of one control. Build
-`common/tile_grid.c` beside `icon_grid.c`: a pure model plus draw like `list_view`, a source with count/cell/image/has-more,
-events changed/tap/activate/need-more/long-press, touch through `LvDrag` and the `IconGridGesture` rule (a swipe never
-activates), pixel scrolling that follows the finger with fling (B90), central key repeat, and a scroll or paged mode the
-**app** picks at init (not a user setting). Ludkino and Pictures move first; the launcher and Control Panel home move onto
-the paged mode later. **Done when** both apps use it, a swipe rolls freely and never opens a tile, and host tests cover
-the gesture and both modes.
 
 ### F172. Ludkino picks its decoder by capability, not by board name — open, operator request 2026-12-04
 

@@ -284,6 +284,7 @@ static TgEvent touch_frame(TileGrid *tg, const TouchState *ts, uint32_t now_ms)
             bool again = tg->down_idx == tg->cursor && !tg->cursor_dragged;
             tg->cursor = tg->down_idx;
             tg->cursor_dragged = false;
+            tg->ring_hidden = false;                          /* the next tap opens this tile, so show it */
             ev = again ? TG_EV_ACTIVATE : TG_EV_TAP;
         }
         tg->down = tg->dragging = false;

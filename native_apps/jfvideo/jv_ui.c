@@ -904,7 +904,7 @@ static void draw_player_bands(JvUi *ui)
     fb_fill_rect(fb, tb.x, tb.y, tb.w, tb.h, BG);
     fb_fill_rect(fb, tb.x, tb.y + tb.h - 1, tb.w, 1, BTN_HL);
     draw_btn(ui, L->tb_back, "<", 3, RED_BG);
-    char nm[64];
+    char nm[96];                                      /* holds a whole item name; lv_fit trims it to the width */
     if (ui->trk_note) trk_label(c, ui->trk_note == 1, nm, sizeof nm);
     else snprintf(nm, sizeof nm, "%s", c->detail_ready ? c->detail.it.b.name : "");
     lv_fit(t, sizeof t, nm, L->tb_title.w, s2);

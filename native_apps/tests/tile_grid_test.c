@@ -66,6 +66,7 @@ int main(void)
 
     /* Tap selects, second tap activates; a press==release inside the dead zone is a tap */
     CHECK(swipe(&tg, x0 + 110, 60, 60, 1, &now) == TG_EV_TAP && tg.cursor == 1, "tap selects 1 (cur %d)", tg.cursor);
+    CHECK(!tg.ring_hidden, "a tap shows the ring on the selected tile");
     CHECK(swipe(&tg, x0 + 110, 60, 64, 1, &now) == TG_EV_ACTIVATE, "second tap activates");
 
     /* A swipe never activates, and the content follows the finger by pixels */

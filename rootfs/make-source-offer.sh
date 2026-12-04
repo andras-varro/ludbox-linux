@@ -296,6 +296,8 @@ add "alsa-lib-build" "1.2.1.2" "LGPL-2.1-or-later" "link-time headers only; the 
     "https://www.alsa-project.org/files/pub/lib/alsa-lib-1.2.1.2.tar.bz2" "$N/alsa-lib-1.2.1.2.tar.bz2" "grep:native_apps/build-alsa-lib.sh:ALSA_SHA256="
 add "libvterm" "0.3.3" "MIT" "terminal app (static)" "native_apps/libvterm-0.3.3.tar.gz" \
     "https://launchpad.net/libvterm/trunk/v0.3/+download/libvterm-0.3.3.tar.gz" "$N/libvterm-0.3.3.tar.gz" "grep:native_apps/build-libvterm.sh:VTERM_SHA256="
+add "ffmpeg" "6.1.2" "LGPL-2.1-or-later" "ludkino (libavformat, libavcodec, libswscale, libavutil, linked statically)" "native_apps/ffmpeg-6.1.2.tar.xz" \
+    "https://ffmpeg.org/releases/ffmpeg-6.1.2.tar.xz" "$N/ffmpeg-6.1.2.tar.xz" "grep:native_apps/build-ffmpeg.sh:FFMPEG_SHA256="
 
 # ScummVM's zlib and libpng are fetched by build_arm_deps into a temporary directory and
 # deleted, so they are downloaded again here and checked against the pins in that script.
@@ -397,6 +399,7 @@ lic "$STAGE/vnc_client/libjpeg-turbo-2.1.5.1.tar.gz" libjpeg-turbo-2.1.5.1/READM
 lic "$STAGE/vnc_client/zlib-1.2.13.tar.gz" zlib-1.2.13/LICENSE zlib-LICENSE
 lic "$STAGE/bluetooth/bluez-alsa-4.3.1.tar.gz" bluez-alsa-4.3.1/LICENSE bluez-alsa-LICENSE
 lic "$STAGE/native_apps/libvterm-0.3.3.tar.gz" libvterm-0.3.3/LICENSE libvterm-LICENSE
+lic "$STAGE/native_apps/ffmpeg-6.1.2.tar.xz" ffmpeg-6.1.2/COPYING.LGPLv2.1 ffmpeg-LICENSE
 lic "$STAGE/scummvm-deps/libpng-1.6.43.tar.gz" libpng-1.6.43/LICENSE libpng-LICENSE
 cp "$LEGAL/README" "$STAGE/buildroot/legal-info/README" 2>/dev/null || true
 
@@ -476,7 +479,7 @@ native_apps/build-and-deploy.sh, vnc_client, scummvm-arca, bluetooth, usb_host. 
 scripts fetch the same tarballs that are in this tar and check them against the hashes
 named in SOURCES.csv. A binary rebuilt with a different toolchain is not byte-identical.
 
-For the LGPL libraries (glibc, alsa-lib, libdaemon, glib, kmod, libxcrypt, sbc, the
+For the LGPL libraries (glibc, alsa-lib, libdaemon, glib, kmod, libxcrypt, sbc, FFmpeg, the
 static libc) the object files and build scripts needed to relink are the scripts above
 plus the sources here; replace the library and rebuild.
 

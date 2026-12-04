@@ -284,8 +284,7 @@ real frame by PPM; `fb_to_game_ppm.py` inverts the software upscale off an `fb0`
 funding is `enabled=0`, `fb1/size` 0, and `overlay1` has no `trans_key*` attribute of its own.
 
 `/dev/video0` (`omap_vout`, V4L2 output, YUV with hardware colour-space conversion) is untried and **not needed: the CPU decodes
-video in software** — MPEG-1 326×240 + MP2 mono (pl_mpeg), YUV→RGB565 at 2× into mmapped `fb0`, paced at 23.976 fps: **48 % CPU,
-3 late of 1439 frames** (32bpp 50 %, 0 late), measured on `.115` 2026-10-23; video 8.6, MP2 8.1 ms/frame on `.73`.
+video in software** with libavcodec (FFmpeg 6.1.2, static LGPL-only build, `native_apps/build-ffmpeg.sh`; decoder `native_apps/jfvideo/vid_dec_lavc.c`: mpegps demux over a custom AVIO, the video stream pre-created as MPEG-1 and cut by the `mpeg1video` parser, swscale 1:1 into a 16-byte-aligned frame ring, `vid_ring.c`). The request (`jv_stream_limits`, `jfvideo/jv_url.h`) is 800x480 MPEG-1 + MP2 at 2.5 Mbit/s; the decoder is chosen by `cfg.lavc` in `jfvideo.c`. **Measured on the RW20 test unit 2026-12-04 (n=1):** 800x450 film, 229-241 of 240 frames shown per 10 s, 0 dropped, 0 underruns, `ludkino` 69-71 % CPU.
 
 > ⚠️ This is a **legacy omapdss sysfs** interface. It does not exist under `omapdrm`. Anything
 > built on it is cheap today and would need rewriting as DRM atomic plane programming after a
