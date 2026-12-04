@@ -94,6 +94,25 @@ int main(void) {
     CHECK(!update_trial_read_notice(buf, sizeof buf), "read after remove");
     CHECK(update_trial_remove_notice(), "second remove");
 
+    /* Wrapping: every line at most `cols`, breaks only at spaces, old newlines kept. */
+    char w[160];
+    snprintf(w, sizeof w, "aaa bbb ccc"); update_trial_wrap(w, 7);
+    CHECK(strcmp(w, "aaa bbb\nccc") == 0, "wrap at 7: '%s'", w);
+    snprintf(w, sizeof w, "short"); update_trial_wrap(w, 32);
+    CHECK(strcmp(w, "short") == 0, "short text unchanged");
+    snprintf(w, sizeof w, "abcdefghij kl"); update_trial_wrap(w, 4);
+    CHECK(strcmp(w, "abcdefghij\nkl") == 0, "a long word is not split: '%s'", w);
+    snprintf(w, sizeof w, "ab\ncd ef"); update_trial_wrap(w, 5);
+    CHECK(strcmp(w, "ab\ncd ef") == 0, "existing newline resets the line: '%s'", w);
+    snprintf(w, sizeof w, "The update was reverted because the self-test failed: "
+             "the sound device that was there before the update is gone.");
+    update_trial_wrap(w, 32);
+    int len = 0, maxlen = 0, lines = 1;
+    for (const char *q = w; *q; q++) {
+        if (*q == '\n') { lines++; len = 0; } else if (++len > maxlen) maxlen = len;
+    }
+    CHECK(maxlen <= 32 && lines == 4, "longest notice: %d lines, longest %d", lines, maxlen);
+
     snprintf(p, sizeof p, "%s/state", dir); unlink(p);
     rmdir(dir);
     printf(fails ? "update_trial_test: %d FAILED\n" : "update_trial_test: all passed\n", fails);

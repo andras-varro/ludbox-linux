@@ -69,3 +69,13 @@ bool update_trial_remove_notice(void) {
 
 bool update_trial_banner_wanted(UpdateTrialState s) { return s == TRIAL_PASSED; }
 bool update_trial_keep_wanted(UpdateTrialState s)   { return s == TRIAL_PASSED; }
+
+void update_trial_wrap(char *s, int cols) {
+    if (!s || cols < 1) return;
+    char *line = s, *last_sp = NULL;
+    for (char *p = s; *p; p++) {
+        if (*p == '\n') { line = p + 1; last_sp = NULL; continue; }
+        if (*p == ' ') last_sp = p;
+        if (p - line >= cols && last_sp) { *last_sp = '\n'; line = last_sp + 1; last_sp = NULL; }
+    }
+}

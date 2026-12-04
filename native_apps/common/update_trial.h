@@ -40,6 +40,10 @@ bool update_trial_read_notice(char *buf, size_t n);
 /* Delete it; true when it is gone afterwards (an absent file counts). */
 bool update_trial_remove_notice(void);
 
+/* Word-wrap in place for ModalDialog's "\n" lines: a space becomes "\n" where
+ * the line would pass `cols`.  A word longer than cols stays whole. */
+void update_trial_wrap(char *s, int cols);
+
 /* The top-bar banner is wanted, and so is the Keep button: only TRIAL_PASSED. */
 bool update_trial_banner_wanted(UpdateTrialState s);
 bool update_trial_keep_wanted(UpdateTrialState s);

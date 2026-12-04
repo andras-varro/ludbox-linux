@@ -472,8 +472,12 @@ static void power_dialog_setup(bool keep) {
 }
 
 /* The one-button notice: the revert notice at start-up, a failed Keep. */
+static bool notice_is_revert;   /* delete the revert-notice file when this one is answered */
 static void show_notice(const char *text) {
-    modal_dialog_init(&notice_dialog, "UPDATE", text, 1);
+    char wrapped[128];
+    snprintf(wrapped, sizeof wrapped, "%s", text);
+    update_trial_wrap(wrapped, 32);   /* ~400 px of text at scale 2 (12 px a glyph) */
+    modal_dialog_init(&notice_dialog, "UPDATE", wrapped, 1);
     modal_dialog_set_button(&notice_dialog, 0, "OK", RGB(100, 100, 100), COLOR_WHITE);
     modal_dialog_set_focus(&notice_dialog, 0);
     modal_dialog_show(&notice_dialog);
@@ -877,9 +881,10 @@ int main(int argc, char *argv[]) {
         if (!notice_done) {
             notice_done = true;
             if (update_trial_read_notice(notice, sizeof notice)) {
+                /* Deleted only when answered: a launcher killed by a rollback's
+                 * reboot before anyone saw it leaves it for the next start. */
                 show_notice(notice);
-                if (!update_trial_remove_notice())
-                    LOG_WARN(&launcher.logger, "could not delete the revert notice");
+                notice_is_revert = true;
             }
         }
     }
@@ -951,6 +956,11 @@ int main(int argc, char *argv[]) {
             ModalDialogAction na = modal_dialog_input(&notice_dialog, &launcher.input, 0);
             if (na == MODAL_ACTION_NONE)
                 modal_dialog_update(&notice_dialog, ts.x, ts.y, ts.pressed, now);
+            if (!modal_dialog_is_active(&notice_dialog) && notice_is_revert) {
+                notice_is_revert = false;
+                if (!update_trial_remove_notice())
+                    LOG_WARN(&launcher.logger, "could not delete the revert notice");
+            }
         } else if (modal_dialog_is_active(&power_dialog)) {
             /* Closing it (or a failed command's screen) repaints via old_dialog. */
             handle_power_dialog(&launcher, &ts);
