@@ -183,6 +183,8 @@ typedef struct {
     int sel_audio, sel_sub;          /* positions in detail.audio / .subs, sub -1 = off: the choice the next PLAY uses */
     int search_sec[2];               /* the search list: first row of PEOPLE and of GENRES (items come first); -1 = none */
     int restore_top, restore_cursor; unsigned restore_seq;           /* after a pop: where the list view goes back to */
+    JvKind list_kind; char list_id[33], list_id2[33];   /* what lists[0] was last requested for (first page): a pop to the same paged list keeps its pages */
+    int restore_want;                /* a pop refetched a paged list: pages are requested until this index is loaded; 0 = none */
     char signin_server[64], signin_user[64];   /* the sign-in fields' prefill */
     bool reuse_available;            /* the other app's file holds a server and a user */
     bool focus_password;             /* REUSE_LOGIN just prefilled: focus goes to the password field */

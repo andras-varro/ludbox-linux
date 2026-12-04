@@ -241,6 +241,65 @@ static void test_nav_superseded(void)
     CHECK(core.screen == JV_SCR_HOME && req(JF_KIND_PARSE, 0) != NULL, "back to HOME re-probes");
 }
 
+/* a synthetic Items page: `count` movies from `start` of `total` (ids are 32 hex digits) */
+static void reply_page(const JvCmd *c0, int start, int count, int total)
+{
+    JvCmd c = *c0;
+    static char b[16384];
+    int o = snprintf(b, sizeof b, "{\"Items\":[");
+    for (int k = 0; k < count; k++)
+        o += snprintf(b + o, sizeof b - (size_t)o, "%s{\"Name\":\"M%d\",\"Id\":\"%032d\",\"Type\":\"Movie\"}", k ? "," : "", start + k, start + k + 1);
+    snprintf(b + o, sizeof b - (size_t)o, "],\"TotalRecordCount\":%d}", total);
+    JfResult r; memset(&r, 0, sizeof r);
+    r.kind = JF_KIND_PARSE; r.tag = c.tag; r.fd = -1; r.dst = c.dst;
+    r.parse = c.fn(b, strlen(b), toks, JF_TOKENS_PAGE, c.dst);
+    r.err = r.parse == JF_PARSE_OK ? JF_ERR_NONE : JF_ERR_BADREPLY;
+    send_result(&r);
+}
+
+/* answer list-page requests (as the server would, 90 movies in pages of 30) until none is outstanding */
+static void feed_pages(int total)
+{
+    for (int guard = 0; guard < 20; guard++) {
+        const JvCmd *c = req(JF_KIND_PARSE, 0);
+        if (!c || c->group != JV_GRP_LIST) return;
+        int start = 0;
+        const char *p = strstr(c->path, "StartIndex=");
+        if (p) start = atoi(p + 11);
+        int n = total - start < 30 ? total - start : 30;
+        reply_page(c, start, n, total);
+    }
+}
+
+/* a library past one page: open a title far down, go back: the same tile has to be reachable (a UI restore clamps to what is loaded) */
+static void test_back_keeps_deep_cursor(int via_similar)
+{
+    home_ready();
+    step(JV_EV_HOME, JV_TILE_MOVIES);
+    feed_pages(90);
+    for (int k = 0; k < 4 && core.lists[0].loaded < 90; k++) { step(JV_EV_NEED_MORE, 0); feed_pages(90); }
+    CHECK(core.lists[0].n == 90, "90 movies loaded (%d)", core.lists[0].n);
+    jv_note_view(&core, 42, 45);
+    step(JV_EV_ACTIVATE, 45);
+    const JvCmd *d = req(JF_KIND_PARSE, 0);
+    CHECK(d && core.screen == JV_SCR_DETAILS, "details open");
+    if (d) reply_fixture(d, "detail.json");
+    if (via_similar) {
+        step(JV_EV_SIMILAR, 0);
+        CHECK(core.kind == JV_K_SIMILAR, "similar list opened");
+        feed_pages(90);
+        step(JV_EV_BACK, 0);                                    /* similar -> details */
+        d = req(JF_KIND_PARSE, 0);
+        if (d) reply_fixture(d, "detail.json");
+    }
+    step(JV_EV_BACK, 0);                                        /* details -> the movies list */
+    feed_pages(90);                                             /* whatever the core asked for, answered */
+    CHECK(core.screen == JV_SCR_LIST && core.kind == JV_K_MOVIES, "back on MOVIES");
+    CHECK(core.restore_top == 42 && core.restore_cursor == 45, "restore target kept (%d,%d)", core.restore_top, core.restore_cursor);
+    CHECK(core.lists[0].n > core.restore_cursor && !core.lists[0].pending,
+          "list covers cursor 45 after back (via_similar %d): %d items, pending %d", via_similar, core.lists[0].n, core.lists[0].pending);
+}
+
 static void test_detail_play_url(void)
 {
     sess_n = 0;
@@ -787,6 +846,8 @@ int main(void)
     test_login_reuse();
     test_home();
     test_nav_superseded();
+    test_back_keeps_deep_cursor(0);
+    test_back_keeps_deep_cursor(1);
     test_detail_play_url();
     test_progress_cadence();
     test_seek_burst();

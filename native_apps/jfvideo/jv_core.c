@@ -147,7 +147,10 @@ static void req_list(JvCore *c, JvCmds *out, bool first)
     const char *u = c->login.user_id;
     char p[JF_API_PATH_MAX];
     int n = -1, start = first ? 0 : l->loaded;
-    if (first) { jv_list_clear(l); c->search_sec[0] = c->search_sec[1] = -1; }
+    if (first) {
+        jv_list_clear(l); c->search_sec[0] = c->search_sec[1] = -1;
+        c->list_kind = c->kind; copy(c->list_id, sizeof c->list_id, c->cur_id); copy(c->list_id2, sizeof c->list_id2, c->cur_id2);
+    }
     switch (c->kind) {
     case JV_K_RESUME:  n = jv_path_resume(p, sizeof p, u, JV_PAGE_SMALL); break;
     case JV_K_NEXTUP:  n = jv_path_next_up(p, sizeof p, u, JV_PAGE_SMALL); break;
@@ -211,6 +214,7 @@ static void enter_list(JvCore *c, JvCmds *out, JvKind k, const char *id, const c
     c->list = &c->lists[0];
     c->overlay = false; c->banner[0] = '\0';
     c->search_phase = k == JV_K_SEARCH ? 1 : 0;
+    c->restore_want = 0;
     req_list(c, out, true);
 }
 
@@ -250,6 +254,14 @@ static void pop(JvCore *c, JvCmds *out)
     } else {
         c->list = &c->lists[0];
         c->search_phase = c->kind == JV_K_SEARCH ? 1 : 0;
+        JvList *l = &c->lists[0];
+        bool paged = c->kind == JV_K_MOVIES || c->kind == JV_K_SHOWS || c->kind == JV_K_PERSON || c->kind == JV_K_GENRE;
+        c->restore_want = 0;
+        if (paged && l->loaded > 0 && !l->pending && c->list_kind == c->kind && strcmp(c->list_id, c->cur_id) == 0 && strcmp(c->list_id2, c->cur_id2) == 0) {
+            update_busy(c);                                  /* the pages are still here: no refetch, the view goes back to its tile */
+            return;
+        }
+        if (paged) c->restore_want = e.cursor;               /* refetched: on_list keeps asking for pages until the tile is loaded */
         req_list(c, out, true);
     }
 }
@@ -591,6 +603,11 @@ static void on_list(JvCore *c, const JfResult *r, JvCmds *out)
         req_list(c, out, false);
         return;
     }
+    if (c->restore_want > 0 && c->screen == JV_SCR_LIST && l->loaded <= c->restore_want && l->loaded < l->total && !l->full && l->loaded > 0) {
+        req_list(c, out, false);                     /* a pop to a list that was cleared: fetch on until the saved tile exists */
+        return;
+    }
+    c->restore_want = 0;
     update_busy(c);
 }
 
