@@ -35,6 +35,79 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ---
 
+## Bugs
+
+Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
+
+### B83. SELECT drops a native game to its main menu with no confirmation — open, operator report 2026-12-03
+
+Pressing SELECT in a running native game leaves it for the game's main menu at once, losing the session. Expected: the
+same confirm-before-leaving step the games give elsewhere. Seen across games, so look for the mapping in the shared input
+layer (`native_apps/common/start_menu.c`, `common/gamepad.c`) before any one game. **Done when** SELECT mid-game asks
+before leaving, in every native game, by pad and keyboard.
+
+### B84. Ludfin breaks now and then on the Pi 3 and Pi 4 — open, operator report 2026-12-03
+
+Triggers seen: starting the visualiser (low resolution), and sometimes just moving the mouse. Whether it is a crash or a
+freeze is not known; read the app's log and `app_stdout.log` on the unit first. **Done when** the cause is named and
+neither trigger breaks it.
+
+### B85. Pictures, Import from Jellyfin: the top face button selects — open, operator report 2026-12-03
+
+Everywhere else the bottom face button selects; in this screen the top one (X) does. **Done when** the screen uses the
+shared mapping.
+
+### B86. Files: keyboard navigation differs from every other app — open, operator report 2026-12-03
+
+**Done when** `file_manager` moves, selects and backs out with the same keys as the other list apps.
+
+### B87. Mix-bus test GUI: header, exit and navigation unlike the other apps — open, operator report 2026-12-03
+
+**Done when** it uses the shared header, exit path and focus navigation the other apps use.
+
+### B88. Control Panel SSH page shows the password in clear — open, operator report 2026-12-03
+
+The Wi-Fi password field already masks its input. **Done when** the SSH password field masks the same way, through the
+same widget.
+
+### B89. Networking stops after an address change until reboot — open, operator report 2026-12-03, future
+
+Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
+an address or interface change keeps the unit reachable without a reboot.
+
+### B90. Ludkino tile grid stops scrolling and loses posters — open, operator report 2026-12-03
+
+Scrolling down fast: after a while the grid will not go further down, the top-left tile flickers a poster and the other
+tiles load none; scrolling up a long way recovers it, after which it moves one screen at a time. Also wanted: PgDn and
+mouse-wheel scrolling, here and in the other apps' lists. **Done when** fast scrolling reaches the end with posters
+loading, and PgDn and the wheel scroll every list.
+
+### B91. Ludkino playback stalls for seconds on the Pi 400 — open, confirmed 2026-12-03
+
+Measured from the player's 10 s stats lines (`vid_player.c`, `player: decoded … shown … dropped`) on the Pi 400, MPEG-1
+1280x692: steady windows show 240 frames shown, none dropped, A/V error about 7 ms, so decoding keeps up. In the stall
+window the decoder still produced its usual count, but 136 frames were dropped as *starved* (frame ring empty, then late),
+A/V error peaked at 3650 ms, and audio had no underrun. So frames reach the frame ring seconds late in a burst while audio
+stays fed; the cause is not found. **Done when** the cause is named and a long playback shows no starved-drop window.
+
+### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
+
+The eight libretro cores shipped under `home/root/data/retro/cores/` (pins and URLs in `retro/build-cores.sh`) are GPL
+or similar and absent from the source offer (also true of v3.2.1). **Done when** `make-source-offer.sh` archives each
+shipped core at its pin with `source-map.tsv` rows, and the built-in check passes `--tree` on a test image.
+
+### B93. make-source-offer.sh silently omits the Buildroot package list — open, measured 2026-12-03
+
+When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`, `make-source-offer.sh` leaves it out
+without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
+instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
+
+### B94. Retro picker message strip is small and short-lived — open, awaiting operator answer
+
+Bigger, longer, or both is the operator's call and was not answered. **Done when** answered and applied.
+
+---
+
 ## Features
 
 Userspace.
