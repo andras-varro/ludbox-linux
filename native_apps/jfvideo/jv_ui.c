@@ -241,6 +241,14 @@ static int act_ids(const JvCore *c, int ids[JV_UI_ACT])
     return n;
 }
 
+/* The furthest item the grid has brought into view or onto the cursor. The scroll arrows, PgDn and the wheel move gtop and
+ * leave gcur where it was, so keying the next-page request on gcur alone stopped fetching once the arrows were used. */
+static int grid_reach(const JvUi *ui)
+{
+    int last = (ui->gtop + JV_UI_ROWS) * JV_UI_COLS - 1;
+    return last > ui->gcur ? last : ui->gcur;
+}
+
 static int grid_slots(const JvUi *ui)
 {
     int left = item_count(ui->core) - ui->gtop * JV_UI_COLS;
@@ -760,7 +768,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         if (c->screen != JV_SCR_CAST && c->screen != JV_SCR_DETAILS && c->list && ui->zf.zone == Z_MAIN && src_count(ui) > 0 &&
             ui->lv.cursor >= src_count(ui) - 6 && src_count(ui) < c->list->total && !c->list->full && !c->list->pending && !c->busy)
             emit(out, &n, max, JV_EV_NEED_MORE);
-    } else if (is_grid(c) && c->list && ui->gcur >= item_count(c) - 2 * JV_UI_COLS && item_count(c) > 0 &&
+    } else if (is_grid(c) && c->list && grid_reach(ui) >= item_count(c) - 2 * JV_UI_COLS && item_count(c) > 0 &&
                item_count(c) < c->list->total && !c->list->full && !c->list->pending && !c->busy)
         emit(out, &n, max, JV_EV_NEED_MORE);
 
