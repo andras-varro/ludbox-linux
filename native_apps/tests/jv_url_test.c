@@ -87,19 +87,19 @@ int main(void)
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 1280, 721, 4000000, 0, 0, SES, "d") == -1, "height over the Pi ceiling refused");
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 1280, 720, 4000001, 0, 0, SES, "d") == -1, "bitrate over the Pi ceiling refused");
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 1280, 720, 0, 0, 0, SES, "d") == -1, "zero bitrate refused");
-    {   /* the stream limits are the board's: the RW20 keeps exactly 400x240 at 800k, the Pi asks 1280x720 at 4M */
+    {   /* the stream limits are the board's: the RW20 asks 800x480 at 2.5M, the Pi asks 1280x720 at 4M */
         JvStreamLimits rw = jv_stream_limits(0), pi = jv_stream_limits(1);
-        CHECK(rw.max_w == 400 && rw.max_h == 240 && rw.vbitrate == 800000, "RW20 limits 400x240 / 800k");
+        CHECK(rw.max_w == 800 && rw.max_h == 480 && rw.vbitrate == 2500000, "RW20 limits 800x480 / 2.5M");
         CHECK(pi.max_w == 1280 && pi.max_h == 720 && pi.vbitrate == 4000000, "Pi limits 1280x720 / 4M");
         n = jv_path_stream(b, sizeof b, SER, SEA, 2, 48000, pi.max_w, pi.max_h, pi.vbitrate, -1, 0, SES, "d");
         EXPECT("stream, Pi limits", n, b, "/Videos/" SER "/stream.mpg?container=mpeg&MediaSourceId=" SEA
                "&videoCodec=mpeg1video&audioCodec=mp2&audioChannels=2&audioSampleRate=48000&maxWidth=1280&maxHeight=720"
                "&videoBitRate=4000000&PlaySessionId=" SES "&DeviceId=d");
         n = jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, rw.max_w, rw.max_h, rw.vbitrate, 2, 0, SES, "arca-1a2b-v");
-        CHECK(strstr(b, "maxWidth=400&maxHeight=240&videoBitRate=800000&") != NULL, "RW20 request is byte-for-byte the old one");
+        CHECK(strstr(b, "maxWidth=800&maxHeight=480&videoBitRate=2500000&") != NULL, "RW20 request asks 800x480 at 2.5M");
         JvStreamLimits p3 = jv_stream_limits(JV_TIER_PI3);
         CHECK(p3.max_w == 800 && p3.max_h == 480 && p3.vbitrate == 2000000, "Pi 3 limits 800x480 / 2M");
-        CHECK(jv_stream_limits(JV_TIER_PI4).max_w == 1280 && jv_stream_limits(JV_TIER_RW20).max_w == 400, "tier names map");
+        CHECK(jv_stream_limits(JV_TIER_PI4).max_w == 1280 && jv_stream_limits(JV_TIER_RW20).max_w == 800, "tier names map");
     }
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 44100, 400, 240, 800000, 0, -1, SES, "d") == -1, "negative start refused");
     CHECK(jv_path_stream(b, sizeof b, SER, SEA, 1, 100, 400, 240, 800000, 0, 0, SES, "d") == -1, "silly rate refused");

@@ -172,6 +172,21 @@ fi
 VTERM_CFLAGS=("-I$VTERM_PREFIX/usr/include")
 VTERM_LIBS=("-L$VTERM_PREFIX/usr/lib" -lvterm)
 
+# FFmpeg (static libavformat/libavcodec/libswscale/libavutil: MPEG-PS, MPEG-1 video, MP2),
+# for the ludkino software decoder (jfvideo/vid_dec_lavc.c) and for nothing else: its -I and
+# .a files ride on that one compile line below, never in CC or AUDIO_*.  Built by
+# build-ffmpeg.sh into the same per-ABI prefix as alsa-lib; nothing of it is deployed.
+# The artifacts are tested, not a stamp: a half-finished build leaves no libavutil.a and
+# the link would otherwise fail late.
+FFMPEG_PREFIX="$SCRIPT_DIR/arm-deps-softfp"
+if [ ! -f "$FFMPEG_PREFIX/usr/lib/libavutil.a" ] || [ ! -f "$FFMPEG_PREFIX/usr/include/libavcodec/avcodec.h" ]; then
+    info "FFmpeg not built yet — running build-ffmpeg.sh"
+    bash "$SCRIPT_DIR/build-ffmpeg.sh"
+fi
+[ -f "$FFMPEG_PREFIX/usr/lib/libavutil.a" ] || err "libavutil.a is missing after build-ffmpeg.sh"
+FFMPEG_CFLAGS=("-I$FFMPEG_PREFIX/usr/include")
+FFMPEG_LIBS=("$FFMPEG_PREFIX/usr/lib/libavformat.a" "$FFMPEG_PREFIX/usr/lib/libavcodec.a" "$FFMPEG_PREFIX/usr/lib/libswscale.a" "$FFMPEG_PREFIX/usr/lib/libavutil.a" -lm)
+
 # OpenSSL, for common/http.c (TLS) and so for the ludfin binary only: its -I/-L/-l
 # ride on the http compile and the ludfin link below, never in CC or AUDIO_*.
 # Dynamic, against copies of the root filesystem's own libssl.so.3/libcrypto.so.3
@@ -394,7 +409,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijellyfin -Ijf_shared jellyfin/jellyfin.c com
 # ludkino: video client (jfvideo/ sources + the generic Jellyfin layer in jf_shared/).  jv_core/jv_model/jv_url/jv_settings/jv_tracks are screen-free;
 # jv_ui.c + jv_ui_layout.c draw, jfvideo.c is the loop.  The decoder (vid_*.c) joins the link when the player lands.
 step "36/40" "ludkino"
-$CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared jfvideo/jfvideo.c common/eq_panel.c jfvideo/jv_ui.c jfvideo/jv_ui_layout.c jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jfvideo/jv_tracks.c jfvideo/vid_player.c jfvideo/vid_plan.c jfvideo/vid_dec.c jfvideo/vid_ts.c jfvideo/vid_v4l2.c jfvideo/vid_dec_hw.c jfvideo/vid_ring.c jfvideo/vid_clock.c jfvideo/vid_level.c jfvideo/vid_srt.c jf_shared/jf_api.c jf_shared/jf_tags.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c jf_shared/jf_art.c common/icons.c common/jf_img.c build/http.o build/json.o build/list_view.o build/ui_zone.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o control_panel/cpu_load.c common/status_line.c common/logger.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/ludkino -lm "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}" -lpthread
+$CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jfvideo/jfvideo.c common/eq_panel.c jfvideo/jv_ui.c jfvideo/jv_ui_layout.c jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jfvideo/jv_tracks.c jfvideo/vid_player.c jfvideo/vid_plan.c jfvideo/vid_dec.c jfvideo/vid_ts.c jfvideo/vid_v4l2.c jfvideo/vid_dec_hw.c jfvideo/vid_dec_lavc.c jfvideo/vid_ring.c jfvideo/vid_clock.c jfvideo/vid_level.c jfvideo/vid_srt.c jf_shared/jf_api.c jf_shared/jf_tags.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c jf_shared/jf_art.c common/icons.c common/jf_img.c build/http.o build/json.o build/list_view.o build/ui_zone.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o control_panel/cpu_load.c common/status_line.c common/logger.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/ludkino -lm "${FFMPEG_LIBS[@]}" "${SSL_LIBS[@]}" "${AUDIO_LIBS[@]}" -lpthread
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"

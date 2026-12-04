@@ -11,7 +11,7 @@
 # ⚠️ It installs HOST packages only. The CROSS-COMPILED dependencies already install
 # themselves and are deliberately not listed here: scummvm-arca/build-and-deploy.sh's
 # build_arm_deps fetches and builds zlib + libpng into scummvm-arca/arm-deps-softfp/,
-# native_apps/build-alsa-lib.sh builds alsa-lib into native_apps/arm-deps-softfp/, and
+# native_apps/build-alsa-lib.sh and build-ffmpeg.sh build alsa-lib and a static FFmpeg into native_apps/arm-deps-softfp/, and
 # vnc_client/build-deps.sh does zlib / libjpeg-turbo / LibVNCServer into vnc_client/deps/.
 # All three are idempotent and none needs sudo, so none belongs in an apt line.
 #

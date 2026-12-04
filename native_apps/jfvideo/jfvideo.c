@@ -125,6 +125,7 @@ static void player_start(const JvCmd *c)
     cfg.start_ms = core.play.start_ms;
     cfg.sub_scale = core.set.sub_scale;
     cfg.hw = core.play.hw != 0;
+    cfg.lavc = !cfg.hw && board_profile() != BOARD_RPI4;   /* the RW20 stream is MPEG-1/MP2 and has no hardware decoder */
     if (vid_player_start(vp, c->fd, &cfg) < 0) push_type(JV_EV_PLAYER_ENDED, 0);
 }
 static void player_stop(void) { if (vp) vid_player_stop(vp); }
@@ -403,7 +404,7 @@ int main(int argc, char *argv[])
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate and max_w keep the core's defaults */
-    {   /* what the board's decoder can take: the RW20 keeps exactly 400x240 at 800k, a Pi 4 asks up to 1280x720 at 4M, a Pi 3 800x480 at 2M */
+    {   /* what the board's decoder can take: the RW20 asks 800x480 at 2.5M, a Pi 4 asks up to 1280x720 at 4M, a Pi 3 800x480 at 2M */
         JvStreamLimits sl = jv_stream_limits(!pi_board ? JV_TIER_RW20 : board_id() == BOARD_RPI3 ? JV_TIER_PI3 : JV_TIER_PI4);
         core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
     }
@@ -511,6 +512,17 @@ int main(int argc, char *argv[])
                 vid_player_set_unit(vp, 2);
                 fb_vid = false;
                 surface_changed(&fb, &touch, &ptr);
+            }
+        } else if (vp) {   /* RW20: the surface never changes; a big picture is drawn one-to-one, a small one doubled */
+            static int rw_unit = 2;
+            int vw, vh, unit = 2;
+            if (core.screen == JV_SCR_PLAYER && vid_player_active(vp) && vid_player_picture_size(vp, &vw, &vh)) {
+                unit = vid_plan(vw, vh, false).unit;
+                if (unit == 1 && rw_unit != 1) LOG_INFO(&logger, "player: one-to-one %dx%d picture", vw, vh);
+                if (unit != rw_unit) { vid_player_set_unit(vp, unit); rw_unit = unit; }
+            } else if (rw_unit != 2) {
+                vid_player_set_unit(vp, 2);
+                rw_unit = 2;
             }
         }
         long pos = player_position();

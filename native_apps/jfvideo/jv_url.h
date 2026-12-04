@@ -9,7 +9,8 @@
  * mpeg2video, which pl_mpeg cannot decode, so subtitles are fetched as SRT
  * and drawn on the device; the first SRT fetch per item can take ~110 s
  * (the server extracts every embedded track) [measured, Jellyfin 12.1], so it
- * is asynchronous and playback starts without subtitles.
+ * is asynchronous and playback starts without subtitles.  The RW20 decodes the
+ * same MPEG-1/MP2 stream with libavcodec (vid_dec_lavc); the Pi non-hw path still uses pl_mpeg.
  *
  * The token is NOT here: it travels only in the Authorization header, and the
  * server refuses it in a query.  The DeviceId in a stream URL names the device
@@ -23,10 +24,10 @@
 
 #include "jf_url.h"
 
-#define JV_STREAM_MAX_W   400   /**< widest picture asked of the server on the RW20 (the decoder's budget); the Pi asks more, see jv_stream_limits() */
+#define JV_STREAM_MAX_W   800   /**< widest picture asked of the server on the RW20 (libavcodec mpeg1video decodes 800x450 in 7-10 ms per frame on the RW20 [measured]); the Pi asks more, see jv_stream_limits() */
 #define JV_STREAM_MIN_W    64
-#define JV_STREAM_H       240   /**< maxHeight; the width limit decides for 16:9 */
-#define JV_STREAM_VBITRATE 800000
+#define JV_STREAM_H       480   /**< maxHeight; the width limit decides for 16:9 */
+#define JV_STREAM_VBITRATE 2500000   /**< the RW20 rate measured with the 800x450 decode [measured] */
 #define JV_STREAM_PI_MAX_W 1280   /**< Raspberry Pi 4/400: pl_mpeg decodes 1280x720 at ~120 fps (measured), 74 with the YUV->RGB step */
 #define JV_STREAM_PI_H     720
 #define JV_STREAM_PI_VBITRATE 4000000
@@ -37,7 +38,7 @@
 /** Which decoder budget applies: the RW20, a Pi 4/400, a Pi 3. */
 enum { JV_TIER_RW20 = 0, JV_TIER_PI4 = 1, JV_TIER_PI3 = 2 };
 
-/** The three limits of the stream request.  Runtime values because the board decides: the RW20 keeps exactly 400x240 at 800 kbit/s. */
+/** The three limits of the stream request.  Runtime values because the board decides: the RW20 asks 800x480 at 2.5 Mbit/s. */
 typedef struct { int max_w, max_h, vbitrate; } JvStreamLimits;
 /** The limits for the decoder tier (JV_TIER_*; any other value = RW20).  Pure. */
 JvStreamLimits jv_stream_limits(int tier);

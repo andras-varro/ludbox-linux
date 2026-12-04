@@ -39,8 +39,9 @@ int vid_fring_init_fmt(VidFrameRing *r, unsigned slots, int w, int h, int fmt)
     int wp = (w + 15) & ~15, hp = (h + 15) & ~15;
     int xr = fmt == VID_FMT_XRGB;
     size_t ysz = xr ? (size_t)w * 4 * h : (size_t)wp * hp, csz = xr ? 0 : (size_t)(wp / 2) * (hp / 2), per = ysz + 2 * csz;
+    per = (per + 15) & ~(size_t)15;   /* every slot starts 16-byte aligned: swscale's NEON yuv2rgb stores with a :128 alignment hint and faults (SIGBUS) on a plain malloc's 8-byte alignment */
     r->slot = calloc(slots, sizeof *r->slot);
-    r->mem  = malloc(per * slots);
+    r->mem  = aligned_alloc(16, per * slots);
     if (!r->slot || !r->mem) { vid_fring_free(r); return -1; }
     for (unsigned i = 0; i < slots; i++) {
         VidFrame *f = &r->slot[i];
