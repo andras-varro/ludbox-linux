@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 #include "retro.h"
 #include <dlfcn.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -276,6 +277,9 @@ int main(int argc, char **argv)
     const char *core = argv[ai], *content = argc - ai > 1 ? argv[ai + 1] : "-";
     if (getenv("RETRO_SYS")) sysdir = getenv("RETRO_SYS");
     if (getenv("RETRO_SAVES")) savedir = getenv("RETRO_SAVES");
+    if (retro_ensure_dir(savedir)) {
+        fprintf(stderr, "retro: ERROR: save folder %s: %s; saves will fail\n", savedir, strerror(errno));
+    }
     if (getenv("RETRO_LOGLEVEL")) loglevel = atoi(getenv("RETRO_LOGLEVEL"));
     long max_frames = getenv("RETRO_FRAMES") ? atol(getenv("RETRO_FRAMES")) : 0;
     const char *b = strrchr(core, '/'); b = b ? b + 1 : core;

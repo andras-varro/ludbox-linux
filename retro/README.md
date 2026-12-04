@@ -35,6 +35,8 @@ Games are entries independent of what runs them; the runner is configuration.
 - Pinning one game to the launcher is not implemented; `app_launcher.c` passes a fixed argv to a manifest's binary (read in source).
 - Content lives in `/home/root/data/retro/roms/<system>/` (on p3) or on a USB stick at `/media/usb0`
   ([storage](../SYSTEM_ANALYSIS.md#31-soc-memory-and-storage), [USB](../SYSTEM_ANALYSIS.md#36-usb)).
+- Saves (the `.srm` files, and anything a core writes to the save folder it is handed) go to `/home/root/data/retro/saves`,
+  which `retro` creates at start with any missing parent (`retro_ensure_dir`, `native_apps/retro/retro_dir.c`); `RETRO_SAVES` overrides it.
 
 ## 3. Content and licensing policy (operator rule)
 
