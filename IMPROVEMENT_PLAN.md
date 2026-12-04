@@ -79,7 +79,10 @@ an address or interface change keeps the unit reachable without a reboot.
 
 The poster grid is on the shared tile grid (`common/tile_grid.c`): measured 2026-12-04 on the Pi 400 test unit, a swipe flings
 about 14 rows, posters keep loading, and 30 PgDn presses reached 360 of 750 with no stall. Not yet seen: the end of a
-750-item list, the mouse wheel anywhere, and PgDn in the other apps' lists. **Done when** those three are checked and work.
+750-item list, the mouse wheel anywhere, and PgDn in the other apps' lists. Operator 2026-12-04: scrolling works but is
+dicey, poster loading wins over scrolling (posters decode on the drawing thread, `jv_ui.c`/`common/jf_img.c` [inferred]);
+idea: at most one decode per frame while the grid moves. **Done when** those three are checked and work and a fling stays
+smooth while posters load.
 
 ### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
 
@@ -130,7 +133,17 @@ Operator 2026-12-04, three more parts, in this order:
    the device, through the same verify-backup-install path as a download.
 
 Operator 2026-12-04: the kernel update with fallback may be implemented and tested on the three desk test units (RW20 and
-both Pis); they exist for this.
+both Pis); they exist for this. Rulings the same day:
+
+- **The RW20 boot partition and U-Boot may be changed** for update support and security. Kernel releases are named `7.3.4-arca<N>`.
+- **Health is a self-test shipped inside the update**, not SSH (it may be disabled): the launcher stays up without respawning,
+  the display, input and sound devices are present, no oops, a memory floor, CPU only as a gross limit. When it passes, the user
+  is asked: a fourth power-menu entry "Keep update and reboot" makes the update permanent; a plain reboot reverts it.
+- **Nothing is deleted or overwritten until the user keeps the update**: every overwritten or removed file goes to a shadow
+  directory with a list of added files, and not keeping it rolls back. User data is outside the shadow.
+- **Automatic kernel revert on every board**, the Pi 3 and the BeagleBone included, and after a revert the next boot shows a
+  short message saying what happened. Suckless: one small mechanism. Proposal, not yet agreed: U-Boot's boot counter
+  (`bootcount`/`bootlimit`/`altbootcmd`) on all boards, the hardware watchdog turning a hang into a counted failed boot.
 
 ### F172. Ludkino picks its decoder by capability, not by board name — open, operator request 2026-12-04
 
