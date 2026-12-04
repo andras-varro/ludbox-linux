@@ -525,9 +525,9 @@ static CpPageResult ssh_page_input(Config *cfg, int tx, int ty, bool touching, u
 
 static void run_password(Framebuffer *fb, TouchInput *touch) {
     char a[PW_MAX + 1] = "", b[PW_MAX + 1] = "";
-    if (keyboard_enter(fb, touch, cp_gamepad(), "ROOT PASSWORD", a, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
+    if (keyboard_enter_masked(fb, touch, cp_gamepad(), "ROOT PASSWORD", a, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
     if ((int)strlen(a) < PW_MIN) { cp_status("PASSWORD TOO SHORT, MIN 6", false); goto done; }
-    if (keyboard_enter(fb, touch, cp_gamepad(), "TYPE IT AGAIN", b, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
+    if (keyboard_enter_masked(fb, touch, cp_gamepad(), "TYPE IT AGAIN", b, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
     if (strcmp(a, b) != 0) { cp_status("PASSWORDS DIFFER, NOT CHANGED", false); goto done; }
     const char *why = set_root_password(a);
     if (why) cp_status(why, false);
