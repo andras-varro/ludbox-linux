@@ -28,6 +28,29 @@ pin_hex() {
     grep -F -- "$2" "$1" 2>/dev/null | grep -owE "[0-9a-f]{$3}" | head -n 1
 }
 
+# _cores_table <build-cores.sh> <ARRAY>: "key value" per element of one declare -A block.
+_cores_table() {
+    sed -n "/^declare -A $2=(/,/^)/p" "$1" | sed -n 's/^ *\[\([^]]*\)\]=\([^ #]*\).*$/\1 \2/p'
+}
+
+# retro_shipped_cores <repo root>: one "id<TAB>so<TAB>commit<TAB>url" line per libretro core the
+# image carries. One definition, read from the files that own the facts: a core ships when a
+# retro/systems/*.sys names it (core= or core.<board>=) and retro/build-and-deploy.sh's
+# IMAGE_EXCLUDE does not list it; its pin and URL are retro/build-cores.sh's tables.
+retro_shipped_cores() {
+    local root="$1" bc="$1/retro/build-cores.sh" so id url commit excl
+    [ -f "$bc" ] && [ -d "$root/retro/systems" ] || return 0
+    excl="$(sed -n '/^IMAGE_EXCLUDE=(/,/^)/p' "$root/retro/build-and-deploy.sh" 2>/dev/null | grep -o '"[^"]*"' | cut -d: -f2)"
+    while IFS= read -r so; do
+        [ -n "$so" ] || continue
+        case $'\n'"$excl"$'\n' in *$'\n'"$so"$'\n'*) continue ;; esac
+        id="$(_cores_table "$bc" CORE_SO | awk -v s="$so" '$2==s {print $1}')"
+        url="$(_cores_table "$bc" CORE_URL | awk -v i="$id" '$1==i {print $2}')"
+        commit="$(_cores_table "$bc" CORE_COMMIT | awk -v i="$id" '$1==i {print $2}')"
+        printf '%s\t%s\t%s\t%s\n' "$id" "$so" "$commit" "$url"
+    done < <(sed -n 's/^core\(\.[a-z0-9]*\)\{0,1\}=//p' "$root"/retro/systems/*.sys | tr -d '\r' | sort -u)
+}
+
 _cso_usage() {
     cat <<'USAGE'
 Usage: rootfs/check-source-offer.sh <offer-dir | offer.tar> [--rootfs-tar <tar> | --tree <dir>] [--p1-dir <dir>]
@@ -84,7 +107,7 @@ check_source_offer() {
     if [ -z "$repo_tar" ]; then
         _fail "no repo archive under repo/"
     else
-        local want_paths="*/rootfs/source-map.tsv" kind a b
+        local want_paths="*/rootfs/source-map.tsv */retro/build-cores.sh */retro/build-and-deploy.sh */retro/systems/*.sys" kind a b
         while IFS=, read -r _ _ _ _ member _ _ pin; do
             kind="${pin%%:*}"; a="${pin#*:}"; a="${a%%:*}"
             case "$kind" in grep|content) want_paths="$want_paths */$a" ;; esac
@@ -122,6 +145,18 @@ check_source_offer() {
         rm -rf "$tmp"; echo "check-source-offer: no pin was checked: the pin check inspected nothing" >&2; return 2
     fi
     echo "pins checked: $pinned"
+
+    # 3b. every libretro core the image ships has its source in the offer (a repo archive that
+    # predates retro/ is not asked), and a source-map row that maps its .so
+    local cid cso ccount=0
+    while IFS=$'\t' read -r cid cso _ _; do
+        [ -n "$cid" ] || continue
+        ccount=$((ccount + 1))
+        grep -q "^retro-$cid," "$offer/SOURCES.csv" || _fail "retro core $cid ($cso) ships on the image and has no row retro-$cid in SOURCES.csv"
+        grep -q "^retro-$cid-commit," "$offer/SOURCES.csv" || _fail "retro core $cid has no row retro-$cid-commit in SOURCES.csv"
+        grep -q -P "^\*/$cso\tretro-$cid\$" "$tmp/repo/rootfs/source-map.tsv" 2>/dev/null || _fail "rootfs/source-map.tsv has no row mapping */$cso to retro-$cid"
+    done < <(retro_shipped_cores "$tmp/repo")
+    [ "$ccount" -eq 0 ] || echo "retro cores: $ccount shipped, each with a source row"
 
     # 4. Buildroot legal-info
     local li="$offer/buildroot/legal-info" pkg pver n=0
