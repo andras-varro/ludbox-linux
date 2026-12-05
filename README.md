@@ -16,7 +16,7 @@ Everything is drawn in software, so expect simple games, not modern ones; a Pi r
 apps faster and can use the monitor's native resolution where an app asks for it.
 
 It also runs classic consoles and computers through libretro emulators (the **Retro** app):
-NES, SNES, Mega Drive, 32X, Master System, Game Gear, PlayStation, Amiga, DOS and arcade
+NES, SNES, Mega Drive, 32X, Master System, Game Gear, PlayStation, Amiga, Atari 5200, DOS and arcade
 (MAME 2003-Plus). Commodore 64, ZX Spectrum and Enterprise 128 work too, but are built from
 source rather than shipped. **No games, ROMs or BIOS images are included**; you bring your
 own. Details: [`retro/README.md`](retro/README.md).
