@@ -815,6 +815,13 @@ static int pad_axis_value(const GamepadManager *gm, int p, int code, int value) 
         gm->axis_calib[p][idx].center, gm->axis_calib[p][idx].deadzone_pct);
 }
 
+/* True when pad p reports a real range for evdev axis `code` (EVIOCGABS read
+ * at open; an absent axis is stored as min == max == 0). */
+static bool pad_has_axis(const GamepadManager *gm, int p, int code) {
+    int idx = axis_to_index(code);
+    return idx >= 0 && gm->axis_max[p][idx] != gm->axis_min[p][idx];
+}
+
 /* True: the kernel dropped events on this pad (SYN_DROPPED), so its latched
  * levels and axes may be stale and gamepad_poll() re-reads them. */
 static bool poll_gamepad(GamepadManager *gm, int p) {
@@ -853,11 +860,15 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
                 axis[0] = pad_axis_value(gm, p, code, ev.value);
             else if (code == m->stick_y_axis)
                 axis[1] = pad_axis_value(gm, p, code, ev.value);
-            /* Right stick X — accept ABS_Z or the mapped rx axis */
-            else if (code == m->stick_rx_axis || code == ABS_Z)
+            /* Right stick X: the mapped rx axis; ABS_Z only on a pad with no
+             * rx of its own (D-input), else it is the left trigger, which
+             * rests at its minimum and reads as a full-left stick. */
+            else if (code == m->stick_rx_axis ||
+                     (code == ABS_Z && !pad_has_axis(gm, p, m->stick_rx_axis)))
                 axis[2] = pad_axis_value(gm, p, code, ev.value);
-            /* Right stick Y — accept ABS_RZ or the mapped ry axis */
-            else if (code == m->stick_ry_axis || code == ABS_RZ)
+            /* Right stick Y: likewise ABS_RZ is the right trigger. */
+            else if (code == m->stick_ry_axis ||
+                     (code == ABS_RZ && !pad_has_axis(gm, p, m->stick_ry_axis)))
                 axis[3] = pad_axis_value(gm, p, code, ev.value);
             /* D-pad horizontal */
             else if (code == m->hat_x_axis) {

@@ -242,6 +242,62 @@ static void test_stick_releases(void) {
     gamepad_close(&gm);
 }
 
+/* ═══ 3b. Triggers on ABS_Z / ABS_RZ are not the right stick ════════════════
+ * An xpad-style pad (Xbox, 8BitDo in X-input mode) has a right stick on
+ * ABS_RX/RY and its triggers on ABS_Z/ABS_RZ, resting at their MINIMUM.  The
+ * stick read accepted ABS_Z/ABS_RZ as an alias, so a released trigger read as
+ * the right stick pushed fully up-left and the pointer ran to the corner.  The
+ * alias is only for a pad with no ABS_RX/ABS_RY of its own (D-input pads). */
+static void test_trigger_is_not_right_stick(void) {
+    printf("\nTriggers on ABS_Z/ABS_RZ: not the right stick when ABS_RX/RY exist\n");
+
+    GamepadManager gm;
+    InputState st;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+    int fd = fake_fd();
+    gm.gamepad_fd = fd;
+    fake_stick_calibration(&gm);
+    int trig[2] = { 2 /* ABS_Z */, 5 /* ABS_RZ */ };
+    for (int i = 0; i < 2; i++) {
+        gm.axis_min[0][trig[i]] = 0;
+        gm.axis_max[0][trig[i]] = 255;
+        gm.axis_calib[0][trig[i]].center = 127;
+    }
+
+    /* Triggers released (at their minimum): no stick motion. */
+    feed(fd, EV_ABS, ABS_Z, 0);
+    feed(fd, EV_ABS, ABS_RZ, 0);
+    rewind_fd(fd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("X-input pad, triggers at 0: axis_rx", st.axis_rx, 0);
+    expect_int("X-input pad, triggers at 0: axis_ry", st.axis_ry, 0);
+
+    /* The real right stick still works. */
+    if (ftruncate(fd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(fd);
+    feed(fd, EV_ABS, ABS_RX, 32767);
+    feed(fd, EV_ABS, ABS_RY, -32768);
+    rewind_fd(fd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("X-input pad, right stick right: axis_rx", st.axis_rx, 1000);
+    expect_int("X-input pad, right stick up: axis_ry", st.axis_ry, -1000);
+
+    /* A D-input pad has no ABS_RX/RY: its right stick is ABS_Z / ABS_RZ. */
+    if (ftruncate(fd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(fd);
+    gm.axis_min[0][3] = gm.axis_max[0][3] = 0;
+    gm.axis_min[0][4] = gm.axis_max[0][4] = 0;
+    feed(fd, EV_ABS, ABS_Z, 255);
+    feed(fd, EV_ABS, ABS_RZ, 0);
+    rewind_fd(fd);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("D-input pad, Z at max: axis_rx", st.axis_rx, 1000);
+    expect_int("D-input pad, RZ at min: axis_ry", st.axis_ry, -1000);
+
+    gamepad_close(&gm);
+}
+
 /* ═══ 4. Unplugged while deflected / while a key is down ════════════════════ */
 static void test_unplug_clears(void) {
     printf("\nUnplug: no source left to report a release\n");
@@ -715,6 +771,7 @@ int main(void) {
     test_key_and_hat_latch();
     test_quick_tap_in_one_poll();
     test_stick_releases();
+    test_trigger_is_not_right_stick();
     test_unplug_clears();
     test_sources_or_together();
     test_mouse_bounds_follow_surface();
