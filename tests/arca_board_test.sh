@@ -358,11 +358,16 @@ differs "$PI_INITTAB" "$T/inittab.ama" "getty on ttyAMA0"
 ! console_ok "$CMDLINE" "$T/inittab.ama"; chk "E negative control: a getty on another tty"
 
 # console_level FILE: the console loglevel the command line sets (quiet = 4, loglevel=N). The shared Pi card's one
-# cmdline.txt leaves it alone: the Pi 3 copy's `quiet loglevel=3` was dropped when the two cards became one.
+# cmdline.txt leaves it alone; the Pi 3 has cmdline-pi3.txt (`quiet loglevel=3`, [pi3] cmdline=): a 3 B Bluetooth UART overruns on console output.
 console_level() { tr ' ' '\n' < "$1" | sed -n 's/^quiet$/4/p; s/^loglevel=\([0-9]*\)$/\1/p' | tail -n 1; }
 [ -z "$(console_level "$CMDLINE")" ]; chk "E the shared cmdline.txt leaves the console level alone"
 sed 's/$/ loglevel=3/' "$CMDLINE" > "$T/cmdline.lvl"
 [ -n "$(console_level "$T/cmdline.lvl")" ]; chk "E negative control: a cmdline.txt with loglevel=3 is seen"
+CMDLINE3="$PI_DIR/boot/cmdline-pi3.txt"
+one_line "$CMDLINE3"; chk "E cmdline-pi3.txt is one line"
+[ "$(console_level "$CMDLINE3")" = 3 ]; chk "E cmdline-pi3.txt sets the console level 3 (quiet loglevel=3)"
+root_ok "$CMDLINE3"; chk "E cmdline-pi3.txt boots the same root as cmdline.txt"
+[ "$(sed 's/ quiet loglevel=3$//' "$CMDLINE3")" = "$(cat "$CMDLINE")" ]; chk "E cmdline-pi3.txt is cmdline.txt plus quiet loglevel=3"
 
 # config_ok FILE: 32-bit, each model's own kernel under its [pi3]/[pi4] filter (the file's order), the UART the console is on.
 config_ok() {
@@ -370,9 +375,9 @@ config_ok() {
     for l in arm_64bit=0 enable_uart=1; do
         grep -qx "$l" "$1" || return 1
     done
-    [ "$(grep -v '^#' "$1" | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ]
+    [ "$(grep -v '^#' "$1" | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ]
 }
-config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, kernel7.img for [pi3], kernel7l.img for [pi4], enable_uart=1"
+config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, cmdline-pi3.txt and kernel7.img for [pi3], kernel7l.img for [pi4], enable_uart=1"
 sed 's/^kernel=kernel7l\.img$/kernel=kernel7.img/' "$CONFIG" > "$T/config.k"
 differs "$CONFIG" "$T/config.k" "config with the Pi 4 on the Pi 3 kernel"
 ! config_ok "$T/config.k"; chk "E negative control: a config.txt giving the Pi 4 the Pi 3 kernel"

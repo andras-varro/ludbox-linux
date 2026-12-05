@@ -6,6 +6,8 @@
 # is named its own kernel, which is also the firmware's default for it.
 arm_64bit=0
 [pi3]
+# The Pi 3 needs a quiet command line for its Bluetooth UART (operator-measured; the mechanism is inferred, not measured).
+cmdline=cmdline-pi3.txt
 kernel=kernel7.img
 [pi4]
 kernel=kernel7l.img

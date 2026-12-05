@@ -174,11 +174,13 @@ kdriver() {
 kbooted_slot() { sed -n 's/.*u4slot=\([ab]\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
 krecord() { cat "$TRIAL/kernel.$1" 2>/dev/null; }
 
-# rpi p1 contract (measured on a Pi 400 and a Pi 3, 2026-12-05): slot-<s>/ holds the kernel (kernel7.img on a Pi 3, kernel7l.img on a Pi 4), the model's dtbs, overlays/ and cmdline.txt (with
+# rpi p1 contract (measured on a Pi 400 and a Pi 3, 2026-12-05): slot-<s>/ holds the kernel (kernel7.img on a Pi 3, kernel7l.img on a Pi 4), the model's dtbs, overlays/ and the model's command line (cmdline.txt, Pi 3: cmdline-pi3.txt, with
 # u4slot=<s>); config.txt's FIRST line os_prefix=slot-<s>/ names the committed slot (absent: the files at the p1 root, kernel.old=root);
 # tryboot.txt (config.txt with the candidate's os_prefix, written LAST) is what the firmware reads INSTEAD of config.txt when the
 # one-shot tryboot flag is set (arca_tryboot). A [tryboot] section in config.txt did NOT engage on that unit. A plain reboot, a
 # watchdog reset or a power cycle clears the flag and boots config.txt, i.e. the committed slot. The EEPROM is never written.
+# krpi_cmdname MODEL: the command-line file config.txt names for the model (the Pi 3 has its own: cmdline= under [pi3]); with os_prefix the firmware reads it from the slot directory
+krpi_cmdname() { case "$1" in rpi3) echo cmdline-pi3.txt ;; *) echo cmdline.txt ;; esac; }
 krpi_prefix() { sed -n 's/^os_prefix=slot-\([ab]\)\/.*/\1/p' "$1" 2>/dev/null | head -n 1; }
 # krpi_cfg SRC DEST SLOT|-: DEST = SRC without os_prefix lines, os_prefix=slot-SLOT/ first (before any filter section); written beside, renamed
 krpi_cfg() {
@@ -204,11 +206,11 @@ kdrv_rpi_check() {
         *) echo "this unit is not a Raspberry Pi 3 or 4 (model $m)" >&2; return 1 ;;
     esac
     kopen || return 1
-    cur=$(krpi_prefix "$BD/config.txt"); base="$BD/cmdline.txt"; if [ -n "$cur" ]; then base="$BD/slot-$cur/cmdline.txt"; fi
+    cur=$(krpi_prefix "$BD/config.txt"); cn=$(krpi_cmdname "$m"); base="$BD/$cn"; if [ -n "$cur" ]; then base="$BD/slot-$cur/$cn"; fi
     miss=""; for f in $fw; do [ -f "$BD/$f" ] || miss="$miss $f"; done
     have=no; for g in $dtbs; do ls "$pd"/dtb/$g >/dev/null 2>&1 && have=yes; done
     if [ ! -s "$BD/config.txt" ] || [ -n "$miss" ] || [ ! -s "$base" ]; then
-        echo "p1 has no $m firmware boot chain (config.txt, cmdline.txt, $fw)" >&2
+        echo "p1 has no $m firmware boot chain (config.txt, $cn, $fw)" >&2
     elif [ ! -s "$pd/zImage" ] || [ $have = no ]; then
         echo "the asset's kernel part has no zImage or no $m DTB ($dtbs): not a $m kernel" >&2
     else
@@ -230,11 +232,11 @@ kdrv_rpi_stage() {
     kopen || return 1
     m=$(krecord model); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
     cur=$(krecord old); cand=$(krecord slot); d="$BD/slot-$cand"
-    base="$BD/cmdline.txt"; if [ "$cur" != root ]; then base="$BD/slot-$cur/cmdline.txt"; fi
+    cn=$(krpi_cmdname "$m"); base="$BD/$cn"; if [ "$cur" != root ]; then base="$BD/slot-$cur/$cn"; fi
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"; rm -rf "$d"; mkdir -p "$d"
     if ! cp "$pd/zImage" "$d/$kn" || ! cp "$pd"/dtb/*.dtb "$d/"; then kclose; return 1; fi
     if [ -d "$pd/overlays" ]; then cp -r "$pd/overlays" "$d/overlays" || { kclose; return 1; }; fi
-    krpi_cmdline "$base" "$pd/args" "$cand" > "$d/cmdline.txt" || { kclose; return 1; }
+    krpi_cmdline "$base" "$pd/args" "$cand" > "$d/$cn" || { kclose; return 1; }
     cmp -s "$pd/zImage" "$d/$kn" || { echo "candidate copy failed" >&2; kclose; return 1; }
     sync; kclose
 }

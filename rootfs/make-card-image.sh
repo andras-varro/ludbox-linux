@@ -332,6 +332,10 @@ if [ "$BOARD" = rpi4 ]; then
     # Both models' kernels are named in config.txt (and are the firmware's own defaults for them); no U-Boot.
     grep -qx 'kernel=kernel7.img' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=kernel7.img (the Pi 3 kernel)"
     grep -qx 'kernel=kernel7l.img' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=kernel7l.img (the Pi 4 kernel)"
+    # The Pi 3 has its own command line (quiet loglevel=3 against the Bluetooth UART overrun): one line, same root=, named by cmdline= under [pi3].
+    [ "$(wc -l < "$PIBOOT/cmdline-pi3.txt")" -eq 1 ] || die "$PIBOOT/cmdline-pi3.txt is not exactly one line"
+    [ "$(tr ' ' '\n' < "$PIBOOT/cmdline-pi3.txt" | grep '^root=')" = "$PI_ROOT" ] || die "$PIBOOT/cmdline-pi3.txt has another root= than cmdline.txt"
+    grep -qx 'cmdline=cmdline-pi3.txt' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say cmdline=cmdline-pi3.txt (under [pi3])"
     [ "$KVER" != "$KVER3" ] || die "--kernel-out and --kernel-out-rpi3 are the same release $KVER"
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
@@ -561,10 +565,11 @@ else
     done
     cp "$PIBOOT/config.txt" "$MNT/p/config.txt" || die "copy config.txt"
     cp "$PIBOOT/cmdline.txt" "$MNT/p/cmdline.txt" || die "copy cmdline.txt"
+    cp "$PIBOOT/cmdline-pi3.txt" "$MNT/p/cmdline-pi3.txt" || die "copy cmdline-pi3.txt"
     # Each model's own kernel under the firmware's default name for it (config.txt also names them).
     cp "$KOUT/zImage" "$MNT/p/kernel7l.img" || die "copy kernel7l.img"
     cp "$KOUT3/zImage" "$MNT/p/kernel7.img" || die "copy kernel7.img"
-    P1_WANT="$P1_WANT config.txt cmdline.txt kernel7.img kernel7l.img"
+    P1_WANT="$P1_WANT config.txt cmdline.txt cmdline-pi3.txt kernel7.img kernel7l.img"
     for d in $PI_DTBS; do
         cp "$KOUT/dtbs/$d" "$MNT/p/$d" || die "copy $d"
         P1_WANT="$P1_WANT $d"

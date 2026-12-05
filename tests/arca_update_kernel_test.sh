@@ -30,6 +30,7 @@ mksig() { echo "SIGOK $1" > "$T/srv/ludbox-update-rpi4.tar.gz.sig"; echo "SIGOK 
 KM=rpi4; KDRV=rpi
 rel() { if [ "${2:-$KM}" = rpi3 ]; then echo "7.0.0-$1-v7"; else echo "7.0.0-$1-v7l"; fi; }   # rel VERSION [MODEL]
 kname() { if [ "$KM" = rpi3 ]; then echo kernel7.img; else echo kernel7l.img; fi; }
+cname() { if [ "$KM" = rpi3 ]; then echo cmdline-pi3.txt; else echo cmdline.txt; fi; }
 mkpart() {   # mkpart MODEL RELEASE: update/kernel-<model>/ and the modules tree of the release
     d="$A/update/kernel-$1"; mkdir -p "$d/dtb" "$A/root/lib/modules/$2"; echo "$2" > "$d/KERNEL"; echo "zimage-$2" > "$d/zImage"
     if [ "$1" = rpi3 ]; then echo d3b > "$d/dtb/bcm2710-rpi-3-b.dtb"; echo d3ap > "$d/dtb/bcm2837-rpi-3-a-plus.dtb"
@@ -63,9 +64,9 @@ fresh() {
     if [ $KM = rpi3 ]; then echo fw > "$T/p1/start.elf"; echo fw > "$T/p1/bootcode.bin"; echo d3b > "$T/p1/bcm2710-rpi-3-b.dtb"
     else echo fw > "$T/p1/start4.elf"; echo d400 > "$T/p1/bcm2711-rpi-400.dtb"; fi
     printf 'arm_64bit=0\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\n[all]\ndtparam=audio=on\n' > "$T/p1/config.txt0"
-    echo "console=tty1" > "$T/p1/cmdline.txt"; echo zimage-old > "$T/p1/$(kname)"; echo "console=tty1" > "$T/cmdline"
+    echo "console=tty1" > "$T/p1/cmdline.txt"; echo "console=tty1 quiet loglevel=3" > "$T/p1/cmdline-pi3.txt"; echo zimage-old > "$T/p1/$(kname)"; echo "console=tty1" > "$T/cmdline"
     if [ "${1:-root}" = slot ]; then
-        mkdir -p "$T/p1/slot-a"; echo zimage-old > "$T/p1/slot-a/$(kname)"; echo "console=tty1 u4slot=a" > "$T/p1/slot-a/cmdline.txt"
+        mkdir -p "$T/p1/slot-a"; echo zimage-old > "$T/p1/slot-a/$(kname)"; echo "console=tty1 u4slot=a" > "$T/p1/slot-a/$(cname)"
         { echo os_prefix=slot-a/; cat "$T/p1/config.txt0"; } > "$T/p1/config.txt"; echo "console=tty1 u4slot=a" > "$T/cmdline"
     else cp "$T/p1/config.txt0" "$T/p1/config.txt"; fi
 }
@@ -83,8 +84,8 @@ for KM in rpi3 rpi4; do
   run run >"$T/out" 2>&1; ok $? "$L n: apply with a kernel part succeeds on the rpi driver"
   md5sum "$T/p1/config.txt" "$T/p1/$(kname)" | cmp -s - "$T/n.before"; ok $? "$L n: config.txt and the root kernel are untouched by staging"
   # shellcheck disable=SC2016  # single quotes on purpose: eval expands them below
-  if [ $KM = rpi3 ]; then extra='[ ! -e "$T/p1/slot-a/overlays" ] && [ "$(cat "$T/p1/slot-a/cmdline.txt")" = "console=tty1 u4slot=a" ] && [ -f "$T/p1/slot-a/bcm2837-rpi-3-a-plus.dtb" ]'
-  else extra='[ -f "$T/p1/slot-a/overlays/x.dtbo" ] && [ "$(cat "$T/p1/slot-a/cmdline.txt")" = "console=tty1 quiet u4slot=a" ] && [ -f "$T/p1/slot-a/bcm2711-rpi-400.dtb" ]'; fi
+  if [ $KM = rpi3 ]; then extra='[ ! -e "$T/p1/slot-a/overlays" ] && [ "$(cat "$T/p1/slot-a/cmdline-pi3.txt")" = "console=tty1 quiet loglevel=3 u4slot=a" ] && [ ! -e "$T/p1/slot-a/cmdline.txt" ] && [ -f "$T/p1/slot-a/bcm2837-rpi-3-a-plus.dtb" ]'
+  else extra='[ -f "$T/p1/slot-a/overlays/x.dtbo" ] && [ "$(cat "$T/p1/slot-a/cmdline.txt")" = "console=tty1 quiet u4slot=a" ] && [ ! -e "$T/p1/slot-a/cmdline-pi3.txt" ] && [ -f "$T/p1/slot-a/bcm2711-rpi-400.dtb" ]'; fi
   [ "$(cat "$T/p1/slot-a/$(kname)")" = "zimage-$K" ] && [ ! -e "$T/p1/slot-a/zImage" ] && eval "$extra"; ok $? "$L n: slot-a holds the model's kernel as $(kname), its DTBs and a cmdline.txt with u4slot=a"
   [ "$(head -n 1 "$T/p1/tryboot.txt")" = os_prefix=slot-a/ ] && [ "$(sed -n '2,$p' "$T/p1/tryboot.txt")" = "$(cat "$T/p1/config.txt")" ]; ok $? "$L n: tryboot.txt is config.txt plus os_prefix=slot-a/ as its first line"
   [ "$(tstate)" = pending ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ] && [ ! -e "$T/rebooted" ]; ok $? "$L n: pending, the trial reboot went through arca_tryboot"
@@ -97,7 +98,7 @@ for KM in rpi3 rpi4; do
   [ ! -e "$T/inst/lib/modules/6.12.61" ] && [ -d "$T/inst/lib/modules/$K" ]; ok $? "$L n2: keep deleted the old modules tree, kept the new"
   # (n3) the next update goes to slot b, then revert on request
   mkasset arca3; mksig n2$KM; echo "$K" > "$T/uname"; run run >"$T/out" 2>&1
-  [ "$(head -n 1 "$T/p1/tryboot.txt")" = os_prefix=slot-b/ ] && [ "$(grep -o 'u4slot=' "$T/p1/slot-b/cmdline.txt" | wc -l)" -eq 1 ] && [ -f "$T/p1/slot-b/$(kname)" ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ]; ok $? "$L n3: the second update stages slot b (one u4slot) and arms tryboot.txt, config.txt still names a"
+  [ "$(head -n 1 "$T/p1/tryboot.txt")" = os_prefix=slot-b/ ] && [ "$(grep -o "u4slot=" "$T/p1/slot-b/$(cname)" | wc -l)" -eq 1 ] && [ -f "$T/p1/slot-b/$(kname)" ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ]; ok $? "$L n3: the second update stages slot b (one u4slot) and arms tryboot.txt, config.txt still names a"
   run revert >/dev/null 2>&1
   [ ! -e "$T/p1/tryboot.txt" ] && [ ! -e "$T/p1/slot-b" ] && [ -d "$T/p1/slot-a" ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ] && [ ! -d "$T/inst/lib/modules/$K3" ]; ok $? "$L n3: revert removes tryboot.txt, slot b and its modules; the committed slot is unchanged"
   nouboot; ok $? "$L n3: no U-Boot slot file on p1 after a full lifecycle"

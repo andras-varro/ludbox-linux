@@ -301,7 +301,7 @@ PT="$TMP/pitree"; PMCI="$PT/rootfs/make-card-image.sh"; PFW="$PT/rootfs/board/rp
 mkdir -p "$PT/rootfs/board/rpi4/boot" "$PT/lib"
 cp "$MCI" "$PMCI"
 cp "$MCID/../lib/arca-board.sh" "$MCID/../lib/arca-identify.sh" "$PT/lib/"
-cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$PT/rootfs/board/rpi4/boot/"
+cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$MCID/board/rpi4/boot/cmdline-pi3.txt" "$PT/rootfs/board/rpi4/boot/"
 FWF="$TMP/fwfix"; mkdir -p "$FWF"
 fwblob() { local s; printf '%s\n' "$1" > "$TMP/blob"; s=$(sha256sum "$TMP/blob" | cut -d' ' -f1); mv "$TMP/blob" "$FWF/$s"; echo "$s"; }
 S_START=$(fwblob start4); S_FIXUP=$(fwblob fixup4); S_BT=$(fwblob bt)
@@ -425,6 +425,21 @@ refuses_with 1 "has [no root=]" "a cmdline.txt without root= is refused"
 { cat "$TMP/cmdline.keep"; echo "quiet"; } > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "is not exactly one line" "a cmdline.txt of two lines is refused (the firmware reads the first)"
 cp "$TMP/cmdline.keep" "$CMDL"
+# The Pi 3's own command line (quiet loglevel=3 against the Bluetooth UART overrun on a 3 B): named under [pi3], one line, same root=.
+C3="$PT/rootfs/board/rpi4/boot/cmdline-pi3.txt"; cp "$C3" "$TMP/cmdline3.keep"
+{ cat "$TMP/cmdline3.keep"; echo "quiet"; } > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "cmdline-pi3.txt is not exactly one line" "a two-line cmdline-pi3.txt is refused"
+sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline3.keep" > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "another root= than cmdline.txt" "a cmdline-pi3.txt with another root= is refused"
+cp "$TMP/cmdline3.keep" "$C3"
+grep -vx 'cmdline=cmdline-pi3.txt' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
+pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "does not say cmdline=cmdline-pi3.txt" "a config.txt that does not select the Pi 3 command line is refused"
+cp "$TMP/config-pi.keep" "$CFGP"
+SHIP3="$MCID/board/rpi4/boot/cmdline-pi3.txt"
+if awk '/^\[pi3\]/{s=3;next} /^\[/{s=0;next} s==3&&/^cmdline=cmdline-pi3\.txt$/{a=1} END{exit !a}' "$SHIPCFG" && grep -qw quiet "$SHIP3" && grep -qx 'loglevel=3' <(tr ' ' '\n' < "$SHIP3") && ! grep -qw quiet "$MCID/board/rpi4/boot/cmdline.txt"; then
+    ok "the shipped [pi3] selects cmdline-pi3.txt (quiet loglevel=3); the Pi 4's cmdline.txt stays loud"
+else bad "shipped [pi3] cmdline= / cmdline-pi3.txt content wrong"; fi
 
 # The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
 RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"
