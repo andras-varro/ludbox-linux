@@ -1069,6 +1069,69 @@ if [ -x "$VERIFY" ] && [ -f "$GASSET_PI.sig" ]; then
     exists "$E2E/sl/inst/usr/sbin/arca-update" "G13b and installed it"
 fi
 
+# ═══════════════════════════════════════════════════════════════════════════
+echo ""
+echo "H. --update-kernel: the producer of the rpi4 asset's kernel part (the Pi 3 build's output)"
+echo "   (depmod is a fake: the point is the layout and the refusals, not kmod)"
+# ═══════════════════════════════════════════════════════════════════════════
+HK="$TMP/hk"; HREL="6.12.61-v7"
+mk_kout() {   # mk_kout DIR RELEASE: what kernel/rpi4/build-image.sh --board rpi3 leaves in --out
+    local d="$1" r="$2"
+    rm -rf "${d:?}"; mkdir -p "$d/dtbs" "$d/modules/lib/modules/$r/kernel/drivers" "$d/modules-extra" "$d/overlays"
+    echo "zimage-$r" > "$d/zImage"; echo "$r" > "$d/kernel.release"
+    for n in bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo "dtb-$n" > "$d/dtbs/$n.dtb"; done
+    echo ko > "$d/modules/lib/modules/$r/kernel/drivers/x.ko"; echo ko > "$d/modules-extra/hid-xpadneo.ko"
+    ln -s /nonexistent/build-host-tree "$d/modules/lib/modules/$r/build"
+}
+mk_kout "$HK/out" "$HREL"
+mkdir -p "$HK/bin"
+cat > "$HK/bin/depmod" <<'FAKEDEP'
+#!/bin/sh
+# depmod -b <base> <release>: writes a modules.dep that names every .ko it finds
+b="$2"; r="$3"; shift 0
+[ "$1" = -b ] && b="$2" && r="$3"
+find "$b/lib/modules/$r" -name '*.ko' | sed "s|^$b/lib/modules/$r/||" > "$b/lib/modules/$r/modules.dep"
+FAKEDEP
+chmod +x "$HK/bin/depmod"
+export ARCA_DEPMOD="$HK/bin/depmod"
+gclean; run_g h1 --update-kernel "$HK/out"
+assert_eq "0" "$ST" "H1 --update-kernel stages"
+HX="$TMP/hx"; rm -rf "$HX"; mkdir -p "$HX"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz" -C "$HX" 2>/dev/null
+assert_eq "$HREL" "$(cat "$HX/update/KERNEL" 2>/dev/null)" "H2 the rpi4 asset's update/KERNEL is the kernel release"
+assert_eq "zimage-$HREL" "$(cat "$HX/update/kernel/zImage" 2>/dev/null)" "H2b and update/kernel/zImage is the build's"
+HN=0; for f in "$HX"/update/kernel/dtb/bcm2710-rpi-3-b.dtb "$HX"/update/kernel/dtb/bcm2710-rpi-3-b-plus.dtb "$HX"/update/kernel/dtb/bcm2837-rpi-3-a-plus.dtb; do if [ -f "$f" ]; then HN=$((HN + 1)); fi; done
+assert_eq "3" "$HN" "H2c the three Pi 3 DTBs are there"
+assert_eq "dtb-bcm2710-rpi-3-b" "$(cat "$HX/update/kernel/dtb/bcm2837-rpi-3-b.dtb" 2>/dev/null)" "H2d and the 2837 spelling of the 3 B file U-Boot's fdtfile names"
+exists "$HX/update/kernel/dtb/bcm2837-rpi-3-b-plus.dtb" "H2e and of the 3 B+ file"
+exists "$HX/root/lib/modules/$HREL/modules.dep" "H3 the modules ride under root/lib/modules/<release> with a modules.dep"
+exists "$HX/root/lib/modules/$HREL/extra/hid-xpadneo.ko" "H3b and the third-party module is under extra/"
+if [ ! -e "$HX/root/lib/modules/$HREL/build" ] && [ ! -L "$HX/root/lib/modules/$HREL/build" ]; then ok "H3c and the build-host symlink is not in the asset"; else bad "H3c the module tree carries its build/ symlink"; fi
+assert_eq "1" "$(grep -c ' update/KERNEL$' "$HX/update/MANIFEST.md5")" "H4 MANIFEST.md5 lists update/KERNEL"
+assert_eq "1" "$(grep -c ' update/kernel/zImage$' "$HX/update/MANIFEST.md5")" "H4b and the zImage"
+assert_eq "0" "$(cd "$HX" && md5sum -c update/MANIFEST.md5 >/dev/null 2>&1; echo $?)" "H4c and the manifest verifies"
+HXW="$TMP/hxw"; rm -rf "$HXW"; mkdir -p "$HXW"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rw20.tar.gz" -C "$HXW" 2>/dev/null
+if [ ! -e "$HXW/update/KERNEL" ] && [ ! -d "$HXW/update/kernel" ] && [ ! -d "$HXW/root/lib/modules" ]; then ok "H5 (control) the rw20 asset has no kernel part"; else bad "H5 the rw20 asset carries the Pi 3 kernel"; fi
+gclean; run_g h6
+HX2="$TMP/hx2"; rm -rf "$HX2"; mkdir -p "$HX2"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz" -C "$HX2" 2>/dev/null
+if [ "$ST" -eq 0 ] && [ ! -e "$HX2/update/KERNEL" ]; then ok "H6 (control) without the option the rpi4 asset is apps-only"; else bad "H6 the default asset must stay apps-only (exit $ST)"; fi
+# refusals, each before anything is built or written
+H_REFUSED() {   # H_REFUSED LABEL TEXT args...
+    local l="$1" m="$2"; shift 2; gclean
+    run_g h7 "$@"
+    if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "$m" && [ "$(gcount)" = 0 ]; then ok "$l"; else bad "$l — exit $ST, no '$m' or an asset was left: $(printf '%s' "$OUT_TXT" | tail -2)"; fi
+}
+mk_kout "$HK/v7l" "6.12.61-v7l"
+H_REFUSED "H7 the Pi 4 kernel (*-v7l) is refused as the part" "is the Pi 4 kernel" --update-kernel "$HK/v7l"
+mk_kout "$HK/noxp" "$HREL"; rm -f "$HK/noxp/modules-extra/hid-xpadneo.ko"
+H_REFUSED "H7b an output without hid-xpadneo.ko is refused" "needs zImage" --update-kernel "$HK/noxp"
+mk_kout "$HK/nodtb" "$HREL"; rm -f "$HK/nodtb"/dtbs/*.dtb
+H_REFUSED "H7c an output without DTBs is refused" "no dtbs" --update-kernel "$HK/nodtb"
+mk_kout "$HK/norel" "$HREL"; rm -f "$HK/norel/kernel.release"
+H_REFUSED "H7d an output without kernel.release is refused" "no kernel.release" --update-kernel "$HK/norel"
+gclean; ARCA_UPDATE_KERNEL_DIR="$HK/out" run_g h7e --update-kernel "$HK/out"
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "choose one" && [ "$(gcount)" = 0 ]; then ok "H7e the option and ARCA_UPDATE_KERNEL_DIR together are refused"; else bad "H7e both producers given must refuse — exit $ST"; fi
+unset ARCA_DEPMOD
+
 echo ""
 echo "════════════════════════════════════════"
 TOTAL=$((PASS + FAIL))

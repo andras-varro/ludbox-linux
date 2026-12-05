@@ -11,6 +11,8 @@
 #   ./release.sh ... --source-offer [--rootfs-build <dir>] [--uboot-src <dir>] [--cache <dir>]
 #                                    (passed to rootfs/make-source-offer.sh; each is refused
 #                                    without --source-offer, and given only when set)
+#   ./release.sh ... --update-kernel <kernel/rpi4/build-image.sh --board rpi3 out dir>
+#                                    (adds the Pi 3 kernel part to the rpi4 update asset; opt-in)
 #   ./release.sh --help
 #
 # ── Why this exists ─────────────────────────────────────────────────────────
@@ -136,6 +138,9 @@ usage() {
     echo "  --source-offer    Also write the corresponding source of the card image"
     echo "                    (rootfs/make-source-offer.sh, under the same tag) and attach"
     echo "                    it to the release. Needs the caches that script reads."
+    echo "  --update-kernel <d> Put the Pi 3 kernel part into the rpi4 update asset: <d> is the --out of"
+    echo "                    kernel/rpi4/build-image.sh --board rpi3 (release *-v7). Off by default; a Pi 4"
+    echo "                    skips it (apps-only), a Pi 3 installs it into a U-Boot slot."
     echo "  --source-out <d>  Where the source file is written (default:"
     echo "                    ~/${PRODUCT_STEM}-source-out); must be outside this repository."
     echo "  --image <file>    Attach a card image to the release; repeatable. Its md5 is"
@@ -159,6 +164,7 @@ NOTES_FILE=""
 COMPONENTS=()
 SOURCE_OFFER=0
 UNSIGNED_UPDATE=0
+UPDATE_KERNEL_OUT=""
 SOURCE_OUT="${HOME}/${PRODUCT_STEM}-source-out"
 IMAGES=()
 ROOTFS_BUILD=""
@@ -171,6 +177,7 @@ while [[ $# -gt 0 ]]; do
         --skip-tests) SKIP_TESTS=1; shift ;;
         --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
         --source-offer) SOURCE_OFFER=1; shift ;;
+        --update-kernel) UPDATE_KERNEL_OUT="${2:-}"; [[ -d "$UPDATE_KERNEL_OUT" ]] || { echo "--update-kernel needs a kernel build output directory: ${2:-}"; usage; }; UPDATE_KERNEL_OUT="$(cd "$UPDATE_KERNEL_OUT" && pwd)"; shift 2 ;;
         --rootfs-build) ROOTFS_BUILD="${2:-}"; [[ -n "$ROOTFS_BUILD" ]] || { echo "--rootfs-build needs a value"; usage; }; shift 2 ;;
         --uboot-src)  UBOOT_SRC="${2:-}";    [[ -n "$UBOOT_SRC" ]]    || { echo "--uboot-src needs a value"; usage; }; shift 2 ;;
         --cache)      CACHE_DIR="${2:-}";    [[ -n "$CACHE_DIR" ]]    || { echo "--cache needs a value"; usage; }; shift 2 ;;
@@ -251,6 +258,36 @@ else
 fi
 [[ -f "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" ]] \
     || err "native_apps/update/arca_sigtool.c not found — the update asset cannot be built or signed"
+
+# ── --update-kernel: the Pi 3 kernel part of the rpi4 asset, refused here when its input is wrong ─
+# The rpi4 asset serves the Pi 4 family and the Pi 3, and carries ONE kernel part: the Pi 3's (32-bit
+# *-v7, kernel/rpi4/build-image.sh --board rpi3), because only the Pi 3 driver installs a kernel (arca-update
+# kdrv_pi3_*). A Pi 4 reads the same asset, finds the release differs from its own (*-v7l), its driver
+# refuses the kernel part and the apps-only update goes on (measured: tests/arca_update_kernel_test.sh).
+# Opt-in, because a Pi 4 gets the kernel's bytes in the download for nothing.
+UPDATE_KERNEL_REL=""
+if [[ -n "$UPDATE_KERNEL_OUT" ]]; then
+    [[ -z "${ARCA_UPDATE_KERNEL_DIR:-}" ]] \
+        || err "--update-kernel and ARCA_UPDATE_KERNEL_DIR are both given: choose one. Nothing was built."
+    case " $ARCA_BOARDS " in *" rpi4 "*) ;; *) err "--update-kernel: no rpi4 asset is built (ARCA_BOARDS=$ARCA_BOARDS). Nothing was built." ;; esac
+    [[ -s "$UPDATE_KERNEL_OUT/kernel.release" ]] \
+        || err "--update-kernel: $UPDATE_KERNEL_OUT has no kernel.release (the --out of kernel/rpi4/build-image.sh --board rpi3). Nothing was built."
+    UPDATE_KERNEL_REL="$(head -n 1 "$UPDATE_KERNEL_OUT/kernel.release")"
+    [[ -n "$UPDATE_KERNEL_REL" && "$UPDATE_KERNEL_REL" != *[!A-Za-z0-9._+-]* ]] \
+        || err "--update-kernel: kernel.release holds no usable release string. Nothing was built."
+    case "$UPDATE_KERNEL_REL" in
+        *-v7l) err "--update-kernel: release $UPDATE_KERNEL_REL is the Pi 4 kernel; the part must be the Pi 3 build (*-v7, build-image.sh --board rpi3). Nothing was built." ;;
+        *-v7) ;;
+        *) err "--update-kernel: release $UPDATE_KERNEL_REL is not a Pi 3 (*-v7) kernel. Nothing was built." ;;
+    esac
+    [[ -s "$UPDATE_KERNEL_OUT/zImage" && -d "$UPDATE_KERNEL_OUT/modules/lib/modules/$UPDATE_KERNEL_REL" \
+        && -f "$UPDATE_KERNEL_OUT/modules-extra/hid-xpadneo.ko" ]] \
+        || err "--update-kernel: $UPDATE_KERNEL_OUT needs zImage, modules/lib/modules/$UPDATE_KERNEL_REL and modules-extra/hid-xpadneo.ko. Nothing was built."
+    ls "$UPDATE_KERNEL_OUT"/dtbs/*.dtb >/dev/null 2>&1 \
+        || err "--update-kernel: $UPDATE_KERNEL_OUT has no dtbs/*.dtb. Nothing was built."
+    UPDATE_DEPMOD="${ARCA_DEPMOD:-$(command -v depmod || command -v /sbin/depmod || true)}"
+    [[ -n "$UPDATE_DEPMOD" ]] || err "--update-kernel needs depmod on this host (kmod). Nothing was built."
+fi
 
 echo ""
 echo "════════════════════════════════════════"
@@ -798,6 +835,32 @@ UPDATE_BOARDS="$ARCA_BOARDS"
 UPDATE_ASSETS=(); UPDATE_SIGS=()
 UPDATE_SIGTOOL=""
 UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
+
+# --update-kernel: lay the Pi 3 build's output out as $ARCA_UPDATE_KERNEL_DIR/rpi4/{KERNEL,zImage,dtb/,modules/<release>/}.
+# The module tree gets what the card image gets (xpadneo under extra/, no build/source symlinks into the
+# build host, a depmod run), because the unit has no depmod step after an update. The U-Boot slot's DTB is
+# looked up as dtb-<slot>/${fdtfile}, and U-Boot names a Pi 3's file bcm2837-rpi-3-b[-plus].dtb [unverified
+# on a unit] where the Raspberry Pi tree builds bcm2710-*: the slot gets both spellings of each.
+if [[ -n "$UPDATE_KERNEL_OUT" ]]; then
+    uk="$UPDATE_WORK/kernel/rpi4"; ukm="$uk/modules/$UPDATE_KERNEL_REL"
+    mkdir -p "$uk/dtb" "$ukm" || err "update kernel: cannot make $uk"
+    { cp "$UPDATE_KERNEL_OUT/zImage" "$uk/zImage" && cp "$UPDATE_KERNEL_OUT"/dtbs/*.dtb "$uk/dtb/" \
+        && (cd "$UPDATE_KERNEL_OUT/modules/lib/modules/$UPDATE_KERNEL_REL" && tar --exclude=./build --exclude=./source -cf - .) | tar -xf - -C "$ukm" --no-same-owner \
+        && mkdir -p "$ukm/extra" && cp "$UPDATE_KERNEL_OUT"/modules-extra/*.ko "$ukm/extra/"; } \
+        || err "update kernel: cannot stage $UPDATE_KERNEL_OUT"
+    for d in "$uk"/dtb/bcm2710-rpi-3-b.dtb "$uk"/dtb/bcm2710-rpi-3-b-plus.dtb; do
+        [[ -f "$d" ]] || continue
+        [[ -e "$uk/dtb/$(basename "$d" | sed 's/^bcm2710/bcm2837/')" ]] || cp "$d" "$uk/dtb/$(basename "$d" | sed 's/^bcm2710/bcm2837/')" || err "update kernel: cannot alias $d"
+    done
+    ( mkdir -p "$UPDATE_WORK/depmod-root/lib/modules" && cp -a "$ukm" "$UPDATE_WORK/depmod-root/lib/modules/$UPDATE_KERNEL_REL" \
+        && "$UPDATE_DEPMOD" -b "$UPDATE_WORK/depmod-root" "$UPDATE_KERNEL_REL" \
+        && cp "$UPDATE_WORK/depmod-root/lib/modules/$UPDATE_KERNEL_REL"/modules.*  "$ukm/" ) >/dev/null 2>&1 \
+        || err "update kernel: depmod failed for $UPDATE_KERNEL_REL"
+    [[ -f "$ukm/modules.dep" ]] || err "update kernel: no modules.dep after depmod"
+    echo "$UPDATE_KERNEL_REL" > "$uk/KERNEL"
+    export ARCA_UPDATE_KERNEL_DIR="$UPDATE_WORK/kernel"
+    ok "Update kernel part: $UPDATE_KERNEL_REL, $(find "$uk" -type f | wc -l | tr -d ' ') file(s), rpi4 asset only"
+fi
 
 # the host signer: the same source the device verifies with, plus the signing half
 if [[ $UNSIGNED_UPDATE -eq 0 ]]; then

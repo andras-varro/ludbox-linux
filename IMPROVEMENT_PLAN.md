@@ -44,13 +44,6 @@ Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status s
 Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
 an address or interface change keeps the unit reachable without a reboot.
 
-### B90. Ludkino poster loading wins over scrolling — open, operator report 2026-12-04
-
-Scrolling, the wheel, PgDn and the list end work on the shared tile grid (`common/tile_grid.c`, operator-checked
-2026-12-04), but a fling stutters while posters load: they decode on the drawing thread (`jv_ui.c`/`common/jf_img.c`
-[inferred]). Idea: at most one decode per frame while the grid moves. **Done when** a fling stays smooth while posters
-load, on the RW20 and a Pi.
-
 ### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall every few minutes — open, confirmed 2026-12-03
 
 Hardware-decoded playback; the operator re-tested 2026-12-04: once every 2–3 minutes (was about once a minute). The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
