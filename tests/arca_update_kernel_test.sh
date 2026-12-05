@@ -23,7 +23,7 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 printf '#!/bin/sh\ncat "%s/uname"\n' "$T" > "$T/bin/uname"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rpi4\n' > "$T/conf"
-mksig() { echo "SIGOK $1" > "$T/srv/ludbox-update-rpi4.tar.gz.sig"; }
+mksig() { echo "SIGOK $1" > "$T/srv/ludbox-update-rpi4.tar.gz.sig"; echo "SIGOK $1" > "$T/srv/ludbox-update-rpi4.tar.gz.sig2"; }
 
 # mkasset KERNEL-RELEASE|- [SELFTEST-EXIT]: apps (/opt/x/file) plus, unless "-", a kernel part with modules
 mkasset() {

@@ -23,7 +23,7 @@ printf '#!/bin/sh\necho "$@" >> "%s/spawned"\n' "$T" > "$T/bin/spawn"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
-echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
+echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"; echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig2"
 
 # mkasset SELFTEST-BODY [EXTRA-TARGET]: rebuild the asset. It overwrites /opt/x/file, adds /opt/x/added,
 # and (with EXTRA-TARGET) also installs that absolute path.

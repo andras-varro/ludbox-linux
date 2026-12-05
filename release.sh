@@ -128,6 +128,8 @@ usage() {
     echo "  --unsigned-update Build the update asset WITHOUT a signature (no key). Devices"
     echo "                    refuse it; for local tests only, refused with --tag. Otherwise"
     echo "                    ARCA_UPDATE_SIGNING_KEY=<private key pem> signs ludbox-update-<board>.tar.gz."
+    echo "                    ARCA_UPDATE_SIGNING_KEY_MLDSA=<ML-DSA-65 private key pem> adds the .sig2 devices also demand;"
+    echo "                    signing needs OpenSSL >= 3.5: ARCA_OPENSSL_PREFIX=<dir with include/ lib/ bin/openssl>."
     echo "  ARCA_RELEASE_TAG=<tag>  Names a --stage-only build as that tag (tarball, NOTICE, bundle.info); publishes nothing."
     echo "  --tag <tag>       The above, then publish with 'gh release create <tag>'."
     echo "                    Required: --source-offer. There is no override."
@@ -255,6 +257,31 @@ else
         || err "no update signing key: set ARCA_UPDATE_SIGNING_KEY to the private key (pem), or give --unsigned-update (devices will refuse that asset). Nothing was built."
     [[ -f "$UPDATE_KEY" && -r "$UPDATE_KEY" ]] \
         || err "ARCA_UPDATE_SIGNING_KEY is not a readable file. Nothing was built."
+fi
+# The update is HYBRID: devices demand an Ed25519 signature (.sig) AND an ML-DSA-65 signature (.sig2),
+# so a break of either primitive alone cannot forge an update. The second key is a PATH in an env var,
+# handled like the first. ML-DSA is only in OpenSSL >= 3.5, which is newer than the system library on
+# the usual build hosts (Ubuntu 20.04 has 1.1.1), so the signer is built against
+# ARCA_OPENSSL_PREFIX=<dir with include/ lib/ bin/openssl> or, failing that, the PATH openssl when >= 3.5.
+UPDATE_KEY2="${ARCA_UPDATE_SIGNING_KEY_MLDSA:-}"
+SIGN_CF=(); SIGN_LF=(-lcrypto)
+if [[ $UNSIGNED_UPDATE -eq 1 ]]; then
+    [[ -z "$UPDATE_KEY2" ]] || err "--unsigned-update and ARCA_UPDATE_SIGNING_KEY_MLDSA are both given: choose one. Nothing was built."
+else
+    [[ -n "$UPDATE_KEY2" ]] \
+        || err "no ML-DSA update signing key: set ARCA_UPDATE_SIGNING_KEY_MLDSA to the ML-DSA-65 private key (pem); devices refuse an update without the second signature. Nothing was built."
+    [[ -f "$UPDATE_KEY2" && -r "$UPDATE_KEY2" ]] \
+        || err "ARCA_UPDATE_SIGNING_KEY_MLDSA is not a readable file. Nothing was built."
+    SSL_BIN=openssl
+    if [[ -n "${ARCA_OPENSSL_PREFIX:-}" ]]; then
+        SSL_BIN="$ARCA_OPENSSL_PREFIX/bin/openssl"
+        SIGN_CF=(-I"$ARCA_OPENSSL_PREFIX/include"); SIGN_LF=(-L"$ARCA_OPENSSL_PREFIX/lib" "-Wl,-rpath,$ARCA_OPENSSL_PREFIX/lib" -lcrypto)
+        export LD_LIBRARY_PATH="$ARCA_OPENSSL_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+    case "$("$SSL_BIN" version 2>/dev/null | awk '{print $2}')" in
+        3.[5-9]*|3.[1-9][0-9]*|[4-9].*) ;;
+        *) err "no OpenSSL >= 3.5 to sign with (ML-DSA): set ARCA_OPENSSL_PREFIX=<dir with include/ lib/ bin/openssl>. Nothing was built." ;;
+    esac
 fi
 [[ -f "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" ]] \
     || err "native_apps/update/arca_sigtool.c not found — the update asset cannot be built or signed"
@@ -832,7 +859,7 @@ ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
 # what differs is the provision groups (arca_provision_board_groups) and update/BOARD, which the
 # device checks against its own board before it unpacks into /.
 UPDATE_BOARDS="$ARCA_BOARDS"
-UPDATE_ASSETS=(); UPDATE_SIGS=()
+UPDATE_ASSETS=(); UPDATE_SIGS=(); UPDATE_SIGS2=()
 UPDATE_SIGTOOL=""
 UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
 
@@ -865,7 +892,7 @@ fi
 # the host signer: the same source the device verifies with, plus the signing half
 if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
     UPDATE_SIGTOOL="$UPDATE_WORK/arca_sigtool"
-    gcc -O1 -DARCA_SIGNER -o "$UPDATE_SIGTOOL" "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" -lcrypto \
+    gcc -O1 -DARCA_SIGNER "${SIGN_CF[@]}" -o "$UPDATE_SIGTOOL" "$SCRIPT_DIR/native_apps/update/arca_sigtool.c" "${SIGN_LF[@]}" \
         || err "cannot build the host signer (needs gcc and libssl-dev) — see tests/arca_sigtool_test.sh"
 fi
 
@@ -873,7 +900,7 @@ fi
 build_update_asset() {
     local ub="$1" uw="$UPDATE_WORK/$1" ua
     ua="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz"
-    UPDATE_ASSETS+=("$ua"); UPDATE_SIGS+=("$ua.sig")
+    UPDATE_ASSETS+=("$ua"); UPDATE_SIGS+=("$ua.sig"); UPDATE_SIGS2+=("$ua.sig2")
     info "Update asset: $ua"
     mkdir -p "$uw/a/update" "$uw/a/root"
     echo "$ub" > "$uw/a/update/BOARD"
@@ -941,7 +968,7 @@ info "Leak gate: tests/leak_gate.sh"
 leak_rc=0
 bash "$SCRIPT_DIR/tests/leak_gate.sh" "$TARBALL" "${UPDATE_ASSETS[@]}" "${IMAGES[@]}" || leak_rc=$?
 if [[ $leak_rc -ne 0 ]]; then
-    rm -f "$TARBALL" "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"
+    rm -f "$TARBALL" "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"
     rm -rf "${UPDATE_WORK:?}"
     rm -rf "${OUT_ABS:?}"
     err "leak gate exited $leak_rc — the staged bundle and tarball were removed. Nothing was published."
@@ -949,16 +976,28 @@ fi
 ok "No build-host leak in the artifacts"
 
 # ── sign the update assets: after the leak gate, so a leaking asset is never signed ──
-rm -f "${UPDATE_SIGS[@]}"
+rm -f "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"
 if [[ $UNSIGNED_UPDATE -eq 1 ]]; then
     warn "UNSIGNED UPDATE ASSETS: no .sig was written and every device will REFUSE them. Local testing only."
 else
     for i in "${!UPDATE_ASSETS[@]}"; do
         u_a="${UPDATE_ASSETS[$i]}"; u_s="${UPDATE_SIGS[$i]}"
         "$UPDATE_SIGTOOL" sign "$UPDATE_KEY" "$u_a" "$u_s" \
-            || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"; err "signing the update asset failed — they were removed. Nothing was published."; }
-        [[ "$(wc -c < "$u_s")" -eq 64 ]] || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}"; err "the update signature is not 64 bytes — removed"; }
-        ok "Update asset signed ($(basename "$u_s"))"
+            || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"; err "signing the update asset failed — they were removed. Nothing was published."; }
+        [[ "$(wc -c < "$u_s")" -eq 64 ]] || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"; err "the update signature is not 64 bytes — removed"; }
+        u_s2="${UPDATE_SIGS2[$i]}"
+        "$UPDATE_SIGTOOL" sign "$UPDATE_KEY2" "$u_a" "$u_s2" \
+            || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"; err "ML-DSA signing of the update asset failed — they were removed. Nothing was published."; }
+        [[ "$(wc -c < "$u_s2")" -eq 3309 ]] || { rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"; err "the ML-DSA-65 signature is not 3309 bytes — removed"; }
+        # Each fresh signature is verified with this same tool under the public half of the key that made it, so a
+        # signer that wrote well-sized garbage cannot publish.
+        for k in "$UPDATE_KEY:$u_s" "$UPDATE_KEY2:$u_s2"; do
+            if ! { "$SSL_BIN" pkey -in "${k%%:*}" -pubout -out "$UPDATE_WORK/chk.pem" 2>/dev/null \
+                    && "$UPDATE_SIGTOOL" verify "$UPDATE_WORK/chk.pem" "$u_a" "${k#*:}" >/dev/null 2>&1; }; then
+                rm -f "${UPDATE_ASSETS[@]}" "${UPDATE_SIGS[@]}" "${UPDATE_SIGS2[@]}"; err "a fresh update signature does not verify under its own key — removed"
+            fi
+        done
+        ok "Update asset signed ($(basename "$u_s"), $(basename "$u_s2"))"
     done
 fi
 rm -rf "${UPDATE_WORK:?}"
@@ -1024,7 +1063,7 @@ else
         } > "$NOTES_FILE"
     fi
 
-    ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig"); done   # --tag refuses --unsigned-update, so the .sig exists
+    ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig"); done   # --tag refuses --unsigned-update, so the .sig and .sig2 exist
     if [[ $SOURCE_OFFER -eq 1 ]]; then
         ASSETS+=("$SOURCE_OUT/$SOURCE_FILE" "$SOURCE_OUT/$SOURCE_FILE.sha256")
         ASSETS+=("${IMAGES[@]}")

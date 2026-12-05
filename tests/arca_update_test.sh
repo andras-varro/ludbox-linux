@@ -7,14 +7,17 @@ T=$(mktemp -d /tmp/arca-update-test.XXXXXX); trap 'rm -rf "$T"' EXIT
 fail=0; pass=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/inst" "$T/bin"
-# asset
+# The fake signature tool accepts a signature file only when it says SIGOK followed by the key file's content, so a
+# signature made "under the other key" is a refusal here as it is for the real tool. .sig is the Ed25519 half (key K1), .sig2 the ML-DSA half (K2).
+echo K1 > "$T/pk1"; echo K2 > "$T/pk2"
+signed() { echo "SIGOK K1" > "$1.sig"; echo "SIGOK K2" > "$1.sig2"; }
 A="$T/a"; mkdir -p "$A/root/opt/x" "$A/update"; echo new > "$A/root/opt/x/file" ; echo rw20 > "$A/update/BOARD"; echo "exit 0" > "$A/update/selftest.sh"
 printf 'install\t0644\t/opt/x/file\t-\n' > "$A/update/plan"
 cat > "$A/update/executor.sh" <<'EX'
 T=$(printf '	'); while IFS="$T" read -r k m t s; do [ -f "$ARCA_PROVISION_ROOT$t" ] && echo "installed $t"; done < "$1"; exit 0
 EX
 ( cd "$A" && md5sum root/opt/x/file update/plan update/executor.sh update/BOARD update/selftest.sh > update/MANIFEST.md5 )
-( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root ); echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
+( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root ); signed "$T/srv/ludbox-update-rw20.tar.gz"
 # fakes
 cat > "$T/bin/fetch" <<EX
 #!/bin/sh
@@ -24,7 +27,7 @@ cp "$T/srv/\${1##*/}" "\$2"
 EX
 cat > "$T/bin/sig" <<EX
 #!/bin/sh
-grep -q SIGOK "\$4"
+[ "\$(cat "\$4")" = "SIGOK \$(cat "\$2")" ]
 EX
 # The fake prints the real `arca-backup items` shape (item/note lines, space-separated)
 # and records which ids `export` was handed.
@@ -49,7 +52,7 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
-  ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY=/dev/null ARCA_UPDATE_BACKUP="$T/bin/backup" \
+  ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" ARCA_UPDATE_BACKUP="$T/bin/backup" \
   ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
 run run >"$T/out0" 2>&1; ok $? "run succeeds"
@@ -65,7 +68,7 @@ if run run >/dev/null 2>&1; then ok 1 "bad signature: run fails"; else ok 0 "bad
 [ ! -e "$T/w/asset.sig" ]; ok $? "bad signature: asset.sig is removed from the work dir"
 run status | grep -q 'state=failed'; ok $? "bad signature: status failed"
 # negative: md5 mismatch
-echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"; echo tampered > "$A/root/opt/x/file"
+signed "$T/srv/ludbox-update-rw20.tar.gz"; echo tampered > "$A/root/opt/x/file"
 ( cd "$A" && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root )
 if run run >/dev/null 2>&1; then ok 1 "md5 mismatch: run fails"; else ok 0 "md5 mismatch: run fails"; fi
 [ ! -e "$T/inst/opt/x/file" ]; ok $? "md5 mismatch: nothing installed"
@@ -83,7 +86,7 @@ mkasset() {   # mkasset DIR BOARD-OR-"-"(no BOARD file) : rebuild the good asset
       && tar -czf "$1" update root )
 }
 reset() { rm -rf "$T/trial" "$T/inst" "$T/rebooted" "$T/st" "$T/applied" "$T/w" "$T/exported" "$T/fetchlog"; mkdir -p "$T/inst"; }
-echo SIGOK > "$T/srv/ludbox-update-rw20.tar.gz.sig"
+signed "$T/srv/ludbox-update-rw20.tar.gz"
 mkasset "$T/srv/ludbox-update-rw20.tar.gz" rpi4; reset
 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 9 ]; ok $? "wrong board: an rpi4 asset on an rw20 unit exits 9"
 grep -q "asset is for board 'rpi4', this unit is 'rw20'" "$T/out"; ok $? "wrong board: the log line names both boards"
@@ -94,7 +97,7 @@ grep -q "the asset names no board" "$T/out"; ok $? "no update/BOARD: the message
 [ ! -e "$T/w/asset.sig" ] && [ ! -e "$T/w/asset.tar.gz" ]; ok $? "no update/BOARD: no downloaded asset or .sig left in the work dir"
 # ── side-loading ──
 SL="$T/sideload"; mkdir -p "$SL"
-mkasset "$SL/ludbox-update-rw20.tar.gz" rw20; echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"
+mkasset "$SL/ludbox-update-rw20.tar.gz" rw20; signed "$SL/ludbox-update-rw20.tar.gz"
 rm -f "$T/srv/ludbox-update-rw20.tar.gz" "$T/srv/ludbox-update-rw20.tar.gz.sig"   # the network has nothing: only --from can succeed
 reset
 run run --from "$SL" >"$T/out" 2>&1; ok $? "--from: a signed asset in a directory applies"
@@ -104,10 +107,10 @@ reset; echo BAD > "$SL/ludbox-update-rw20.tar.gz.sig"
 run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 5 ]; ok $? "--from: a bad signature exits 5"
 [ ! -e "$T/w/asset.sig" ] && [ ! -e "$T/w/asset.tar.gz" ]; ok $? "--from: bad signature leaves no asset.sig behind"
 [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -d "$T/w/stage/update" ]; ok $? "--from: bad signature, nothing unpacked, installed or rebooted"
-echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"; reset
+signed "$SL/ludbox-update-rw20.tar.gz"; reset
 rm "$SL/ludbox-update-rw20.tar.gz.sig"
 run run --from "$SL" >/dev/null 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "--from: a missing .sig is refused"
-echo SIGOK > "$SL/ludbox-update-rw20.tar.gz.sig"; reset
+signed "$SL/ludbox-update-rw20.tar.gz"; reset
 run run --from "$T/nonexistent" >/dev/null 2>&1; rc=$?; [ "$rc" -eq 2 ]; ok $? "--from a directory that does not exist is a usage error"
 # tampered side-loaded asset: signature good for the original bytes (fake: SIGOK), content changed so the MANIFEST disagrees
 echo tampered > "$A/root/opt/x/file"; ( cd "$A" && tar -czf "$SL/ludbox-update-rw20.tar.gz" update root ); reset
@@ -122,14 +125,34 @@ rm -f "$SL/ludbox-update-rw20.tar.gz"
 INBOX="$T/inbox"; USB="$T/usb0/update"; mkdir -p "$INBOX" "$USB"
 scan() { ARCA_UPDATE_SCAN_DIRS="$USB $INBOX $T/usbnone/update" ARCA_UPDATE_STORAGE=/nonexistent run scan; }
 scan >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 1 ] && ! grep -q '^found' "$T/out"; ok $? "scan: empty inbox and stick finds nothing (exit 1)"
-mkasset "$INBOX/ludbox-update-rw20.tar.gz" rw20; echo SIGOK > "$INBOX/ludbox-update-rw20.tar.gz.sig"
+mkasset "$INBOX/ludbox-update-rw20.tar.gz" rw20; signed "$INBOX/ludbox-update-rw20.tar.gz"
 scan >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && grep -qx "found $INBOX" "$T/out"; ok $? "scan: finds the asset in the inbox"
 cp "$INBOX/ludbox-update-rw20.tar.gz" "$USB/ludbox-update-rpi4.tar.gz"
 scan >"$T/out" 2>&1; grep -q "^skipped $USB/ludbox-update-rpi4.tar.gz" "$T/out" && ! grep -qx "found $USB" "$T/out"; ok $? "scan: another board's asset on the stick is reported skipped, not found"
-cp "$INBOX/ludbox-update-rw20.tar.gz" "$USB/"; cp "$INBOX/ludbox-update-rw20.tar.gz.sig" "$USB/"
+cp "$INBOX/ludbox-update-rw20.tar.gz" "$USB/"; cp "$INBOX/ludbox-update-rw20.tar.gz.sig" "$INBOX/ludbox-update-rw20.tar.gz.sig2" "$USB/"
 scan >"$T/out" 2>&1; grep -qx "found $USB" "$T/out" && grep -qx "found $INBOX" "$T/out"; ok $? "scan: finds both the stick and the inbox"
 # scan feeds --from: what it found applies
 reset; run run --from "$INBOX" >/dev/null 2>&1; ok $? "scan then run --from <found dir> applies"
+# ── hybrid signature: BOTH the .sig (Ed25519, K1) and the .sig2 (ML-DSA-65, K2) must verify ──
+mkasset "$SL/ludbox-update-rw20.tar.gz" rw20
+refused() {   # refused NAME : the run in $SL must fail, and nothing may be unpacked, installed or rebooted
+    reset; run run --from "$SL" >"$T/out" 2>&1; rc=$?
+    [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -d "$T/w/stage/update" ] && [ ! -e "$T/w/asset.sig2" ]; ok $? "hybrid: $1"
+}
+signed "$SL/ludbox-update-rw20.tar.gz"; reset
+run run --from "$SL" >/dev/null 2>&1; [ -f "$T/rebooted" ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "hybrid: both signatures good, the update applies"
+rm "$SL/ludbox-update-rw20.tar.gz.sig2"; refused "a missing .sig2 is refused"
+signed "$SL/ludbox-update-rw20.tar.gz"; echo BAD > "$SL/ludbox-update-rw20.tar.gz.sig2"; refused "a bad .sig2 is refused"
+echo "SIGOK K1" > "$SL/ludbox-update-rw20.tar.gz.sig2"; refused "a .sig2 made under the wrong key is refused"
+signed "$SL/ludbox-update-rw20.tar.gz"; echo BAD > "$SL/ludbox-update-rw20.tar.gz.sig"; refused "a good .sig2 with a bad .sig is refused"
+rm "$SL/ludbox-update-rw20.tar.gz.sig2"; echo "SIGOK K1" > "$SL/ludbox-update-rw20.tar.gz.sig"
+scan_sl() { ARCA_UPDATE_SCAN_DIRS="$SL" ARCA_UPDATE_STORAGE=/nonexistent run scan; }
+scan_sl >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 1 ] && ! grep -q '^found' "$T/out"; ok $? "hybrid: scan does not offer an asset that lacks its .sig2"
+# the network path: the release carries asset and .sig but no .sig2
+rm -f "$SL/ludbox-update-rw20.tar.gz"*; mkasset "$T/srv/ludbox-update-rw20.tar.gz" rw20
+signed "$T/srv/ludbox-update-rw20.tar.gz"; rm "$T/srv/ludbox-update-rw20.tar.gz.sig2"; reset
+run run >"$T/out" 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ]; ok $? "hybrid: a release without .sig2 (404) is refused"
+signed "$T/srv/ludbox-update-rw20.tar.gz"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"

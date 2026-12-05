@@ -5,12 +5,14 @@
 #   arca-update start [--from DIR]  run a full update detached (returns at once; poll `status`)
 #   arca-update status    the machine-readable status file, key=value lines
 #   arca-update run [--from DIR]    the update itself, in the foreground (what `start` detaches)
-#   arca-update scan      list side-load candidates: <stem>-<board>.tar.gz + .sig in /media/usb*/update/
+#   arca-update scan      list side-load candidates: <stem>-<board>.tar.gz + .sig + .sig2 in /media/usb*/update/
 #                         and /home/root/data/update/inbox/ (one "found DIR" line each; exit 1 when none)
 #
 # Flow of `run`: download <stem>-<board>.tar.gz and .sig from
-# https://github.com/<repo>/releases/latest/download/, verify the Ed25519 signature
-# (arca_sigtool, key /etc/arca-update-pubkey.pem) BEFORE anything is unpacked, check the
+# https://github.com/<repo>/releases/latest/download/ (plus the .sig2 beside the .sig), verify BOTH the
+# Ed25519 signature (.sig) and the ML-DSA-65 signature (.sig2; one broken classical or post-quantum
+# primitive must not be enough to forge an update)
+# (arca_sigtool, keys /etc/arca-update-pubkey.pem and /etc/arca-update-pubkey-mldsa.pem) BEFORE anything is unpacked, check the
 # MANIFEST.md5 inside, take a backup, copy the asset's root/ overlay onto /, run the
 # provision plan with the asset's own executor (no second installer), reboot.
 # The asset is data we sign; the plan executor is the one from lib/arca-provision.sh,
@@ -33,7 +35,7 @@
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
 # KERNEL: see the "kernel part" block (pi3 driver; rpi4/rw20 refuse it). A reverted release is refused (exit 11) unless --force.
 # Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER, ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
-# production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _BACKUP, _REBOOT, _APPLIED.
+# production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
 WORK="${ARCA_UPDATE_WORK:-/home/root/data/update}"
@@ -41,6 +43,7 @@ ROOT="${ARCA_UPDATE_ROOT:-}"
 FETCH="${ARCA_UPDATE_FETCH:-/opt/games/arca_fetch}"
 SIGTOOL="${ARCA_UPDATE_SIGTOOL:-/opt/games/arca_sigtool}"
 PUBKEY="${ARCA_UPDATE_PUBKEY:-/etc/arca-update-pubkey.pem}"
+PUBKEY2="${ARCA_UPDATE_PUBKEY2:-/etc/arca-update-pubkey-mldsa.pem}"
 BACKUP="${ARCA_UPDATE_BACKUP:-/usr/sbin/arca-backup}"
 REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
@@ -81,7 +84,7 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
     } > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
 }
 
-fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.tar.gz"; exit "${2:-1}"; }
+fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz"; exit "${2:-1}"; }
 
 SRC_DIR=""      # set by --from: the asset is copied from here instead of downloaded
 
@@ -361,11 +364,11 @@ cmd_scan() {
     n=0
     for d in ${ARCA_UPDATE_SCAN_DIRS:-/media/usb*/update /home/root/data/update/inbox}; do
         [ -d "$d" ] || continue
-        if [ -f "$d/$ASSET" ] && [ -f "$d/$ASSET.sig" ]; then
+        if [ -f "$d/$ASSET" ] && [ -f "$d/$ASSET.sig" ] && [ -f "$d/$ASSET.sig2" ]; then
             echo "found $d"; n=$((n + 1))
         else
             for o in "$d/$UPDATE_ASSET_STEM"-*.tar.gz; do
-                [ -f "$o" ] && echo "skipped $o (not $ASSET: another board, or no .sig)"
+                [ -f "$o" ] && echo "skipped $o (not $ASSET: another board, or no .sig or .sig2)"
             done
         fi
     done
@@ -386,9 +389,13 @@ cmd_run() {
         fail "refused: this release was reverted on this unit (use --force to install it anyway)" 11
     fi
     fetch_to "$ASSET" "$WORK/asset.tar.gz" 64
+    fetch_to "$ASSET.sig2" "$WORK/asset.sig2" 1
 
     setstate verifying "checking the signature"
-    "$SIGTOOL" verify "$PUBKEY" "$WORK/asset.tar.gz" "$WORK/asset.sig" || { rm -f "$WORK/asset.tar.gz"; fail "signature refused: nothing was unpacked" 5; }
+    # Both must pass; the second check runs only after the first, and either failure removes the asset.
+    if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/asset.tar.gz" "$WORK/asset.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/asset.tar.gz" "$WORK/asset.sig2"; }; then
+        rm -f "$WORK/asset.tar.gz"; fail "signature refused (Ed25519 and ML-DSA-65 must both verify): nothing was unpacked" 5
+    fi
 
     # The units' BusyBox tar has no -z (measured on both boards), so gzip does the inflating.
     # The pipeline's status is tar's; a damaged stream is caught by the md5 check below.
@@ -458,7 +465,7 @@ EOP
     fi
     cp "$WORK/asset.sig" "$APPLIED" 2>/dev/null
     trial_set pending "update applied: waiting for the trial boot"
-    rm -rf "$WORK/stage" "$WORK/asset.sig"
+    rm -rf "$WORK/stage" "$WORK/asset.sig" "$WORK/asset.sig2"
     sync
     setstate rebooting "update applied, restarting"
     $REBOOT
