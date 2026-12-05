@@ -67,10 +67,9 @@ Operator 2026-12-04, three more parts, in this order:
    that board's provision groups (`arca_provision_board_groups`); a board-specific step goes in the asset's own plan.
 2. **Kernel and deeper system parts**, with a way back: the RW20's U-Boot fallback kernel and the Pi's `tryboot`
    (boot the new kernel once, commit only after it comes up). Not designed.
-3. **Hybrid update signing, Ed25519 plus ML-DSA**, both required to verify, through OpenSSL (no own cryptography, no
-   separate library); today `native_apps/update/arca_sigtool.c` is Ed25519 only. Needs an OpenSSL with ML-DSA (3.5+) on the
-   device and on the signing host: check the Buildroot version. TLS and SSH key exchange get post-quantum groups by keeping
-   OpenSSL and OpenSSH current.
+3. **Hybrid update signing, remaining:** the signer, verifier and device check exist (Ed25519 `.sig` plus ML-DSA-65 `.sig2`,
+   both required). Open: the release Docker image (`build-env/`, OpenSSL 1.1.1) has no OpenSSL >= 3.5 signer, so
+   `build-env/run.sh --key` cannot yet make a signed asset; and a hybrid-signed update has not been tried on a device.
 4. **Side-loading for testing:** apply a signed update from a USB stick (`usb0/update`) and from one fixed directory on
    the device, through the same verify-backup-install path as a download.
 
