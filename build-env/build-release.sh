@@ -1,11 +1,13 @@
 #!/bin/bash
 # build-release.sh — the release build for every board, run INSIDE the container (build-env/run.sh starts it).
-#   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-pi all
+#   build-release.sh <stage>...   stages: rootfs kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi all
 #   (rootfs FIRST: native_apps links OpenSSL from its staging dir; image-pi needs rootfs, bundle, kernel-rpi3 and kernel-rpi4)
+#   (kernel-rpi3 and kernel-rpi4 BEFORE bundle for a Pi update asset that carries the kernel parts: bundle passes
+#   --update-kernel-rpi3/-rpi4 to release.sh when both $OUT/kernel-rpi3 and $OUT/kernel-rpi4 exist; the ML-DSA key is run.sh --key-mldsa)
 # Everything lands under /build/out (the only directory run.sh copies back):
 #   bundle/        release.sh --stage-only output (the offline bundle, includes ScummVM and retro)
 #   release/       the three files release.sh writes outside --out, so run.sh can copy them:
-#                  ludbox-apps-<tag>.tar.gz, ludbox-update-rw20.tar.gz and its .sig (the .sig only
+#                  ludbox-apps-<tag>.tar.gz, ludbox-update-rw20.tar.gz and its .sig and .sig2 (those only
 #                  with a signing key, which is then required to exist)
 #   rootfs/        rootfs.tar, legal-info/ and build/packages-file-list.txt (Buildroot, rootfs/build-rootfs.sh; the source offer needs the list beside legal-info/)
 #   kernel/        RW20 kernel/build-image.sh output; vmlinux is never copied
@@ -48,16 +50,22 @@ ensure_scummvm() {
 }
 stage_bundle() {
     ensure_scummvm
-    log "bundle: release.sh --stage-only"
+    # Both Pi kernel parts already staged in $OUT (kernel-rpi3 and kernel-rpi4 ran earlier, in this or a past run) go into the
+    # rpi4 update asset; one alone is ignored (release.sh wants both or neither).
+    local UKARGS=()
+    if [ -d "$OUT/kernel-rpi3" ] && [ -d "$OUT/kernel-rpi4" ]; then
+        UKARGS=(--update-kernel-rpi3 "$OUT/kernel-rpi3" --update-kernel-rpi4 "$OUT/kernel-rpi4")
+    fi
+    log "bundle: release.sh --stage-only ${UKARGS[*]:-}"
     # release.sh writes the tarball, the update asset and its signature into /build/src/build, a volume that is
     # not copied out: clear stale ones (an old tag or date) first, then copy this run's into $OUT/release.
-    rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig
-    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" \
+    rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*
+    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" ${UKARGS[@]+"${UKARGS[@]}"} \
         --component native_apps --component vnc_client --component scummvm-arca \
         --component bluetooth --component wifi --component usb_host --component retro
     rm -rf "$OUT/release"; mkdir -p "$OUT/release"
     local f n=0
-    for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig; do
+    for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*; do
         [ -f "$f" ] || continue
         cp "$f" "$OUT/release/"; n=$((n + 1))
     done
@@ -65,6 +73,7 @@ stage_bundle() {
     ls build/ludbox-update-*.tar.gz >/dev/null 2>&1 || { echo "release.sh produced no update asset" >&2; exit 1; }
     if [ -n "${ARCA_UPDATE_SIGNING_KEY:-}" ]; then
         ls build/ludbox-update-*.tar.gz.sig >/dev/null 2>&1 || { echo "a signing key was given and the update asset has no .sig" >&2; exit 1; }
+        if [ -n "${ARCA_UPDATE_SIGNING_KEY_MLDSA:-}" ]; then ls build/ludbox-update-*.tar.gz.sig2 >/dev/null 2>&1 || { echo "an ML-DSA key was given and the update asset has no .sig2" >&2; exit 1; }; fi
     fi
     log "bundle: copied $n release file(s) to $OUT/release"
 }
@@ -127,7 +136,7 @@ stage_kernel-rpi4() { pi_kernel rpi4; }
 [ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
 for s in "$@"; do
     case "$s" in
-        all) set -- rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-pi; break ;;
+        all) set -- rootfs kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi; break ;;
     esac
 done
 for s in "$@"; do

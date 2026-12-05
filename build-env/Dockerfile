@@ -27,6 +27,20 @@ COPY setup-build-env.sh /usr/local/src/setup-build-env.sh
 RUN apt-get update \
  && bash /usr/local/src/setup-build-env.sh --install-deps \
  && rm -rf /var/lib/apt/lists/*
+# The update asset is signed twice and ML-DSA-65 needs OpenSSL >= 3.5, which Ubuntu 20.04 (1.1.1) lacks:
+# build one from the pinned release tarball into its own prefix (release.sh's ARCA_OPENSSL_PREFIX), leaving
+# the system library that apt and the cross builds use alone.
+ARG OPENSSL_VER=3.5.4
+ARG OPENSSL_SHA256=967311f84955316969bdb1d8d4b983718ef42338639c621ec4c34fddef355e99
+RUN cd /tmp \
+ && apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/* \
+ && curl -sSfL -o openssl.tar.gz "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VER}/openssl-${OPENSSL_VER}.tar.gz" \
+ && echo "${OPENSSL_SHA256}  openssl.tar.gz" | sha256sum -c - \
+ && tar -xzf openssl.tar.gz && cd "openssl-${OPENSSL_VER}" \
+ && ./Configure --prefix=/opt/openssl-3.5 --libdir=lib no-docs no-tests \
+ && make -j"$(nproc)" >/dev/null && make install_sw >/dev/null \
+ && cd / && rm -rf /tmp/openssl.tar.gz "/tmp/openssl-${OPENSSL_VER}"
+ENV ARCA_OPENSSL_PREFIX=/opt/openssl-3.5
 COPY build-env/entrypoint.sh /usr/local/bin/arca-entrypoint
 RUN chmod 0755 /usr/local/bin/arca-entrypoint
 ENV HOME=/build

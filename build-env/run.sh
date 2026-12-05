@@ -1,11 +1,12 @@
 #!/bin/bash
 # run.sh — host-side driver for the neutral build container (build-env/Dockerfile).
 #
-#   build-env/run.sh --out <host-dir> [--commit <rev>] [--tag <tag>] [--deny <file>] [--key <pem>] [--privileged]
+#   build-env/run.sh --out <host-dir> [--commit <rev>] [--tag <tag>] [--deny <file>] [--key <pem>] [--key-mldsa <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
 # Stages are those of build-env/build-release.sh: bundle (with ScummVM and retro), rootfs, kernel, uboot, image (RW20),
-# kernel-rpi3, kernel-rpi4, image-pi (the one Pi 3 + Pi 4/400 card), and all (every one, in that order).
+# kernel-rpi3, kernel-rpi4, image-pi (the one Pi 3 + Pi 4/400 card), and all (every one, in the order of build-release.sh:
+# the Pi kernels run before bundle, which adds them to the rpi4 update asset when both exist).
 # Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
 #
 # What it does:
@@ -26,7 +27,8 @@
 # --deny <file> mounts a local leak-gate deny file read-only at the path release.sh expects;
 # it is never copied into the image or the volumes.
 # --key <pem> mounts the update signing key read-only and sets ARCA_UPDATE_SIGNING_KEY to it, the
-# same way; release.sh refuses to stage without a key (or --unsigned-update).
+# same way; --key-mldsa <pem> does the same for the ML-DSA-65 key (ARCA_UPDATE_SIGNING_KEY_MLDSA). release.sh refuses to stage
+# without both keys (or --unsigned-update); the image carries the OpenSSL >= 3.5 signer (ARCA_OPENSSL_PREFIX).
 # --tag <tag> names the build: the tag must exist in this checkout and point at the commit being built (else refused).
 # It reaches the container as ARCA_RELEASE_TAG, so the bundle tarball carries it and every card image gets --source-tag.
 # Without it the bundle is named by date and the images warn "no source tag". Nothing is published either way.
@@ -40,7 +42,7 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE=ludbox-build
-OUT="" COMMIT=HEAD TAG="" DENY="" KEY="" PRIV=() FRESH=0 BUILD_IMAGE=1
+OUT="" COMMIT=HEAD TAG="" DENY="" KEY="" KEY2="" PRIV=() FRESH=0 BUILD_IMAGE=1
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -49,6 +51,7 @@ while [ $# -gt 0 ]; do
         --tag) TAG="${2:?--tag needs a tag}"; shift 2 ;;
         --deny) DENY="${2:?--deny needs a file}"; shift 2 ;;
         --key) KEY="${2:?--key needs a file}"; shift 2 ;;
+        --key-mldsa) KEY2="${2:?--key-mldsa needs a file}"; shift 2 ;;
         --privileged) PRIV=(--privileged); shift ;;
         --fresh) FRESH=1; shift ;;
         --no-build-image) BUILD_IMAGE=0; shift ;;
@@ -100,6 +103,9 @@ ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 if [ -n "$KEY" ]; then
     ARGS+=(-v "$(win "$KEY"):/in-key/update-signing.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY=/in-key/update-signing.pem")
+fi
+if [ -n "$KEY2" ]; then
+    ARGS+=(-v "$(win "$KEY2"):/in-key/update-signing-mldsa.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY_MLDSA=/in-key/update-signing-mldsa.pem")
 fi
 rc=0
 "$DOCKER" run "${ARGS[@]}" "$IMAGE" /build/src/build-env/build-release.sh "$@" || rc=$?
