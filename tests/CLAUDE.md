@@ -180,8 +180,10 @@ zero.** Those were fixed by hand, so **the tree is at zero by measurement, not b
 
 ⚠️ **The other direction is a permanent false POSITIVE: the ID namespace collides with function-key names
 and with these suites' own case labels.** `F1`–`F12` are keys, and the shell suites label cases in exactly
-the plan's shape, so a parenthesised `F5` in a keybinding table is a group B hit with nothing wrong behind
-it. **Disambiguate the sentence** — "that suite's cases B6/C3a/C5a" reads as a case label to a human and to
+the plan's shape. **Function keys are narrowed out**: an `F1`–`F12` hit on a line carrying `Ctrl+`, `Alt+` or
+`Shift+`, or in a two-cell table row, is not a citation (the self-test has a control in both directions). Blind
+by design: a real `F1`–`F12` citation on such a line is missed, and a key name in prose or a wider table still
+counts, as does a case label. **Disambiguate the sentence** — "that suite's cases B6/C3a/C5a" reads as a case label to a human and to
 the scan alike — never delete a working pointer, and never exclude the file.
 
 ⚠️ **Do not answer this with a whole-tree ID-token census** — that collision means "every ID-shaped token

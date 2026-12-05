@@ -132,17 +132,6 @@ its level-5 problem is open on the level number, not on the mechanism. A pause-d
 Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
 with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
 
-### C15. The bare plan-ID scan collides with function-key names — open, measured 2026-09-03
-
-`bare_sites()` in `tests/doc_check.sh` matches an `F`-numbered ID in parentheses or after `see`/`is`/
-`was`, and F1-F12 are key names as well as plan IDs here — a ScummVM key-table row such as
-`Save/load dialog (F5)` counts as a citation, and it turns into a dangling one the moment an entry of that
-number closes. **So the reported citation count carries false positives, and the next F-numbered entry to
-close can fail the gate on unrelated documentation.** Narrow the scan rather than excluding a file: a hit
-on a line that also carries a key-binding marker (`Ctrl+`, `Alt+`, `Shift+`), or one inside a two-column
-key table, is not a citation. ⚠️ Needs a control in both directions — a real bare citation must still fire,
-and it must fire in a file of the same kind, or the scan goes blind where it used to see.
-
 ### C20. Shared controls: fold the per-app tuning into the widgets — open, read-only audit 2026-12-04
 
 The same tuning is repeated around the shared controls; each becomes a widget option or helper: (1) the list focus glue

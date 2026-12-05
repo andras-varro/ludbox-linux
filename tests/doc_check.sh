@@ -60,8 +60,9 @@
 # ⚠️ The bare scan has a PERMANENT collision class, and a live heading was masking it: function
 # keys. F1-F12 are plan IDs here AND key names, so `Save/load dialog (F5)` in a ScummVM table
 # matched the bare scan and resolved silently while that heading existed. Deleting that entry
-# (2026-09-03) turned one shipped key binding into a dangling citation. The tree was fixed by
-# rewording that key row, not by excluding the file; narrowing the scan is filed as a chore.
+# (2026-09-03) turned one shipped key binding into a dangling citation. That row was reworded; the
+# scan is now narrowed too:
+# an F1-F12 hit on a Ctrl+/Alt+/Shift+ line or in a two-cell table row is a key name, not a citation.
 #
 # ⚠️ Both scans SKIP this file. Its header discusses IDs by writing them out, and a scan over
 # its own source counted those as findings — three times, in three different shapes, each one
@@ -157,13 +158,23 @@ bare_sites() {
     ( cd "$root" && awk '
     FILENAME ~ /doc_check\.sh$/ { next }
     {
+        # F1-F12 are key names as well as plan IDs. Such a hit is no citation on a line
+        # carrying a key-binding marker, or in a two-cell markdown row (a key table).
+        # Only F1-F12 are excused: every other ID, and an F-number past 12, still counts.
+        keyline = ($0 ~ /(Ctrl|Alt|Shift)\+/)
+        t = $0; sub(/^[ \t]+/, "", t)
+        if (substr(t, 1, 1) == "|") { cells = gsub(/\|/, "|", t) - 1 } else cells = 0
+        if (cells == 2) keyline = 1
         s = $0
         while (match(s, /(\(|see |is |was )[A-F][0-9]+[a-z]?([),.;: ]|$)/)) {
             st = RSTART; ln = RLENGTH
             hit = substr(s, st, ln)
             s   = substr(s, st + ln)
-            if (match(hit, /[A-F][0-9]+[a-z]?/))
-                print FILENAME ":" FNR ":" substr(hit, RSTART, RLENGTH)
+            if (match(hit, /[A-F][0-9]+[a-z]?/)) {
+                id = substr(hit, RSTART, RLENGTH)
+                if (keyline && id ~ /^F([1-9]|1[0-2])$/) continue
+                print FILENAME ":" FNR ":" id
+            }
         }
     }' "$@" )
 }
@@ -1118,6 +1129,35 @@ EOF
              "including the ones that RESOLVE; the anchor and the bare register name B0 ignored"
     else
         echo "self-test: FAIL — expected 7 citations, scanner reported $seen"
+        rc=1
+    fi
+
+    # Group B's function-key narrowing, both directions, in files of the same kind as
+    # the real hits: a key-table row and a key-binding prose line (F-keys) must NOT be
+    # citations, while a bare citation in a markdown table, in markdown prose and as an
+    # F-number past the keys (F13) MUST still be. Interpolated heredoc, as above.
+    local t2 k5="F5" k6="F6" k8="F8" k13="F13" d1="D41" b7="B77"
+    t2="$(mktemp -d)"
+    echo "# fixture" > "$t2/$PLAN_FILE"
+    cat > "$t2/keys.md" <<EOF
+| Key | Action |
+|---|---|
+| Save/load dialog ($k5) | opens it |
+Press Ctrl+Alt to hold the menu ($k6).
+| Item | Note | Owner |
+| thing | dangling ($k8) | nobody |
+| Item | Note |
+| thing | ($b7) |
+Prose with a real tag, see $d1.
+Prose with a real tag past the keys ($k13).
+EOF
+    seen="$(group_b "$t2" quiet; cat "$RESULT")"
+    rm -rf "$t2"
+    if [ "$seen" = "4" ]; then
+        echo "self-test: PASS — group B function-key narrowing: 4 real bare citations kept (3-column table row," \
+             "2-column table row with a non-key ID, prose, F13); the 2-column key row and the Ctrl+/Alt+ line ignored"
+    else
+        echo "self-test: FAIL — function-key narrowing expected 4 citations, scanner reported $seen"
         rc=1
     fi
 
