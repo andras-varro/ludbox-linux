@@ -51,18 +51,6 @@ Scrolling, the wheel, PgDn and the list end work on the shared tile grid (`commo
 [inferred]). Idea: at most one decode per frame while the grid moves. **Done when** a fling stays smooth while posters
 load, on the RW20 and a Pi.
 
-### B92. The shipped retro cores are in no source offer — open, measured 2026-12-03
-
-The eight libretro cores shipped under `home/root/data/retro/cores/` (pins and URLs in `retro/build-cores.sh`) are GPL
-or similar and absent from the source offer (also true of v3.2.1). **Done when** `make-source-offer.sh` archives each
-shipped core at its pin with `source-map.tsv` rows, and the built-in check passes `--tree` on a test image.
-
-### B93. make-source-offer.sh silently omits the Buildroot package list — open, measured 2026-12-03
-
-When `buildroot/packages-file-list.txt` is not at `$(dirname legal-info)/build/`, `make-source-offer.sh` leaves it out
-without a word, and `check-source-offer.sh --tree` then reports many unmapped files. **Done when** the script refuses
-instead, and the release recipe exports that file from the Docker volume next to `legal-info`.
-
 ### B95. Ludkino on the Pi 3: a 0.2–0.5 s picture stall every few minutes — open, confirmed 2026-12-03
 
 Hardware-decoded playback; the operator re-tested 2026-12-04: once every 2–3 minutes (was about once a minute). The decoder is ruled out (measured: its gaps are ring-full backpressure); the player side shows
