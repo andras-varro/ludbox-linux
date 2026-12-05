@@ -159,6 +159,7 @@ static void grid_setup(JvUi *ui)
     int ih = JV_UI_ART_GRID, chh = ih + pad + th + pad / 2 + th + pad;
     tg_init(&ui->tg, src, TG_SCROLL, ui->L.grid, JV_UI_COLS, cw, chh, ih, gap);
     ui->tg.text_scale = s;
+    ui->tg.jump_activates = true;   /* pad A (the bottom face button) opens the tile, like Enter */
 }
 
 /* ── details text ──────────────────────────────────────────────────────── */
@@ -743,7 +744,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         ui->tg.ring_hidden = !ui->zf.shown;
         if (in && gfocus) {
             kin = *in;
-            static const int keys[] = { BTN_ID_UP, BTN_ID_DOWN, BTN_ID_LEFT, BTN_ID_RIGHT, BTN_ID_ACTION };
+            static const int keys[] = { BTN_ID_UP, BTN_ID_DOWN, BTN_ID_LEFT, BTN_ID_RIGHT, BTN_ID_ACTION, BTN_ID_JUMP };
             for (size_t k = 0; k < sizeof keys / sizeof keys[0]; k++) { kin.buttons[keys[k]].pressed = false; kin.buttons[keys[k]].repeat = false; }
             zin = &kin;
         }

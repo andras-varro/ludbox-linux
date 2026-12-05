@@ -142,6 +142,14 @@ int main(void)
     CHECK(tg.cursor == 8 && tg.off == 320, "PgDn moves a screen (cur %d off %d)", tg.cursor, tg.off);
     in = key(BTN_ID_ACTION, true, false);
     CHECK(tg_input(&tg, NULL, &in, now) == TG_EV_ACTIVATE, "ACTION activates");
+    /* Pad A (BTN_ID_JUMP): ignored by default, activates when the app opts in */
+    in = key(BTN_ID_JUMP, true, false);
+    CHECK(tg_input(&tg, NULL, &in, now) != TG_EV_ACTIVATE, "JUMP does nothing by default");
+    tg.jump_activates = true;
+    CHECK(tg_input(&tg, NULL, &in, now) == TG_EV_ACTIVATE, "JUMP activates with jump_activates");
+    tg.active = false;
+    CHECK(tg_input(&tg, NULL, &in, now) != TG_EV_ACTIVATE, "inactive grid ignores JUMP");
+    tg.active = true; tg.jump_activates = false;
     tg.active = false;
     in = key(BTN_ID_DOWN, true, false);
     CHECK(tg_input(&tg, NULL, &in, now) != TG_EV_CHANGED && tg.cursor == 8, "inactive grid ignores keys");

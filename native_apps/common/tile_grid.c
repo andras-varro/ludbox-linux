@@ -356,7 +356,7 @@ static TgEvent key_page(TileGrid *tg, int dir)
 static TgEvent key_frame(TileGrid *tg, const InputState *in)
 {
     TgEvent ev = TG_EV_NONE;
-    if (in->buttons[BTN_ID_ACTION].pressed && tg->cursor >= 0) { tg->ring_hidden = false; return TG_EV_ACTIVATE; }
+    if ((in->buttons[BTN_ID_ACTION].pressed || (tg->jump_activates && in->buttons[BTN_ID_JUMP].pressed)) && tg->cursor >= 0) { tg->ring_hidden = false; return TG_EV_ACTIVATE; }
     static const struct { int btn; UiDir d; } dirs[] = {
         { BTN_ID_UP, UI_DIR_UP }, { BTN_ID_DOWN, UI_DIR_DOWN },
         { BTN_ID_LEFT, UI_DIR_LEFT }, { BTN_ID_RIGHT, UI_DIR_RIGHT },

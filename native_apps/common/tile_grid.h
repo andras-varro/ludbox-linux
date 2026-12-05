@@ -80,6 +80,7 @@ typedef struct {
     int      text_scale;
     bool     active;        /* keys act; touch always does */
     bool     ring_hidden;   /* last input was touch: no focus ring */
+    bool     jump_activates; /* opt-in (default off): pad A (BTN_ID_JUMP) opens the cursor tile like ACTION */
     int      off;           /* scroll offset in px from the content top */
     int      cursor;        /* -1 when empty */
     bool     cursor_dragged;  /* a drag carried the cursor: the next tap on it is not a second tap */
