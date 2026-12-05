@@ -19,7 +19,7 @@ if [ -n "${ARCA_OPENSSL_PREFIX:-}" ]; then
     SSL_CF=(-I"$P/include"); SSL_LF=(-L"$P/lib" "-Wl,-rpath,$P/lib" -lcrypto)
     export LD_LIBRARY_PATH="$P/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
-command -v "$OSSL" >/dev/null || { echo "FAIL: no openssl"; exit 1; }
+OSSL="$(command -v "$OSSL")" || { echo "FAIL: no openssl"; exit 1; }
 case "$("$OSSL" version | awk '{print $2}')" in 3.[5-9]*|3.[1-9][0-9]*|[4-9].*) MLDSA=1 ;; esac
 if [ -z "${ARCA_SIGTOOL:-}" ]; then
     gcc -O1 -Wall -Wextra -DARCA_SIGNER "${SSL_CF[@]}" -o "$TOOL" "$ROOT/native_apps/update/arca_sigtool.c" "${SSL_LF[@]}" \
