@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -253,6 +254,70 @@ static bool bands_sync(void)
     return true;
 }
 
+/* The last-played record is written atomically (temp file, fsync, rename, fsync of the directory), and on the SD card
+ * under a film's read stream those two fsyncs took 113-517 ms [measured on a Pi 3]: every 60 s the main loop stood
+ * still and the picture froze for that long.  So the write is a worker's job: the loop hands over the newest record
+ * (or a clear) and goes on; a newer request replaces one the worker has not started yet, and the order of writes and
+ * clears is the order of the requests. */
+static pthread_mutex_t last_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t last_cv = PTHREAD_COND_INITIALIZER;
+static pthread_t last_th;
+static bool last_th_up, last_pending, last_clear_req, last_quit, last_failed;
+static JvLast last_rec;
+
+static void *last_worker(void *arg)
+{
+    (void)arg;
+    pthread_mutex_lock(&last_mu);
+    for (;;) {
+        while (!last_pending && !last_quit) pthread_cond_wait(&last_cv, &last_mu);
+        if (!last_pending) break;
+        JvLast r = last_rec;
+        bool clr = last_clear_req;
+        last_pending = false;
+        pthread_mutex_unlock(&last_mu);
+        int rc = clr ? jv_last_clear(JF_LAST_PATH) : jv_last_save(&r, JF_LAST_PATH);
+        pthread_mutex_lock(&last_mu);
+        last_failed = rc < 0;
+    }
+    pthread_mutex_unlock(&last_mu);
+    return NULL;
+}
+
+static void last_submit(const JvLast *r, bool clear)
+{
+    bool failed;
+    pthread_mutex_lock(&last_mu);
+    failed = last_failed;
+    last_failed = false;
+    if (r) last_rec = *r;
+    last_clear_req = clear;
+    last_pending = true;
+    pthread_cond_signal(&last_cv);
+    pthread_mutex_unlock(&last_mu);
+    if (failed) LOG_WARN(&logger, "last: cannot write " JF_LAST_PATH);
+    if (!last_th_up) last_th_up = pthread_create(&last_th, NULL, last_worker, NULL) == 0;
+    if (!last_th_up) {   /* no thread: write here, as it always was */
+        if (clear) jv_last_clear(JF_LAST_PATH);
+        else if (jv_last_save(r, JF_LAST_PATH) < 0) LOG_WARN(&logger, "last: cannot write " JF_LAST_PATH);
+        pthread_mutex_lock(&last_mu);
+        last_pending = false;
+        pthread_mutex_unlock(&last_mu);
+    }
+}
+
+/* leaving: the pending record is written before the process ends */
+static void last_flush(void)
+{
+    if (!last_th_up) return;
+    pthread_mutex_lock(&last_mu);
+    last_quit = true;
+    pthread_cond_signal(&last_cv);
+    pthread_mutex_unlock(&last_mu);
+    pthread_join(last_th, NULL);
+    last_th_up = false;
+}
+
 static void execute(const JvCmds *cmds)
 {
     for (int i = 0; i < cmds->n; i++) {
@@ -303,10 +368,10 @@ static void execute(const JvCmds *cmds)
         case JV_CMD_SAVE_LAST: {
             JvLast r = c->last;
             r.saved_at = (long long)time(NULL);
-            if (jv_last_save(&r, JF_LAST_PATH) < 0) LOG_WARN(&logger, "last: cannot write " JF_LAST_PATH);
+            last_submit(&r, false);
             break;
         }
-        case JV_CMD_CLEAR_LAST:    jv_last_clear(JF_LAST_PATH); break;
+        case JV_CMD_CLEAR_LAST:    last_submit(NULL, true); break;
         case JV_CMD_EXIT:
             exit_cmd = true;
             running = 0;
@@ -629,6 +694,7 @@ int main(int argc, char *argv[])
         audio_close(&audio);
     }
     if (vp) vid_player_free(vp);
+    last_flush();
     {
         uint32_t t0 = get_time_ms();
         static JfResult res;
