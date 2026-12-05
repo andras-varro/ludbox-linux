@@ -356,6 +356,12 @@ int main(void) {
         CHECK(lv_fling_velocity(drag, 8, 40) == 0);                /* the same rig, a 1500 ms drag */
         LvSample held[5] = { {0,400}, {16,300}, {32,200}, {150,199}, {200,200} };  /* stop, hold, lift */
         CHECK(lv_fling_velocity(held, 5, 40) == 0);
+        /* measured on .188 (Pictures, arca_tap 150 ms swipe, ~80 ms frames): the window
+         * held one 75 ms gap of the slowing end, so a fast swipe read as a release */
+        LvSample slowfr[3] = { {0,350}, {79,150}, {154,100} };
+        CHECK(lv_fling_velocity(slowfr, 3, 150) > LV_FLING_START);
+        LvSample lag[4] = { {0,350}, {80,200}, {160,100}, {270,100} };   /* .188 Pictures: release 110 ms after the last motion */
+        CHECK(lv_fling_velocity(lag, 4, 150) > LV_FLING_START);
     }
 
     /* 11. fling: a flick keeps scrolling after release, cursor rides along */

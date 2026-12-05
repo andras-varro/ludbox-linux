@@ -807,7 +807,7 @@ void jv_step(JvCore *c, const JvEvent *ev, long long now_ms, JvCmds *out)
     case JV_EV_NEED_MORE: {
         JvList *l = &c->lists[0];
         bool paged = c->kind == JV_K_MOVIES || c->kind == JV_K_SHOWS || c->kind == JV_K_PERSON || c->kind == JV_K_GENRE;
-        if (c->screen == JV_SCR_LIST && paged && !l->pending && !l->full && l->loaded > 0 && l->loaded < l->total) req_list(c, out, false);
+        if (c->screen == JV_SCR_LIST && paged && !c->busy && !l->pending && !l->full && l->loaded > 0 && l->loaded < l->total) req_list(c, out, false);
         break;
     }
     case JV_EV_SEARCH: on_search(c, out, ev->term); break;

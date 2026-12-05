@@ -162,6 +162,78 @@ int main(void)
     g_more = false;
     CHECK(tg_input(&tg, NULL, NULL, now) != TG_EV_NEED_MORE, "no NEED_MORE without has_more");
 
+    /* Fling into an end that still has more data: park, ask, resume when the count grows */
+    g_more = true; g_count = 40;
+    tg_reset(&tg); now += 1000;
+    tg_set_view(&tg, 24, 24);
+    tg.fling_v = 40000; tg.fling_acc = 0; tg.fling_last = now;
+    steps = 0;
+    while (steps < 10) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    int park_v = tg.fling_v;
+    CHECK(tg.off == tg_max_off(&tg) && park_v >= LV_FLING_STOP, "fling parks at the loaded end with v kept (off %d v %d)", tg.off, park_v);
+    CHECK(tg_needs_frames(&tg), "parked fling keeps the loop polling");
+    for (int k = 0; k < 20; k++) { now += 16; e = tg_input(&tg, NULL, NULL, now); }
+    CHECK(e == TG_EV_NEED_MORE, "parked fling reports NEED_MORE (ev %d)", e);
+    CHECK(tg.fling_v == park_v, "decay is paused while parked (%d -> %d)", park_v, tg.fling_v);
+    int parked_off = tg.off;
+    g_count = 80; tg_sync(&tg);
+    for (int k = 0; k < 10; k++) { now += 16; tg_input(&tg, NULL, NULL, now); }
+    CHECK(tg.off > parked_off + 160, "fling resumes after the count grows (%d -> %d)", parked_off, tg.off);
+    steps = 0;
+    while (tg.fling_v != 0 && steps < 1000) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    CHECK(tg.fling_v == 0 && steps < 1000, "resumed fling ends by decay or the next end");
+
+    /* the bounded wait */
+    g_count = 40; tg_reset(&tg); now += 1000;
+    tg_set_view(&tg, 24, 24);
+    tg.fling_v = 40000; tg.fling_acc = 0; tg.fling_last = now;
+    steps = 0;
+    while (steps < 10) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    CHECK(tg.fling_v != 0, "parked before the wait test");
+    for (int k = 0; k < 40; k++) { now += 16; tg_input(&tg, NULL, NULL, now); }     /* 640 ms */
+    CHECK(tg.fling_v != 0, "still parked at 640 ms");
+    for (int k = 0; k < 100; k++) { now += 16; tg_input(&tg, NULL, NULL, now); }    /* 2240 ms in all */
+    CHECK(tg.fling_v == 0 && !tg_needs_frames(&tg), "the wait is bounded: fling stopped (v %d)", tg.fling_v);
+
+    /* has_more going false while parked stops it; no has_more never parks */
+    g_more = true; tg_reset(&tg); now += 1000;
+    tg_set_view(&tg, 24, 24);
+    tg.fling_v = 40000; tg.fling_acc = 0; tg.fling_last = now;
+    steps = 0;
+    while (steps < 10) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    g_more = false;
+    now += 16; tg_input(&tg, NULL, NULL, now);
+    CHECK(tg.fling_v == 0, "no more data: a parked fling stops (v %d)", tg.fling_v);
+    tg_reset(&tg); now += 1000;
+    tg_set_view(&tg, 24, 24);
+    tg.fling_v = 40000; tg.fling_acc = 0; tg.fling_last = now;
+    steps = 0;
+    while (tg.fling_v != 0 && steps < 300) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    CHECK(tg.fling_v == 0 && tg.off == tg_max_off(&tg), "no has_more: fling stops at the end as before (v %d off %d)", tg.fling_v, tg.off);
+
+    /* start of the list still stops, even with has_more */
+    g_more = true; tg_reset(&tg); now += 1000;
+    tg_set_view(&tg, 8, 8);
+    tg.fling_v = -40000; tg.fling_acc = 0; tg.fling_last = now;
+    steps = 0;
+    while (tg.fling_v != 0 && steps < 300) { now += 16; tg_input(&tg, NULL, NULL, now); steps++; }
+    CHECK(tg.fling_v == 0 && tg.off == 0, "the start of the list stops the fling (v %d off %d)", tg.fling_v, tg.off);
+
+    /* look-ahead: a running fling asks earlier than a still view */
+    g_more = true; tg_reset(&tg); now += 1000;
+    /* top of 10 rows: far from the last two rows */
+    CHECK(!tg_wants_more(&tg), "still view mid-list does not want more");
+    tg.fling_v = 30000; tg.fling_last = now;
+    CHECK(tg_wants_more(&tg), "a fling that would reach the last rows wants more");
+    tg.fling_v = 4000;
+    CHECK(!tg_wants_more(&tg), "a short fling does not");
+    tg.fling_v = -30000;
+    CHECK(!tg_wants_more(&tg), "an upward fling does not");
+    tg.fling_v = 30000; g_more = false;
+    CHECK(!tg_wants_more(&tg), "no has_more, no look-ahead");
+    g_more = false; tg.fling_v = 0;
+
+    g_more = false; tg_set_view(&tg, 32, 32);
     /* Count shrink clamps */
     g_count = 3; tg_sync(&tg);
     CHECK(tg.cursor == 2 && tg.off == 0, "shrink clamps (cur %d off %d)", tg.cursor, tg.off);

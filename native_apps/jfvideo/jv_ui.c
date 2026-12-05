@@ -141,11 +141,11 @@ static const LvIcon *tgs_image(void *ctx, int i)
     return jf_art_get_ex(ui->art_grid, id, tag);
 }
 
-/* More pages exist and none is on its way: the core's own conditions for JV_EV_NEED_MORE. */
+/* More pages exist, loaded or on their way (TgSource.has_more); the core dedupes JV_EV_NEED_MORE on pending / busy. */
 static bool tgs_more(void *ctx)
 {
     const JvCore *c = ((JvUi *)ctx)->core;
-    return c->list && c->list->n > 0 && c->list->n < c->list->total && !c->list->full && !c->list->pending && !c->busy;
+    return c->list && c->list->n > 0 && c->list->n < c->list->total && !c->list->full;
 }
 
 /* (Re)build the grid for the layout's rect: 5 columns across it, tiles cell_w wide with the art box on top and two caption lines. */
@@ -760,7 +760,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
             build_zones(ui, z);
             uz_focus(&ui->zf, z, Z_N, Z_BAR, 0);
             ui->zf.shown = true;
-        } else if (ev == TG_EV_NEED_MORE) emit(out, &n, max, JV_EV_NEED_MORE);   /* same dedupe as before: the core's pending / busy conditions in tgs_more */
+        } else if (ev == TG_EV_NEED_MORE) emit(out, &n, max, JV_EV_NEED_MORE);   /* repeats each frame: jv_core dedupes on pending / busy */
         if (tg_needs_frames(&ui->tg)) ui->dirty = true;
     }
 

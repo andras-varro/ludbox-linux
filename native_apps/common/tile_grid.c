@@ -18,6 +18,7 @@
 #define TG_BAR      0x00505A68u
 #define TG_THUMB    0x00A0A8B8u
 #define TG_BADGE    0x00FFD040u
+#define TG_PARK_MS  1500            /* how long a fling waits at the loaded end for more items */
 
 /* ── Arithmetic ─────────────────────────────────────────────────────────── */
 
@@ -96,12 +97,19 @@ int tg_reach(const TileGrid *tg)
 bool tg_wants_more(const TileGrid *tg)
 {
     if (!tg->src.has_more || !tg->src.has_more(tg->src.ctx)) return false;
-    return tg_reach(tg) >= tg->count - 2 * tg->cols;
+    if (tg->fling_parked) return true;
+    int reach = tg_reach(tg);
+    if (tg->fling_v > 0) {                                    /* look ahead: where the roll would end (travel ~ v x decay) */
+        long long rows = (long long)tg->fling_v * LV_FLING_DECAY_MS / 1000000;
+        long long ahead = reach + rows * tg->cols;
+        if (ahead >= tg->count - 2 * tg->cols) return true;
+    }
+    return reach >= tg->count - 2 * tg->cols;
 }
 
 /* ── View state ─────────────────────────────────────────────────────────── */
 
-static void fling_stop(TileGrid *tg) { tg->fling_v = 0; tg->fling_acc = 0; }
+static void fling_stop(TileGrid *tg) { tg->fling_v = 0; tg->fling_acc = 0; tg->fling_parked = false; }
 
 void tg_init(TileGrid *tg, TgSource src, TgMode mode, UiRect rect, int cols,
              int cell_w, int cell_h, int image_h, int gap)
@@ -200,6 +208,13 @@ static void carry_cursor(TileGrid *tg)
 static TgEvent fling_step(TileGrid *tg, uint32_t now_ms)
 {
     if (tg->fling_v == 0) return TG_EV_NONE;
+    if (tg->fling_parked) {                                   /* waiting at the loaded end for the next page */
+        tg->fling_last = now_ms;
+        bool more = tg->src.has_more && tg->src.has_more(tg->src.ctx);
+        if (tg->count > tg->fling_park_count) tg->fling_parked = false;          /* it came: roll on */
+        else if (!more || now_ms - tg->fling_park_ms >= TG_PARK_MS) fling_stop(tg);
+        return TG_EV_NONE;
+    }
     uint32_t dt = now_ms - tg->fling_last;
     tg->fling_last = now_ms;
     if (dt > 100) dt = 100;                                   /* a stalled frame must not jump */
@@ -214,7 +229,14 @@ static TgEvent fling_step(TileGrid *tg, uint32_t now_ms)
         tg->off = clamp_off(tg, tg->off + px);
         if (tg->off != before) ev = TG_EV_CHANGED;
         carry_cursor(tg);
-        if (tg->off != before + px) fling_stop(tg);           /* hit an end */
+        if (tg->off != before + px) {                         /* hit an end */
+            if (px > 0 && tg->src.has_more && tg->src.has_more(tg->src.ctx)) {
+                tg->fling_parked = true;                      /* more is coming: wait for it, keep v */
+                tg->fling_park_ms = now_ms;
+                tg->fling_park_count = tg->count;
+                tg->fling_acc = 0;
+            } else fling_stop(tg);
+        }
     }
     if (tg->fling_v < LV_FLING_STOP && tg->fling_v > -LV_FLING_STOP) fling_stop(tg);
     return ev;

@@ -147,6 +147,10 @@ int lv_fling_velocity(const LvSample *s, int n, int row_h) {
     uint32_t newest = s[last].ms;
     int first = last;
     while (first > 0 && (uint32_t)(newest - s[first - 1].ms) <= LV_FLING_WINDOW_MS) first--;
+    /* At a slow frame rate the window can hold one gap, the slowing end of the swipe:
+     * reach back to the first sample at least the window old, if it is no older than two. */
+    if (first > 0 && (uint32_t)(newest - s[first].ms) < LV_FLING_WINDOW_MS &&
+        (uint32_t)(newest - s[first - 1].ms) <= 2 * LV_FLING_WINDOW_MS) first--;
     uint32_t dt = newest - s[first].ms;
     if (dt < LV_FLING_MIN_MS) return 0;
     /* dy px over dt ms, finger up = toward later rows: -dy*1e6 / (dt*row_h) */

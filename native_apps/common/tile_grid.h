@@ -55,7 +55,9 @@ typedef struct {
     /* NULL = not ready (a placeholder box is drawn).  Called only for cells being
      * drawn, so it is also where the app requests the image (lazy art). */
     const LvIcon *(*image)(void *ctx, int i);
-    bool (*has_more)(void *ctx);                 /* more items will come; may be NULL */
+    /* More items exist, loaded or on their way (a fetch in flight counts): a fling parks at the
+     * loaded end only while this is true.  NOT "ask now": NEED_MORE repeats, the app dedupes. */
+    bool (*has_more)(void *ctx);                 /* may be NULL */
     void  *ctx;
 } TgSource;
 
@@ -92,6 +94,9 @@ typedef struct {
     int      fling_v;       /* milli-rows/s (list_view units), 0 = none */
     int      fling_acc;     /* milli-px carried between frames */
     uint32_t fling_last;
+    bool     fling_parked;  /* hit the loaded end with more to come: v is kept, decay paused */
+    uint32_t fling_park_ms; /* when it parked */
+    int      fling_park_count;  /* count at that moment: growth resumes the roll */
 } TileGrid;
 
 /* ── Pure model ─────────────────────────────────────────────────────────── */
