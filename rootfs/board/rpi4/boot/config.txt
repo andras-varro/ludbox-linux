@@ -1,9 +1,15 @@
-# Raspberry Pi 4 firmware configuration for Arca, on p1 (rootfs/make-card-image.sh --board rpi4).
-# The firmware picks the DTB from p1 by itself: bcm2711-rpi-4-b, -400 or -cm4 (the Pi 3 has its own card: rpi3/boot).
+# Raspberry Pi 3 and 4 firmware configuration for Arca, on p1 (rootfs/make-card-image.sh --board rpi4): one card for both.
+# The firmware picks the DTB from p1 by itself: bcm2710-rpi-3-b, -3-b-plus or bcm2837-rpi-3-a-plus on a Pi 3,
+# bcm2711-rpi-4-b, -400 or -cm4 on a Pi 4 family board.
 
-# Our 32-bit kernel from kernel/rpi4/build-image.sh.
+# Our 32-bit kernels from kernel/rpi4/build-image.sh: --board rpi3 (release -v7) and --board rpi4 (-v7l). Each model
+# is named its own kernel, which is also the firmware's default for it.
 arm_64bit=0
-kernel=zImage
+[pi3]
+kernel=kernel7.img
+[pi4]
+kernel=kernel7l.img
+[all]
 
 # The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the
 # display and the kernel gets /dev/fb0 at the size of the rw20 panel. The 7-inch DSI display shows it

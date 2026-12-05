@@ -1,28 +1,29 @@
-# Raspberry Pi 4 board pack
+# Raspberry Pi 3 and 4 board pack
 
-What a Ludbox Linux card for the Raspberry Pi 4 (board `rpi4`: the 4 Model B, the 400 and the CM4) carries beyond the shared root filesystem. `rootfs/make-card-image.sh --board rpi4` reads all of it; `lib/arca-board.sh` decides the board from `/proc/device-tree/compatible`.
+What a Ludbox Linux card for the Raspberry Pi carries beyond the shared root filesystem: one card for the Pi 3 and the Pi 4 family (the 4 Model B, the 400 and the CM4), board group `rpi4`. `rootfs/make-card-image.sh --board rpi4` reads all of it; `lib/arca-board.sh` decides the board from `/proc/device-tree/compatible`.
 
 | Path | What it is |
 |---|---|
-| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`, `kernel=zImage`), the 800x480 framebuffer, audio, the watchdog and the mini UART (`enable_uart=1`). |
+| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`; `kernel=kernel7.img` under `[pi3]`, `kernel=kernel7l.img` under `[pi4]`), the 800x480 framebuffer, audio, the watchdog and the mini UART (`enable_uart=1`). |
 | `boot/cmdline.txt` | The kernel command line, copied to p1. One line; `root=` names the root role of `ARCA_PART_ROLES` in `lib/arca-identify.sh`, and the serial console is the one the inittab's getty runs on. |
 | `overlay/` | Files that replace the shared root filesystem's on a Pi. Each one has an `rpi4` install record in `device-files/provision-rules.conf`, so the card builder and `provision.sh` install the same set. |
-| `firmware.list` | The firmware the card needs and the repository does not carry: destination, sha256 and a URL pinned to a commit. |
+| `firmware.list` | The firmware both Pis need and the repository does not carry: destination, sha256 and a URL pinned to a commit. |
 | `fetch-firmware.sh` | Downloads `firmware.list` into a cache directory, each file named by its sha256. |
 
-The kernel, the DTBs, the overlays and the modules come from `kernel/rpi4/build-image.sh`; the card builder takes its out directory with `--kernel-out`.
+The kernels, the DTBs, the overlays and the modules come from `kernel/rpi4/build-image.sh`, run once per model (`--board rpi4`, release `-v7l`; `--board rpi3`, release `-v7`); the card builder takes the two out directories with `--kernel-out` and `--kernel-out-rpi3`.
 
 ## Building a card
 
 ```bash
-kernel/rpi4/build-image.sh                 # out: ~/rpi4-kbuild/out
+kernel/rpi4/build-image.sh                 # Pi 4 family, out: ~/rpi4-kbuild/out
+kernel/rpi4/build-image.sh --board rpi3    # Pi 3, out: ~/rpi3-kbuild/out
 rootfs/board/rpi4/fetch-firmware.sh        # cache: ~/arca-rpi4-dl/firmware
-rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out <rootfs.tar> <out.img>
+rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out --kernel-out-rpi3 ~/rpi3-kbuild/out <rootfs.tar> <out.img>
 ```
 
 `fetch-firmware.sh` checks every download against its pin before it moves the file into place and keeps a file that is already there with the right hash. The card builder checks each hash again, refuses a list entry it cannot place, and installs each file with mode 0644. `--firmware <dir>` points it at another cache.
 
-p1 holds `start4.elf`, `fixup4.dat`, `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `zImage`, the DTBs of the three boards above and `overlays/`. A Pi 3 card is a separate recipe, `--board rpi3`, with its own pack in [`../rpi3/`](../rpi3/) (`firmware.list`, `boot/config.txt`, `boot/cmdline.txt`): its p1 holds `bootcode.bin`, `start.elf` and `fixup.dat` instead of the two Pi 4 files (the Pi 3 has no EEPROM), and the DTBs `bcm2710-rpi-3-b`, `-3-b-plus` and `-3-a-plus`. The card builder refuses a list that carries the other board's boot files and a `--kernel-out` whose release is not `-v7l` (Pi 4) or `-v7` (Pi 3). A Pi 3 Model B booted the card on 2026-12-02 (operator, at the panel: launcher, Bluetooth scan and connect, audio); it shares the overlay and everything else here, except that its `cmdline.txt` also lowers the console log level for the Bluetooth UART ([why](../../../boards/rpi4/README.md#networking-and-bluetooth)).
+p1 holds the firmware of both Pis (`bootcode.bin`, `start.elf`, `fixup.dat` for the Pi 3, which has no EEPROM; `start4.elf`, `fixup4.dat` for the Pi 4 family), `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, one kernel per model (`kernel7.img`, the Pi 3's `-v7` zImage; `kernel7l.img`, the Pi 4 family's `-v7l` zImage; `config.txt` names each under `[pi3]` and `[pi4]`), the DTBs of both families and `overlays/` (from the Pi 4 build). There is no U-Boot and no per-boot slot file: a Pi's kernel update is a firmware `tryboot` trial ([`kernel/rpi4/CLAUDE.md`](../../../kernel/rpi4/CLAUDE.md)). p3 carries the modules of both releases. The card builder refuses a list that lacks either model's boot files and a `--kernel-out` or `--kernel-out-rpi3` whose release is not `-v7l` or `-v7`. A Pi 3 Model B booted a card of the earlier, separate Pi 3 recipe on 2026-12-02 (operator, at the panel: launcher, Bluetooth scan and connect, audio); the shared card itself has not been booted [unverified].
 
 ## Firmware and its licences
 
@@ -34,12 +35,12 @@ The licence of each file is the one its source repository records: `LICENCE.broa
 | p1 `LICENCE.broadcom`, `/usr/share/doc/arca-licenses/firmware/LICENCE.broadcom` | `raspberrypi/firmware`, `boot/` | the licence text itself |
 | `/lib/firmware/brcm/BCM4345C0.hcd`, `/lib/firmware/brcm/BCM4345C5.hcd`, `/lib/firmware/brcm/BCM43430A1.hcd` | `RPi-Distro/bluez-firmware`, `debian/firmware/broadcom/` | Cypress Wireless Connectivity Devices Driver End User License Agreement |
 | `/usr/share/doc/arca-licenses/firmware/bluez-firmware.copyright` | `RPi-Distro/bluez-firmware`, `debian/copyright` | the licence record itself |
-| `/lib/firmware/brcm/brcmfmac43455-sdio.bin`, `/lib/firmware/brcm/brcmfmac43455-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43430-sdio.bin`, `/lib/firmware/brcm/brcmfmac43430-sdio.clm_blob` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `binary-redist-Cypress` (the stanzas `debian/added-firmware/*/*43455*` and `*43430*`) |
+| `/lib/firmware/brcm/brcmfmac43455-sdio.bin`, `/lib/firmware/brcm/brcmfmac43455-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43430-sdio.bin`, `/lib/firmware/brcm/brcmfmac43430-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43430-sdio.raspberrypi,3-model-b.bin` (the 43436s build, the board-specific name `brcmfmac` tries first on a 3 Model B) | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `binary-redist-Cypress` (the stanzas `debian/added-firmware/*/*43455*` and `*43430*`) |
 | `/lib/firmware/brcm/brcmfmac43455-sdio.txt`, `/lib/firmware/brcm/brcmfmac43430-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/brcm/` | open question: the glob above gives it to `binary-redist-Cypress`, but the same `debian/copyright` lists upstream `brcm/brcmfmac43455-sdio.*.txt` NVRAM files under GPL-2 |
 | `/lib/firmware/brcm/brcmfmac43456-sdio.bin`, `/lib/firmware/brcm/brcmfmac43456-sdio.clm_blob`, `/lib/firmware/brcm/brcmfmac43456-sdio.txt` | `RPi-Distro/firmware-nonfree`, `debian/added-firmware/` | `Synaptics` end user licence agreement (the stanza `debian/added-firmware/*/*43456*`) |
 | `/usr/share/doc/arca-licenses/firmware/firmware-nonfree.copyright` | `RPi-Distro/firmware-nonfree`, `debian/copyright` | the licence record itself |
 
-The commits are in `firmware.list` (Pi 4 family) and `../rpi3/firmware.list` (Pi 3); the licence rows above cover both, and the Pi 3 files are listed again in `LICENSE.md`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4, 43430A1 on the 3 Model B (Pi 3 list only). The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400, 43430 the 3 Model B (Pi 3 list only).
+The commits are in `firmware.list`, one list for both Pis; the licence rows above cover all of it, and the Pi 3 files are listed again in `LICENSE.md`. The Bluetooth patch files are the ones `btbcm` loads: C0 on the 4 Model B, C5 on the 400 and the CM4, 43430A1 on the 3 Model B. The Wi-Fi files go under the generic names `brcmfmac` falls back to; 43455 is the 4 Model B, 43456 the 400, 43430 the 3 Model B.
 
 ## Console and touch
 

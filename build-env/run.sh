@@ -5,7 +5,7 @@
 #                    [--fresh] [--no-build-image] <stage>...
 #
 # Stages are those of build-env/build-release.sh: bundle (with ScummVM and retro), rootfs, kernel, uboot, image (RW20),
-# kernel-rpi3, kernel-rpi4, image-rpi3, image-rpi4 (Raspberry Pi), and all (every one, in that order).
+# kernel-rpi3, kernel-rpi4, image-pi (the one Pi 3 + Pi 4/400 card), and all (every one, in that order).
 # Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
 #
 # What it does:
@@ -30,7 +30,7 @@
 # --tag <tag> names the build: the tag must exist in this checkout and point at the commit being built (else refused).
 # It reaches the container as ARCA_RELEASE_TAG, so the bundle tarball carries it and every card image gets --source-tag.
 # Without it the bundle is named by date and the images warn "no source tag". Nothing is published either way.
-# --privileged is needed only for the image stages (`image`, `image-rpi3`, `image-rpi4`: loop devices).
+# --privileged is needed only for the image stages (`image`, `image-pi`: loop devices).
 set -euo pipefail
 
 DOCKER="${DOCKER:-docker}"

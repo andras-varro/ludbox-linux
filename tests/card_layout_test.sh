@@ -287,6 +287,12 @@ for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtb
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
+# K3: the Pi 3 kernel out directory (kernel/rpi4/build-image.sh --board rpi3: release -v7, the three Pi 3 DTBs).
+K3="$TMP/kout3"; K3R=6.12.0-v7
+rm -rf "$K3"; cp -r "$KO" "$K3"; rm -rf "$K3/dtbs" "$K3/modules" "$K3/kernel.release"
+mkdir -p "$K3/dtbs" "$K3/modules/lib/modules/$K3R/kernel/drivers"; echo "$K3R" > "$K3/kernel.release"
+for d in bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo dtb > "$K3/dtbs/$d.dtb"; done
+for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$K3/modules/lib/modules/$K3R/kernel/drivers/$m.ko"; done
 
 # PT: a copy of the script beside the libs it sources and the shipped Pi boot pack, with a
 # firmware.list over three small fixture blobs, so the control needs no download.
@@ -299,12 +305,16 @@ cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$PT/r
 FWF="$TMP/fwfix"; mkdir -p "$FWF"
 fwblob() { local s; printf '%s\n' "$1" > "$TMP/blob"; s=$(sha256sum "$TMP/blob" | cut -d' ' -f1); mv "$TMP/blob" "$FWF/$s"; echo "$s"; }
 S_START=$(fwblob start4); S_FIXUP=$(fwblob fixup4); S_BT=$(fwblob bt)
+S_BC=$(fwblob bootcode); S_ST=$(fwblob start); S_FX=$(fwblob fixup)
 U=https://example.invalid/blob
 P1START="p1:start4.elf $S_START $U"; P1FIXUP="p1:fixup4.dat $S_FIXUP $U"; P3BT="p3:/lib/firmware/brcm/BCM4345C0.hcd $S_BT $U"
-fwlist() { printf '%s\n' "# fixture" "$@" > "$PFW"; }
+P3BC="p1:bootcode.bin $S_BC $U"; P3ST="p1:start.elf $S_ST $U"; P3FX="p1:fixup.dat $S_FX $U"
+# The Pi 3 firmware is on every list unless a case uses fwlist_only.
+fwlist() { printf '%s\n' "# fixture" "$P3BC" "$P3ST" "$P3FX" "$@" > "$PFW"; }
+fwlist_only() { printf '%s\n' "# fixture" "$@" > "$PFW"; }
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
-# pi <args...>: the fixture tree's copy, for --board rpi4.
-pi() { rm -f "$NEVER"; bash "$PMCI" --board rpi4 "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
+# pi <args...>: the fixture tree's copy, for --board rpi4, with the Pi 3 kernel K3 (or K3X) as --kernel-out-rpi3.
+pi() { rm -f "$NEVER"; bash "$PMCI" --board rpi4 --kernel-out-rpi3 "${K3X:-$K3}" "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
 
 drive_raw --board x86 a.tar "$NEVER"; refuses_with 2 "--board takes one of: rw20 rpi4" "an unknown --board is refused (exit 2), naming the boards"
 drive_raw --board "rw20 rpi4" a.tar "$NEVER"; refuses_with 2 "--board takes one of" "a --board of two words is refused"
@@ -336,8 +346,8 @@ kocase; rm "$TMP/ko2/overlays/rpi-ft5406.dtbo"; pi --kernel-out "$TMP/ko2" --fir
 refuses_with 1 "has no overlays/rpi-ft5406.dtbo" "a --kernel-out without the touch overlay is refused"
 kocase; rm "$TMP/ko2/modules/lib/modules/$KR/kernel/drivers/brcmfmac.ko"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "has no brcmfmac.ko" "a module tree without brcmfmac.ko is refused"
-kocase; echo 6.12.0-other > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "holds no 6.12.0-other module tree" "a module tree for another release than kernel.release is refused"
+kocase; echo 6.12.0-other-v7l > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "holds no 6.12.0-other-v7l module tree" "a module tree for another release than kernel.release is refused"
 
 pi --kernel-out "$KO" --firmware "$TMP/no-such-fw" a.tar "$NEVER"
 refuses_with 1 "no firmware directory" "a missing --firmware directory is refused"
@@ -345,7 +355,7 @@ rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; echo tampered > "$TMP/fw2/$S_BT"; pi
 refuses_with 1 "does not hash to its pin" "a blob whose bytes do not match its pin is refused"
 rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; rm "$TMP/fw2/$S_FIXUP"; pi --kernel-out "$KO" --firmware "$TMP/fw2" a.tar "$NEVER"
 refuses_with 1 "no $TMP/fw2/$S_FIXUP for p1:fixup4.dat" "a pinned blob absent from --firmware is refused"
-drive_raw --board rpi4 --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "for p1:start4.elf (run rootfs/board/rpi4/fetch-firmware.sh)" "the shipped firmware.list over a directory without its blobs is refused"
 
 fwlist "$P1START" "$P1FIXUP" "p1:overlays/x.dtbo $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
@@ -361,54 +371,51 @@ refuses_with 1 "malformed line for p3:/lib/firmware/x" "a line without its URL i
 fwlist "$P1START" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "puts no fixup4.dat on p1" "a list without fixup4.dat is refused"
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
-# --board rpi3: its own boot files, firmware list and kernel. PT3: the fixture tree's rpi3 pack.
-PFW3="$PT/rootfs/board/rpi3/firmware.list"
-mkdir -p "$PT/rootfs/board/rpi3/boot"
-cp "$MCID/board/rpi3/boot/config.txt" "$MCID/board/rpi3/boot/cmdline.txt" "$PT/rootfs/board/rpi3/boot/"
-S_BC=$(fwblob bootcode); S_ST=$(fwblob start); S_FX=$(fwblob fixup)
-P3BC="p1:bootcode.bin $S_BC $U"; P3ST="p1:start.elf $S_ST $U"; P3FX="p1:fixup.dat $S_FX $U"
-fwlist3() { printf '%s\n' "# fixture" "$@" > "$PFW3"; }
-pi3() { rm -f "$NEVER"; bash "$PMCI" --board rpi3 "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
-K3="$TMP/kout3"; rm -rf "$K3"; cp -r "$KO" "$K3"; rm -rf "$K3/dtbs" "$K3/modules" "$K3/kernel.release"
-mkdir -p "$K3/dtbs" "$K3/modules/lib/modules/6.12.0-v7/kernel/drivers"; echo 6.12.0-v7 > "$K3/kernel.release"
-for d in bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo dtb > "$K3/dtbs/$d.dtb"; done
-for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$K3/modules/lib/modules/6.12.0-v7/kernel/drivers/$m.ko"; done
-fwlist3 "$P3BC" "$P3ST" "$P3FX"
-pi3 --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no dtbs/bcm2710-rpi-3-b.dtb" "negative control: a Pi 4 kernel out directory is refused for --board rpi3"
+# The shared card: --board rpi3 is gone, --kernel-out-rpi3 is required and checked like --kernel-out, both kernels and
+# both firmware sets are required, config.txt names both kernels, and no U-Boot file is part of a Pi card.
+drive_raw --board rpi3 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 2 "there is no --board rpi3" "--board rpi3 is refused (exit 2): one card serves both Pis"
+drive_raw --board rpi4 --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 2 "--kernel-out-rpi3" "--board rpi4 without --kernel-out-rpi3 is refused (exit 2)"
+drive_raw --board rpi4 --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 2 "--kernel-out-rpi3" "--board rpi4 with only --kernel-out-rpi3 is refused (exit 2)"
+# shellcheck disable=SC2086
+drive $COMMON --kernel-out-rpi3 "$K3" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --kernel-out-rpi3 is refused"
+pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+if passes_refusal; then ok "both kernels and both firmware sets pass the Pi checks (control)"; else bad "shared card inputs: rc $DRC: $(cat "$TMP/err")"; fi
+K3X="$KO" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is release 6.12.0-v7l, not a -v7 kernel" "a -v7l kernel as --kernel-out-rpi3 is refused"
 pi --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no dtbs/bcm2711-rpi-4-b.dtb" "negative control: a Pi 3 kernel out directory is refused for --board rpi4"
-kocase; rm -rf "$TMP/ko2/dtbs"; mkdir "$TMP/ko2/dtbs"; for d in bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo dtb > "$TMP/ko2/dtbs/$d.dtb"; done
-pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no dtbs/bcm2711-rpi-4-b.dtb" "a --board rpi4 kernel out with only the Pi 3 DTBs is refused"
-fwlist3 "$P3BC" "$P3ST" "$P3FX" "$P1START"; pi3 --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "puts start4.elf on p1: that is the other Pi's firmware" "negative control: a Pi 3 list carrying start4.elf is refused"
-fwlist "$P1START" "$P1FIXUP" "$P3BC"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "puts bootcode.bin on p1: that is the other Pi's firmware" "negative control: a Pi 4 list carrying bootcode.bin is refused"
-fwlist3 "$P3BC" "$P3FX"; pi3 --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "puts no start.elf on p1" "a Pi 3 list without start.elf is refused"
-fwlist3 "$P3ST" "$P3FX"; pi3 --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "puts no bootcode.bin on p1" "a Pi 3 list without bootcode.bin is refused"
-fwlist3 "$P3BC" "$P3ST"; pi3 --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "puts no fixup.dat on p1" "a Pi 3 list without fixup.dat is refused"
-fwlist3 "$P3BC" "$P3ST" "$P3FX"; rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/dtbs/bcm2710-rpi-3-b.dtb"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no dtbs/bcm2710-rpi-3-b.dtb" "a --board rpi3 kernel out without the Pi 3 Model B DTB is refused"
-# Release controls: the DTBs and the module tree are complete for the board, only the release suffix is the other Pi's.
-relcase() { rm -rf "$TMP/ko3"; cp -r "$1" "$TMP/ko3"; mv "$TMP/ko3/modules/lib/modules/$(cat "$1/kernel.release")" "$TMP/ko3/modules/lib/modules/$2"; echo "$2" > "$TMP/ko3/kernel.release"; }
-relcase "$K3" 6.12.0-v7l; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "is release 6.12.0-v7l, not a rpi3 kernel" "negative control: a -v7l release is refused for --board rpi3 though its DTBs are the Pi 3's"
-fwlist "$P1START" "$P1FIXUP" "$P3BT"; relcase "$KO" 6.12.0-v7; pi --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "is release 6.12.0-v7, not a rpi4 kernel" "negative control: a -v7 release is refused for --board rpi4 though its DTBs are the Pi 4's"
-# The Pi 3 boots config.txt kernel=u-boot.bin: the kernel-out must carry u-boot.bin and boot.scr, and the pack's config.txt must start U-Boot.
-fwlist3 "$P3BC" "$P3ST" "$P3FX"; rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; : > "$TMP/ko3/boot.scr"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no u-boot.bin (uboot/build-rpi3.sh" "a --board rpi3 kernel out without u-boot.bin is refused"
-rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; echo uboot > "$TMP/ko3/u-boot.bin"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "has no boot.scr (uboot/build-rpi3.sh" "a --board rpi3 kernel out without boot.scr is refused"
-CFG3="$PT/rootfs/board/rpi3/boot/config.txt"; cp "$CFG3" "$TMP/config3.keep"
-sed 's|^kernel=u-boot.bin$|kernel=zImage|' "$TMP/config3.keep" > "$CFG3"; differs "$TMP/config3.keep" "$CFG3" "Pi 3 config.txt booting zImage directly"
-echo uboot > "$TMP/ko3/u-boot.bin"; echo scr > "$TMP/ko3/boot.scr"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "does not say kernel=u-boot.bin" "a Pi 3 config.txt that boots zImage directly is refused (U-Boot would not run)"
-cp "$TMP/config3.keep" "$CFG3"
+refuses_with 1 "is release 6.12.0-v7, not a -v7l kernel" "a -v7 kernel as --kernel-out is refused"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/dtbs/bcm2710-rpi-3-b.dtb"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no dtbs/bcm2710-rpi-3-b.dtb" "a --kernel-out-rpi3 without the Pi 3 Model B DTB is refused"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko3/zImage"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "is not an ARM zImage" "a --kernel-out-rpi3 whose zImage is not an ARM kernel is refused"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/modules/lib/modules/$K3R/kernel/drivers/brcmfmac.ko"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no brcmfmac.ko" "a --kernel-out-rpi3 module tree without brcmfmac.ko is refused"
+for f in bootcode.bin start.elf fixup.dat start4.elf fixup4.dat; do
+    fwlist_only "$P1START" "$P1FIXUP" "$P3BC" "$P3ST" "$P3FX" "$P3BT"
+    sed -i "/^p1:$f /d" "$PFW"
+    pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+    refuses_with 1 "puts no $f on p1" "a list without $f is refused: the one card carries both firmware sets"
+done
+fwlist "$P1START" "$P1FIXUP" "$P3BT"
+CFGP="$PT/rootfs/board/rpi4/boot/config.txt"; cp "$CFGP" "$TMP/config-pi.keep"
+grep -vx 'kernel=kernel7.img' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
+pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "does not say kernel=kernel7.img" "a config.txt that does not name the Pi 3 kernel is refused"
+grep -vx 'kernel=kernel7l.img' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
+pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "does not say kernel=kernel7l.img" "a config.txt that does not name the Pi 4 kernel is refused"
+cp "$TMP/config-pi.keep" "$CFGP"
+# The shipped config.txt: [pi3] and [pi4] select the kernel, no U-Boot.
+SHIPCFG="$MCID/board/rpi4/boot/config.txt"
+if awk '/^\[pi3\]/{s=3;next} /^\[pi4\]/{s=4;next} /^\[all\]/{s=0;next} s==3&&/^kernel=kernel7\.img$/{a=1} s==4&&/^kernel=kernel7l\.img$/{b=1} END{exit !(a&&b)}' "$SHIPCFG" && ! grep -q 'u-boot' "$SHIPCFG"; then
+    ok "the shipped config.txt picks kernel7.img under [pi3] and kernel7l.img under [pi4], with no U-Boot"
+else bad "shipped config.txt: [pi3]/[pi4] kernel lines missing or U-Boot present"; fi
+if [ ! -e "$MCID/board/rpi3" ] && ! grep -qE 'u-boot\.bin|boot\.scr|kernel=u-boot' "$MCI"; then
+    ok "no rootfs/board/rpi3 pack and no u-boot.bin / boot.scr in the card builder"
+else bad "rootfs/board/rpi3 or u-boot.bin/boot.scr still present in the Pi path"; fi
 
 CMDL="$PT/rootfs/board/rpi4/boot/cmdline.txt"; cp "$CMDL" "$TMP/cmdline.keep"
 sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
@@ -426,7 +433,7 @@ if [ ! -d "$RFW" ]; then
 elif [ "$HAVE_DEPMOD" = no ]; then
     skipped "shipped firmware.list control" "depmod not installed"
 else
-    drive_raw --board rpi4 --kernel-out "$KO" --firmware "$RFW" a.tar "$NEVER"
+    drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$RFW" a.tar "$NEVER"
     if passes_refusal; then ok "the shipped firmware.list and cmdline.txt pass against the downloaded blobs (control)"; else bad "shipped list over $RFW: rc $DRC: $(cat "$TMP/err")"; fi
 fi
 

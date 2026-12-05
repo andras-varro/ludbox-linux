@@ -1,7 +1,7 @@
 #!/bin/bash
 # build-release.sh — the release build for every board, run INSIDE the container (build-env/run.sh starts it).
-#   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4 all
-#   (rootfs FIRST: native_apps links OpenSSL from its staging dir; an image-* stage needs rootfs, bundle and its kernel-*)
+#   build-release.sh <stage>...   stages: rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-pi all
+#   (rootfs FIRST: native_apps links OpenSSL from its staging dir; image-pi needs rootfs, bundle, kernel-rpi3 and kernel-rpi4)
 # Everything lands under /build/out (the only directory run.sh copies back):
 #   bundle/        release.sh --stage-only output (the offline bundle, includes ScummVM and retro)
 #   release/       the three files release.sh writes outside --out, so run.sh can copy them:
@@ -12,7 +12,7 @@
 #   uboot/         MLO and u-boot.img (uboot/build.sh)
 #   image/         the RW20 card image (needs --privileged)
 #   kernel-rpi3/, kernel-rpi4/   kernel/rpi4/build-image.sh --board <b> output
-#   image-rpi3/, image-rpi4/     the Pi card images (need --privileged)
+#   image-pi/      the one Pi card image for Pi 3 and Pi 4/400 (make-card-image.sh --board rpi4; needs --privileged)
 # ARCA_RELEASE_TAG (run.sh --tag) names the bundle and is passed as --source-tag to every make-card-image.sh call; unset, the
 # bundle is named by date and the card images warn that they have no source tag.
 # `all` runs every stage in that order. The ScummVM clone is cached in the volume arca-sv. retro IS built here (release.sh stages
@@ -102,7 +102,7 @@ stage_image() {
 }
 
 # Pi kernels, firmware and card images. The work tree sits in the arca-kb volume, the tarball and
-# firmware downloads in arca-dl; --board picks bcm2709 (rpi3, release *-v7) or bcm2711 (rpi4, *-v7l).
+# firmware downloads in arca-dl; --board picks bcm2709 (rpi3, release *-v7) or bcm2711 (rpi4, *-v7l). One card carries both.
 pi_kernel() {
     log "kernel-$1: kernel/rpi4/build-image.sh --board $1"
     rm -rf "$OUT/kernel-$1"
@@ -111,30 +111,28 @@ pi_kernel() {
     # build/ and source/ are dangling outside the work tree, the image builder drops them, and a Windows copy-out cannot create symlinks
     find "$OUT/kernel-$1/modules" -type l -delete
 }
-pi_image() {
-    log "image-$1: make-card-image.sh --board $1 (needs --privileged: loop devices)"
-    bash rootfs/board/rpi4/fetch-firmware.sh --board "$1" --dir "/build/br-dl/firmware-$1"
-    mkdir -p "$OUT/image-$1"
+stage_image-pi() {
+    log "image-pi: make-card-image.sh --board rpi4 (one card for Pi 3 and Pi 4/400; needs --privileged: loop devices)"
+    bash rootfs/board/rpi4/fetch-firmware.sh --dir /build/br-dl/firmware-pi
+    mkdir -p "$OUT/image-pi"
     sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
-        --board "$1" --kernel-out "$OUT/kernel-$1" --firmware "/build/br-dl/firmware-$1" \
+        --board rpi4 --kernel-out "$OUT/kernel-rpi4" --kernel-out-rpi3 "$OUT/kernel-rpi3" --firmware /build/br-dl/firmware-pi \
         ${SRCTAG[@]+"${SRCTAG[@]}"} --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
-        "$OUT/rootfs/rootfs.tar" "$OUT/image-$1/ludbox-$1.img"
-    sudo chown -R arca:arca "$OUT/image-$1"
+        "$OUT/rootfs/rootfs.tar" "$OUT/image-pi/ludbox-pi.img"
+    sudo chown -R arca:arca "$OUT/image-pi"
 }
 stage_kernel-rpi3() { pi_kernel rpi3; }
 stage_kernel-rpi4() { pi_kernel rpi4; }
-stage_image-rpi3() { pi_image rpi3; }
-stage_image-rpi4() { pi_image rpi4; }
 
 [ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
 for s in "$@"; do
     case "$s" in
-        all) set -- rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-rpi3 image-rpi4; break ;;
+        all) set -- rootfs bundle kernel uboot image kernel-rpi3 kernel-rpi4 image-pi; break ;;
     esac
 done
 for s in "$@"; do
     case "$s" in
-        bundle|rootfs|kernel|uboot|image|kernel-rpi3|kernel-rpi4|image-rpi3|image-rpi4) "stage_$s"; log "$s done after $((SECONDS - t0)) s" ;;
+        bundle|rootfs|kernel|uboot|image|kernel-rpi3|kernel-rpi4|image-pi) "stage_$s"; log "$s done after $((SECONDS - t0)) s" ;;
         *) echo "unknown stage: $s" >&2; exit 2 ;;
     esac
 done

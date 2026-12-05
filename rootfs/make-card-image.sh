@@ -53,14 +53,15 @@
 # script's own verify pass checks them. It asks nothing and cleans nothing: the tree is
 # ours, with no vendor stack. p1 is not mounted by that step.
 #
-# --board rpi4 builds the same three partitions for a Raspberry Pi 4 (--board rpi3: a Pi 3, with rootfs/board/rpi3/{firmware.list,boot} and the kernel of build-image.sh --board rpi3; everything else is shared) (the default board is rw20, the
-# RoomWizard, and everything above describes it). p1 then holds the GPU firmware and its licence from
+# --board rpi4 builds the same three partitions for the one shared Raspberry Pi card (a Pi 3 and a Pi 4/400/CM4 boot the same (The default board is rw20, the RoomWizard; everything above describes it.)
+# image; there is no --board rpi3, and no U-Boot on a Pi). p1 then holds the GPU firmware of both models and its licence from
 # rootfs/board/rpi4/firmware.list (each file checked against its pinned sha256 in --firmware, the
 # directory rootfs/board/rpi4/fetch-firmware.sh fills), config.txt and cmdline.txt from
-# rootfs/board/rpi4/boot, and the zImage, the DTBs and overlays/ of kernel/rpi4/build-image.sh's out
-# directory (--kernel-out). cmdline.txt must name the root role as root=. p3 gets the rootfs, that
-# out directory's module tree (depmod runs on it), the p3 entries of firmware.list (Wi-Fi and
-# Bluetooth firmware, their licence files) and the rpi4 board group of the provision plan, the
+# rootfs/board/rpi4/boot, kernel7l.img (the Pi 4 zImage), kernel7.img (the Pi 3 zImage), both models' DTBs and the
+# overlays/ of kernel/rpi4/build-image.sh's out directories (--kernel-out is the --board rpi4 build, release -v7l, and
+# supplies the overlays; --kernel-out-rpi3 the --board rpi3 build, release -v7). cmdline.txt must name the root role as
+# root=. p3 gets the rootfs, both out directories' module trees (depmod runs on each), the p3 entries of
+# firmware.list (Wi-Fi and Bluetooth firmware, their licence files) and the rpi4 board group of the provision plan, the
 # files of rootfs/board/rpi4/overlay: through commission-offline.sh --board rpi4 with a bundle, and
 # through the same offline executor without one.
 set -u
@@ -73,18 +74,19 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
                           [--modules <dir>] (--modules-tree <dir> | --no-modules)
                           [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
                           [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
-       make-card-image.sh --board rpi4|rpi3 --kernel-out <dir> [--firmware <dir>]
+       make-card-image.sh --board rpi4 --kernel-out <v7l dir> --kernel-out-rpi3 <v7 dir> [--firmware <dir>]
                           [--bundle <dir|tar> | --no-bundle] [--legal-info <dir>]
                           [--source-tag <tag>] [--source-url <url>] <rootfs.tar> <out.img>
 
-  --board <board>  the board the card is for: rw20 (default, the RoomWizard), rpi4 (Raspberry Pi 4, 400, CM4) or rpi3
-                   (Raspberry Pi 3; same rootfs, apps and rpi4 provision group, its own firmware.list, boot files and
-                   kernel from kernel/rpi4/build-image.sh --board rpi3)
+  --board <board>  the board the card is for: rw20 (default, the RoomWizard) or rpi4 (the one Raspberry Pi card: Pi 3, 4,
+                   400 and CM4 boot the same image, each its own kernel; same rootfs, apps and rpi4 provision group)
                    --mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules
-                   are rw20's; --kernel-out and --firmware are rpi4's
-  --kernel-out <d> rpi4: the out directory of kernel/rpi4/build-image.sh (zImage, dtbs/, overlays/,
-                   u-boot.bin and boot.scr for rpi3, from uboot/build-rpi3.sh --out <d>,
-                   modules/lib/modules/<release>, kernel.release). Required for rpi4
+                   are rw20's; --kernel-out, --kernel-out-rpi3 and --firmware are rpi4's
+  --kernel-out <d> rpi4: the out directory of kernel/rpi4/build-image.sh --board rpi4 (release -v7l: zImage, dtbs/,
+                   overlays/, modules/lib/modules/<release>, kernel.release). Becomes p1/kernel7l.img, the bcm2711
+                   DTBs and overlays/. Required for rpi4
+  --kernel-out-rpi3 <d> rpi4: the out directory of kernel/rpi4/build-image.sh --board rpi3 (release -v7). Becomes
+                   p1/kernel7.img and the three Pi 3 DTBs. Required for rpi4
   --firmware <dir> rpi4: the files of rootfs/board/rpi4/firmware.list, each named by its sha256
                    (rootfs/board/rpi4/fetch-firmware.sh; default ~/arca-rpi4-dl/firmware of the
                    invoking user)
@@ -140,6 +142,7 @@ SOURCE_TAG=""
 SOURCE_URL=""
 BOARD="rw20"
 KOUT=""
+KOUT3=""
 FIRMWARE=""
 need_val() { [ "$1" -ge 2 ] || { usage >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
@@ -149,6 +152,8 @@ while [ $# -gt 0 ]; do
         --board=*) BOARD="${1#--board=}"; shift ;;
         --kernel-out) need_val $#; KOUT="$2"; shift 2 ;;
         --kernel-out=*) KOUT="${1#--kernel-out=}"; shift ;;
+        --kernel-out-rpi3) need_val $#; KOUT3="$2"; shift 2 ;;
+        --kernel-out-rpi3=*) KOUT3="${1#--kernel-out-rpi3=}"; shift ;;
         --firmware) need_val $#; FIRMWARE="$2"; shift 2 ;;
         --firmware=*) FIRMWARE="${1#--firmware=}"; shift ;;
         --mlo) need_val $#; MLO="$2"; shift 2 ;;
@@ -182,15 +187,12 @@ done
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1090,SC1091
 . "$SCRIPT_DIR/../lib/arca-board.sh" || die "cannot source arca-board.sh"
-# rpi3 is a card recipe, not a runtime board: lib/arca-board.sh maps a Pi 3 to the rpi4 board group, so the
-# provision plan, overlay and rootfs stay shared and only the boot files, firmware list and kernel differ.
-CARD="$BOARD"
-[ "$BOARD" != rpi3 ] || BOARD=rpi4
-arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS rpi3" >&2; exit 2; }
+[ "$BOARD" != rpi3 ] || { echo "there is no --board rpi3: --board rpi4 builds the one card for the Pi 3 and the Pi 4 family (--kernel-out <v7l> --kernel-out-rpi3 <v7>)" >&2; exit 2; }
+arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS" >&2; exit 2; }
 case "$BOARD" in
     rw20)
-        if [ -n "$KOUT$FIRMWARE" ]; then
-            echo "--kernel-out and --firmware are for --board rpi4" >&2; exit 2
+        if [ -n "$KOUT$KOUT3$FIRMWARE" ]; then
+            echo "--kernel-out, --kernel-out-rpi3 and --firmware are for --board rpi4" >&2; exit 2
         fi
         if [ -z "$MLO" ] || [ -z "$UBOOT" ] || [ -z "$KERNEL" ]; then
             echo "--mlo, --uboot and --kernel are all required" >&2; usage >&2; exit 2
@@ -201,7 +203,7 @@ case "$BOARD" in
             echo "--mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules are for --board rw20; rpi4 takes its kernel, DTBs, overlays and modules from --kernel-out" >&2
             exit 2
         fi
-        [ -n "$KOUT" ] || { echo "--board rpi4 needs --kernel-out <dir>, the out directory of kernel/rpi4/build-image.sh" >&2; exit 2; }
+        if [ -z "$KOUT" ] || [ -z "$KOUT3" ]; then echo "--board rpi4 needs --kernel-out <dir> (kernel/rpi4/build-image.sh --board rpi4) and --kernel-out-rpi3 <dir> (--board rpi3): one card carries both kernels" >&2; exit 2; fi
         ;;
     *) echo "no card recipe for board $BOARD" >&2; exit 2 ;;
 esac
@@ -253,41 +255,58 @@ if [ "$BOARD" = rw20 ]; then
     fi
 else
     # The Pi firmware hands the kernel the first line of cmdline.txt and nothing else.
-    PIBOOT="$SCRIPT_DIR/board/$CARD/boot"
+    PIBOOT="$SCRIPT_DIR/board/rpi4/boot"
     [ "$(wc -l < "$PIBOOT/cmdline.txt")" -eq 1 ] || die "$PIBOOT/cmdline.txt is not exactly one line"
     PI_ROOT=$(tr ' ' '\n' < "$PIBOOT/cmdline.txt" | grep '^root=')
     [ "$PI_ROOT" = "root=/dev/mmcblk0p$ROOT_PART" ] \
         || die "$PIBOOT/cmdline.txt has [${PI_ROOT:-no root=}], not root=/dev/mmcblk0p$ROOT_PART (no image was written)"
 fi
 
-for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV" "$KOUT" "$FIRMWARE"; do
+for a in "$ROOTTAR" "$OUT" "$MLO" "$UBOOT" "$KERNEL" "$UENV" "$KOUT" "$KOUT3" "$FIRMWARE"; do
     [ -z "$a" ] || [ ! -b "$a" ] || die "$a is a block device; this script only writes an image file"
 done
 MODSRC=""
-# The DTBs of the card's own boards (rpi4 family, or the three Pi 3 boards for --board rpi3); any other DTB stays off p1.
+# The DTBs of the card's own boards: the rpi4 family from --kernel-out, the three Pi 3 boards from --kernel-out-rpi3;
+# any other DTB stays off p1.
 PI_DTBS="bcm2711-rpi-4-b.dtb bcm2711-rpi-400.dtb bcm2711-rpi-cm4.dtb"
-[ "$CARD" != rpi3 ] || PI_DTBS="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2837-rpi-3-a-plus.dtb"
-if [ "$BOARD" = rpi4 ]; then
-    # kernel/rpi4/build-image.sh's out directory; checked ahead of the root check (no root needed).
-    [ -s "$KOUT/kernel.release" ] || die "--kernel-out $KOUT has no kernel.release: not the out directory of kernel/rpi4/build-image.sh"
-    KVER=$(cat "$KOUT/kernel.release")
-    case "$KVER" in ''|*[!A-Za-z0-9._+-]*) die "--kernel-out $KOUT: kernel.release [$KVER] is not a kernel release" ;; esac
+PI_DTBS3="bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2837-rpi-3-a-plus.dtb"
+KVER3=""
+MODSRC3=""
+# pi_kernel_check <label> <out dir> <release suffix> <dtbs...>: one kernel/rpi4/build-image.sh out directory is a
+# kernel of the right model, with its DTBs and a complete module tree. Sets PI_KVER and PI_MODSRC.
+pi_kernel_check() {
+    local label="$1" dir="$2" suffix="$3" d m; shift 3
+    [ -s "$dir/kernel.release" ] || die "$label $dir has no kernel.release: not the out directory of kernel/rpi4/build-image.sh"
+    PI_KVER=$(cat "$dir/kernel.release")
+    case "$PI_KVER" in ''|*[!A-Za-z0-9._+-]*) die "$label $dir: kernel.release [$PI_KVER] is not a kernel release" ;; esac
+    # Modules are stamped with the release: -v7l is the LPAE Pi 4 build, -v7 the Pi 3's.
+    case "$PI_KVER" in *"$suffix") ;; *) die "$label $dir is release $PI_KVER, not a $suffix kernel (kernel/rpi4/build-image.sh --board $([ "$suffix" = -v7l ] && echo rpi4 || echo rpi3))" ;; esac
     # An ARM zImage carries the magic 0x016f2818 at offset 0x24.
-    [ -s "$KOUT/zImage" ] || die "no $KOUT/zImage"
-    [ "$(od -An -tx1 -j 36 -N 4 "$KOUT/zImage" | tr -d ' \n')" = "18286f01" ] || die "$KOUT/zImage is not an ARM zImage (bad magic)"
-    for d in $PI_DTBS; do
-        [ -s "$KOUT/dtbs/$d" ] || die "--kernel-out $KOUT has no dtbs/$d"
+    [ -s "$dir/zImage" ] || die "no $dir/zImage"
+    [ "$(od -An -tx1 -j 36 -N 4 "$dir/zImage" | tr -d ' \n')" = "18286f01" ] || die "$dir/zImage is not an ARM zImage (bad magic)"
+    for d in "$@"; do
+        [ -s "$dir/dtbs/$d" ] || die "$label $dir has no dtbs/$d"
     done
-    # The firmware applies rpi-ft5406 itself when the DSI display is there; that is the touch.
-    [ -s "$KOUT/overlays/rpi-ft5406.dtbo" ] || die "--kernel-out $KOUT has no overlays/rpi-ft5406.dtbo"
-    MODSRC="$KOUT/modules/lib/modules/$KVER"
-    [ -d "$MODSRC/kernel" ] || die "--kernel-out $KOUT holds no $KVER module tree (no modules/lib/modules/$KVER/kernel)"
+    PI_MODSRC="$dir/modules/lib/modules/$PI_KVER"
+    [ -d "$PI_MODSRC/kernel" ] || die "$label $dir holds no $PI_KVER module tree (no modules/lib/modules/$PI_KVER/kernel)"
     for m in btusb.ko xpad.ko usb-storage.ko snd-usb-audio.ko snd-bcm2835.ko brcmfmac.ko hci_uart.ko; do
-        [ -n "$(find "$MODSRC/kernel" -name "$m" -print -quit)" ] || die "--kernel-out $MODSRC has no $m: not a complete kernel/rpi4/build-image.sh module tree"
+        [ -n "$(find "$PI_MODSRC/kernel" -name "$m" -print -quit)" ] || die "$label $PI_MODSRC has no $m: not a complete kernel/rpi4/build-image.sh module tree"
     done
+}
+if [ "$BOARD" = rpi4 ]; then
+    # kernel/rpi4/build-image.sh's out directories; checked ahead of the root check (no root needed).
+    # shellcheck disable=SC2086
+    pi_kernel_check --kernel-out "$KOUT" -v7l $PI_DTBS
+    KVER="$PI_KVER"; MODSRC="$PI_MODSRC"
+    # shellcheck disable=SC2086
+    pi_kernel_check --kernel-out-rpi3 "$KOUT3" -v7 $PI_DTBS3
+    KVER3="$PI_KVER"; MODSRC3="$PI_MODSRC"
+    # The firmware applies rpi-ft5406 itself when the DSI display is there; that is the touch.
+    # The overlays are one source tree for both builds; the Pi 4 build's set goes on p1.
+    [ -s "$KOUT/overlays/rpi-ft5406.dtbo" ] || die "--kernel-out $KOUT has no overlays/rpi-ft5406.dtbo"
     # firmware.list: <dest> <sha256> <url>; dest p1:<name> or p3:<absolute path>. Every file is
     # checked against its pin here, before any image exists.
-    FW_LIST="$SCRIPT_DIR/board/$CARD/firmware.list"
+    FW_LIST="$SCRIPT_DIR/board/rpi4/firmware.list"
     [ -d "$FIRMWARE" ] || die "no firmware directory $FIRMWARE (run rootfs/board/rpi4/fetch-firmware.sh)"
     FW_P1=""; FW_P3=""
     while read -r dest sha url extra; do
@@ -306,24 +325,14 @@ if [ "$BOARD" = rpi4 ]; then
         [ "$(sha256sum "$FIRMWARE/$sha" | cut -d' ' -f1)" = "$sha" ] || die "$FIRMWARE/$sha does not hash to its pin ($dest)"
     done < "$FW_LIST"
     # The Pi 4 family boots from its EEPROM into start4.elf; the Pi 3 (BCM2837) has none and boots bootcode.bin,
-    # start.elf and fixup.dat from p1. Each card carries its own board's set and refuses the other's.
-    if [ "$CARD" = rpi3 ]; then PI_FW_NEED="bootcode.bin start.elf fixup.dat"; PI_FW_NOT="start4.elf fixup4.dat"
-    else PI_FW_NEED="start4.elf fixup4.dat"; PI_FW_NOT="bootcode.bin start.elf fixup.dat"; fi
-    for f in $PI_FW_NEED; do
+    # start.elf and fixup.dat from p1. The one card carries both sets.
+    for f in bootcode.bin start.elf fixup.dat start4.elf fixup4.dat; do
         case " $FW_P1 " in *" $f="*) ;; *) die "$FW_LIST puts no $f on p1" ;; esac
     done
-    for f in $PI_FW_NOT; do
-        case " $FW_P1 " in *" $f="*) die "$FW_LIST puts $f on p1: that is the other Pi's firmware, not ${CARD}'s" ;; esac
-    done
-    # Modules are stamped with the release: -v7l is the LPAE Pi 4 build, -v7 the Pi 3's.
-    case "$CARD:$KVER" in rpi3:*-v7|rpi4:*-v7l) ;; *) die "--kernel-out $KOUT is release $KVER, not a $CARD kernel (kernel/rpi4/build-image.sh --board $CARD)" ;; esac
-    # The Pi 3 boots config.txt kernel=u-boot.bin: u-boot.bin and its boot.scr (uboot/build-rpi3.sh --out <kernel-out>)
-    # are what makes kernel slots possible. The Pi 4 family boots the kernel directly.
-    if [ "$CARD" = rpi3 ]; then
-        [ -s "$KOUT/u-boot.bin" ] || die "--kernel-out $KOUT has no u-boot.bin (uboot/build-rpi3.sh --out $KOUT)"
-        [ -s "$KOUT/boot.scr" ] || die "--kernel-out $KOUT has no boot.scr (uboot/build-rpi3.sh --out $KOUT)"
-        grep -qx 'kernel=u-boot.bin' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=u-boot.bin: the firmware would not start U-Boot"
-    fi
+    # Both models' kernels are named in config.txt (and are the firmware's own defaults for them); no U-Boot.
+    grep -qx 'kernel=kernel7.img' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=kernel7.img (the Pi 3 kernel)"
+    grep -qx 'kernel=kernel7l.img' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=kernel7l.img (the Pi 4 kernel)"
+    [ "$KVER" != "$KVER3" ] || die "--kernel-out and --kernel-out-rpi3 are the same release $KVER"
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
 fi
@@ -552,15 +561,16 @@ else
     done
     cp "$PIBOOT/config.txt" "$MNT/p/config.txt" || die "copy config.txt"
     cp "$PIBOOT/cmdline.txt" "$MNT/p/cmdline.txt" || die "copy cmdline.txt"
-    cp "$KOUT/zImage" "$MNT/p/zImage" || die "copy zImage"
-    P1_WANT="$P1_WANT config.txt cmdline.txt zImage"
-    if [ "$CARD" = rpi3 ]; then
-        cp "$KOUT/u-boot.bin" "$MNT/p/u-boot.bin" || die "copy u-boot.bin"
-        cp "$KOUT/boot.scr" "$MNT/p/boot.scr" || die "copy boot.scr"
-        P1_WANT="$P1_WANT u-boot.bin boot.scr"
-    fi
+    # Each model's own kernel under the firmware's default name for it (config.txt also names them).
+    cp "$KOUT/zImage" "$MNT/p/kernel7l.img" || die "copy kernel7l.img"
+    cp "$KOUT3/zImage" "$MNT/p/kernel7.img" || die "copy kernel7.img"
+    P1_WANT="$P1_WANT config.txt cmdline.txt kernel7.img kernel7l.img"
     for d in $PI_DTBS; do
         cp "$KOUT/dtbs/$d" "$MNT/p/$d" || die "copy $d"
+        P1_WANT="$P1_WANT $d"
+    done
+    for d in $PI_DTBS3; do
+        cp "$KOUT3/dtbs/$d" "$MNT/p/$d" || die "copy $d"
         P1_WANT="$P1_WANT $d"
     done
     cp -r "$KOUT/overlays" "$MNT/p/overlays" || die "copy overlays"
@@ -670,11 +680,27 @@ fill() {   # fill <partnum> <rootfs tar>
             done
             [ -f "$EXTRA/hid-xpadneo.ko" ] || die "hid-xpadneo.ko did not land in p3 (rebuild --kernel-out with kernel/rpi4/build-image.sh)"
         fi
+        if [ "$BOARD" != rw20 ]; then
+            # The Pi 3's -v7 tree beside the Pi 4 family's -v7l one: each model loads only its own release.
+            mkdir -p "$MNT/p/lib/modules/$KVER3/extra" || die "mkdir lib/modules/$KVER3"
+            (cd "$MODSRC3" && tar --owner=0 --group=0 --exclude=./build --exclude=./source -cf - .) \
+                | tar -xpf - -C "$MNT/p/lib/modules/$KVER3" --no-same-owner || die "install the module tree $MODSRC3"
+            for ko in "$KOUT3"/modules-extra/*.ko; do
+                [ -f "$ko" ] || continue
+                install -m 0644 -o 0 -g 0 "$ko" "$MNT/p/lib/modules/$KVER3/extra/" || die "install $ko"
+            done
+            [ -f "$MNT/p/lib/modules/$KVER3/extra/hid-xpadneo.ko" ] || die "hid-xpadneo.ko did not land in p3 for $KVER3 (rebuild --kernel-out-rpi3 with kernel/rpi4/build-image.sh --board rpi3)"
+        fi
         if [ "$NO_MODULES" -eq 0 ]; then
             # After the extra/ copy, so modules.dep names the touch driver too.
             "$DEPMOD" -b "$MNT/p" "$KVER" || die "depmod -b $MNT/p $KVER failed"
             [ -s "$MNT/p/lib/modules/$KVER/modules.dep" ] || die "no modules.dep on p3 after depmod"
             grep -q '^kernel/.*btusb\.ko' "$MNT/p/lib/modules/$KVER/modules.dep" || die "modules.dep on p3 does not list btusb.ko"
+        fi
+        if [ "$BOARD" != rw20 ]; then
+            "$DEPMOD" -b "$MNT/p" "$KVER3" || die "depmod -b $MNT/p $KVER3 failed"
+            [ -s "$MNT/p/lib/modules/$KVER3/modules.dep" ] || die "no modules.dep on p3 for $KVER3 after depmod"
+            grep -q '^kernel/.*btusb\.ko' "$MNT/p/lib/modules/$KVER3/modules.dep" || die "modules.dep for $KVER3 does not list btusb.ko"
         fi
         if ! licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL"; then
             umount "$MNT/p"; rm -f "$OUTABS"
@@ -694,7 +720,7 @@ fill() {   # fill <partnum> <rootfs tar>
         if [ "$BOARD" = rw20 ]; then
             echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; $NKO kernel modules in /lib/modules/$KVER/extra"
         else
-            echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; the $KVER module tree; $NFW firmware files"
+            echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; the $KVER and $KVER3 module trees; $NFW firmware files"
         fi
         if ! ssh_scan "$MNT/p"; then
             umount "$MNT/p"; rm -f "$OUTABS"

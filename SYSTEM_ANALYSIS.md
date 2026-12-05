@@ -107,7 +107,7 @@ that board only; the rules that cross boards are in this document.
 |---|---|---|
 | Steelcase RoomWizard **RW20** (TI OMAP3503, Cortex-A8) | supported, reference unit | [`boards/rw20/SYSTEM.md`](boards/rw20/SYSTEM.md) (the board as we run it), [`boards/rw20/HARDWARE.md`](boards/rw20/HARDWARE.md) (parts, connectors, teardown photos), [`boards/rw20/STOCK_SYSTEM.md`](boards/rw20/STOCK_SYSTEM.md) (the vendor software as it shipped) |
 | Raspberry Pi 4 / 400 (Cortex-A72) | supported | [`boards/rpi4/README.md`](boards/rpi4/README.md) (deltas from upstream only) |
-| Raspberry Pi 3 | not yet supported | — |
+| Raspberry Pi 3 | supported on the shared Pi card; booted by the operator on the earlier separate card (2026-12-02), the shared card is unbooted | [`boards/rpi4/README.md`](boards/rpi4/README.md) |
 | BeagleBone Black (Cortex-A8) | not yet supported | photos in `boards/bbb/photos/` |
 
 ---
@@ -486,7 +486,7 @@ RW20: [boards/rw20/SYSTEM.md#what-is-not-present](boards/rw20/SYSTEM.md#what-is-
 ## 4. Boot chain and recovery
 
 **Every board boots ROM -> first stage -> loader -> kernel.** The SoC's mask ROM reads a small first-stage program from the boot medium whose only job is to wake SDRAM; a bigger loader follows (U-Boot on the RW20; the Raspberry Pi's `start.elf` firmware on the Pi 4), then the kernel, then init. What each stage is called, where it lives and how a bad one is recovered is per board.
-RW20: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#boot-chain-partitions-and-recovery). Raspberry Pi 4: no U-Boot; `kernel/rpi4`, see [Kernel policy](#7-kernel-policy).
+RW20: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#boot-chain-partitions-and-recovery). Raspberry Pi 3 and 4: no U-Boot, the firmware loads the kernel; `kernel/rpi4`, see [Kernel policy](#7-kernel-policy).
 
 ### 4.1 The chain
 
@@ -676,7 +676,7 @@ Never compute `(now.tv_sec - epoch_0) * 1000000L`: it overflows. Baseline timers
 | Board | Kernel | Where |
 |---|---|---|
 | RW20 | our own mainline Linux 7.3.4 (operator, 2026-11-15), built by `kernel/build-image.sh` from `kernel/config-7.3.4`, `kernel/patches/` and `kernel/dts/rw20.dts`; the vendor image is 4.14.52 | `kernel/README.md`; history and the 4.14.52 measurements: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md#kernel-history) |
-| Raspberry Pi 4 | pinned `raspberrypi/linux`, no U-Boot | `kernel/rpi4` |
+| Raspberry Pi 3 and 4 | pinned `raspberrypi/linux`, no U-Boot; one kernel per model on one card | `kernel/rpi4` |
 
 Asking Steelcase for their source is ruled out and needed for neither. The vendor kernel's forensics (what it carries that vanilla lacks): [boards/rw20/STOCK_SYSTEM.md](boards/rw20/STOCK_SYSTEM.md#the-vendor-kernel-and-what-an-image-of-ours-must-supply).
 

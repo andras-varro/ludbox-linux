@@ -277,10 +277,9 @@ else
 fi
 MCI="$REPO_DIR/rootfs/make-card-image.sh"
 KB="$REPO_DIR/kernel/rpi4/build-image.sh"
-# mci_dtbs FILE BOARD: the card's DTB list for BOARD (rpi4 is the PI_DTBS line, rpi3 the override under it).
+# mci_dtbs FILE BOARD: the shared card's DTB list for BOARD (rpi4 is the PI_DTBS line, rpi3 the PI_DTBS3 line).
 mci_dtbs() {
-# shellcheck disable=SC2016  # the $ is the regex anchor and the literal $CARD of the script under test
-    if [ "$2" = rpi3 ]; then sed -n 's/^\[ "\$CARD" != rpi3 \] || PI_DTBS="\(.*\)"$/\1/p' "$1"
+    if [ "$2" = rpi3 ]; then sed -n 's/^PI_DTBS3="\(.*\)"$/\1/p' "$1"
     else sed -n 's/^PI_DTBS="\(.*\)"$/\1/p' "$1"; fi
 }
 # kb_dtbs FILE BOARD: the DTBs build-image.sh builds for BOARD (the DTBS= line under its case label), as .dtb names.
@@ -293,8 +292,7 @@ for b in rpi4 rpi3; do
     [ -n "$M" ] && [ "$M" = "$K" ]; chk "D the $b card's PI_DTBS are the DTBs kernel/rpi4/build-image.sh --board $b builds"
 done
 [ "$(mci_dtbs "$MCI" rpi4)" != "$(mci_dtbs "$MCI" rpi3)" ]; chk "D the two boards' DTB lists differ (a single shared list would pass the loop above)"
-    # shellcheck disable=SC2016  # the $ is the regex anchor and the literal $CARD of the script under test
-sed '/^\[ "\$CARD" != rpi3 \] || PI_DTBS=/s/ bcm2837-rpi-3-a-plus\.dtb//' "$MCI" > "$T/mci.dtb"
+sed '/^PI_DTBS3=/s/ bcm2837-rpi-3-a-plus.dtb//' "$MCI" > "$T/mci.dtb"
 differs "$MCI" "$T/mci.dtb" "card builder without a Pi 3 DTB"
 [ "$(mci_dtbs "$T/mci.dtb" rpi3)" != "$(kb_dtbs "$KB" rpi3)" ]; chk "D negative control: a card DTB list missing a Pi 3 DTB is told apart"
 sed '/^        DTBS="bcm2711/s/ bcm2711-rpi-cm4//' "$KB" > "$T/kb.dtb"
@@ -309,7 +307,7 @@ ARCA_INITTAB="$REPO_DIR/rootfs/board/arca/overlay/etc/inittab"
 PI_INITTAB="$PI_DIR/overlay/etc/inittab"
 CMDLINE="$PI_DIR/boot/cmdline.txt"
 CONFIG="$PI_DIR/boot/config.txt"
-FWLIST="$PI_DIR/firmware.list"; FWLIST4="$FWLIST"
+FWLIST="$PI_DIR/firmware.list"
 README="$PI_DIR/README.md"
 RULES="$REPO_DIR/device-files/provision-rules.conf"
 
@@ -359,31 +357,25 @@ sed 's/ttyS0/ttyAMA0/g' "$PI_INITTAB" > "$T/inittab.ama"
 differs "$PI_INITTAB" "$T/inittab.ama" "getty on ttyAMA0"
 ! console_ok "$CMDLINE" "$T/inittab.ama"; chk "E negative control: a getty on another tty"
 
-# console_level FILE: the console loglevel the command line sets; the last quiet (4) or loglevel=N wins.
-# errors_off_console FILE: that level is 3 or lower, so KERN_ERR lines stay off the console. The Pi 3 B Bluetooth
-# UART has no flow control, and console output overruns it: at boot, and at a pad's connect, whose HID probe
-# failures are KERN_ERR.
+# console_level FILE: the console loglevel the command line sets (quiet = 4, loglevel=N). The shared Pi card's one
+# cmdline.txt leaves it alone: the Pi 3 copy's `quiet loglevel=3` was dropped when the two cards became one.
 console_level() { tr ' ' '\n' < "$1" | sed -n 's/^quiet$/4/p; s/^loglevel=\([0-9]*\)$/\1/p' | tail -n 1; }
-errors_off_console() { local l; l=$(console_level "$1"); [ -n "$l" ] && [ "$l" -le 3 ]; }
-CMDLINE3="$REPO_DIR/rootfs/board/rpi3/boot/cmdline.txt"
-errors_off_console "$CMDLINE3"; chk "E the Pi 3 cmdline.txt keeps errors off the console (Bluetooth UART overrun)"
-[ -z "$(console_level "$CMDLINE")" ]; chk "E the Pi 4 cmdline.txt leaves the console level alone"
-sed 's/ loglevel=3//' "$CMDLINE3" > "$T/cmdline3.quietonly"
-differs "$CMDLINE3" "$T/cmdline3.quietonly" "Pi 3 cmdline with quiet only"
-! errors_off_console "$T/cmdline3.quietonly"; chk "E negative control: a Pi 3 cmdline.txt with quiet only (level 4)"
-sed 's/ quiet loglevel=3/ loglevel=3 quiet/' "$CMDLINE3" > "$T/cmdline3.order"
-differs "$CMDLINE3" "$T/cmdline3.order" "Pi 3 cmdline with quiet after loglevel=3"
-! errors_off_console "$T/cmdline3.order"; chk "E negative control: quiet after loglevel=3 wins (level 4)"
-one_line "$CMDLINE3"; chk "E the Pi 3 cmdline.txt is one line"
+[ -z "$(console_level "$CMDLINE")" ]; chk "E the shared cmdline.txt leaves the console level alone"
+sed 's/$/ loglevel=3/' "$CMDLINE" > "$T/cmdline.lvl"
+[ -n "$(console_level "$T/cmdline.lvl")" ]; chk "E negative control: a cmdline.txt with loglevel=3 is seen"
 
-# config_ok FILE: 32-bit, our zImage, the UART the console is on.
+# config_ok FILE: 32-bit, each model's own kernel under its [pi3]/[pi4] filter (the file's order), the UART the console is on.
 config_ok() {
     local l
-    for l in arm_64bit=0 kernel=zImage enable_uart=1; do
+    for l in arm_64bit=0 enable_uart=1; do
         grep -qx "$l" "$1" || return 1
     done
+    [ "$(grep -v '^#' "$1" | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ]
 }
-config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, kernel=zImage, enable_uart=1"
+config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, kernel7.img for [pi3], kernel7l.img for [pi4], enable_uart=1"
+sed 's/^kernel=kernel7l\.img$/kernel=kernel7.img/' "$CONFIG" > "$T/config.k"
+differs "$CONFIG" "$T/config.k" "config with the Pi 4 on the Pi 3 kernel"
+! config_ok "$T/config.k"; chk "E negative control: a config.txt giving the Pi 4 the Pi 3 kernel"
 grep -v '^enable_uart=' "$CONFIG" > "$T/config.nouart"
 differs "$CONFIG" "$T/config.nouart" "config without the UART"
 ! config_ok "$T/config.nouart"; chk "E negative control: a config.txt without enable_uart=1"
@@ -391,36 +383,14 @@ sed 's/^arm_64bit=0$/arm_64bit=1/' "$CONFIG" > "$T/config.64"
 differs "$CONFIG" "$T/config.64" "config 64-bit"
 ! config_ok "$T/config.64"; chk "E negative control: a 64-bit config.txt"
 
-# The Pi 3 boots U-Boot (uboot/build-rpi3.sh): config.txt starts u-boot.bin, and the recipe holds what the measured boot depends on.
-CONFIG3="$REPO_DIR/rootfs/board/rpi3/boot/config.txt"
-config3_ok() { grep -qx 'kernel=u-boot.bin' "$1" && grep -qx 'arm_64bit=0' "$1" && grep -qx 'enable_uart=1' "$1"; }
-config3_ok "$CONFIG3"; chk "E the Pi 3 config.txt says kernel=u-boot.bin, arm_64bit=0, enable_uart=1"
-sed 's/^kernel=u-boot.bin$/kernel=zImage/' "$CONFIG3" > "$T/config3.direct"
-differs "$CONFIG3" "$T/config3.direct" "Pi 3 config booting zImage directly"
-! config3_ok "$T/config3.direct"; chk "E negative control: a Pi 3 config.txt that boots zImage directly"
-UBF="$REPO_DIR/uboot/rpi3.config"
-ub_ok() { grep -qx 'CONFIG_WDT_BCM2835=y' "$1" && grep -qx 'CONFIG_CMD_WDT=y' "$1" && grep -qx '# CONFIG_VIDEO is not set' "$1" && ! grep -q '^CONFIG_VIDEO=y' "$1"; }
-ub_ok "$UBF"; chk "E uboot/rpi3.config enables the bcm2835 watchdog and keeps U-Boot's display driver off (it swaps red and blue)"
-sed 's/^# CONFIG_VIDEO is not set$/CONFIG_VIDEO=y/' "$UBF" > "$T/ub.video"
-differs "$UBF" "$T/ub.video" "U-Boot fragment with VIDEO"
-! ub_ok "$T/ub.video"; chk "E negative control: a U-Boot fragment that turns the display driver on"
-UBS="$REPO_DIR/uboot/rpi3-boot.cmd"
-ubs_ok() { grep -q 'watchdog.open_timeout=60' "$1" && grep -q 'u4slot=' "$1" && grep -q 'fatwrite mmc 0:1 .* tried' "$1" && grep -q 'u4kchk' "$1"; }
-ubs_ok "$UBS"; chk "E uboot/rpi3-boot.cmd arms the trial: open_timeout, the slot marker, the tried marker, the size check"
-grep -v 'watchdog.open_timeout=60' "$UBS" > "$T/ubs.noopen"
-differs "$UBS" "$T/ubs.noopen" "boot script without open_timeout"
-! ubs_ok "$T/ubs.noopen"; chk "E negative control: a boot script without watchdog.open_timeout"
-
-# fw_ok LIST BOARD: well-formed and pinned, the BOARD's p1 boot files (rpi4: start4/fixup4; rpi3: bootcode/start/fixup) and none of the other's, a licence document per source commit.
+# fw_ok LIST: well-formed and pinned, carries both Pis' p1 boot files (Pi 4: start4/fixup4; Pi 3: bootcode/start/fixup), a licence document per source commit.
 # Prints the first defect.
 RE_P1='^p1:[A-Za-z0-9._-]+$'
 RE_P3='^p3:/[A-Za-z0-9._/,-]+$'
 RE_SHA='^[0-9a-f]{64}$'
 RE_URL='^https://raw\.githubusercontent\.com/([^/]+/[^/]+/[0-9a-f]{40})/'
 fw_ok() {
-    local dest sha url extra src seen="" srcs="" docs="" s need not
-    if [ "$2" = rpi3 ]; then need="p1:bootcode.bin p1:start.elf p1:fixup.dat"; not="p1:start4.elf p1:fixup4.dat"
-    else need="p1:start4.elf p1:fixup4.dat"; not="p1:bootcode.bin p1:start.elf p1:fixup.dat"; fi
+    local dest sha url extra src seen="" srcs="" docs="" s need="p1:start4.elf p1:fixup4.dat p1:bootcode.bin p1:start.elf p1:fixup.dat"
     while read -r dest sha url extra; do
         case "$dest" in ''|'#'*) continue ;; esac
         if [ -z "$url" ] || [ -n "$extra" ]; then
@@ -441,19 +411,15 @@ fw_ok() {
     for s in $need; do
         case " $seen " in *" $s "*) ;; *) echo "no $s"; return 1 ;; esac
     done
-    for s in $not; do
-        case " $seen " in *" $s "*) echo "$s: the other Pi's firmware"; return 1 ;; esac
-    done
     for s in $srcs; do
         case " $docs " in *" $s "*) ;; *) echo "$s: no licence document"; return 1 ;; esac
     done
 }
-WHY=$(fw_ok "$FWLIST" rpi4); chk "E rpi4 firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
+WHY=$(fw_ok "$FWLIST"); chk "E the shared Pi firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
 # fw_bad LABEL EXPECT: the fixture $T/fw.list must fail fw_ok with EXPECT in its reason.
-FWB=rpi4
 fw_bad() {
     differs "$FWLIST" "$T/fw.list" "$1"
-    ! WHY=$(fw_ok "$T/fw.list" "$FWB") && [[ "$WHY" == *"$2"* ]]; chk "E negative control: $FWB firmware.list $1 ($WHY)"
+    ! WHY=$(fw_ok "$T/fw.list") && [[ "$WHY" == *"$2"* ]]; chk "E negative control: firmware.list $1 ($WHY)"
 }
 sed -E '0,/^p1:start4\.elf /s/ ([0-9a-f]{63})[0-9a-f] / \1 /' "$FWLIST" > "$T/fw.list"; fw_bad "with a 63-digit pin" "64 hex"
 sed -E '/BCM4345C0/s#(githubusercontent\.com/[^/]+/[^/]+)/[0-9a-f]{40}/#\1/master/#' "$FWLIST" > "$T/fw.list"; fw_bad "with a url on a branch" "pinned"
@@ -462,19 +428,11 @@ grep -v '^p1:fixup4\.dat ' "$FWLIST" > "$T/fw.list"; fw_bad "without fixup4.dat"
 grep -v 'bluez-firmware\.copyright' "$FWLIST" > "$T/fw.list"; fw_bad "without the bluez-firmware licence" "no licence document"
 sed 's|^p3:/lib/firmware/brcm/BCM4345C0\.hcd |p3:/lib/../BCM4345C0.hcd |' "$FWLIST" > "$T/fw.list"; fw_bad "with a .. destination" "component"
 sed 's|^p1:start4\.elf |p1:boot/start4.elf |' "$FWLIST" > "$T/fw.list"; fw_bad "with a p1 path" "neither"
-# The Pi 3 list: the same checks under the Pi 3 rules, and each board's list refused under the other's.
-FWLIST3="$REPO_DIR/rootfs/board/rpi3/firmware.list"
-WHY=$(fw_ok "$FWLIST3" rpi3); chk "E rpi3 firmware.list is well-formed, pinned, and has a licence document per commit${WHY:+ ($WHY)}"
-! fw_ok "$FWLIST3" rpi4 > /dev/null; chk "E negative control: the rpi3 list fails the rpi4 rules (it carries no start4.elf)"
-! fw_ok "$FWLIST" rpi3 > /dev/null; chk "E negative control: the rpi4 list fails the rpi3 rules (it carries no bootcode.bin)"
-FWB=rpi3; FWLIST="$FWLIST3"
-sed -E '0,/^p1:bootcode\.bin /s/ ([0-9a-f]{63})[0-9a-f] / \1 /' "$FWLIST" > "$T/fw.list"; fw_bad "with a 63-digit pin" "64 hex"
-grep -v '^p1:start\.elf ' "$FWLIST" > "$T/fw.list"; fw_bad "without start.elf" "no p1:start.elf"
-grep -v '^p1:bootcode\.bin ' "$FWLIST" > "$T/fw.list"; fw_bad "without bootcode.bin" "no p1:bootcode.bin"
-grep -v '^p1:fixup\.dat ' "$FWLIST" > "$T/fw.list"; fw_bad "without fixup.dat" "no p1:fixup.dat"
-{ cat "$FWLIST"; grep -m1 '^p1:' "$FWLIST4" | sed 's|^p1:bootcode.bin|p1:start4.elf|'; } > "$T/fw.list"; fw_bad "carrying start4.elf" "other Pi"
+grep -v '^p1:bootcode\.bin ' "$FWLIST" > "$T/fw.list"; fw_bad "without bootcode.bin (the Pi 3 half)" "no p1:bootcode.bin"
+grep -v '^p1:start\.elf ' "$FWLIST" > "$T/fw.list"; fw_bad "without start.elf (the Pi 3 half)" "no p1:start.elf"
+grep -v '^p1:fixup\.dat ' "$FWLIST" > "$T/fw.list"; fw_bad "without fixup.dat (the Pi 3 half)" "no p1:fixup.dat"
+grep -v '^p1:start4\.elf ' "$FWLIST" > "$T/fw.list"; fw_bad "without start4.elf (the Pi 4 half)" "no p1:start4.elf"
 grep -v 'firmware-nonfree\.copyright' "$FWLIST" > "$T/fw.list"; fw_bad "without the firmware-nonfree licence" "no licence document"
-FWLIST="$FWLIST4"; FWB=rpi4
 
 # readme_ok LIST README: the README names every destination (a p1 name, a p3 path).
 readme_ok() {

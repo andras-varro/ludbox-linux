@@ -123,20 +123,18 @@ fi
 # shellcheck source=check-source-offer.sh
 . "$SCRIPT_DIR/check-source-offer.sh"
 
-UBOOT_TAG="$(sed -n 's/^UBOOT_TAG="\(.*\)"$/\1/p' "$REPO/uboot/build.sh" | head -n 1)"
-UBOOT_COMMIT="$(pin_hex "$REPO/uboot/build.sh" "UBOOT_COMMIT=" 40)"
+UBOOT_TAG="" UBOOT_COMMIT=""   # the RW20 card only: a Pi card boots through the firmware, no U-Boot
+if [ "$BOARD" = rw20 ]; then
+    UBOOT_TAG="$(sed -n 's/^UBOOT_TAG="\(.*\)"$/\1/p' "$REPO/uboot/build.sh" | head -n 1)"
+    UBOOT_COMMIT="$(pin_hex "$REPO/uboot/build.sh" "UBOOT_COMMIT=" 40)"
+fi
 SCUMMVM_COMMIT="$(pin_hex "$REPO/scummvm-arca/upstream-commit" "" 40)"
 BR_VERSION="$(sed -n 's/^BR_VERSION="\(.*\)"$/\1/p' "$REPO/rootfs/build-rootfs.sh" | head -n 1)"
 RPI_KERNEL_COMMIT="$(pin_hex "$REPO/kernel/rpi4/linux.hash" "sha256" 40)"
 RPI_FW_COMMIT="$(pin_hex "$REPO/rootfs/board/rpi4/firmware.list" "p1:LICENCE.broadcom" 40)"
-if [ "$BOARD" != rw20 ]; then   # the Pi 3 card boots through U-Boot (uboot/build-rpi3.sh pins its own tag and commit)
-    UBOOT_TAG="$(sed -n 's/^UBOOT_TAG="\(.*\)"$/\1/p' "$REPO/uboot/build-rpi3.sh" | head -n 1)"
-    UBOOT_COMMIT="$(pin_hex "$REPO/uboot/build-rpi3.sh" "UBOOT_COMMIT=" 40 || true)"   # no pin: the die below says so (set -o pipefail would exit silently here)
-fi
 if [ "$BOARD" = rw20 ]; then
     if [ -z "$UBOOT_TAG" ] || [ -z "$UBOOT_COMMIT" ]; then die "uboot/build.sh pins no UBOOT_TAG / UBOOT_COMMIT"; fi
 else
-    if [ -z "$UBOOT_TAG" ] || [ -z "$UBOOT_COMMIT" ]; then die "uboot/build-rpi3.sh pins no UBOOT_TAG / UBOOT_COMMIT"; fi
     [ -n "$RPI_KERNEL_COMMIT" ] || die "kernel/rpi4/linux.hash pins no raspberrypi/linux commit"
     [ -n "$RPI_FW_COMMIT" ] || die "rootfs/board/rpi4/firmware.list pins no raspberrypi/firmware commit"
 fi
@@ -146,7 +144,7 @@ fi
 # The sources must be what the pins say before anything is copied.
 [ "$(git -C "$SCUMMVM_SRC" rev-parse HEAD 2>/dev/null || true)" = "$SCUMMVM_COMMIT" ] \
     || die "$SCUMMVM_SRC is not at the pinned ScummVM commit $SCUMMVM_COMMIT"
-[ "$(git -C "$UBOOT_SRC" rev-parse -q --verify "refs/tags/${UBOOT_TAG}^{commit}" 2>/dev/null || true)" = "$UBOOT_COMMIT" ] \
+[ "$BOARD" != rw20 ] || [ "$(git -C "$UBOOT_SRC" rev-parse -q --verify "refs/tags/${UBOOT_TAG}^{commit}" 2>/dev/null || true)" = "$UBOOT_COMMIT" ] \
     || die "$UBOOT_SRC has no tag $UBOOT_TAG at the pinned commit $UBOOT_COMMIT"
 
 mkdir -p "$OUT_ABS"
@@ -263,13 +261,6 @@ add "linux-rpi" "6.12.61" "GPL-2.0-only" "zImage, DTBs, overlays, every .ko" "ke
     "https://github.com/raspberrypi/linux/archive/${RPI_KERNEL_COMMIT}.tar.gz" \
     "${ARCA_RPI_KERNEL_TARBALL:-$HOME/arca-rpi4-dl/linux/linux-${RPI_KERNEL_COMMIT}.tar.gz}" \
     "grep:kernel/rpi4/linux.hash:linux-${RPI_KERNEL_COMMIT}.tar.gz"
-info "U-Boot $UBOOT_TAG (the Pi 3 card's boot chain)"
-git -C "$UBOOT_SRC" archive --format=tar --prefix="u-boot-${UBOOT_TAG}/" "refs/tags/${UBOOT_TAG}" | xz -T0 -6 >"$STAGE/uboot/u-boot-${UBOOT_TAG}.tar.xz"
-add_made "u-boot" "$UBOOT_TAG" "GPL-2.0-or-later" "u-boot.bin, boot.scr (Pi 3 card)" "uboot/u-boot-${UBOOT_TAG}.tar.xz" \
-    "https://source.denx.de/u-boot/u-boot.git" "none:"
-echo "$UBOOT_COMMIT" >"$STAGE/uboot/u-boot-${UBOOT_TAG}.COMMIT"
-add_made "u-boot-commit" "$UBOOT_TAG" "-" "the git commit of the tag" "uboot/u-boot-${UBOOT_TAG}.COMMIT" \
-    "https://source.denx.de/u-boot/u-boot.git" "content:uboot/build-rpi3.sh:UBOOT_COMMIT="
 info "rpi-firmware ${RPI_FW_COMMIT} (licence text; the blobs have no source)"
 add "rpi-firmware" "$RPI_FW_COMMIT" "Broadcom-binary-redistribution" "p1 GPU firmware: start4.elf, fixup4.dat (rpi3: bootcode.bin, start.elf, fixup.dat)" \
     "licenses/LICENCE.broadcom" "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FW_COMMIT}/boot/LICENCE.broadcom" \
@@ -469,7 +460,7 @@ Finding the source of a program on the card
                configuration are in repo/ (kernel/patches, kernel/dts, kernel/drivers, kernel/3rdparty/xpadneo (hid-xpadneo, upstream source),
                kernel/config-7.3.4 and usb_host/device_config); the kernel build script
                kernel/build-image.sh applies them and produces uImage-system and the .ko files.
- uboot/        U-Boot, the tagged commit; our patch is uboot/rw20-board.patch in repo/.
+ uboot/       (RW20 offer only; a Pi card has no U-Boot) U-Boot, the tagged commit; our patch is uboot/rw20-board.patch in repo/.
  scummvm/      ScummVM at the pinned commit; our backend and configure.patch are in repo/
                (scummvm-arca/backend-files).
  vnc_client/ bluetooth/ native_apps/ scummvm-deps/   the libraries those programs link.

@@ -33,8 +33,8 @@
 #   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
 # /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
-# KERNEL: see the "kernel part" block (pi3 and rpi4 drivers; rw20 refuses it). A reverted release is refused (exit 11) unless --force.
-# Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER, ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+# KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4; rw20 and unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
+# Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
@@ -46,7 +46,7 @@ PUBKEY="${ARCA_UPDATE_PUBKEY:-/etc/arca-update-pubkey.pem}"
 PUBKEY2="${ARCA_UPDATE_PUBKEY2:-/etc/arca-update-pubkey-mldsa.pem}"
 BACKUP="${ARCA_UPDATE_BACKUP:-/usr/sbin/arca-backup}"
 REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
-TRYBOOT="${ARCA_UPDATE_TRYBOOT:-/opt/games/arca_tryboot}"   # rpi4: restart with the firmware tryboot flag (BusyBox reboot cannot)
+TRYBOOT="${ARCA_UPDATE_TRYBOOT:-/opt/games/arca_tryboot}"   # rpi driver: restart with the firmware tryboot flag (BusyBox reboot cannot)
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
 APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
 STATUS="$STATE_DIR/status"
@@ -59,7 +59,8 @@ BOOTDIR_ENV="${ARCA_UPDATE_BOOTDIR:-}"             # test hook: p1 is this direc
 P1DEV="${ARCA_UPDATE_P1DEV:-/dev/mmcblk0p1}"
 CMDLINE="${ARCA_UPDATE_CMDLINE:-/proc/cmdline}"
 UNAME="${ARCA_UPDATE_UNAME:-uname}"                # run as `$UNAME -r`
-KDRV_FORCE="${ARCA_UPDATE_KDRIVER:-}"              # test hook: pi3 | rpi4 | rw20
+KDRV_FORCE="${ARCA_UPDATE_KDRIVER:-}"              # test hook: rpi | rw20 | none
+KMODEL_FORCE="${ARCA_UPDATE_KMODEL:-}"             # test hook: rpi3 | rpi4 | rw20 | none
 FORCE=""
 
 UPDATE_REPO=""; UPDATE_ASSET_STEM=""
@@ -143,33 +144,37 @@ trial_set() {   # trial_set STATE MESSAGE
 trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL"/kernel.*; }
 
 # ---- kernel part of an update -------------------------------------------------------------
-# The asset may carry a kernel: update/KERNEL (the release string, as `uname -r` prints it) and
-# update/kernel/ (zImage, dtb/<fdtfile>..., optional args). Its modules ride in root/lib/modules/<release>/
-# like any other file. The part is written only when the release differs from the running one.
-# Boot-side drivers (kdrv_<name>_*): pi3 (U-Boot slots on p1) and rpi4 (firmware tryboot) are implemented, see below; rw20
-# refuses the kernel part (the apps-only update continues). Records in $TRIAL: kernel.release,
-# kernel.driver, kernel.slot (the candidate), kernel.old (the committed slot), kernel.oldrelease.
-# pi3 p1 contract: slot (slot=<committed>), try (slot=<candidate>, written LAST), tried (written by
-# U-Boot), zImage-<s>, dtb-<s>/<fdtfile>, optional args-<s>. Without `slot` U-Boot boots plain zImage:
-# the first update migrates it to slot a. The running slot is u4slot=<s> in /proc/cmdline.
+# The asset may carry one kernel part per model: update/kernel-<model>/ (model rpi3, rpi4 or rw20) with KERNEL (the release string,
+# as `uname -r` prints it), zImage, dtb/<fdtfile>..., optional overlays/ and args. A unit uses only the part of its own
+# model (kmodel); no such part = apps-only. Modules of every release ride in root/lib/modules/<release>/, but only the
+# own part's release is installed (the others are dropped from the stage). The part is written only when its release
+# differs from the running one.
+# Boot-side drivers (kdrv_<name>_*), chosen by the boot chain (kdriver): rpi (Pi firmware tryboot, Pi 3 and Pi 4); rw20 and
+# none (any other chain) refuse the kernel part (the apps-only update continues). Records in $TRIAL: kernel.release,
+# kernel.driver, kernel.model, kernel.slot (the candidate), kernel.old (the committed slot), kernel.oldrelease.
+# The running slot is u4slot=<s> in /proc/cmdline.
 kopen() {
     if [ -n "$BOOTDIR_ENV" ]; then BD="$BOOTDIR_ENV"; return 0; fi
     BD="$STATE_DIR/p1"; mkdir -p "$BD"
     mount -t vfat "$P1DEV" "$BD" 2>/dev/null || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
 }
 kclose() { if [ -z "$BOOTDIR_ENV" ]; then sync; umount "$BD" 2>/dev/null; fi; return 0; }
-kslot_read() { sed -n 's/^slot=\([ab]\).*/\1/p' "$1" 2>/dev/null | head -n 1; }
-kslot_write() { printf 'slot=%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"; }   # kslot_write FILE SLOT
 kother() { if [ "$1" = a ]; then echo b; else echo a; fi; }
+# kmodel: the kernel model of this unit from the device tree: rpi3, rpi4, rw20 or none
+kmodel() {
+    if [ -n "$KMODEL_FORCE" ]; then echo "$KMODEL_FORCE"; return; fi
+    c=$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)
+    case "$c" in *bcm2711*) echo rpi4 ;; *bcm2837*|*bcm2710*) echo rpi3 ;; *omap3-rw20*) echo rw20 ;; *) echo none ;; esac
+}
+# kdriver: by boot chain: the Pi firmware publishes /proc/device-tree/chosen/bootloader
 kdriver() {
     if [ -n "$KDRV_FORCE" ]; then echo "$KDRV_FORCE"; return; fi
-    c=$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)
-    case "$c" in *bcm2837*) echo pi3 ;; *raspberrypi*) echo rpi4 ;; *) echo rw20 ;; esac
+    if [ -e /proc/device-tree/chosen/bootloader ]; then echo rpi; elif [ "$(kmodel)" = rw20 ]; then echo rw20; else echo none; fi
 }
 kbooted_slot() { sed -n 's/.*u4slot=\([ab]\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
 krecord() { cat "$TRIAL/kernel.$1" 2>/dev/null; }
 
-# rpi4 p1 contract (measured on a Pi 400, 2026-12-05): slot-<s>/ holds zImage, bcm2711-*.dtb, overlays/ and cmdline.txt (with
+# rpi p1 contract (measured on a Pi 400 and a Pi 3, 2026-12-05): slot-<s>/ holds the kernel (kernel7.img on a Pi 3, kernel7l.img on a Pi 4), the model's dtbs, overlays/ and cmdline.txt (with
 # u4slot=<s>); config.txt's FIRST line os_prefix=slot-<s>/ names the committed slot (absent: the files at the p1 root, kernel.old=root);
 # tryboot.txt (config.txt with the candidate's os_prefix, written LAST) is what the firmware reads INSTEAD of config.txt when the
 # one-shot tryboot flag is set (arca_tryboot). A [tryboot] section in config.txt did NOT engage on that unit. A plain reboot, a
@@ -190,46 +195,54 @@ krpi_cmdline() {
     fi
     printf '%s u4slot=%s\n' "$line" "$3"
 }
-# kdrv_rpi4_check STAGE: the firmware chain must be on p1, the part must be a Pi 4 kernel (bcm2711 dtb), p1 must have room.
-kdrv_rpi4_check() {
+# kdrv_rpi_check STAGE: the model's firmware chain must be on p1, the part must carry that model's zImage and DTBs, p1 must have room.
+kdrv_rpi_check() {
+    m=$(kmodel); st="$1"; pd="$st/update/kernel-$m"; rc=1
+    case "$m" in
+        rpi3) fw="start.elf bootcode.bin"; dtbs="bcm2710-*.dtb bcm2837-*.dtb" ;;
+        rpi4) fw="start4.elf"; dtbs="bcm2711-*.dtb" ;;
+        *) echo "this unit is not a Raspberry Pi 3 or 4 (model $m)" >&2; return 1 ;;
+    esac
     kopen || return 1
-    st="$1"; rc=1
     cur=$(krpi_prefix "$BD/config.txt"); base="$BD/cmdline.txt"; if [ -n "$cur" ]; then base="$BD/slot-$cur/cmdline.txt"; fi
-    if [ ! -s "$BD/config.txt" ] || [ ! -f "$BD/start4.elf" ] || [ ! -s "$base" ]; then
-        echo "p1 has no Raspberry Pi 4 firmware boot chain (config.txt, start4.elf, cmdline.txt)" >&2
-    elif [ ! -s "$st/update/kernel/zImage" ] || ! ls "$st"/update/kernel/dtb/bcm2711-*.dtb >/dev/null 2>&1; then
-        echo "the asset's kernel part has no zImage or no dtb/bcm2711-*.dtb (not a Pi 4 kernel)" >&2
+    miss=""; for f in $fw; do [ -f "$BD/$f" ] || miss="$miss $f"; done
+    have=no; for g in $dtbs; do ls "$pd"/dtb/$g >/dev/null 2>&1 && have=yes; done
+    if [ ! -s "$BD/config.txt" ] || [ -n "$miss" ] || [ ! -s "$base" ]; then
+        echo "p1 has no $m firmware boot chain (config.txt, cmdline.txt, $fw)" >&2
+    elif [ ! -s "$pd/zImage" ] || [ $have = no ]; then
+        echo "the asset's kernel part has no zImage or no $m DTB ($dtbs): not a $m kernel" >&2
     else
-        need=$(du -sk "$st/update/kernel" | awk '{print $1}')
+        need=$(du -sk "$pd" | awk '{print $1}')
         free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
         if [ -n "$free" ] && [ "$free" -lt $((need + 1024)) ]; then echo "p1 has only ${free} KB free, the kernel needs $((need + 1024)) KB" >&2; else rc=0; fi
     fi
     kclose; return $rc
 }
-# kdrv_rpi4_plan: prints "<committed|root> <candidate> no" (the root files stay as they are: nothing to migrate)
-kdrv_rpi4_plan() {
+# kdrv_rpi_plan: prints "<committed|root> <candidate> no" (the root files stay as they are: nothing to migrate)
+kdrv_rpi_plan() {
     kopen || return 1
     cur=$(krpi_prefix "$BD/config.txt")
     if [ -z "$cur" ]; then echo "root a no"; else echo "$cur $(kother "$cur") no"; fi
     kclose
 }
-# kdrv_rpi4_stage STAGE: the candidate's slot directory only; never tryboot.txt, never config.txt.
-kdrv_rpi4_stage() {
+# kdrv_rpi_stage STAGE: the candidate's slot directory only; never tryboot.txt, never config.txt. The kernel goes in under the model's own name.
+kdrv_rpi_stage() {
     kopen || return 1
-    st="$1"; cur=$(krecord old); cand=$(krecord slot); d="$BD/slot-$cand"
+    m=$(krecord model); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
+    cur=$(krecord old); cand=$(krecord slot); d="$BD/slot-$cand"
     base="$BD/cmdline.txt"; if [ "$cur" != root ]; then base="$BD/slot-$cur/cmdline.txt"; fi
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"; rm -rf "$d"; mkdir -p "$d"
-    if ! cp "$st/update/kernel/zImage" "$d/zImage" || ! cp "$st"/update/kernel/dtb/*.dtb "$d/"; then kclose; return 1; fi
-    if [ -d "$st/update/kernel/overlays" ]; then cp -r "$st/update/kernel/overlays" "$d/overlays" || { kclose; return 1; }; fi
-    krpi_cmdline "$base" "$st/update/kernel/args" "$cand" > "$d/cmdline.txt" || { kclose; return 1; }
-    cmp -s "$st/update/kernel/zImage" "$d/zImage" || { echo "candidate copy failed" >&2; kclose; return 1; }
+    if ! cp "$pd/zImage" "$d/$kn" || ! cp "$pd"/dtb/*.dtb "$d/"; then kclose; return 1; fi
+    if [ -d "$pd/overlays" ]; then cp -r "$pd/overlays" "$d/overlays" || { kclose; return 1; }; fi
+    krpi_cmdline "$base" "$pd/args" "$cand" > "$d/cmdline.txt" || { kclose; return 1; }
+    cmp -s "$pd/zImage" "$d/$kn" || { echo "candidate copy failed" >&2; kclose; return 1; }
     sync; kclose
 }
-kdrv_rpi4_arm() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/tryboot.txt" "$(krecord slot)"; rc=$?; sync; kclose; return $rc; }
-kdrv_rpi4_commit() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/config.txt" "$(krecord slot)" && rm -f "$BD/tryboot.txt"; rc=$?; sync; kclose; return $rc; }
-kdrv_rpi4_cleanup_old() { kopen || return 1; o=$(krecord old); if [ "$o" != root ]; then rm -rf "$BD/slot-$o"; fi; kclose; }
+kdrv_rpi_arm() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/tryboot.txt" "$(krecord slot)"; rc=$?; sync; kclose; return $rc; }
+kdrv_rpi_commit() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/config.txt" "$(krecord slot)" && rm -f "$BD/tryboot.txt"; rc=$?; sync; kclose; return $rc; }
+kdrv_rpi_cleanup_old() { kopen || return 1; o=$(krecord old); if [ "$o" != root ]; then rm -rf "$BD/slot-$o"; fi; kclose; }
 # revert: tryboot.txt gone first; if a crash left the candidate committed, point config.txt back at the old slot (its files stay until keep is final)
-kdrv_rpi4_revert() {
+kdrv_rpi_revert() {
     kopen || return 1
     c=$(krecord slot); o=$(krecord old)
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"
@@ -238,64 +251,14 @@ kdrv_rpi4_revert() {
     fi
     rm -rf "$BD/slot-$c"; sync; kclose
 }
-# kernel_reboot: the trial reboot. rpi4 restarts with the tryboot flag (a failure falls back to a plain reboot: the committed
+# kernel_reboot: the trial reboot. rpi restarts with the tryboot flag (a failure falls back to a plain reboot: the committed
 # slot boots and `arca-update boot` rolls the apps back); every other reboot is plain.
 kernel_reboot() {
-    if [ -f "$TRIAL/kernel.slot" ] && [ "$(krecord driver)" = rpi4 ]; then $TRYBOOT || $REBOOT; else $REBOOT; fi
+    if [ -f "$TRIAL/kernel.slot" ] && [ "$(krecord driver)" = rpi ]; then $TRYBOOT || $REBOOT; else $REBOOT; fi
 }
 kdrv_rw20_check() { echo "kernel updates on the RW20 are not implemented yet (U-Boot fatwrite)" >&2; return 1; }
+kdrv_none_check() { echo "no known kernel boot chain on this unit: the kernel part is not applied" >&2; return 1; }
 
-# kdrv_pi3_check STAGE: U-Boot must be what boots this unit, the candidate must be complete, p1 must have room.
-kdrv_pi3_check() {
-    kopen || return 1
-    st="$1"; rc=1
-    if [ ! -f "$BD/u-boot.bin" ] || [ ! -f "$BD/boot.scr" ] || ! grep -q '^kernel=u-boot.bin' "$BD/config.txt" 2>/dev/null; then
-        echo "p1 has no U-Boot boot chain (u-boot.bin, boot.scr, config.txt kernel=u-boot.bin): provision the unit first" >&2
-    elif [ ! -s "$st/update/kernel/zImage" ] || ! ls "$st"/update/kernel/dtb/*.dtb >/dev/null 2>&1; then
-        echo "the asset's kernel part has no zImage or no dtb/*.dtb" >&2
-    else
-        need=$(du -sk "$st/update/kernel" | awk '{print $1}')
-        if [ -z "$(kslot_read "$BD/slot")" ]; then need=$((need + $(du -sk "$BD/zImage" "$BD"/bcm2837-rpi-3-*.dtb 2>/dev/null | awk '{s += $1} END {print s + 0}'))); fi
-        free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
-        if [ -n "$free" ] && [ "$free" -lt $((need + 1024)) ]; then echo "p1 has only ${free} KB free, the kernel needs $((need + 1024)) KB" >&2; else rc=0; fi
-    fi
-    kclose; return $rc
-}
-# kdrv_pi3_plan: prints "<committed> <candidate> <migrate yes|no>"
-kdrv_pi3_plan() {
-    kopen || return 1
-    cur=$(kslot_read "$BD/slot")
-    if [ -z "$cur" ]; then echo "a b yes"; else echo "$cur $(kother "$cur") no"; fi
-    kclose
-}
-# kdrv_pi3_stage STAGE: slot files only, never `try`. Migration first (slot a from the running zImage), then the candidate.
-kdrv_pi3_stage() {
-    kopen || return 1
-    st="$1"; cur=$(krecord old); cand=$(krecord slot)
-    if [ "$(krecord migrate)" = yes ] && [ -z "$(kslot_read "$BD/slot")" ]; then
-        [ -f "$BD/zImage" ] || { echo "no p1/zImage to migrate to slot a" >&2; kclose; return 1; }
-        rm -rf "$BD/zImage-a" "$BD/dtb-a"; mkdir -p "$BD/dtb-a"
-        cp "$BD/zImage" "$BD/zImage-a" && for f in "$BD"/bcm2837-rpi-3-*.dtb; do [ -f "$f" ] && cp "$f" "$BD/dtb-a/"; done
-        cmp -s "$BD/zImage" "$BD/zImage-a" || { echo "migration copy failed" >&2; kclose; return 1; }
-        sync; kslot_write "$BD/slot" a && rm -f "$BD/zImage"       # slot first: with it present U-Boot never reads plain zImage
-    fi
-    rm -f "$BD/try" "$BD/tried"; rm -rf "$BD/zImage-$cand" "$BD/dtb-$cand" "$BD/args-$cand"; mkdir -p "$BD/dtb-$cand"
-    if ! cp "$st/update/kernel/zImage" "$BD/zImage-$cand" || ! cp "$st"/update/kernel/dtb/*.dtb "$BD/dtb-$cand/"; then kclose; return 1; fi
-    if [ -f "$st/update/kernel/args" ]; then cp "$st/update/kernel/args" "$BD/args-$cand" || { kclose; return 1; }; fi
-    cmp -s "$st/update/kernel/zImage" "$BD/zImage-$cand" || { echo "candidate copy failed" >&2; kclose; return 1; }
-    sync; kclose; : "$cur"
-}
-kdrv_pi3_arm() { kopen || return 1; kslot_write "$BD/try" "$(krecord slot)"; rc=$?; sync; kclose; return $rc; }
-kdrv_pi3_commit() { kopen || return 1; kslot_write "$BD/slot" "$(krecord slot)" && rm -f "$BD/try" "$BD/tried"; rc=$?; sync; kclose; return $rc; }
-kdrv_pi3_cleanup_old() { kopen || return 1; o=$(krecord old); rm -rf "$BD/zImage-$o" "$BD/dtb-$o" "$BD/args-$o"; rm -f "$BD/zImage"; kclose; }
-# revert: try gone first; if a crash left the candidate committed, point back at the old slot (its files exist until keep is final)
-kdrv_pi3_revert() {
-    kopen || return 1
-    c=$(krecord slot); o=$(krecord old)
-    rm -f "$BD/try" "$BD/tried"
-    if [ "$(kslot_read "$BD/slot")" = "$c" ] && [ -f "$BD/zImage-$o" ]; then kslot_write "$BD/slot" "$o"; fi
-    rm -rf "$BD/zImage-$c" "$BD/dtb-$c" "$BD/args-$c"; sync; kclose
-}
 # kernel_revert / kernel_commit / kernel_cleanup_old: no-ops when this trial has no kernel part.
 kernel_revert() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
@@ -484,15 +447,21 @@ cmd_run() {
     fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
-    # kernel part: dropped (apps-only update) when the release is the running one or the board's driver refuses it
-    KPART=no
-    if [ -f "$WORK/stage/update/KERNEL" ]; then
-        krel=$(head -n 1 "$WORK/stage/update/KERNEL")
+    # kernel part: only this model's part counts; the other parts' modules are never installed. The part is dropped (apps-only
+    # update) when its release is the running one or the boot chain's driver refuses it.
+    KPART=no; km=$(kmodel); kdrv=$(kdriver); krel=""
+    if [ "$km" != none ] && [ -f "$WORK/stage/update/kernel-$km/KERNEL" ]; then
+        krel=$(head -n 1 "$WORK/stage/update/kernel-$km/KERNEL")
         case "$krel" in ""|*[!A-Za-z0-9._+-]*) fail "refused: bad kernel release string in the asset" 6 ;; esac
-        kdrv=$(kdriver)
-        if [ "$krel" = "$($UNAME -r)" ]; then
-            :
-        elif "kdrv_${kdrv}_check" "$WORK/stage"; then
+    fi
+    for kf in "$WORK"/stage/update/kernel-*/KERNEL; do
+        [ -f "$kf" ] || continue
+        r=$(head -n 1 "$kf")
+        case "$r" in ""|*[!A-Za-z0-9._+-]*) fail "refused: bad kernel release string in the asset" 6 ;; esac
+        [ "$r" = "$krel" ] || rm -rf "${WORK:?}/stage/root/lib/modules/$r"
+    done
+    if [ -n "$krel" ] && [ "$krel" != "$($UNAME -r)" ]; then
+        if "kdrv_${kdrv}_check" "$WORK/stage"; then
             KPART=yes
         else
             echo "arca-update: kernel part skipped, applying the apps only" >&2
@@ -507,7 +476,7 @@ cmd_run() {
         kplan=$("kdrv_${kdrv}_plan"); IFS=" " read -r k1 k2 k3 <<EOP
 $kplan
 EOP
-        { echo "$krel" > "$TRIAL/kernel.release"; echo "$kdrv" > "$TRIAL/kernel.driver"; echo "$k1" > "$TRIAL/kernel.old"
+        { echo "$krel" > "$TRIAL/kernel.release"; echo "$kdrv" > "$TRIAL/kernel.driver"; echo "$km" > "$TRIAL/kernel.model"; echo "$k1" > "$TRIAL/kernel.old"
           echo "$k2" > "$TRIAL/kernel.slot"; echo "$k3" > "$TRIAL/kernel.migrate"; $UNAME -r > "$TRIAL/kernel.oldrelease"; } \
             || { trial_clear; fail "cannot record the kernel part, nothing installed" 8; }
     fi
@@ -533,7 +502,7 @@ EOP
     fi
     ARCA_PROVISION_ROOT="$ROOT" sh "$WORK/stage/update/executor.sh" "$WORK/stage/update/plan" >"$STATE_DIR/apply.log" 2>&1 \
         || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "the plan reported errors, the files were restored, see apply.log" 8; }
-    # the candidate is armed LAST: until `try` exists the boot loader cannot start it
+    # the candidate is armed LAST: until tryboot.txt exists the firmware cannot start it
     if [ "$KPART" = yes ]; then
         "kdrv_${kdrv}_arm" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot arm the new kernel, the update was undone" 8; }
     fi

@@ -3,15 +3,16 @@
 # fails any program on the image that matches neither this table nor Buildroot's own
 # packages-file-list.txt, so a new binary needs a row here (or a line in the build that
 # makes Buildroot install it). A row names a component the offer of that image carries: the rw20
-# card's offer has linux, a Raspberry Pi card's (rpi4 or rpi3) has linux-rpi and rpi-firmware, and a row whose
+# card's offer has linux, the shared Pi card (rpi4 and rpi3) has linux-rpi and rpi-firmware, and a row whose
 # component the offer lacks does not map.
 p1/MLO	u-boot
 p1/u-boot.img	u-boot
-p1/u-boot.bin	u-boot
 p1/boot.scr	arca
 p1/uImage-*	linux
 p1/uEnv.txt	arca
 p1/zImage	linux-rpi
+p1/kernel7.img	linux-rpi
+p1/kernel7l.img	linux-rpi
 p1/*.dtb	linux-rpi
 p1/overlays/*	linux-rpi
 p1/config.txt	arca

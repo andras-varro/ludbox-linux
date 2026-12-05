@@ -7,7 +7,8 @@
 # Produces, in <out>:
 #   zImage, dtbs/*.dtb, overlays/*.dtbo (+ overlays/README), modules/lib/modules/<release>/,
 #   kernel.release, config (the final .config), modules-extra/hid-xpadneo.ko (kernel/3rdparty/xpadneo, built last)
-# rootfs/make-card-image.sh --board rpi4 (or rpi3) puts the first three on p1 and the module tree on p3.
+# rootfs/make-card-image.sh --board rpi4 takes BOTH builds (--board rpi4 as --kernel-out, --board rpi3 as --kernel-out-rpi3): the
+# shared Pi card carries one zImage per model, the DTBs and overlays on p1 and both module trees on p3.
 
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -47,7 +48,8 @@ fragment line in the result, build zImage, modules and dtbs, and copy the output
 
   --board <b>    rpi4 (default): bcm2711_defconfig, release 6.12.61-v7l, the Pi 4 family DTBs.
                  rpi3: bcm2709_defconfig, release 6.12.61-v7, the three Pi 3 DTBs, default work
-                 directory ~/rpi3-kbuild. Same source, patches and arca.config for both.
+                 directory ~/rpi3-kbuild. Same source, patches and arca.config for both; the shared Pi card
+                 (make-card-image.sh --board rpi4) takes the rpi4 build and the rpi3 build, one kernel per model.
   --work <dir>   Build tree parent, in the WSL filesystem (default: ~/rpi4-kbuild, rpi3: ~/rpi3-kbuild).
                  Refused under /mnt: a kernel build on DrvFs is many times slower.
   --out <dir>    Where the outputs go (default: <work>/out).

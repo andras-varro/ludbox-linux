@@ -66,7 +66,10 @@ Operator 2026-12-04, three more parts, in this order:
    `release.sh`, which builds and signs only `UPDATE_BOARD=rw20`. Build, sign and publish one asset per board, each with
    that board's provision groups (`arca_provision_board_groups`); a board-specific step goes in the asset's own plan.
 2. **Kernel and deeper system parts**, with a way back: the RW20's U-Boot fallback kernel and the Pi's `tryboot`
-   (boot the new kernel once, commit only after it comes up). Not designed.
+   (boot the new kernel once, commit only after it comes up). The Pi half is written, not yet run on hardware with a real
+   update: one asset for both Pis with `update/kernel-rpi3/` and `update/kernel-rpi4/` parts, `arca-update` choosing the part
+   by `compatible` and the driver by `/proc/device-tree/chosen/bootloader` (firmware `tryboot` on both Pis, no U-Boot). Open: that
+   run, the shared card booting, and the RW20 driver (refuses a kernel part today).
 3. **Hybrid update signing, remaining:** the signer, verifier and device check exist (Ed25519 `.sig` plus ML-DSA-65 `.sig2`,
    both required). Open: the release Docker image (`build-env/`, OpenSSL 1.1.1) has no OpenSSL >= 3.5 signer, so
    `build-env/run.sh --key` cannot yet make a signed asset; and a hybrid-signed update has not been tried on a device.
@@ -82,9 +85,10 @@ both Pis); they exist for this. Rulings the same day:
   is asked: a fourth power-menu entry "Keep update and reboot" makes the update permanent; a plain reboot reverts it.
 - **Nothing is deleted or overwritten until the user keeps the update**: every overwritten or removed file goes to a shadow
   directory with a list of added files, and not keeping it rolls back. User data is outside the shadow.
-- **Automatic kernel revert on every board**, the Pi 3 and the BeagleBone included, and after a revert the next boot shows a
-  short message saying what happened. Suckless: one small mechanism. Proposal, not yet agreed: U-Boot's boot counter
-  (`bootcount`/`bootlimit`/`altbootcmd`) on all boards, the hardware watchdog turning a hang into a counted failed boot.
+- **Automatic kernel revert on every board**, the BeagleBone included, and after a revert the next boot shows a
+  short message saying what happened. Suckless: one small mechanism. The Pis revert through the firmware's `tryboot`;
+  proposal for the RW20 and the BeagleBone, not yet agreed: U-Boot's boot counter
+  (`bootcount`/`bootlimit`/`altbootcmd`), the hardware watchdog turning a hang into a counted failed boot.
 - **One package per board carries apps and kernel together**, so app and kernel versions never mix; the kernel is
   written only when its version (`7.3.4-arca<N>`) differs from the running one.
 

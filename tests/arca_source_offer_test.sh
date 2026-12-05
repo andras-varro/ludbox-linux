@@ -298,66 +298,52 @@ if grep -qF 'packages-file-list.txt" ] || BR_FILELIST=""' "$MSO"; then bad "G6 m
 elif grep -q '^\[ -f "\$BR_FILELIST" \] || die' "$MSO"; then ok "G6 make-source-offer.sh refuses when build/packages-file-list.txt is missing"
 else bad "G6 no refusal for the package list found"; fi
 
-# ── H: the Pi 3 card's U-Boot pin (make-source-offer.sh --board rpi3) ───────────────────────
-# A throwaway repo around a copy of the script, as group E does, with a fixture U-Boot checkout
-# whose tag is committed. H2 and H3 are refusals that return before any cache is touched; a fake
-# curl keeps H2b (a matching pin, which runs on into the caches) offline. H1 would need every
-# cache the offer names, so it is read as text.
+# ── H: a Pi card carries no U-Boot (make-source-offer.sh --board rpi3 / rpi4) ───────────────
+# A throwaway repo around a copy of the script, as group E does. The Pi fixture has NO uboot/
+# directory at all and is given no U-Boot checkout: the offer must get past the pin and source
+# checks to the caches. A fake curl keeps that run offline. H1 would need every cache the offer
+# names, so the absent rows are read as text.
 mkdir -p "$T/shim"; printf '#!/bin/sh\nexit 7\n' >"$T/shim/curl"; chmod +x "$T/shim/curl"
-H40B="1111111111111111111111111111111111111111"
-# pifix <tree> <build-rpi3 pin commit> <build-rpi3 pin lines>: a Pi fixture around a copy of the script
+# pifix <tree> <with-uboot 0|1>: a fixture around a copy of the script
 pifix() {
-    local p="$1" pin="$2" rows="$3" ub
-    rm -rf "$p" "$p.ub" "$p.sv" "$p.leg"; mkdir -p "$p/rootfs/board/arca" "$p/rootfs/board/rpi4" "$p/lib" "$p/uboot" "$p/scummvm-arca" "$p/kernel/rpi4"
+    local p="$1" wub="$2"
+    rm -rf "$p" "$p.sv" "$p.leg"; mkdir -p "$p/rootfs/board/arca" "$p/rootfs/board/rpi4" "$p/lib" "$p/scummvm-arca" "$p/kernel/rpi4"
     cp "$MSO" "$CSO" "$p/rootfs/"; cp "$REPO_DIR/lib/product.sh" "$p/lib/"; cp "$REPO_DIR/rootfs/board/arca/os-release" "$p/rootfs/board/arca/"
     echo 'BR_VERSION="2024.02"' >"$p/rootfs/build-rootfs.sh"
     echo "sha256 $H40  linux.tar.gz" >"$p/kernel/rpi4/linux.hash"
     echo "p1:LICENCE.broadcom $H40" >"$p/rootfs/board/rpi4/firmware.list"
-    printf '%s\n' 'UBOOT_TAG="v2024.10"' "UBOOT_COMMIT=\"$H40\"" >"$p/uboot/build.sh"
-    printf '%s\n' "$rows" | sed "s/@PIN@/$pin/" >"$p/uboot/build-rpi3.sh"
-    # the ScummVM tree the script checks HEAD of
+    if [ "$wub" = 1 ]; then mkdir -p "$p/uboot"; printf '%s\n' 'UBOOT_TAG="v2024.10"' "UBOOT_COMMIT=\"$H40\"" >"$p/uboot/build.sh"; fi
     mkdir -p "$p.sv" "$p.leg"; ( cd "$p.sv" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m s )
     git -C "$p.sv" rev-parse HEAD >"$p/scummvm-arca/upstream-commit"
-    # the U-Boot checkout: the tag names the first commit, HEAD is a later one
-    mkdir -p "$p.ub"; ( cd "$p.ub" && git init -q . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m a \
-        && git -c user.name=t -c user.email=t@t tag v2024.10 && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m b )
-    ub="$(git -C "$p.ub" rev-parse "v2024.10^{commit}")"
-    echo "$ub" >"$p.ub.tagcommit"
     printf '%s\n' '"PACKAGE","VERSION","LICENSE","LICENSE FILES","SOURCE ARCHIVE","SOURCE SITE","DEPENDENCIES"' >"$p.leg/manifest.csv"
     echo "foo,./usr/bin/foo" >"$p.leg/packages-file-list.txt"
     ( cd "$p" && git init -q . && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -q -m c )
 }
-# pirun <tree> <out> : make-source-offer.sh --board rpi3 from that tree; rc, output in $T/out
-pirun() {
-    PATH="$T/shim:$PATH" "$1/rootfs/make-source-offer.sh" --tag t --board rpi3 --allow-dev --out "$2" \
+# mso_run <tree> <board> <out>: make-source-offer.sh --board <board> from that tree; rc, output in $T/out
+mso_run() {
+    PATH="$T/shim:$PATH" "$1/rootfs/make-source-offer.sh" --tag t --board "$2" --allow-dev --out "$3" \
         --uboot-src "$1.ub" --scummvm-src "$1.sv" --cache "$T/pcache" --legal-info-dir "$1.leg" >"$T/out" 2>&1
     echo $?
 }
-# H1: the CSV rows and the pin they read (text: a full run needs every cache the offer names)
-if grep -qF 'content:uboot/build-rpi3.sh:UBOOT_COMMIT=' "$MSO" && grep -qF "add_made \"u-boot-commit\" \"\$UBOOT_TAG\"" "$MSO" \
-    && grep -qF "add_made \"u-boot\" \"\$UBOOT_TAG\" \"GPL-2.0-or-later\" \"u-boot.bin, boot.scr (Pi 3 card)\"" "$MSO"; then
-    ok "H1 (text) make-source-offer.sh writes the u-boot and u-boot-commit rows for the Pi 3 card, pinned by build-rpi3.sh"
-else bad "H1 (text) no Pi 3 u-boot / u-boot-commit rows with the build-rpi3.sh pin found"; fi
-# H2: a U-Boot checkout whose tag is not at the commit build-rpi3.sh pins is refused, nothing written
-pifix "$T/h2" "$H40B" 'UBOOT_TAG="v2024.10"
-UBOOT_COMMIT="@PIN@"'
-rc="$(pirun "$T/h2" "$T/h2-out")"
-if [ "$rc" = 1 ] && grep -q 'has no tag v2024.10 at the pinned commit' "$T/out" && [ ! -e "$T/h2-out" ]; then
-    ok "H2 a U-Boot checkout not at the build-rpi3.sh pin is refused before anything is written"
+# H1: the script names no second U-Boot recipe and writes no Pi u-boot rows (text)
+if ! grep -qF 'build-rpi3' "$MSO" && ! grep -qF 'Pi 3 card)' "$MSO"; then
+    ok "H1 (text) make-source-offer.sh has no Pi U-Boot recipe pin and no Pi u-boot rows"
+else bad "H1 (text) make-source-offer.sh still names the Pi 3 U-Boot recipe or its rows"; fi
+# H2: a Pi repo without uboot/ and no U-Boot checkout gets past the pins and source checks
+pifix "$T/h2" 0
+rc="$(mso_run "$T/h2" rpi3 "$T/h2-out")"
+if ! grep -q 'has no tag\|pins no UBOOT' "$T/out" && grep -qE 'could not be fetched|packages-file-list.txt is missing' "$T/out"; then
+    ok "H2 a Pi offer needs no U-Boot pin and no U-Boot checkout"
 else bad "H2 rc $rc, $(tail -n 2 "$T/out" | tr '\n' '|')"; fi
-# H2b: the same tree with the pin set to the tagged commit gets past the check (negative control)
-pifix "$T/h2b" "$H40B" 'UBOOT_TAG="v2024.10"
-UBOOT_COMMIT="@PIN@"'
-sed -i "s/$H40B/$(cat "$T/h2b.ub.tagcommit")/" "$T/h2b/uboot/build-rpi3.sh"
-rc="$(pirun "$T/h2b" "$T/h2b-out")"
-if ! grep -q 'has no tag' "$T/out" && grep -qE 'could not be fetched|packages-file-list.txt is missing' "$T/out"; then
-    ok "H2b (control) a matching pin passes the U-Boot check and reaches the next check"
+rc="$(mso_run "$T/h2" rpi4 "$T/h2b-out")"
+if ! grep -q 'has no tag\|pins no UBOOT' "$T/out" && grep -qE 'could not be fetched|packages-file-list.txt is missing' "$T/out"; then
+    ok "H2b the same for --board rpi4"
 else bad "H2b rc $rc, $(tail -n 2 "$T/out" | tr '\n' '|')"; fi
-# H3: build-rpi3.sh with no UBOOT_COMMIT pin is refused before anything is written
-pifix "$T/h3" "$H40B" 'UBOOT_TAG="v2024.10"'
-rc="$(pirun "$T/h3" "$T/h3-out")"
-if [ "$rc" = 1 ] && grep -q 'uboot/build-rpi3.sh pins no UBOOT_TAG / UBOOT_COMMIT' "$T/out" && [ ! -e "$T/h3-out" ]; then
-    ok "H3 a build-rpi3.sh that pins no U-Boot commit is refused and nothing is written"
+# H3 (control): the RW20 offer still demands its U-Boot checkout at the pinned tag
+pifix "$T/h3" 1
+rc="$(mso_run "$T/h3" rw20 "$T/h3-out")"
+if [ "$rc" = 1 ] && grep -q 'has no tag v2024.10 at the pinned commit' "$T/out" && [ ! -e "$T/h3-out" ]; then
+    ok "H3 (control) an rw20 offer without the pinned U-Boot checkout is still refused"
 else bad "H3 rc $rc, $(tail -n 2 "$T/out" | tr '\n' '|')"; fi
 
 total=$((pass+fail))
