@@ -552,6 +552,43 @@ int main(void) {
         lv_free(&q);
     }
 
+    /* 10. lv_focus_look, lv_mark_set, jump_activates (the per-app glue folded into the widget). */
+    {
+        ListView q;
+        make(&q, 25, 402, 40);
+        lv_move_to(&q, 4);
+        /* lv_focus_look: focused = active, edge = !ring_hidden */
+        lv_focus_look(&q, true, true);
+        CHECK(q.active && !q.ring_hidden && lv_row_edge_lit(&q, 4));
+        lv_focus_look(&q, true, false);
+        CHECK(q.active && q.ring_hidden && !lv_row_edge_lit(&q, 4));
+        lv_focus_look(&q, false, true);
+        CHECK(!q.active && !lv_row_edge_lit(&q, 4));
+        /* lv_mark_set: sets and clears by index, idempotent, cursor and scroll untouched, out of range ignored */
+        int cur = q.cursor, top = q.top;
+        lv_mark_set(&q, 20, true);
+        lv_mark_set(&q, 20, true);
+        lv_mark_set(&q, 2, true);
+        CHECK(lv_is_marked(&q, 20) && lv_is_marked(&q, 2) && lv_mark_count(&q) == 2);
+        lv_mark_set(&q, 20, false);
+        lv_mark_set(&q, 7, false);
+        CHECK(!lv_is_marked(&q, 20) && !lv_is_marked(&q, 7) && lv_mark_count(&q) == 1);
+        lv_mark_set(&q, -1, true);
+        lv_mark_set(&q, 25, true);
+        CHECK(lv_mark_count(&q) == 1);
+        CHECK(q.cursor == cur && q.top == top);
+        /* jump_activates: off (default), JUMP does nothing; on, it activates like ACTION; an inactive list still ignores it */
+        InputState in; memset(&in, 0, sizeof(in));
+        in.buttons[BTN_ID_JUMP].pressed = true;
+        q.active = true;
+        CHECK(lv_input(&q, NULL, &in, 200) == LV_EV_NONE);
+        q.jump_activates = true;
+        CHECK(lv_input(&q, NULL, &in, 210) == LV_EV_ACTIVATE);
+        q.active = false;
+        CHECK(lv_input(&q, NULL, &in, 220) == LV_EV_NONE);
+        lv_free(&q);
+    }
+
     /* 9 the PLAYING glyph, drawn by lv_draw into memory.  The icon square is
      * x 9..40, y 5..36 (row at x 1, y 2, row_h 40: isz 32, centred in 38 px). */
     {

@@ -562,8 +562,7 @@ static void list_look(const AppState *state) {
     ListView *any = state->page->list(&li);
     if (!any) return;
     bool on = list_focused(state) != NULL;
-    any->active = on || !focus_shown;
-    any->ring_hidden = !on;
+    lv_focus_look(any, on || !focus_shown, on);
 }
 
 /* Once per frame, after the keys are read and BEFORE page->input(): when the
@@ -577,7 +576,6 @@ static void list_prepare(AppState *state, int *key_dir, bool *key_act) {
     ListView *lv = list_focused(state);
     if (!lv) return;
     g_list_in = g_pad_in;
-    cp_list_fold_keys(&g_list_in);
     if (*key_dir == UI_DIR_UP || *key_dir == UI_DIR_DOWN) {
         ButtonState *b = &g_list_in.buttons[*key_dir == UI_DIR_UP ? BTN_ID_UP : BTN_ID_DOWN];
         if (cp_list_leaves(lv->cursor, lv->count, *key_dir == UI_DIR_UP ? -1 : +1)) {

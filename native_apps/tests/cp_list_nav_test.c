@@ -7,7 +7,6 @@
  *   B  an empty list and a one-row list leave both ways
  *   C  mid-list never leaves
  *   D  one press is one move: walking a list by single presses visits every row once, then leaves
- *   E  JUMP folds into ACTION, and ACTION alone is untouched
  */
 #include "cp_list_nav.h"
 #include <stdio.h>
@@ -54,19 +53,6 @@ int main(void) {
         CHECK(cur == 0);
     }
 
-    InputState in;
-    memset(&in, 0, sizeof in);
-    in.buttons[BTN_ID_JUMP].pressed = true;
-    cp_list_fold_keys(&in);
-    CHECK(in.buttons[BTN_ID_ACTION].pressed);
-    CHECK(!in.buttons[BTN_ID_ACTION].held);
-    memset(&in, 0, sizeof in);
-    in.buttons[BTN_ID_ACTION].pressed = true;
-    cp_list_fold_keys(&in);
-    CHECK(in.buttons[BTN_ID_ACTION].pressed && !in.buttons[BTN_ID_JUMP].pressed);
-    memset(&in, 0, sizeof in);
-    cp_list_fold_keys(&in);
-    CHECK(!in.buttons[BTN_ID_ACTION].pressed);
 
     if (fails) { printf("cp_list_nav_test: %d failed\n", fails); return 1; }
     printf("cp_list_nav_test: all passed\n");

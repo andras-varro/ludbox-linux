@@ -121,6 +121,7 @@ static void apps_layout(void) {
     button_init_full(&btn_dn, CONTENT_RIGHT - SCROLL_W, y + h - sh, SCROLL_W, sh, "DN",
                      RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
     lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
+    lv.jump_activates = true;   /* pad A activates a row, like X / Enter */
     lv.active = true;   /* until the panel says otherwise (list_look) */
     lv_ready = true;
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",

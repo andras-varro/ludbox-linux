@@ -770,9 +770,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     if (zo.back && c->screen != JV_SCR_HOME && c->screen != JV_SCR_SIGNIN) emit(out, &n, max, JV_EV_BACK);
 
     if (lv_screen(c)) {
-        ui->lv.active = ui->zf.zone == Z_MAIN;
-        ui->lv.ring_hidden = !ui->zf.shown;
-        ui->lv.tap2_any = false;
+        lv_focus_look(&ui->lv, ui->zf.zone == Z_MAIN, ui->zf.shown);
         lv_sync(&ui->lv);
         LvEvent ev = lv_input(&ui->lv, ts, zo.list_in, now);
         if (ev != LV_EV_NONE) ui->dirty = true;
@@ -866,8 +864,7 @@ static void draw_details(JvUi *ui)
     jv_item_art(&c->detail.it, &id, &tag);
     blit_box(ui, id[0] && ui->art_poster ? jf_art_get_ex(ui->art_poster, id, tag) : NULL, L->poster);
     lv_sync(&ui->lv);
-    ui->lv.active = ui->zf.zone == Z_MAIN;
-    ui->lv.ring_hidden = !ui->zf.shown;
+    lv_focus_look(&ui->lv, ui->zf.zone == Z_MAIN, ui->zf.shown);
     lv_draw(ui->fb, &ui->lv, "");
     char t[80];
     for (int i = 0; i < JV_UI_TRK; i++) {
@@ -1005,8 +1002,7 @@ void jv_ui_draw(JvUi *ui)
             draw_grid(ui);
         } else {
             lv_sync(&ui->lv);
-            ui->lv.active = ui->zf.zone == Z_MAIN;
-            ui->lv.ring_hidden = !ui->zf.shown;
+            lv_focus_look(&ui->lv, ui->zf.zone == Z_MAIN, ui->zf.shown);
             lv_draw(fb, &ui->lv, c->busy ? "" : "NO ITEMS");
             if (c->screen == JV_SCR_LIST && c->kind == JV_K_SEARCH) draw_btn(ui, L->sbtn, "NEW SEARCH", 2, BTN_BG);
         }

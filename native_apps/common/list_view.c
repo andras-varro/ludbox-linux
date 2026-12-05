@@ -215,6 +215,11 @@ bool lv_row_edge_lit(const ListView *lv, int index) {
     return index == lv->cursor && lv->active && !lv->ring_hidden;
 }
 
+void lv_focus_look(ListView *lv, bool focused, bool edge) {
+    lv->active = focused;
+    lv->ring_hidden = !edge;
+}
+
 void lv_free(ListView *lv) {
     free(lv->marks);
     lv->marks = NULL;
@@ -289,6 +294,10 @@ int lv_mark_count(const ListView *lv) {
 static void mark_toggle(ListView *lv, int i) {
     if (!lv->marks || i < 0 || i >= lv->count || i >= lv->marks_cap) return;
     lv->marks[i >> 3] ^= (uint8_t)(1u << (i & 7));
+}
+
+void lv_mark_set(ListView *lv, int index, bool on) {
+    if (lv_is_marked(lv, index) != on) mark_toggle(lv, index);
 }
 
 LvEvent lv_key(ListView *lv, LvKey key) {
@@ -424,7 +433,8 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
         return ev;
     }
 
-    if (in->buttons[BTN_ID_ACTION].pressed && lv->cursor >= 0) return LV_EV_ACTIVATE;
+    if ((in->buttons[BTN_ID_ACTION].pressed || (lv->jump_activates && in->buttons[BTN_ID_JUMP].pressed)) && lv->cursor >= 0)
+        return LV_EV_ACTIVATE;
 
     /* Left / Right are the last two entries: they page only when the list opts in (lr_page), so a list that uses
      * them for its own meaning never sees them here. */

@@ -507,6 +507,7 @@ static int album_list(const char *title, const FjItem *it, int n)
             (UiRect){ SCREEN_SAFE_LEFT, top, SCREEN_SAFE_WIDTH, back.y - US(8) - top }, US(40));
     lv.scale = TS(2);
     lv.active = true;
+    lv.jump_activates = true;   /* the pad's bottom face button selects everywhere else, so it picks here too */
     int result = -1;
     bool redraw = true;
     while (g_running) {
@@ -516,8 +517,7 @@ static int album_list(const char *title, const FjItem *it, int n)
         LvEvent ev = lv_input(&lv, &g_ts, &g_in, now);
         if (back_pressed()) break;
         if (g_ts.released && g_ts.x >= back.x && g_ts.x < back.x + back.w && g_ts.y >= back.y && g_ts.y < back.y + back.h) break;
-        /* lv_input activates on ACTION only; the pad's bottom face button (JUMP) selects everywhere else, so it picks too */
-        if ((ev == LV_EV_ACTIVATE || g_in.buttons[BTN_ID_JUMP].pressed) && lv.cursor >= 0) { result = lv.cursor; break; }
+        if (ev == LV_EV_ACTIVATE && lv.cursor >= 0) { result = lv.cursor; break; }
         if (ev != LV_EV_NONE || g_ts.pressed || g_ts.released) redraw = true;
         if (redraw) {
             char t[64];

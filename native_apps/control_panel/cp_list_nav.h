@@ -28,12 +28,4 @@ static inline bool cp_list_leaves(int cursor, int count, int dir) {
     return cursor >= count - 1;
 }
 
-/* The pad's A (BTN_ID_JUMP) and X/Enter (BTN_ID_ACTION) both mean "activate
- * the cursor row" to a list; lv_input reads only ACTION.  Fold JUMP into it. */
-static inline void cp_list_fold_keys(InputState *in) {
-    if (in->buttons[BTN_ID_JUMP].pressed)  in->buttons[BTN_ID_ACTION].pressed = true;
-    if (in->buttons[BTN_ID_JUMP].held)     in->buttons[BTN_ID_ACTION].held = true;
-    if (in->buttons[BTN_ID_JUMP].released) in->buttons[BTN_ID_ACTION].released = true;
-}
-
 #endif

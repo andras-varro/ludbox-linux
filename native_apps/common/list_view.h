@@ -157,6 +157,7 @@ typedef struct {
     bool     ring_hidden;  /* the cursor row is drawn without the yellow pad edge even when active: the last input was a touch */
     bool     tap2_any;     /* a second tap on the cursor row is LV_EV_ACTIVATE even on an inactive list */
     bool     lr_page;      /* opt-in (default off): Left / Right page like PgUp / PgDn; other lists use Left / Right for their own meaning */
+    bool     jump_activates; /* opt-in (default off): pad A (BTN_ID_JUMP) activates the cursor row like ACTION; other lists leave JUMP to the app */
     int      top, cursor;
     bool     cursor_dragged;  /* a drag carried the cursor into view: the next tap on it is not a second tap */
     LvSample samples[LV_SAMPLES];  /* finger positions of the current press, oldest first */
@@ -186,6 +187,9 @@ void lv_reset(ListView *lv);
 void lv_sync(ListView *lv);
 /* Does row `index` get the yellow cursor edge: it is the cursor row of an active list and ring_hidden is clear. */
 bool lv_row_edge_lit(const ListView *lv, int index);
+/* The pad/keyboard focus look, set each frame from the caller's focus model: `focused` = keys act on this list (active),
+ * `edge` = the yellow cursor edge is drawn (a touch hides it, a key shows it; ring_hidden = !edge). */
+void lv_focus_look(ListView *lv, bool focused, bool edge);
 
 int  lv_visible_rows(const ListView *lv);
 void lv_move_to(ListView *lv, int index);   /* cursor to index, scrolled into view */
@@ -195,6 +199,8 @@ void lv_move_to(ListView *lv, int index);   /* cursor to index, scrolled into vi
 bool lv_is_marked(const ListView *lv, int index);
 int  lv_mark_count(const ListView *lv);
 int  lv_marked_next(const ListView *lv, int from);
+/* Set row index's mark to `on` (a mirror of caller-owned state); cursor and scroll untouched; out of range: nothing. */
+void lv_mark_set(ListView *lv, int index, bool on);
 
 /* Returns LV_EV_CHANGED when something moved.  Mark keys work on any list. */
 LvEvent lv_key(ListView *lv, LvKey key);

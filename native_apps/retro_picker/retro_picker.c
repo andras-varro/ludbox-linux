@@ -767,6 +767,7 @@ static void run_game(Dev *d, const System *s, const Game *g)
 static TopBar   g_bar;
 static TopPick  g_pick;
 static ListView g_lv;
+static bool g_lv_edge;   /* the list's yellow cursor edge: a touch hides it, a key shows it */
 
 static TpExt pick_ext(void)
 {
@@ -968,7 +969,6 @@ int main(int argc, char **argv)
     g_bar.title_cut = true;
     LvSource gs = { game_count, game_row, NULL };
     lv_init(&g_lv, gs, (UiRect){ 0, 0, 0, 0 }, ROW_H);
-    g_lv.active = true;
     g_lv.tap2_any = true;
     TpSource ps = { pick_count, pick_name, NULL };
     tp_init(&g_pick, ps);
@@ -1013,6 +1013,10 @@ int main(int argc, char **argv)
                        bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed ||
                        bt[BTN_ID_BACK].pressed || bt[BTN_ID_PAUSE].pressed;
             pointer_update(&dev.ptr, &in, ts.pressed, nav, &ts);
+            bool was_edge = g_lv_edge;
+            if (ts.pressed) g_lv_edge = false;
+            else if (nav || bt[BTN_ID_PGUP].pressed || bt[BTN_ID_PGDN].pressed || bt[BTN_ID_HOME].pressed || bt[BTN_ID_END].pressed) g_lv_edge = true;
+            if (g_lv_edge != was_edge) redraw = true;
         }
 
         if (top_bar_info_due(&g_bar, now) && top_bar_info_sample(&g_bar)) redraw = true;
@@ -1042,7 +1046,7 @@ int main(int argc, char **argv)
         }
         bool go_back = (bt[BTN_ID_BACK].pressed && !bs_eaten) || bt[BTN_ID_CANCEL].pressed ||
                        (bt[BTN_ID_PAUSE].pressed && !esc_clear);
-        g_lv.active = g_sfocus == 0;
+        lv_focus_look(&g_lv, g_sfocus == 0, g_lv_edge);
 
         if (was_up) {
             /* The drop-down owns every input (Back / Start close it). */
@@ -1098,14 +1102,13 @@ int main(int argc, char **argv)
                 } else if (g_sfocus == 0 && bt[BTN_ID_UP].pressed && g_lv.cursor == 0) {
                     /* Up on the first row: the search field */
                     g_sfocus = 1;
-                    g_lv.active = false;
                     key_armed = lp_on = false;
                     redraw = true;
                 } else if (g_sfocus) {
                     if (g_nsys && bt[BTN_ID_NEXT].pressed)
                         want_view = (g_view + ((bt[BTN_ID_RUN].held && !bt[BTN_ID_CANCEL].held) ? -1 : 1) + g_nviews) % g_nviews;
                     if (g_nsys && bt[BTN_ID_PREV].pressed) want_view = (g_view - 1 + g_nviews) % g_nviews;
-                    if (bt[BTN_ID_DOWN].pressed) { g_sfocus = 0; g_lv.active = true; redraw = true; }
+                    if (bt[BTN_ID_DOWN].pressed) { g_sfocus = 0; redraw = true; }
                     if (bt[BTN_ID_LEFT].pressed && g_sfocus == 2) { g_sfocus = 1; redraw = true; }
                     if (bt[BTN_ID_RIGHT].pressed && g_sfocus == 1 && g_query[0]) { g_sfocus = 2; redraw = true; }
                     if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) {
@@ -1184,6 +1187,7 @@ int main(int argc, char **argv)
 
         static uint32_t last_draw;
         if (now - last_draw > 1000) redraw = true;      /* something else may have taken the panel */
+        lv_focus_look(&g_lv, g_sfocus == 0, g_lv_edge);   /* a focus move above (search field <-> list) shows this frame */
         if (redraw) {
             last_draw = now;
             draw_screen(&dev, now);

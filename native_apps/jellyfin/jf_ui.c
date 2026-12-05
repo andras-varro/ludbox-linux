@@ -178,8 +178,7 @@ static void mmss(char *out, size_t cap, int s)
 }
 
 /* The MIX ticks live in app state (JfApp.mix.opt[i].on); the ListView draws its own mark bar from a bitmap.  Each
- * frame, copy the one into the other.  lv_key(LV_KEY_MARK) only toggles the cursor row, so move the cursor to each
- * row that disagrees, toggle it, and put the cursor back.  Rows past opt_n end up unmarked. */
+ * frame, copy the one into the other with lv_mark_set.  Rows past opt_n end up unmarked. */
 /* The settings view's library page marks the chosen library the same way: row 0 is ALL LIBRARIES, row k the k-1'th library. */
 static int chosen_lib_row(const JfApp *app)
 {
@@ -198,16 +197,7 @@ static bool mark_want(const JfApp *app, int i)
 
 static void mix_sync_marks(JfUi *ui)
 {
-    ListView *lv = &ui->lv;
-    const JfApp *app = ui->app;
-    int saved = lv->cursor;
-    for (int i = 0; i < lv->count; i++) {
-        bool want = mark_want(app, i);
-        if (lv_is_marked(lv, i) == want) continue;
-        lv->cursor = i;
-        lv_key(lv, LV_KEY_MARK);
-    }
-    lv->cursor = saved;
+    for (int i = 0; i < ui->lv.count; i++) lv_mark_set(&ui->lv, i, mark_want(ui->app, i));
 }
 
 static void src_row(void *ctx, int index, LvRow *out)
@@ -511,8 +501,7 @@ static void signin_zones(JfUi *ui, UiZone z[UZ_ZONES])
 /* How the stack's list looks: active only while it holds focus, the yellow pad edge only after a key (a touch hides it). */
 static void stack_lv_look(JfUi *ui)
 {
-    ui->lv.active = ui->zf.zone == STACK_LIST;
-    ui->lv.ring_hidden = !ui->zf.shown;
+    lv_focus_look(&ui->lv, ui->zf.zone == STACK_LIST, ui->zf.shown);
     ui->lv.tap2_any = true;
     ui->lv.lr_page = true;   /* Ludfin's stack lists page with Left / Right too */
 }
@@ -637,7 +626,7 @@ static void begin_screen(JfUi *ui)
     ui->last_screen = app->screen;
     ui->abar_up = false;
     ui->abar_tz = -1;
-    ui->lv.ring_hidden = ui->lv.tap2_any = false;   /* the settings list keeps today's look; the zone screens set them every frame */
+    ui->lv.tap2_any = false;   /* the settings list: a second tap activates only while it holds focus; the zone screens set it every frame */
     bool shown = ui->zf.shown;   /* the ring stays as the last screen left it: a touch hid it, a key shows it */
     /* every screen is a pane cycle (Tab / LB-RB); now playing starts on its buttons, sign-in on its fields, the rest on the list */
     uz_begin_cycle(&ui->zf, app->screen == JF_SCR_NOWPLAYING ? NPZ_ROW : STACK_LIST);
@@ -1302,7 +1291,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         if (zo.moved) ui->dirty = true;
         if (zo.back) emit(out, &n, max, JF_EV_BACK);
         lin = zo.list_in;
-        ui->lv.active = ui->zf.zone == STACK_LIST;
+        lv_focus_look(&ui->lv, ui->zf.zone == STACK_LIST, true);   /* the settings list keeps its edge after a touch */
         LvEvent ev = lv_input(&ui->lv, ts, lin, now);
         if (ev != LV_EV_NONE) ui->dirty = true;
         bool pick = ev == LV_EV_TAP || ev == LV_EV_ACTIVATE;
@@ -1901,7 +1890,7 @@ void jf_ui_draw(JfUi *ui)
         break;
     case JF_SCR_SETTINGS:
         settings_sync(ui);
-        ui->lv.active = ui->zf.zone == STACK_LIST;
+        lv_focus_look(&ui->lv, ui->zf.zone == STACK_LIST, true);
         lv_sync(&ui->lv);
         mix_sync_marks(ui);
         lv_draw(fb, &ui->lv, "NOTHING HERE");

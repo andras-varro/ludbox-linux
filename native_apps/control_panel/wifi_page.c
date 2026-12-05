@@ -155,7 +155,7 @@ static void wifi_layout(void) {
     int list_h = btn_y - 8 - list_y;
     list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - SCROLL_W - 6, list_h };
     if (lv_ready) lv.rect = list_rect;
-    else { lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H); lv_ready = true; }
+    else { lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H); lv.jump_activates = true; lv_ready = true; }
     int sh = list_h / 2 - 3;
     if (sh > BTN_H) sh = BTN_H;
     if (sh < 8) sh = 8;

@@ -1370,7 +1370,7 @@ int main(int argc, char *argv[]) {
                 if (zf.zone - Z_LEFT != act) { int keep = zf.zone; set_active(keep - Z_LEFT); zf.zone = keep; }
             }
             for (int k = 0; k < 2; k++) {
-                P[k].lv.ring_hidden = !(zf.shown && zf.zone == Z_LEFT + k);
+                lv_focus_look(&P[k].lv, k == act, zf.shown && zf.zone == Z_LEFT + k);
                 LvEvent ev = lv_input(&P[k].lv, &ts, (zf.zone == Z_LEFT + k) ? zo.list_in : NULL, now);
                 if (ev == LV_EV_TAP && k != act) set_active(k);
                 else if (ev == LV_EV_ACTIVATE) pane_activate(&P[k]);

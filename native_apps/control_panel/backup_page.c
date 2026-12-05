@@ -140,8 +140,7 @@ static void list_reload(bool foreign) {
         int n;
         const BkItem *it = cur_items(&n);
         for (int i = 0; i < n; i++)
-            if (bk_start_marked(&it[i], foreign, view == V_HOME)) { lv_move_to(&lv, i); lv_key(&lv, LV_KEY_MARK); }
-        lv_move_to(&lv, 0);
+            if (bk_start_marked(&it[i], foreign, view == V_HOME)) lv_mark_set(&lv, i, true);
     }
 }
 
@@ -256,10 +255,8 @@ static void apply_list_geometry(void) {
  * mark one. */
 static void select_all_toggle(void) {
     bool all = lv.count > 0 && lv_mark_count(&lv) == lv.count;
-    int cur = lv.cursor;
     for (int i = 0; i < lv.count; i++)
-        if (lv_is_marked(&lv, i) == all) { lv_move_to(&lv, i); lv_key(&lv, LV_KEY_MARK); }
-    lv_move_to(&lv, cur);
+        lv_mark_set(&lv, i, !all);
 }
 
 static void apply_view_buttons(void) {
@@ -315,13 +312,13 @@ static void backup_layout(void) {
     lv_ready = false;        /* lv was just freed: geometry must not touch it */
     apply_list_geometry();   /* list_rect for this view; lv_init below takes it */
     lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
+    lv.jump_activates = true;   /* pad A activates a row, like X / Enter */
     lv.active = true;
     lv_ready = true;
     if (nk > 0) {
         lv_reset(&lv);
         for (int i = 0; i < lv.count && i < nk; i++)
-            if (keep[i]) { lv_move_to(&lv, i); lv_key(&lv, LV_KEY_MARK); }
-        lv_move_to(&lv, 0);
+            if (keep[i]) lv_mark_set(&lv, i, true);
     } else {
         list_reload(view == V_IMPORT ? imp_foreign : false);
     }
