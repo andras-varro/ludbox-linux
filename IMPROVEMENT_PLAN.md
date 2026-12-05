@@ -134,11 +134,7 @@ with no CLI entry is still script-checkable; a CLI switch only makes the deep st
 
 ### C20. Shared controls: fold the per-app tuning into the widgets — open, read-only audit 2026-12-04
 
-The same tuning is repeated around the shared controls; each becomes a widget option or helper: (3) tap-able page arrows
-owned by `list_view`, replacing the own up/down buttons in three Control Panel pages and Ludkino; (4) top-bar helpers
-(touch, the clock tick, adding it as a zone), repeated in six apps; (5) one `icon_grid_touch` call for the launcher and
-Control Panel home. Also unverified after the list focus change: Backup SELECT ALL on the panel (needs a USB stick holding
-a backup) and whether Down moves the focus on the Control Panel Apps page.
+The same tuning is repeated around the shared controls; each becomes a widget option or helper: (4) top-bar helpers (touch, the clock tick, adding it as a zone), repeated in six apps; (5) one `icon_grid_touch` call for the launcher and Control Panel home. Also unverified after the list focus and page-arrow changes: Backup SELECT ALL and its arrows on the panel (need a USB stick holding a backup), whether Down moves the focus on the Control Panel Apps page, the Up arrow.
 Row content, the Files mark keys, two-pane switching and Control Panel's focus model stay in the apps. **Done when** each
 is in the widget and no app keeps a copy.
 

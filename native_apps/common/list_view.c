@@ -348,6 +348,40 @@ int lv_drop_index(int top, int y, int row_h, int vis, int count) {
     return idx > count - 1 ? count - 1 : idx;
 }
 
+
+bool lv_arrow_rects(const ListView *lv, UiRect *up, UiRect *down) {
+    int vis = lv_visible_rows(lv);
+    if (!lv->page_arrows || vis <= 0 || lv->count <= vis) return false;
+    int w = fb_ui_pc(LV_ARROW_W), h = lv->rect.h / 2 - 3;
+    if (h > fb_ui_pc(LV_ARROW_H)) h = fb_ui_pc(LV_ARROW_H);
+    if (h < 8) h = 8;
+    int x = lv->rect.x + lv->rect.w + fb_ui_pc(LV_ARROW_GAP);
+    *up   = (UiRect){ x, lv->rect.y, w, h };
+    *down = (UiRect){ x, lv->rect.y + lv->rect.h - h, w, h };
+    return true;
+}
+
+static bool in_rect(const UiRect *r, int x, int y) {
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+/* One frame of the arrows: a press on one lights it, a release over the same one pages. */
+static LvEvent arrow_input_frame(ListView *lv, const TouchState *ts) {
+    UiRect up, dn;
+    if (!lv_arrow_rects(lv, &up, &dn)) { lv->arrow_down = 0; return LV_EV_NONE; }
+    LvEvent ev = LV_EV_NONE;
+    int over = in_rect(&up, ts->x, ts->y) ? 1 : in_rect(&dn, ts->x, ts->y) ? 2 : 0;
+    if (ts->pressed && over) { lv->arrow_down = over; ev = LV_EV_CHANGED; }
+    else if (lv->arrow_down && !ts->held) {
+        if (ts->released && over == lv->arrow_down) {
+            fling_stop(lv);
+            lv_key(lv, over == 1 ? LV_KEY_PGUP : LV_KEY_PGDN);
+        }
+        lv->arrow_down = 0;
+        ev = LV_EV_CHANGED;
+    }
+    return ev;
+}
 static LvEvent touch_input_frame(ListView *lv, const TouchState *ts, uint32_t now_ms) {
     LvEvent ev = LV_EV_NONE;
     int vis = lv_visible_rows(lv);
@@ -427,7 +461,10 @@ static LvEvent touch_input_frame(ListView *lv, const TouchState *ts, uint32_t no
 LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
                  uint32_t now_ms) {
     LvEvent ev = LV_EV_NONE;
-    if (ts) ev = touch_input_frame(lv, ts, now_ms);
+    if (ts) {
+        ev = touch_input_frame(lv, ts, now_ms);
+        if (arrow_input_frame(lv, ts) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
+    }
     if (lv->fling_v != 0 && fling_step(lv, now_ms) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
     if (!in || !lv->active) {
         return ev;
@@ -549,6 +586,20 @@ static void draw_row(Framebuffer *fb, const ListView *lv, int index, int x, int 
     fb_draw_text(fb, tx, ty, cut, ink, lv->scale);
 }
 
+/* One page arrow: a grey box (yellow while pressed) with a triangle, in the box's own centre. */
+static void draw_arrow(Framebuffer *fb, const UiRect *r, bool up, bool lit) {
+    fb_fill_rect(fb, r->x, r->y, r->w, r->h, lit ? RGB(255, 255, 100) : RGB(80, 80, 80));
+    fb_draw_rect(fb, r->x, r->y, r->w, r->h, LV_COLOR_EDGE_OFF);
+    int half = r->h / 4 < r->w / 4 ? r->h / 4 : r->w / 4;
+    if (half < 2) half = 2;
+    int cx = r->x + r->w / 2, cy = r->y + r->h / 2;
+    uint32_t c = lit ? RGB(0, 0, 0) : COLOR_WHITE;
+    for (int i = 0; i <= half; i++) {   /* i rows from the apex */
+        int y = up ? cy - half / 2 + i : cy + half / 2 - i;
+        fb_fill_rect(fb, cx - i, y, 2 * i + 1, 1, c);
+    }
+}
+
 void lv_draw(Framebuffer *fb, ListView *lv, const char *empty_msg) {
     const UiRect *R = &lv->rect;
     int vis = lv_visible_rows(lv);
@@ -584,5 +635,11 @@ void lv_draw(Framebuffer *fb, ListView *lv, const char *empty_msg) {
         fb_fill_rect(fb, bx, R->y + LV_BORDER, LV_BAR_W - 2, track, LV_COLOR_ROW);
         fb_fill_rect(fb, bx, R->y + LV_BORDER + off, LV_BAR_W - 2, len,
                      lv->active ? LV_COLOR_EDGE_ON : LV_COLOR_EDGE_OFF);
+    }
+
+    UiRect au, ad;
+    if (lv_arrow_rects(lv, &au, &ad)) {
+        draw_arrow(fb, &au, true,  lv->arrow_down == 1);
+        draw_arrow(fb, &ad, false, lv->arrow_down == 2);
     }
 }

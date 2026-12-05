@@ -158,6 +158,8 @@ typedef struct {
     bool     tap2_any;     /* a second tap on the cursor row is LV_EV_ACTIVATE even on an inactive list */
     bool     lr_page;      /* opt-in (default off): Left / Right page like PgUp / PgDn; other lists use Left / Right for their own meaning */
     bool     jump_activates; /* opt-in (default off): pad A (BTN_ID_JUMP) activates the cursor row like ACTION; other lists leave JUMP to the app */
+    bool     page_arrows;  /* opt-in (default off): two tap-able page arrows in a column just right of rect (lv_arrow_rects), drawn and hit-tested by the widget while the list scrolls; a tap pages like PgUp / PgDn. The caller leaves fb_ui_pc(LV_ARROW_COL) px right of rect free */
+    int      arrow_down;   /* 0 none, 1 up, 2 down: the arrow a press began on (drawn lit; the page happens on release over it) */
     int      top, cursor;
     bool     cursor_dragged;  /* a drag carried the cursor into view: the next tap on it is not a second tap */
     LvSample samples[LV_SAMPLES];  /* finger positions of the current press, oldest first */
@@ -190,6 +192,16 @@ bool lv_row_edge_lit(const ListView *lv, int index);
 /* The pad/keyboard focus look, set each frame from the caller's focus model: `focused` = keys act on this list (active),
  * `edge` = the yellow cursor edge is drawn (a touch hides it, a key shows it; ring_hidden = !edge). */
 void lv_focus_look(ListView *lv, bool focused, bool edge);
+
+/* Page arrows (page_arrows): a LV_ARROW_W px wide column LV_ARROW_GAP px right of the list rect, one arrow at the top and one at the
+ * bottom, each at most LV_ARROW_H tall and never more than half the list (less the gap). Sizes scale by fb_ui_pc(). The caller
+ * reserves fb_ui_pc(LV_ARROW_COL) right of the list in its layout. Returns false (rects untouched) when the list has no
+ * arrows to show: page_arrows off, or every row already fits. */
+#define LV_ARROW_W    44
+#define LV_ARROW_H    44
+#define LV_ARROW_GAP   6
+#define LV_ARROW_COL  (LV_ARROW_W + LV_ARROW_GAP)
+bool lv_arrow_rects(const ListView *lv, UiRect *up, UiRect *down);
 
 int  lv_visible_rows(const ListView *lv);
 void lv_move_to(ListView *lv, int index);   /* cursor to index, scrolled into view */

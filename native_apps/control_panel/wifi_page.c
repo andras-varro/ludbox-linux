@@ -40,7 +40,6 @@
 
 #define ROW_H     30
 #define BTN_H     36
-#define SCROLL_W  44
 #define BT_GAP    10
 #define TRACK_W   60
 #define TRACK_H   28
@@ -73,7 +72,7 @@ static bool       prev_touch;
 static bool       dirty;
 
 static ToggleSwitch sw_tg;
-static Button scan_btn, conn_btn, disc_btn, forget_btn, up_btn, dn_btn;
+static Button scan_btn, conn_btn, disc_btn, forget_btn;
 static UiRect list_rect;
 static ListView lv;
 static bool lv_ready;
@@ -153,15 +152,9 @@ static void wifi_layout(void) {
     int right = x + fw;
 
     int list_h = btn_y - 8 - list_y;
-    list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - SCROLL_W - 6, list_h };
+    list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - fb_ui_pc(LV_ARROW_COL), list_h };
     if (lv_ready) lv.rect = list_rect;
-    else { lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H); lv.jump_activates = true; lv_ready = true; }
-    int sh = list_h / 2 - 3;
-    if (sh > BTN_H) sh = BTN_H;
-    if (sh < 8) sh = 8;
-    btn(&up_btn, CONTENT_RIGHT - SCROLL_W, list_y, SCROLL_W, sh, "UP", RGB(80, 80, 80), 1);
-    btn(&dn_btn, CONTENT_RIGHT - SCROLL_W, list_y + list_h - sh, SCROLL_W, sh, "DN",
-        RGB(80, 80, 80), 1);
+    else { lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H); lv.jump_activates = true; lv.page_arrows = true; lv_ready = true; }
 
     /* ⚠️ THE RECEIPT: everything hangs off CONTENT_Y, which comes from a per-unit
      * touch inset; the widest row is the three bottom buttons. */
@@ -447,10 +440,6 @@ static void wifi_draw(Framebuffer *fb) {
     if (lv_ready) {
         lv_sync(&lv);
         lv_draw(fb, &lv, !wifi_on || !ctl_up ? "" : scanning ? "SCANNING..." : "NO NETWORKS - TAP SCAN");
-        if (lv.count > lv_visible_rows(&lv)) {
-            button_draw(fb, &up_btn);
-            button_draw(fb, &dn_btn);
-        }
     }
     button_draw(fb, &conn_btn);
     button_draw(fb, &disc_btn);
@@ -537,10 +526,6 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
              * user), but a tap only selects, so only a key connects. */
             if (e == LV_EV_ACTIVATE && keys && s >= 0 && do_connect(s))
                 return CP_PAGE_FULLSCREEN;
-        }
-        if (lv.count > lv_visible_rows(&lv)) {
-            if (button_update(&up_btn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); dirty = true; }
-            if (button_update(&dn_btn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGDN); dirty = true; }
         }
     }
 

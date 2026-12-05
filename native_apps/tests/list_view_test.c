@@ -622,6 +622,79 @@ int main(void) {
         fb_ui_scale_test_override(0);
     }
 
+    /* 11 page arrows (opt-in): geometry, press-lights / release-pages, no list drag, off by default and when everything fits */
+    {
+        fb_ui_scale_test_override(100);
+        ListView q; UiRect up, dn;
+        make(&q, 25, 402, 40);
+        CHECK(!q.page_arrows && !lv_arrow_rects(&q, &up, &dn));          /* off by default */
+        q.page_arrows = true;
+        CHECK(lv_arrow_rects(&q, &up, &dn));
+        CHECK(up.x == 10 + 395 + LV_ARROW_GAP && up.w == LV_ARROW_W && dn.x == up.x && dn.w == up.w);
+        CHECK(up.y == 20 && up.h == LV_ARROW_H && dn.y + dn.h == 20 + 402 && dn.h == up.h);   /* at least the old 44 x 44 */
+        CHECK(up.h <= 402 / 2 - 3);
+        CHECK(lv_visible_rows(&q) == 10);
+        /* a tap on DOWN pages one screen (LV_KEY_PGDN: cursor 0 -> 9) and never touches the list's own tap logic */
+        TouchState t = T(dn.x + 5, dn.y + 5, true, true, false);
+        CHECK(lv_input(&q, &t, NULL, 100) == LV_EV_CHANGED && q.arrow_down == 2 && q.cursor == 0 && q.top == 0);   /* press: lit, no page yet */
+        t = T(dn.x + 5, dn.y + 5, false, false, true);
+        CHECK(lv_input(&q, &t, NULL, 150) == LV_EV_CHANGED && q.arrow_down == 0 && q.cursor == lv_cursor_after(0, 25, 10, LV_KEY_PGDN));
+        int c1 = q.cursor;
+        /* UP pages back */
+        t = T(up.x + 5, up.y + 5, true, true, false);
+        lv_input(&q, &t, NULL, 200);
+        CHECK(q.arrow_down == 1);
+        t = T(up.x + 5, up.y + 5, false, false, true);
+        lv_input(&q, &t, NULL, 250);
+        CHECK(q.cursor < c1);
+        /* pressed on an arrow, released elsewhere: lit then dark, no page */
+        int c2 = q.cursor, top2 = q.top;
+        t = T(dn.x + 5, dn.y + 5, true, true, false);
+        lv_input(&q, &t, NULL, 300);
+        t = T(dn.x + 5, up.y + 5 + 100, false, false, true);
+        lv_input(&q, &t, NULL, 350);
+        CHECK(q.arrow_down == 0 && q.cursor == c2 && q.top == top2);
+        /* a press in the arrow column is no list gesture: no tap, no drag */
+        t = T(dn.x + 5, dn.y + 5, true, true, false);
+        CHECK(lv_input(&q, &t, NULL, 400) == LV_EV_CHANGED && !q.drag.active);
+        t = T(dn.x + 5, dn.y + 5, false, false, true);
+        LvEvent e = lv_input(&q, &t, NULL, 450);
+        CHECK(e != LV_EV_TAP && e != LV_EV_ACTIVATE);
+        /* a press on the list body still taps its row, unaffected */
+        lv_free(&q);
+        make(&q, 25, 402, 40);
+        q.page_arrows = true;
+        t = T(50, 20 + 1 + 40 * 3 + 5, true, true, false);
+        lv_input(&q, &t, NULL, 500);
+        t = T(50, 20 + 1 + 40 * 3 + 5, false, false, true);
+        CHECK(lv_input(&q, &t, NULL, 550) == LV_EV_TAP && q.cursor == 3 && q.arrow_down == 0);
+        lv_free(&q);
+        /* everything fits: no arrows, no hit */
+        make(&q, 5, 402, 40);
+        q.page_arrows = true;
+        CHECK(!lv_arrow_rects(&q, &up, &dn));
+        /* off: a press where the arrow would be does nothing */
+        lv_free(&q);
+        make(&q, 25, 402, 40);
+        t = T(10 + 395 + LV_ARROW_GAP + 5, 20 + 5, true, true, false);
+        CHECK(lv_input(&q, &t, NULL, 600) == LV_EV_NONE && q.arrow_down == 0);
+        t = T(10 + 395 + LV_ARROW_GAP + 5, 20 + 5, false, false, true);
+        CHECK(lv_input(&q, &t, NULL, 650) == LV_EV_NONE && q.cursor == 0);
+        lv_free(&q);
+        /* geometry follows the live UI scale and is never smaller than the design size */
+        fb_ui_scale_test_override(150);
+        make(&q, 25, 600, 60);
+        q.page_arrows = true;
+        CHECK(lv_arrow_rects(&q, &up, &dn) && up.w == fb_ui_pc(LV_ARROW_W) && up.w == 66 && up.h == fb_ui_pc(LV_ARROW_H));
+        lv_free(&q);
+        fb_ui_scale_test_override(0);
+        /* a short list (less than 2 arrows high) still gets arrows of at least 8 px that do not overlap */
+        make(&q, 25, 60, 20);
+        q.page_arrows = true;
+        CHECK(lv_arrow_rects(&q, &up, &dn) && up.h >= 8 && up.y + up.h <= dn.y);
+        lv_free(&q);
+    }
+
 
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

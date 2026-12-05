@@ -82,7 +82,7 @@ static bool     lv_ready;
 static char     detail_buf[8][24];
 static int      row_i;
 
-static Button btn_a, btn_b, btn_up, btn_dn, btn_sel;
+static Button btn_a, btn_b, btn_sel;
 static bool   btn_b_shown;
 static int    hdr_y, info_y, list_y, btn_y, list_full_h;
 static UiRect list_rect;
@@ -90,7 +90,6 @@ static bool   prev_touch;
 
 #define ROW_H      30
 #define BTN_H      44
-#define SCROLL_W   44
 #define INFO_PITCH 18
 #define SEL_H      36   /* the SELECT ALL strip under the IMPORT list */
 
@@ -236,15 +235,8 @@ static void set_buttons(const char *a, uint32_t ca, const char *b, uint32_t cb) 
  * the hit-test. */
 static void apply_list_geometry(void) {
     int list_h = list_full_h - (view == V_IMPORT ? SEL_H + 4 : 0);
-    list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - SCROLL_W - 6, list_h };
+    list_rect = (UiRect){ CONTENT_LEFT, list_y, CONTENT_WIDTH - fb_ui_pc(LV_ARROW_COL), list_h };
     if (lv_ready) lv.rect = list_rect;
-    int sh = list_h / 2 - 3;
-    if (sh > BTN_H) sh = BTN_H;
-    if (sh < 8) sh = 8;
-    button_init_full(&btn_up, CONTENT_RIGHT - SCROLL_W, list_y, SCROLL_W, sh, "UP",
-                     RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
-    button_init_full(&btn_dn, CONTENT_RIGHT - SCROLL_W, list_y + list_h - sh, SCROLL_W, sh, "DN",
-                     RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
     button_init_full(&btn_sel, CONTENT_LEFT, list_y + list_h + 4, CONTENT_WIDTH, SEL_H,
                      lv_ready && lv.count > 0 && lv_mark_count(&lv) == lv.count ? "SELECT NONE" : "SELECT ALL",
                      RGB(60, 60, 90), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
@@ -313,6 +305,7 @@ static void backup_layout(void) {
     apply_list_geometry();   /* list_rect for this view; lv_init below takes it */
     lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
     lv.jump_activates = true;   /* pad A activates a row, like X / Enter */
+    lv.page_arrows = true;
     lv.active = true;
     lv_ready = true;
     if (nk > 0) {
@@ -423,10 +416,6 @@ static void backup_draw(Framebuffer *fb) {
         lv_draw(fb, &lv, pending == OP_LOAD ? "READING..."
                        : view == V_ARCHIVES ? "NO BACKUPS ON THE STICK"
                        : have_engine ? "NOTHING TO LIST" : "NO BACKUP SUPPORT");
-        if (lv.count > lv_visible_rows(&lv)) {
-            button_draw(fb, &btn_up);
-            button_draw(fb, &btn_dn);
-        }
     }
     if (view == V_IMPORT) button_draw(fb, &btn_sel);
     button_draw(fb, &btn_a);
@@ -643,10 +632,6 @@ static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uin
         LvEvent e = lv_input(&lv, &ts, cp_list_keys(), now);
         if (e != LV_EV_NONE) act = CP_PAGE_REDRAW;
         if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && lv.cursor >= 0) return row_tapped(lv.cursor);
-        if (lv.count > lv_visible_rows(&lv)) {
-            if (button_update(&btn_up, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); act = CP_PAGE_REDRAW; }
-            if (button_update(&btn_dn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGDN); act = CP_PAGE_REDRAW; }
-        }
     }
     prev_touch = touching;
 

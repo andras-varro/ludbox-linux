@@ -24,7 +24,6 @@
 #define APPS_DIR   "/opt/arca/apps"
 #define MAX_ROWS   48
 #define ROW_H      36
-#define SCROLL_W   44
 
 typedef struct { char stem[64]; char name[64]; } AppRow;
 
@@ -34,7 +33,6 @@ static char   *hidden;                   /* the saved list, as last read or writ
 
 static ListView lv;
 static bool     lv_ready;
-static Button   btn_up, btn_dn;
 static UiRect   list_rect;
 static int      hdr_y;
 static bool     prev_touch;
@@ -112,16 +110,10 @@ static void apps_layout(void) {
     hdr_y = CONTENT_Y + CONTENT_TOP_GAP;
     int y = hdr_y + 26;
     int h = SCREEN_SAFE_BOTTOM - 2 - y;
-    list_rect = (UiRect){ CONTENT_LEFT, y, CONTENT_WIDTH - SCROLL_W - 6, h };
-    int sh = h / 2 - 3;
-    if (sh > 44) sh = 44;
-    if (sh < 8) sh = 8;
-    button_init_full(&btn_up, CONTENT_RIGHT - SCROLL_W, y, SCROLL_W, sh, "UP",
-                     RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
-    button_init_full(&btn_dn, CONTENT_RIGHT - SCROLL_W, y + h - sh, SCROLL_W, sh, "DN",
-                     RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 1);
+    list_rect = (UiRect){ CONTENT_LEFT, y, CONTENT_WIDTH - fb_ui_pc(LV_ARROW_COL), h };
     lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
     lv.jump_activates = true;   /* pad A activates a row, like X / Enter */
+    lv.page_arrows = true;
     lv.active = true;   /* until the panel says otherwise (list_look) */
     lv_ready = true;
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",
@@ -140,10 +132,6 @@ static void apps_draw(Framebuffer *fb) {
     if (!lv_ready) return;
     lv_sync(&lv);
     lv_draw(fb, &lv, "NO APPS");
-    if (lv.count > lv_visible_rows(&lv)) {
-        button_draw(fb, &btn_up);
-        button_draw(fb, &btn_dn);
-    }
 }
 
 /* Flips row i and saves.  The file is re-read first so an entry another writer
@@ -184,15 +172,11 @@ static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint3
     if (e != LV_EV_NONE) act = CP_PAGE_REDRAW;
     if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && lv.cursor >= 0 && lv.cursor < n_rows)
         return toggle(cfg, lv.cursor);
-    if (lv.count > lv_visible_rows(&lv)) {
-        if (button_update(&btn_up, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGUP); act = CP_PAGE_REDRAW; }
-        if (button_update(&btn_dn, tx, ty, touching, now)) { lv_key(&lv, LV_KEY_PGDN); act = CP_PAGE_REDRAW; }
-    }
     return act;
 }
 
 /* The list is ONE focus target: the ListView owns the cursor, so the pad's
- * arrows scroll it (cp_page.h CpPage.list).  The UP/DN buttons stay touch-only:
+ * arrows scroll it (cp_page.h CpPage.list).  The page arrows are the list's own (page_arrows), touch-only:
  * the pad has the list's own keys.  An empty list has nothing to focus. */
 static int apps_focusables(UiRect *out, int max) {
     if (!lv_ready || lv.count <= 0 || max < 1) return 0;
