@@ -297,8 +297,7 @@ static int build_zones(JvUi *ui, UiZone z[UZ_ZONES])
     const JvCore *c = ui->core;
     const JvLayout *L = &ui->L;
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[Z_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
-    if (ui->bar.has_exit) zone_add(&z[Z_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add_bar(&z[Z_BAR], &ui->bar);
     switch (c->screen) {
     case JV_SCR_SIGNIN:
         for (int i = 0; i < JV_UI_FIELDS; i++) zone_add(&z[Z_MAIN], L->field[i], i);
@@ -687,7 +686,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         if (c->focus_password) { UiZone z[UZ_ZONES]; build_zones(ui, z); uz_focus(&ui->zf, z, Z_N, Z_MAIN, 2); }
         ui->dirty = true;
     }
-    if (c->screen != JV_SCR_PLAYER && top_bar_info_due(&ui->bar, now) && top_bar_info_sample(&ui->bar) && !c->overlay && !ui->dlg_up) {   /* the bar's CPU and clock, once a second */
+    if (c->screen != JV_SCR_PLAYER && top_bar_tick(&ui->bar, now) && !c->overlay && !ui->dlg_up) {   /* the bar's CPU and clock, once a second */
         /* Only the bar's text changed: repaint just it; the full frame only when the text moved another section. */
         UiRect ir;
         if (ui->dirty || !top_bar_info_present(ui->fb, &ui->bar, &ir)) ui->dirty = true;
@@ -714,12 +713,12 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     UiZone z[UZ_ZONES];
     build_zones(ui, z);
 
+    TbHit bar_hit = top_bar_touch(&ui->bar, ts);
     /* touch: a press and its release on the same widget act (the bar's own hit target reaches under the digitizer's dead band) */
     if (ts->pressed) {
         ui->press_zone = ui->press_id = -1;
-        TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y);
-        if (h == TB_BACK && ui->bar.has_back) { ui->press_zone = Z_BAR; ui->press_id = 0; }
-        else if (h == TB_EXIT && ui->bar.has_exit) { ui->press_zone = Z_BAR; ui->press_id = 1; }
+        TbHit bp = ui->bar.press;
+        if (bp == TB_BACK || bp == TB_EXIT) { ui->press_zone = Z_BAR; ui->press_id = bp == TB_BACK ? 0 : 1; }
         else for (int zi = Z_MAIN; zi < Z_N && ui->press_zone < 0; zi++) if (!(zi == Z_MAIN && is_grid(c)))   /* the TileGrid hit-tests its own touch */
             for (int b = 0; b < z[zi].n; b++) if (in_rect(z[zi].r[b], ts->x, ts->y)) { ui->press_zone = zi; ui->press_id = z[zi].id[b]; break; }
     }
@@ -727,7 +726,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         int pz = ui->press_zone, pid = ui->press_id;
         ui->press_zone = ui->press_id = -1;
         bool hit = false;
-        if (pz == Z_BAR) { TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y); hit = h == (pid == 0 ? TB_BACK : TB_EXIT); }
+        if (pz == Z_BAR) hit = bar_hit == (pid == 0 ? TB_BACK : TB_EXIT);
         else if (pz >= Z_MAIN) for (int b = 0; b < z[pz].n; b++) if (z[pz].id[b] == pid && in_rect(z[pz].r[b], ts->x, ts->y)) hit = true;
         if (hit) { act(ui, pz, pid, ptr, out, &n, max); return n; }
     }

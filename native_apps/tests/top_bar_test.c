@@ -289,6 +289,59 @@ int main(void) {
         CHECK(pok && fbad == 0, "H: %d pixels of the presented rectangle differ from the back buffer", fbad);
     }
 
+    /* I — press and release on the same target act (top_bar_press_step / top_bar_touch) */
+    {
+        TopBar bt;
+        top_bar_init(&bt, true, true);
+        bt.title = "Files"; bt.message = "NOT CALIBRATED";
+        TopBarLayout BL;
+        top_bar_compute(&BL, &bt, &e);
+        bt.L = BL;
+        int bx = BL.back.x + 5, ex = BL.exit.x + 5, mx = BL.msg.x + 2, y = 20, off = 400;
+        TbHit pr = TB_NONE;
+        CHECK(BL.back.w > 0 && BL.exit.w > 0 && BL.msg.w > 0, "I: fixture lacks a section");
+        CHECK(top_bar_press_step(&pr, &BL, true, false, ex, y) == TB_NONE && pr == TB_EXIT, "I: a press alone acts on nothing and is remembered");
+        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_EXIT && pr == TB_NONE, "I: press and release on the X fires, and clears");
+        CHECK(top_bar_press_step(&pr, &BL, true, true, bx, y) == TB_BACK, "I: a quick tap (press+release in one call) on back fires");
+        CHECK(top_bar_press_step(&pr, &BL, true, true, mx, y) == TB_MSG, "I: a quick tap on the message fires");
+        top_bar_press_step(&pr, &BL, true, false, ex, y);
+        CHECK(top_bar_press_step(&pr, &BL, false, true, bx, y) == TB_NONE && pr == TB_NONE, "I: pressed on the X, released on back: nothing");
+        top_bar_press_step(&pr, &BL, true, false, ex, y);
+        CHECK(top_bar_press_step(&pr, &BL, false, true, off, y) == TB_NONE, "I: pressed on the X, released off the bar: nothing");
+        top_bar_press_step(&pr, &BL, true, false, off, y);
+        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_NONE, "I: pressed off the bar, released on the X: nothing");
+        CHECK(top_bar_press_step(&pr, &BL, false, false, ex, y) == TB_NONE, "I: held with no edge: nothing");
+        TouchState ts = { ex, y, true, false, true };
+        CHECK(top_bar_touch(&bt, &ts) == TB_NONE && bt.press == TB_EXIT, "I: top_bar_touch keeps the press in the bar");
+        ts.pressed = false; ts.held = false; ts.released = true;
+        CHECK(top_bar_touch(&bt, &ts) == TB_EXIT && bt.press == TB_NONE, "I: top_bar_touch releases over the same target");
+
+        /* a bar without back or message: those spots hit nothing, so nothing fires */
+        TopBar nb;
+        top_bar_init(&nb, false, true);
+        TopBarLayout NL;
+        top_bar_compute(&NL, &nb, &e);
+        nb.L = NL;
+        CHECK(NL.back.w == 0 && NL.msg.w == 0, "I: fixture without back and message has spans");
+        CHECK(top_bar_press_step(&pr, &NL, true, true, bx, y) == TB_NONE, "I: has_back false: the back spot fires nothing");
+        CHECK(top_bar_press_step(&pr, &NL, true, true, mx, y) == TB_NONE, "I: no message: its spot fires nothing");
+        CHECK(top_bar_press_step(&pr, &NL, true, true, NL.exit.x + 5, y) == TB_EXIT, "I: the X still fires");
+
+        /* zones and the icon grid's view of the bar */
+        UiZone z; memset(&z, 0, sizeof z);
+        top_bar_zone_add_bar(&z, &bt);
+        CHECK(z.n == 2 && z.id[0] == 0 && z.id[1] == 1, "I: zone_add_bar adds back (0) then exit (1), n %d", z.n);
+        memset(&z, 0, sizeof z);
+        top_bar_zone_add_bar(&z, &nb);
+        CHECK(z.n == 1 && z.id[0] == 1, "I: zone_add_bar without back adds only exit, n %d", z.n);
+        memset(&z, 0, sizeof z);
+        CHECK(!top_bar_zone_add(&z, &nb, TB_MSG, 7) && !top_bar_zone_add(&z, &nb, TB_BACK, 7) && z.n == 0, "I: zone_add refuses a target the bar lacks");
+        CHECK(top_bar_zone_add(&z, &bt, TB_MSG, 7) && z.n == 1 && z.id[0] == 7, "I: zone_add adds the message under the caller's id");
+        CHECK(top_bar_grid_target(&BL, ex, y) == ICON_GRID_NAV_EXIT, "I: grid target over the X");
+        CHECK(top_bar_grid_target(&BL, mx, y) == ICON_GRID_NAV_MSG, "I: grid target over the message");
+        CHECK(top_bar_grid_target(&BL, off, y) == -1 && top_bar_grid_target(&BL, ex, 200) == -1, "I: grid target elsewhere is -1");
+    }
+
     if (fails) { printf("top_bar_test: %d FAILED\n", fails); return 1; }
     printf("top_bar_test: all passed\n");
     return 0;

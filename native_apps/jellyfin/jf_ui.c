@@ -454,8 +454,7 @@ static void zone_add(UiZone *z, UiRect r, int id)
 static void stack_zones(JfUi *ui, UiZone z[UZ_ZONES], bool first_on)
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[STACK_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
-    if (ui->bar.has_exit) zone_add(&z[STACK_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add_bar(&z[STACK_BAR], &ui->bar);
     z[STACK_LIST].lv = &ui->lv;
     for (int i = first_on ? 0 : 1; i < JF_UI_MIXBTN; i++) zone_add(&z[STACK_ROW], ui->L.mixb[i], i);
 }
@@ -464,8 +463,7 @@ static void stack_zones(JfUi *ui, UiZone z[UZ_ZONES], bool first_on)
 static void settings_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[STACK_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
-    if (ui->bar.has_exit) zone_add(&z[STACK_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add_bar(&z[STACK_BAR], &ui->bar);
     z[STACK_LIST].lv = &ui->lv;
 }
 
@@ -475,8 +473,7 @@ enum { NPZ_BAR = 0, NPZ_SEEK, NPZ_ROW, NPZ_N };
 static void np_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[NPZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
-    if (ui->bar.has_exit) zone_add(&z[NPZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add_bar(&z[NPZ_BAR], &ui->bar);
     zone_add(&z[NPZ_SEEK], ui->L.seek, 0);
     z[NPZ_SEEK].flags = UZ_SLIDER;
     for (int i = 0; i < JF_UI_NP; i++) zone_add(&z[NPZ_ROW], ui->L.np[i], i);
@@ -491,8 +488,7 @@ enum { SIZ_BAR = 0, SIZ_FIELDS, SIZ_BTN, SIZ_N };
 static void signin_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[SIZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
-    if (ui->bar.has_exit) zone_add(&z[SIZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add_bar(&z[SIZ_BAR], &ui->bar);
     for (int i = 0; i < JF_UI_FIELDS; i++) zone_add(&z[SIZ_FIELDS], ui->L.field[i], i);
     if (signin_can(ui)) zone_add(&z[SIZ_BTN], ui->L.signin, 3);
     zone_add(&z[SIZ_BTN], ui->L.signexit, 4);
@@ -930,9 +926,9 @@ static void browse_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     const JfApp *app = ui->app;
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    if (ui->bar.has_back) zone_add(&z[BZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_BACK), 0);
+    top_bar_zone_add(&z[BZ_BAR], &ui->bar, TB_BACK, 0);
     if (app->screen == JF_SCR_ARTISTS) zone_add(&z[BZ_BAR], head_rect(ui), 2);   /* the header opens the category picker */
-    if (ui->bar.has_exit) zone_add(&z[BZ_BAR], top_bar_ring_rect(&ui->bar.L, TB_EXIT), 1);
+    top_bar_zone_add(&z[BZ_BAR], &ui->bar, TB_EXIT, 1);
     z[BZ_LIST].lv = &ui->lv;
     if (pmenu_up(app)) {
         for (int j = 0; j < pmenu_n(app); j++) zone_add(&z[BZ_MINI], ui->L.mini_btn[pmenu_slot(app, j)], j);
@@ -1019,7 +1015,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         ts = &gated;
     }
     restore_view(ui);
-    if (top_bar_info_due(&ui->bar, now) && top_bar_info_sample(&ui->bar)) {   /* the bar's CPU and clock, once a second */
+    if (top_bar_tick(&ui->bar, now)) {   /* the bar's CPU and clock, once a second */
         /* Only the bar's text changed: repaint just it.  While a dialog is up (EQ panel, error overlay, confirm, the
          * modal dialogs) the tick asks for nothing: a full frame under the dialog's backdrop blend takes 50-65 ms and
          * starves the audio feed, so the music breaks up once a second.  The sample is still taken, and the close path
@@ -1136,18 +1132,10 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     if (ts->pressed) ui->zf.shown = false;
     if (pad_nav) ui->zf.shown = true;
     if (ts->pressed || ts->released || pad_nav) ui->dirty = true;
-    if (ts->pressed) {
-        TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y);
-        ui->back_press = h == TB_BACK;
-        ui->exit_press = h == TB_EXIT;
-    }
-    if (ts->released) {
-        TbHit h = top_bar_hit(&ui->bar.L, ts->x, ts->y);
-        if (ui->exit_press && h == TB_EXIT) emit(out, &n, max, JF_EV_QUIT);
-        else if (ui->back_press && h == TB_BACK) emit(out, &n, max, JF_EV_BACK);
-        ui->back_press = ui->exit_press = false;
-        if (n) return n;
-    }
+    TbHit bar_hit = top_bar_touch(&ui->bar, ts);
+    if (bar_hit == TB_EXIT) emit(out, &n, max, JF_EV_QUIT);
+    else if (bar_hit == TB_BACK) emit(out, &n, max, JF_EV_BACK);
+    if (n && bar_hit != TB_NONE) return n;
 
     JfScreen sc = app->screen;
 

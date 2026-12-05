@@ -142,7 +142,6 @@ typedef struct {
     bool lv_ready;
     char fields[JF_UI_FIELDS][64];       /* server, user, password (wiped after the POST) */
     int  played_ms;                      /* the loop's wall-clock count for the track */
-    bool exit_press, back_press;
     char rowtxt[32][48];                 /* detail strings of the rows being drawn */
     int  rowtxt_i;
     bool dirty;

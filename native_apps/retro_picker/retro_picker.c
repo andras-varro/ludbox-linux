@@ -986,7 +986,7 @@ int main(int argc, char **argv)
     lv_reset(&g_lv);
     layout();
 
-    bool redraw = true, exit_press = false, swallow_touch = false;
+    bool redraw = true, swallow_touch = false;
     bool key_armed = false, lp_on = false;      /* a launch key, a finger: held toward LONG_PRESS_MS */
     uint32_t key_ms = 0, lp_ms = 0;
     int lp_x = 0, lp_y = 0;
@@ -1019,7 +1019,7 @@ int main(int argc, char **argv)
             if (g_lv_edge != was_edge) redraw = true;
         }
 
-        if (top_bar_info_due(&g_bar, now) && top_bar_info_sample(&g_bar)) redraw = true;
+        if (top_bar_tick(&g_bar, now)) redraw = true;
 
         bool was_up = g_pick.up, open = false, quit = false, edit = false;
         int  want_view = -1, fav_row = -1;
@@ -1059,7 +1059,7 @@ int main(int argc, char **argv)
                 if (v >= 0 && v < g_nviews) want_view = v;
             }
             if (ev == TP_PICKED || ev == TP_CLOSED) swallow_touch = ts.held || ts.released;   /* the finger that closed it acts on nothing below */
-            exit_press = false;
+            g_bar.press = TB_NONE;
         } else {
             TouchState tz;
             memset(&tz, 0, sizeof tz);
@@ -1069,12 +1069,11 @@ int main(int argc, char **argv)
                 else lts = &tz;
             }
             if (lts == &ts) {
-                TbHit h = top_bar_hit(&g_bar.L, ts.x, ts.y);
+                TbHit bar_hit = top_bar_touch(&g_bar, &ts);
                 static int s_press;                 /* search_hit() at the press, acted on at the release */
-                if (ts.pressed) { exit_press = h == TB_EXIT; s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
+                if (ts.pressed) { s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
                 if (ts.released) {
-                    if (exit_press && h == TB_EXIT) quit = true;
-                    exit_press = false;
+                    if (bar_hit == TB_EXIT) quit = true;
                     int sh = search_hit(ts.x, ts.y);
                     if (!quit && s_press && s_press == sh) {
                         if (sh == 2) { g_query[0] = 0; query_changed(); redraw = true; }
@@ -1162,7 +1161,7 @@ int main(int argc, char **argv)
             edit_query(&dev);
             memset(&in, 0, sizeof in);
             cooldown_until = get_time_ms() + RETURN_COOLDOWN_MS;
-            exit_press = false;
+            g_bar.press = TB_NONE;
             key_armed = lp_on = false;
             top_bar_info_invalidate(&g_bar);
             redraw = true;
@@ -1177,7 +1176,7 @@ int main(int argc, char **argv)
                 memset(&in, 0, sizeof in);
                 pointer_drain(&dev.ptr);      /* the click that launched it must not replay */
                 cooldown_until = get_time_ms() + RETURN_COOLDOWN_MS;
-                exit_press = false;
+                g_bar.press = TB_NONE;
                 key_armed = lp_on = false;
                 top_bar_info_invalidate(&g_bar);
                 lists_changed(&dev, i);       /* Recent may be new, or reordered */

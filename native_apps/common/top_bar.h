@@ -25,6 +25,8 @@
 
 #include "framebuffer.h"
 #include "common.h"
+#include "ui_zone.h"
+#include "icon_grid.h"
 #include "control_panel/cpu_load.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -56,6 +58,7 @@ int top_bar_bottom(int visible_top, int safe_top);
 #define TOP_BAR_GRID_GAP     fb_ui_pc(8)
 #define TOP_BAR_GRID_RESERVE (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP + TOP_BAR_GRID_GAP)
 
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT } TbHit;
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
 
 /* Where each section sits.  Rows are common: top .. bottom for every target. */
@@ -97,6 +100,7 @@ typedef struct {
     char         right_buf[24];
     CpuSnap      cpu_prev;
     uint32_t     info_next_ms;
+    TbHit        press;           /* the target a finger went down on (top_bar_touch) */
 } TopBar;
 
 /* Zero the bar; back/exit as asked.  Buttons get their look here. */
@@ -112,7 +116,6 @@ void top_bar_layout(TopBar *t);
 
 /* What a point lands on.  Any row top..bottom-1, including the part above
  * SCREEN_SAFE_TOP that no finger can reach. */
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT } TbHit;
 TbHit top_bar_hit(const TopBarLayout *L, int x, int y);
 
 /* Paint the bar (lays out first).  The focus ring is top_bar_draw_focus(). */
@@ -151,6 +154,26 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r);
  * pointer_invalidate + pointer_paint afterwards).  False = nothing was drawn: draw the full frame.
  * The caller decides first that nothing covers the bar (a dialog, a popup, a drop-down). */
 bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r);
+
+/* ── What every app with this bar repeats ────────────────────────────────────
+ * Touch: a press and its release on the SAME target act.  top_bar_press_step()
+ * is the pure rule (press = where the finger went down, kept in *press); it
+ * returns the target to act on at a release over the one pressed (TB_BACK,
+ * TB_MSG or TB_EXIT), else TB_NONE, and clears.  A quick tap delivers press and
+ * release in one call and works.  top_bar_touch() keeps *press in TopBar.press
+ * and uses the live layout; call it once per frame with that frame's TouchState. */
+TbHit top_bar_press_step(TbHit *press, const TopBarLayout *L, bool pressed, bool released, int x, int y);
+TbHit top_bar_touch(TopBar *t, const TouchState *ts);
+/* The once-a-second info refresh: top_bar_info_due() then top_bar_info_sample();
+ * true when the right-hand text changed (redraw, or top_bar_info_present). */
+bool top_bar_tick(TopBar *t, uint32_t now_ms);
+/* Add a target as a button of a ui_zone, by its ring rect, under the caller's `id`.
+ * False, nothing added, for a target the bar lacks (no back/exit/message) or a full zone. */
+bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id);
+/* The bar's back (id 0) and exit X (id 1), as the screens with both use them. */
+void top_bar_zone_add_bar(UiZone *z, const TopBar *t);
+/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, ICON_GRID_NAV_MSG, or -1 (icon_grid_touch). */
+int  top_bar_grid_target(const TopBarLayout *L, int x, int y);
 /* Make the next top_bar_info_due() true (after a child process returned). */
 void top_bar_info_invalidate(TopBar *t);
 

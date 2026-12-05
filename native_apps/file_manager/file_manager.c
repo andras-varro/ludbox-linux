@@ -554,9 +554,7 @@ static void set_active(int k) {
 /* The focus zones of this frame, rebuilt from what is present: the top bar's X, the two lists, the enabled action buttons. */
 static void build_zones(UiZone z[UZ_ZONES]) {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    z[Z_BAR].n = 1;
-    z[Z_BAR].r[0] = top_bar_ring_rect(&bar.L, TB_EXIT);
-    z[Z_BAR].id[0] = 0;
+    top_bar_zone_add(&z[Z_BAR], &bar, TB_EXIT, 0);
     z[Z_LEFT].lv = &P[0].lv;
     z[Z_RIGHT].lv = &P[1].lv;
     for (int i = 0; i < B_COUNT; i++) {
@@ -1248,7 +1246,6 @@ int main(int argc, char *argv[]) {
 
     bool needs_redraw = true, prev_eject_off = true, prev_edit_off = true;
     int  hdr_press = -1;
-    bool exit_press = false;
     uint32_t last_job_draw = 0;
     InputState in;
     memset(&in, 0, sizeof in);
@@ -1260,7 +1257,7 @@ int main(int argc, char *argv[]) {
         if (status_dirty) { needs_redraw = true; status_dirty = false; }
         /* The bar's CPU / clock text alone: patched into the drawing buffer and its rectangle presented (top_bar_info_present);
          * a pending frame, a dialog over the bar, or text that moves another section draws the whole frame. */
-        if (top_bar_info_due(&bar, now) && top_bar_info_sample(&bar)) {
+        if (top_bar_tick(&bar, now)) {
             if (!needs_redraw && !dlg.active && top_bar_info_present(&fb, &bar, NULL)) pointer_repaint(&ptr);
             else needs_redraw = true;
         }
@@ -1319,21 +1316,20 @@ int main(int argc, char *argv[]) {
             /* the touch targets: action bar, top-bar exit, pane headers */
             for (int i = 0; i < B_COUNT; i++)
                 if (button_check_tap(&btn[i], &ts, now)) action = btn_act[i];
+            TbHit bar_hit = top_bar_touch(&bar, &ts);
             if (ts.pressed) {
-                exit_press = top_bar_hit(&bar.L, ts.x, ts.y) == TB_EXIT;
                 hdr_press = -1;
                 for (int k = 0; k < 2; k++)
                     if (ts.x >= P[k].hdr.x && ts.x < P[k].hdr.x + P[k].hdr.w &&
                         ts.y >= P[k].hdr.y && ts.y < P[k].hdr.y + P[k].hdr.h) hdr_press = k;
             }
             if (ts.released) {
-                if (exit_press && top_bar_hit(&bar.L, ts.x, ts.y) == TB_EXIT) running = false;
+                if (bar_hit == TB_EXIT) running = false;
                 if (hdr_press >= 0 && ts.x >= P[hdr_press].hdr.x && ts.x < P[hdr_press].hdr.x + P[hdr_press].hdr.w &&
                     ts.y >= P[hdr_press].hdr.y && ts.y < P[hdr_press].hdr.y + P[hdr_press].hdr.h) {
                     if (hdr_press == act) pane_open_roots(&P[act]);      /* the active header opens the folder list */
                     else set_active(hdr_press);
                 }
-                exit_press = false;
                 hdr_press = -1;
             }
             /* the lists: touch on both, keys on the active one.  Paging keys (and their repeat) come
@@ -1431,7 +1427,7 @@ int main(int argc, char *argv[]) {
             layout(&fb);
             for (int k = 0; k < 2; k++) pane_reload(&P[k]);     /* the file may have changed; the cursor stays on it */
             if (pid < 0 || (WIFEXITED(cst) && WEXITSTATUS(cst) == 127)) set_status(ST_WARN, "CANNOT START THE VIEWER");
-            hdr_press = -1; exit_press = false;
+            hdr_press = -1; bar.press = TB_NONE;
             needs_redraw = true;
             continue;
         }

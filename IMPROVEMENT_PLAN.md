@@ -132,11 +132,12 @@ its level-5 problem is open on the level number, not on the mechanism. A pause-d
 Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
 with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
 
-### C20. Shared controls: fold the per-app tuning into the widgets — open, read-only audit 2026-12-04
+### C20. Shared controls: check the widget changes on a panel — open, code done 2026-12-05
 
-The same tuning is repeated around the shared controls; each becomes a widget option or helper: (4) top-bar helpers (touch, the clock tick, adding it as a zone), repeated in six apps; (5) one `icon_grid_touch` call for the launcher and Control Panel home. Also unverified after the list focus and page-arrow changes: Backup SELECT ALL and its arrows on the panel (need a USB stick holding a backup), whether Down moves the focus on the Control Panel Apps page, the Up arrow.
-Row content, the Files mark keys, two-pane switching and Control Panel's focus model stay in the apps. **Done when** each
-is in the widget and no app keeps a copy.
+The code is in the widgets (`list_view`, `top_bar`, `icon_grid`); what is left is checking it on a panel. Unverified: Backup SELECT ALL and its
+arrows (needs a USB stick holding a backup); whether Down moves the focus on the Control Panel Apps page; the Up arrow; the X and back in
+Retro, Jellyfin and Ludkino; a first tap on a Control Panel home tile that once did nothing (a second tap opened Display) [n=1].
+**Done when** each is seen working, or a defect is filed.
 
 ---
 

@@ -351,3 +351,35 @@ void icon_grid_focus_land(const IconGrid *g, IconGridFocus *f, int *page,
     f->sel = idx;
     if (idx >= 0) *page = idx / g->per_page;
 }
+
+int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
+                    const TouchState *ts, int bar_target) {
+    int pages = icon_grid_pages(g, count);
+    int start = *page * g->per_page;
+    int on = count - start;
+    if (on > g->per_page) on = g->per_page;
+    if (on < 0) on = 0;
+    int ti = icon_grid_hit(g, on, ts->x, ts->y);
+    int tile = ti >= 0 ? start + ti : -1;
+    if (ts->pressed) {
+        s->bar = bar_target < -1 ? bar_target : 0;
+        s->gest.armed = false;
+        if (!s->bar) {
+            int flip = tile >= 0 ? 0 : icon_grid_page_hit(ts->x, *page, pages);
+            if (flip) *page += flip;                       /* an edge band acts on the press */
+            else icon_grid_gesture_press(&s->gest, tile, ts->x, ts->y);   /* a swipe may start in a gap */
+        }
+    }
+    /* A swipe is latched while the finger is down; no else: a quick tap has press and release in one poll. */
+    if (ts->held || ts->released) icon_grid_gesture_move(&s->gest, ts->x, ts->y);
+    if (!ts->released) return -1;
+    if (s->bar) {
+        int b = s->bar;
+        s->bar = 0;
+        return bar_target == b ? b : -1;
+    }
+    int flip = 0;
+    int r = icon_grid_gesture_release(&s->gest, g, tile, ts->x, ts->y, *page, pages, &flip);
+    if (r == ICON_GRID_G_FLIP) *page += flip;
+    return r >= 0 ? r : -1;
+}

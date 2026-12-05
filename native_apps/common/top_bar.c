@@ -325,3 +325,41 @@ void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which) {
     ui_focus_ring(fb, r.x - FOCUS_RING_GAP, r.y - FOCUS_RING_GAP, r.w + 2 * FOCUS_RING_GAP,
                   r.h + 2 * FOCUS_RING_GAP, TOP_BAR_RING_RADIUS, false);
 }
+
+/* ── Touch, tick and zones, once for every app ─────────────────────────────── */
+
+TbHit top_bar_press_step(TbHit *press, const TopBarLayout *L, bool pressed, bool released, int x, int y) {
+    if (pressed) *press = top_bar_hit(L, x, y);
+    if (!released) return TB_NONE;
+    TbHit r = (*press != TB_NONE && top_bar_hit(L, x, y) == *press) ? *press : TB_NONE;
+    *press = TB_NONE;
+    return r;
+}
+
+TbHit top_bar_touch(TopBar *t, const TouchState *ts) {
+    return top_bar_press_step(&t->press, &t->L, ts->pressed, ts->released, ts->x, ts->y);
+}
+
+bool top_bar_tick(TopBar *t, uint32_t now_ms) {
+    return top_bar_info_due(t, now_ms) && top_bar_info_sample(t);
+}
+
+bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id) {
+    bool has = which == TB_BACK ? t->has_back : which == TB_EXIT ? t->has_exit
+             : which == TB_MSG ? t->message != NULL : false;
+    if (!has || z->n >= UZ_BUTTONS) return false;
+    z->r[z->n] = top_bar_ring_rect(&t->L, which);
+    z->id[z->n] = id;
+    z->n++;
+    return true;
+}
+
+void top_bar_zone_add_bar(UiZone *z, const TopBar *t) {
+    top_bar_zone_add(z, t, TB_BACK, 0);
+    top_bar_zone_add(z, t, TB_EXIT, 1);
+}
+
+int top_bar_grid_target(const TopBarLayout *L, int x, int y) {
+    TbHit h = top_bar_hit(L, x, y);
+    return h == TB_EXIT ? ICON_GRID_NAV_EXIT : h == TB_MSG ? ICON_GRID_NAV_MSG : -1;
+}

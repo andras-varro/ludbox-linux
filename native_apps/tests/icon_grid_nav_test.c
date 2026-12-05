@@ -24,6 +24,7 @@
  */
 #include "icon_grid.h"
 #include <stdio.h>
+#include <string.h>
 
 static int fails;
 
@@ -236,6 +237,82 @@ int main(void) {
                icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, true, false), ICON_GRID_NAV_MSG);
     }
 
+
+    printf("group 6  icon_grid_touch: the whole home-grid touch rule\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        g.tile_w = 100; g.tile_h = 100; g.left = 200; g.top = 100;
+        IconGridTouch s;
+        int page = 0, r, cx, cy, cx2, cy2;
+        icon_grid_tile_xy(&g, 4, &cx, &cy);  cx += 50; cy += 50;      /* tile 4 */
+        icon_grid_tile_xy(&g, 5, &cx2, &cy2); cx2 += 50; cy2 += 50;   /* tile 5 */
+        int gapx = 5, gapy = 5;                                       /* the screen corner: no tile */
+        TouchState dn = { cx, cy, true, false, true }, up = { cx, cy, false, true, false };
+
+        memset(&s, 0, sizeof s);
+        r = icon_grid_touch(&s, &g, 9, &page, &dn, -1);
+        expect("press alone opens nothing", r, -1);
+        r = icon_grid_touch(&s, &g, 9, &page, &up, -1);
+        expect("release over the pressed tile opens it (absolute index)", r, 4);
+
+        TouchState tap = { cx, cy, true, true, false };
+        expect("a quick tap (press+release in one poll) opens the tile", icon_grid_touch(&s, &g, 9, &page, &tap, -1), 4);
+
+        icon_grid_touch(&s, &g, 9, &page, &dn, -1);
+        TouchState up2 = { cx2, cy2, false, true, false };
+        expect("release over another tile opens nothing", icon_grid_touch(&s, &g, 9, &page, &up2, -1), -1);
+
+        page = 1;
+        icon_grid_tile_xy(&g, 1, &cx, &cy); cx += 50; cy += 50;
+        TouchState tap2 = { cx, cy, true, true, false };
+        expect("on page 2 the index is absolute (6 + 1)", icon_grid_touch(&s, &g, 9, &page, &tap2, -1), 7);
+        TouchState tap3 = { cx2, cy2, true, true, false };    /* tile slot 5 -> 11 >= count 9: no tile */
+        expect("a slot past the last item opens nothing", icon_grid_touch(&s, &g, 9, &page, &tap3, -1), -1);
+        page = 0;
+
+        TouchState miss = { gapx, gapy, true, true, false };
+        expect("a miss is -1", icon_grid_touch(&s, &g, 9, &page, &miss, -1), -1);
+        expect("a miss on page 1 of 2 left it unchanged", page, 0);
+
+        /* the bar: press and release over the same target act; the tile under it never does */
+        TouchState bdn = { cx, cy, true, false, true }, bup = { cx, cy, false, true, false };
+        icon_grid_touch(&s, &g, 9, &page, &bdn, ICON_GRID_NAV_EXIT);
+        expect("release over the X returns EXIT", icon_grid_touch(&s, &g, 9, &page, &bup, ICON_GRID_NAV_EXIT), ICON_GRID_NAV_EXIT);
+        icon_grid_touch(&s, &g, 9, &page, &bdn, ICON_GRID_NAV_MSG);
+        expect("release over the message returns MSG", icon_grid_touch(&s, &g, 9, &page, &bup, ICON_GRID_NAV_MSG), ICON_GRID_NAV_MSG);
+        icon_grid_touch(&s, &g, 9, &page, &bdn, ICON_GRID_NAV_EXIT);
+        expect("pressed on the X, released elsewhere: nothing", icon_grid_touch(&s, &g, 9, &page, &bup, -1), -1);
+        icon_grid_touch(&s, &g, 9, &page, &bdn, ICON_GRID_NAV_EXIT);
+        expect("pressed on the X, released over the message: nothing", icon_grid_touch(&s, &g, 9, &page, &bup, ICON_GRID_NAV_MSG), -1);
+        icon_grid_touch(&s, &g, 9, &page, &bdn, -1);
+        { TouchState xu = { gapx, gapy, false, true, false };
+          expect("pressed on a tile, released over the X: nothing", icon_grid_touch(&s, &g, 9, &page, &xu, ICON_GRID_NAV_EXIT), -1); }
+
+        /* paging: an edge band acts on the press and opens nothing; no page past the ends */
+        TouchState rb = { SCREEN_SAFE_RIGHT - 5, 400, true, false, true }, rbu = { SCREEN_SAFE_RIGHT - 5, 400, false, true, false };
+        page = 0;
+        expect("press in the right band: no tile", icon_grid_touch(&s, &g, 9, &page, &rb, -1), -1);
+        expect("  ... and it flipped to page 2", page, 1);
+        expect("  ... the release opens nothing", icon_grid_touch(&s, &g, 9, &page, &rbu, -1), -1);
+        expect("  ... and the page stays", page, 1);
+        icon_grid_touch(&s, &g, 9, &page, &rb, -1);
+        expect("no page past the last", page, 1);
+        TouchState lb = { SCREEN_SAFE_LEFT + 5, 400, true, false, true }, lbu = { SCREEN_SAFE_LEFT + 5, 400, false, true, false };
+        icon_grid_touch(&s, &g, 9, &page, &lb, -1);
+        icon_grid_touch(&s, &g, 9, &page, &lbu, -1);
+        expect("press in the left band flips back to page 1", page, 0);
+        icon_grid_touch(&s, &g, 9, &page, &lb, -1);
+        expect("no page before the first", page, 0);
+
+        /* a horizontal swipe from a tile flips the page and opens nothing */
+        icon_grid_tile_xy(&g, 4, &cx, &cy); cx += 50; cy += 50;
+        TouchState sd = { cx + 80, cy, true, false, true }, sm = { cx, cy, false, false, true }, su = { cx - 80, cy, false, true, false };
+        page = 0;
+        icon_grid_touch(&s, &g, 9, &page, &sd, -1);
+        icon_grid_touch(&s, &g, 9, &page, &sm, -1);
+        r = icon_grid_touch(&s, &g, 9, &page, &su, -1);
+        expect("a swipe opens nothing", r, -1);
+    }
 
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",
            fails, fails == 1 ? "" : "s");

@@ -18,6 +18,7 @@
 
 #include "framebuffer.h"
 #include "ui_focus.h"
+#include "touch_input.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -99,6 +100,22 @@ void icon_grid_gesture_move(IconGridGesture *s, int x, int y);
  * ICON_GRID_G_FLIP with *flip set, or ICON_GRID_G_NONE. */
 int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_now,
                                int x, int y, int page, int pages, int *flip);
+
+/* ── The whole touch handling of a home grid ─────────────────────────────────
+ * The launcher and the Control Panel home call this once per frame with that
+ * frame's TouchState, instead of each wiring the press/swipe/release rules.
+ * `count` = items, `*page` = the page shown (moved by an edge-band press or a
+ * swipe), `bar_target` = what the point is on in the top bar: top_bar_grid_target()
+ * (ICON_GRID_NAV_EXIT, ICON_GRID_NAV_MSG, or -1).  A press on the bar arms that
+ * target alone; the release acts only over it.  Zero-initialise the state.
+ * Returns the ABSOLUTE tile to open (>= 0), ICON_GRID_NAV_EXIT or ICON_GRID_NAV_MSG
+ * for a bar target released over, else -1 (nothing, or the page flipped). */
+typedef struct {
+    IconGridGesture gest;
+    int             bar;    /* the bar target pressed (ICON_GRID_NAV_*), 0 = none */
+} IconGridTouch;
+int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
+                    const TouchState *ts, int bar_target);
 
 /* Keyboard/pad movement over ABSOLUTE item indices, the launcher's model:
  * Left/Right step -1/+1 in reading order (off the end of a row onto the next,

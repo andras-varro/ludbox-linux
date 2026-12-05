@@ -95,10 +95,7 @@ static IconGrid grid;
 enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
-static bool exit_pressed;        /* the current touch went down on the X */
 static int  power_press = -1;    /* dialog button the current touch went down on */
-static IconGridGesture home_gesture;   /* the touch that went down on the grid */
-static bool msg_pressed;         /* the current touch went down on the status message */
 /* Returned by handle_touch() and handle_gamepad_input() for "open the page that
  * fixes the shown message"; -2 is the exit X, so this is -3. */
 #define TOUCH_MESSAGE   (-3)
@@ -158,11 +155,6 @@ static void compute_grid_layout(Launcher *l) {
     top_bar_layout(&l->bar);
     top_bar_receipt(&l->bar, "launcher");
     icon_grid_layout(&grid, &l->fb, TOP_BAR_GRID_RESERVE, "launcher");
-}
-
-/* The bar's message, as a tap target: its text plus padding, full bar height. */
-static bool message_hit(const Launcher *l, int x, int y) {
-    return l->msg && top_bar_hit(&l->bar.L, x, y) == TB_MSG;
 }
 
 /* Re-read the bar's inputs if a second has passed.  Returns true when what
@@ -402,55 +394,16 @@ static void draw_launcher(Launcher *l) {
 /*  Touch handling                                                         */
 /* ════════════════════════════════════════════════════════════════════════ */
 
-/* The tile under (x,y) on the shown page, as an absolute index, or -1. */
-static int tile_at(Launcher *l, int x, int y) {
-    int start = l->current_page * grid.per_page;
-    int count = l->app_count - start;
-    if (count > grid.per_page) count = grid.per_page;
-    int i = icon_grid_hit(&grid, count, x, y);
-    return i >= 0 ? start + i : -1;
-}
-
 /* A tile acts on RELEASE, and only over the tile it went down on, as on the
- * Control Panel home — so a finger can slide off to abort, and the child app
- * starts with no finger on the panel.  The X is checked first (it sits inside
- * the right page band); the page-flip bands act on the press.
+ * Control Panel home; the whole gesture is icon_grid_touch().
  *  Returns:  >= 0   app index to launch
  *            -1     nothing (a page flip included)
  *            -2     the exit X, released over it
  *            TOUCH_MESSAGE  the bar's message, released over it */
+static IconGridTouch home_touch;
 static int handle_touch(Launcher *l, const TouchState *ts) {
-    if (ts->pressed) {
-        exit_pressed  = top_bar_hit(&l->bar.L, ts->x, ts->y) == TB_EXIT;
-        msg_pressed   = !exit_pressed && message_hit(l, ts->x, ts->y);
-        int tile      = (exit_pressed || msg_pressed) ? -1 : tile_at(l, ts->x, ts->y);
-        home_gesture.armed = false;
-        if (!exit_pressed && !msg_pressed) {
-            int flip = tile >= 0 ? 0 : icon_grid_page_hit(ts->x, l->current_page,
-                                                          l->total_pages);
-            if (flip) l->current_page += flip;      /* an edge band, on the press */
-            else icon_grid_gesture_press(&home_gesture, tile, ts->x, ts->y);
-        }
-    }
-    /* A swipe is latched while the finger is down, so a release that lands
-     * back on the tile still does not launch it. */
-    if (ts->held || ts->released) icon_grid_gesture_move(&home_gesture, ts->x, ts->y);
-    /* No else: a quick tap delivers press and release in the same poll. */
-    if (!ts->released) return -1;
-    if (msg_pressed) {                 /* released over it, as a tile is */
-        msg_pressed = false;
-        return message_hit(l, ts->x, ts->y) ? TOUCH_MESSAGE : -1;
-    }
-    if (exit_pressed) {
-        exit_pressed = false;
-        return top_bar_hit(&l->bar.L, ts->x, ts->y) == TB_EXIT ? -2 : -1;
-    }
-    int flip = 0;
-    int r = icon_grid_gesture_release(&home_gesture, &grid, tile_at(l, ts->x, ts->y),
-                                      ts->x, ts->y, l->current_page, l->total_pages,
-                                      &flip);
-    if (r == ICON_GRID_G_FLIP) l->current_page += flip;
-    return r >= 0 ? r : -1;
+    return icon_grid_touch(&home_touch, &grid, l->app_count, &l->current_page, ts,
+                           top_bar_grid_target(&l->bar.L, ts->x, ts->y));
 }
 
 /* ════════════════════════════════════════════════════════════════════════ */
