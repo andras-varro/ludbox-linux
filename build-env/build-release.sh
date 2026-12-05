@@ -115,7 +115,7 @@ stage_image() {
 pi_kernel() {
     log "kernel-$1: kernel/rpi4/build-image.sh --board $1"
     rm -rf "$OUT/kernel-$1"
-    bash kernel/rpi4/build-image.sh --board "$1" --work "/build/rw-kbuild-73/$1" \
+    bash kernel/rpi4/build-image.sh --board "$1" ${ARCA_KERNEL_TEST_TAG:+--test-tag "$ARCA_KERNEL_TEST_TAG"} --work "/build/rw-kbuild-73/$1" \
         --dl /build/br-dl/linux-rpi --out "$OUT/kernel-$1"
     # build/ and source/ are dangling outside the work tree, the image builder drops them, and a Windows copy-out cannot create symlinks
     find "$OUT/kernel-$1/modules" -type l -delete

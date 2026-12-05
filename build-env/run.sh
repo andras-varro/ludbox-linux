@@ -99,7 +99,7 @@ fi
 ARGS=(--name "$CID" --hostname build ${PRIV[@]+"${PRIV[@]}"}
       -v arca-src:/build/src -v arca-dl:/build/br-dl -v arca-br:/build/br-rw
       -v arca-kb:/build/rw-kbuild-73 -v arca-sv:/build/sv-cache -v arca-retro:/build/retro-build -v arca-out:/build/out
-      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" ${TAG:+-e "ARCA_RELEASE_TAG=$TAG"} -e "GIT_LFS_SKIP_SMUDGE=1")
+      -v "$(win "$WORK"):/in:ro" -e "ARCA_COMMIT=$SHA" ${TAG:+-e "ARCA_RELEASE_TAG=$TAG"} -e "GIT_LFS_SKIP_SMUDGE=1" ${ARCA_KERNEL_TEST_TAG:+-e "ARCA_KERNEL_TEST_TAG=$ARCA_KERNEL_TEST_TAG"})
 if [ -n "$DENY" ]; then ARGS+=(-v "$(win "$DENY"):/build/.config/arca/leak-deny.txt:ro"); fi
 if [ -n "$KEY" ]; then
     ARGS+=(-v "$(win "$KEY"):/in-key/update-signing.pem:ro" -e "ARCA_UPDATE_SIGNING_KEY=/in-key/update-signing.pem")
