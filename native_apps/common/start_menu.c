@@ -487,8 +487,9 @@ int start_menu_step(StartMenu *m, const InputState *in, int tx, int ty, bool tou
         int  dir = edge[BTN_ID_UP] ? BTN_ID_UP : edge[BTN_ID_DOWN] ? BTN_ID_DOWN
                  : edge[BTN_ID_LEFT] ? BTN_ID_LEFT : edge[BTN_ID_RIGHT] ? BTN_ID_RIGHT : -1;
         /* PAUSE is Escape on a keyboard: back, as in the launcher and the
-         * control panel — it once activated the selection, so Esc started. */
-        if (edge[BTN_ID_BACK] || edge[BTN_ID_PAUSE]) {
+         * control panel — it once activated the selection, so Esc started.
+         * CANCEL is pad B: back, as in the Control Panel. */
+        if (edge[BTN_ID_BACK] || edge[BTN_ID_PAUSE] || edge[BTN_ID_CANCEL]) {
             result = SM_EXIT;
         } else if ((act || dir >= 0) && !m->shown) {
             m->shown = true;

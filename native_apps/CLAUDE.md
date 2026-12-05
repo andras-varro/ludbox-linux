@@ -77,7 +77,7 @@ be split per line by the caller — `sm_draw_block()` in `start_menu.c` does thi
 The game draws nothing of its own on the start menu (`common/start_menu.h`): `start_menu_draw()` lays out and draws
 the entries, `start_menu_draw_scores_page(fb, title, table)` the one scores page (attract and game over share it), and
 `start_menu_set_warning()` adds the amber "needs a controller and none is connected" block (`'\n'`-split by `sm_draw_block`,
-the one splitter). PAUSE (Esc / pad Start) exits like BACK; `start_menu_reopen(m, now)` returns to the menu from a game.
+the one splitter). PAUSE (Esc / pad Start) and CANCEL (pad B) exit like BACK; `start_menu_reopen(m, now)` returns to the menu from a game.
 In every game, pause EXIT / BACK return to the start menu; only the menu's EXIT leaves for the launcher.
 **No game draws an on-screen menu or exit button: two fingers held 1 s pause it** (`touch_set_hide_multi` after init,
 `touch_take_two_finger_hold` each frame into the pad pause, `two_finger_hint_draw(fb, ms, touch_present(&touch))` last while playing, which draws nothing on a unit without touch; a change-only redraw forces `TWO_FINGER_HINT_MS` + 100 ms; ref. `snake.c`).

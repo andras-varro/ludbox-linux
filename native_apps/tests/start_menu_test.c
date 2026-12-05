@@ -223,6 +223,7 @@ static void group_choice(void)
     check(press(&m, BTN_ID_BACK, 1, T0 + 70) == SM_EXIT, "BACK returns SM_EXIT");
     /* Escape is PAUSE: the launcher's rule, back — never "activate START" */
     check(press(&m, BTN_ID_PAUSE, 1, T0 + 75) == SM_EXIT, "PAUSE (Escape / Start) returns SM_EXIT");
+    check(press(&m, BTN_ID_CANCEL, 1, T0 + 77) == SM_EXIT, "CANCEL (pad B) returns SM_EXIT, back as in the Control Panel");
     check(touch(&m, cx(&m, c), cy(&m, c), cx(&m, c), cy(&m, c), T0 + 80) == SM_NONE
           && start_menu_value(&m, c) == 1, "a tap on a CHOICE cycles it");
 }
