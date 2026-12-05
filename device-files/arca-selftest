@@ -3,15 +3,16 @@
 # and run by `arca-update trialtest` after the trial boot. No SSH. Prints ONE last line (the reason)
 # and exits 0 (pass) or 1 (fail); arca-update records both in the trial state.
 # Checks: the launcher (app_launcher) appears and keeps its pid for the whole window (no respawn);
-# /dev/fb0; one /dev/input/event*; no Oops/BUG:/Kernel panic in dmesg; MemAvailable above a floor;
+# /dev/fb0; no Oops/BUG:/Kernel panic in dmesg; MemAvailable above a floor;
 # CPU not pinned (idle under 5% over the whole window); a sound device only when the unit had one
-# before the update (ARCA_SELFTEST_HADSOUND=yes), otherwise a missing one is a warning.
+# before the update (ARCA_SELFTEST_HADSOUND=yes), otherwise a missing one is a warning; the same for an input device
+# (/dev/input/event*, ARCA_SELFTEST_HADINPUT=yes): a unit with nothing attached passes.
 # Test hooks (env): ARCA_SELFTEST_DURATION, _INTERVAL, _WAIT (seconds), _DEV, _PIDOF, _DMESG,
-# _MEMINFO, _STATCMD, _MINKB, _HADSOUND.
+# _MEMINFO, _STATCMD, _MINKB, _HADSOUND, _HADINPUT.
 DUR="${ARCA_SELFTEST_DURATION:-60}"; IV="${ARCA_SELFTEST_INTERVAL:-5}"; WAIT="${ARCA_SELFTEST_WAIT:-120}"
 DEV="${ARCA_SELFTEST_DEV:-/dev}"; PIDOF="${ARCA_SELFTEST_PIDOF:-pidof}"; DMESG="${ARCA_SELFTEST_DMESG:-dmesg}"
 MEMINFO="${ARCA_SELFTEST_MEMINFO:-/proc/meminfo}"; STATCMD="${ARCA_SELFTEST_STATCMD:-cat /proc/stat}"
-MINKB="${ARCA_SELFTEST_MINKB:-24576}"; HAD="${ARCA_SELFTEST_HADSOUND:-no}"
+MINKB="${ARCA_SELFTEST_MINKB:-24576}"; HAD="${ARCA_SELFTEST_HADSOUND:-no}"; HADIN="${ARCA_SELFTEST_HADINPUT:-no}"
 
 bad() { echo "$1"; exit 1; }
 launcher_pid() { $PIDOF app_launcher 2>/dev/null | awk '{print $1}'; }
@@ -19,7 +20,7 @@ cpu_sample() { $STATCMD | awk '/^cpu /{t = 0; for (i = 2; i <= 9; i++) t += $i; 
 
 check_system() {
     [ -e "$DEV/fb0" ] || bad "no /dev/fb0"
-    ls "$DEV"/input/event* >/dev/null 2>&1 || bad "no /dev/input/event*"
+    ls "$DEV"/input/event* >/dev/null 2>&1 || [ "$HADIN" != yes ] || bad "the input device that was there before the update is gone (no /dev/input/event*)"
     if $DMESG 2>/dev/null | grep -Eq 'Oops|BUG:|Kernel panic'; then bad "the kernel log has an Oops, BUG: or Kernel panic line"; fi
     kb=$(awk '/^MemAvailable:/ {print $2}' "$MEMINFO" 2>/dev/null)
     if [ -n "$kb" ] && [ "$kb" -lt "$MINKB" ]; then bad "only $((kb / 1024)) MB available, floor $((MINKB / 1024)) MB"; fi
@@ -50,5 +51,6 @@ if [ "$dt" -gt 0 ]; then
 fi
 warn=""
 ls "$DEV"/snd/pcmC* >/dev/null 2>&1 || { [ "$HAD" = yes ] && bad "the sound device that was there before the update is gone"; warn=" (warning: no sound device)"; }
-echo "launcher stable for ${DUR}s, fb0 and input present, cpu idle ${idle}%${warn}"
+ls "$DEV"/input/event* >/dev/null 2>&1 || warn="$warn (warning: no input device)"
+echo "launcher stable for ${DUR}s, fb0 present, cpu idle ${idle}%${warn}"
 exit 0

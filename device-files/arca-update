@@ -26,7 +26,7 @@
 # (/opt/arca/update-trial): state (installing|pending|trial-passed|kept|reverted|revert-failed),
 # message (one line), revert-notice (one sentence, present only after a rollback; the launcher
 # shows it once and deletes it), shadow/ (copy of every file the update overwrote or removed),
-# shadowed.list, added.list, boots, had-sound, selftest.sh (shipped in the asset). Commands:
+# shadowed.list, added.list, boots, had-sound, had-input, selftest.sh (shipped in the asset). Commands:
 #   boot      early-boot hook (/etc/init.d/arca-trial, rcS.d): first boot after the apply = the trial
 #             boot (starts `trialtest` detached); any later boot while not kept = rollback + reboot
 #   trialtest runs update/selftest.sh (no SSH): pass -> trial-passed, fail -> rollback + reboot
@@ -141,7 +141,7 @@ trial_set() {   # trial_set STATE MESSAGE
     printf '%s\n' "$2" > "$TRIAL/message"
     printf '%s\n' "$1" > "$TRIAL/state.tmp" && mv "$TRIAL/state.tmp" "$TRIAL/state"
 }
-trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL"/kernel.*; }
+trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/had-input" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL"/kernel.*; }
 
 # ---- kernel part of an update -------------------------------------------------------------
 # The asset may carry one kernel part per model: update/kernel-<model>/ (model rpi3, rpi4 or rw20) with KERNEL (the release string,
@@ -322,6 +322,7 @@ trial_prepare() {
     rm -f "$TRIAL/targets.list"
     if [ -f "$APPLIED" ]; then cp "$APPLIED" "$TRIAL/applied.old"; fi
     if ls "$DEVDIR"/snd/pcmC* >/dev/null 2>&1; then echo yes; else echo no; fi > "$TRIAL/had-sound"
+    if ls "$DEVDIR"/input/event* >/dev/null 2>&1; then echo yes; else echo no; fi > "$TRIAL/had-input"
 }
 
 # trial_restore: shadow back byte-identical (copy beside, then rename: the running script may be one of them), added files gone.
@@ -376,7 +377,8 @@ cmd_boot() {
 cmd_trialtest() {
     [ "$(trial_state)" = pending ] || exit 0
     [ -n "${ARCA_SELFTEST_HADSOUND:-}" ] || ARCA_SELFTEST_HADSOUND=$(cat "$TRIAL/had-sound" 2>/dev/null)
-    export ARCA_SELFTEST_HADSOUND
+    [ -n "${ARCA_SELFTEST_HADINPUT:-}" ] || ARCA_SELFTEST_HADINPUT=$(cat "$TRIAL/had-input" 2>/dev/null)
+    export ARCA_SELFTEST_HADSOUND ARCA_SELFTEST_HADINPUT
     sh "$TRIAL/selftest.sh" > "$TRIAL/selftest.out" 2>&1; rc=$?
     reason=$(tail -n 1 "$TRIAL/selftest.out" | tr -d '\r')
     if [ "$rc" -eq 0 ]; then

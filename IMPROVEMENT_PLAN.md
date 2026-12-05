@@ -75,7 +75,8 @@ Operator 2026-12-04, three more parts, in this order:
    `build-env/run.sh --key` cannot yet make a signed asset; and a hybrid-signed update has not been tried on a device.
    Measured 2026-12-05 on a Pi 3 (side-load of the Docker-built, hybrid-signed Pi asset): both signatures verified, the
    install and the trial reboot ran, and the self-test reverted it with "no /dev/input/event*" because no keyboard, pad or
-   touch was attached. Open, operator question: is a unit with no input device healthy (make the input check optional)?
+   touch was attached. Operator ruling the same day: a missing input device fails only if the unit had one before the
+   update, otherwise it is a warning (now in `arca-selftest`, like sound); not yet re-run on a device.
 4. **Side-loading for testing:** apply a signed update from a USB stick (`usb0/update`) and from one fixed directory on
    the device, through the same verify-backup-install path as a download.
 

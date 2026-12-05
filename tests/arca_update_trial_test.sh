@@ -57,6 +57,7 @@ cmp -s "$T/trial/shadow/opt/x/file" "$T/orig.file"; ok $? "a: the overwritten fi
 grep -qx /opt/x/added "$T/trial/added.list" && ! grep -qx /opt/x/file "$T/trial/added.list" && grep -qx /opt/x/file "$T/trial/shadowed.list"; ok $? "a: added.list names only the new file, shadowed.list the old one"
 [ "$(tstate)" = pending ] && [ "$(reboots)" -eq 1 ]; ok $? "a: state pending and one reboot"
 run status | grep -qx 'trial=pending'; ok $? "a: status shows trial=pending"
+[ "$(cat "$T/trial/had-input" 2>/dev/null)" = no ]; ok $? "a: had-input records that the unit had no input device before the update"
 # (g) a second apply during the trial
 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 10 ] && [ "$(cat "$T/inst/opt/x/file")" = new ] && [ "$(tstate)" = pending ]; ok $? "g: a second apply during a trial exits 10 and changes nothing"
 # (b) revert
@@ -128,5 +129,7 @@ printf 'MemAvailable:  1000 kB\n' > "$D/mem"; selftest; rc=$?; [ "$rc" -eq 1 ] &
 selftest; rc=$?; [ "$rc" -eq 0 ]; ok $? "h: control: the same fakes pass again once restored"
 rm -rf "${D:?}/dev/snd"; selftest ARCA_SELFTEST_HADSOUND=yes; rc=$?; [ "$rc" -eq 1 ]; ok $? "h: a sound device that was there before and is gone fails"
 selftest; rc=$?; [ "$rc" -eq 0 ] && grep -q warning "$T/st.out"; ok $? "h: no sound device on a unit that never had one is a warning"
+rm -f "$D/dev/input/event0"; selftest ARCA_SELFTEST_HADINPUT=yes; rc=$?; [ "$rc" -eq 1 ] && grep -q 'input' "$T/st.out"; ok $? "h: an input device that was there before and is gone fails"
+selftest; rc=$?; [ "$rc" -eq 0 ] && tail -n 1 "$T/st.out" | grep -q 'warning: no input device'; ok $? "h: no input device on a unit that never had one is a warning"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_trial_test: PASS"; else echo "arca_update_trial_test: $fail FAILED"; exit 1; fi
