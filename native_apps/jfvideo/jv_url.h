@@ -6,11 +6,11 @@
  * The generic half (encoding, ids, views, scope, session id) is jf_shared/jf_url.h.
  *
  * Burn-in subtitles (SubtitleMethod=Encode) switch the server's output to
- * mpeg2video, which pl_mpeg cannot decode, so subtitles are fetched as SRT
+ * mpeg2video, which the MPEG-1 decoder cannot handle, so subtitles are fetched as SRT
  * and drawn on the device; the first SRT fetch per item can take ~110 s
  * (the server extracts every embedded track) [measured, Jellyfin 12.1], so it
- * is asynchronous and playback starts without subtitles.  The RW20 decodes the
- * same MPEG-1/MP2 stream with libavcodec (vid_dec_lavc); the Pi non-hw path still uses pl_mpeg.
+ * is asynchronous and playback starts without subtitles.  The libavcodec path decodes the
+ * same MPEG-1/MP2 stream (vid_dec_lavc).
  *
  * The token is NOT here: it travels only in the Authorization header, and the
  * server refuses it in a query.  The DeviceId in a stream URL names the device
@@ -24,24 +24,17 @@
 
 #include "jf_url.h"
 
-#define JV_STREAM_MAX_W   800   /**< widest picture asked of the server on the RW20 (libavcodec mpeg1video decodes 800x450 in 7-10 ms per frame on the RW20 [measured]); the Pi asks more, see jv_stream_limits() */
+#define JV_STREAM_MAX_W   800   /**< widest picture asked of the server on the RW20 (libavcodec mpeg1video decodes 800x450 in 7-10 ms per frame on the RW20 [measured]) */
 #define JV_STREAM_MIN_W    64
 #define JV_STREAM_H       480   /**< maxHeight; the width limit decides for 16:9 */
 #define JV_STREAM_VBITRATE 2500000   /**< the RW20 rate measured with the 800x450 decode [measured] */
-#define JV_STREAM_PI_MAX_W 1280   /**< Raspberry Pi 4/400: pl_mpeg decodes 1280x720 at ~120 fps (measured), 74 with the YUV->RGB step */
+#define JV_STREAM_PI_MAX_W 1280   /**< ceiling jv_path_stream() accepts (the old Pi 4 software tier: 1280x720 at 4 Mbit) */
 #define JV_STREAM_PI_H     720
 #define JV_STREAM_PI_VBITRATE 4000000
-#define JV_STREAM_PI3_MAX_W 800   /**< Raspberry Pi 3: pl_mpeg 800x480 at ~107 fps, 59 with the YUV->RGB step; 1280x720 only 26 (measured) */
-#define JV_STREAM_PI3_H     480
-#define JV_STREAM_PI3_VBITRATE 2000000
 
-/** Which decoder budget applies: the RW20, a Pi 4/400, a Pi 3. */
-enum { JV_TIER_RW20 = 0, JV_TIER_PI4 = 1, JV_TIER_PI3 = 2 };
 
-/** The three limits of the stream request.  Runtime values because the board decides: the RW20 asks 800x480 at 2.5 Mbit/s. */
+/** The three limits of the stream request (max width, max height, video bit/s). */
 typedef struct { int max_w, max_h, vbitrate; } JvStreamLimits;
-/** The limits for the decoder tier (JV_TIER_*; any other value = RW20).  Pure. */
-JvStreamLimits jv_stream_limits(int tier);
 
 /* The hardware tier: the board's H.264 decoder takes H.264 in TS, stereo 48 kHz MP2 audio, up to 1920x1080 at 8 Mbit. */
 #define JV_STREAM_HW_MAX_W 1920
@@ -78,7 +71,7 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id);
 
 /**
  * The MPEG-1 + MP2 program stream.  `channels` 1 or 2 (anything else is 1), `rate` the mix bus rate in Hz
- * (8000..48000), `max_w` JV_STREAM_MIN_W..JV_STREAM_PI_MAX_W, `max_h` 1..JV_STREAM_PI_H, `vbitrate` 1..JV_STREAM_PI_VBITRATE (take them from jv_stream_limits()), `audio_index` the server's stream index (<0 leaves it out
+ * (8000..48000), `max_w` JV_STREAM_MIN_W..JV_STREAM_PI_MAX_W, `max_h` 1..JV_STREAM_PI_H, `vbitrate` 1..JV_STREAM_PI_VBITRATE (take them from jv_stream_request()), `audio_index` the server's stream index (<0 leaves it out
  * and the server picks), `start_ms` >= 0 (0 leaves StartTimeTicks out), `session_id` 32 hex from jf_session_id()
  * and fresh for every request, `device_id` non-empty.
  */

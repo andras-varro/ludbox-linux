@@ -18,7 +18,7 @@
 #include "http.h"
 #include "utf8.h"
 #include "vid_clock.h"
-#include "vid_dec.h"
+#include "vid_dec_types.h"
 #include "vid_dec_hw.h"
 #include "vid_dec_lavc.h"
 #include "vid_level.h"
@@ -28,7 +28,6 @@
 
 #define VBUF_FRAMES   1024
 #define VOICE_TOTAL   (1L << 30)
-#define FRAME_SLOTS   16
 #define PCM_FRAMES    (1u << 17)
 #define SUB_CAP       (2u * 1024 * 1024)
 #define STATS_MS      10000
@@ -44,10 +43,10 @@ struct VidPlayer {
     Audio *audio; bool audio_ok; Framebuffer *fb; Logger *log;
     VidPlayerCfg cfg;
     bool on, paused;
-    int fd, dec_fd, relay_w;                 /* stream; what vid_dec reads; relay pipe write end (-1: none) */
+    int fd, dec_fd, relay_w;                 /* stream; what the decoder reads; relay pipe write end (-1: none) */
     pthread_t th, relay_th; bool th_up, relay_up;
     atomic_int stop, ready, done, result;    /* ready: rings built; done: thread over; result: vid_dec_run's */
-    VidDec *dec; VidDecHw *dhw; VidDecLavc *dlv; VidDecInfo info; VidFrameRing fr; VidPcmRing pr; VidLevel lvl;
+    VidDecHw *dhw; VidDecLavc *dlv; VidDecInfo info; VidFrameRing fr; VidPcmRing pr; VidLevel lvl;
     int16_t vbuf[VBUF_FRAMES * 2]; int slot; uint32_t gen; bool voice, fill_on, base_set; double base_pts;
     long long padded; unsigned underruns;
     VidClock clk; bool clk_on; double first_pts; bool first_set; double mono0; double wait_s; bool wait_set;
@@ -119,7 +118,7 @@ static void pcm_cb(void *u, const float *in, int frames, int16_t *out) { vid_lev
 
 static const VidDecStats *dec_stats(const VidPlayer *p) {
     if (p->dlv) return vid_dec_lavc_stats(p->dlv);
-    return p->dhw ? vid_dec_hw_stats(p->dhw) : vid_dec_stats(p->dec);
+    return vid_dec_hw_stats(p->dhw);
 }
 
 static void *dec_main(void *arg)
@@ -161,26 +160,13 @@ static void *dec_main(void *arg)
                 if (p->log) LOG_INFO(p->log, "player: lavc run returned %d", rc);
             } else if (p->log) LOG_ERROR(p->log, "player: ring init failed (%dx%d)", p->info.w, p->info.h);
         }
-    } else if (vid_dec_open(&p->dec, p->dec_fd, &p->stop) == 0) {
-        p->info = *vid_dec_info(p->dec);
-        int nch = p->cfg.channels == 2 ? 2 : 1;
-        int rate = p->info.audio_rate > 0 ? p->info.audio_rate : 44100;
-        if (vid_fring_init(&p->fr, FRAME_SLOTS, p->info.w, p->info.h) == 0 &&
-            vid_pring_init(&p->pr, PCM_FRAMES, nch, rate) == 0) {
-            vid_level_init(&p->lvl, rate, nch);
-            vid_level_set(&p->lvl, p->cfg.agc, 6.0f);
-            vid_clock_init(&p->clk, rate);
-            VidDecCfg dc = { .out_channels = nch, .pcm_cb = pcm_cb, .user = &p->lvl, .pcm_target_s = 1.0 };
-            atomic_store_explicit(&p->ready, 1, memory_order_release);
-            rc = vid_dec_run(p->dec, &p->fr, &p->pr, &dc);
-        }
     }
     atomic_store(&p->result, rc);
     atomic_store_explicit(&p->done, 1, memory_order_release);
     return NULL;
 }
 
-/* TLS: vid_dec reads the raw fd, so decrypt here and hand it a pipe */
+/* TLS: the decoder reads the raw fd, so decrypt here and hand it a pipe */
 static void *relay_main(void *arg)
 {
     VidPlayer *p = arg;
@@ -438,7 +424,6 @@ void vid_player_stop(VidPlayer *p)
     if (p->th_up) pthread_join(p->th, NULL);
     if (p->relay_up) pthread_join(p->relay_th, NULL);
     p->th_up = p->relay_up = false;
-    if (p->dec) { vid_dec_close(p->dec); p->dec = NULL; }
     if (p->dhw) { vid_dec_hw_close(p->dhw); p->dhw = NULL; }
     if (p->dlv) { vid_dec_lavc_close(p->dlv); p->dlv = NULL; }
     if (atomic_load(&p->ready)) { vid_fring_free(&p->fr); vid_pring_free(&p->pr); }

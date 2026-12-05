@@ -5,7 +5,7 @@
  *   1. decoded pictures into free frame slots (sws_scale straight into the slot; the decoder is only fed when a slot is free)
  *   2. MP2 into PCM while the PCM ring holds less than the target (mono = (L+R)/2, cfg->pcm_cb or a clamp)
  *   3. the fd into the demuxer while BOTH packet queues are below their caps
- * Step 3 is independent of 1-2, so a skewed interleave only grows one queue (the MPEG-1 path of vid_dec.c stalled because
+ * Step 3 is independent of 1-2, so a skewed interleave only grows one queue (the old pl_mpeg MPEG-1 path stalled because
  * decoding audio was what drove its demuxer).  av_read_frame() is only called when the avio buffer holds bytes or the fd
  * is readable (or the last call yielded a packet, which may have left more in the demuxer), and the avio read callback
  * polls the fd in 100 ms slices that look at *stop, so a stall ends within that.
@@ -17,7 +17,7 @@
  * decoders to learn width, height, pixel format, frame rate and audio rate.  Those decoders are discarded and fresh ones
  * start from the queue head in run(), so no picture or audio frame is lost.
  *
- * Times: like pl_mpeg and vid_dec_hw.c, every pts is made relative to the first video packet that carries one (seconds);
+ * Times: like vid_dec_hw.c, every pts is made relative to the first video packet that carries one (seconds);
  * audio uses the same base.  Audio frames take the pts of the packet they came from when it has one, and advance by
  * samples / rate otherwise.
  */

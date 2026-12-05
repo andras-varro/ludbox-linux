@@ -97,17 +97,6 @@ int jv_path_detail(char *out, size_t cap, const char *uid, const char *id)
     return fin(snprintf(out, cap, "/Users/%s/Items/%s?Fields=People,Overview,Genres,MediaSources", uid, id), cap);
 }
 
-JvStreamLimits jv_stream_limits(int tier)
-{
-    JvStreamLimits l = { JV_STREAM_MAX_W, JV_STREAM_H, JV_STREAM_VBITRATE };
-    if (tier == JV_TIER_PI4) {
-        l.max_w = JV_STREAM_PI_MAX_W; l.max_h = JV_STREAM_PI_H; l.vbitrate = JV_STREAM_PI_VBITRATE;
-    } else if (tier == JV_TIER_PI3) {
-        l.max_w = JV_STREAM_PI3_MAX_W; l.max_h = JV_STREAM_PI3_H; l.vbitrate = JV_STREAM_PI3_VBITRATE;
-    }
-    return l;
-}
-
 JvStreamLimits jv_stream_limits_hw(int surface_w, int surface_h)
 {
     JvStreamLimits l = { surface_w > JV_STREAM_HW_MAX_W ? JV_STREAM_HW_MAX_W : surface_w,
@@ -124,7 +113,7 @@ JvDecoder jv_decoder_choose(int m2m_h264_present)
 JvStreamLimits jv_stream_request(JvDecoder dec, int screen_w, int screen_h)
 {
     if (dec == JV_DEC_HW) return jv_stream_limits_hw(screen_w < JV_STREAM_MIN_W ? JV_STREAM_MIN_W : screen_w, screen_h < 1 ? 1 : screen_h);
-    JvStreamLimits l = jv_stream_limits(JV_TIER_RW20);   /* the libavcodec ceiling: 800x480 at 2.5M */
+    JvStreamLimits l = { JV_STREAM_MAX_W, JV_STREAM_H, JV_STREAM_VBITRATE };   /* the libavcodec ceiling: 800x480 at 2.5M */
     int w = screen_w < JV_STREAM_MIN_W ? JV_STREAM_MIN_W : screen_w, h = screen_h < 1 ? 1 : screen_h;
     if (w >= l.max_w && h >= l.max_h) return l;
     if (w > l.max_w) w = l.max_w;

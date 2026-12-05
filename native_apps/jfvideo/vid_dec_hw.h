@@ -4,7 +4,7 @@
  * (vid_v4l2, BGR4 = the framebuffer's XRGB8888) and the audio with pl_mpeg's plm_audio, and fills an XRGB frame ring
  * (vid_fring_init_fmt(.., VID_FMT_XRGB)) and the PCM ring of vid_ring.h.
  *
- * Same shape and contract as vid_dec.h (open learns the picture size before the caller sizes the rings; run on its own
+ * Same shape and contract as vid_dec_lavc.h (open learns the picture size before the caller sizes the rings; run on its own
  * thread; stop within 250 ms; the fd is not closed here) and the same info / config / counter types.  The demuxer is
  * separate from both decoders, so audio never drives the reading of video: every elementary stream has its own bounded
  * queue and the fd is read while both are below their caps.
@@ -13,7 +13,7 @@
 #define ARCA_VID_DEC_HW_H
 
 #include <stdatomic.h>
-#include "vid_dec.h"
+#include "vid_dec_types.h"
 
 typedef struct VidDecHw VidDecHw;
 

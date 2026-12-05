@@ -1,7 +1,7 @@
 /*
  * vid_player.h — the video player of Ludkino: decoder thread, mix-bus voice, clock, picture and subtitles.
  * One long-lived object; start() hands it a stream fd, tick() runs on the main thread once per loop AFTER
- * audio_pump().  The decoder is vid_dec (pl_mpeg), vid_dec_hw (Pi hardware) or vid_dec_lavc (RW20, FFmpeg) on its
+ * audio_pump().  The decoder is vid_dec_hw (V4L2 hardware) or vid_dec_lavc (libavcodec) on its
  * own nice+5 thread (never RT); a TLS stream is relayed through a pipe because the decoders read the raw fd.  Landscape only.
  */
 #ifndef ARCA_VID_PLAYER_H
@@ -22,7 +22,7 @@ typedef struct {
     long start_ms;        /**< media time of the stream's first picture */
     int  sub_scale;       /**< 2 or 3 */
     bool hw;              /**< the stream is H.264/TS: decode on the hardware decoder (vid_dec_hw), XRGB frames */
-    bool lavc;            /**< the stream is an MPEG-1/MP2 program stream on the RW20: decode with vid_dec_lavc (libavcodec), XRGB frames */
+    bool lavc;            /**< the stream is an MPEG-1/MP2 program stream: decode with vid_dec_lavc (libavcodec), XRGB frames */
 } VidPlayerCfg;
 
 VidPlayer *vid_player_new(Audio *audio, bool audio_ok, Framebuffer *fb, Logger *log);

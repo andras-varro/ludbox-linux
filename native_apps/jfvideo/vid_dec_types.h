@@ -1,31 +1,18 @@
 /*
- * vid_dec.h — the decoder thread of the video player as a library: reads an
- * MPEG-PS byte stream from a file descriptor, decodes it with pl_mpeg, and fills
- * the two rings of vid_ring.h (YUV frame slots, s16 PCM with a pts per block).
- *
- * Two phases, so the caller learns the picture size before it sizes the rings:
- *   vid_dec_open()  creates the buffer and pl_mpeg and waits for the stream headers
- *   vid_dec_info()  w, h, fps, audio rate
- *   vid_dec_run()   the loop; returns at EOF, on stop, or on error
- * The caller runs vid_dec_run() on its own thread (nice +5 there, never RT) and
- * is the rings' consumer.  Nothing here calls audio_*, fb_* or the logger: the
+ * vid_dec_types.h — the types the decoder back ends of the video player share
+ * (vid_dec_hw, vid_dec_lavc): what a decoder reports about the stream (VidDecInfo),
+ * how it is configured (VidDecCfg), and its counters (VidDecStats).  A decoder
+ * thread reads a byte stream from a file descriptor and fills the two rings of
+ * vid_ring.h (frame slots, s16 PCM with a pts per block); the caller is the
+ * rings' consumer.  Nothing in a decoder calls audio_*, fb_* or the logger: the
  * counters are atomics and the caller logs them.
- *
- * Stop: store 1 to *stop (release).  The fd is polled in 100 ms slices that look
- * at the flag, so a blocked read ends within that, and the loop looks at it on
- * every iteration, so vid_dec_run() returns well inside 250 ms even when the
- * rings are full and nobody drains them.  The fd is not closed here.
  */
-#ifndef ARCA_VID_DEC_H
-#define ARCA_VID_DEC_H
+#ifndef ARCA_VID_DEC_TYPES_H
+#define ARCA_VID_DEC_TYPES_H
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include "vid_ring.h"
-
-/** Default cap on the bytes one plm_decode_audio() may demux (MPEG-PS from Jellyfin carries audio ~10 s of video late). */
-#define VID_DEC_CHASE_BYTES (256 * 1024)
-
-typedef struct VidDec VidDec;
 
 typedef struct {
     int    w, h;             /**< picture size                                  */
@@ -41,9 +28,6 @@ typedef struct {
     void (*pcm_cb)(void *user, const float *in, int frames, int16_t *out);
     void  *user;
     double pcm_target_s;     /**< keep this much PCM queued (0: 1.0 s)          */
-    /** Most bytes one audio chase may demux before control returns to the loop
-     *  (0: VID_DEC_CHASE_BYTES).  See vid_dec_run(). */
-    long   audio_chase_bytes;
 } VidDecCfg;
 
 /** Counters, written by the decoder thread, readable from any thread. */
@@ -59,18 +43,10 @@ typedef struct {
     _Atomic long dbg_gap_pcm_ms;   /**< at that gap: PCM ring fill               */
     _Atomic long dbg_gap_abl;      /**< at that gap: audio blocks decoded in it  */
     _Atomic long dbg_gap_rd_kb;    /**< at that gap: KB read in it               */
-    _Atomic long dbg_vbuf_max_kb;  /**< largest pl_mpeg video buffer backlog     */
+    _Atomic long dbg_vbuf_max_kb;  /**< largest video queue ahead of the decoder */
     _Atomic long dbg_rd_gap_max_kb; /**< most KB read from the fd between two video commits (deterministic) */
 } VidDecStats;
 
 enum { VID_DEC_OPEN, VID_DEC_RUNNING, VID_DEC_EOF, VID_DEC_STOPPED, VID_DEC_ERROR };
-
-/** Reads the headers.  0 ok; -1 when no headers arrived (EOF, error or stop) — nothing is left to free then. */
-int  vid_dec_open(VidDec **out, int fd, atomic_int *stop);
-const VidDecInfo  *vid_dec_info(const VidDec *d);
-const VidDecStats *vid_dec_stats(const VidDec *d);
-/** The loop.  0 stream ended, 1 stopped, -1 error (bad config / ring mismatch). */
-int  vid_dec_run(VidDec *d, VidFrameRing *frames, VidPcmRing *pcm, const VidDecCfg *cfg);
-void vid_dec_close(VidDec *d);
 
 #endif

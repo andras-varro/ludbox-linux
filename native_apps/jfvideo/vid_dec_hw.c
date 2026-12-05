@@ -4,7 +4,7 @@
  * One thread, one loop, in this order on every pass:
  *   1. decoded pictures out of the V4L2 decoder into free frame slots (one memcpy of the visible rows each)
  *   2. queued H.264 access units into free decoder input buffers
- *   3. MP2 into PCM while the PCM ring holds less than the target (as vid_dec.c: mono = (L+R)/2, cfg->pcm_cb or a clamp)
+ *   3. MP2 into PCM while the PCM ring holds less than the target (as vid_dec_lavc.c: mono = (L+R)/2, cfg->pcm_cb or a clamp)
  *   4. the fd into the demuxer while BOTH queues are below their caps
  * Step 4 is independent of 1-3, so a skewed interleave only grows one queue; the caps are large enough for any skew a
  * muxer produces (the MPEG-1 path stalled because decoding audio was what drove its demuxer).  Nothing waits for long:
@@ -28,7 +28,7 @@
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
-#include "pl_mpeg.h"                 /* declarations only; vid_dec.c holds the implementation */
+#include "pl_mpeg.h"                 /* declarations only; vid_mp2.c holds the implementation */
 #pragma GCC diagnostic pop
 
 #define READ_MAX   65536

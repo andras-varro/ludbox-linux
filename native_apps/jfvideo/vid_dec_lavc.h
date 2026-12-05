@@ -5,7 +5,7 @@
  * picture 1:1 to XRGB8888 with libswscale straight into the frame ring slot, and fills the XRGB frame ring
  * (vid_fring_init_fmt(.., VID_FMT_XRGB)) and the PCM ring of vid_ring.h.
  *
- * Same shape and contract as vid_dec_hw.h and vid_dec.h (open learns the picture size before the caller sizes the
+ * Same shape and contract as vid_dec_hw.h (open learns the picture size before the caller sizes the
  * rings; run on its own thread; stop within 250 ms; the fd is not closed here) and the same info / config / counter
  * types.  Every elementary stream has its own bounded packet queue and the fd is read while both are below their caps,
  * so audio never drives the reading of video.
@@ -14,7 +14,7 @@
 #define ARCA_VID_DEC_LAVC_H
 
 #include <stdatomic.h>
-#include "vid_dec.h"
+#include "vid_dec_types.h"
 #include "logger.h"
 
 typedef struct VidDecLavc VidDecLavc;
