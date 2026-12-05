@@ -285,6 +285,7 @@ int vid_dec_lavc_open(VidDecLavc **out, int fd, atomic_int *stop)
             if (vrecv == 0) {
                 d->info.w = d->vf->width; d->info.h = d->vf->height; pix = d->vf->format;
                 d->info.fps = pv->framerate.num > 0 && pv->framerate.den > 0 ? av_q2d(pv->framerate) : 0.0;
+                d->info.sar_n = pv->sample_aspect_ratio.num > 0 ? pv->sample_aspect_ratio.num : 0; d->info.sar_d = pv->sample_aspect_ratio.num > 0 ? pv->sample_aspect_ratio.den : 0;
                 av_frame_unref(d->vf); vdone = 1;
             }
         }

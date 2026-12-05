@@ -58,6 +58,7 @@ struct VidPlayer {
     int16_t yy[256], crr[256], cbb[256], crg[256], cbg[256];
     int px0, py0, pw, ph;                    /* picture rectangle, logical coordinates */
     int unit;                                /* surface pixels per picture pixel: 2 (doubled, the RW20 and small pictures) or 1 (vid_plan) */
+    int disp_w;                              /* with unit 1: the width the picture is stretched to (its sample aspect ratio applied); 0 = as stored */
     long shown, dropped, last_shown, last_dropped; double err_sum, err_max; long err_n; double stats_next;
     int band_top, band_bot;                  /* logical rows the UI owns (overlay bars); present() leaves them alone */
     Subs sub;
@@ -323,6 +324,13 @@ static void present_1to1(VidPlayer *p, const VidFrame *f)
     }
 }
 
+/* One row stretched from cw to dw pixels (nearest, a 16.16 step: one divide per frame, none per pixel). */
+static void stretch_row(uint32_t *o, const uint32_t *src, int dw, uint32_t step)
+{
+    uint32_t acc = 0;
+    for (int x = 0; x < dw; x++, acc += step) o[x] = src[acc >> 16];
+}
+
 /* YUV420 -> XRGB 2x straight into the panel page: one converted row, written twice (sequential stores, no divide) */
 static void present_xrgb(VidPlayer *p, const VidFrame *f)
 {
@@ -331,7 +339,13 @@ static void present_xrgb(VidPlayer *p, const VidFrame *f)
     int cw = f->w > (int)fb->width / k ? (int)fb->width / k : f->w;
     int ch = f->h > (int)fb->height / k ? (int)fb->height / k : f->h;
     int cx = (f->w - cw) >> 1, cy = (f->h - ch) >> 1;
-    p->pw = cw * k; p->ph = ch * k;
+    int dw = 0; uint32_t step = 0;                   /* unit 1 with a wider display size: the picture is stretched (anamorphic pixels), not cropped */
+    if (k == 1 && p->disp_w > f->w) {
+        dw = p->disp_w > (int)fb->width ? (int)fb->width : p->disp_w;
+        cw = f->w; cx = 0;
+        step = ((uint32_t)f->w << 16) / (uint32_t)dw;
+    }
+    p->pw = (dw ? dw : cw) * k; p->ph = ch * k;
     p->px0 = ((int)fb->width - p->pw) >> 1; p->py0 = ((int)fb->height - p->ph) >> 1;
     int bot0 = (int)fb->height - p->band_bot;
     for (int y = 0; y < ch; y++) {
@@ -341,6 +355,7 @@ static void present_xrgb(VidPlayer *p, const VidFrame *f)
             if (ly < p->band_top || ly >= bot0) continue;
             uint32_t *o = (uint32_t *)(void *)((uint8_t *)fb->buffer + (size_t)(fb->view_y + (uint32_t)ly) * fb->line_length)
                         + fb->view_x + p->px0;
+            if (k == 1 && dw) { stretch_row(o, src, dw, step); continue; }
             if (k == 1) { memcpy(o, src, (size_t)cw * 4); continue; }
             if (r == 1) { memcpy(o, (uint8_t *)o - fb->line_length, (size_t)p->pw * 4); continue; }
             for (int x = 0; x < cw; x++) { o[2 * x] = src[x]; o[2 * x + 1] = src[x]; }
@@ -679,4 +694,13 @@ void vid_player_set_unit(VidPlayer *p, int unit)
     p->unit = unit == 1 ? 1 : 2;
     p->sub.cue = -2;   /* the cue's sprite was built for the other surface */
     p->shown_at = 0;
+}
+
+void vid_player_set_disp_w(VidPlayer *p, int w) { p->disp_w = w > 0 ? w : 0; }
+
+bool vid_player_picture_sar(const VidPlayer *p, int *n, int *d)
+{
+    if (!p->on || !atomic_load_explicit(&p->ready, memory_order_acquire)) return false;
+    *n = p->info.sar_n; *d = p->info.sar_d;
+    return true;
 }

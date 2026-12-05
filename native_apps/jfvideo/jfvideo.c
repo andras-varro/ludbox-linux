@@ -558,10 +558,13 @@ int main(int argc, char *argv[])
             int vw, vh;
             bool want_vid = false;
             if (core.screen == JV_SCR_PLAYER && vid_player_picture_size(vp, &vw, &vh)) {
-                VidPlan pl = vid_plan(vw, vh, true);
+                int sn = 0, sdn = 0;
+                vid_player_picture_sar(vp, &sn, &sdn);
+                VidPlan pl = vid_plan(vw, vh, sn, sdn, true);
                 want_vid = pl.unit == 1;
                 if (want_vid && !fb_vid) {
                     vid_player_set_unit(vp, 1);
+                    vid_player_set_disp_w(vp, pl.disp_w);
                     if (fb_set_size(&fb, pl.fb_w, pl.fb_h) == 0) {
                         fb_vid = true;
                         LOG_INFO(&logger, "player: surface %dx%d for a %dx%d picture", (int)fb.width, (int)fb.height, vw, vh);
@@ -575,6 +578,7 @@ int main(int argc, char *argv[])
             if (fb_vid && !(want_vid && vid_player_active(vp))) {
                 fb_set_native(&fb, false);
                 vid_player_set_unit(vp, 2);
+                vid_player_set_disp_w(vp, 0);
                 fb_vid = false;
                 surface_changed(&fb, &touch, &ptr);
             }
@@ -582,11 +586,16 @@ int main(int argc, char *argv[])
             static int rw_unit = 2;
             int vw, vh, unit = 2;
             if (core.screen == JV_SCR_PLAYER && vid_player_active(vp) && vid_player_picture_size(vp, &vw, &vh)) {
-                unit = vid_plan(vw, vh, false).unit;
+                int sn = 0, sdn = 0;
+                vid_player_picture_sar(vp, &sn, &sdn);
+                VidPlan rp = vid_plan(vw, vh, sn, sdn, false);
+                unit = rp.unit;
+                vid_player_set_disp_w(vp, unit == 1 ? rp.disp_w : 0);
                 if (unit == 1 && rw_unit != 1) LOG_INFO(&logger, "player: one-to-one %dx%d picture", vw, vh);
                 if (unit != rw_unit) { vid_player_set_unit(vp, unit); rw_unit = unit; }
             } else if (rw_unit != 2) {
                 vid_player_set_unit(vp, 2);
+                vid_player_set_disp_w(vp, 0);
                 rw_unit = 2;
             }
         }

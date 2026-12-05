@@ -56,5 +56,9 @@ bool vid_player_picture_size(const VidPlayer *p, int *w, int *h);
 /** Surface pixels per picture pixel: 2 (default: doubled) or 1 (a Pi surface of the picture's size, see vid_plan.h).  Main thread,
  *  before the first picture of a playback and again with 2 when it ends. */
 void vid_player_set_unit(VidPlayer *p, int unit);
+/** With unit 1: the width to show the picture at (vid_plan.h disp_w); 0 or the stored width = unscaled.  Set with the unit. */
+void vid_player_set_disp_w(VidPlayer *p, int w);
+/** The sample aspect ratio the stream states (0:0 when none). */
+bool vid_player_picture_sar(const VidPlayer *p, int *n, int *d);
 
 #endif

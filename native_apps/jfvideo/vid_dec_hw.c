@@ -29,6 +29,7 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "pl_mpeg.h"                 /* declarations only; vid_mp2.c holds the implementation */
+#include "vid_sps.h"
 #pragma GCC diagnostic pop
 
 #define READ_MAX   65536
@@ -50,6 +51,7 @@ struct VidDecHw {
     VidV4l2     *v4;
     Queue        vq, aq;
     int64_t      base;               /* first video pts (90 kHz), -1 before */
+    int          sar_done, sar_tries;
     int64_t      vpts[OPEN_PES]; int nvpts;
     plm_buffer_t *abuf;
     plm_audio_t  *adec;
@@ -105,6 +107,11 @@ static void on_pes(void *u, const VidTsPes *p)
     if (p->kind == VID_TS_VIDEO && p->codec == VID_TS_CODEC_H264) {
         if (d->base < 0 && p->pts >= 0) d->base = p->pts;
         if (d->nvpts < OPEN_PES && p->pts >= 0) d->vpts[d->nvpts++] = p->pts;
+        if (!d->sar_done) {   /* the sample aspect ratio is in the SPS, which leads the first picture; the hardware decoder reports the stored size only */
+            int sn, sd;
+            if (vid_sps_sar(p->data, p->len, &sn, &sd)) { d->info.sar_n = sn; d->info.sar_d = sd; d->sar_done = 1; }
+            else if (++d->sar_tries >= 8) d->sar_done = 1;
+        }
         q_push(&d->vq, p->data, p->len, p->pts);
     } else if (p->kind == VID_TS_AUDIO && p->codec == VID_TS_CODEC_MP2) {
         if (!d->info.audio_rate) d->info.audio_rate = mp2_rate(p->data, p->len);

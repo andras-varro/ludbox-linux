@@ -19,6 +19,7 @@ typedef struct {
     double fps;
     int    audio_rate;       /**< Hz; 0 without audio                           */
     int    has_audio;
+    int    sar_n, sar_d;     /**< sample aspect ratio of the picture; 0 when the stream states none (square) */
 } VidDecInfo;
 
 typedef struct {
