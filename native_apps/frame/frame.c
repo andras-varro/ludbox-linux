@@ -726,7 +726,9 @@ static void blit(const Slot *s, bool hint)
     Framebuffer *fb = &g_dev.fb;
     memcpy(fb->back_buffer, s->px, (size_t)fb->width * fb->height * 4);
     if (hint) {
-        const char *t = "TAP CENTRE FOR THE MENU, ESC TO EXIT";
+        /* Name only an input this unit has: a touch panel, or the keyboard / mouse / pad. */
+        const char *t = touch_present(&g_dev.touch) ? "TAP CENTRE FOR THE MENU, ESC TO EXIT"
+                                                    : "ENTER OR RIGHT CLICK FOR THE MENU, ESC TO EXIT";
         int w = text_measure_width(t, TS(2));
         int x = SCREEN_VISIBLE_LEFT + (SCREEN_VISIBLE_WIDTH - w) / 2;
         int y = SCREEN_VISIBLE_BOTTOM - US(34);
@@ -738,7 +740,7 @@ static void blit(const Slot *s, bool hint)
 
 enum { SL_RESUME = 0, SL_DELETE, SL_LEAVE };
 
-/* The slideshow's menu (centre tap, Tab / RB / Home): resume, delete the picture on screen (after a confirm), or
+/* The slideshow's menu (centre tap, Tab / RB / Home, Enter / pad A, right click): resume, delete the picture on screen (after a confirm), or
  * leave.  Esc resumes; in the confirm it goes back to the menu. */
 static int slide_menu(void)
 {
@@ -799,10 +801,10 @@ static void slideshow(int interval_s, bool shuffle, const char *start_name)
         const ButtonState *bt = g_in.buttons;
         int step = 0;
         if (back_pressed()) leave = true;
-        if (bt[BTN_ID_RIGHT].pressed || bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed ||
-            bt[BTN_ID_DOWN].pressed || bt[BTN_ID_PGDN].pressed) step = 1;
+        if (bt[BTN_ID_RIGHT].pressed || bt[BTN_ID_DOWN].pressed || bt[BTN_ID_PGDN].pressed) step = 1;
         if (bt[BTN_ID_LEFT].pressed || bt[BTN_ID_UP].pressed || bt[BTN_ID_PGUP].pressed) step = -1;
-        if (bt[BTN_ID_NEXT].pressed || bt[BTN_ID_HOME].pressed) open_menu = true;
+        if (bt[BTN_ID_NEXT].pressed || bt[BTN_ID_HOME].pressed || bt[BTN_ID_ACTION].pressed ||
+            bt[BTN_ID_JUMP].pressed || g_in.mouse_right_pressed) open_menu = true;
         if (g_ts.pressed || g_ts.held) { lastx = g_ts.x; if (g_ts.pressed) touch_down = true; }
         if (g_ts.released && touch_down) {
             touch_down = false;
