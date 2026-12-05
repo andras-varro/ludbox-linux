@@ -843,9 +843,21 @@ build_update_asset() {
     arca_provision_online_script > "$uw/a/update/executor.sh"
     # the post-update self-test: arca-update runs it after the trial boot (no SSH)
     cp "$SCRIPT_DIR/device-files/arca-selftest" "$uw/a/update/selftest.sh" || err "update asset: cannot stage device-files/arca-selftest"
+    # optional kernel part: $ARCA_UPDATE_KERNEL_DIR/<board>/{KERNEL, zImage, dtb/*.dtb, [args], modules/<release>/}; absent = apps-only asset
+    local kd="${ARCA_UPDATE_KERNEL_DIR:-}/$ub" krel
+    if [[ -n "${ARCA_UPDATE_KERNEL_DIR:-}" && -f "$kd/KERNEL" ]]; then
+        krel="$(head -n 1 "$kd/KERNEL")"
+        [[ -n "$krel" && "$krel" != *[!A-Za-z0-9._+-]* ]] || err "update asset: $kd/KERNEL holds no usable release string"
+        [[ -s "$kd/zImage" && -d "$kd/modules/$krel" ]] || err "update asset: $kd needs zImage and modules/$krel"
+        ls "$kd"/dtb/*.dtb >/dev/null 2>&1 || err "update asset: $kd has no dtb/*.dtb"
+        mkdir -p "$uw/a/update/kernel/dtb" "$uw/a/root/lib/modules"
+        if ! { cp "$kd/KERNEL" "$uw/a/update/KERNEL" && cp "$kd/zImage" "$uw/a/update/kernel/zImage" && cp "$kd"/dtb/*.dtb "$uw/a/update/kernel/dtb/" \
+            && cp -a "$kd/modules/$krel" "$uw/a/root/lib/modules/$krel"; }; then err "update asset: cannot stage the kernel part"; fi
+        [[ ! -f "$kd/args" ]] || cp "$kd/args" "$uw/a/update/kernel/args" || err "update asset: cannot stage the kernel args"
+    fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777
     chmod -R u+rwX,go+rX,go-w "$uw/a"
-    ( cd "$uw/a" && { find root -type f -print0; printf 'update/plan\0update/executor.sh\0update/BOARD\0update/selftest.sh\0'; } \
+    ( cd "$uw/a" && { find root update/kernel -type f -print0 2>/dev/null; [[ ! -f update/KERNEL ]] || printf 'update/KERNEL\0'; printf 'update/plan\0update/executor.sh\0update/BOARD\0update/selftest.sh\0'; } \
         | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
         || err "update asset: cannot write MANIFEST.md5"
     [[ -s "$uw/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"

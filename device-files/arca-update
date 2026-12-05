@@ -31,7 +31,8 @@
 #   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
 # /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
-# Test hooks (all env): ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+# KERNEL: see the "kernel part" block (pi3 driver; rpi4/rw20 refuse it). A reverted release is refused (exit 11) unless --force.
+# Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER, ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _SIGTOOL, _PUBKEY, _BACKUP, _REBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
@@ -50,6 +51,12 @@ TRIAL="${ARCA_UPDATE_TRIAL:-/opt/arca/update-trial}"   # persistent (rootfs, not
 DEVDIR="${ARCA_UPDATE_DEV:-/dev}"
 SPAWN="${ARCA_UPDATE_SPAWN:-nohup setsid}"
 TAB=$(printf '\t')
+BOOTDIR_ENV="${ARCA_UPDATE_BOOTDIR:-}"             # test hook: p1 is this directory (production: p1 is mounted on demand)
+P1DEV="${ARCA_UPDATE_P1DEV:-/dev/mmcblk0p1}"
+CMDLINE="${ARCA_UPDATE_CMDLINE:-/proc/cmdline}"
+UNAME="${ARCA_UPDATE_UNAME:-uname}"                # run as `$UNAME -r`
+KDRV_FORCE="${ARCA_UPDATE_KDRIVER:-}"              # test hook: pi3 | rpi4 | rw20
+FORCE=""
 
 UPDATE_REPO=""; UPDATE_ASSET_STEM=""
 # shellcheck disable=SC1090
@@ -103,7 +110,9 @@ cmd_check() {
     mkdir -p "$STATE_DIR" "$WORK"
     setstate checking "asking the release for its signature"
     fetch_to "$ASSET.sig" "$WORK/latest.sig" 1
-    if [ -f "$APPLIED" ] && cmp -s "$APPLIED" "$WORK/latest.sig"; then av=no; else av=yes; fi
+    if [ -f "$APPLIED" ] && cmp -s "$APPLIED" "$WORK/latest.sig"; then av=no
+    elif [ -f "$TRIAL/bad-release" ] && cmp -s "$TRIAL/bad-release" "$WORK/latest.sig"; then av=no   # reverted: not offered again
+    else av=yes; fi
     setstate idle "check done" "available=$av"
     echo "available=$av"
 }
@@ -116,7 +125,7 @@ cmd_start() {
         rm -rf "$STATE_DIR/lock"            # a dead run's lock
     fi
     setstate downloading "starting"
-    ( nohup setsid "$0" run ${FROM:+--from "$FROM"} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
+    ( nohup setsid "$0" run ${FROM:+--from "$FROM"} ${FORCE:+--force} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
     echo started
 }
 
@@ -127,7 +136,105 @@ trial_set() {   # trial_set STATE MESSAGE
     printf '%s\n' "$2" > "$TRIAL/message"
     printf '%s\n' "$1" > "$TRIAL/state.tmp" && mv "$TRIAL/state.tmp" "$TRIAL/state"
 }
-trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out"; }
+trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL"/kernel.*; }
+
+# ---- kernel part of an update -------------------------------------------------------------
+# The asset may carry a kernel: update/KERNEL (the release string, as `uname -r` prints it) and
+# update/kernel/ (zImage, dtb/<fdtfile>..., optional args). Its modules ride in root/lib/modules/<release>/
+# like any other file. The part is written only when the release differs from the running one.
+# Boot-side drivers (kdrv_<name>_*): pi3 is implemented (U-Boot slots on p1, see below), rpi4 and
+# rw20 refuse the kernel part (the apps-only update continues). Records in $TRIAL: kernel.release,
+# kernel.driver, kernel.slot (the candidate), kernel.old (the committed slot), kernel.oldrelease.
+# pi3 p1 contract: slot (slot=<committed>), try (slot=<candidate>, written LAST), tried (written by
+# U-Boot), zImage-<s>, dtb-<s>/<fdtfile>, optional args-<s>. Without `slot` U-Boot boots plain zImage:
+# the first update migrates it to slot a. The running slot is u4slot=<s> in /proc/cmdline.
+kopen() {
+    if [ -n "$BOOTDIR_ENV" ]; then BD="$BOOTDIR_ENV"; return 0; fi
+    BD="$STATE_DIR/p1"; mkdir -p "$BD"
+    mount -t vfat "$P1DEV" "$BD" 2>/dev/null || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
+}
+kclose() { if [ -z "$BOOTDIR_ENV" ]; then sync; umount "$BD" 2>/dev/null; fi; return 0; }
+kslot_read() { sed -n 's/^slot=\([ab]\).*/\1/p' "$1" 2>/dev/null | head -n 1; }
+kslot_write() { printf 'slot=%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"; }   # kslot_write FILE SLOT
+kother() { if [ "$1" = a ]; then echo b; else echo a; fi; }
+kdriver() {
+    if [ -n "$KDRV_FORCE" ]; then echo "$KDRV_FORCE"; return; fi
+    c=$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)
+    case "$c" in *bcm2837*) echo pi3 ;; *raspberrypi*) echo rpi4 ;; *) echo rw20 ;; esac
+}
+kbooted_slot() { sed -n 's/.*u4slot=\([ab]\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
+krecord() { cat "$TRIAL/kernel.$1" 2>/dev/null; }
+
+kdrv_rpi4_check() { echo "kernel updates on the Pi 4 are not implemented yet (tryboot)" >&2; return 1; }
+kdrv_rw20_check() { echo "kernel updates on the RW20 are not implemented yet (U-Boot fatwrite)" >&2; return 1; }
+
+# kdrv_pi3_check STAGE: U-Boot must be what boots this unit, the candidate must be complete, p1 must have room.
+kdrv_pi3_check() {
+    kopen || return 1
+    st="$1"; rc=1
+    if [ ! -f "$BD/u-boot.bin" ] || [ ! -f "$BD/boot.scr" ] || ! grep -q '^kernel=u-boot.bin' "$BD/config.txt" 2>/dev/null; then
+        echo "p1 has no U-Boot boot chain (u-boot.bin, boot.scr, config.txt kernel=u-boot.bin): provision the unit first" >&2
+    elif [ ! -s "$st/update/kernel/zImage" ] || ! ls "$st"/update/kernel/dtb/*.dtb >/dev/null 2>&1; then
+        echo "the asset's kernel part has no zImage or no dtb/*.dtb" >&2
+    else
+        need=$(du -sk "$st/update/kernel" | awk '{print $1}')
+        if [ -z "$(kslot_read "$BD/slot")" ]; then need=$((need + $(du -sk "$BD/zImage" "$BD"/bcm2837-rpi-3-*.dtb 2>/dev/null | awk '{s += $1} END {print s + 0}'))); fi
+        free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
+        if [ -n "$free" ] && [ "$free" -lt $((need + 1024)) ]; then echo "p1 has only ${free} KB free, the kernel needs $((need + 1024)) KB" >&2; else rc=0; fi
+    fi
+    kclose; return $rc
+}
+# kdrv_pi3_plan: prints "<committed> <candidate> <migrate yes|no>"
+kdrv_pi3_plan() {
+    kopen || return 1
+    cur=$(kslot_read "$BD/slot")
+    if [ -z "$cur" ]; then echo "a b yes"; else echo "$cur $(kother "$cur") no"; fi
+    kclose
+}
+# kdrv_pi3_stage STAGE: slot files only, never `try`. Migration first (slot a from the running zImage), then the candidate.
+kdrv_pi3_stage() {
+    kopen || return 1
+    st="$1"; cur=$(krecord old); cand=$(krecord slot)
+    if [ "$(krecord migrate)" = yes ] && [ -z "$(kslot_read "$BD/slot")" ]; then
+        [ -f "$BD/zImage" ] || { echo "no p1/zImage to migrate to slot a" >&2; kclose; return 1; }
+        rm -rf "$BD/zImage-a" "$BD/dtb-a"; mkdir -p "$BD/dtb-a"
+        cp "$BD/zImage" "$BD/zImage-a" && for f in "$BD"/bcm2837-rpi-3-*.dtb; do [ -f "$f" ] && cp "$f" "$BD/dtb-a/"; done
+        cmp -s "$BD/zImage" "$BD/zImage-a" || { echo "migration copy failed" >&2; kclose; return 1; }
+        sync; kslot_write "$BD/slot" a && rm -f "$BD/zImage"       # slot first: with it present U-Boot never reads plain zImage
+    fi
+    rm -f "$BD/try" "$BD/tried"; rm -rf "$BD/zImage-$cand" "$BD/dtb-$cand" "$BD/args-$cand"; mkdir -p "$BD/dtb-$cand"
+    if ! cp "$st/update/kernel/zImage" "$BD/zImage-$cand" || ! cp "$st"/update/kernel/dtb/*.dtb "$BD/dtb-$cand/"; then kclose; return 1; fi
+    if [ -f "$st/update/kernel/args" ]; then cp "$st/update/kernel/args" "$BD/args-$cand" || { kclose; return 1; }; fi
+    cmp -s "$st/update/kernel/zImage" "$BD/zImage-$cand" || { echo "candidate copy failed" >&2; kclose; return 1; }
+    sync; kclose; : "$cur"
+}
+kdrv_pi3_arm() { kopen || return 1; kslot_write "$BD/try" "$(krecord slot)"; rc=$?; sync; kclose; return $rc; }
+kdrv_pi3_commit() { kopen || return 1; kslot_write "$BD/slot" "$(krecord slot)" && rm -f "$BD/try" "$BD/tried"; rc=$?; sync; kclose; return $rc; }
+kdrv_pi3_cleanup_old() { kopen || return 1; o=$(krecord old); rm -rf "$BD/zImage-$o" "$BD/dtb-$o" "$BD/args-$o"; rm -f "$BD/zImage"; kclose; }
+# revert: try gone first; if a crash left the candidate committed, point back at the old slot (its files exist until keep is final)
+kdrv_pi3_revert() {
+    kopen || return 1
+    c=$(krecord slot); o=$(krecord old)
+    rm -f "$BD/try" "$BD/tried"
+    if [ "$(kslot_read "$BD/slot")" = "$c" ] && [ -f "$BD/zImage-$o" ]; then kslot_write "$BD/slot" "$o"; fi
+    rm -rf "$BD/zImage-$c" "$BD/dtb-$c" "$BD/args-$c"; sync; kclose
+}
+# kernel_revert / kernel_commit / kernel_cleanup_old: no-ops when this trial has no kernel part.
+kernel_revert() {
+    [ -f "$TRIAL/kernel.slot" ] || return 0
+    "kdrv_$(krecord driver)_revert"
+    r=$(krecord release); [ -n "$r" ] && rm -rf "${ROOT:?}/lib/modules/$r"
+    return 0
+}
+kernel_commit() { [ -f "$TRIAL/kernel.slot" ] || return 0; "kdrv_$(krecord driver)_commit"; }
+kernel_cleanup_old() {
+    [ -f "$TRIAL/kernel.slot" ] || return 0
+    "kdrv_$(krecord driver)_cleanup_old"
+    o=$(krecord oldrelease); if [ -n "$o" ] && [ "$o" != "$(krecord release)" ]; then rm -rf "${ROOT:?}/lib/modules/$o"; fi
+    return 0
+}
+# kernel_booted_candidate: this boot runs the candidate (slot letter from the cmdline, release from uname)
+kernel_booted_candidate() { [ "$(kbooted_slot)" = "$(krecord slot)" ] && [ "$($UNAME -r)" = "$(krecord release)" ]; }
 
 # trial_targets: every absolute path the staged asset would write or remove, from the asset itself
 # (files under root/, the install/link/link-opt/unlink targets of the plan); unlink globs are expanded now.
@@ -186,6 +293,9 @@ trial_revert() {
     if [ ! -f "$TRIAL/shadowed.list" ] || [ ! -f "$TRIAL/added.list" ] || ! trial_restore; then
         trial_set revert-failed "rollback failed, the shadow is still in $TRIAL"; echo "arca-update: rollback failed" >&2; return 1
     fi
+    kernel_revert
+    # remember a reverted release (its signature) so it is not offered or installed again; an interrupted install never wrote it
+    if [ -f "$APPLIED" ] && ! cmp -s "$APPLIED" "$TRIAL/applied.old" 2>/dev/null; then cp "$APPLIED" "$TRIAL/bad-release"; fi
     if [ -f "$TRIAL/applied.old" ]; then cp "$TRIAL/applied.old" "$APPLIED"; else rm -f "$APPLIED"; fi
     printf '%s\n' "$1" > "$TRIAL/revert-notice"
     trial_clear
@@ -204,7 +314,10 @@ cmd_boot() {
     case "$(trial_state)" in
         installing) trial_revert "The update was reverted because its installation was interrupted." ;;
         pending|trial-passed)
-            if [ "$b" = 0 ]; then
+            if [ "$b" = 0 ] && [ -f "$TRIAL/kernel.slot" ] && ! kernel_booted_candidate; then
+                # the boot loader fell back to the committed kernel (or refused the candidate): the apps must not stay new
+                trial_revert "The update was reverted because the new kernel did not start."
+            elif [ "$b" = 0 ]; then
                 echo 1 > "$TRIAL/boots"
                 ( $SPAWN "$0" trialtest >"$STATE_DIR/trialtest.log" 2>&1 </dev/null & )
             else
@@ -228,8 +341,12 @@ cmd_trialtest() {
 
 cmd_keep() {
     if [ "$(trial_state)" != trial-passed ]; then echo "arca-update: nothing to keep (the self-test has not passed)" >&2; exit 1; fi
-    trial_clear
+    # order matters: the slot switch, then the state, then the old kernel's files; a crash between the first two is
+    # undone by the next boot's revert (it points the slot back at the old kernel, whose files still exist)
+    kernel_commit || { echo "arca-update: cannot commit the kernel slot, nothing kept" >&2; exit 1; }
     trial_set kept "update kept"
+    kernel_cleanup_old
+    trial_clear
     echo kept
 }
 
@@ -265,6 +382,9 @@ cmd_run() {
 
     setstate downloading "fetching $ASSET"
     fetch_to "$ASSET.sig" "$WORK/asset.sig" 1
+    if [ -z "$FORCE" ] && [ -f "$TRIAL/bad-release" ] && cmp -s "$TRIAL/bad-release" "$WORK/asset.sig"; then
+        fail "refused: this release was reverted on this unit (use --force to install it anyway)" 11
+    fi
     fetch_to "$ASSET" "$WORK/asset.tar.gz" 64
 
     setstate verifying "checking the signature"
@@ -283,8 +403,33 @@ cmd_run() {
     fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
+    # kernel part: dropped (apps-only update) when the release is the running one or the board's driver refuses it
+    KPART=no
+    if [ -f "$WORK/stage/update/KERNEL" ]; then
+        krel=$(head -n 1 "$WORK/stage/update/KERNEL")
+        case "$krel" in ""|*[!A-Za-z0-9._+-]*) fail "refused: bad kernel release string in the asset" 6 ;; esac
+        kdrv=$(kdriver)
+        if [ "$krel" = "$($UNAME -r)" ]; then
+            :
+        elif "kdrv_${kdrv}_check" "$WORK/stage"; then
+            KPART=yes
+        else
+            echo "arca-update: kernel part skipped, applying the apps only" >&2
+            rm -rf "${WORK:?}/stage/root/lib/modules/$krel"
+        fi
+    fi
+
     setstate backing-up "shadowing the files the update replaces"
     trial_prepare
+    if [ "$KPART" = yes ]; then
+        mkdir -p "$TRIAL"
+        kplan=$("kdrv_${kdrv}_plan"); IFS=" " read -r k1 k2 k3 <<EOP
+$kplan
+EOP
+        { echo "$krel" > "$TRIAL/kernel.release"; echo "$kdrv" > "$TRIAL/kernel.driver"; echo "$k1" > "$TRIAL/kernel.old"
+          echo "$k2" > "$TRIAL/kernel.slot"; echo "$k3" > "$TRIAL/kernel.migrate"; $UNAME -r > "$TRIAL/kernel.oldrelease"; } \
+            || { trial_clear; fail "cannot record the kernel part, nothing installed" 8; }
+    fi
     setstate backing-up "exporting settings"
     # `items` prints "item <id> unit=... <name>" plus "note <id> <text>" lines (arca-backup header).
     ids=$("$BACKUP" items 2>/dev/null | awk '$1 == "item" {print $2}')
@@ -298,12 +443,19 @@ cmd_run() {
     cp "$WORK/stage/update/selftest.sh" "$TRIAL/selftest.sh" || fail "cannot keep the self-test, nothing installed" 8
     echo 0 > "$TRIAL/boots"
     trial_set installing "update being installed"
+    if [ "$KPART" = yes ]; then
+        "kdrv_${kdrv}_stage" "$WORK/stage" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot write the kernel slot, the update was undone: re-run it" 8; }
+    fi
     if [ -d "$WORK/stage/root" ]; then
         ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) \
-            || { trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "copying files failed part-way, the files were restored: re-run the update" 8; }
+            || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "copying files failed part-way, the files were restored: re-run the update" 8; }
     fi
     ARCA_PROVISION_ROOT="$ROOT" sh "$WORK/stage/update/executor.sh" "$WORK/stage/update/plan" >"$STATE_DIR/apply.log" 2>&1 \
-        || { trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "the plan reported errors, the files were restored, see apply.log" 8; }
+        || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "the plan reported errors, the files were restored, see apply.log" 8; }
+    # the candidate is armed LAST: until `try` exists the boot loader cannot start it
+    if [ "$KPART" = yes ]; then
+        "kdrv_${kdrv}_arm" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot arm the new kernel, the update was undone" 8; }
+    fi
     cp "$WORK/asset.sig" "$APPLIED" 2>/dev/null
     trial_set pending "update applied: waiting for the trial boot"
     rm -rf "$WORK/stage" "$WORK/asset.sig"
@@ -316,11 +468,15 @@ CMD="${1:-}"; [ $# -gt 0 ] && shift
 FROM=""
 case "$CMD" in
     start|run)
-        case "${1:-}" in
-            --from) if [ -z "${2:-}" ] || [ ! -d "$2" ]; then echo "arca-update: --from needs an existing directory" >&2; exit 2; fi
-                    FROM="$2"; shift 2 ;;
-        esac
-        [ $# -eq 0 ] || { echo "usage: arca-update $CMD [--from DIR]" >&2; exit 2; } ;;
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --from) if [ -z "${2:-}" ] || [ ! -d "$2" ]; then echo "arca-update: --from needs an existing directory" >&2; exit 2; fi
+                        FROM="$2"; shift 2 ;;
+                --force) FORCE=1; shift ;;
+                *) break ;;
+            esac
+        done
+        [ $# -eq 0 ] || { echo "usage: arca-update $CMD [--from DIR] [--force]" >&2; exit 2; } ;;
 esac
 SRC_DIR="$FROM"
 
@@ -334,5 +490,5 @@ case "$CMD" in
     trialtest) cmd_trialtest ;;
     keep) cmd_keep ;;
     revert) cmd_revert ;;
-    *) echo "usage: arca-update check | start [--from DIR] | status | run [--from DIR] | scan | keep | revert" >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep | revert" >&2; exit 2 ;;
 esac
