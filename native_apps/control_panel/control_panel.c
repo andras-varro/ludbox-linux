@@ -537,7 +537,17 @@ static void list_prepare(AppState *state, int *key_dir, bool *key_act) {
     g_list_keys = false;
     list_look(state);
     ListView *lv = list_focused(state);
-    if (!lv) return;
+    bool has_list = state->page && state->page->list;
+    CpListIn mode = cp_list_input_mode(has_list, state->confirm_action != CONFIRM_NONE,
+                                       focus_shown, lv != NULL);
+    if (mode == CP_LIST_IN_WHEEL) {
+        /* the ring is hidden (a click hid it): the wheel still scrolls the lit list, keys stay the panel's */
+        memset(&g_list_in, 0, sizeof g_list_in);
+        g_list_in.mouse_wheel = g_pad_in.mouse_wheel;
+        g_list_keys = true;
+        return;
+    }
+    if (mode != CP_LIST_IN_FULL || !lv) return;
     g_list_in = g_pad_in;
     if (*key_dir == UI_DIR_UP || *key_dir == UI_DIR_DOWN) {
         ButtonState *b = &g_list_in.buttons[*key_dir == UI_DIR_UP ? BTN_ID_UP : BTN_ID_DOWN];

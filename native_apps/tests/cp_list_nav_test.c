@@ -53,7 +53,12 @@ int main(void) {
         CHECK(cur == 0);
     }
 
-
+    /* E: the wheel reaches a list whose ring is hidden (a mouse click hides the ring) */
+    CHECK(cp_list_input_mode(true, false, false, false) == CP_LIST_IN_WHEEL);  /* the bug: was none */
+    CHECK(cp_list_input_mode(true, false, true, true) == CP_LIST_IN_FULL);     /* ring on the list: all keys */
+    CHECK(cp_list_input_mode(true, false, true, false) == CP_LIST_IN_NONE);    /* ring elsewhere: list dimmed */
+    CHECK(cp_list_input_mode(true, true, false, false) == CP_LIST_IN_NONE);    /* a confirm dialog has the input */
+    CHECK(cp_list_input_mode(false, false, false, false) == CP_LIST_IN_NONE);  /* no list on the page */
     if (fails) { printf("cp_list_nav_test: %d failed\n", fails); return 1; }
     printf("cp_list_nav_test: all passed\n");
     return 0;

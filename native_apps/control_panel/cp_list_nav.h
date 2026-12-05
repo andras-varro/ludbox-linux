@@ -28,4 +28,17 @@ static inline bool cp_list_leaves(int cursor, int count, int dir) {
     return cursor >= count - 1;
 }
 
+
+/* What input a page's list gets this frame. */
+typedef enum { CP_LIST_IN_NONE, CP_LIST_IN_FULL, CP_LIST_IN_WHEEL } CpListIn;
+
+/* has_list: the page has a list; modal: a confirm dialog or a drop-down has the input;
+ * focus_shown: the keyboard ring is visible (a mouse click or touch hides it);
+ * ring_on_list: the ring is on the list.  FULL = the pad/keyboard keys and the wheel.
+ * WHEEL = the wheel alone: the ring is hidden, so the list is lit and no key may move it, but the wheel scrolls. */
+static inline CpListIn cp_list_input_mode(bool has_list, bool modal, bool focus_shown, bool ring_on_list) {
+    if (!has_list || modal) return CP_LIST_IN_NONE;
+    if (!focus_shown) return CP_LIST_IN_WHEEL;
+    return ring_on_list ? CP_LIST_IN_FULL : CP_LIST_IN_NONE;
+}
 #endif
