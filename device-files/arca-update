@@ -298,7 +298,12 @@ trial_prepare() {
     trial_targets | LC_ALL=C sort -u > "$TRIAL/targets.list"
     while read -r p; do
         case "$p" in
-            /home/root/data|/home/root/data/*|/home/root/log|/home/root/log/*|*/../*|*/..|/..*|[!/]*)
+            */../*|*/..|/..*|[!/]*)
+                trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
+            # Shipped software that lives under data (retro/build-and-deploy.sh writes these two); shadowed like any file.
+            # The user's roms/, saves and system/ (BIOS files) stay refused.
+            /home/root/data/retro/cores/*|/home/root/data/retro/systems/*) ;;
+            /home/root/data|/home/root/data/*|/home/root/log|/home/root/log/*)
                 trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
         esac
     done < "$TRIAL/targets.list"
