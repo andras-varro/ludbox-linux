@@ -187,6 +187,8 @@ if grep -qE '^CONFIG_DRM_VC4=[ym]' "${KERNEL_DIR}/.config"; then
     echo "ERROR: CONFIG_DRM_VC4 is set: KMS would take the display the firmware framebuffer needs"
     exit 1
 fi
+# kernelrelease reads include/config/auto.conf, which olddefconfig leaves as it was in a reused tree: sync it for a tagged build.
+[ -z "$TEST_TAG" ] || "${KMAKE[@]}" -s syncconfig
 release="$("${KMAKE[@]}" -s kernelrelease)"
 if [ "$release" != "$KERNEL_RELEASE" ]; then
     echo "ERROR: kernel release is '${release}', expected '${KERNEL_RELEASE}'"
