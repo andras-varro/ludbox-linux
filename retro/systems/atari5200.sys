@@ -1,0 +1,5 @@
+# Retro station system definition; keys: name core exts opts roms video (see native_apps/retro_picker/retro_picker.c)
+name=Atari 5200
+core=a5200_libretro.so
+exts=a52,bin
+video=overlay

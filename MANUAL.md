@@ -602,6 +602,7 @@ Plays games of older consoles and computers through emulators. No games or BIOS 
 | PlayStation | `psx` | .cue .chd .pbp .iso .mdf .exe .m3u | Built in; a real `scph*.bin` is used if present |
 | Amiga | `amiga` | .adf .dms .zip .hdf .lha .uae | Built in; a Kickstart file (`kick34005.A500`, `kick40063.A600`, `kick40068.A1200`) is used if present |
 | Arcade (MAME 2003-Plus romsets) | `arcade` | .zip | Inside the romset |
+| Atari 5200 | `atari5200` | .a52 .bin | Built in; a real `5200.rom` is used if present |
 | DOS | `dos` | .zip .dosz .exe .com .bat .iso .chd .cue .img .ima .vhd .m3u .conf | None |
 
 **Multi-disk games** (PlayStation, DOS): put a plain text file ending in `.m3u` next to the disk files, with one disk file name per line (for example `Game (Disc 1).cue`, `Game (Disc 2).cue`). The list then shows the game once and hides the single disks. When the game asks for the next disk, open the pause menu and change it at `< Disk n/m >`. Amiga uses a `.uae` file instead (`floppy0=...` lines and `nr_floppies=`); it cannot swap disks while playing.

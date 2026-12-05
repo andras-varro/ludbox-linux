@@ -12,7 +12,7 @@
 #   retro/build-cores.sh [--out DIR] [--work DIR] [--pgo-gen|--no-pgo] [core ...]
 #     --out DIR   output directory for the stripped .so files (default ~/retro-build/out)
 #     --work DIR  clone/build area, one subdirectory per core (default ~/retro-build)
-#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive (default: all)
+#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 (default: all)
 #     --except ID leave this core out of the default (all) selection; repeatable
 #     --pgo-gen   vice only: instrumented build (-fprofile-generate), used by retro/pgo-vice.sh
 #     --no-pgo    vice: ignore the profile, build plain -O2
@@ -27,7 +27,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # ── Table: core key, upstream URL, pinned commit, extra make args, output .so ──
-CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive)
+CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200)
 
 declare -A CORE_URL=(
     [ep128emu-core]=https://github.com/libretro/ep128emu-core
@@ -42,6 +42,7 @@ declare -A CORE_URL=(
     [uae4arm]=https://github.com/libretro/uae4arm-libretro
     [dosbox-pure]=https://codeberg.org/schelling/dosbox-pure
     [picodrive]=https://github.com/libretro/picodrive
+    [a5200]=https://github.com/libretro/a5200
 )
 declare -A CORE_COMMIT=(
     [ep128emu-core]=6af5d03de220e6effcd0ffcd99e0fb8e8c77cc9e
@@ -56,6 +57,7 @@ declare -A CORE_COMMIT=(
     [uae4arm]=26f444f01771f0dfa2fa652906ff8222e92e476e
     [dosbox-pure]=d9c1356a6376fc35bd9a900b46c4666b3f4500e6
     [picodrive]=1890c2932234c9d30f4cd3851d02228baae8f09e
+    [a5200]=40c6f2f1ad4a3145b328d5baaf010fae6c7e752b
 )
 # Extra make variables beyond platform=unix and the toolchain.
 declare -A CORE_MAKE_EXTRA=(
@@ -71,6 +73,7 @@ declare -A CORE_MAKE_EXTRA=(
     [uae4arm]="-f Makefile.libretro HAVE_NEON=1 USE_PICASSO96=1 MORE_CFLAGS=-DARMV6T2 CPU_FLAGS=-marm CAPS= EXTRA_INCLUDES=-I./deps"
     [dosbox-pure]="STRIPCMD=true"
     [picodrive]="-f Makefile.libretro platform=armv-neon-softfloat-armasm"   # ARM asm cores (Cyclone 68K, DrZ80, SVP/SH2 DRC); the platform name carries no -mcpu, so our -march=armv7-a is not contradicted
+    [a5200]=""
 )
 declare -A CORE_SO=(
     [ep128emu-core]=ep128emu_core_libretro.so
@@ -85,6 +88,7 @@ declare -A CORE_SO=(
     [uae4arm]=uae4arm_libretro.so
     [dosbox-pure]=dosbox_pure_libretro.so
     [picodrive]=picodrive_libretro.so
+    [a5200]=a5200_libretro.so
 )
 
 # ── Toolchain (same as ~/retro-src/env.sh, kept here so the script is self-contained)

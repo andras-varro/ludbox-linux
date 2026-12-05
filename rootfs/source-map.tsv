@@ -38,6 +38,7 @@ opt/*/*	arca
 usr/local/bin/*	arca
 */fceumm_libretro.so	retro-fceumm
 */picodrive_libretro.so	retro-picodrive
+*/a5200_libretro.so	retro-a5200
 */uae4arm_libretro.so	retro-uae4arm
 */pcsx_rearmed_libretro.so	retro-pcsx_rearmed
 */snes9x2002_libretro.so	retro-snes9x2002

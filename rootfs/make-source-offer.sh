@@ -355,6 +355,7 @@ retro_licence() {
         mame2003-plus) echo "MAME-classic-non-commercial" ;;
         snes9x2002|snes9x2002-noasm) echo "Snes9x-non-commercial" ;;
         picodrive) echo "PicoDrive-non-commercial" ;;
+        a5200) echo "GPL-2.0-or-later;Altirra-OS-permissive (built-in 5200 OS ROM)" ;;
         *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
     esac
 }
