@@ -20,6 +20,7 @@
 
 #include "common.h"
 #include "framebuffer.h"
+#include "fb_native.h"
 #include "touch_input.h"
 #include "gamepad.h"
 #include "hardware.h"
@@ -126,7 +127,7 @@ static void player_start(const JvCmd *c)
     cfg.start_ms = core.play.start_ms;
     cfg.sub_scale = core.set.sub_scale;
     cfg.hw = core.play.hw != 0;
-    cfg.lavc = !cfg.hw && board_profile() != BOARD_RPI4;   /* the RW20 stream is MPEG-1/MP2 and has no hardware decoder */
+    cfg.lavc = !cfg.hw;   /* libavcodec is the fallback on any board; the hardware decoder is chosen once at startup, by what the probe found */
     if (vid_player_start(vp, c->fd, &cfg) < 0) push_type(JV_EV_PLAYER_ENDED, 0);
 }
 static void player_stop(void) { if (vp) vid_player_stop(vp); }
@@ -468,17 +469,16 @@ int main(int argc, char *argv[])
     jv_core_init(&core, JF_CONF_PATH, JV_REUSE_LOGIN_PATH, JV_DEVICE_ID_SUFFIX);
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
-    core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate and max_w keep the core's defaults */
-    {   /* what the board's decoder can take: the RW20 asks 800x480 at 2.5M, a Pi 4 asks up to 1280x720 at 4M, a Pi 3 800x480 at 2M */
-        JvStreamLimits sl = jv_stream_limits(!pi_board ? JV_TIER_RW20 : board_id() == BOARD_RPI3 ? JV_TIER_PI3 : JV_TIER_PI4);
+    core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate keeps the core default */
+    {   /* the decoder is what the probe found (an M2M H.264 decoder, else libavcodec); the stream request is the screen's own size clamped to that decoder's ceiling */
+        int sw = (int)fb.width, sh = (int)fb.height;
+        fb_native_probe(&sw, &sh);   /* a Pi's monitor size from its EDID; -1 elsewhere leaves the surface size */
+        const JvDecoder dec = jv_decoder_choose(vid_v4l2_available());
+        JvStreamLimits sl = jv_stream_request(dec, sw, sh);
+        core.hw = dec == JV_DEC_HW;
         core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
+        LOG_INFO(&logger, "player: decoder %s, screen %dx%d, stream request %dx%d at %d bit/s", core.hw ? "v4l2-m2m" : "libavcodec", sw, sh, sl.max_w, sl.max_h, sl.vbitrate);
     }
-    core.hw = vid_v4l2_available();   /* the H.264 decoder is present: ask for TS/H.264 up to 1920x1080: the player sizes the fb surface to the picture, so the startup surface is no limit */
-    if (core.hw) {
-        JvStreamLimits hl = jv_stream_limits_hw(JV_STREAM_HW_MAX_W, JV_STREAM_HW_H);
-        core.max_w = hl.max_w; core.max_h = hl.max_h; core.vbitrate = hl.vbitrate;
-    }
-
     jv_ui_init(&ui, &fb, &touch, &gp, &core, JF_ART_CACHE_DIR);
     audio_ok = audio_init(&audio) == 0;
     if (audio_ok && audio.sample_rate >= 8000 && audio.sample_rate <= 48000) core.rate = audio.sample_rate;   /* the granted rate: the stream is requested at it, the mixer does not resample */

@@ -116,6 +116,25 @@ JvStreamLimits jv_stream_limits_hw(int surface_w, int surface_h)
     return l;
 }
 
+JvDecoder jv_decoder_choose(int m2m_h264_present)
+{
+    return m2m_h264_present ? JV_DEC_HW : JV_DEC_LAVC;
+}
+
+JvStreamLimits jv_stream_request(JvDecoder dec, int screen_w, int screen_h)
+{
+    if (dec == JV_DEC_HW) return jv_stream_limits_hw(screen_w < JV_STREAM_MIN_W ? JV_STREAM_MIN_W : screen_w, screen_h < 1 ? 1 : screen_h);
+    JvStreamLimits l = jv_stream_limits(JV_TIER_RW20);   /* the libavcodec ceiling: 800x480 at 2.5M */
+    int w = screen_w < JV_STREAM_MIN_W ? JV_STREAM_MIN_W : screen_w, h = screen_h < 1 ? 1 : screen_h;
+    if (w >= l.max_w && h >= l.max_h) return l;
+    if (w > l.max_w) w = l.max_w;
+    if (h > l.max_h) h = l.max_h;
+    long long vb = (long long)l.vbitrate * w * h / ((long long)l.max_w * l.max_h);   /* a smaller picture needs fewer bits; long is 32 bits on ARM and 2.5M * 364800 overflows it */
+    if (vb < 800000) vb = 800000;
+    l.max_w = w; l.max_h = h; l.vbitrate = (int)vb;
+    return l;
+}
+
 /* The parameters both stream shapes end with: the optional audio index and start time, then the session and device. */
 static int stream_tail(char *out, size_t cap, size_t n, int audio_index, long start_ms, const char *session_id, const char *dev)
 {

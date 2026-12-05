@@ -51,6 +51,14 @@ JvStreamLimits jv_stream_limits(int tier);
 /** The hardware tier's limits: the surface size clamped to 1920x1080, the bitrate fixed at 8 Mbit.  Pure. */
 JvStreamLimits jv_stream_limits_hw(int surface_w, int surface_h);
 
+/** Which decoder plays: the V4L2 memory-to-memory H.264 decoder when the probe found one, libavcodec (MPEG-1/MP2) anywhere else. */
+typedef enum { JV_DEC_LAVC = 0, JV_DEC_HW = 1 } JvDecoder;
+/** The decoder for what the probe found (vid_v4l2_available(): 1 = a usable M2M decoder).  Pure; the board is not an input. */
+JvDecoder jv_decoder_choose(int m2m_h264_present);
+/** The stream request for the chosen decoder and the screen (its own size, w x h > 0): the screen clamped to the decoder's ceiling
+ *  (hardware 1920x1080 at 8 Mbit; libavcodec 800x480 at 2.5 Mbit, the slowest-core budget measured on the RW20), the bitrate scaled down for a smaller picture.  Pure. */
+JvStreamLimits jv_stream_request(JvDecoder dec, int screen_w, int screen_h);
+
 /** Lists.  `lib` is a library id or ""/NULL for all libraries; page = start/limit. */
 int jv_path_resume(char *out, size_t cap, const char *uid, int limit);
 int jv_path_next_up(char *out, size_t cap, const char *uid, int limit);

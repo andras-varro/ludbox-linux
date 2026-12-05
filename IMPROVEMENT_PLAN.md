@@ -88,12 +88,6 @@ both Pis); they exist for this. Rulings the same day:
 - **One package per board carries apps and kernel together**, so app and kernel versions never mix; the kernel is
   written only when its version (`7.3.4-arca<N>`) differs from the running one.
 
-### F172. Ludkino picks its decoder by capability, not by board name — open, operator request 2026-12-04
-
-Today `jfvideo/jfvideo.c` sets `cfg.lavc = !cfg.hw && board_profile() != BOARD_RPI4`, and the requested stream size is
-per board (`jfvideo/jv_url.h`). **Done when** a V4L2 memory-to-memory decoder that is present is used, libavcodec is the
-fallback on any board, and the stream request follows the screen and the chosen decoder.
-
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
 The operator inherited many BeagleBone Black boards (photos: `boards/bbb/photos/beaglebone-black-board-{1,2}.jpg`). **Measured from the

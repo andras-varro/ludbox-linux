@@ -220,6 +220,7 @@ CTEST_ROWS=(
     "vid_dec_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_dec.c jfvideo/vid_ring.c|-lpthread -lm"
     "vid_dec_hw_test|-I common -I jfvideo -fsanitize=undefined,address|jfvideo/vid_dec_hw.c jfvideo/vid_ts.c jfvideo/vid_dec.c jfvideo/vid_ring.c|-lpthread -lm"
     "jv_url_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_url.c jf_shared/jf_url.c"
+    "jv_decoder_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_url.c jf_shared/jf_url.c"
     "jv_tracks_test|-I jfvideo -fsanitize=undefined,address|jfvideo/jv_tracks.c"
     "jv_model_test|-I jfvideo -I jf_shared -I common -fsanitize=undefined,address|jfvideo/jv_model.c jfvideo/jv_tracks.c jf_shared/jf_model.c common/json.c"
     "jv_core_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_tracks.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c common/config.c common/json.c|-lm"
