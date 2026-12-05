@@ -83,6 +83,7 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
                    --mlo, --uboot, --kernel, --uenv, --modules, --modules-tree and --no-modules
                    are rw20's; --kernel-out and --firmware are rpi4's
   --kernel-out <d> rpi4: the out directory of kernel/rpi4/build-image.sh (zImage, dtbs/, overlays/,
+                   u-boot.bin and boot.scr for rpi3, from uboot/build-rpi3.sh --out <d>,
                    modules/lib/modules/<release>, kernel.release). Required for rpi4
   --firmware <dir> rpi4: the files of rootfs/board/rpi4/firmware.list, each named by its sha256
                    (rootfs/board/rpi4/fetch-firmware.sh; default ~/arca-rpi4-dl/firmware of the
@@ -316,6 +317,13 @@ if [ "$BOARD" = rpi4 ]; then
     done
     # Modules are stamped with the release: -v7l is the LPAE Pi 4 build, -v7 the Pi 3's.
     case "$CARD:$KVER" in rpi3:*-v7|rpi4:*-v7l) ;; *) die "--kernel-out $KOUT is release $KVER, not a $CARD kernel (kernel/rpi4/build-image.sh --board $CARD)" ;; esac
+    # The Pi 3 boots config.txt kernel=u-boot.bin: u-boot.bin and its boot.scr (uboot/build-rpi3.sh --out <kernel-out>)
+    # are what makes kernel slots possible. The Pi 4 family boots the kernel directly.
+    if [ "$CARD" = rpi3 ]; then
+        [ -s "$KOUT/u-boot.bin" ] || die "--kernel-out $KOUT has no u-boot.bin (uboot/build-rpi3.sh --out $KOUT)"
+        [ -s "$KOUT/boot.scr" ] || die "--kernel-out $KOUT has no boot.scr (uboot/build-rpi3.sh --out $KOUT)"
+        grep -qx 'kernel=u-boot.bin' "$PIBOOT/config.txt" || die "$PIBOOT/config.txt does not say kernel=u-boot.bin: the firmware would not start U-Boot"
+    fi
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
 fi
@@ -546,6 +554,11 @@ else
     cp "$PIBOOT/cmdline.txt" "$MNT/p/cmdline.txt" || die "copy cmdline.txt"
     cp "$KOUT/zImage" "$MNT/p/zImage" || die "copy zImage"
     P1_WANT="$P1_WANT config.txt cmdline.txt zImage"
+    if [ "$CARD" = rpi3 ]; then
+        cp "$KOUT/u-boot.bin" "$MNT/p/u-boot.bin" || die "copy u-boot.bin"
+        cp "$KOUT/boot.scr" "$MNT/p/boot.scr" || die "copy boot.scr"
+        P1_WANT="$P1_WANT u-boot.bin boot.scr"
+    fi
     for d in $PI_DTBS; do
         cp "$KOUT/dtbs/$d" "$MNT/p/$d" || die "copy $d"
         P1_WANT="$P1_WANT $d"

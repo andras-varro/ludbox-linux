@@ -7,6 +7,8 @@
 # component the offer lacks does not map.
 p1/MLO	u-boot
 p1/u-boot.img	u-boot
+p1/u-boot.bin	u-boot
+p1/boot.scr	arca
 p1/uImage-*	linux
 p1/uEnv.txt	arca
 p1/zImage	linux-rpi

@@ -391,6 +391,26 @@ sed 's/^arm_64bit=0$/arm_64bit=1/' "$CONFIG" > "$T/config.64"
 differs "$CONFIG" "$T/config.64" "config 64-bit"
 ! config_ok "$T/config.64"; chk "E negative control: a 64-bit config.txt"
 
+# The Pi 3 boots U-Boot (uboot/build-rpi3.sh): config.txt starts u-boot.bin, and the recipe holds what the measured boot depends on.
+CONFIG3="$REPO_DIR/rootfs/board/rpi3/boot/config.txt"
+config3_ok() { grep -qx 'kernel=u-boot.bin' "$1" && grep -qx 'arm_64bit=0' "$1" && grep -qx 'enable_uart=1' "$1"; }
+config3_ok "$CONFIG3"; chk "E the Pi 3 config.txt says kernel=u-boot.bin, arm_64bit=0, enable_uart=1"
+sed 's/^kernel=u-boot.bin$/kernel=zImage/' "$CONFIG3" > "$T/config3.direct"
+differs "$CONFIG3" "$T/config3.direct" "Pi 3 config booting zImage directly"
+! config3_ok "$T/config3.direct"; chk "E negative control: a Pi 3 config.txt that boots zImage directly"
+UBF="$REPO_DIR/uboot/rpi3.config"
+ub_ok() { grep -qx 'CONFIG_WDT_BCM2835=y' "$1" && grep -qx 'CONFIG_CMD_WDT=y' "$1" && grep -qx '# CONFIG_VIDEO is not set' "$1" && ! grep -q '^CONFIG_VIDEO=y' "$1"; }
+ub_ok "$UBF"; chk "E uboot/rpi3.config enables the bcm2835 watchdog and keeps U-Boot's display driver off (it swaps red and blue)"
+sed 's/^# CONFIG_VIDEO is not set$/CONFIG_VIDEO=y/' "$UBF" > "$T/ub.video"
+differs "$UBF" "$T/ub.video" "U-Boot fragment with VIDEO"
+! ub_ok "$T/ub.video"; chk "E negative control: a U-Boot fragment that turns the display driver on"
+UBS="$REPO_DIR/uboot/rpi3-boot.cmd"
+ubs_ok() { grep -q 'watchdog.open_timeout=60' "$1" && grep -q 'u4slot=' "$1" && grep -q 'fatwrite mmc 0:1 .* tried' "$1" && grep -q 'u4kchk' "$1"; }
+ubs_ok "$UBS"; chk "E uboot/rpi3-boot.cmd arms the trial: open_timeout, the slot marker, the tried marker, the size check"
+grep -v 'watchdog.open_timeout=60' "$UBS" > "$T/ubs.noopen"
+differs "$UBS" "$T/ubs.noopen" "boot script without open_timeout"
+! ubs_ok "$T/ubs.noopen"; chk "E negative control: a boot script without watchdog.open_timeout"
+
 # fw_ok LIST BOARD: well-formed and pinned, the BOARD's p1 boot files (rpi4: start4/fixup4; rpi3: bootcode/start/fixup) and none of the other's, a licence document per source commit.
 # Prints the first defect.
 RE_P1='^p1:[A-Za-z0-9._-]+$'

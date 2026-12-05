@@ -1,9 +1,10 @@
 # Raspberry Pi 3 firmware configuration for Arca, on p1 (rootfs/make-card-image.sh --board rpi3).
 # The firmware picks the DTB from p1 by itself: bcm2710-rpi-3-b, -3-b-plus or bcm2837-rpi-3-a-plus.
 
-# Our 32-bit kernel from kernel/rpi4/build-image.sh --board rpi3.
+# U-Boot (uboot/build-rpi3.sh) runs boot.scr, which boots the kernel slot p1 names, or zImage when there is no slot
+# file. The kernel is from kernel/rpi4/build-image.sh --board rpi3 (32-bit).
 arm_64bit=0
-kernel=zImage
+kernel=u-boot.bin
 
 # The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the
 # display and the kernel gets /dev/fb0 at the size of the rw20 panel. The 7-inch DSI display shows it

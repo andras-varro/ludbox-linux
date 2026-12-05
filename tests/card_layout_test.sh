@@ -399,6 +399,16 @@ relcase "$K3" 6.12.0-v7l; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$
 refuses_with 1 "is release 6.12.0-v7l, not a rpi3 kernel" "negative control: a -v7l release is refused for --board rpi3 though its DTBs are the Pi 3's"
 fwlist "$P1START" "$P1FIXUP" "$P3BT"; relcase "$KO" 6.12.0-v7; pi --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 1 "is release 6.12.0-v7, not a rpi4 kernel" "negative control: a -v7 release is refused for --board rpi4 though its DTBs are the Pi 4's"
+# The Pi 3 boots config.txt kernel=u-boot.bin: the kernel-out must carry u-boot.bin and boot.scr, and the pack's config.txt must start U-Boot.
+fwlist3 "$P3BC" "$P3ST" "$P3FX"; rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; : > "$TMP/ko3/boot.scr"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no u-boot.bin (uboot/build-rpi3.sh" "a --board rpi3 kernel out without u-boot.bin is refused"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; echo uboot > "$TMP/ko3/u-boot.bin"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "has no boot.scr (uboot/build-rpi3.sh" "a --board rpi3 kernel out without boot.scr is refused"
+CFG3="$PT/rootfs/board/rpi3/boot/config.txt"; cp "$CFG3" "$TMP/config3.keep"
+sed 's|^kernel=u-boot.bin$|kernel=zImage|' "$TMP/config3.keep" > "$CFG3"; differs "$TMP/config3.keep" "$CFG3" "Pi 3 config.txt booting zImage directly"
+echo uboot > "$TMP/ko3/u-boot.bin"; echo scr > "$TMP/ko3/boot.scr"; pi3 --kernel-out "$TMP/ko3" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "does not say kernel=u-boot.bin" "a Pi 3 config.txt that boots zImage directly is refused (U-Boot would not run)"
+cp "$TMP/config3.keep" "$CFG3"
 
 CMDL="$PT/rootfs/board/rpi4/boot/cmdline.txt"; cp "$CMDL" "$TMP/cmdline.keep"
 sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"

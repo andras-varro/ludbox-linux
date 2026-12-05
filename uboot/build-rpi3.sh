@@ -105,10 +105,15 @@ if ! { make -C "$TREE" O="$BUILD" "$DEFCONFIG" \
     tail -n 40 "$LOG" >&2
     die "configuration failed (full log: ${LOG})"
 fi
-# Every fragment line must be in the result: a symbol that olddefconfig dropped is a silent miss.
+# Every fragment line must be in the result: a symbol that olddefconfig dropped is a silent miss. A "not set"
+# line holds when the symbol is absent as =y/=m/=value (olddefconfig drops a symbol whose parent is off).
 while IFS= read -r line; do
-    case "$line" in ''|'#  '*) continue ;; '# CONFIG_'*|CONFIG_*) ;; *) continue ;; esac
-    grep -qxF "$line" "${BUILD}/.config" || die "fragment line [$line] is not in the final .config"
+    case "$line" in
+        '# CONFIG_'*' is not set')
+            sym=${line#\# }; sym=${sym% is not set}
+            ! grep -q "^${sym}=" "${BUILD}/.config" || die "fragment line [$line]: ${sym} is set in the final .config" ;;
+        CONFIG_*) grep -qxF "$line" "${BUILD}/.config" || die "fragment line [$line] is not in the final .config" ;;
+    esac
 done < "$FRAGMENT"
 
 if ! make -C "$TREE" O="$BUILD" -j"$JOBS" CROSS_COMPILE="$CROSS_COMPILE" >> "$LOG" 2>&1; then
