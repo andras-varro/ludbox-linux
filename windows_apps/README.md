@@ -7,13 +7,17 @@ Pi 4 only. The RW20 is out of scope (one Cortex-A8 core, 234 MB RAM) [inferred, 
 | File | What it is |
 |---|---|
 | `make-stage1.sh` | First stage of the chroot on the build host: `debootstrap --foreign` of Debian 12 armhf, packed as a tarball. |
-| `setup.sh` | On the unit: unpacks the tarball, runs the second stage, installs `run.sh`, copies this folder to `/root/winlab-src` in the chroot and runs `chroot-setup.sh`. |
-| `chroot-setup.sh` | In the chroot: Debian packages, box86 and VirtualGL (`/opt/VirtualGL`) from pinned commits, the stack preload, Wine 9.0 i386 from WineHQ checked against pinned hashes, the wrappers, the X config, a Wine prefix with `prefix.reg`. |
+| `setup.sh` | On the unit: unpacks the tarball, runs the second stage, installs `run.sh` and `play.sh`, copies this folder to `/root/winlab-src` in the chroot and runs `chroot-setup.sh`. |
+| `chroot-setup.sh` | In the chroot: Debian packages, box86 (with the three `box86-*.patch` files) and VirtualGL (`/opt/VirtualGL`) from pinned commits, the stack preload, Wine 9.0 i386 from WineHQ checked against pinned hashes, the wrappers, the X config, a Wine prefix with `prefix.reg`. |
 | `run.sh` | `<lab>/run.sh "<command>"`: runs a command in the chroot and mounts proc, sys, dev, pts, shm and tmp once. |
+| `play.sh` | `<lab>/play.sh <directory under C:\> <program>.exe [<argument>...]`: stops the unit's app, starts Xorg, runs the program on V3D, and when the program exits or Ctrl+Alt+Backspace stops Xorg, stops Wine and Xorg and starts the unit's app again. |
 | `wine.sh`, `wineserver.sh` | `/usr/local/bin/wine` and `wineserver` in the chroot: the x86 binaries under box86, prefix `/root/.wine`, `win32`. `wine` preloads `growstack.so`; `WINE_DIR` selects another unpacked build. |
 | `growstack.c` | The native preload `/usr/local/lib/growstack.so` (see Findings). |
+| `box86-epoll-pwait2.patch` | Wraps glibc's `__epoll_pwait2_time64`, which the Wine 11 wineserver calls (see Findings). |
+| `box86-signal-emu-state.patch` | Keeps a dynarec block's emulated registers and flags intact across a guest signal handler (see Findings). |
+| `box86-custommem-lock.patch` | Replaces box86's two memory-tracking mutexes with lock words that hold the owner's thread id, so the signal entry can release them (see Findings). |
 | `get-wine.sh` | `get-wine <version> <dest> [<sha256>...]`: any other WineHQ stable i386 build for Debian 12, checked against the WineHQ index. |
-| `xorg-fbdev.conf`, `xstart.sh` | `/etc/X11/xorg-fbdev.conf` (fbdev on `/dev/fb0`, the keyboard on `event0`, no hotplug) and `xstart`, which starts Xorg as `:0` and waits for it. |
+| `xorg-fbdev.conf`, `xstart.sh` | `/etc/X11/xorg-fbdev.conf` (fbdev on `/dev/fb0`, the keyboard on `event0`, no hotplug) and `xstart`, which starts Xorg as `:0`, waits for it, and keeps a Wine desktop that fits the screen centred on it (see Findings). |
 | `prefix.reg` | Prefix defaults: the virtual desktop at 800x480, a fixed Direct3D video memory size. |
 
 ## Setting it up
@@ -29,6 +33,14 @@ sh windows_apps/setup.sh stage1.tgz            # lab in /home/root/winlab; a sec
 
 ## Running a program
 
+One program on the panel, with the unit's app back afterwards:
+
+```sh
+/home/root/winlab/play.sh Games/<folder> <program>.exe
+```
+
+Ctrl+Alt+Backspace on the keyboard stops Xorg, and with it a program that does not quit by itself. By hand, step by step:
+
 ```sh
 /etc/init.d/arca-app stop                      # Xorg and the unit's app both draw to /dev/fb0
 /home/root/winlab/run.sh xstart
@@ -38,7 +50,7 @@ sh windows_apps/setup.sh stage1.tgz            # lab in /home/root/winlab; a sec
 /etc/init.d/arca-app start
 ```
 
-Programs go under `/home/root/winlab/root/root/.wine/drive_c`. 16-bit installers do not run (Findings), so unpack the installer's archives in the chroot (`unshield` for InstallShield cabinets, `cabextract`, `7z`) and copy the program's files in. Keyboard and mouse reach the virtual desktop through Xorg; `xdotool` scripts them (screen coordinates; a program smaller than the desktop sits at its top-left corner).
+Programs go under `/home/root/winlab/root/root/.wine/drive_c`. 16-bit installers do not run (Findings), so unpack the installer's archives in the chroot (`unshield` for InstallShield cabinets, `cabextract`, `7z`) and copy the program's files in. Keyboard and mouse reach the virtual desktop through Xorg; `xdotool` scripts them (screen coordinates; a program that sets a smaller display mode is centred, so its origin is offset by half the difference).
 
 Per-program settings live in `HKCU\Software\Wine\AppDefaults\<program>.exe`:
 
@@ -46,23 +58,53 @@ Per-program settings live in `HKCU\Software\Wine\AppDefaults\<program>.exe`:
 /home/root/winlab/run.sh "wine reg add 'HKCU\Software\Wine\AppDefaults\<program>.exe' /v Version /d win98 /f"
 ```
 
+Another Wine build runs with its own prefix, so the main one is never converted back and forth. A prefix written by another version is updated on its first start, and without the overrides below that update stops at the Wine Mono installer prompt:
+
+```sh
+/home/root/winlab/run.sh "get-wine 8.0.2 /root/wine-8.0.2 && cp -a /root/.wine /root/.wine-8.0.2"
+/home/root/winlab/run.sh "export WINE_DIR=/root/wine-8.0.2 WINEPREFIX=/root/.wine-8.0.2; WINEDLLOVERRIDES='mscoree,mshtml=' wine wineboot -u; wineserver -w"
+```
+
+Wine 11 on V3D needs the GL version cap in its prefix and the `d3d` messages off (Findings):
+
+```sh
+/home/root/winlab/run.sh "export WINE_DIR=/root/wine-11.0 WINEPREFIX=/root/.wine-11.0; wine reg add 'HKCU\Software\Wine\Direct3D' /v MaxVersionGL /t REG_DWORD /d 0x20001 /f"
+/home/root/winlab/run.sh "export DISPLAY=:0 WINE_DIR=/root/wine-11.0 WINEPREFIX=/root/.wine-11.0 WINEDEBUG=-d3d; /opt/VirtualGL/bin/vglrun -d egl wine <program>.exe"
+```
+
 ## Findings
 
-Measured on a Pi 4 with the 32-bit `-v7l` kernel, box86 v0.3.8 and Wine 9.0, 2026-12-06.
+Measured on a Pi 4 with the 32-bit `-v7l` kernel and Wine 9.0 unless a finding names another build, 2026-12-06. Most findings were measured on box86 v0.3.8; both test programs were run again on the commit `chroot-setup.sh` pins, with its three patches, under Wine 9.0 and 11.0.
 
 - **Wine 9.0 i386 runs under box86 on the Pi 4 kernel.** Status: confirmed. Evidence: `wineboot` completes and Notepad draws in the virtual desktop. The kernel's 3G/1G split leaves the address space Wine's 32-bit layout expects.
 - **A Direct3D game of that era runs in a level, with keyboard and mouse input.** Status: confirmed with one program's free demo (Direct3D on wined3d and llvmpipe; its own software renderer, which Wine still presents through wined3d, is faster). The PCM device is open and running while it plays; whether the sound is audible was not checked.
 - **16-bit (NE) installers do not run.** Status: confirmed. Evidence: box86 logs `modify_ldt: Invalid argument` and the setup program crashes.
+- **unshield 1.4 can misread the file groups of an InstallShield 5 cabinet.** Status: confirmed for one cabinet. Evidence: `unshield x` writes every file of the cabinet into every group directory, so the group directories do not tell where a file belongs. The cabinet's file group descriptors hold each group's first and last file index and the file table each file's directory; copying the files by those indices gives the install tree.
 - **Native code called from Wine faults on PROT_NONE pages just below the main stack.** Status: confirmed, fixed by `growstack.so`. Evidence: `SIGSEGV` in `memset` (libc) on an address just below `[stack]` with `prot=0`, right after wined3d probes llvmpipe; Wine reports `handle_syscall_fault c0000005` and the GL calls fail. Cause: Wine's 32-bit `mmap_init` reserves the address space up to the next 256 MB boundary above its own stack pointer; under box86 that pointer is on the emulated stack, so the native main stack can no longer grow, and LLVM needs a deep one. With the preload (48 MB, `ulimit -s 65536`) the log has no `SIGSEGV` line.
 - **llvmpipe reports system RAM as video memory, which older programs can misread.** Status: value confirmed, effect on a program not shown. `prefix.reg` sets `HKCU\Software\Wine\Direct3D` `VideoMemorySize` to `64`.
 - **Programs that open registry keys with access mask 0 cannot save their settings unless Wine reports a 9x version.** Status: confirmed. Evidence: a relay trace shows `RegOpenKeyExA(..., access 0)` and every `NtSetValueKey` returning `c0000022`, so the program never stores its settings and keeps its defaults. Fix: `AppDefaults\<program>.exe` `Version`=`win98`; Wine then opens the keys with `MAXIMUM_ALLOWED`, and the program wrote its settings on the next run.
 - **A program that insists on a display mode larger than the virtual desktop quits.** Status: confirmed for one program (its log: the mode "is not available"). Wine offers modes up to the desktop size. Fix: set the program's own resolution to a mode that fits, or enlarge the desktop.
+- **Wine resizes its virtual desktop to the display mode a program sets, and with no window manager the window stays in the screen's top-left corner.** Status: confirmed, fixed in `xstart`. Evidence: a program that sets 640x480 on the 800x480 panel left a black strip on the right only, and `xdotool getwindowgeometry` showed the `Wine desktop` window at 640x480 at 0,0. `xstart` keeps every desktop that fits the screen centred while its Xorg runs; started through `play.sh`, the same program sat at 80,0 with equal bars and kept rendering.
 - **Wine's GDI renderer (`Direct3D` `renderer`=`gdi`) is no faster.** Status: confirmed for one program in its software mode: a lower frame rate than with the GL renderer, then the program exited.
 - **Without VirtualGL, GL is software only.** Status: confirmed. `/dev/dri/card0` is the V3D render node without KMS, so Xorg fbdev gets llvmpipe, and a 3D program keeps all four cores busy.
 - **VirtualGL's EGL back end puts GLX on V3D.** Status: confirmed. Evidence: `vglrun -d egl glxinfo -B` reports renderer `V3D 4.2`, OpenGL 2.1 (Mesa 22.3.6), and the program's process maps `v3d_dri.so` and `libvglfaker.so`; the frame comes back through VirtualGL's readback to the X window. Wine reaches the faker because box86 opens `libGL.so.1` with `dlopen`, which VirtualGL's `libdlfaker.so` intercepts [inferred]. Effect on one Direct3D program: the CPU load falls by about a third and the frame rate rises a little; the remaining limit is the program's own emulated code. `-d /dev/dri/renderD128` is refused ("Invalid EGL device"), because VirtualGL names the device by its `card0` path; `-d egl` selects it.
 - **The box86 dynarec options `BOX86_DYNAREC_BIGBLOCK=2`, `BOX86_DYNAREC_CALLRET=1` and `BOX86_DYNAREC_SAFEFLAGS=0` do not change the frame rate measurably.** Status: confirmed for one Direct3D program on V3D, same level and view, against the defaults; the system load was a little lower.
+- **Neither the Wine build nor the box86 build changes the frame rate.** Status: confirmed for one Direct3D program on V3D, same level and view: Wine 8.0.2, 9.0, 10.0 and 11.0 (each with its own copy of the prefix), and box86 master of 2026-12-06 against v0.3.8, run alike. Wine's own DLLs (wined3d, ddraw) are x86 code and run emulated whatever the build; box86 calls native code only for the libraries it wraps (GL, X11, sound) [inferred].
+- **The limit is one emulated thread.** Status: confirmed by per-thread CPU time: the program's main thread uses a full core, wined3d's command-stream thread and Wine's sound mixer far less, and the CPU runs at its stock maximum clock without throttling. A faster program needs a faster core or less work per frame (the program's own detail settings).
+- **A guest signal that lands inside a dynarec block between a helper call and the reload of the x86 flags corrupts the emulated flags.** Status: confirmed, fixed by `box86-signal-emu-state.patch`. Evidence: a program whose sound library suspends its main thread many times a second (`SuspendThread`, which Wine delivers as `SIGUSR1`) stopped with `EXCEPTION_BREAKPOINT` at a varying address under the dynarec and ran clean under the interpreter (`BOX86_DYNAREC=0`). In that window the ARM register that holds the x86 flags is scratch, and box86's signal entry copied it into the emulated flags, trap flag included. The patch snapshots the emulated registers and flags before the guest handler and restores them afterwards when the signal hit a dynarec block; the same run then had no exception.
+- **A guest signal that lands while box86 takes one of its memory-tracking mutexes leaves the handler waiting on its own thread.** Status: confirmed with gdb, fixed by `box86-custommem-lock.patch`. Evidence: the thread waits in `pthread_mutex_lock` called from box86's signal handler, on a mutex whose lock word is taken but whose owner field is empty. glibc stores the owner after the atomic exchange that takes the lock, the signal arrived between the two, and box86's signal entry, which releases these mutexes when the interrupted thread holds them, got `EPERM` from the unlock. The other threads then block on the same mutex, and the program's window stops after its first frame. The patch's lock word holds the owner's thread id, so taking and owning are one step; it keeps the error-checking behaviour box86 relies on (a lock by the owner returns at once, because `protectDB` allocates while it holds the mutex and the allocator takes it again). A plain spin lock in its place hangs `wineboot`.
+- **A program can depend on memory that Windows hands out zeroed.** Status: confirmed for one program; the Windows side is inferred. Evidence: an access violation in the program's own code at the same address under the dynarec and the interpreter. gdb, attached at Wine's "Unhandled page fault" message, shows a count field holding uninitialised `LocalAlloc` memory: the program ships a 0-byte data file, and its reader returns before writing the count when the first read fails. Wine's heap hands back reused memory, so the count is garbage. Fix: move the empty file out of the program's folder; the loader then takes its missing-file path, which writes zero, and the program runs on past that point without an exception.
+- **Wine 11.0 needs `box86-epoll-pwait2.patch`.** Status: confirmed. Evidence: without it the wineserver stops with `PltResolver: Symbol __epoll_pwait2_time64(ver 14: __epoll_pwait2_time64@GLIBC_2.35) not found`; box86 v0.3.8 and master (2026-12-06) both lack the wrapper. The patch wraps it with the event array realigned like box86's `epoll_wait`.
+- **Wine 11.0 needs a box86 newer than v0.3.8.** Status: confirmed. Evidence: under v0.3.8 `wineboot` loops on `Unimplemented Opcode (CC) 64 F7 05` (`test` with an `fs` prefix and an immediate); on the commit `chroot-setup.sh` pins, `wineboot` logs no such line and a Direct3D program's level runs.
+- **Wine 11.0 keeps the virtual desktop at its configured size when a program sets a smaller display mode.** Status: confirmed for one program at 640x480: the program's window sits in the desktop's top-left corner with the desktop background beside it, so `xstart` has no smaller desktop to centre. Wine 9.0 resizes the desktop instead (see above).
+- **Wine 11.0's wined3d asks VirtualGL for GL contexts that its EGL back end refuses.** Status: confirmed. Evidence: a `+wgl` trace shows a GL 4.4 core context (`EGL_BAD_MATCH`), then a forward-compatible one (`0x2094 0x2`) and a debug one (`0x2094 0x1`), both `EGL_BAD_ATTRIBUTE`, and the program exits. Fix: `HKCU\Software\Wine\Direct3D` `MaxVersionGL`=dword `0x20001` caps the request at the GL 2.1 that V3D offers, and `WINEDEBUG=-d3d` drops the debug flag, which wined3d sets while `err` messages of the `d3d` channel are on (the default). Either alone still fails. Wine 8.0.2 to 10.0 need neither.
+- **A program that connects to its own built-in server through `localhost` needs `/etc/hosts` in the chroot.** Status: confirmed, fixed in `setup.sh`. Evidence: debootstrap writes no `/etc/hosts`, so `getent hosts localhost` fails in the chroot, and such a program repeated "Bad server address" in its console and never connected. `setup.sh` copies the unit's `/etc/hosts`, as it does `resolv.conf`; the same program then connected and loaded its map.
 - **Not wrapped by box86 here:** `libresolv` (`dnsapi` logs "No libresolv support"); `libvulkan.so.1` is not installed. Neither blocked a program.
 
 ## Open
 
-- Other Wine builds (`get-wine`) against the same program.
+- A higher CPU clock (the card's `config.txt`, a change outside the lab) against the same program.
+- Whether the sound is audible.
+- A DirectDraw 2D program.
+- Centring a program that sets a smaller display mode under Wine 11.0.
+- Mouse input in a centred desktop.

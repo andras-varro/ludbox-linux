@@ -1,0 +1,33 @@
+--- a/src/libtools/signals.c
++++ b/src/libtools/signals.c
+@@ -679,5 +679,15 @@
+     // call the signal handler
+     i386_mcontext_t sigmcontext_copy = sigcontext->uc_mcontext;
++#if defined(DYNAREC) && defined(__arm__)
++    // Inside a dynarec block the ARM registers come back from the native context on return. Between a
++    // helper call and the reload of what it spilled, the emu copy is the live one (r12 is scratch there),
++    // so the emu copy gets its own values back rather than the ones read from the ARM registers.
++    uint32_t emu_regs_copy[8];
++    for(int i=0; i<8; ++i) {
++        emu_regs_copy[i] = emu->regs[i].dword[0];
++    }
++    uint32_t emu_eflags_copy = emu->eflags.x32;
++#endif
+     // save old value from emu
+     #define GO(R) uint32_t old_##R = R_##R
+     GO(EAX);
+@@ -775,6 +785,14 @@
+     GO(CS);
+     GO(SS);
+     #undef GO
++#if defined(DYNAREC) && defined(__arm__)
++    if(db && p) {
++        for(int i=0; i<8; ++i) {
++            emu->regs[i].dword[0] = emu_regs_copy[i];
++        }
++        emu->eflags.x32 = emu_eflags_copy;
++    }
++#endif
+     printf_log(LOG_DEBUG, "Sigactionhanlder main function returned (exit=%d, restorer=%p)\n", exits, (void*)restorer);
+     if(exits) {
+         //relockMutex(Locks);   // the thread will exit, so no relock there

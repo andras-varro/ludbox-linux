@@ -29,9 +29,12 @@ if [ ! -e "$R/etc/debian_version" ] || [ -e "$R/debootstrap" ]; then
 fi
 cp "$HERE/run.sh" "$WINLAB/run.sh"
 chmod 755 "$WINLAB/run.sh"
+cp "$HERE/play.sh" "$WINLAB/play.sh"
+chmod 755 "$WINLAB/play.sh"
 cat /etc/resolv.conf > "$R/etc/resolv.conf"
+cat /etc/hosts > "$R/etc/hosts"
 mkdir -p "$R/root/winlab-src"
-for f in chroot-setup.sh get-wine.sh growstack.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh; do
+for f in chroot-setup.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch get-wine.sh growstack.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
 "$WINLAB/run.sh" "bash /root/winlab-src/chroot-setup.sh"

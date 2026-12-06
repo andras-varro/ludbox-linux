@@ -1,13 +1,24 @@
 #!/bin/bash
 # chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
-# and VirtualGL built from pinned commits, the stack preload, i386 Wine from WineHQ checked against pinned
+# (with local patches) and VirtualGL built from pinned commits, the stack preload, i386 Wine from WineHQ checked against pinned
 # hashes, the wrappers, the X config, and a Wine prefix with the lab defaults. A second run skips the
 # builds, the Wine download and the prefix creation when they are already in place.
 set -euo pipefail
 
 SRC=/root/winlab-src
 BOX86_URL=https://github.com/ptitSeb/box86
-BOX86_COMMIT=ec278bd7843252d7bfc6e5e91d7074f9c0310de7
+# v0.3.8-32-gbb716a2a: the v0.3.8 tag stops on an FS-prefixed TEST with an immediate that Wine 11 executes.
+BOX86_COMMIT=bb716a2a6576cc06da811bf55e31e2f6f03b7596
+BOX86_PATCHES=(
+    # Wraps the time64 epoll_pwait2 entry point, which the Wine 11 wineserver calls and box86 lacks.
+    "$SRC/box86-epoll-pwait2.patch"
+    # Keeps the emulated registers and flags of a dynarec block intact across a guest signal handler, so a
+    # program whose sound library suspends its main thread many times a second does not get corrupt flags.
+    "$SRC/box86-signal-emu-state.patch"
+    # Makes the memory-tracking locks recognisable as the interrupted thread's own at signal entry, so a
+    # signal that lands while one is being taken no longer leaves the handler waiting on its own thread.
+    "$SRC/box86-custommem-lock.patch"
+)
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl
 VGL_TAG=3.1.5
@@ -38,13 +49,16 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends "${PACKAGES[@]}"
 
-if ! box86 -v 2>/dev/null | grep -q "${BOX86_COMMIT:0:8}"; then
+BOX86_ID="$BOX86_COMMIT $(sha256sum "${BOX86_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
+if [ "$(cat /usr/local/lib/box86.id 2>/dev/null)" != "$BOX86_ID" ]; then
     rm -rf /root/src/box86
     mkdir -p /root/src
     git clone -q "$BOX86_URL" /root/src/box86
     git -C /root/src/box86 checkout -q "$BOX86_COMMIT"
+    git -C /root/src/box86 apply "${BOX86_PATCHES[@]}"
     mkdir /root/src/box86/build
     (cd /root/src/box86/build && cmake .. -DRPI4=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo && make -j"$(nproc)" && make install)
+    echo "$BOX86_ID" > /usr/local/lib/box86.id
 fi
 box86 -v
 
