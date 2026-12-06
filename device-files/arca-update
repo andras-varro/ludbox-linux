@@ -330,6 +330,7 @@ trial_prepare() {
     trial_clear; mkdir -p "$TRIAL/shadow"
     trial_targets | LC_ALL=C sort -u > "$TRIAL/targets.list"
     while read -r p; do
+        # The three patterns below are mirrored by lib/arca-payload.sh arca_update_target_ok; tests/arca_payload_test.sh holds them equal.
         case "$p" in
             */../*|*/..|/..*|[!/]*)
                 trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;

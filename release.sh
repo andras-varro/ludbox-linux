@@ -99,6 +99,9 @@ cd "$SCRIPT_DIR"
 # shellcheck source=lib/arca-provision.sh
 # The plan compiler provision.sh uses: the update asset carries its plan, compiled here.
 . "$SCRIPT_DIR/lib/arca-provision.sh"
+# shellcheck source=lib/arca-payload.sh
+# Board payloads (the Pi GPU stack and N64 core) and the licence documents: the update asset carries what the card image carries.
+. "$SCRIPT_DIR/lib/arca-payload.sh"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 ok()   { echo -e "${GREEN}  ✓ $*${NC}"; }
@@ -123,6 +126,10 @@ usage() {
     echo "                    [--rootfs-build <dir>] [--uboot-src <dir>] [--cache <dir>]"
     echo ""
     echo "  --stage-only      Build, stage and tar. No network, no gh."
+    echo "  --payload N=TAR   Use TAR as board payload N (default: the default tar of the invoking user,"
+    echo "                    see lib/arca-payload.sh). Every board's payloads go into its update asset;"
+    echo "                    a missing one is refused."
+    echo "  --no-payload N    Build without payload N (the asset then lacks it)."
     echo "  --skip-tests      Stage without running the host gate first. The"
     echo "                    gate (tests/run-all.sh, ~190 s) otherwise blocks"
     echo "                    the release if any suite fails."
@@ -175,12 +182,15 @@ IMAGES=()
 ROOTFS_BUILD=""
 UBOOT_SRC=""
 CACHE_DIR=""
+declare -A PAYLOAD_GIVEN=() PAYLOAD_OFF=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --stage-only) STAGE_ONLY=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
         --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
+        --payload)    [[ "${2:-}" == ?*=?* ]] || { echo "--payload needs NAME=TAR"; usage; }; PAYLOAD_GIVEN["${2%%=*}"]="${2#*=}"; shift 2 ;;
+        --no-payload) [[ -n "${2:-}" ]] || { echo "--no-payload needs a payload name"; usage; }; PAYLOAD_OFF["$2"]=1; shift 2 ;;
         --source-offer) SOURCE_OFFER=1; shift ;;
         --update-kernel-rpi3) UPDATE_KERNEL_OUT3="${2:-}"; [[ -d "$UPDATE_KERNEL_OUT3" ]] || { echo "--update-kernel-rpi3 needs a kernel build output directory: ${2:-}"; usage; }; UPDATE_KERNEL_OUT3="$(cd "$UPDATE_KERNEL_OUT3" && pwd)"; shift 2 ;;
         --update-kernel-rpi4) UPDATE_KERNEL_OUT4="${2:-}"; [[ -d "$UPDATE_KERNEL_OUT4" ]] || { echo "--update-kernel-rpi4 needs a kernel build output directory: ${2:-}"; usage; }; UPDATE_KERNEL_OUT4="$(cd "$UPDATE_KERNEL_OUT4" && pwd)"; shift 2 ;;
@@ -230,6 +240,21 @@ fi
 if [[ -n "$CACHE_DIR" && $SOURCE_OFFER -eq 0 ]]; then
     err "--cache needs --source-offer: it is an input to the source offer, which is not made without it."
 fi
+# Board payloads (lib/arca-payload.sh): each board's update asset carries them, so each tar is resolved and judged
+# here, before anything is built. A name outside the table is refused; a missing tar is refused unless opted out.
+declare -A PAYLOAD_TAR=()
+for pl_n in "${!PAYLOAD_GIVEN[@]}" "${!PAYLOAD_OFF[@]}"; do
+    arca_payload_field "$pl_n" name >/dev/null 2>&1 || err "--payload/--no-payload $pl_n: no such payload (known: $(arca_payload_table | cut -f1 | tr '\n' ' ')). Nothing was built."
+done
+for pl_b in $ARCA_BOARDS; do
+    for pl_n in $(arca_payloads_of "$pl_b"); do
+        [[ -z "${PAYLOAD_OFF[$pl_n]:-}" ]] || continue
+        pl_t="${PAYLOAD_GIVEN[$pl_n]:-$(arca_payload_default_tar "$pl_n")}"
+        [[ -f "$pl_t" ]] || err "no $pl_n payload for board $pl_b: $pl_t is absent. Build it with $(arca_payload_field "$pl_n" script), pass --payload $pl_n=<tar>, or opt out with --no-payload $pl_n. Nothing was built."
+        pl_why="$(arca_payload_check "$pl_n" "$pl_t" 2>&1)" || err "$pl_n payload $pl_t refused: $pl_why. Nothing was built."
+        PAYLOAD_TAR[$pl_n]="$pl_t"
+    done
+done
 # A publish carries the bundle's binaries and, with --image, the card image: both are under
 # GPL/LGPL obligations that the source offer meets. A release without one is refused here,
 # before anything is built. --stage-only publishes nothing and is not affected.
@@ -946,6 +971,27 @@ build_update_asset() {
     dups="$(cut -f3 "$uw/rules.plan" "$uw/bundle.plan" | LC_ALL=C sort | uniq -d)"
     [[ -z "$dups" ]] || err "update asset: both the rules and the bundle install: $dups"
     cp -a "$OUT_ABS/root/." "$uw/a/root/" || err "update asset: cannot copy the bundle's files"
+    # board payloads, onto the bundle's tree: arca_payload_install refuses a file the bundle or the rules already put there
+    local pl_n pl_cnt pl_names="" pl_rcpt="" pl_i=0
+    for pl_n in $(arca_payloads_of "$ub"); do
+        [[ -z "${PAYLOAD_OFF[$pl_n]:-}" ]] || { pl_rcpt="${pl_rcpt:+$pl_rcpt, }none (--no-payload $pl_n)"; continue; }
+        pl_cnt="$(arca_payload_install "${PAYLOAD_TAR[$pl_n]}" "$uw/a/root" "$uw/payload-$pl_n")" \
+            || err "update asset ($ub): cannot install the $pl_n payload ${PAYLOAD_TAR[$pl_n]}"
+        pl_names="${pl_names:+$pl_names }$pl_n"
+        pl_rcpt="${pl_rcpt:+$pl_rcpt, }$pl_n from $(basename "${PAYLOAD_TAR[$pl_n]}"), $pl_cnt file(s)"
+    done
+    [[ -n "$pl_rcpt" ]] || pl_rcpt="none (no payload for this board)"
+    # the licence documents: the legal-info tree describes the Buildroot rootfs, which an update does not replace
+    arca_licence_docs_install "$uw/a/root" "$SCRIPT_DIR" unit "$TAG" "" "$ub" "$pl_names" \
+        || err "update asset ($ub): cannot write the licence documents"
+    # everything under root/ must be a target arca-update accepts (not only the payloads': the device would refuse the whole asset)
+    local pl_f
+    while IFS= read -r -d '' pl_f; do
+        arca_update_target_ok "/${pl_f#./}" || err "update asset ($ub): /${pl_f#./} is a target arca-update would refuse to install"
+        pl_i=$((pl_i + 1))
+    done < <(cd "$uw/a/root" && find . \( -type f -o -type l \) -print0)
+    [[ $pl_i -gt 0 ]] || err "update asset ($ub): root/ holds no file to check"
+    ok "Update payloads ($ub): $pl_rcpt"
     {
         awk -F'\t' '$1 != "link" && $1 != "link-opt"' "$uw/rules.plan"
         cat "$uw/bundle.plan"
