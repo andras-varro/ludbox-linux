@@ -189,6 +189,7 @@ static int env_cb(unsigned cmd, void *data)
     case 64: if (data) ff_on = ((struct { float ratio; bool ff, notify, inhibit; } *)data)->ff;   /* SET_FASTFORWARDING_OVERRIDE */
              return 1;
     case 6: fprintf(stderr, "retro: core message: %s\n", *(const char **)data); return 1;
+    case 60: fprintf(stderr, "retro: core message: %s\n", *(const char **)data); return 1;   /* SET_MESSAGE_EXT: msg is the first member */
     case 7: quit_core = true; return 1;                              /* SHUTDOWN */
     case 8: return 1;                                                /* SET_PERFORMANCE_LEVEL */
     case 9: *(const char **)data = sysdir; return 1;
