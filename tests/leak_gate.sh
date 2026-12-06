@@ -71,8 +71,9 @@ P_WINUSERS='[A-Za-z]:\\+Users'
 P_WORK='[A-Za-z]:[/\\]+work[/\\]'
 P_MNT='/mnt/[a-z]/|/mnt/wsl'
 P_BUILD='br-pi|br-rw|ludbox-pi|rw-kbuild|linux-7\.3\.4-src|rw-scratch|sanitize-work'
-# Jellyfin API words that follow /Users/ in the shipped binaries: not an account.
-USERS_OK='^/Users/(AuthenticateByName|Public|Me|New)$'
+# Jellyfin API words that follow /Users/ in the shipped binaries, and the kernel.org wiki path
+# /en/users/Drivers/ that the b43 and p54 Wi-Fi modules print in their firmware hints: not an account.
+USERS_OK='^/Users/(AuthenticateByName|Public|Me|New)$|^/users/Drivers$'
 
 die2() { echo "leak_gate: $*" >&2; exit 2; }
 
