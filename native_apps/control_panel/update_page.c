@@ -30,6 +30,7 @@
 
 static UpStatus st;
 static int      avail = -1;           /* from the last check: -1 unknown */
+static char     latest[UP_LATEST_MAX];   /* the tag from the last check; kept across status rewrites like avail */
 static pid_t    chk_pid;              /* the running check child, 0 = none */
 static int      chk_fd = -1;
 static char     chk_out[256];
@@ -55,6 +56,7 @@ static void poll_status(uint32_t now) {
     if (up_parse_status(out, &n)) {
         st = n;
         if (st.available >= 0) avail = st.available;
+        if (n.latest[0]) snprintf(latest, sizeof latest, "%s", n.latest);
     }
 }
 
@@ -74,7 +76,7 @@ static void update_load(const Config *cfg) { (void)cfg; }
 static void update_layout(void) {
     hdr_y  = CONTENT_Y + CONTENT_TOP_GAP;
     info_y = hdr_y + 34;
-    bar_y  = info_y + 4 * 28 + 8;
+    bar_y  = info_y + 5 * 28 + 8;   /* INSTALLED, LATEST, STATE, UPDATE AVAILABLE + the message row */
     btn_y  = SCREEN_SAFE_BOTTOM - BTN_H - 8;
     if (btn_y < bar_y + 40) btn_y = bar_y + 40;
     setup_buttons();
@@ -85,6 +87,7 @@ static void update_enter(void) {
     memset(&st, 0, sizeof st);
     st.available = -1;
     avail = -1;
+    latest[0] = 0;
     poll_now = true;
     setup_buttons();
 }
@@ -133,6 +136,7 @@ static void update_draw(Framebuffer *fb) {
     int y = info_y;
     snprintf(line, sizeof line, "%s %s", product_name(), product_version());
     y = draw_info_row(fb, y, "INSTALLED", line, COLOR_WHITE);
+    y = draw_info_row(fb, y, "LATEST", latest[0] ? latest : "NOT CHECKED", COLOR_WHITE);
     const char *lab = chk_pid > 0 ? "CHECKING" : up_state_label(st.state);
     uint32_t col = st.state == UP_FAILED ? RGB(255, 90, 90) : COLOR_WHITE;
     y = draw_info_row(fb, y, "STATE", lab, col);
@@ -184,6 +188,7 @@ static void start_check(void) {
     chk_len = 0;
     chk_out[0] = '\0';
     avail = -1;
+    latest[0] = 0;
     poll_now = true;
 }
 

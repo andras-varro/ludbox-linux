@@ -23,7 +23,9 @@ cat > "$T/bin/fetch" <<EX
 #!/bin/sh
 echo "${1##*/}" >> "$T/fetchlog"
 [ -f "$T/srv/\${1##*/}" ] || { printf "arca_fetch: GET\narca_fetch: http status 404\n" >&2; exit 1; }
+[ -z "\$FAKE_TLSFAIL" ] || { printf "arca_fetch: TLS: certificate expired or not yet valid (clock?)\n" >&2; exit 1; }
 cp "$T/srv/\${1##*/}" "\$2"
+if [ -n "\$FAKE_FINAL" ] && [ -n "\$4" ]; then echo "\$FAKE_FINAL" > "\$4"; fi
 EX
 cat > "$T/bin/sig" <<EX
 #!/bin/sh
@@ -153,6 +155,45 @@ rm -f "$SL/ludbox-update-rw20.tar.gz"*; mkasset "$T/srv/ludbox-update-rw20.tar.g
 signed "$T/srv/ludbox-update-rw20.tar.gz"; rm "$T/srv/ludbox-update-rw20.tar.gz.sig2"; reset
 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -ne 0 ] && [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ]; ok $? "hybrid: a release without .sig2 (404) is refused"
 signed "$T/srv/ludbox-update-rw20.tar.gz"
+# ── latest tag: the final URL the fetcher reports, display only ──
+reset
+FAKE_FINAL="https://github.com/o/r/releases/download/v3.2.3/ludbox-update-rw20.tar.gz.sig" run check >"$T/out" 2>&1
+grep -q 'available=yes latest=v3.2.3' "$T/out"; ok $? "latest: check prints the tag from the final URL"
+run status | grep -qx 'latest=v3.2.3'; ok $? "latest: the status file carries latest="
+reset   # the measured GitHub chain: the tag is only in the middle hop, the asset host's URL has none
+FAKE_FINAL="$(printf '%s\n' "https://github.com/o/r/releases/latest/download/ludbox-update-rw20.tar.gz.sig" "https://github.com/o/r/releases/download/v3.2.3/ludbox-update-rw20.tar.gz.sig" "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r&sig=x")" run check >"$T/out" 2>&1
+grep -q 'available=yes latest=v3.2.3' "$T/out"; ok $? "latest: the tag is read from the middle hop of a three-URL chain"
+reset
+FAKE_FINAL="https://x/releases/download/v1;rm -rf/ludbox-update-rw20.tar.gz.sig" run check >"$T/out" 2>&1
+! grep -q 'latest' "$T/out" && ! run status | grep -q '^latest='; ok $? "latest: a tag with characters outside [A-Za-z0-9._-] is dropped"
+reset
+run check >"$T/out" 2>&1
+grep -q 'available=yes' "$T/out" && ! grep -q 'latest' "$T/out" && ! run status | grep -q '^latest='; ok $? "latest: no final URL (side-load, test base) means no latest key"
+# ── clock: a unit whose clock is not set yet cannot verify a certificate ──
+cat > "$T/bin/timesync" <<EX
+#!/bin/sh
+echo "\$1" >> "$T/synclog"
+[ -n "\$FAKE_SYNC_OK" ] || exit 1
+touch "$T/marker"
+EX
+chmod +x "$T/bin/timesync"
+clockrun() { ARCA_UPDATE_TIMESYNC="$T/bin/timesync" ARCA_UPDATE_TIMEMARK="$T/marker" ARCA_UPDATE_CLOCK_TRIES=3 ARCA_UPDATE_CLOCK_WAIT=0 run "$@"; }
+reset; rm -f "$T/marker" "$T/synclog"
+FAKE_SYNC_OK=1 clockrun check >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -qx once "$T/synclog" && grep -q 'available=yes' "$T/out"; ok $? "clock: marker absent and the sync succeeds, the check goes on"
+[ "$(wc -l < "$T/synclog")" -eq 1 ]; ok $? "clock: one successful sync is not repeated"
+reset; rm -f "$T/marker" "$T/synclog"
+FAKE_TLSFAIL=1 clockrun check >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 3 ] && [ "$(wc -l < "$T/synclog")" -eq 3 ]; ok $? "clock: marker absent and the sync keeps failing, three tries then the fetch is attempted, exit 3"
+grep -q 'the clock is not set yet' "$T/out"; ok $? "clock: a not-yet-valid certificate gives the plain clock message"
+clockrun status | grep -q '^message=the clock is not set yet'; ok $? "clock: the status message is the plain one, on one line"
+reset; touch "$T/marker"; rm -f "$T/synclog"
+clockrun check >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$T/synclog" ]; ok $? "clock: marker present, no sync attempt"
+reset; rm -f "$T/marker" "$T/synclog"; mkdir -p "$T/clk"; mkasset "$T/clk/ludbox-update-rw20.tar.gz" rw20; signed "$T/clk/ludbox-update-rw20.tar.gz"
+clockrun run --from "$T/clk" >/dev/null 2>&1
+[ ! -e "$T/synclog" ]; ok $? "clock: a --from side-load never waits for the clock"
+rm -f "$T/marker"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"

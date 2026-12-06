@@ -44,6 +44,13 @@ int main(void) {
     CHECK(up_parse_available("available=yes\n") == 1);
     CHECK(up_parse_available("available=no latest=3.2\n") == 0);
     CHECK(up_parse_available("available=yes version=3.2") == 1);
+    /* latest= : the release tag, display only */
+    CHECK(up_parse_status("state=idle\nmessage=check done\navailable=yes\nlatest=v3.2.3\n", &s) && strcmp(s.latest, "v3.2.3") == 0 && s.available == 1);
+    CHECK(up_parse_status("state=idle\navailable=no\n", &s) && s.latest[0] == 0);
+    CHECK(up_parse_status("state=idle\nlatest=v1\r\n", &s) && strcmp(s.latest, "v1") == 0);
+    CHECK(up_parse_status("state=idle\nlatest=v1\nlatest=v2\n", &s) && strcmp(s.latest, "v2") == 0);
+    CHECK(up_parse_status("state=idle\nlatest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", &s) && strlen(s.latest) == UP_LATEST_MAX - 1);
+    CHECK(!up_parse_status("latest=v9\n", &s) && s.latest[0] == 0);
     CHECK(up_parse_available("") == -1);
     CHECK(up_parse_available(NULL) == -1);
     CHECK(up_parse_available("available=maybe\n") == -1);

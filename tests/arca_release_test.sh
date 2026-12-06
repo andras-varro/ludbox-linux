@@ -177,6 +177,7 @@ build_tree() {
     # The update asset: the plan compiler, the rules it compiles with every file they install,
     # and the signer's source. Copied from the repo, so a rules record whose source is missing
     # fails here as it would on a release.
+    cp "$REPO_DIR/lib/arca-os-release.sh" "$t/lib/"
     cp "$REPO_DIR/lib/arca-provision.sh" "$REPO_DIR/lib/arca-board.sh" "$REPO_DIR/lib/arca-identify.sh" "$t/lib/"
     mkdir -p "$t/native_apps/update" "$t/device-files"
     cp "$REPO_DIR/native_apps/update/arca_sigtool.c" "$t/native_apps/update/"
@@ -936,6 +937,11 @@ assert_eq "install	0755	/opt/games/stub_game	bundle" "$(grep -F '/opt/games/stub
 assert_eq "1" "$(grep -c '^install	0755	/usr/sbin/arca-update	device-files/arca-update$' "$GX/update/plan")" \
     "G2g the plan holds the rules' own records (compiled by lib/arca-provision.sh)"
 assert_eq "0" "$(awk -F'\t' 'NF != 4' "$GX/update/plan" | wc -l | tr -d ' ')" "G2h every plan line has exactly four tab-separated fields"
+exists "$GX/root/usr/lib/os-release" "G2k the asset carries usr/lib/os-release, so an update moves the version"
+assert_eq "1" "$(grep -c '^NAME=' "$GX/root/usr/lib/os-release" 2>/dev/null)" "G2l that file names the product"
+assert_eq "1" "$(grep -c '^VERSION_ID="[^"]\{1,\}"$' "$GX/root/usr/lib/os-release" 2>/dev/null)" "G2m and carries one non-empty VERSION_ID"
+assert_eq "1" "$(grep -c '^install	0644	/usr/lib/os-release	' "$GX/update/plan")" "G2n the plan installs it, mode 0644"
+assert_eq "0" "$(grep -c '	/etc/os-release	' "$GX/update/plan")" "G2o and never touches /etc/os-release, which is a link on the device"
 EXPECT_EXEC=$(bash -c ". '$REPO_DIR/lib/arca-provision.sh'; arca_provision_online_script" | md5sum | cut -d' ' -f1)
 assert_eq "$EXPECT_EXEC" "$(md5sum < "$GX/update/executor.sh" | cut -d' ' -f1)" "G2i update/executor.sh is arca_provision_online_script's output"
 assert_eq "0" "$(awk -F'\t' '$1 ~ /^link/ {l=1} l && $1 == "install" {n++} END {print n+0}' "$GX/update/plan")" "G2j no install follows a link"
@@ -1185,6 +1191,28 @@ H_REFUSED "H7h a Pi 4 part holding only Pi 3 DTBs is refused (model DTB check)" 
 gclean; ARCA_UPDATE_KERNEL_DIR="$HK/out3" run_g h7i --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/out4"
 if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "choose one" && [ "$(gcount)" = 0 ]; then ok "H7i the options and ARCA_UPDATE_KERNEL_DIR together are refused"; else bad "H7i both producers given must refuse — exit $ST"; fi
 unset ARCA_DEPMOD
+
+echo ""
+echo "I. lib/arca-os-release.sh — the one generator of the device's os-release (rootfs build and update asset)"
+OSG="$REPO_DIR/lib/arca-os-release.sh"
+IR="$TMP/ir"; mkdir -p "$IR"
+git -C "$IR" init -q . 2>/dev/null
+git -C "$IR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+git -C "$IR" -c user.name=t -c user.email=t@t tag -a v9.8.7 -m rel
+OUT_I="$(sh "$OSG" "$IR" 2>/dev/null)"
+assert_eq "VERSION_ID=\"v9.8.7\"" "$(printf '%s\n' "$OUT_I" | grep '^VERSION_ID=')" "I1 an annotated release tag on HEAD is the version"
+assert_eq "$(cat "$REPO_DIR/rootfs/board/arca/os-release")" "$(printf '%s\n' "$OUT_I" | grep -v '^VERSION_ID=')" "I2 the rest is the repo's name file, unchanged"
+git -C "$IR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+git -C "$IR" -c user.name=t -c user.email=t@t tag -f v9.9 >/dev/null 2>&1   # lightweight
+assert_eq "VERSION_ID=\"v9.9\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^VERSION_ID=')" "I3 a lightweight tag counts too"
+git -C "$IR" -c user.name=t -c user.email=t@t tag marker-tag >/dev/null 2>&1
+echo x > "$IR/f"; git -C "$IR" add f
+assert_eq "VERSION_ID=\"v9.9-dirty\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^VERSION_ID=')" "I4 a dirty tree says so, and a non-release tag is ignored"
+mkdir -p "$TMP/norepo"
+assert_eq "VERSION_ID=\"unknown\"" "$(sh "$OSG" "$TMP/norepo" 2>/dev/null | grep '^VERSION_ID=')" "I5 no repo gives unknown, never empty"
+git -C "$TMP/norepo" init -q . 2>/dev/null; git -C "$TMP/norepo" clone -q "$IR" "$TMP/ir-notag" 2>/dev/null
+git -C "$TMP/ir-notag" tag -d v9.8.7 v9.9 >/dev/null 2>&1
+if sh "$OSG" "$TMP/ir-notag" 2>/dev/null | grep -q '^VERSION_ID="[0-9a-f]\{7,\}"$'; then ok "I6 (control) a clone without tags falls back to the bare hash, as the Docker build did"; else bad "I6 no-tag fallback is not a hash"; fi
 
 echo ""
 echo "════════════════════════════════════════"

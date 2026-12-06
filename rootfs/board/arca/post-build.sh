@@ -107,23 +107,18 @@ ln -s /home/root/data/ssh/ssh_host_ed25519_key.pub "$TARGET/etc/ssh/ssh_host_ed2
 printf 'Arca root filesystem, built from rootfs/ (Buildroot)\n' > "$TARGET/etc/arca-rootfs"
 chmod 0644 "$TARGET/etc/arca-rootfs"
 
-# The product name. Buildroot's target-finalize writes usr/lib/os-release (NAME=Buildroot) and an
-# /etc/os-release link BEFORE it copies the overlay and runs this hook (Makefile, 2025.02), so
-# this hook has the last word: our one source file replaces the generated one, and the link is
-# re-made in case the overlay displaced it. native_apps/common/product.c reads NAME= from it.
-install -D -m 0644 "$(cd "$OVERLAY/.." && pwd)/os-release" "$TARGET/usr/lib/os-release"
+# The product name and the image's own version. Buildroot's target-finalize writes usr/lib/os-release
+# (NAME=Buildroot) and an /etc/os-release link BEFORE it copies the overlay and runs this hook
+# (Makefile, 2025.02), so this hook has the last word: lib/arca-os-release.sh (our name file plus
+# VERSION_ID from `git describe`, the one place that is computed; release.sh ships the same output
+# in the update asset) replaces the generated file, and the link is re-made in case the overlay
+# displaced it. native_apps/common/product.c reads NAME= and VERSION_ID= from it.
+REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+mkdir -p "$TARGET/usr/lib"
+sh "$REPO_ROOT/lib/arca-os-release.sh" "$REPO_ROOT" > "$TARGET/usr/lib/os-release" || { echo "post-build: os-release not generated" >&2; exit 1; }
+chmod 0644 "$TARGET/usr/lib/os-release"
 ln -sfn ../usr/lib/os-release "$TARGET/etc/os-release"
 grep -q '^NAME=' "$TARGET/etc/os-release" || { echo "post-build: os-release not installed" >&2; exit 1; }
-
-# The image's own version, appended to the installed copy only (the source file stays version-free):
-# `git describe` against release tags (v<N>…, never a marker tag such as last-vendor-rootfs) of the
-# repo this script sits in, so a dirty tree says so. The Control Panel's
-# Information page shows it (native_apps/common/product.c, product_version()). Without git or a
-# repo the value is the word "unknown", never empty, so an image without a provenance still says so.
-REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-IMAGE_VERSION=$(git -C "$REPO_ROOT" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null | tr -cd 'A-Za-z0-9._+~-') || IMAGE_VERSION=""
-[ -n "$IMAGE_VERSION" ] || { IMAGE_VERSION=unknown; echo "post-build: git describe failed, VERSION_ID=unknown" >&2; }
-printf 'VERSION_ID="%s"\n' "$IMAGE_VERSION" >> "$TARGET/usr/lib/os-release"
 grep -q '^VERSION_ID="[^"]\{1,\}"$' "$TARGET/etc/os-release" || { echo "post-build: VERSION_ID not written" >&2; exit 1; }
 
 # The board helper, at the path the board-gated boot scripts source it from (hwclock.sh here, the

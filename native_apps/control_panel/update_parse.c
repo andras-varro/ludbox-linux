@@ -57,6 +57,9 @@ bool up_parse_status(const char *text, UpStatus *out) {
             out->message[UP_MSG_MAX - 1] = '\0';
         } else if (strcmp(k, "ts") == 0) {
             out->ts = strtol(v, NULL, 10);
+        } else if (strcmp(k, "latest") == 0) {
+            strncpy(out->latest, v, UP_LATEST_MAX - 1);
+            out->latest[UP_LATEST_MAX - 1] = 0;
         } else if (strcmp(k, "available") == 0) {
             out->available = yesno(v);
         }

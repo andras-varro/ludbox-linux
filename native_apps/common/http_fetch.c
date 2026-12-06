@@ -50,8 +50,8 @@ static long long ms_now(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-int http_fetch_file(const char *url, const char *out_path, long long min_free,
-                    int total_timeout_ms, char *err, size_t errn)
+int http_fetch_file_ex(const char *url, const char *out_path, long long min_free,
+                       int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn)
 {
     char cur[1200], host[256], path[1200];
     int port, hops = 0;
@@ -59,7 +59,12 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
     if (strlen(url) >= sizeof cur) { seterr(err, errn, "url too long%s", ""); return HTTP_FETCH_REFUSED; }
     strcpy(cur, url);
 
+    if (hop_urls && hopn) hop_urls[0] = 0;
     for (;;) {
+        if (hop_urls && hopn) {   /* every URL asked, in order, one per line: the redirect chain, so a caller can read a hop (GitHub names the release tag only in the first) */
+            size_t u = strlen(hop_urls);
+            snprintf(hop_urls + u, hopn - u, "%s\n", cur);
+        }
         if (http_fetch_parse_url(cur, host, sizeof host, &port, path, sizeof path) != 0) {
             seterr(err, errn, "refusing a non-https or malformed url: %s", cur);
             return HTTP_FETCH_REFUSED;
@@ -95,6 +100,7 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
             }
             continue;
         }
+        if (st != 200 && hop_urls && hopn) hop_urls[0] = 0;   /* the list is for a success only */
         if (st != 200) { char b[16]; snprintf(b, sizeof b, "%d", st); seterr(err, errn, "http status %s", b); http_end(&r); return HTTP_FETCH_STATUS; }
 
         if (r.head.chunked) { seterr(err, errn, "chunked body refused (no chunk decoder; none measured on release assets)%s", ""); http_end(&r); return HTTP_FETCH_REFUSED; }
@@ -142,4 +148,10 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
         if (rc != HTTP_FETCH_OK) unlink(out_path);
         return rc;
     }
+}
+
+int http_fetch_file(const char *url, const char *out_path, long long min_free,
+                    int total_timeout_ms, char *err, size_t errn)
+{
+    return http_fetch_file_ex(url, out_path, min_free, total_timeout_ms, err, errn, NULL, 0);
 }

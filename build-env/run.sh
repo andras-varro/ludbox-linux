@@ -79,7 +79,10 @@ if [ -n "$TAG" ]; then
     [ "$TSHA" = "$SHA" ] || { echo "tag $TAG points at $TSHA, not at the commit being built ($SHA)" >&2; exit 2; }
 fi
 git -C "$(win "$REPO")" update-ref refs/arca-build/head "$SHA"
-git -C "$(win "$REPO")" bundle create "$(win "$WORK")/repo.bundle" refs/arca-build/head >/dev/null 2>&1
+# The release tag rides in the bundle (the clone in the container would otherwise have no tag, and
+# post-build.sh's `git describe` would print the bare hash as the image version).
+BUNDLE_REFS=(refs/arca-build/head); [ -z "$TAG" ] || BUNDLE_REFS+=("refs/tags/$TAG")
+git -C "$(win "$REPO")" bundle create "$(win "$WORK")/repo.bundle" "${BUNDLE_REFS[@]}" >/dev/null 2>&1
 git -C "$(win "$REPO")" update-ref -d refs/arca-build/head
 
 # Git LFS content is not in a bundle: overlay the real files of the checkout (only those LFS

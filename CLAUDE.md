@@ -19,7 +19,7 @@ The "RoomWizard" facts in the rest of this file (600 MHz core, 800×480, omapfb)
 **Two names, one rule (operator, 2026-10-13).** The product name **Ludbox Linux** appears in user-visible text only (launcher
 title, banners, release and download names `ludbox-*`). **"Arca" is the codename and stays in every identifier**: paths, binaries,
 variables, `ARCABOOT`, `arca@build`, host name `arca-<4 hex>`, the U-Boot prompt, `ID=arca`, log text; dev docs keep "Arca". The
-name has **one home**, `rootfs/board/arca/os-release` (installed by `rootfs/board/arca/post-build.sh`): C reads it through
+name has **one home**, `rootfs/board/arca/os-release` (`lib/arca-os-release.sh` generates the installed file, adding `VERSION_ID`; `post-build.sh` and `release.sh` both call it): C reads it through
 `native_apps/common/product.c`, shell through `lib/product.sh`, so never type the product name into a title. "RoomWizard" is
 likely a Steelcase trademark **[unchecked]**: it names the hardware in docs and survives in code only as the board name `rw20` and
 captured vendor output. Logo: a cuckoo, `distro/arca-logo.svg`.

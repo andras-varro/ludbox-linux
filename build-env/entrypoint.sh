@@ -21,7 +21,7 @@ if [ -f /in/repo.bundle ]; then
     if [ -f /in/lfs.tar ]; then
         tar -xf /in/lfs.tar -C /build/src
         # The overlaid files differ from the pointer blobs in the index, so `git describe --dirty`
-        # (rootfs/board/arca/post-build.sh, VERSION_ID) and `git status` would call this clean
+        # (lib/arca-os-release.sh, VERSION_ID) and `git status` would call this clean
         # clone dirty. Tell git not to compare exactly those files; anything else still counts.
         tar -tf /in/lfs.tar | grep -v '/$' | git -C /build/src update-index --assume-unchanged --stdin
     fi

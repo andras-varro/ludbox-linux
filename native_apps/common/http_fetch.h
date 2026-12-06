@@ -27,6 +27,13 @@ enum {
 int http_fetch_file(const char *url, const char *out_path, long long min_free,
                     int total_timeout_ms, char *err, size_t errn);
 
+/* As http_fetch_file, and on success `hop_urls` receives every URL requested, in order, one per
+ * line: the start URL, then each redirect target (empty on a failure; NULL/0 to not ask). A caller
+ * can read the release tag out of a hop: GitHub redirects releases/latest/download/<name> to
+ * releases/download/<tag>/<name>, and that to an asset host whose URL carries no tag (measured). */
+int http_fetch_file_ex(const char *url, const char *out_path, long long min_free,
+                       int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn);
+
 /* Pure, exposed for tests: split "https://host[:port]/path". 0 on success. */
 int http_fetch_parse_url(const char *url, char *host, size_t hostn, int *port, char *path, size_t pathn);
 #endif

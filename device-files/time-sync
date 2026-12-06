@@ -8,13 +8,18 @@
 # retries in the background: every 10 s for the first 5 minutes, then hourly, and keeps
 # re-syncing hourly after a success so the RTC is fresh whenever power goes away.
 # It returns at once, so it never holds up the boot.
+# `time-sync once` is one attempt in the foreground (arca-update waits on it before an https fetch).
 
 PIDFILE=/var/run/time-sync.pid
+# Per-boot proof that the clock was set from a time server (/run is a link to /var/run, a tmpfs, so it is gone after a reboot):
+# arca-update reads it to know a certificate date can be judged.
+MARKER=${TIME_SYNC_MARKER:-/run/arca-time-synced}
 
 sync_once() {
     for server in time.nist.gov time-a-g.nist.gov time-b-g.nist.gov time-c-g.nist.gov; do
         if rdate -s "$server" >/dev/null 2>&1; then
             hwclock -w
+            : > "$MARKER"
             echo "$server"
             return 0
         fi
@@ -49,6 +54,11 @@ case "${1:-start}" in
         fi
         (loop) </dev/null >/dev/null 2>&1 &
         echo $! > "$PIDFILE"
+        ;;
+    once)
+        # One synchronous attempt (all servers), no background loop: exit 0 when the clock was set, 1 when not.
+        sync_once >/dev/null && exit 0
+        exit 1
         ;;
     stop)
         [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null

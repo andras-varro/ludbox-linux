@@ -191,6 +191,16 @@ int main(void)
     CHECK(fetch("/abs", out, 0, err, sizeof err) == HTTP_FETCH_OK && fsize(out) == (long)sizeof g_payload);
     CHECK(fetch("/rel", out, 0, err, sizeof err) == HTTP_FETCH_OK && fsize(out) == (long)sizeof g_payload);
     CHECK(fetch("/chain", out, 0, err, sizeof err) == HTTP_FETCH_OK && fsize(out) == (long)sizeof g_payload);
+    {   /* every URL requested, in order, one per line (the release tag is in a middle hop); empty on a failure */
+        char url[300], fin[300] = "stale";
+        snprintf(url, sizeof url, "https://tls-ok.test:%d/chain", g_port);
+        CHECK(http_fetch_file_ex(url, out, 0, 20000, err, sizeof err, fin, sizeof fin) == HTTP_FETCH_OK
+              && strncmp(fin, url, strlen(url)) == 0 && fin[strlen(url)] == '\n'
+              && strstr(fin, "/body\n") && strstr(fin, "/body\n") > strstr(fin, "/chain\n")
+              && fin[strlen(fin) - 1] == '\n');
+        snprintf(url, sizeof url, "https://tls-ok.test:%d/nope", g_port);
+        CHECK(http_fetch_file_ex(url, out, 0, 20000, err, sizeof err, fin, sizeof fin) == HTTP_FETCH_STATUS && fin[0] == 0);
+    }
     {   /* the bytes are the bytes */
         FILE *f = fopen(out, "rb");
         unsigned char *b = malloc(sizeof g_payload);
