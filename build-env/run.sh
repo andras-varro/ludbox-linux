@@ -4,9 +4,9 @@
 #   build-env/run.sh --out <host-dir> [--commit <rev>] [--tag <tag>] [--deny <file>] [--key <pem>] [--key-mldsa <pem>] [--privileged]
 #                    [--fresh] [--no-build-image] <stage>...
 #
-# Stages are those of build-env/build-release.sh: bundle (with ScummVM and retro), rootfs, kernel, uboot, image (RW20),
+# Stages are those of build-env/build-release.sh: bundle (with ScummVM and retro), rootfs, gpu (the Pi GPU payload tar), kernel, uboot, image (RW20),
 # kernel-rpi3, kernel-rpi4, image-pi (the one Pi 3 + Pi 4/400 card), and all (every one, in the order of build-release.sh:
-# the Pi kernels run before bundle, which adds them to the rpi4 update asset when both exist).
+# gpu and the Pi kernels run before bundle, which adds them to the rpi4 update asset when both exist).
 # Run it from Git Bash (docker.exe) or any shell with `docker` on PATH.
 #
 # What it does:

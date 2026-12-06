@@ -15,7 +15,7 @@ UPD="${ARCA_UPDATE_SCRIPT:-$REPO_DIR/device-files/arca-update}"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  pass  $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
-# shellcheck source=../lib/arca-payload.sh
+# shellcheck source=/dev/null
 . "$LIB" || { echo "cannot source $LIB"; exit 2; }
 
 echo "A. arca_update_target_ok on sample paths"

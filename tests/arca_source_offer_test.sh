@@ -212,17 +212,17 @@ if [ "$rc" != 0 ] && [ ! -e "$T/fc/cache/a.tgz" ]; then ok "E10 a pin with no ha
 # PRODUCT_NAME / PRODUCT_STEM come from lib/product.sh, as in the script.
 # shellcheck source=../lib/product.sh
 . "$REPO_DIR/lib/product.sh"
-awk '/^licence_docs_install\(\) \{$/{p=1} p{print} p&&/^\}$/{exit}' "$MCI" >"$T/ldi.sh"
-if [ -s "$T/ldi.sh" ]; then ok "F0 licence_docs_install is in make-card-image.sh"; else bad "F0 make-card-image.sh has no licence_docs_install"; : >"$T/ldi.sh"; fi
+cp "$REPO_DIR/lib/arca-payload.sh" "$T/ldi.sh"
+if [ -s "$T/ldi.sh" ]; then ok "F0 arca_licence_docs_install is in lib/arca-payload.sh"; else bad "F0 lib/arca-payload.sh is missing"; : >"$T/ldi.sh"; fi
 # shellcheck source=/dev/null
 . "$T/ldi.sh"
-ldi_run() { rm -rf "$T/p6"; mkdir -p "$T/p6"; licence_docs_install "$T/p6" "$@" >"$T/out" 2>&1; echo $?; }
+ldi_run() { rm -rf "$T/p6"; mkdir -p "$T/p6"; arca_licence_docs_install "$T/p6" "$@" rw20 "" >"$T/out" 2>&1; echo $?; }
 mkdir -p "$T/fx/repo" "$T/fx/legal/licenses/foo-1.0"
 echo "licence record" >"$T/fx/repo/LICENSE.md"; chmod 0755 "$T/fx/repo/LICENSE.md"
 printf '"PACKAGE","VERSION"\n"foo","1.0"\n' >"$T/fx/legal/manifest.csv"
 echo "GPL text" >"$T/fx/legal/licenses/foo-1.0/COPYING"; chmod 0755 "$T/fx/legal/licenses/foo-1.0/COPYING"
 D="$T/p6/usr/share/doc/arca-licenses"
-if [ "$(declare -F licence_docs_install >/dev/null && ldi_run "$T/fx/repo" "$T/fx/legal" v1.0 https://example.invalid/rel/v1.0)" = 0 ] \
+if [ "$(declare -F arca_licence_docs_install >/dev/null && ldi_run "$T/fx/repo" "$T/fx/legal" v1.0 https://example.invalid/rel/v1.0)" = 0 ] \
    && [ -f "$D/LICENSE.md" ] && [ -f "$D/manifest.csv" ] && [ "$(cat "$D/licenses/foo-1.0/COPYING" 2>/dev/null)" = "GPL text" ]; then
     ok "F1 LICENSE.md, manifest.csv and licenses/ land under /usr/share/doc/arca-licenses"
 else bad "F1 the licence documents did not land: $(find "$T/p6" 2>&1 | tr '\n' ' ')"; fi
@@ -256,8 +256,8 @@ if [ "$rc" = 0 ] && grep -q -- '--legal-info' "$T/out" && grep -q -- '--source-t
 # the wiring: the p3 fill step calls it with the three values it was given. Text, not behaviour:
 # the call is inside a loop-mounted fill that needs root; a real image was built to see it work.
 # shellcheck disable=SC2016  # the literal text of the call is the thing being looked for
-if grep -qF 'licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL"' "$MCI"; then
-    ok "F12 the p3 fill calls it with the legal-info tree, the tag and the URL"; else bad "F12 fill does not call licence_docs_install with its arguments"; fi
+if grep -qF 'arca_licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL"' "$MCI"; then
+    ok "F12 the p3 fill calls it with the legal-info tree, the tag and the URL"; else bad "F12 fill does not call arca_licence_docs_install with its arguments"; fi
 
 # ── G ───────────────────────────────────────────────────────────────────────
 # libretro cores: every core the image ships needs its source rows, and the real tables must agree

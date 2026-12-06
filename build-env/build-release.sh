@@ -1,7 +1,8 @@
 #!/bin/bash
 # build-release.sh — the release build for every board, run INSIDE the container (build-env/run.sh starts it).
-#   build-release.sh <stage>...   stages: rootfs kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi all
-#   (rootfs FIRST: native_apps links OpenSSL from its staging dir; image-pi needs rootfs, bundle, kernel-rpi3 and kernel-rpi4)
+#   build-release.sh <stage>...   stages: rootfs gpu kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi all
+#   (rootfs FIRST: native_apps links OpenSSL from its staging dir; gpu needs rootfs and runs before bundle and image-pi, which both carry its tar;
+#    image-pi needs rootfs, bundle, gpu, kernel-rpi3 and kernel-rpi4)
 #   (kernel-rpi3 and kernel-rpi4 BEFORE bundle for a Pi update asset that carries the kernel parts: bundle passes
 #   --update-kernel-rpi3/-rpi4 to release.sh when both $OUT/kernel-rpi3 and $OUT/kernel-rpi4 exist; the ML-DSA key is run.sh --key-mldsa)
 # Everything lands under /build/out (the only directory run.sh copies back):
@@ -13,6 +14,8 @@
 #   kernel/        RW20 kernel/build-image.sh output; vmlinux is never copied
 #   uboot/         MLO and u-boot.img (uboot/build.sh)
 #   image/         the RW20 card image (needs --privileged)
+#   gpu/           gpu-rpi4.tar, the Pi GPU payload (rootfs/board/rpi4/build-gpu.sh; lib/arca-payload.sh): the bundle stage passes it to release.sh
+#                  as --payload gpu=, image-pi to make-card-image.sh as --gpu; the work and stage trees stay in the container
 #   kernel-rpi3/, kernel-rpi4/   kernel/rpi4/build-image.sh --board <b> output
 #   image-pi/      the one Pi card image for Pi 3 and Pi 4/400 (make-card-image.sh --board rpi4; needs --privileged)
 # ARCA_RELEASE_TAG (run.sh --tag) names the bundle and is passed as --source-tag to every make-card-image.sh call; unset, the
@@ -60,7 +63,7 @@ stage_bundle() {
     # release.sh writes the tarball, the update asset and its signature into /build/src/build, a volume that is
     # not copied out: clear stale ones (an old tag or date) first, then copy this run's into $OUT/release.
     rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*
-    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" ${UKARGS[@]+"${UKARGS[@]}"} \
+    bash release.sh --stage-only --skip-tests --out "$OUT/bundle" --payload "gpu=$GPUTAR" ${UKARGS[@]+"${UKARGS[@]}"} \
         --component native_apps --component vnc_client --component scummvm-arca \
         --component bluetooth --component wifi --component usb_host --component retro
     rm -rf "$OUT/release"; mkdir -p "$OUT/release"
@@ -86,6 +89,19 @@ stage_rootfs() {
     # the source offer needs build/packages-file-list.txt as a sibling of legal-info/ (make-source-offer.sh refuses without it)
     mkdir -p "$OUT/rootfs/build"
     cp /build/br-rw/build/packages-file-list.txt "$OUT/rootfs/build/packages-file-list.txt"
+}
+# The Pi GPU payload (Mesa, libdrm, the N64 core), built against the rootfs stage's Buildroot tree and the source tree it
+# extracted (for the patches). /build/br-src is not a volume, so this stage needs the rootfs stage in the same run.
+# The work and stage trees stay in the container; only the tar is kept, in $OUT/gpu.
+GPUTAR="$OUT/gpu/gpu-rpi4.tar"
+stage_gpu() {
+    local brsrc
+    for brsrc in /build/br-src/buildroot-*; do [ -d "$brsrc" ] && break; done
+    [ -d "$brsrc" ] || { echo "gpu: no Buildroot source under /build/br-src: run the rootfs stage first, in the same run" >&2; exit 1; }
+    log "gpu: build-gpu.sh"
+    bash rootfs/board/rpi4/build-gpu.sh --br /build/br-rw --br-src "$brsrc" --dl /build/br-dl/gpu --out /build/rpi4-gpu
+    rm -rf "$OUT/gpu"; mkdir -p "$OUT/gpu"
+    cp /build/rpi4-gpu/gpu-rpi4.tar "$GPUTAR"
 }
 stage_kernel() {
     log "kernel: build-image.sh"
@@ -125,7 +141,7 @@ stage_image-pi() {
     bash rootfs/board/rpi4/fetch-firmware.sh --dir /build/br-dl/firmware-pi
     mkdir -p "$OUT/image-pi"
     sudo --preserve-env=SOURCE_DATE_EPOCH,HOME,TZ,LANG,LC_ALL bash rootfs/make-card-image.sh \
-        --board rpi4 --kernel-out "$OUT/kernel-rpi4" --kernel-out-rpi3 "$OUT/kernel-rpi3" --firmware /build/br-dl/firmware-pi \
+        --board rpi4 --kernel-out "$OUT/kernel-rpi4" --kernel-out-rpi3 "$OUT/kernel-rpi3" --firmware /build/br-dl/firmware-pi --gpu "$GPUTAR" \
         ${SRCTAG[@]+"${SRCTAG[@]}"} --bundle "$OUT/bundle" --legal-info "$OUT/rootfs/legal-info" \
         "$OUT/rootfs/rootfs.tar" "$OUT/image-pi/ludbox-pi.img"
     sudo chown -R arca:arca "$OUT/image-pi"
@@ -136,12 +152,12 @@ stage_kernel-rpi4() { pi_kernel rpi4; }
 [ $# -gt 0 ] || { sed -n '2,3p' "$0"; exit 2; }
 for s in "$@"; do
     case "$s" in
-        all) set -- rootfs kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi; break ;;
+        all) set -- rootfs gpu kernel-rpi3 kernel-rpi4 bundle kernel uboot image image-pi; break ;;
     esac
 done
 for s in "$@"; do
     case "$s" in
-        bundle|rootfs|kernel|uboot|image|kernel-rpi3|kernel-rpi4|image-pi) "stage_$s"; log "$s done after $((SECONDS - t0)) s" ;;
+        bundle|rootfs|gpu|kernel|uboot|image|kernel-rpi3|kernel-rpi4|image-pi) "stage_$s"; log "$s done after $((SECONDS - t0)) s" ;;
         *) echo "unknown stage: $s" >&2; exit 2 ;;
     esac
 done

@@ -48,7 +48,7 @@ start_copy; perl -0pi -e 's/if \[ ! -f "\$legal\/manifest.csv" \] \|\| \[ ! -d "
 start_copy; perl -0pi -e 's/            echo "\(this image carries no package[^\n]*\n/            :\n/' "$SAB/cur.sh"; report "10. no text when there is no legal-info"
 start_copy; perl -0pi -e 's/if \[ "\$LEGAL_GIVEN" -eq 1 \] && \{[^\n]*; then\n/if false; then\n/' "$SAB/cur.sh"; report "11. an explicit --legal-info not checked"
 start_copy; perl -0pi -e 's/die "--source-tag may contain only[^\n]*;; esac/:  ;; esac/' "$SAB/cur.sh"; report "12. --source-tag not validated"
-start_copy; perl -0pi -e 's/licence_docs_install "\$MNT\/p"/true "\$MNT\/p"/' "$SAB/cur.sh"; report "13. the p3 fill does not call it"
+start_copy; perl -0pi -e 's/arca_licence_docs_install "\$MNT\/p"/true "\$MNT\/p"/' "$SAB/cur.sh"; report "13. the p3 fill does not call it"
 
 echo ""
 [ "$HARNESS_ERR" -eq 0 ] || { echo "HARNESS ERROR: a sabotage matched nothing"; exit 1; }

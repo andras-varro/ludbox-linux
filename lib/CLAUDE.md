@@ -21,6 +21,7 @@ source `arca-bundle.sh` on the *write* side while the image installer (`rootfs/c
 | `product.sh` | `PRODUCT_NAME` / `PRODUCT_STEM` for banners, release titles and download names, read from `rootfs/board/arca/os-release`; no fallback, it refuses instead |
 | `arca-os-release.sh` | the one generator of the device os-release text: `rootfs/board/arca/os-release` plus `VERSION_ID` (nearest release tag, the changelog key) and `BUILD_ID` (full `git describe --dirty`); sourced by `post-build.sh` and `release.sh` |
 | `arca-kernel-src.sh` | `arca_check_kernel_tarball`: the sha256 check `kernel/build-image.sh` runs before `tar xf`; the pin is read from `rootfs/package-hashes/linux-headers.hash` and nowhere else, and a missing pin refuses |
+| `arca-payload.sh` | board payloads (what a board's card or update asset carries beyond the bundle: today the rpi4 GPU stack and N64 core) and the licence documents. One table line per payload (name, board, default tar, build script, member directories, required members, SOURCE-OFFER text); `arca_payload_check` / `arca_payload_install`, `arca_update_target_ok` (mirrors `device-files/arca-update`'s `trial_prepare` target rule; `tests/arca_payload_test.sh` holds them equal), `arca_licence_docs_install`. Sourced by `rootfs/make-card-image.sh` and `release.sh`. A future payload is one table line plus its build script. Test seams: `ARCA_PAYLOAD_TABLE` (a table file), `ARCA_PAYLOAD_HOME` (the home the default tars are relative to) |
 
 ## One SSH gate, and BatchMode stays on it
 

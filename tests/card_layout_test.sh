@@ -42,7 +42,7 @@
 #        fixture tree with three small fixture blobs; complete fixture inputs (with a fixture
 #        payload, and with --no-gpu) are the control. A second control runs the shipped list over
 #        the downloaded blobs when they are there (skipped otherwise).
-#   C4 gpu_install, extracted from the script, on fixture rootfs trees: the payload's files and
+#   C4 arca_payload_install (lib/arca-payload.sh) on fixture rootfs trees: the payload's files and
 #        links land with their modes, directories the rootfs has keep theirs; a file the rootfs
 #        has, a rootfs link where the payload has a directory, a link out of its directory, a
 #        sticky or set-id mode, a FIFO and a system naming a missing core are each refused.
