@@ -1,0 +1,84 @@
+#!/bin/bash
+# chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
+# and VirtualGL built from pinned commits, the stack preload, i386 Wine from WineHQ checked against pinned
+# hashes, the wrappers, the X config, and a Wine prefix with the lab defaults. A second run skips the
+# builds, the Wine download and the prefix creation when they are already in place.
+set -euo pipefail
+
+SRC=/root/winlab-src
+BOX86_URL=https://github.com/ptitSeb/box86
+BOX86_COMMIT=ec278bd7843252d7bfc6e5e91d7074f9c0310de7
+# VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
+VGL_URL=https://github.com/VirtualGL/virtualgl
+VGL_TAG=3.1.5
+VGL_COMMIT=d045fcf1777e7b47913ea363d14f71b1fb26b2b9
+WINE_VER=9.0
+# sha256 of the WineHQ bookworm debs of WINE_VER: wine-stable-i386, wine-stable.
+WINE_SHA=(e4fa2fa0869475988a1b847bac0f8a579a6369bd8db763e1f003cb6162df4669
+          5ecf5899550b4e809ebf1698c9dc2c30629509b8f0f177d56f62796835b8f95d)
+
+PACKAGES=(
+    # building box86 and the preload
+    git cmake build-essential python3
+    # bare Xorg on the framebuffer, Mesa (llvmpipe)
+    xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev xinit x11-xserver-utils xauth
+    libgl1 libgl1-mesa-dri libegl1 libgles2 mesa-utils
+    # building VirtualGL
+    libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libgl-dev libglu1-mesa-dev libegl-dev
+    libopengl-dev libopengl0 libglx-dev
+    # the native libraries box86 wraps for Wine
+    libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
+    libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
+    libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
+    # fetching and unpacking programs, scripted input
+    curl ca-certificates cabextract unzip xz-utils p7zip-full unshield xdotool
+)
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
+apt-get install -y -q --no-install-recommends "${PACKAGES[@]}"
+
+if ! box86 -v 2>/dev/null | grep -q "${BOX86_COMMIT:0:8}"; then
+    rm -rf /root/src/box86
+    mkdir -p /root/src
+    git clone -q "$BOX86_URL" /root/src/box86
+    git -C /root/src/box86 checkout -q "$BOX86_COMMIT"
+    mkdir /root/src/box86/build
+    (cd /root/src/box86/build && cmake .. -DRPI4=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo && make -j"$(nproc)" && make install)
+fi
+box86 -v
+
+if [ "$(cat /opt/VirtualGL/.commit 2>/dev/null)" != "$VGL_COMMIT" ]; then
+    rm -rf /root/src/virtualgl
+    git clone -q --depth 1 -b "$VGL_TAG" "$VGL_URL" /root/src/virtualgl
+    if [ "$(git -C /root/src/virtualgl rev-parse HEAD)" != "$VGL_COMMIT" ]; then
+        echo "chroot-setup.sh: VirtualGL $VGL_TAG is not commit $VGL_COMMIT" >&2
+        exit 1
+    fi
+    mkdir /root/src/virtualgl/build
+    (cd /root/src/virtualgl/build \
+        && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/VirtualGL -DVGL_FAKEOPENCL=0 \
+            -DVGL_USEXV=0 -DVGL_FAKEXCB=0 -DTJPEG_LIBRARY=-lturbojpeg -DTJPEG_INCLUDE_DIR=/usr/include \
+        && make -j"$(nproc)" && make install)
+    echo "$VGL_COMMIT" > /opt/VirtualGL/.commit
+fi
+
+gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/growstack.so "$SRC/growstack.c"
+install -m 755 "$SRC/wine.sh" /usr/local/bin/wine
+install -m 755 "$SRC/wineserver.sh" /usr/local/bin/wineserver
+install -m 755 "$SRC/get-wine.sh" /usr/local/bin/get-wine
+install -m 755 "$SRC/xstart.sh" /usr/local/bin/xstart
+install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
+
+if [ ! -x /root/wine/bin/wine ]; then
+    get-wine "$WINE_VER" /root/wine "${WINE_SHA[@]}"
+fi
+wine --version
+
+if [ ! -f /root/.wine/system.reg ]; then
+    # No Mono or Gecko prompt; the lab installs neither.
+    WINEDLLOVERRIDES="mscoree,mshtml=" wine wineboot -i
+fi
+wine reg import 'Z:\root\winlab-src\prefix.reg'
+wineserver -w
+echo "chroot-setup.sh: done"
