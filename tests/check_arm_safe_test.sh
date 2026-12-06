@@ -70,8 +70,9 @@ EOF
 
 echo ""
 echo "  compiling fixtures..."
-# armv7-a has NO integer divide: a/b becomes a call to the software helper.
-"$CC" -O2 -static -mthumb -march=armv7-a -o "$WORK/clean" "$WORK/clean.c" 2>/dev/null \
+# armv7-a has NO integer divide: a/b becomes a call to the software helper. +fp because a hard-float
+# compiler (gcc 13 armhf) refuses an architecture without an FPU; it adds VFP, not divide.
+"$CC" -O2 -static -mthumb -march=armv7-a+fp -o "$WORK/clean" "$WORK/clean.c" 2>/dev/null \
     || { echo -e "${RED}fixture build failed (clean)${NC}"; exit 1; }
 # cortex-a15 HAS it: the same source emits a real udiv instruction.
 "$CC" -O2 -static -mthumb -mcpu=cortex-a15 -o "$WORK/idiv" "$WORK/clean.c" 2>/dev/null \
