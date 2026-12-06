@@ -89,6 +89,25 @@ int main(void)
     check(rl_title_match("", "a") == 0, "F empty title, non-empty query");
     check(rl_title_match("Zelda", "z") == 1 && rl_title_match("Zelda", "a") == 1, "F first and last character");
 
+    /* G */
+    RlList q = {0};
+    rl_push_front(&q, "c64", "a", 5);
+    rl_push_front(&q, "nes", "b", 5);
+    rl_push_front(&q, "snes", "c", 5);
+    rl_remove(&q, rl_find(&q, "nes", "b"));
+    check(q.n == 2 && is(&q, 0, "snes", "c") && is(&q, 1, "c64", "a"), "G remove takes one game, the rest keep order");
+    rl_remove(&q, 7);
+    rl_remove(&q, -1);
+    check(q.n == 2, "G remove out of range does nothing");
+    rl_clear(&q);
+    check(q.n == 0 && rl_find(&q, "c64", "a") == -1, "G clear empties the list");
+    check(rl_push_front(&q, "gb", "d", 5) == 0 && q.n == 1 && is(&q, 0, "gb", "d"), "G a cleared list takes a game again");
+    rl_clear(&q);
+    check(rl_save(&q, path) == 0 && rl_load(&g, path) == 0 && g.n == 0, "G a cleared list saves and loads empty");
+    unlink(path);
+    rl_clear(&q);
+    rl_free(&q);
+
     rl_free(&f); rl_free(&r); rl_free(&g);
     rmdir(dir);
     printf("retro_lists_test: %d/%d checks passed\n", checks - fails, checks);

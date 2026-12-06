@@ -26,6 +26,8 @@ int  rl_save(const RlList *l, const char *path);
 /* Index of the game, or -1. */
 int  rl_find(const RlList *l, const char *sys, const char *file);
 void rl_remove(RlList *l, int i);
+/* Empties the list and keeps its storage. */
+void rl_clear(RlList *l);
 /* Favourites: removes the game if listed, else appends it.  Returns 1 when it is now listed, 0 when not, -1 on no memory. */
 int  rl_toggle(RlList *l, const char *sys, const char *file);
 /* Recent: moves (or inserts) the game to the front and drops entries past max.  0, or -1 on no memory. */

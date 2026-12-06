@@ -39,7 +39,9 @@
  * Enter/Space/A/X launch on release, Esc/Backspace/B/Start/Select close the
  * drop-down if open, else exit.  B never launches.  A row held LONG_PRESS_MS
  * (finger or mouse button still on it, or Enter/Space/A/X held) adds the game to
- * Favourites or takes it out, and launches nothing.
+ * Favourites or takes it out, and launches nothing.  In the Recent view that hold
+ * opens a menu instead (FAVOURITE, REMOVE from Recent, CLEAR ALL after a confirm,
+ * CANCEL), driven by touch, mouse, keyboard and pad alike.
  *
  * Launch model mirrors app_launcher: release pad, touch and framebuffer, fork +
  * exec, waitpid, restore 32bpp, re-open everything, swallow the keys still held.
@@ -912,6 +914,83 @@ static void toggle_fav(Dev *d, int i)
     lists_changed(d, i);
 }
 
+/* Recent's row menu (a held row there, instead of the bare favourite toggle):
+ * a ModalDialog every input kind drives -- touch and mouse tap a button, the
+ * D-pad / arrows move the focus, A / Enter / Space press it, Back closes. */
+enum { DLG_NONE, DLG_ROW, DLG_CLEAR };
+static ModalDialog g_dlg;
+static int  g_dlg_kind;
+static bool g_dlg_touch;      /* false until the finger that opened the dialog has lifted, so its release presses nothing */
+static char g_dlg_sys[RL_SYS_MAX], g_dlg_file[RL_FILE_MAX];   /* the game the row menu is about */
+
+static void save_recent(void)
+{
+    char p[260];
+    list_path(p, sizeof p, "recent");
+    if (rl_save(&g_recent, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE RECENT");
+}
+
+static void open_row_menu(int i)
+{
+    const Game *g = &g_games[i];
+    copy_str(g_dlg_sys, sizeof g_dlg_sys, g_sys[g->sys].id);
+    copy_str(g_dlg_file, sizeof g_dlg_file, list_file(g));
+    modal_dialog_init(&g_dlg, g->title, "RECENT GAMES", 4);
+    modal_dialog_set_button(&g_dlg, 0, is_fav(g) ? "UNFAVOURITE" : "FAVOURITE", BTN_COLOR_INFO, COLOR_WHITE);
+    modal_dialog_set_button(&g_dlg, 1, "REMOVE", BTN_COLOR_WARNING, COLOR_BLACK);
+    modal_dialog_set_button(&g_dlg, 2, "CLEAR ALL", BTN_COLOR_DANGER, COLOR_WHITE);
+    modal_dialog_set_button(&g_dlg, 3, "CANCEL", BTN_COLOR_SECONDARY, COLOR_WHITE);
+    modal_dialog_set_focus(&g_dlg, 3);
+    modal_dialog_show(&g_dlg);
+    g_dlg_kind = DLG_ROW;
+    g_dlg_touch = false;
+}
+
+static void open_clear_confirm(void)
+{
+    char m[64];
+    snprintf(m, sizeof m, "%d GAME%s LEAVE RECENT", g_recent.n, g_recent.n == 1 ? "" : "S");
+    modal_dialog_init_confirm(&g_dlg, "CLEAR RECENT?", m, "CLEAR", BTN_COLOR_DANGER, "CANCEL", BTN_COLOR_SECONDARY);
+    modal_dialog_set_focus(&g_dlg, 1);
+    modal_dialog_show(&g_dlg);
+    g_dlg_kind = DLG_CLEAR;
+    g_dlg_touch = false;
+}
+
+/* The dialog answered button `a`. */
+static void dialog_answered(Dev *d, int a)
+{
+    int kind = g_dlg_kind;
+    g_dlg_kind = DLG_NONE;
+    if (kind == DLG_CLEAR) {
+        if (a != 0) return;
+        rl_clear(&g_recent);
+        save_recent();
+        snprintf(g_msg, sizeof g_msg, "RECENT CLEARED");
+        g_msg_ms = get_time_ms();
+        lists_changed(d, 0);
+    } else if (kind == DLG_ROW) {
+        if (a == 0) {
+            int r = rl_toggle(&g_fav, g_dlg_sys, g_dlg_file);
+            char p[260];
+            list_path(p, sizeof p, "favourites");
+            if (r < 0 || rl_save(&g_fav, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE FAVOURITES");
+            else snprintf(g_msg, sizeof g_msg, r ? "ADDED TO FAVOURITES" : "REMOVED FROM FAVOURITES");
+            g_msg_ms = get_time_ms();
+            lists_changed(d, g_lv.cursor);
+        } else if (a == 1) {
+            int at = g_lv.cursor;
+            rl_remove(&g_recent, rl_find(&g_recent, g_dlg_sys, g_dlg_file));
+            save_recent();
+            snprintf(g_msg, sizeof g_msg, "REMOVED FROM RECENT");
+            g_msg_ms = get_time_ms();
+            lists_changed(d, at);
+        } else if (a == 2) {
+            open_clear_confirm();
+        }
+    }
+}
+
 static void record_recent(const Game *g)
 {
     char p[260];
@@ -932,6 +1011,7 @@ static void draw_screen(Dev *d, uint32_t now)
     if (g_msg[0] && now - g_msg_ms < 8000)
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 8, SCREEN_SAFE_BOTTOM - MSG_H + 6, g_msg, COLOR_ORANGE, 1);
     tp_draw(fb, &g_pick);
+    if (g_dlg.active) modal_dialog_draw(&g_dlg, fb);
     fb_swap(fb);
 }
 
@@ -1021,6 +1101,7 @@ int main(int argc, char **argv)
 
         if (top_bar_tick(&g_bar, now)) redraw = true;
 
+        bool had_dlg = g_dlg.active;
         bool was_up = g_pick.up, open = false, quit = false, edit = false;
         int  want_view = -1, fav_row = -1;
 
@@ -1030,7 +1111,7 @@ int main(int argc, char **argv)
         {
             GamepadKeyEv ke[GAMEPAD_KEYQ_MAX];
             int nk = gamepad_take_keys(&dev.gp, ke, GAMEPAD_KEYQ_MAX);
-            for (int k = 0; k < nk && !was_up; k++) {
+            for (int k = 0; k < nk && !was_up && !had_dlg; k++) {
                 size_t ql = strlen(g_query);
                 if (ke[k].code == KEY_BACKSPACE) {
                     if (ql) { g_query[ql - 1] = 0; bs_eaten = typed = true; }
@@ -1041,13 +1122,26 @@ int main(int argc, char **argv)
                     g_query[ql] = (char)o.ch; g_query[ql + 1] = 0; typed = true;
                 }
             }
-            if (!was_up && bt[BTN_ID_PAUSE].pressed && g_query[0]) { g_query[0] = 0; esc_clear = typed = true; }
+            if (!was_up && !had_dlg && bt[BTN_ID_PAUSE].pressed && g_query[0]) { g_query[0] = 0; esc_clear = typed = true; }
             if (typed) { query_changed(); redraw = true; }
         }
         bool go_back = (bt[BTN_ID_BACK].pressed && !bs_eaten) || bt[BTN_ID_CANCEL].pressed ||
                        (bt[BTN_ID_PAUSE].pressed && !esc_clear);
+        if (had_dlg) go_back = false;           /* Back / Start answer the dialog */
         lv_focus_look(&g_lv, g_sfocus == 0, g_lv_edge);
 
+        if (had_dlg) {
+            /* The dialog owns every input; the tap or key that answers it acts on nothing below. */
+            int a = modal_dialog_input(&g_dlg, &in, g_dlg_kind == DLG_CLEAR ? 1 : 3);
+            if (!ts.pressed && !ts.held && !ts.released) g_dlg_touch = true;
+            if (a < 0) a = modal_dialog_update(&g_dlg, ts.x, ts.y, g_dlg_touch && (ts.pressed || ts.held), now);
+            if (a >= 0) {
+                swallow_touch = ts.pressed || ts.held || ts.released;
+                dialog_answered(&dev, a);
+            }
+            key_armed = lp_on = false;
+            redraw = true;
+        } else
         if (was_up) {
             /* The drop-down owns every input (Back / Start close it). */
             TpEvent ev = tp_input(&g_pick, &ts, &in, now);
@@ -1165,8 +1259,9 @@ int main(int argc, char **argv)
             key_armed = lp_on = false;
             top_bar_info_invalidate(&g_bar);
             redraw = true;
-        } else if (fav_row >= 0 && fav_row < g_ngames) {
-            toggle_fav(&dev, fav_row);
+        } else if (!g_dlg.active && fav_row >= 0 && fav_row < g_ngames) {
+            if (g_views[g_view].kind == VK_RECENT) open_row_menu(fav_row);
+            else toggle_fav(&dev, fav_row);
             redraw = true;
         } else if (open && g_lv.count > 0) {
             int i = g_lv.cursor;

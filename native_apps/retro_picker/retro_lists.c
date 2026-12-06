@@ -80,6 +80,11 @@ void rl_remove(RlList *l, int i)
     l->n--;
 }
 
+void rl_clear(RlList *l)
+{
+    l->n = 0;
+}
+
 int rl_toggle(RlList *l, const char *sys, const char *file)
 {
     int i = rl_find(l, sys, file);
