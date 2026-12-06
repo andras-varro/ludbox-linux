@@ -375,7 +375,9 @@ config_ok() {
     for l in arm_64bit=0 enable_uart=1; do
         grep -qx "$l" "$1" || return 1
     done
-    [ "$(grep -v '^#' "$1" | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ]
+    [ "$(grep -v '^#' "$1" | grep -vx 'dtoverlay=v3d-only' | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ] || return 1
+    # the V3D overlay is in [pi4] and in no other section: the Pi 3 has no V3D
+    [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="dtoverlay=v3d-only"{print s}')" = "[pi4]" ]
 }
 config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, cmdline-pi3.txt and kernel7.img for [pi3], kernel7l.img for [pi4], enable_uart=1"
 sed 's/^kernel=kernel7l\.img$/kernel=kernel7.img/' "$CONFIG" > "$T/config.k"

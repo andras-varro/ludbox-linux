@@ -29,6 +29,9 @@
  *     video=sw|overlay             optional; passed as retro -v
  *     nogame=BASIC                 optional; a first list entry with this label that starts
  *                                  retro with no content ("-"), for cores that run without a game
+ *     requires=gles3               optional; the core needs OpenGL ES 3 through the V3D render node: the
+ *                                  system is left out where gpu_cap_gles3() is false (common/gpu_cap.h).
+ *                                  An unknown value leaves it out everywhere
  *
  * A system whose core file is missing is left out (not greyed).  Cores and
  * content are not part of any image.  Adding a system = dropping a .sys file.
@@ -59,6 +62,7 @@
 #include "../common/top_bar.h"
 #include "../common/top_pick.h"
 #include "../common/board.h"
+#include "../common/gpu_cap.h"
 #include "../common/keyboard.h"
 #include "../common/focus_ring.h"
 #include "../common/term_keymap.h"
@@ -85,8 +89,9 @@
 #define LONG_PRESS_MS 600       /* a row held this long toggles its favourite */
 
 typedef struct {
-    char id[32], name[48], core[256], corepath[400], exts[96], opts[256], roms[256], video[16];
+    char id[32], name[48], core[256], corepath[464], exts[96], opts[256], roms[256], video[16];   /* corepath: g_data + "/cores/" + core */
     char nogame[48];
+    enum { REQ_NONE, REQ_GLES3, REQ_UNKNOWN } requires;
 
 } System;
 
@@ -170,6 +175,7 @@ static int parse_sys(const char *path, const char *id, System *s)
         else if (!strcmp(k, "roms"))  { if (set_path(s->roms, sizeof s->roms, v) < 0) path_bad = 1; }
         else if (!strcmp(k, "video")) copy_str(s->video, sizeof s->video, v);
         else if (!strcmp(k, "nogame")) copy_str(s->nogame, sizeof s->nogame, v);
+        else if (!strcmp(k, "requires")) s->requires = !strcmp(v, "gles3") ? REQ_GLES3 : REQ_UNKNOWN;
     }
     fclose(f);
     if (!s->core[0] || !s->exts[0]) return -1;
@@ -439,6 +445,15 @@ static int cmp_sys(const void *a, const void *b)
     return strcasecmp(((const System *)a)->name, ((const System *)b)->name);
 }
 
+static bool requirement_met(const System *s)
+{
+    switch (s->requires) {
+    case REQ_NONE: return true;
+    case REQ_GLES3: return gpu_cap_gles3();
+    default:       return false;
+    }
+}
+
 static void load_systems(void)
 {
     char dir[260];
@@ -458,6 +473,7 @@ static void load_systems(void)
         System s;
         if (parse_sys(path, id, &s) != 0) continue;
         if (access(s.corepath, R_OK) != 0) continue;          /* no core: omitted, not greyed */
+        if (!requirement_met(&s)) { continue; }
         g_sys[g_nsys++] = s;
     }
     closedir(d);

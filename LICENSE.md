@@ -278,6 +278,18 @@ The one card from `rootfs/make-card-image.sh --board rpi4` serves the Pi 3 and t
 
 The kernel of a Pi card is **GPL-2.0-only**: `raspberrypi/linux` at the commit pinned in `kernel/rpi4/linux.hash` plus `kernel/rpi4/arca.config`, built by `kernel/rpi4/build-image.sh`. Its `zImage`, DTBs, overlays and `.ko` files map to the component `linux-rpi` in `rootfs/source-map.tsv`; the three firmware files on p1 map to `rpi-firmware`. `rootfs/make-source-offer.sh --board rpi4` (`rpi3` is accepted too, the same offer) emits both: `linux-rpi` is the pinned `raspberrypi/linux` archive (one source for both Pis; neither carries U-Boot), `rpi-firmware` carries `LICENCE.broadcom` only, since the GPU blobs have no source. The Pi 3 files (`bootcode.bin`, `start.elf`, `fixup.dat`, modules `6.12.61-v7`, `kernel7.img`) are mapped in `rootfs/source-map.tsv` but not run through the checker with an image [unverified]. The text of each firmware licence is not reproduced here; it is the licence record the card carries in `/usr/share/doc/arca-licenses/firmware/`, and what the Pi board pack states is in `rootfs/board/rpi4/README.md`.
 
+### The GPU stack on the Pi card (`--gpu`, on by default)
+
+The shared Pi card (`rootfs/make-card-image.sh --board rpi4`, one card for Pi 3 and Pi 4/400) carries the payload of `rootfs/board/rpi4/build-gpu.sh` unless built with `--no-gpu`; `--gpu <tar>` names another payload, and the rw20 card refuses both. The payload pins the versions and sha256 below. Only a Pi 4/400 can use it (the V3D render node); a Pi 3 carries the files and never reaches the GLES 3 check. The licence texts travel in p3 `/usr/share/doc/arca-licenses/gpu/`.
+
+| Component | Version | Licence | On the card (p3) |
+|---|---|---|---|
+| Mesa (Gallium V3D, EGL, OpenGL ES, GBM) | 24.0.9 (sha256-pinned tarball), with Buildroot's `package/mesa3d` patches | **MIT** (core), SGI Free Software License B and Khronos for named parts (`docs/license.rst`, copied as `mesa-license.rst`) | `/usr/lib/libEGL.so*`, `libGLESv2.so*`, `libgbm.so*`, `libglapi.so*`, `/usr/lib/dri/v3d_dri.so`, `/usr/share/drirc.d/` |
+| libdrm | 2.4.124 (sha256-pinned tarball), core library only | **MIT** (the header of `data/meson.build`, the file Buildroot's `libdrm.mk` names, copied as `libdrm-license.txt`) | `/usr/lib/libdrm.so*` |
+| mupen64plus-next with GLideN64 | commit `8623e490a8773fcb6c10f424cebbdb0ac44e88ea`, pinned in `retro/build-cores.sh` | **GPL-2.0** (`LICENSE` and `GLideN64/LICENSE`, copied as `mupen64plus-next-LICENSE.txt` and `GLideN64-LICENSE.txt`) | `/home/root/data/retro/cores/mupen64plus_next_libretro.so`, `/home/root/data/retro/systems/n64.sys` |
+
+The Mesa and libdrm files map to the components `mesa3d` and `libdrm` in `rootfs/source-map.tsv`, and the Pi offer of `rootfs/make-source-offer.sh` carries both tarballs. The N64 core is offered like every other core: `retro/` in the offer holds `mupen64plus-libretro-nx` at the pinned commit, because `retro_shipped_cores` (`rootfs/check-source-offer.sh`) lists every core a `retro/systems/*.sys` names except `IMAGE_EXCLUDE`, and `n64.sys` is not excluded.
+
 ### The source-offer duty for a distributed card image, and where this repository stands
 
 Publishing a **card image** (`rootfs/make-card-image.sh`), as opposed to the bundle above, distributes the
@@ -307,7 +319,6 @@ once as a development offer and checked (PASS, no unmapped program).
 - **The offer ships through `release.sh --source-offer`**, which runs `make-source-offer.sh` under the release's tag and attaches the tar and its `.sha256`;
   `NOTICE` names that source asset **only when `--source-offer` is given** (otherwise it says the bundle was staged without a source file). The image carries
   its own notices: `make-card-image.sh` puts this file, Buildroot's `manifest.csv` and `licenses/`, and `SOURCE-OFFER.txt` in p3 `/usr/share/doc/arca-licenses/`.
-  offer check it, against `rootfs/package-hashes/linux-headers.hash`.
 
 The three `.ko`s are the reason the choice of licence for this project's own code mattered at all: a
 GPL-2.0-**only** binary in the same distribution is what rules Apache-2.0 out.

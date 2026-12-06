@@ -32,7 +32,7 @@ Everything that builds the **root filesystem we boot instead of the vendor's Yoc
   and p1 file on an image to a source; `source-map.tsv` is that map for what Buildroot did not install (⚠️ **a new binary on the card needs a row there**, or the
   checker fails); `package-hashes/` replaces a package's own hash file. ⚠️ **A `.hash` under `BR2_GLOBAL_PATCH_DIR` does NOT fix the `linux-headers` `legal-info`
   abort**, because it is checked together with the stock file; `external.mk` overrides `LINUX_HEADERS_HASH_FILES` and `LINUX_HEADERS_LICENSE_FILES` instead, and
-  `build-rootfs.sh` gates it (measured: the pre-change tree exits 2). A Pi card's `zImage`, DTBs, overlays and `lib/modules/6.12.61-v7l` and `-v7` (the Pi 3 release is inferred from the build script, not run through the checker) map to the component `linux-rpi`, its p1 firmware files to `rpi-firmware`.
+  `build-rootfs.sh` gates it (measured: the pre-change tree exits 2). A Pi card's `zImage`, DTBs, overlays and `lib/modules/6.12.61-v7l` and `-v7` (the Pi 3 release is inferred from the build script, not run through the checker) map to the component `linux-rpi`, its p1 firmware files to `rpi-firmware`, and the GPU payload's Mesa and libdrm libraries (`--gpu`, on by default for `--board rpi4`) to `mesa3d` and `libdrm`.
 
 - **Root's login shell is `/bin/bash`**, set by `rootfs/board/arca/post-build.sh` (the Buildroot skeleton gives `/bin/sh`,
   BusyBox ash); the prompt comes from the overlay's `/etc/profile.d/prompt.sh`. Measured on a reference unit.

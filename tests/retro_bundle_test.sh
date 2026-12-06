@@ -8,8 +8,9 @@
 # out dir of placeholder *_libretro.so files (RETRO_OUT), so no cross-build is needed.
 # Checked: the bundle's manifest and its root/ tree name no excluded core, no .sys whose
 # core= is excluded and nothing under an excluded core's system-dir subfolder; and each
-# shipped core and .sys IS there, including each core.<board>= core (group B), and a
-# core.<board> key naming no known board is refused (group D).
+# shipped core and .sys IS there, including each core.<board>= core (group B), a
+# requires=gles3 system and its core are NOT (the Raspberry Pi 4 GPU stack carries them;
+# group B, control in group E), and a core.<board> key naming no known board is refused (group D).
 #
 # ⚠️ NEGATIVE CONTROL: the same check is run on a sabotaged copy of the script with the
 # `vice` entry removed from IMAGE_EXCLUDE. It must report a leak; a checker that has
@@ -79,14 +80,22 @@ t "B1 --bundle --no-build exits 0" test "$b1rc" -eq 0
 L="$(leaks "$TMP/b1")"
 t "B2 no excluded core, .sys or system file in the bundle (leaks: $L)" test -z "$L"
 
-missing=""
+missing=""; ngles3=0; gleak=""
 for sys in "$REPO_DIR"/retro/systems/*.sys; do
     c=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
+    if [ "$(sed -n 's/^requires=//p' "$sys" | tr -d '\r')" = gles3 ]; then
+        ngles3=$((ngles3 + 1))
+        [ ! -e "$TMP/b1/root/home/root/data/retro/systems/$(basename "$sys")" ] || gleak="$gleak $(basename "$sys")"
+        [ ! -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || gleak="$gleak $c"
+        continue
+    fi
     printf '%s\n' "$EXCL" | grep -q ":$c:" && continue
     [ -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || missing="$missing $c"
     [ -e "$TMP/b1/root/home/root/data/retro/systems/$(basename "$sys")" ] || missing="$missing $(basename "$sys")"
 done
 t "B3 every other core and its .sys is in the bundle (missing:$missing)" test -z "$missing"
+t "B3d the systems hold at least one requires=gles3 .sys" test "$ngles3" -gt 0
+t "B3e no requires=gles3 .sys or its core is in the bundle (the Raspberry Pi 4 GPU stack carries them; leaks:$gleak)" test -z "$gleak"
 nboard=0; missing=""
 for sys in "$REPO_DIR"/retro/systems/*.sys; do
     for c in $(sed -n 's/^core\.[a-z0-9]*=//p' "$sys" | tr -d '\r'); do
@@ -123,6 +132,19 @@ printf 'core.rpi5=snes9x2005_libretro.so\n' >> "$SAB3/retro/systems/snes.sys"
 stage "$SAB3/retro/build-and-deploy.sh" "$TMP/b3"; b3rc=$?
 t "D1 --bundle exits non-zero" test "$b3rc" -ne 0
 t "D2 and names the key (log: $(tr '\n' ' ' < "$TMP/b3.log" | cut -c1-160))" grep -q 'core.rpi5 names no board' "$TMP/b3.log"
+
+echo "E. negative control — the requires=gles3 skip removed"
+SAB4="$TMP/sab4"; mkdir -p "$SAB4/retro" "$SAB4/lib"
+cp "$REPO_DIR"/lib/*.sh "$SAB4/lib/"
+cp -r "$REPO_DIR/retro/systems" "$REPO_DIR/retro/system" "$REPO_DIR/retro/backup.d" "$SAB4/retro/"
+sed '/sys_needs_gles3 "[$]sys" && {/d' "$SUBJECT" > "$SAB4/retro/build-and-deploy.sh"
+if cmp -s "$SUBJECT" "$SAB4/retro/build-and-deploy.sh"; then
+    bad "E1 the sabotage changed nothing — the control is vacuous"
+else
+    ok "E1 the sabotaged copy differs from the script"
+fi
+stage "$SAB4/retro/build-and-deploy.sh" "$TMP/b4" || true
+t "E2 the sabotaged copy stages n64.sys, which the real one leaves out" test -e "$TMP/b4/root/home/root/data/retro/systems/n64.sys"
 
 echo ""
 echo "  $PASS passed, $FAIL failed, $((PASS + FAIL)) total"

@@ -48,7 +48,7 @@ card image that is not our own code (our own code is the repo archive inside it)
   --rev <commit>          commit whose tree is archived (default HEAD); a tag predating a fix to
                           this script: run the fixed script with --rev <tag>
   --board <id>            rw20 (default), rpi4 or rpi3: which card the offer is for. rw20 carries
-                          linux 7.3.4 and U-Boot; a Pi carries linux-rpi and rpi-firmware instead; a Pi offer is named <product>-source-<tag>-rpi and serves both Pi cards
+                          linux 7.3.4 and U-Boot; a Pi carries linux-rpi, rpi-firmware, mesa3d and libdrm instead; a Pi offer is named <product>-source-<tag>-rpi and serves both Pi cards
   --image <file>          a file of the image the source belongs to; its md5 is recorded
                           (repeatable: MLO, u-boot.img, uImage-system, rootfs.tar, the .img)
   --allow-dev             development build: accept a dirty tree or an unpushed commit. The
@@ -132,11 +132,15 @@ SCUMMVM_COMMIT="$(pin_hex "$REPO/scummvm-arca/upstream-commit" "" 40)"
 BR_VERSION="$(sed -n 's/^BR_VERSION="\(.*\)"$/\1/p' "$REPO/rootfs/build-rootfs.sh" | head -n 1)"
 RPI_KERNEL_COMMIT="$(pin_hex "$REPO/kernel/rpi4/linux.hash" "sha256" 40)"
 RPI_FW_COMMIT="$(pin_hex "$REPO/rootfs/board/rpi4/firmware.list" "p1:LICENCE.broadcom" 40)"
+GPU_SH="$REPO/rootfs/board/rpi4/build-gpu.sh"
+MESA_VER="$(sed -n 's/^MESA_VER=\([0-9.]*\)$/\1/p' "$GPU_SH" | head -n 1)"
+LIBDRM_VER="$(sed -n 's/^LIBDRM_VER=\([0-9.]*\)$/\1/p' "$GPU_SH" | head -n 1)"
 if [ "$BOARD" = rw20 ]; then
     if [ -z "$UBOOT_TAG" ] || [ -z "$UBOOT_COMMIT" ]; then die "uboot/build.sh pins no UBOOT_TAG / UBOOT_COMMIT"; fi
 else
     [ -n "$RPI_KERNEL_COMMIT" ] || die "kernel/rpi4/linux.hash pins no raspberrypi/linux commit"
     [ -n "$RPI_FW_COMMIT" ] || die "rootfs/board/rpi4/firmware.list pins no raspberrypi/firmware commit"
+    if [ -z "$MESA_VER" ] || [ -z "$LIBDRM_VER" ]; then die "rootfs/board/rpi4/build-gpu.sh pins no MESA_VER / LIBDRM_VER"; fi
 fi
 [ -n "$SCUMMVM_COMMIT" ] || die "scummvm-arca/upstream-commit holds no commit"
 [ -n "$BR_VERSION" ] || die "rootfs/build-rootfs.sh has no BR_VERSION"
@@ -265,6 +269,16 @@ info "rpi-firmware ${RPI_FW_COMMIT} (licence text; the blobs have no source)"
 add "rpi-firmware" "$RPI_FW_COMMIT" "Broadcom-binary-redistribution" "p1 GPU firmware: start4.elf, fixup4.dat (rpi3: bootcode.bin, start.elf, fixup.dat)" \
     "licenses/LICENCE.broadcom" "https://raw.githubusercontent.com/raspberrypi/firmware/${RPI_FW_COMMIT}/boot/LICENCE.broadcom" \
     "$CACHE/LICENCE.broadcom-${RPI_FW_COMMIT}" "grep:rootfs/board/rpi4/firmware.list:p1:LICENCE.broadcom"
+# The Raspberry Pi 4 GPU stack (rootfs/board/rpi4/build-gpu.sh, on the rpi4 card only); Mesa is built with
+# Buildroot's package/mesa3d patches, which are in the buildroot member.
+info "Mesa ${MESA_VER} and libdrm ${LIBDRM_VER} (the Raspberry Pi 4 GPU stack)"
+mkdir -p "$STAGE/gpu"
+add "mesa3d" "$MESA_VER" "MIT;SGI;Khronos" "libEGL, libGLESv2, libgbm, libglapi, dri/v3d_dri.so (rpi4 GPU stack)" "gpu/mesa-${MESA_VER}.tar.xz" \
+    "https://archive.mesa3d.org/mesa-${MESA_VER}.tar.xz" "$HOME/arca-rpi4-dl/gpu/mesa-${MESA_VER}.tar.xz" \
+    "grep:rootfs/board/rpi4/build-gpu.sh:MESA_SHA="
+add "libdrm" "$LIBDRM_VER" "MIT" "libdrm (rpi4 GPU stack)" "gpu/libdrm-${LIBDRM_VER}.tar.xz" \
+    "https://dri.freedesktop.org/libdrm/libdrm-${LIBDRM_VER}.tar.xz" "$HOME/arca-rpi4-dl/gpu/libdrm-${LIBDRM_VER}.tar.xz" \
+    "grep:rootfs/board/rpi4/build-gpu.sh:LIBDRM_SHA="
 fi
 
 info "ScummVM $SCUMMVM_COMMIT (this is the largest member)"
@@ -356,6 +370,7 @@ retro_licence() {
         snes9x2002|snes9x2002-noasm) echo "Snes9x-non-commercial" ;;
         picodrive) echo "PicoDrive-non-commercial" ;;
         a5200) echo "GPL-2.0-or-later;Altirra-OS-permissive (built-in 5200 OS ROM)" ;;
+        mupen64plus-next) echo "GPL-2.0" ;;
         *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
     esac
 }

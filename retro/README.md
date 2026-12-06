@@ -58,11 +58,12 @@ Shipped cores. Licences **read from each repository LICENSE/COPYING file** at th
 | Amiga | uae4arm (`uae4arm_libretro`, from UAE) with the built-in AROS Kickstart replacement | GPL-2.0-or-later by the UAE file headers (the repository has no `COPYING`); AROS ROM image `src/aros.rom.cpp` under the AROS Public License (MPL-derived). Read at `26f444f` | bundles no Kickstart and no game. APL section 3.2/3.6: executable form may be distributed if the covered source stays available under the APL and a notice says where; AROS source is `github.com/aros-development-team/AROS` (**inferred**: the exact AROS revision embedded was not identified) |
 | DOS | DOSBox Pure (`dosbox_pure_libretro`, DOSBox SVN fork with the ARMv7 `core_dynrec` recompiler) | GPL-2.0-or-later (`LICENSE`; README: "version 2 or later"). Read at `d9c1356` | bundles no game and no operating system. Upstream is `codeberg.org/schelling/dosbox-pure` |
 | Atari 5200 | a5200 (`a5200_libretro`, Atari800-based) | GPL-2.0-or-later (`License.txt` is GPL v2; file headers such as `emu/antic.c:11-12` say "or any later version"). Read at `40c6f2f` | embeds the AltirraOS 5200 ROM (`emu/altirra_5200_os.c`, 2 KB, "Copyright (C) 2008-2010 Avery Lee", copying permitted without royalty if the notice is kept, as-is). Altirra's own licence file was not read. Atari's BIOS and games are not shipped |
+| Nintendo 64 (Pi 4/400 only) | mupen64plus-next (`mupen64plus_next_libretro`, ARM dynarec, GLideN64 on OpenGL ES 3) | GPL-2.0 (`LICENSE`; `GLideN64/LICENSE`: "licensed under the GNU General Public License version 2"). Read at `8623e49` | bundles no ROM. `n64.sys` is `requires=gles3` (true only where `/dev/dri/renderD128` is the `v3d` driver, `native_apps/common/gpu_cap.h`; not yet run on hardware): the core links the GPU stack and travels in its payload (`rootfs/board/rpi4/build-gpu.sh`), never in the bundle |
 
 `snes9x2005` (Snes9x 1.43 base; Snes9x non-commercial licence, ndssfc parts GPL-2.0-or-later) is built but not shipped.
 
 Legal test content to **link, never ship**: `mamedev.org/roms` (free, non-commercial, distribution on that site only);
-MIT homebrew NES built from source: `zorchenhimer/nes-runner`, `xram64/falling-nes`. Out of reach for this CPU: N64, NDS, Dreamcast, PSP.
+MIT homebrew NES built from source: `zorchenhimer/nes-runner`, `xram64/falling-nes`. Out of reach for these CPUs: NDS, Dreamcast, PSP; N64 runs only on the Raspberry Pi 4, through its GPU (row above).
 
 ### Cores not in the image
 
@@ -70,7 +71,10 @@ A fresh card image and a release bundle carry every core in the table above, wit
 **except** Enterprise 128 (`ep128emu-core`), ZX Spectrum (`fuse`) and C64 (`vice`). Their built `.so` files embed ROM images whose
 rights holders have granted no redistribution (rows above), so they are left out; the three systems do not appear in the picker of
 an installed image. The list is `IMAGE_EXCLUDE` in `retro/build-and-deploy.sh`, and `tests/retro_bundle_test.sh` fails if a bundle
-carries any of the three. snes9x2005 is built but belongs to no system, so it is not staged either.
+carries any of the three. snes9x2005 is built but belongs to no system, so it is not staged either. A `requires=gles3` system and its core
+(Nintendo 64) are not in the bundle on any board (`sys_needs_gles3` in `retro/build-and-deploy.sh`; `tests/retro_bundle_test.sh` checks it);
+only the Pi card (`rootfs/make-card-image.sh --board rpi4`, GPU payload on by default, `--no-gpu` leaves it out) carries them, and the picker lists such a system only on a
+Raspberry Pi 4 with the V3D render node `/dev/dri/renderD128` (`retro_picker.c`).
 
 To use them, build from source and deploy over SSH (WSL, a unit reachable with key auth, the cross toolchain from
 [`setup-build-env.sh`](../setup-build-env.sh)):

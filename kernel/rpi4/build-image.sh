@@ -83,16 +83,21 @@ while [ "$#" -gt 0 ]; do
 done
 # One source tree, patches and fragment for both boards; the defconfig, release string and DTBs differ.
 # rpi4: bcm2711_defconfig (v7l, LPAE). rpi3: bcm2709_defconfig (v7, no LPAE), what Raspberry Pi OS runs on a 3.
+# OWN_OVERLAYS: overlays/<name>-overlay.dts of this directory; BOARD_MODULES: modules of that board's chips only.
 case "$BOARD" in
     rpi4)
         DEFCONFIG="bcm2711_defconfig"
         KERNEL_RELEASE="6.12.61-v7l"
         DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4"
+        OWN_OVERLAYS="v3d-only"
+        BOARD_MODULES="v3d.ko"
         WORK_DIR="${WORK_DIR:-${HOME}/rpi4-kbuild}" ;;
     rpi3)
         DEFCONFIG="bcm2709_defconfig"
         KERNEL_RELEASE="6.12.61-v7"
         DTBS="bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus"
+        OWN_OVERLAYS=""
+        BOARD_MODULES=""
         WORK_DIR="${WORK_DIR:-${HOME}/rpi3-kbuild}" ;;
     *) echo "Unknown board: ${BOARD} (rpi4 or rpi3)" >&2; exit 2 ;;
 esac
@@ -214,6 +219,10 @@ done
 # overlay_map.dtb tells the firmware which overlays apply to which board.
 cp "${KERNEL_DIR}"/arch/arm/boot/dts/overlays/*.dtbo "${KERNEL_DIR}/arch/arm/boot/dts/overlays/overlay_map.dtb" \
    "${KERNEL_DIR}/arch/arm/boot/dts/overlays/README" "${OUT_DIR}/overlays/"
+for o in $OWN_OVERLAYS; do
+    "${KERNEL_DIR}/scripts/dtc/dtc" -@ -q -I dts -O dtb -o "${OUT_DIR}/overlays/${o}.dtbo" "${SCRIPT_DIR}/overlays/${o}-overlay.dts" \
+        || { echo "ERROR: overlay ${o} did not compile"; exit 1; }
+done
 n_ovl=$(find "${OUT_DIR}/overlays" -name '*.dtbo' | wc -l)
 [ "$n_ovl" -gt 0 ] || { echo "ERROR: no overlays were built"; exit 1; }
 cp "${KERNEL_DIR}/.config" "${OUT_DIR}/config"
@@ -224,7 +233,7 @@ echo; echo "[5/6] Installing modules..."
 "${KMAKE[@]}" modules_install INSTALL_MOD_PATH="${OUT_DIR}/modules" INSTALL_MOD_STRIP=1 DEPMOD=true
 MODTREE="${OUT_DIR}/modules/lib/modules/${release}"
 [ -d "${MODTREE}/kernel" ] || { echo "ERROR: ${MODTREE}/kernel not installed"; exit 1; }
-for m in $WANT_MODULES; do
+for m in $WANT_MODULES $BOARD_MODULES; do
     [ -n "$(find "${MODTREE}/kernel" -name "$m" -print -quit)" ] || { echo "ERROR: ${m} was not built"; exit 1; }
 done
 if [ -n "$(find "${MODTREE}" -name '*.ko.*' -print -quit)" ]; then

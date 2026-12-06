@@ -10,6 +10,7 @@ What a Ludbox Linux card for the Raspberry Pi carries beyond the shared root fil
 | `overlay/` | Files that replace the shared root filesystem's on a Pi. Each one has an `rpi4` install record in `device-files/provision-rules.conf`, so the card builder and `provision.sh` install the same set. |
 | `firmware.list` | The firmware both Pis need and the repository does not carry: destination, sha256 and a URL pinned to a commit. |
 | `fetch-firmware.sh` | Downloads `firmware.list` into a cache directory, each file named by its sha256. |
+| `build-gpu.sh` | Builds the GPU payload, `gpu-rpi4.tar` (below). |
 
 The kernels, the DTBs, the overlays and the modules come from `kernel/rpi4/build-image.sh`, run once per model (`--board rpi4`, release `-v7l`; `--board rpi3`, release `-v7`); the card builder takes the two out directories with `--kernel-out` and `--kernel-out-rpi3`.
 
@@ -25,6 +26,17 @@ rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out --kernel-o
 `fetch-firmware.sh` checks every download against its pin before it moves the file into place and keeps a file that is already there with the right hash. The card builder checks each hash again, refuses a list entry it cannot place, and installs each file with mode 0644. `--firmware <dir>` points it at another cache.
 
 p1 holds the firmware of both Pis (`bootcode.bin`, `start.elf`, `fixup.dat` for the Pi 3, which has no EEPROM; `start4.elf`, `fixup4.dat` for the Pi 4 family), `LICENCE.broadcom`, `config.txt`, `cmdline.txt`, `cmdline-pi3.txt`, one kernel per model (`kernel7.img`, the Pi 3's `-v7` zImage; `kernel7l.img`, the Pi 4 family's `-v7l` zImage; `config.txt` names each under `[pi3]` and `[pi4]`), the DTBs of both families and `overlays/` (from the Pi 4 build). There is no U-Boot and no per-boot slot file: a Pi's kernel update is a firmware `tryboot` trial ([`kernel/rpi4/CLAUDE.md`](../../../kernel/rpi4/CLAUDE.md)). p3 carries the modules of both releases. The card builder refuses a list that lacks either model's boot files and a `--kernel-out` or `--kernel-out-rpi3` whose release is not `-v7l` or `-v7`. A Pi 3 Model B booted a card of the earlier, separate Pi 3 recipe on 2026-12-02 (operator, at the panel: launcher, Bluetooth scan and connect, audio); the shared card itself has not been booted [unverified].
+
+## GPU payload
+
+The Pi 4's 3D core (V3D) runs as a render node only: `boot/config.txt` loads `dtoverlay=v3d-only` (`kernel/rpi4/overlays/v3d-only-overlay.dts`, built with `v3d.ko` by `kernel/rpi4/build-image.sh`), so `/dev/dri/renderD128` appears and the display stays on the firmware framebuffer. The card builder refuses a `--kernel-out` (the Pi 4 build) without `overlays/v3d-only.dtbo`, as it does for every overlay `config.txt` loads; one built before the overlay existed is rebuilt with `kernel/rpi4/build-image.sh`.
+
+```bash
+rootfs/board/rpi4/build-gpu.sh             # after rootfs/build-rootfs.sh; out: ~/rpi4-gpu/gpu-rpi4.tar
+rootfs/make-card-image.sh --board rpi4 --kernel-out ~/rpi4-kbuild/out --kernel-out-rpi3 ~/rpi3-kbuild/out --gpu ~/rpi4-gpu/gpu-rpi4.tar <rootfs.tar> <out.img>
+```
+
+`build-gpu.sh` cross-builds libdrm and Mesa (Gallium V3D; EGL, OpenGL ES 2/3 and GBM, no window system) with the rootfs toolchain, gates them with `native_apps/check-arm-safe.sh`, builds the GPU cores of `retro/build-cores.sh` (mupen64plus-next) against that stack and packs the runtime files, the `requires=gles3` systems (`n64.sys`) and the licence texts (`/usr/share/doc/arca-licenses/gpu/`). The card builder takes `~/rpi4-gpu/gpu-rpi4.tar` by default on `--board rpi4`, so the one card carries it for Pi 3 units too (they hide the systems at runtime: `requires=gles3` is true only where the render node is the `v3d` driver; that capability check, `native_apps/common/gpu_cap.c`, has not yet run on hardware); `--no-gpu` builds the card without it, and both options are refused on `--board rw20`. It refuses a payload with a member outside its directories, a `.` or `..` component, or without the V3D driver, EGL, GLES, libdrm, the Mesa and libdrm licence texts or a system file. Versions and licences: `LICENSE.md`. Size: `gpu-rpi4.tar` measured at 15.5 MB, built on the dev host 2026-12-06.
 
 ## Firmware and its licences
 

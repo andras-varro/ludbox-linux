@@ -12,8 +12,10 @@
 #   retro/build-cores.sh [--out DIR] [--work DIR] [--pgo-gen|--no-pgo] [core ...]
 #     --out DIR   output directory for the stripped .so files (default ~/retro-build/out)
 #     --work DIR  clone/build area, one subdirectory per core (default ~/retro-build)
-#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 (default: all)
+#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 mupen64plus-next (default: all but the GPU cores)
 #     --except ID leave this core out of the default (all) selection; repeatable
+#   The GPU cores (mupen64plus-next) build only by name, against the Raspberry Pi 4 GPU stack in
+#   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds both.
 #     --pgo-gen   vice only: instrumented build (-fprofile-generate), used by retro/pgo-vice.sh
 #     --no-pgo    vice: ignore the profile, build plain -O2
 #   A vice build is profile-guided (-fprofile-use) when $RETRO_PGO_DIR (default
@@ -27,7 +29,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # ── Table: core key, upstream URL, pinned commit, extra make args, output .so ──
-CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200)
+CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 mupen64plus-next)
+GPU_CORES=(mupen64plus-next)
 
 declare -A CORE_URL=(
     [ep128emu-core]=https://github.com/libretro/ep128emu-core
@@ -43,6 +46,7 @@ declare -A CORE_URL=(
     [dosbox-pure]=https://codeberg.org/schelling/dosbox-pure
     [picodrive]=https://github.com/libretro/picodrive
     [a5200]=https://github.com/libretro/a5200
+    [mupen64plus-next]=https://github.com/libretro/mupen64plus-libretro-nx
 )
 declare -A CORE_COMMIT=(
     [ep128emu-core]=6af5d03de220e6effcd0ffcd99e0fb8e8c77cc9e
@@ -58,6 +62,7 @@ declare -A CORE_COMMIT=(
     [dosbox-pure]=d9c1356a6376fc35bd9a900b46c4666b3f4500e6
     [picodrive]=1890c2932234c9d30f4cd3851d02228baae8f09e
     [a5200]=40c6f2f1ad4a3145b328d5baaf010fae6c7e752b
+    [mupen64plus-next]=8623e490a8773fcb6c10f424cebbdb0ac44e88ea
 )
 # Extra make variables beyond platform=unix and the toolchain.
 declare -A CORE_MAKE_EXTRA=(
@@ -74,6 +79,7 @@ declare -A CORE_MAKE_EXTRA=(
     [dosbox-pure]="STRIPCMD=true"
     [picodrive]="-f Makefile.libretro platform=armv-neon-softfloat-armasm"   # ARM asm cores (Cyclone 68K, DrZ80, SVP/SH2 DRC); the platform name carries no -mcpu, so our -march=armv7-a is not contradicted
     [a5200]=""
+    [mupen64plus-next]="ARCH=arm WITH_DYNAREC=arm HAVE_NEON=1 FORCE_GLES3=1 CPUFLAGS=-marm"   # GLideN64 on OpenGL ES 3, so Pi 4/400 only (n64.sys requires=gles3); the ARM dynarec runs in ARM state; its armv platforms add a -mcpu, so plain unix
 )
 declare -A CORE_SO=(
     [ep128emu-core]=ep128emu_core_libretro.so
@@ -89,6 +95,7 @@ declare -A CORE_SO=(
     [dosbox-pure]=dosbox_pure_libretro.so
     [picodrive]=picodrive_libretro.so
     [a5200]=a5200_libretro.so
+    [mupen64plus-next]=mupen64plus_next_libretro.so
 )
 
 # ── Toolchain (same as ~/retro-src/env.sh, kept here so the script is self-contained)
@@ -98,9 +105,10 @@ CC="$TC-gcc $ARMFLAGS"
 CXX="$TC-g++ $ARMFLAGS"
 AR="$TC-ar"
 STRIP="$TC-strip"
+GPU_STAGE="${GPU_STAGE:-$HOME/rpi4-gpu/stage}"
 
 usage() {
-    sed -n "2,22p" "$0" | sed 's/^# \{0,1\}//'
+    sed -n "2,24p" "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -130,7 +138,7 @@ while [ $# -gt 0 ]; do
 done
 if [ ${#SEL[@]} -eq 0 ]; then
     for c in "${CORES[@]}"; do
-        skip=0; for e in ${EXC[@]+"${EXC[@]}"}; do [ "$c" = "$e" ] && skip=1; done
+        skip=0; for e in ${EXC[@]+"${EXC[@]}"} "${GPU_CORES[@]}"; do [ "$c" = "$e" ] && skip=1; done
         [ "$skip" -eq 1 ] || SEL+=("$c")
     done
 fi
@@ -217,10 +225,20 @@ build_core() {
             echo "   PGO: none (plain -O2)"
         fi
     fi
-    # picodrive's .s/.S files carry no .note.GNU-stack, so the linked .so asks for an executable stack and
-    # the unit's dlopen refuses it ("cannot enable executable stack"); mark every assembled object instead.
-    if [ "$core" = picodrive ]; then cc="$CC -Wa,--noexecstack"; cxx="$CXX -Wa,--noexecstack"; fi
+    # The .s/.S files of picodrive and of the mupen64plus-next dynarec carry no .note.GNU-stack, so the linked
+    # .so asks for an executable stack and the unit's dlopen refuses it ("cannot enable executable stack");
+    # mark every assembled object instead.
+    if [ "$core" = picodrive ] || [ "$core" = mupen64plus-next ]; then cc="$CC -Wa,--noexecstack"; cxx="$CXX -Wa,--noexecstack"; fi
     local make_vars=("platform=unix" "CC=$cc" "CXX=$cxx" "AR=$AR")
+    # mupen64plus-next links libEGL and libGLESv2 of the Raspberry Pi 4 GPU stack, from the stage of its build
+    # (headers and link files). The libraries need the device's newer glibc; those symbols resolve at run time.
+    if [ "$core" = mupen64plus-next ]; then
+        if [ ! -f "$GPU_STAGE/usr/include/GLES3/gl3.h" ] || [ ! -e "$GPU_STAGE/usr/lib/libGLESv2.so" ]; then
+            die "$core: no GPU stage at $GPU_STAGE (build the Pi 4 GPU stack first, or set GPU_STAGE)"
+        fi
+        make_vars=("platform=unix" "CC=$cc -I$GPU_STAGE/usr/include" "CXX=$cxx -I$GPU_STAGE/usr/include" "AR=$AR"
+                   "GL_LIB=-L$GPU_STAGE/usr/lib -Wl,-rpath-link,$GPU_STAGE/usr/lib -Wl,--unresolved-symbols=ignore-in-shared-libs -lGLESv2")
+    fi
 
     # shellcheck disable=SC2086  # $extra is a space-separated list of VAR=value words
     (cd "$src" && make -j"$JOBS" "${make_vars[@]}" $extra) >"$blog" 2>&1 \

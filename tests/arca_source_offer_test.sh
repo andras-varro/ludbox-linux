@@ -286,7 +286,7 @@ expect "G2 a shipped core missing from the offer fails (negative control)" 1 "$(
 rm -rf "$T/o" "$T/o.repo"; retro_offer "$T/o"; sed -i 's|^\(retro-zz-core-commit.*content:retro/build-cores.sh:\)\[zz-core\]=|\1[nope]=|' "$T/o/SOURCES.csv"
 expect "G3 a core whose pin the build table does not hold fails" 1 "$(run "$T/o")" "retro-zz-core-commit"
 n="$(retro_shipped_cores "$REPO_DIR" | wc -l)"
-if [ "$n" = 9 ]; then ok "G4 the real tree ships 9 cores"; else bad "G4 retro_shipped_cores found $n cores, not 9"; fi
+if [ "$n" = 10 ]; then ok "G4 the real tree ships 10 cores"; else bad "G4 retro_shipped_cores found $n cores, not 10"; fi
 miss=0
 while IFS=$'\t' read -r cid cso _ _; do
     grep -q -P "^\*/$cso\tretro-$cid\$" "$REPO_DIR/rootfs/source-map.tsv" || { miss=$((miss+1)); echo "no map row: $cid"; }
@@ -308,6 +308,7 @@ mkdir -p "$T/shim"; printf '#!/bin/sh\nexit 7\n' >"$T/shim/curl"; chmod +x "$T/s
 pifix() {
     local p="$1" wub="$2"
     rm -rf "$p" "$p.sv" "$p.leg"; mkdir -p "$p/rootfs/board/arca" "$p/rootfs/board/rpi4" "$p/lib" "$p/scummvm-arca" "$p/kernel/rpi4"
+    cp "$REPO_DIR/rootfs/board/rpi4/build-gpu.sh" "$p/rootfs/board/rpi4/"
     cp "$MSO" "$CSO" "$p/rootfs/"; cp "$REPO_DIR/lib/product.sh" "$p/lib/"; cp "$REPO_DIR/rootfs/board/arca/os-release" "$p/rootfs/board/arca/"
     echo 'BR_VERSION="2024.02"' >"$p/rootfs/build-rootfs.sh"
     echo "sha256 $H40  linux.tar.gz" >"$p/kernel/rpi4/linux.hash"

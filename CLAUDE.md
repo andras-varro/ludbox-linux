@@ -11,7 +11,7 @@ Boards today (board id is read from `/proc/device-tree/compatible`, `native_apps
 | Board | Id | Silicon and display | Reference unit | Board detail |
 |---|---|---|---|---|
 | Steelcase RoomWizard (wall-mounted meeting-room display) | `rw20` | TI OMAP3503, Cortex-A8 @ 600 MHz, 234 MB RAM, 800×480 omapfb/omapdss (no DRM/KMS), projected-capacitive touch, no GPU, all rendering in software | `192.168.50.73` (aka RW09) | `boards/rw20/SYSTEM.md` (as we run it), `boards/rw20/STOCK_SYSTEM.md` (as shipped), `boards/rw20/HARDWARE.md` |
-| Raspberry Pi 4 / 400 | `rpi4` | Cortex-A72, 4 cores, legacy firmware framebuffer over HDMI (no DRM/KMS) | `192.168.50.234` (a Pi 400) | `boards/rpi4/README.md` |
+| Raspberry Pi 4 / 400 | `rpi4` | Cortex-A72, 4 cores, legacy firmware framebuffer over HDMI (no KMS; the V3D 3D core as a DRM render node only) | `192.168.50.234` (a Pi 400) | `boards/rpi4/README.md` |
 
 A BeagleBone Black is planned and has only an index line in `SYSTEM_ANALYSIS.md`. Both boards use SysVinit-style rc scripts (BusyBox init on the Pi, measured 2026-12-01).
 The "RoomWizard" facts in the rest of this file (600 MHz core, 800×480, omapfb) are RW20 facts: the rule is stated generically and the number is labelled.

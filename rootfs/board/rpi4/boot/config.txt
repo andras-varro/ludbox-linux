@@ -11,6 +11,10 @@ cmdline=cmdline-pi3.txt
 kernel=kernel7.img
 [pi4]
 kernel=kernel7l.img
+# The 3D core as a render node only (/dev/dri/renderD128, kernel/rpi4/overlays/v3d-only-overlay.dts): the
+# display stays on the firmware framebuffer. The retro frontend renders GPU cores on it (N64). Pi 4 family only:
+# the overlay is the Pi 4 family's V3D 4.2 (a Pi 3 unit hides GPU systems at runtime).
+dtoverlay=v3d-only
 [all]
 
 # The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the

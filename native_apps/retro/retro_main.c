@@ -195,6 +195,7 @@ static int env_cb(unsigned cmd, void *data)
     case 10: { int f = *(int *)data; if (f < 0 || f > 2) return 0; pixfmt = f; return 1; }
     case 11: return 1;                                               /* SET_INPUT_DESCRIPTORS */
     case 12: in_kbd_cb = ((struct kbcb_ *)data)->cb; in_computer = true; return 1;
+    case 14: return hw_request(data);                                /* SET_HW_RENDER */
     case 15: { struct var_ *v = data;
         for (int i = 0; i < nvars; i++) if (!strcmp(vars[i].key, v->key)) { v->value = vars[i].val; return 1; }
         v->value = NULL; return 0; }
@@ -227,12 +228,17 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     st_vframes++;
     if (!data || !want_video) return;
+    int fmt = pixfmt;
+    if (data == RETRO_HW_FRAME) {
+        if (!(data = hw_frame(w, h, &pitch))) { return; }
+        fmt = PF_XRGB8888;
+    }
     if (grab && w <= 4096 && h <= 4096) {
         free(bgbuf); bgbuf = malloc((size_t)w * h * 2);
-        if (bgbuf) { for (unsigned j = 0; j < h; j++) video_row565(bgbuf + (size_t)j * w, (const unsigned char *)data + j * pitch, w, pixfmt);
+        if (bgbuf) { for (unsigned j = 0; j < h; j++) video_row565(bgbuf + (size_t)j * w, (const unsigned char *)data + j * pitch, w, fmt);
                      bg_w = w; bg_h = h; bg_aspect = cur_aspect(w, h); }
     }
-    vb->frame(data, w, h, pitch, pixfmt, cur_aspect(w, h));
+    vb->frame(data, w, h, pitch, fmt, cur_aspect(w, h));
 }
 
 static int16_t abuf[2 * 4096];
@@ -344,6 +350,11 @@ int main(int argc, char **argv)
     }
     if (!load(gp)) { fprintf(stderr, "retro: retro_load_game failed\n"); vb->close(); return 1; }
     get_av(&av);
+    void (*hw_reset)(void);
+    if (hw_start(av.g.mw ? av.g.mw : av.g.bw, av.g.mh ? av.g.mh : av.g.bh, &hw_reset)) {
+        unload(); deinit(); hw_close(); vb->close(); return 1;
+    }
+    if (hw_reset) { run_core(hw_reset); }
     set_cdev(0, RDEV_JOYPAD); set_cdev(1, RDEV_JOYPAD);
     fprintf(stderr, "retro: %ux%u aspect %.3f, %.3f fps, %.0f Hz, pixfmt %d\n",
             av.g.bw, av.g.bh, av.g.aspect, av.fps, av.rate, pixfmt);
@@ -439,7 +450,10 @@ int main(int argc, char **argv)
         if (f) { fwrite(srp, 1, srsz, f); fclose(f); fprintf(stderr, "retro: saved %s\n", srm); }
     }
     aud_close(); in_close();
+    void (*hw_destroy)(void) = hw_destroy_fn();
+    if (hw_destroy) { run_core(hw_destroy); }
     unload(); deinit();
+    hw_close();
     vb->close();
     free(buf); (void)abuf;
     return 0;

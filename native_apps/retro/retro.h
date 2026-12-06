@@ -49,6 +49,18 @@ void fb0_restore(void);
 void vsync_guard(double pan_time);   /* returns once a vsync happened after pan_time */
 void vsync_wait(void);
 
+/* GPU context of a core (retro_hw.c, libretro SET_HW_RENDER; Raspberry Pi 4 only). hw_request answers
+ * env 14 with the core's retro_hw_render_callback; hw_start sizes the frame buffer after
+ * retro_get_system_av_info and hands back the core's context_reset (NULL without a context);
+ * hw_frame reads the shown frame into an XRGB8888 copy (NULL: no picture). */
+#define RETRO_HW_FRAME ((const void *)(intptr_t)-1)
+bool hw_request(void *cb);
+bool hw_active(void);
+int  hw_start(unsigned max_w, unsigned max_h, void (**reset)(void));
+const void *hw_frame(unsigned w, unsigned h, size_t *pitch);
+void (*hw_destroy_fn(void))(void);
+void hw_close(void);
+
 /* audio */
 int  aud_open(double core_rate, double core_fps);
 void aud_push(const int16_t *stereo, size_t frames);

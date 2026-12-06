@@ -1,0 +1,18 @@
+// v3d-only: the BCM2711 3D core (V3D 4.2) as a DRM render node, /dev/dri/renderD128, with the display left
+// to the firmware framebuffer. vc4-kms-v3d enables the same node together with the vc4 KMS display driver,
+// which would take the display away from /dev/fb0. The v3d module loads by its compatible.
+// Compiled by kernel/rpi4/build-image.sh into overlays/v3d-only.dtbo; config.txt: dtoverlay=v3d-only.
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2711";
+
+	fragment@0 {
+		target-path = "/v3dbus/v3d@7ec04000";
+		__overlay__ {
+			status = "okay";
+		};
+	};
+};

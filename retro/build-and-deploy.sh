@@ -107,6 +107,10 @@ sys_board_cores() {
     done < "$1"
 }
 
+# A requires=gles3 system (n64.sys) and its core come with the Raspberry Pi 4 GPU stack
+# (rootfs/board/rpi4/build-gpu.sh), never with this component.
+sys_needs_gles3() { [ "$(sed -n 's/^requires=//p' "$1" | tr -d '\r')" = gles3 ]; }
+
 # ── arguments ───────────────────────────────────────────────────────────────
 if [ $# -eq 0 ]; then usage >&2; exit 1; fi
 BUNDLE_DIR=""
@@ -177,6 +181,7 @@ if [ -n "$BUNDLE_DIR" ]; then
         core=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
         [ -n "$core" ] || die "$(basename "$sys") has no core= line"
         is_excluded_so "$core" && { ts "image excludes $(basename "$sys") (core $core)"; continue; }
+        sys_needs_gles3 "$sys" && { ts "$(basename "$sys") requires gles3: the GPU payload carries it"; continue; }
         sys_board_cores "$sys"
         for c in "$core" ${BOARD_CORES[@]+"${BOARD_CORES[@]}"}; do
             is_excluded_so "$c" && die "$(basename "$sys") names $c for a board, and IMAGE_EXCLUDE leaves it out"
@@ -217,7 +222,10 @@ fi
 # ── 2. local checks ─────────────────────────────────────────────────────────
 shopt -s nullglob
 SOS=("$OUT"/*_libretro.so)
-SYSS=("$SCRIPT_DIR"/systems/*.sys)
+SYSS=()
+for sys in "$SCRIPT_DIR"/systems/*.sys; do
+    sys_needs_gles3 "$sys" || SYSS+=("$sys")
+done
 [ "${#SOS[@]}" -gt 0 ] || die "no *_libretro.so in $OUT"
 [ "${#SYSS[@]}" -gt 0 ] || die "no *.sys in $SCRIPT_DIR/systems"
 # system/ is the libretro system dir: every regular file under it, relative paths kept
@@ -266,18 +274,21 @@ scp -q "$SCRIPT_DIR"/backup.d/*.item "$DEVICE:/opt/arca/backup.d/" || die "scp o
 ssh "$DEVICE" "chmod 644 /opt/arca/backup.d/retro-*.item" || die "chmod of backup items failed"
 
 # ── 5. verify: md5 on the unit against the host ─────────────────────────────
+# By name: a Raspberry Pi 4 also holds the GPU stack's core and system file, which this component does not ship.
 want=$(cd "$OUT" && md5sum -- *_libretro.so | sort -k2)
+so_names=$(for f in "${SOS[@]}"; do printf '%q ' "$(basename "$f")"; done)
 # shellcheck disable=SC2029
-got=$(ssh "$DEVICE" "cd $REMOTE_DIR/cores && md5sum -- *_libretro.so" | sort -k2) \
+got=$(ssh "$DEVICE" "cd $REMOTE_DIR/cores && md5sum -- $so_names" | sort -k2) \
     || die "could not read md5 of cores on $DEVICE"
 if [ "$want" != "$got" ]; then
     echo "host:"; echo "$want"; echo "unit:"; echo "$got"
     die "md5 mismatch between $OUT and $DEVICE:$REMOTE_DIR/cores"
 fi
 
-want_sys=$(cd "$SCRIPT_DIR/systems" && md5sum -- *.sys | sort -k2)
+want_sys=$(cd "$SCRIPT_DIR/systems" && for f in "${SYSS[@]}"; do md5sum -- "$(basename "$f")"; done | sort -k2)
+sys_names=$(for f in "${SYSS[@]}"; do printf '%q ' "$(basename "$f")"; done)
 # shellcheck disable=SC2029
-got_sys=$(ssh "$DEVICE" "cd $REMOTE_DIR/systems && md5sum -- *.sys" | sort -k2) \
+got_sys=$(ssh "$DEVICE" "cd $REMOTE_DIR/systems && md5sum -- $sys_names" | sort -k2) \
     || die "could not read md5 of systems on $DEVICE"
 [ "$want_sys" = "$got_sys" ] || die "md5 mismatch for systems on $DEVICE"
 

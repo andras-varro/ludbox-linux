@@ -416,11 +416,11 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jf
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
+$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c retro/retro_hw.c common/gpu_cap.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
 
 # retro_picker: the launcher-side list of installed cores and their content; it execs /opt/games/retro.
 step "38/40" "retro_picker"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro_picker/retro_picker.c retro_picker/retro_lists.c build/list_view.o build/ui_focus.o build/top_bar.o build/top_pick.o build/icon_grid.o build/ppm.o common/icons.c common/status_line.c control_panel/cpu_load.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro_picker -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon retro_picker/retro_picker.c retro_picker/retro_lists.c common/gpu_cap.c build/list_view.o build/ui_focus.o build/top_bar.o build/top_pick.o build/icon_grid.o build/ppm.o common/icons.c common/status_line.c control_panel/cpu_load.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro_picker -lm "${AUDIO_LIBS[@]}"
 
 # frame: the picture frame (library import + slideshow). Carries its own stb_image in frame_core.c, so no common/jf_img.c.
 step "39/40" "frame"

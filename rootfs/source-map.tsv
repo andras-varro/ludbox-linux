@@ -3,8 +3,8 @@
 # fails any program on the image that matches neither this table nor Buildroot's own
 # packages-file-list.txt, so a new binary needs a row here (or a line in the build that
 # makes Buildroot install it). A row names a component the offer of that image carries: the rw20
-# card's offer has linux, the shared Pi card (rpi4 and rpi3) has linux-rpi and rpi-firmware, and a row whose
-# component the offer lacks does not map.
+# card's offer has linux, the shared Pi card (rpi4 and rpi3) has linux-rpi, rpi-firmware and the GPU payload's mesa3d and libdrm,
+# and a row whose component the offer lacks does not map.
 p1/MLO	u-boot
 p1/u-boot.img	u-boot
 p1/boot.scr	arca
@@ -26,6 +26,12 @@ p1/fixup.dat	rpi-firmware
 lib/modules/7.3.4/*	linux
 lib/modules/6.12.61-v7l/*	linux-rpi
 lib/modules/6.12.61-v7/*	linux-rpi
+usr/lib/libEGL.so*	mesa3d
+usr/lib/libGLESv2.so*	mesa3d
+usr/lib/libgbm.so*	mesa3d
+usr/lib/libglapi.so*	mesa3d
+usr/lib/dri/*	mesa3d
+usr/lib/libdrm.so*	libdrm
 */bluetoothd	bluez
 */bluetoothctl	bluez
 */btmon	bluez
@@ -45,3 +51,4 @@ usr/local/bin/*	arca
 */snes9x2002_noasm_libretro.so	retro-snes9x2002-noasm
 */mame2003_plus_libretro.so	retro-mame2003-plus
 */dosbox_pure_libretro.so	retro-dosbox-pure
+*/mupen64plus_next_libretro.so	retro-mupen64plus-next

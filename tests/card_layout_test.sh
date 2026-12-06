@@ -32,12 +32,20 @@
 #        cannot start a build even when run as root).
 #   C3 --board: an unknown board and the options of the other board are refused, exit 2; for
 #        --board rpi4, an incomplete --kernel-out (kernel.release, zImage magic, a DTB, the touch
-#        overlay, a module, the module tree of that release), a firmware directory whose blobs
-#        are missing or do not match their pins, a malformed firmware.list and a cmdline.txt
-#        that does not boot p3 are each refused before the root check, with no image. The
-#        list, cmdline and blob cases run a copy of the script in a fixture tree with three
-#        small fixture blobs; complete fixture inputs are the control. A second control runs
-#        the shipped list over the downloaded blobs when they are there (skipped otherwise).
+#        overlay, an overlay config.txt loads, a module, the module tree of that release), a firmware
+#        directory whose blobs are missing or do not match their pins, a malformed firmware.list, a
+#        cmdline.txt that does not boot p3 and a GPU payload (--gpu) that is missing, not a tar, has
+#        a member outside its directories or with "..", or lacks the V3D driver, the Mesa licence
+#        text or a system file are
+#        each refused before the root check, with no image; --gpu and --no-gpu on any other board,
+#        and together, exit 2. The list, cmdline and blob cases run a copy of the script in a
+#        fixture tree with three small fixture blobs; complete fixture inputs (with a fixture
+#        payload, and with --no-gpu) are the control. A second control runs the shipped list over
+#        the downloaded blobs when they are there (skipped otherwise).
+#   C4 gpu_install, extracted from the script, on fixture rootfs trees: the payload's files and
+#        links land with their modes, directories the rootfs has keep theirs; a file the rootfs
+#        has, a rootfs link where the payload has a directory, a link out of its directory, a
+#        sticky or set-id mode, a FIFO and a system naming a missing core are each refused.
 #   D  sfdisk on SPARSE FILES (needs sfdisk; skipped, labelled, when it is absent): the
 #        table arca_layout_sfdisk_script prints, written by sfdisk, reads back as the
 #        literal oracle rows and is accepted by arca_is_card_disk; negative controls: the
@@ -46,8 +54,9 @@
 #
 # WHAT IT CANNOT SEE: the loop-device half of make-card-image.sh (losetup, mke2fs, the fill,
 # the bundle install, fsck) needs root and is checked only by building a real image; for
-# --board rpi4 that is the p1 copy, the firmware and module install on p3, the board group of
-# the provision plan and the overlay check, and whether a Pi boots the card at all.
+# --board rpi4 that is the p1 copy, the firmware and module install on p3, the call of gpu_install
+# and the payload as root, the board group of the provision plan and the overlay check, and
+# whether a Pi boots the card at all.
 #
 # Environment knobs (both for the sabotage sweep): MCI=<path> grades another copy of
 # make-card-image.sh (its lib/ is found beside it: <dir>/../lib), ARCA_IDENTIFY_LIB=<path>
@@ -285,6 +294,7 @@ echo "$KR" > "$KO/kernel.release"
 { head -c 36 /dev/zero; printf '\030\050\157\001'; head -c 24 /dev/zero; } > "$KO/zImage"
 for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
+echo dtbo > "$KO/overlays/v3d-only.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
 # K3: the Pi 3 kernel out directory (kernel/rpi4/build-image.sh --board rpi3: release -v7, the three Pi 3 DTBs).
@@ -293,6 +303,21 @@ rm -rf "$K3"; cp -r "$KO" "$K3"; rm -rf "$K3/dtbs" "$K3/modules" "$K3/kernel.rel
 mkdir -p "$K3/dtbs" "$K3/modules/lib/modules/$K3R/kernel/drivers"; echo "$K3R" > "$K3/kernel.release"
 for d in bcm2710-rpi-3-b bcm2710-rpi-3-b-plus bcm2837-rpi-3-a-plus; do echo dtb > "$K3/dtbs/$d.dtb"; done
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$K3/modules/lib/modules/$K3R/kernel/drivers/$m.ko"; done
+
+# GR: a fixture GPU payload tree (the layout of rootfs/board/rpi4/build-gpu.sh's gpu-rpi4.tar);
+# gputar <tar> packs its top-level entries, never ".".
+GR="$TMP/gpuroot"
+gpuroot() {
+    local p
+    rm -rf "$GR"; mkdir -p "$GR/usr/lib/dri" "$GR/usr/share/drirc.d" "$GR/usr/share/doc/arca-licenses/gpu" "$GR/home/root/data/retro/cores" "$GR/home/root/data/retro/systems"
+    for p in usr/lib/dri/v3d_dri.so usr/lib/libEGL.so.1.0.0 usr/lib/libGLESv2.so.2.0.0 usr/lib/libdrm.so.2.124.0 usr/share/drirc.d/00-mesa-defaults.conf \
+             usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt; do echo x > "$GR/$p"; done
+    ln -s libEGL.so.1.0.0 "$GR/usr/lib/libEGL.so.1"; ln -s libGLESv2.so.2.0.0 "$GR/usr/lib/libGLESv2.so.2"; ln -s libdrm.so.2.124.0 "$GR/usr/lib/libdrm.so.2"
+    echo x > "$GR/home/root/data/retro/cores/x_libretro.so"; chmod 0755 "$GR/home/root/data/retro/cores/x_libretro.so"
+    printf 'core=x_libretro.so\nrequires=gles3\n' > "$GR/home/root/data/retro/systems/x.sys"; chmod 0644 "$GR/home/root/data/retro/systems/x.sys"
+}
+gputar() { (cd "$GR" && tar -cf "$1" --sort=name -- *); }
+GPUF="$TMP/gpu.tar"; gpuroot; gputar "$GPUF"
 
 # PT: a copy of the script beside the libs it sources and the shipped Pi boot pack, with a
 # firmware.list over three small fixture blobs, so the control needs no download.
@@ -329,83 +354,87 @@ drive $COMMON --kernel-out "$KO" a.tar "$NEVER"; refuses_with 2 "are for --board
 drive $COMMON --board rw20 --firmware "$FWF" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "--board rw20 with --firmware is refused"
 
 if [ "$HAVE_DEPMOD" = yes ]; then
-    pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
-    if passes_refusal; then ok "a complete --kernel-out and pinned firmware pass the Pi checks (control)"; else bad "complete Pi inputs: rc $DRC: $(cat "$TMP/err")"; fi
+    pi --kernel-out "$KO" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
+    if passes_refusal; then ok "a complete --kernel-out, pinned firmware and a GPU payload pass the Pi checks (control)"; else bad "complete Pi inputs: rc $DRC: $(cat "$TMP/err")"; fi
+    pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
+    if passes_refusal; then ok "--no-gpu passes the Pi checks without a GPU payload (control)"; else bad "--no-gpu: rc $DRC: $(cat "$TMP/err")"; fi
 else
     skipped "complete Pi inputs control" "depmod not installed"
 fi
-kocase; rm "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; rm "$TMP/ko2/overlays/v3d-only.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
+refuses_with 1 "loads v3d-only, and --kernel-out $TMP/ko2 has no overlays/v3d-only.dtbo" "negative control: a --kernel-out without the overlay config.txt loads is refused"
+kocase; rm "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no kernel.release" "a --kernel-out without kernel.release is refused"
-kocase; echo 'not/a release' > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; echo 'not/a release' > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is not a kernel release" "a kernel.release that is no release string is refused"
-kocase; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko2/zImage"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko2/zImage"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is not an ARM zImage" "a zImage without the ARM magic is refused"
-kocase; rm "$TMP/ko2/dtbs/bcm2711-rpi-400.dtb"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; rm "$TMP/ko2/dtbs/bcm2711-rpi-400.dtb"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no dtbs/bcm2711-rpi-400.dtb" "a --kernel-out without the Pi 400 DTB is refused"
-kocase; rm "$TMP/ko2/overlays/rpi-ft5406.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; rm "$TMP/ko2/overlays/rpi-ft5406.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no overlays/rpi-ft5406.dtbo" "a --kernel-out without the touch overlay is refused"
-kocase; rm "$TMP/ko2/modules/lib/modules/$KR/kernel/drivers/brcmfmac.ko"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; rm "$TMP/ko2/modules/lib/modules/$KR/kernel/drivers/brcmfmac.ko"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no brcmfmac.ko" "a module tree without brcmfmac.ko is refused"
-kocase; echo 6.12.0-other-v7l > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" a.tar "$NEVER"
+kocase; echo 6.12.0-other-v7l > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "holds no 6.12.0-other-v7l module tree" "a module tree for another release than kernel.release is refused"
 
-pi --kernel-out "$KO" --firmware "$TMP/no-such-fw" a.tar "$NEVER"
+pi --kernel-out "$KO" --firmware "$TMP/no-such-fw" --no-gpu a.tar "$NEVER"
 refuses_with 1 "no firmware directory" "a missing --firmware directory is refused"
-rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; echo tampered > "$TMP/fw2/$S_BT"; pi --kernel-out "$KO" --firmware "$TMP/fw2" a.tar "$NEVER"
+rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; echo tampered > "$TMP/fw2/$S_BT"; pi --kernel-out "$KO" --firmware "$TMP/fw2" --no-gpu a.tar "$NEVER"
 refuses_with 1 "does not hash to its pin" "a blob whose bytes do not match its pin is refused"
-rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; rm "$TMP/fw2/$S_FIXUP"; pi --kernel-out "$KO" --firmware "$TMP/fw2" a.tar "$NEVER"
+rm -rf "$TMP/fw2"; cp -r "$FWF" "$TMP/fw2"; rm "$TMP/fw2/$S_FIXUP"; pi --kernel-out "$KO" --firmware "$TMP/fw2" --no-gpu a.tar "$NEVER"
 refuses_with 1 "no $TMP/fw2/$S_FIXUP for p1:fixup4.dat" "a pinned blob absent from --firmware is refused"
-drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
+drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "for p1:start4.elf (run rootfs/board/rpi4/fetch-firmware.sh)" "the shipped firmware.list over a directory without its blobs is refused"
 
-fwlist "$P1START" "$P1FIXUP" "p1:overlays/x.dtbo $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P1FIXUP" "p1:overlays/x.dtbo $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is not a file name on p1" "a p1: destination with a directory is refused"
-fwlist "$P1START" "$P1FIXUP" "p3:/lib/../etc/shadow $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/../etc/shadow $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "leaves the root" "a p3: destination with .. is refused"
-fwlist "$P1START" "$P1FIXUP" "p3:lib/firmware/x $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P1FIXUP" "p3:lib/firmware/x $S_BT $U"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is neither p1:<name> nor p3:/<path>" "a relative p3: destination is refused"
-fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x ${S_BT%?} $U"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x ${S_BT%?} $U"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "malformed line for p3:/lib/firmware/x" "a pin of 63 hex digits is refused"
-fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x $S_BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P1FIXUP" "p3:/lib/firmware/x $S_BT"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "malformed line for p3:/lib/firmware/x" "a line without its URL is refused"
-fwlist "$P1START" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+fwlist "$P1START" "$P3BT"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "puts no fixup4.dat on p1" "a list without fixup4.dat is refused"
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
 # The shared card: --board rpi3 is gone, --kernel-out-rpi3 is required and checked like --kernel-out, both kernels and
 # both firmware sets are required, config.txt names both kernels, and no U-Boot file is part of a Pi card.
 drive_raw --board rpi3 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 2 "there is no --board rpi3" "--board rpi3 is refused (exit 2): one card serves both Pis"
-drive_raw --board rpi4 --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+drive_raw --board rpi4 --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 2 "--kernel-out-rpi3" "--board rpi4 without --kernel-out-rpi3 is refused (exit 2)"
 drive_raw --board rpi4 --kernel-out-rpi3 "$K3" --firmware "$FWF" a.tar "$NEVER"
 refuses_with 2 "--kernel-out-rpi3" "--board rpi4 with only --kernel-out-rpi3 is refused (exit 2)"
 # shellcheck disable=SC2086
 drive $COMMON --kernel-out-rpi3 "$K3" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --kernel-out-rpi3 is refused"
-pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 if passes_refusal; then ok "both kernels and both firmware sets pass the Pi checks (control)"; else bad "shared card inputs: rc $DRC: $(cat "$TMP/err")"; fi
-K3X="$KO" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+K3X="$KO" pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is release 6.12.0-v7l, not a -v7 kernel" "a -v7l kernel as --kernel-out-rpi3 is refused"
-pi --kernel-out "$K3" --firmware "$FWF" a.tar "$NEVER"
+pi --kernel-out "$K3" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is release 6.12.0-v7, not a -v7l kernel" "a -v7 kernel as --kernel-out is refused"
-rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/dtbs/bcm2710-rpi-3-b.dtb"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/dtbs/bcm2710-rpi-3-b.dtb"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no dtbs/bcm2710-rpi-3-b.dtb" "a --kernel-out-rpi3 without the Pi 3 Model B DTB is refused"
-rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko3/zImage"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; printf 'not a kernel, long enough to reach offset 0x24 .......' > "$TMP/ko3/zImage"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is not an ARM zImage" "a --kernel-out-rpi3 whose zImage is not an ARM kernel is refused"
-rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/modules/lib/modules/$K3R/kernel/drivers/brcmfmac.ko"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+rm -rf "$TMP/ko3"; cp -r "$K3" "$TMP/ko3"; rm "$TMP/ko3/modules/lib/modules/$K3R/kernel/drivers/brcmfmac.ko"; K3X="$TMP/ko3" pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no brcmfmac.ko" "a --kernel-out-rpi3 module tree without brcmfmac.ko is refused"
 for f in bootcode.bin start.elf fixup.dat start4.elf fixup4.dat; do
     fwlist_only "$P1START" "$P1FIXUP" "$P3BC" "$P3ST" "$P3FX" "$P3BT"
     sed -i "/^p1:$f /d" "$PFW"
-    pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+    pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
     refuses_with 1 "puts no $f on p1" "a list without $f is refused: the one card carries both firmware sets"
 done
 fwlist "$P1START" "$P1FIXUP" "$P3BT"
 CFGP="$PT/rootfs/board/rpi4/boot/config.txt"; cp "$CFGP" "$TMP/config-pi.keep"
 grep -vx 'kernel=kernel7.img' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
-pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "does not say kernel=kernel7.img" "a config.txt that does not name the Pi 3 kernel is refused"
 grep -vx 'kernel=kernel7l.img' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
-pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "does not say kernel=kernel7l.img" "a config.txt that does not name the Pi 4 kernel is refused"
 cp "$TMP/config-pi.keep" "$CFGP"
 # The shipped config.txt: [pi3] and [pi4] select the kernel, no U-Boot.
@@ -418,22 +447,22 @@ if [ ! -e "$MCID/board/rpi3" ] && ! grep -qE 'u-boot\.bin|boot\.scr|kernel=u-boo
 else bad "rootfs/board/rpi3 or u-boot.bin/boot.scr still present in the Pi path"; fi
 
 CMDL="$PT/rootfs/board/rpi4/boot/cmdline.txt"; cp "$CMDL" "$TMP/cmdline.keep"
-sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "not root=/dev/mmcblk0p3" "a cmdline.txt booting p2 is refused"
-sed 's| root=/dev/mmcblk0p3||' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+sed 's| root=/dev/mmcblk0p3||' "$TMP/cmdline.keep" > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has [no root=]" "a cmdline.txt without root= is refused"
-{ cat "$TMP/cmdline.keep"; echo "quiet"; } > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+{ cat "$TMP/cmdline.keep"; echo "quiet"; } > "$CMDL"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "is not exactly one line" "a cmdline.txt of two lines is refused (the firmware reads the first)"
 cp "$TMP/cmdline.keep" "$CMDL"
 # The Pi 3's own command line (quiet loglevel=3 against the Bluetooth UART overrun on a 3 B): named under [pi3], one line, same root=.
 C3="$PT/rootfs/board/rpi4/boot/cmdline-pi3.txt"; cp "$C3" "$TMP/cmdline3.keep"
-{ cat "$TMP/cmdline3.keep"; echo "quiet"; } > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+{ cat "$TMP/cmdline3.keep"; echo "quiet"; } > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "cmdline-pi3.txt is not exactly one line" "a two-line cmdline-pi3.txt is refused"
-sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline3.keep" > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+sed 's|root=/dev/mmcblk0p3|root=/dev/mmcblk0p2|' "$TMP/cmdline3.keep" > "$C3"; pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "another root= than cmdline.txt" "a cmdline-pi3.txt with another root= is refused"
 cp "$TMP/cmdline3.keep" "$C3"
 grep -vx 'cmdline=cmdline-pi3.txt' "$TMP/config-pi.keep" > "$CFGP"; ! cmp -s "$TMP/config-pi.keep" "$CFGP" || bad "sabotage did not change config.txt"
-pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+pi --kernel-out "$KO" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "does not say cmdline=cmdline-pi3.txt" "a config.txt that does not select the Pi 3 command line is refused"
 cp "$TMP/config-pi.keep" "$CFGP"
 SHIP3="$MCID/board/rpi4/boot/cmdline-pi3.txt"
@@ -441,6 +470,32 @@ if awk '/^\[pi3\]/{s=3;next} /^\[/{s=0;next} s==3&&/^cmdline=cmdline-pi3\.txt$/{
     ok "the shipped [pi3] selects cmdline-pi3.txt (quiet loglevel=3); the Pi 4's cmdline.txt stays loud"
 else bad "shipped [pi3] cmdline= / cmdline-pi3.txt content wrong"; fi
 
+# --gpu is a Raspberry Pi 4 option only; the payload's listing is judged before the root check.
+# shellcheck disable=SC2086
+drive $COMMON --gpu "$GPUF" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --gpu is refused"
+# shellcheck disable=SC2086
+drive $COMMON --no-gpu a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --no-gpu is refused"
+pi --kernel-out "$KO" --firmware "$FWF" --gpu "$GPUF" --no-gpu a.tar "$NEVER"; refuses_with 2 "exclude each other" "--gpu with --no-gpu is refused"
+HOME="$TMP/nohome" SUDO_USER="" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
+refuses_with 1 "no GPU payload $TMP/nohome/rpi4-gpu/gpu-rpi4.tar" "--board rpi4 without --gpu takes ~/rpi4-gpu/gpu-rpi4.tar and refuses when it is absent"
+pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/no-such.tar" a.tar "$NEVER"; refuses_with 1 "no GPU payload $TMP/no-such.tar" "a missing --gpu payload is refused"
+echo 'not a tar' > "$TMP/notar.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/notar.tar" a.tar "$NEVER"
+refuses_with 1 "is not a readable tar" "a --gpu that is no tar is refused"
+gpuroot; mkdir -p "$GR/etc"; echo x > "$GR/etc/passwd"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "outside the GPU payload's directories: etc/" "a payload member outside its directories is refused"
+gpuroot; mkdir -p "$GR/usr/lib/dri/sub"; echo x > "$GR/usr/lib/dri/sub/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "outside the GPU payload's directories: usr/lib/dri/sub/" "a payload member two levels down is refused"
+gpuroot; (cd "$GR" && tar -cf "$TMP/g2.tar" --sort=name --transform 's|^usr/lib/libdrm\.so\.2\.124\.0$|usr/lib/../../etc/x|' -- *)
+pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "has a member with a . or .. component" "a payload member with .. is refused"
+gpuroot; rm "$GR/usr/lib/dri/v3d_dri.so"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "has no usr/lib/dri/v3d_dri.so" "a payload without the V3D driver is refused"
+gpuroot; rm "$GR/usr/share/doc/arca-licenses/gpu/mesa-license.rst"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "has no usr/share/doc/arca-licenses/gpu/mesa-license.rst" "a payload without the Mesa licence text is refused"
+gpuroot; mkdir -p "$GR/usr/share/doc/other"; echo x > "$GR/usr/share/doc/other/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "outside the GPU payload's directories: usr/share/doc/other/" "a payload document outside its licence directory is refused"
+gpuroot; rm "$GR/home/root/data/retro/systems/x.sys"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "carries no system file" "a payload without a system file is refused"
 # The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
 RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"
 if [ ! -d "$RFW" ]; then
@@ -448,8 +503,53 @@ if [ ! -d "$RFW" ]; then
 elif [ "$HAVE_DEPMOD" = no ]; then
     skipped "shipped firmware.list control" "depmod not installed"
 else
-    drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$RFW" a.tar "$NEVER"
+    drive_raw --board rpi4 --kernel-out "$KO" --kernel-out-rpi3 "$K3" --firmware "$RFW" --gpu "$GPUF" a.tar "$NEVER"
     if passes_refusal; then ok "the shipped firmware.list and cmdline.txt pass against the downloaded blobs (control)"; else bad "shipped list over $RFW: rc $DRC: $(cat "$TMP/err")"; fi
+fi
+
+echo ""
+echo "C4. gpu_install, extracted from make-card-image.sh, onto fixture rootfs trees"
+GI="$TMP/gpu_install.sh"
+sed -n '/^gpu_install() {/,/^}/p' "$MCI" > "$GI"
+# gi <tar> <root>: run the extracted function; GN is what it printed, GRC its status, stderr in $TMP/err.
+gi() { GN=$(bash -c '. "$1"; gpu_install "$2" "$3" "$4"' _ "$GI" "$1" "$2" "$TMP/gstage" 2> "$TMP/err"); GRC=$?; }
+# rootfix: a rootfs with the directories p3 has, one of them in a mode the payload must not change.
+RR="$TMP/rr"
+rootfix() { rm -rf "$RR" "$TMP/gstage"; mkdir -p "$RR/usr/lib" "$RR/usr/share" "$RR/home/root/data"; chmod 0750 "$RR/usr/lib"; }
+# gi_refuses <text> <label>: the last gi failed and said <text>. t <label> <command...>: passes when the command succeeds.
+gi_refuses() { if [ "$GRC" -ne 0 ] && grep -qF -- "$1" "$TMP/err"; then ok "$2"; else bad "$2: rc $GRC: $(cat "$TMP/err")"; fi; }
+t() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
+if [ ! -s "$GI" ]; then
+    bad "C4 gpu_install is not in $MCI"
+else
+    gpuroot; gputar "$TMP/g4.tar"; rootfix; gi "$TMP/g4.tar" "$RR"
+    t "C4a the payload installs (rc $GRC: $(cat "$TMP/err"))" test "$GRC" -eq 0
+    t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 12
+    t "C4c the V3D driver is there" test -f "$RR/usr/lib/dri/v3d_dri.so"
+    t "C4d a library link stays a link to its sibling" test "$(readlink "$RR/usr/lib/libEGL.so.1")" = libEGL.so.1.0.0
+    t "C4e the core keeps mode 0755 and the system file 0644" test "$(stat -c %a "$RR/home/root/data/retro/cores/x_libretro.so"):$(stat -c %a "$RR/home/root/data/retro/systems/x.sys")" = 755:644
+    t "C4f a directory the rootfs has keeps its mode" test "$(stat -c %a "$RR/usr/lib")" = 750
+    t "C4g a directory the rootfs lacks is created 0755" test "$(stat -c %a "$RR/usr/lib/dri")" = 755
+    t "C4h the staging directory is removed" test ! -e "$TMP/gstage"
+    rootfix; echo keep > "$RR/usr/lib/libdrm.so.2"; gi "$TMP/g4.tar" "$RR"
+    gi_refuses "the rootfs already has /usr/lib/libdrm.so.2" "C4i a payload file the rootfs already has is refused"
+    t "C4j and the rootfs file is untouched" test "$(cat "$RR/usr/lib/libdrm.so.2")" = keep
+    rootfix; mkdir -p "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$RR/home/root/data/retro"; gi "$TMP/g4.tar" "$RR"
+    gi_refuses "the rootfs has /home/root/data/retro, and it is not a directory" "C4k a rootfs link where the payload has a directory is refused"
+    t "C4l and nothing was written through it" test -z "$(ls -A "$TMP/elsewhere")"
+    gpuroot; ln -s /etc/passwd "$GR/usr/lib/libx.so.1"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
+    gi_refuses "links out of their directory: ./usr/lib/libx.so.1" "C4m a payload link out of its directory is refused"
+    gpuroot; chmod 1755 "$GR/usr/share/drirc.d"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
+    if [ "$(id -u)" -eq 0 ]; then
+        gi_refuses "set-id or sticky modes" "C4n a payload directory with the sticky bit is refused"
+        t "C4o a refused payload leaves the rootfs as it was" test -z "$(find "$RR" -mindepth 1 ! -type d)"
+    else
+        skipped "C4n/C4o sticky-bit refusal" "root-only: a non-root tar -x strips the sticky bit the fixture needs, so gpu_install never sees it"
+    fi
+    gpuroot; mkfifo "$GR/usr/lib/fifo"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
+    gi_refuses "special files" "C4p a payload with a FIFO is refused"
+    gpuroot; sed -i 's/^core=.*/core=y_libretro.so/' "$GR/home/root/data/retro/systems/x.sys"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
+    gi_refuses "x.sys names core y_libretro.so, which the payload does not carry" "C4q a system whose core the payload lacks is refused"
 fi
 
 # ── D. sfdisk on sparse files ───────────────────────────────────────────────

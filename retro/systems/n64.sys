@@ -1,0 +1,6 @@
+# Retro station system definition; keys: name core exts requires opts roms video (see native_apps/retro_picker/retro_picker.c)
+name=Nintendo 64
+core=mupen64plus_next_libretro.so
+exts=z64,n64,v64
+# GLideN64 renders with OpenGL ES 3 through the frontend's GPU context, which only a Pi 4/400 with the V3D render node has.
+requires=gles3
