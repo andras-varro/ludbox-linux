@@ -9,3 +9,10 @@
 *update-rpi4*.tar.gz USERS_PATH 6
 *update-*.tar.gz COMPANY 10
 *update-*.tar.gz SUBSTR 5
+# Source offers: Buildroot's legal-info carries upstream patches whose text quotes the patch author's
+# own build paths under /home and an author's mail domain, and compressed upstream tarballs hold byte
+# runs that match a short token; the Pi offer's image-md5.txt names its image file, ludbox-pi.img.
+*source-v*.tar HOME_PATH 7
+*source-v*.tar COMPANY 3
+*source-v*.tar SUBSTR 6
+*source-v*-rpi.tar BUILD_TREE 1
