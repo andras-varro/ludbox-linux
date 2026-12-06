@@ -110,7 +110,7 @@ chmod 0644 "$TARGET/etc/arca-rootfs"
 # The product name and the image's own version. Buildroot's target-finalize writes usr/lib/os-release
 # (NAME=Buildroot) and an /etc/os-release link BEFORE it copies the overlay and runs this hook
 # (Makefile, 2025.02), so this hook has the last word: lib/arca-os-release.sh (our name file plus
-# VERSION_ID from `git describe`, the one place that is computed; release.sh ships the same output
+# VERSION_ID (release tag) and BUILD_ID (full git describe), the one place they are computed; release.sh ships the same output
 # in the update asset) replaces the generated file, and the link is re-made in case the overlay
 # displaced it. native_apps/common/product.c reads NAME= and VERSION_ID= from it.
 REPO_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

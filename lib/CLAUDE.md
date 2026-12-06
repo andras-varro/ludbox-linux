@@ -19,7 +19,7 @@ source `arca-bundle.sh` on the *write* side while the image installer (`rootfs/c
 | `arca-ssh.sh` | the one answer to "can I reach this device" |
 | `arca-state.sh` | the SSH-key deny list the card-image builder applies; `rootfs/` sources it, `tests/arca_state_test.sh` covers it |
 | `product.sh` | `PRODUCT_NAME` / `PRODUCT_STEM` for banners, release titles and download names, read from `rootfs/board/arca/os-release`; no fallback, it refuses instead |
-| `arca-os-release.sh` | the one generator of the device os-release text: `rootfs/board/arca/os-release` plus `VERSION_ID` from `git describe`; sourced by `post-build.sh` and `release.sh` |
+| `arca-os-release.sh` | the one generator of the device os-release text: `rootfs/board/arca/os-release` plus `VERSION_ID` (nearest release tag, the changelog key) and `BUILD_ID` (full `git describe --dirty`); sourced by `post-build.sh` and `release.sh` |
 | `arca-kernel-src.sh` | `arca_check_kernel_tarball`: the sha256 check `kernel/build-image.sh` runs before `tar xf`; the pin is read from `rootfs/package-hashes/linux-headers.hash` and nowhere else, and a missing pin refuses |
 
 ## One SSH gate, and BatchMode stays on it

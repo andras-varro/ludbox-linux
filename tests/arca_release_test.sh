@@ -1201,18 +1201,26 @@ git -C "$IR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
 git -C "$IR" -c user.name=t -c user.email=t@t tag -a v9.8.7 -m rel
 OUT_I="$(sh "$OSG" "$IR" 2>/dev/null)"
 assert_eq "VERSION_ID=\"v9.8.7\"" "$(printf '%s\n' "$OUT_I" | grep '^VERSION_ID=')" "I1 an annotated release tag on HEAD is the version"
-assert_eq "$(cat "$REPO_DIR/rootfs/board/arca/os-release")" "$(printf '%s\n' "$OUT_I" | grep -v '^VERSION_ID=')" "I2 the rest is the repo's name file, unchanged"
+assert_eq "BUILD_ID=\"v9.8.7\"" "$(printf '%s\n' "$OUT_I" | grep '^BUILD_ID=')" "I1b and the build id is the same tag"
+assert_eq "$(cat "$REPO_DIR/rootfs/board/arca/os-release")" "$(printf '%s\n' "$OUT_I" | grep -v '^VERSION_ID=' | grep -v '^BUILD_ID=')" "I2 the rest is the repo's name file, unchanged"
 git -C "$IR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
 git -C "$IR" -c user.name=t -c user.email=t@t tag -f v9.9 >/dev/null 2>&1   # lightweight
 assert_eq "VERSION_ID=\"v9.9\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^VERSION_ID=')" "I3 a lightweight tag counts too"
 git -C "$IR" -c user.name=t -c user.email=t@t tag marker-tag >/dev/null 2>&1
 echo x > "$IR/f"; git -C "$IR" add f
-assert_eq "VERSION_ID=\"v9.9-dirty\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^VERSION_ID=')" "I4 a dirty tree says so, and a non-release tag is ignored"
+assert_eq "BUILD_ID=\"v9.9-dirty\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^BUILD_ID=')" "I4 a dirty tree says so in the build id, and a non-release tag is ignored"
+assert_eq "VERSION_ID=\"v9.9\"" "$(sh "$OSG" "$IR" 2>/dev/null | grep '^VERSION_ID=')" "I4b the version stays the plain release tag on a dirty tree"
+git -C "$IR" -c user.name=t -c user.email=t@t commit -q -m three
+OUT_I="$(sh "$OSG" "$IR" 2>/dev/null)"
+assert_eq "VERSION_ID=\"v9.9\"" "$(printf '%s\n' "$OUT_I" | grep '^VERSION_ID=')" "I4c a commit past the tag still has the tag as its version (the changelog lookup key)"
+if printf '%s\n' "$OUT_I" | grep -q '^BUILD_ID="v9\.9-1-g[0-9a-f]\{7,\}"$'; then ok "I4d and the build id carries the distance and the hash"; else bad "I4d build id past the tag: $(printf '%s\n' "$OUT_I" | grep '^BUILD_ID=')"; fi
 mkdir -p "$TMP/norepo"
 assert_eq "VERSION_ID=\"unknown\"" "$(sh "$OSG" "$TMP/norepo" 2>/dev/null | grep '^VERSION_ID=')" "I5 no repo gives unknown, never empty"
+assert_eq "BUILD_ID=\"unknown\"" "$(sh "$OSG" "$TMP/norepo" 2>/dev/null | grep '^BUILD_ID=')" "I5b and the build id too"
 git -C "$TMP/norepo" init -q . 2>/dev/null; git -C "$TMP/norepo" clone -q "$IR" "$TMP/ir-notag" 2>/dev/null
 git -C "$TMP/ir-notag" tag -d v9.8.7 v9.9 >/dev/null 2>&1
-if sh "$OSG" "$TMP/ir-notag" 2>/dev/null | grep -q '^VERSION_ID="[0-9a-f]\{7,\}"$'; then ok "I6 (control) a clone without tags falls back to the bare hash, as the Docker build did"; else bad "I6 no-tag fallback is not a hash"; fi
+if sh "$OSG" "$TMP/ir-notag" 2>/dev/null | grep -q '^BUILD_ID="[0-9a-f]\{7,\}"$'; then ok "I6 (control) a clone without tags has the bare hash as its build id, as the Docker build did"; else bad "I6 no-tag build id is not a hash"; fi
+assert_eq "VERSION_ID=\"unknown\"" "$(sh "$OSG" "$TMP/ir-notag" 2>/dev/null | grep '^VERSION_ID=')" "I6b and no version, so no changelog position is claimed"
 
 echo ""
 echo "════════════════════════════════════════"
