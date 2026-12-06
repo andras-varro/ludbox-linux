@@ -325,7 +325,7 @@ MCID="$(cd "$(dirname "$MCI")" && pwd)"
 PT="$TMP/pitree"; PMCI="$PT/rootfs/make-card-image.sh"; PFW="$PT/rootfs/board/rpi4/firmware.list"
 mkdir -p "$PT/rootfs/board/rpi4/boot" "$PT/lib"
 cp "$MCI" "$PMCI"
-cp "$MCID/../lib/arca-board.sh" "$MCID/../lib/arca-identify.sh" "$PT/lib/"
+cp "$MCID/../lib/arca-board.sh" "$MCID/../lib/arca-identify.sh" "$MCID/../lib/arca-payload.sh" "$PT/lib/"
 cp "$MCID/board/rpi4/boot/config.txt" "$MCID/board/rpi4/boot/cmdline.txt" "$MCID/board/rpi4/boot/cmdline-pi3.txt" "$PT/rootfs/board/rpi4/boot/"
 FWF="$TMP/fwfix"; mkdir -p "$FWF"
 fwblob() { local s; printf '%s\n' "$1" > "$TMP/blob"; s=$(sha256sum "$TMP/blob" | cut -d' ' -f1); mv "$TMP/blob" "$FWF/$s"; echo "$s"; }
@@ -477,14 +477,14 @@ drive $COMMON --gpu "$GPUF" a.tar "$NEVER"; refuses_with 2 "are for --board rpi4
 drive $COMMON --no-gpu a.tar "$NEVER"; refuses_with 2 "are for --board rpi4" "the default (rw20) card with --no-gpu is refused"
 pi --kernel-out "$KO" --firmware "$FWF" --gpu "$GPUF" --no-gpu a.tar "$NEVER"; refuses_with 2 "exclude each other" "--gpu with --no-gpu is refused"
 HOME="$TMP/nohome" SUDO_USER="" pi --kernel-out "$KO" --firmware "$FWF" a.tar "$NEVER"
-refuses_with 1 "no GPU payload $TMP/nohome/rpi4-gpu/gpu-rpi4.tar" "--board rpi4 without --gpu takes ~/rpi4-gpu/gpu-rpi4.tar and refuses when it is absent"
-pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/no-such.tar" a.tar "$NEVER"; refuses_with 1 "no GPU payload $TMP/no-such.tar" "a missing --gpu payload is refused"
+refuses_with 1 "no gpu payload $TMP/nohome/rpi4-gpu/gpu-rpi4.tar" "--board rpi4 without --gpu takes ~/rpi4-gpu/gpu-rpi4.tar and refuses when it is absent"
+pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/no-such.tar" a.tar "$NEVER"; refuses_with 1 "no gpu payload $TMP/no-such.tar" "a missing --gpu payload is refused"
 echo 'not a tar' > "$TMP/notar.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/notar.tar" a.tar "$NEVER"
 refuses_with 1 "is not a readable tar" "a --gpu that is no tar is refused"
 gpuroot; mkdir -p "$GR/etc"; echo x > "$GR/etc/passwd"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
-refuses_with 1 "outside the GPU payload's directories: etc/" "a payload member outside its directories is refused"
+refuses_with 1 "outside the gpu payload's directories: etc/" "a payload member outside its directories is refused"
 gpuroot; mkdir -p "$GR/usr/lib/dri/sub"; echo x > "$GR/usr/lib/dri/sub/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
-refuses_with 1 "outside the GPU payload's directories: usr/lib/dri/sub/" "a payload member two levels down is refused"
+refuses_with 1 "outside the gpu payload's directories: usr/lib/dri/sub/" "a payload member two levels down is refused"
 gpuroot; (cd "$GR" && tar -cf "$TMP/g2.tar" --sort=name --transform 's|^usr/lib/libdrm\.so\.2\.124\.0$|usr/lib/../../etc/x|' -- *)
 pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "has a member with a . or .. component" "a payload member with .. is refused"
@@ -493,9 +493,9 @@ refuses_with 1 "has no usr/lib/dri/v3d_dri.so" "a payload without the V3D driver
 gpuroot; rm "$GR/usr/share/doc/arca-licenses/gpu/mesa-license.rst"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "has no usr/share/doc/arca-licenses/gpu/mesa-license.rst" "a payload without the Mesa licence text is refused"
 gpuroot; mkdir -p "$GR/usr/share/doc/other"; echo x > "$GR/usr/share/doc/other/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
-refuses_with 1 "outside the GPU payload's directories: usr/share/doc/other/" "a payload document outside its licence directory is refused"
+refuses_with 1 "outside the gpu payload's directories: usr/share/doc/other/" "a payload document outside its licence directory is refused"
 gpuroot; rm "$GR/home/root/data/retro/systems/x.sys"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
-refuses_with 1 "carries no system file" "a payload without a system file is refused"
+refuses_with 1 "has no home/root/data/retro/systems/[^/]*.sys" "a payload without a system file is refused"
 # The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
 RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"
 if [ ! -d "$RFW" ]; then
@@ -508,11 +508,11 @@ else
 fi
 
 echo ""
-echo "C4. gpu_install, extracted from make-card-image.sh, onto fixture rootfs trees"
+echo "C4. arca_payload_install (lib/arca-payload.sh), onto fixture rootfs trees"
 GI="$TMP/gpu_install.sh"
-sed -n '/^gpu_install() {/,/^}/p' "$MCI" > "$GI"
+cp "$MCID/../lib/arca-payload.sh" "$GI"
 # gi <tar> <root>: run the extracted function; GN is what it printed, GRC its status, stderr in $TMP/err.
-gi() { GN=$(bash -c '. "$1"; gpu_install "$2" "$3" "$4"' _ "$GI" "$1" "$2" "$TMP/gstage" 2> "$TMP/err"); GRC=$?; }
+gi() { GN=$(bash -c '. "$1"; arca_payload_install "$2" "$3" "$4"' _ "$GI" "$1" "$2" "$TMP/gstage" 2> "$TMP/err"); GRC=$?; }
 # rootfix: a rootfs with the directories p3 has, one of them in a mode the payload must not change.
 RR="$TMP/rr"
 rootfix() { rm -rf "$RR" "$TMP/gstage"; mkdir -p "$RR/usr/lib" "$RR/usr/share" "$RR/home/root/data"; chmod 0750 "$RR/usr/lib"; }
@@ -520,7 +520,7 @@ rootfix() { rm -rf "$RR" "$TMP/gstage"; mkdir -p "$RR/usr/lib" "$RR/usr/share" "
 gi_refuses() { if [ "$GRC" -ne 0 ] && grep -qF -- "$1" "$TMP/err"; then ok "$2"; else bad "$2: rc $GRC: $(cat "$TMP/err")"; fi; }
 t() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
 if [ ! -s "$GI" ]; then
-    bad "C4 gpu_install is not in $MCI"
+    bad "C4 $GI is empty"
 else
     gpuroot; gputar "$TMP/g4.tar"; rootfix; gi "$TMP/g4.tar" "$RR"
     t "C4a the payload installs (rc $GRC: $(cat "$TMP/err"))" test "$GRC" -eq 0
@@ -544,7 +544,7 @@ else
         gi_refuses "set-id or sticky modes" "C4n a payload directory with the sticky bit is refused"
         t "C4o a refused payload leaves the rootfs as it was" test -z "$(find "$RR" -mindepth 1 ! -type d)"
     else
-        skipped "C4n/C4o sticky-bit refusal" "root-only: a non-root tar -x strips the sticky bit the fixture needs, so gpu_install never sees it"
+        skipped "C4n/C4o sticky-bit refusal" "root-only: a non-root tar -x strips the sticky bit the fixture needs, so arca_payload_install never sees it"
     fi
     gpuroot; mkfifo "$GR/usr/lib/fifo"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
     gi_refuses "special files" "C4p a payload with a FIFO is refused"

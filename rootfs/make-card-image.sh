@@ -93,6 +93,7 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
   --firmware <dir> rpi4: the files of rootfs/board/rpi4/firmware.list, each named by its sha256
                    (rootfs/board/rpi4/fetch-firmware.sh; default ~/arca-rpi4-dl/firmware of the
                    invoking user)
+  --payload NAME=TAR / --no-payload NAME   a board payload of lib/arca-payload.sh (default on, ~/<table tar>); --gpu / --no-gpu are the gpu aliases
   --gpu <tar>      rpi4 only: the GPU payload, gpu-rpi4.tar of rootfs/board/rpi4/build-gpu.sh (Mesa V3D,
                    libdrm, the GPU cores and their systems: N64), installed on p3 (default
                    ~/rpi4-gpu/gpu-rpi4.tar of the invoking user, refused when it is not there)
@@ -151,8 +152,7 @@ BOARD="rw20"
 KOUT=""
 KOUT3=""
 FIRMWARE=""
-GPU=""
-NO_GPU=0
+PAYLOAD_ARGS=(); NO_PAYLOADS=()
 need_val() { [ "$1" -ge 2 ] || { usage >&2; exit 2; }; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -165,9 +165,13 @@ while [ $# -gt 0 ]; do
         --kernel-out-rpi3=*) KOUT3="${1#--kernel-out-rpi3=}"; shift ;;
         --firmware) need_val $#; FIRMWARE="$2"; shift 2 ;;
         --firmware=*) FIRMWARE="${1#--firmware=}"; shift ;;
-        --gpu) need_val $#; GPU="$2"; shift 2 ;;
-        --gpu=*) GPU="${1#--gpu=}"; shift ;;
-        --no-gpu) NO_GPU=1; shift ;;
+        --payload) need_val $#; PAYLOAD_ARGS+=("$2"); shift 2 ;;
+        --payload=*) PAYLOAD_ARGS+=("${1#--payload=}"); shift ;;
+        --no-payload) need_val $#; NO_PAYLOADS+=("$2"); shift 2 ;;
+        --no-payload=*) NO_PAYLOADS+=("${1#--no-payload=}"); shift ;;
+        --gpu) need_val $#; PAYLOAD_ARGS+=("gpu=$2"); shift 2 ;;
+        --gpu=*) PAYLOAD_ARGS+=("gpu=${1#--gpu=}"); shift ;;
+        --no-gpu) NO_PAYLOADS+=(gpu); shift ;;
         --mlo) need_val $#; MLO="$2"; shift 2 ;;
         --mlo=*) MLO="${1#--mlo=}"; shift ;;
         --uboot) need_val $#; UBOOT="$2"; shift 2 ;;
@@ -199,6 +203,8 @@ done
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1090,SC1091
 . "$SCRIPT_DIR/../lib/arca-board.sh" || die "cannot source arca-board.sh"
+# shellcheck disable=SC1090,SC1091
+. "$SCRIPT_DIR/../lib/arca-payload.sh" || die "cannot source arca-payload.sh"
 [ "$BOARD" != rpi3 ] || { echo "there is no --board rpi3: --board rpi4 builds the one card for the Pi 3 and the Pi 4 family (--kernel-out <v7l> --kernel-out-rpi3 <v7>)" >&2; exit 2; }
 arca_board_known "$BOARD" || { echo "--board takes one of: $ARCA_BOARDS" >&2; exit 2; }
 case "$BOARD" in
@@ -220,10 +226,27 @@ case "$BOARD" in
     *) echo "no card recipe for board $BOARD" >&2; exit 2 ;;
 esac
 [ "$NO_BUNDLE" -eq 0 ] || [ -z "$BUNDLE" ] || { echo "--bundle and --no-bundle exclude each other" >&2; exit 2; }
-[ "$NO_GPU" -eq 0 ] || [ -z "$GPU" ] || { echo "--gpu and --no-gpu exclude each other" >&2; exit 2; }
-if [ "$BOARD" != rpi4 ] && { [ -n "$GPU" ] || [ "$NO_GPU" -eq 1 ]; }; then
-    echo "--gpu and --no-gpu are for --board rpi4: the GPU stack (Mesa V3D, the N64 core) is a Raspberry Pi card feature" >&2; exit 2
-fi
+# --payload NAME=TAR / --no-payload NAME (--gpu / --no-gpu are aliases for gpu): the board's payloads
+# (lib/arca-payload.sh table) default on from the invoking user's home and are refused when absent;
+# a payload of another board is refused. PAYLOADS is the names that go onto the card, PTAR[name] its tar.
+declare -A PTAR=(); PAYLOADS=""
+for e in "${PAYLOAD_ARGS[@]}" "${NO_PAYLOADS[@]/#/=}"; do
+    n="${e%%=*}"; [ -n "$n" ] || n="${e#=}"
+    arca_payload_field "$n" board >/dev/null 2>&1 || { echo "--payload/--no-payload: no payload named $n" >&2; exit 2; }
+    [ "$(arca_payload_field "$n" board)" = "$BOARD" ] || { echo "--payload/--no-payload $n (--gpu, --no-gpu) are for --board $(arca_payload_field "$n" board): the $n payload belongs to that board's card" >&2; exit 2; }
+done
+for n in $(arca_payloads_of "$BOARD"); do
+    for e in "${NO_PAYLOADS[@]}"; do
+        if [ "$e" = "$n" ]; then
+            for a in "${PAYLOAD_ARGS[@]}"; do [ "${a%%=*}" != "$n" ] || { echo "--payload $n (--gpu) and --no-payload $n (--no-gpu) exclude each other" >&2; exit 2; }; done
+            continue 2
+        fi
+    done
+    PTAR[$n]=""
+    for a in "${PAYLOAD_ARGS[@]}"; do [ "${a%%=*}" != "$n" ] || PTAR[$n]="${a#*=}"; done
+    PAYLOADS="$PAYLOADS $n"
+done
+PAYLOADS="${PAYLOADS# }"
 [ "$NO_MODULES" -eq 0 ] || [ -z "$MODTREE" ] || { echo "--modules-tree and --no-modules exclude each other" >&2; exit 2; }
 if [ "$BOARD" = rw20 ] && [ "$NO_MODULES" -eq 0 ]; then
     [ -n "$MODTREE" ] || { echo "FAIL: no --modules-tree: a card without the in-tree modules has no Bluetooth, Xbox pad, USB audio or USB storage (pass --modules-tree <out>/modules from kernel/build-image.sh, or --no-modules to build it that way)" >&2; exit 2; }
@@ -237,9 +260,7 @@ if [ "$BOARD" = rw20 ]; then
 else
     [ -n "$FIRMWARE" ] || FIRMWARE="$UHOME/arca-rpi4-dl/firmware"
 fi
-if [ "$BOARD" = rpi4 ] && [ "$NO_GPU" -eq 0 ]; then
-    [ -n "$GPU" ] || GPU="$UHOME/rpi4-gpu/gpu-rpi4.tar"
-fi
+for n in $PAYLOADS; do [ -n "${PTAR[$n]}" ] || PTAR[$n]=$(arca_payload_default_tar "$n"); done
 # The licence arguments are checked here, ahead of the root check, so a refusal does not depend on
 # who runs the script. An explicit --legal-info that is not a legal-info tree is refused; the
 # default is used only when it is there, and its absence is reported in the summary.
@@ -361,21 +382,7 @@ if [ "$BOARD" = rpi4 ]; then
     [ "$KVER" != "$KVER3" ] || die "--kernel-out and --kernel-out-rpi3 are the same release $KVER"
     DEPMOD=$(command -v depmod || command -v /sbin/depmod || true)
     [ -n "$DEPMOD" ] || die "depmod not installed on this host (package kmod); it is needed to write modules.dep into the image"
-    if [ -n "$GPU" ]; then
-        # gpu-rpi4.tar of rootfs/board/rpi4/build-gpu.sh: members in these directories only, one level deep.
-        [ -f "$GPU" ] || die "no GPU payload $GPU (rootfs/board/rpi4/build-gpu.sh builds it; --no-gpu builds the card without N64)"
-        GPU_LIST=$(tar -tf "$GPU") || die "--gpu $GPU is not a readable tar"
-        ! grep -Eq '(^|/)\.\.?(/|$)' <<<"$GPU_LIST" || die "--gpu $GPU has a member with a . or .. component"
-        GPU_DIRS='usr|usr/lib|usr/lib/dri|usr/share|usr/share/drirc\.d|usr/share/doc|usr/share/doc/arca-licenses|usr/share/doc/arca-licenses/gpu|home|home/root|home/root/data|home/root/data/retro|home/root/data/retro/cores|home/root/data/retro/systems'
-        GPU_FILE_DIRS='usr/lib|usr/lib/dri|usr/share/drirc\.d|usr/share/doc/arca-licenses/gpu|home/root/data/retro/cores|home/root/data/retro/systems'
-        GPU_ODD=$(grep -Evx "($GPU_DIRS)/|($GPU_FILE_DIRS)/[^/]+" <<<"$GPU_LIST")
-        [ -z "$GPU_ODD" ] || die "--gpu $GPU has members outside the GPU payload's directories: $(head -n 3 <<<"$GPU_ODD" | tr '\n' ' ')"
-        for f in usr/lib/dri/v3d_dri.so usr/lib/libEGL.so.1 usr/lib/libGLESv2.so.2 usr/lib/libdrm.so.2 \
-                 usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt; do
-            grep -qFx "$f" <<<"$GPU_LIST" || die "--gpu $GPU has no $f: not a rootfs/board/rpi4/build-gpu.sh payload"
-        done
-        grep -q '^home/root/data/retro/systems/[^/]*\.sys$' <<<"$GPU_LIST" || die "--gpu $GPU carries no system file"
-    fi
+    for n in $PAYLOADS; do pe=$(arca_payload_check "$n" "${PTAR[$n]}" 2>&1) || die "--payload $n: $pe"; done
 fi
 if [ "$BOARD" = rw20 ] && [ "$NO_MODULES" -eq 0 ]; then
     # build-image.sh leaves <out>/modules/lib/modules/<release>; accept that, lib/modules/<release>
@@ -627,104 +634,7 @@ P1_EXPECT=$(echo "$P1_WANT" | tr ' ' '\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's
 [ "$P1_HAVE" = "$P1_EXPECT" ] || die "p1 holds [$P1_HAVE], expected [$P1_EXPECT]"
 umount "$MNT/p" || die "umount p1"
 
-# licence_docs_install <p3 root> <repo dir> <legal-info dir or ""> <source tag or ""> <release url or "">
-# Writes <p3 root>/usr/share/doc/arca-licenses/: LICENSE.md, SOURCE-OFFER.txt and, with a legal-info
-# tree, manifest.csv and licenses/. The source file named is the one rootfs/make-source-offer.sh
-# writes: <product stem>-source-<tag>.tar, with a .sha256 beside it. Without a tag the offer says the
-# image was made for local use and must not be redistributed.
-licence_docs_install() {
-    local root="$1" repo="$2" legal="$3" tag="$4" url="$5" d asset
-    d="$root/usr/share/doc/arca-licenses"
-    asset="${PRODUCT_STEM}-source-${tag}.tar"
-    # A Pi card's offer is the one make-source-offer.sh --board rpi names, with -rpi on its stem.
-    [ "${BOARD:-rw20}" = rw20 ] || asset="${PRODUCT_STEM}-source-${tag}-rpi.tar"
-    mkdir -p "$d" || return 1
-    [ -f "$repo/LICENSE.md" ] || { echo "no $repo/LICENSE.md" >&2; return 1; }
-    install -m 0644 "$repo/LICENSE.md" "$d/LICENSE.md" || return 1
-    if [ -n "$legal" ]; then
-        if [ ! -f "$legal/manifest.csv" ] || [ ! -d "$legal/licenses" ]; then
-            echo "$legal is not a legal-info tree" >&2; return 1
-        fi
-        install -m 0644 "$legal/manifest.csv" "$d/manifest.csv" || return 1
-        cp -r --no-preserve=mode,ownership "$legal/licenses" "$d/licenses" || return 1
-        chmod -R u=rwX,go=rX "$d/licenses" || return 1
-    fi
-    {
-        echo "${PRODUCT_NAME}: written offer for source code"
-        echo "============================================="
-        echo
-        if [ -n "$tag" ]; then
-            echo "The programs on this card include free software under the GNU General Public License"
-            echo "and the GNU Lesser General Public License (the Linux kernel, U-Boot, BusyBox, bash,"
-            echo "glibc and others). The complete corresponding source of all of them is the file"
-            echo
-            echo "    $asset"
-            echo
-            echo "with its checksum file $asset.sha256, attached to the release tagged"
-            echo "$tag of the project this image was downloaded from."
-            [ -z "$url" ] || echo "Release page: $url"
-            echo
-            echo "This is a written offer under section 3(a) of the GNU General Public License, version 2,"
-            echo "honoured for the lifetime of that release. The file holds the upstream sources at the"
-            echo "versions built, this project's patches and build scripts, and a README-SOURCE.txt that"
-            echo "says where the source of each program on the card is."
-        else
-            echo "This image was made without a release tag, so no source file is named. It was built"
-            echo "for local use and must not be passed on without the source of the programs on it."
-        fi
-        echo
-        echo "Beside this file:"
-        echo "  LICENSE.md     the project's per-file licence record"
-        [ -z "${GPU:-}" ] || echo "  gpu/           the licence texts of the GPU payload (Mesa, libdrm) and the N64 core"
-        if [ -n "$legal" ]; then
-            echo "  manifest.csv   every package the root filesystem was built from, with its licence"
-            echo "  licenses/      the licence texts of those packages"
-        else
-            echo "(this image carries no package licence texts: it was made without --legal-info.)"
-        fi
-    } > "$d/SOURCE-OFFER.txt" || return 1
-}
-
 p3_fail() { umount "$MNT/p"; rm -f "$OUTABS"; die "$*; the image is deleted"; }
-# gpu_install <payload tar> <root> <staging dir>: put the GPU payload onto a rootfs tree. The payload is judged
-# first: files, directories and links only, no link out of its own directory, no set-id or sticky mode, and the
-# core of every system it carries. Then it is copied file by file, never over an entry of the rootfs, and the
-# directories the rootfs already has keep their metadata. Prints the number of files; non-zero with a reason.
-gpu_install() {
-    local tar="$1" root="$2" g="$3" odd s c rel t n=0
-    if ! mkdir "$g" || ! tar -xf "$tar" -C "$g" --no-same-owner; then
-        echo "could not extract $tar" >&2; return 1
-    fi
-    odd=$(cd "$g" && find . -mindepth 1 \( ! -type f ! -type d ! -type l \) -o -perm /7000 -o \( -type l -lname '*/*' \))
-    if [ -n "$odd" ]; then
-        echo "special files, set-id or sticky modes, or links out of their directory: $(printf '%s' "$odd" | head -n 3 | tr '\n' ' ')" >&2; return 1
-    fi
-    for s in "$g"/home/root/data/retro/systems/*.sys; do
-        c=$(sed -n 's/^core=//p' "$s")
-        if [ ! -f "$g/home/root/data/retro/cores/$c" ]; then
-            echo "$(basename "$s") names core $c, which the payload does not carry" >&2; return 1
-        fi
-    done
-    while IFS= read -r rel; do
-        t="$root/$rel"
-        if [ -d "$g/$rel" ] && [ ! -L "$g/$rel" ]; then
-            if [ -L "$t" ] || { [ -e "$t" ] && [ ! -d "$t" ]; }; then
-                echo "the rootfs has /$rel, and it is not a directory" >&2; return 1
-            fi
-            if [ ! -d "$t" ]; then
-                mkdir -m 0755 "$t" || return 1
-            fi
-            continue
-        fi
-        if [ -e "$t" ] || [ -L "$t" ]; then
-            echo "the rootfs already has /$rel; the GPU payload may not replace a file of it" >&2; return 1
-        fi
-        cp -a "$g/$rel" "$t" || return 1
-        n=$((n + 1))
-    done < <(cd "$g" && find . -mindepth 1 -printf '%P\n' | sort)
-    rm -rf "$g"
-    echo "$n"
-}
 fill() {   # fill <partnum> <rootfs tar>
     local n="$1"
     mount "$(arca_part_dev "$LOOP" "$n")" "$MNT/p" || die "mount p$n"
@@ -785,7 +695,7 @@ fill() {   # fill <partnum> <rootfs tar>
             [ -s "$MNT/p/lib/modules/$KVER3/modules.dep" ] || die "no modules.dep on p3 for $KVER3 after depmod"
             grep -q '^kernel/.*btusb\.ko' "$MNT/p/lib/modules/$KVER3/modules.dep" || die "modules.dep for $KVER3 does not list btusb.ko"
         fi
-        if ! licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL"; then
+        if ! arca_licence_docs_install "$MNT/p" "$SCRIPT_DIR/.." "$LEGAL" "$SOURCE_TAG" "$SOURCE_URL" "$BOARD" "$PAYLOADS"; then
             umount "$MNT/p"; rm -f "$OUTABS"
             die "could not install the licence documents; the image is deleted"
         fi
@@ -800,11 +710,12 @@ fill() {   # fill <partnum> <rootfs tar>
             install -D -m 0644 -o 0 -g 0 "$FIRMWARE/${e#*=}" "$t" || die "install ${e%%=*}"
             NFW=$((NFW + 1))
         done
-        # The GPU payload (the Pi card), after the firmware files.
+        # The board's payloads (lib/arca-payload.sh), after the firmware files.
         NGPU=0
-        if [ -n "$GPU" ]; then
-            NGPU=$(gpu_install "$GPU" "$MNT/p" "$MNT/gpu") || p3_fail "the GPU payload $GPU did not install (above)"
-        fi
+        for n in $PAYLOADS; do
+            c=$(arca_payload_install "${PTAR[$n]}" "$MNT/p" "$MNT/payload-$n") || p3_fail "the $n payload ${PTAR[$n]} did not install (above)"
+            NGPU=$((NGPU + c))
+        done
         if [ "$BOARD" = rw20 ]; then
             echo "p3 holds $(find "$MNT/p" -xdev | wc -l) entries; $NKO kernel modules in /lib/modules/$KVER/extra"
         else
@@ -891,7 +802,7 @@ echo "p1:              $P1_WANT"
 echo "fsck:            $([ "$FSCK_BAD" -eq 0 ] && echo 'p1, p2, p3 clean' || echo 'PROBLEMS, see above')"
 echo "bundle:          ${BUNDLE_TAG:-none (--no-bundle: run provision.sh and deploy-all.sh after the first boot)}"
 if [ "$BOARD" = rpi4 ]; then
-    echo "GPU:             $([ -n "$GPU" ] && echo "$GPU ($NGPU files: Mesa V3D, libdrm, the GPU cores; a Pi 3 hides it at runtime)" || echo 'none (--no-gpu: no N64)')"
+    echo "payloads:        $([ -n "$PAYLOADS" ] && echo "$PAYLOADS ($NGPU files; a Pi 3 hides the GPU one at runtime)" || echo 'none (--no-payload gpu / --no-gpu: no N64)')"
 fi
 echo "licences:        /usr/share/doc/arca-licenses: LICENSE.md, SOURCE-OFFER.txt$([ -n "$LEGAL" ] && echo ", manifest.csv, licenses/")"
 if [ -z "$LEGAL" ]; then
