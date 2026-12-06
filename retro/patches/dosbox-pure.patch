@@ -1,8 +1,16 @@
 diff --git a/dosbox_pure_libretro.cpp b/dosbox_pure_libretro.cpp
-index 1a9f93a..3770874 100644
+index 1a9f93a..1f0af47 100644
 --- a/dosbox_pure_libretro.cpp
 +++ b/dosbox_pure_libretro.cpp
-@@ -643,8 +643,8 @@ void DBP_SetRealModeCycles()
+@@ -69,6 +69,7 @@ static Semaphore semDoContinue, semDidPause;
+ static retro_throttle_state dbp_throttle;
+ static std::string dbp_crash_message;
+ static std::string dbp_content_path;
++static std::string dbp_content_start;
+ static std::string dbp_content_name;
+ static retro_time_t dbp_boot_time;
+ static size_t dbp_serializesize;
+@@ -643,8 +644,8 @@ void DBP_SetRealModeCycles()
  	const int year = (machine != MCH_PCJR ? dbp_content_year : 1981);
  	DBP_SetCyclesByYear(year, 1996);
  
@@ -13,7 +21,24 @@ index 1a9f93a..3770874 100644
  		CPU_CycleAutoAdjust = true;
  }
  
-@@ -1785,7 +1785,7 @@ static bool GFX_AdvanceFrame(bool force_skip, bool force_no_auto_adjust)
+@@ -771,6 +772,16 @@ static bool DBP_ExtractPathInfo(const char* path, const char ** out_path_file =
+ 	return true;
+ }
+ 
++// A start program can follow the content as 'FOO.ZIP#DIR\BAR.EXE'. It is a DOS path that may hold backslashes, so it is split off
++// here, before anything looks for the last path separator. A single letter after '#' is a drive letter and stays in the path.
++static void DBP_SetContentPath(const char* path)
++{
++	const char* hash = strrchr(path, '#');
++	const bool start = (hash && hash[1] && hash[2] && !strchr(hash, '/') && hash - path > 4 && (hash[-3] == '.' || hash[-4] == '.'));
++	dbp_content_path.assign(path, (start ? (size_t)(hash - path) : strlen(path)));
++	dbp_content_start.assign(start ? hash + 1 : "");
++}
++
+ static bool DBP_IsMounted(char drive)
+ {
+ 	DBP_ASSERT(drive >= 'A' && drive <= 'Z');
+@@ -1785,7 +1796,7 @@ static bool GFX_AdvanceFrame(bool force_skip, bool force_no_auto_adjust)
  
  			Bit32s limit = 4000000;
  			if (CPU_CycleLimit > 0) limit = CPU_CycleLimit;
@@ -22,3 +47,72 @@ index 1a9f93a..3770874 100644
  			if (limit > (Bit64s)recentEmulator * 280) limit = (Bit32s)(recentEmulator * 280);
  			if (CPU_CycleMax > limit) CPU_CycleMax = limit;
  			if (CPU_CycleMax < (cpu.pmode ? 10000 : 1000)) CPU_CycleMax = (cpu.pmode ? 10000 : 1000);
+@@ -3327,7 +3338,7 @@ bool retro_load_game(const struct retro_game_info *info) //#4
+ 	//static const struct retro_audio_callback rac = { CallBacks::audio_callback, CallBacks::audio_set_state_callback };
+ 	//bool use_audio_callback = environ_cb(RETRO_ENVIRONMENT_SET_AUDIO_CALLBACK, (void*)&rac);
+ 
+-	if (info && info->path && *info->path) dbp_content_path = info->path;
++	if (info && info->path && *info->path) DBP_SetContentPath(info->path);
+ 	init_dosbox();
+ 
+ 	return true;
+diff --git a/dosbox_pure_osd.h b/dosbox_pure_osd.h
+index 2881d14..8198d54 100644
+--- a/dosbox_pure_osd.h
++++ b/dosbox_pure_osd.h
+@@ -1926,6 +1926,7 @@ struct DBP_PureMenuState final : DBP_MenuState
+ 						dbp_content_path.assign(DBPS_BrowsePath).append((DBPS_BrowsePath.empty() ? 0 : 1), CROSS_FILESPLIT).append(fname);
+ 					else // load current directory
+ 						dbp_content_path.assign(DBPS_BrowsePath.empty() ? "." : DBPS_BrowsePath);
++					dbp_content_start.clear();
+ 					dbp_wasloaded = false; // signal new content to init_dosbox
+ 					DBP_OnBIOSReboot();
+ 				}
+diff --git a/dosbox_pure_run.h b/dosbox_pure_run.h
+index 920aa92..cc4277d 100644
+--- a/dosbox_pure_run.h
++++ b/dosbox_pure_run.h
+@@ -69,6 +69,7 @@ struct DBP_Run
+ 						{
+ 							memcpy(Drives[drive]->curdir,p, sl - p);
+ 							Drives[drive]->curdir[sl - p] = '\0';
++							upcase(Drives[drive]->curdir); // DOS keeps curdir in upper case, a start path from AUTOBOOT.DBP or the content path may not be
+ 						}
+ 						else Drives[drive]->curdir[0] = '\0';
+ 					}
+@@ -644,9 +645,9 @@ struct DBP_Run
+ 		}
+ 		autoboot.have = !!autostrlen;
+ 
+-		const char* cpath = (autostrlen ? NULL : strrchr(dbp_content_path.c_str(), '#'));
+-		if (cpath && (dbp_content_path.c_str() + dbp_content_path.length() - cpath) <= DOS_PATHLENGTH)
+-			autostrlen = (Bit16u)sprintf(buf, "%s%s", (cpath[1] && cpath[2] == ':' ? "" : "C:\\"), cpath + 1);
++		const char* cpath = (autostrlen || dbp_content_start.empty() ? NULL : dbp_content_start.c_str());
++		if (cpath && dbp_content_start.length() < DOS_PATHLENGTH)
++			autostrlen = (Bit16u)sprintf(buf, "%s%s", (cpath[0] && cpath[1] == ':' ? "" : "C:\\"), cpath);
+ 
+ 		for (char *p = buf, *pEnd = p + autostrlen, *line, line_no = 1; p != pEnd; line_no++)
+ 		{
+diff --git a/src/dos/drive_union.cpp b/src/dos/drive_union.cpp
+index 08ec043..0f646cc 100644
+--- a/src/dos/drive_union.cpp
++++ b/src/dos/drive_union.cpp
+@@ -1124,9 +1124,16 @@ bool unionDrive::AllocationInfo(Bit16u * _bytes_sector, Bit8u * _sectors_cluster
+ 	Bit32u over_used  = (over_total_clusters  -  over_free_clusters) * over_sectors_cluster  * over_bytes_sector;
+ 	Bit64u used = (Bit64u)under_used + over_used, avail = over_free_clusters * over_sectors_cluster * over_bytes_sector;
+ 	if (avail < impl->free_bytes) avail = impl->free_bytes;
+-	Bit64u sum = (used + avail), total = (sum < (0xffffffff-(512*224-1)) ? sum : (0xffffffff-(512*224-1)));
+-	Bit8u need_sectors = (Bit8u)(total > (32<<24) ? (total>>29<<5) : 32);
++	// DOS programs multiply sectors per cluster by bytes per sector in 16 bits (DOS/4GW 2.01a finds no free space at 64 KB clusters),
++	// so stay within FAT16: clusters of at most 32 KB and at most 65535 of them.
++	if (!*_bytes_sector) *_bytes_sector = 512;
++	const Bit32u max_cluster = 32 * 1024;
++	const Bit64u max_total = (Bit64u)0xFFFF * max_cluster, min_avail = 250 * 1024 * 1024;
++	if (used + avail > max_total) avail = (used + min_avail < max_total ? max_total - used : min_avail);
++	Bit64u sum = (used + avail), total = (sum < max_total ? sum : max_total);
++	Bit8u need_sectors = (Bit8u)((total > (Bit64u)0xFFFF * (max_cluster / 2) ? max_cluster : max_cluster / 2) / *_bytes_sector);
+ 	if (need_sectors > *_sectors_cluster) *_sectors_cluster = need_sectors;
++	if (*_sectors_cluster > max_cluster / *_bytes_sector) *_sectors_cluster = (Bit8u)(max_cluster / *_bytes_sector);
+ 	Bit32u cluster_div = (*_bytes_sector && *_sectors_cluster ? *_bytes_sector * *_sectors_cluster : 1);
+ 	*_total_clusters = (Bit16u)(total / cluster_div);
+ 	*_free_clusters  = (Bit16u)(avail / cluster_div);
