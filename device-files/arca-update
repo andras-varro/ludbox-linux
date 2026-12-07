@@ -209,7 +209,7 @@ krecord() { cat "$TRIAL/kernel.$1" 2>/dev/null; }
 
 # rpi p1 contract (measured on a Pi 400 and a Pi 3, 2026-12-05): slot-<s>/ holds the kernel (kernel7.img on a Pi 3, kernel7l.img on a Pi 4), the model's dtbs, overlays/ and the model's command line (cmdline.txt, Pi 3: cmdline-pi3.txt, with
 # u4slot=<s>); config.txt's FIRST line os_prefix=slot-<s>/ names the committed slot (absent: the files at the p1 root, kernel.old=root);
-# tryboot.txt (config.txt with the candidate's os_prefix, written LAST) is what the firmware reads INSTEAD of config.txt when the
+# tryboot.txt (the candidate's config with its os_prefix, written LAST) is what the firmware reads INSTEAD of config.txt when the
 # one-shot tryboot flag is set (arca_tryboot). A [tryboot] section in config.txt did NOT engage on that unit. A plain reboot, a
 # watchdog reset or a power cycle clears the flag and boots config.txt, i.e. the committed slot. The EEPROM is never written.
 # krpi_cmdname MODEL: the command-line file config.txt names for the model (the Pi 3 has its own: cmdline= under [pi3]); with os_prefix the firmware reads it from the slot directory
@@ -261,6 +261,8 @@ kdrv_rpi_plan() {
     kclose
 }
 # kdrv_rpi_stage STAGE: the candidate's slot directory only; never tryboot.txt, never config.txt. The kernel goes in under the model's own name.
+# A part carrying config.txt (the image's, rootfs/board/rpi4/boot/config.txt) leaves it as slot-<s>/config.body: arm and commit build
+# from it instead of the unit's config.txt (a part without one, from an older release, keeps the unit's body).
 kdrv_rpi_stage() {
     kopen || return 1
     m=$(krecord model); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
@@ -269,20 +271,33 @@ kdrv_rpi_stage() {
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"; rm -rf "$d"; mkdir -p "$d"
     if ! cp "$pd/zImage" "$d/$kn" || ! cp "$pd"/dtb/*.dtb "$d/"; then kclose; return 1; fi
     if [ -d "$pd/overlays" ]; then cp -r "$pd/overlays" "$d/overlays" || { kclose; return 1; }; fi
+    if [ -s "$pd/config.txt" ]; then cp "$pd/config.txt" "$d/config.body" || { kclose; return 1; }; fi
     krpi_cmdline "$base" "$pd/args" "$cand" > "$d/$cn" || { kclose; return 1; }
     cmp -s "$pd/zImage" "$d/$kn" || { echo "candidate copy failed" >&2; kclose; return 1; }
     sync; kclose
 }
-kdrv_rpi_arm() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/tryboot.txt" "$(krecord slot)"; rc=$?; sync; kclose; return $rc; }
-kdrv_rpi_commit() { kopen || return 1; krpi_cfg "$BD/config.txt" "$BD/config.txt" "$(krecord slot)" && rm -f "$BD/tryboot.txt"; rc=$?; sync; kclose; return $rc; }
+# krpi_body SLOT: the body the slot's config is built from: its config.body if staged, else the unit's config.txt
+krpi_body() { if [ -s "$BD/slot-$1/config.body" ]; then echo "$BD/slot-$1/config.body"; else echo "$BD/config.txt"; fi; }
+kdrv_rpi_arm() { kopen || return 1; s=$(krecord slot); krpi_cfg "$(krpi_body "$s")" "$BD/tryboot.txt" "$s"; rc=$?; sync; kclose; return $rc; }
+# commit with a staged body: the committed config.txt is saved first as slot-<s>/config.old, which revert restores
+kdrv_rpi_commit() {
+    kopen || return 1; s=$(krecord slot); rc=0
+    if [ -s "$BD/slot-$s/config.body" ]; then
+        if ! { cp "$BD/config.txt" "$BD/slot-$s/config.old.tmp" && mv -f "$BD/slot-$s/config.old.tmp" "$BD/slot-$s/config.old"; }; then rc=1; fi
+    fi
+    if [ $rc = 0 ]; then krpi_cfg "$(krpi_body "$s")" "$BD/config.txt" "$s" && rm -f "$BD/tryboot.txt"; rc=$?; fi
+    sync; kclose; return $rc
+}
 kdrv_rpi_cleanup_old() { kopen || return 1; o=$(krecord old); if [ "$o" != root ]; then rm -rf "$BD/slot-$o"; fi; kclose; }
-# revert: tryboot.txt gone first; if a crash left the candidate committed, point config.txt back at the old slot (its files stay until keep is final)
+# revert: tryboot.txt gone first; if a crash left the candidate committed, point config.txt back at the old slot (its files stay until keep
+# is final), with the old body when commit saved one (slot-<c>/config.old)
 kdrv_rpi_revert() {
     kopen || return 1
     c=$(krecord slot); o=$(krecord old)
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"
     if [ "$(krpi_prefix "$BD/config.txt")" = "$c" ]; then
-        if [ "$o" = root ]; then krpi_cfg "$BD/config.txt" "$BD/config.txt" -; else krpi_cfg "$BD/config.txt" "$BD/config.txt" "$o"; fi
+        ob="$BD/config.txt"; if [ -s "$BD/slot-$c/config.old" ]; then ob="$BD/slot-$c/config.old"; fi
+        if [ "$o" = root ]; then krpi_cfg "$ob" "$BD/config.txt" -; else krpi_cfg "$ob" "$BD/config.txt" "$o"; fi
     fi
     rm -rf "$BD/slot-$c"; sync; kclose
 }

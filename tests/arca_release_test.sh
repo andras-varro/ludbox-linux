@@ -174,6 +174,9 @@ build_tree() {
     cp "$REPO_DIR/lib/product.sh"      "$t/lib/product.sh"
     mkdir -p "$t/rootfs/board/arca"
     cp "$REPO_DIR/rootfs/board/arca/os-release" "$t/rootfs/board/arca/os-release"
+    # the Pi config.txt the --update-kernel-rpi3/-rpi4 parts carry (the card image's own file)
+    mkdir -p "$t/rootfs/board/rpi4/boot"
+    cp "$REPO_DIR/rootfs/board/rpi4/boot/config.txt" "$t/rootfs/board/rpi4/boot/config.txt"
     # The update asset: the plan compiler, the rules it compiles with every file they install,
     # and the signer's source. Copied from the repo, so a rules record whose source is missing
     # fails here as it would on a release.
@@ -1173,6 +1176,9 @@ if [ ! -e "$HX/update/kernel-rpi3/dtb/bcm2837-rpi-3-b.dtb" ]; then ok "H2f (cont
 exists "$HX/update/kernel-rpi4/dtb/bcm2711-rpi-400.dtb" "H2g kernel-rpi4/dtb carries the bcm2711 DTBs"
 if [ ! -e "$HX/update/kernel-rpi4/dtb/bcm2710-rpi-3-b.dtb" ] && [ ! -e "$HX/update/kernel-rpi3/dtb/bcm2711-rpi-400.dtb" ]; then ok "H2h (control) each part holds only its own family's DTBs"; else bad "H2h DTB families are mixed between the parts"; fi
 exists "$HX/update/kernel-rpi4/overlays/vc4-kms-v3d.dtbo" "H2i the overlays ride in the part"
+HCFG="$REPO_DIR/rootfs/board/rpi4/boot/config.txt"
+if cmp -s "$HCFG" "$HX/update/kernel-rpi3/config.txt" && cmp -s "$HCFG" "$HX/update/kernel-rpi4/config.txt"; then ok "H2j both parts carry the image's config.txt byte for byte"; else bad "H2j a kernel part lacks rootfs/board/rpi4/boot/config.txt"; fi
+assert_eq "1" "$(grep -c ' update/kernel-rpi4/config.txt$' "$HX/update/MANIFEST.md5")" "H4e MANIFEST.md5 lists kernel-rpi4/config.txt"
 exists "$HX/root/lib/modules/$HREL/modules.dep" "H3 the v7 modules ride under root/lib/modules/<release> with a modules.dep"
 exists "$HX/root/lib/modules/$HREL4/modules.dep" "H3a and the v7l modules likewise"
 exists "$HX/root/lib/modules/$HREL/extra/hid-xpadneo.ko" "H3b the third-party module is under extra/ (v7)"
@@ -1209,6 +1215,9 @@ mk_kout "$HK/wrongdtb4" "$HREL4" rpi3
 H_REFUSED "H7h a Pi 4 part holding only Pi 3 DTBs is refused (model DTB check)" "bcm2711-" --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/wrongdtb4"
 gclean; ARCA_UPDATE_KERNEL_DIR="$HK/out3" run_g h7i --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/out4"
 if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "choose one" && [ "$(gcount)" = 0 ]; then ok "H7i the options and ARCA_UPDATE_KERNEL_DIR together are refused"; else bad "H7i both producers given must refuse — exit $ST"; fi
+mv "$GTREE/rootfs/board/rpi4/boot/config.txt" "$TMP/hcfg.saved"
+H_REFUSED "H7j a tree without rootfs/board/rpi4/boot/config.txt is refused" "config.txt is missing" --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/out4"
+mv "$TMP/hcfg.saved" "$GTREE/rootfs/board/rpi4/boot/config.txt"
 unset ARCA_DEPMOD
 
 echo ""

@@ -36,8 +36,9 @@ mkpart() {   # mkpart MODEL RELEASE: update/kernel-<model>/ and the modules tree
     if [ "$1" = rpi3 ]; then echo d3b > "$d/dtb/bcm2710-rpi-3-b.dtb"; echo d3ap > "$d/dtb/bcm2837-rpi-3-a-plus.dtb"
     else echo d400 > "$d/dtb/bcm2711-rpi-400.dtb"; mkdir -p "$d/overlays"; echo ov > "$d/overlays/x.dtbo"; echo quiet > "$d/args"; fi
     echo "mod-$2" > "$A/root/lib/modules/$2/modules.dep"
+    if [ -n "${BODY:-}" ]; then printf 'arm_64bit=0\nos_prefix=slot-b/\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=v3d-only\n[all]\ndtparam=audio=on\n' > "$d/config.txt"; fi
 }
-# mkasset VERSION|- [SELFTEST-EXIT]: apps plus, unless "-", a kernel part per model (ONLY=rpi3|rpi4 keeps one; WRONGDTB=1 puts the
+# mkasset VERSION|- [SELFTEST-EXIT]: apps plus, unless "-", a kernel part per model (ONLY=rpi3|rpi4 keeps one; BODY=1 adds the image config.txt; WRONGDTB=1 puts the
 # Pi 3 DTBs into the rpi4 part)
 mkasset() {
     A="$T/a"; rm -rf "${A:?}"; mkdir -p "$A/root/opt/x" "$A/update"
@@ -113,6 +114,25 @@ for KM in rpi3 rpi4; do
   mkasset arca2 1; mksig n5$KM; fresh slot; run run >/dev/null 2>&1; boot b; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1
   [ "$(tstate)" = reverted ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -e "$T/p1/slot-b" ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ]; ok $? "$L n6: a failing self-test reverts apps, tryboot.txt and the candidate slot"
   nouboot; ok $? "$L n6: no U-Boot slot file on p1"
+  # (b) a part carrying the image's config.txt: its body (os_prefix lines dropped) reaches tryboot.txt on arm and config.txt on commit
+  BODYX=$(printf 'arm_64bit=0\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=v3d-only\n[all]\ndtparam=audio=on')
+  BODY=1 mkasset arca2; mksig b1$KM; fresh root; cp "$T/p1/config.txt" "$T/cfg.before"; run run >/dev/null 2>&1
+  [ "$(cat "$T/p1/tryboot.txt")" = "$(printf 'os_prefix=slot-a/\n%s' "$BODYX")" ]; ok $? "$L b: arm builds tryboot.txt from the part's config.txt, os_prefix=slot-a/ first, its stray os_prefix dropped"
+  cmp -s "$T/p1/config.txt" "$T/cfg.before"; ok $? "$L b: config.txt is byte-identical after arm (a failed trial boots the old config)"
+  boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; rm -rf "$T/trial.snap"; cp -r "$T/trial" "$T/trial.snap"; run keep >/dev/null 2>&1
+  [ "$(cat "$T/p1/config.txt")" = "$(printf 'os_prefix=slot-a/\n%s' "$BODYX")" ] && [ ! -e "$T/p1/tryboot.txt" ] && [ "$(tstate)" = kept ]; ok $? "$L b: keep writes config.txt from the new body with os_prefix=slot-a/ first"
+  # (b2) a crash between that commit and state=kept (the records put back): revert restores the old body with no prefix (old=root)
+  rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; echo 6.12.61 > "$T/uname"; echo "console=tty1" > "$T/cmdline"; run boot >/dev/null 2>&1
+  [ "$(tstate)" = reverted ] && cmp -s "$T/p1/config.txt" "$T/cfg.before" && [ ! -e "$T/p1/slot-a" ]; ok $? "$L b2: revert after a committed new body restores the old config.txt byte for byte (old=root)"
+  # (b3) the same from a slot layout: revert restores the old body with os_prefix=slot-a/
+  BODY=1 mkasset arca2; mksig b3$KM; fresh slot; cp "$T/p1/config.txt" "$T/cfg.before"; run run >/dev/null 2>&1
+  boot b; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; rm -rf "$T/trial.snap" "$T/slota.snap"; cp -r "$T/trial" "$T/trial.snap"; cp -r "$T/p1/slot-a" "$T/slota.snap"; run keep >/dev/null 2>&1
+  [ "$(cat "$T/p1/config.txt")" = "$(printf 'os_prefix=slot-b/\n%s' "$BODYX")" ]; ok $? "$L b3: keep from slot a writes the new body with os_prefix=slot-b/"
+  rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; cp -r "$T/slota.snap" "$T/p1/slot-a"; echo 6.12.61 > "$T/uname"; echo "console=tty1 u4slot=a" > "$T/cmdline"; run boot >/dev/null 2>&1
+  [ "$(tstate)" = reverted ] && cmp -s "$T/p1/config.txt" "$T/cfg.before" && [ ! -e "$T/p1/slot-b" ]; ok $? "$L b3: revert after a committed new body restores the old body and os_prefix=slot-a/ byte for byte"
+  # (b4) a part without config.txt (an older release): no body file is staged or saved, config.txt is the unit's body as before
+  mkasset arca2; mksig b4$KM; fresh root; run run >/dev/null 2>&1; boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; run keep >/dev/null 2>&1
+  [ ! -e "$T/p1/slot-a/config.body" ] && [ ! -e "$T/p1/slot-a/config.old" ] && [ "$(cat "$T/p1/config.txt")" = "$(printf 'os_prefix=slot-a/\n%s' "$(cat "$T/p1/config.txt0")")" ]; ok $? "$L b4: a part without config.txt keeps today's bytes and writes no body file"
   # (d) same release as the running one: p1 untouched, apps still update
   mkasset arca2; mksig s3$KM; fresh slot; echo "$K" > "$T/uname"; p1sum p1.before
   run run >/dev/null 2>&1; p1sum p1.after

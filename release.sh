@@ -152,7 +152,8 @@ usage() {
     echo "                    Put both kernel parts into the Pi (rpi4) update asset: <d> is the --out of"
     echo "                    kernel/rpi4/build-image.sh --board rpi3 (release *-v7) and --board rpi4 (*-v7l)."
     echo "                    Both or neither (one alone would leave the other model on its old kernel with"
-    echo "                    two module trees diverging). Off by default (apps-only asset)."
+    echo "                    two module trees diverging). Each part also carries rootfs/board/rpi4/boot/config.txt,"
+    echo "                    which the unit installs as its config.txt with the kernel. Off by default (apps-only asset)."
     echo "  --source-out <d>  Where the source file is written (default:"
     echo "                    ~/${PRODUCT_STEM}-source-out); must be outside this repository."
     echo "  --image <file>    Attach a card image to the release; repeatable. Its md5 is"
@@ -351,6 +352,10 @@ if [[ -n "$UPDATE_KERNEL_OUT3$UPDATE_KERNEL_OUT4" ]]; then
     }
     check_update_kernel_out --update-kernel-rpi3 "$UPDATE_KERNEL_OUT3" -v7 "Pi 3" bcm2710- bcm2837-; UPDATE_KERNEL_REL3="$UKO_REL"
     check_update_kernel_out --update-kernel-rpi4 "$UPDATE_KERNEL_OUT4" -v7l "Pi 4" bcm2711-; UPDATE_KERNEL_REL4="$UKO_REL"
+    # The image's config.txt rides in both parts: arca-update builds the candidate's config.txt from it (the card image installs
+    # the same file, rootfs/make-card-image.sh), so a line added there reaches an installed unit with the kernel.
+    UPDATE_PI_CONFIG="$SCRIPT_DIR/rootfs/board/rpi4/boot/config.txt"
+    [[ -s "$UPDATE_PI_CONFIG" ]] || err "--update-kernel-rpi3/-rpi4: $UPDATE_PI_CONFIG is missing or empty (the Pi config.txt the kernel parts carry). Nothing was built."
 fi
 
 echo ""
@@ -900,7 +905,7 @@ UPDATE_ASSETS=(); UPDATE_SIGS=(); UPDATE_SIGS2=()
 UPDATE_SIGTOOL=""
 UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
 
-# --update-kernel-rpi3/-rpi4: lay each build output out as $ARCA_UPDATE_KERNEL_DIR/rpi4/<model>/{KERNEL,zImage,dtb/,overlays/,modules/<release>/}.
+# --update-kernel-rpi3/-rpi4: lay each build output out as $ARCA_UPDATE_KERNEL_DIR/rpi4/<model>/{KERNEL,zImage,dtb/,overlays/,modules/<release>/,config.txt}.
 # The module tree gets what the card image gets (xpadneo under extra/, no build/source symlinks into the
 # build host, a depmod run), because the unit has no depmod step after an update.
 stage_update_kernel() {   # stage_update_kernel <model> <out dir> <release>
@@ -920,6 +925,7 @@ stage_update_kernel() {   # stage_update_kernel <model> <out dir> <release>
         || err "update kernel: depmod failed for $rel"
     [[ -f "$ukm/modules.dep" ]] || err "update kernel: no modules.dep after depmod"
     echo "$rel" > "$uk/KERNEL"
+    cp "$UPDATE_PI_CONFIG" "$uk/config.txt" || err "update kernel: cannot stage $UPDATE_PI_CONFIG"
     ok "Update kernel part ($m): $rel, $(find "$uk" -type f | wc -l | tr -d ' ') file(s), rpi4 asset only"
 }
 if [[ "$UPDATE_KERNEL_ANY" -eq 1 ]]; then
@@ -1000,7 +1006,7 @@ build_update_asset() {
     arca_provision_online_script > "$uw/a/update/executor.sh"
     # the post-update self-test: arca-update runs it after the trial boot (no SSH)
     cp "$SCRIPT_DIR/device-files/arca-selftest" "$uw/a/update/selftest.sh" || err "update asset: cannot stage device-files/arca-selftest"
-    # optional kernel parts: $ARCA_UPDATE_KERNEL_DIR/<board>/<model>/{KERNEL, zImage, dtb/*.dtb, [overlays/], [args], modules/<release>/};
+    # optional kernel parts: $ARCA_UPDATE_KERNEL_DIR/<board>/<model>/{KERNEL, zImage, dtb/*.dtb, [overlays/], [args], [config.txt], modules/<release>/};
     # absent = apps-only asset. Each model part lands in update/kernel-<model>/ (no top-level update/KERNEL).
     local kd="${ARCA_UPDATE_KERNEL_DIR:-}/$ub" krel km kp
     if [[ -n "${ARCA_UPDATE_KERNEL_DIR:-}" && -d "$kd" ]]; then
@@ -1018,6 +1024,7 @@ build_update_asset() {
                 { mkdir -p "$uw/a/update/kernel-$km/overlays" && cp -R "$kp/overlays/." "$uw/a/update/kernel-$km/overlays/"; } || err "update asset: cannot stage the $km overlays"
             fi
             [[ ! -f "$kp/args" ]] || cp "$kp/args" "$uw/a/update/kernel-$km/args" || err "update asset: cannot stage the $km kernel args"
+            [[ ! -f "$kp/config.txt" ]] || cp "$kp/config.txt" "$uw/a/update/kernel-$km/config.txt" || err "update asset: cannot stage the $km config.txt"
         done
     fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777
