@@ -21,8 +21,8 @@ Everything that builds the **root filesystem we boot instead of the vendor's Yoc
   card; `/home/root/data` is a plain directory on p3, so a reflash wipes it), formats p1 and puts on it (RW20) only `MLO` (first), `u-boot.img`, `uImage-system`,
   `uImage-fallback` (a second copy of the same kernel) and `uEnv.txt`. Inputs are `--mlo`/`--uboot` (from `uboot/build.sh`) and `--kernel`
   (from `kernel/build-image.sh`): `SYSTEM_ANALYSIS.md#4-boot-chain-and-recovery`. Recovery is "reimage the card", and so is an upgrade: **units are re-flashed, never migrated** (operator ruling 2026-10-12), so nothing carries in-place upgrade code; a new kernel or new drivers ship as an image. **`make-card-image.sh --board rpi4` builds the Raspberry Pi 4 card from the same rootfs tar:** same three partitions, a different p1 and board overlay; the pack, its p1 contents, firmware pins and licences are in [boards/rpi4/README.md](../boards/rpi4/README.md) and `rootfs/board/rpi4/README.md`.
-- **Our links:** `rcS.d` `S01mountall` `S01seedrng` `S02alignment` `S03udev` `S04hostname` `S05sysctl`
-  `S04firstboot-hostname` `S06watchdog` `S07growroot` `S07syslog` `S08networking`; `rc5.d` `S02dbus-1` `S09sshd` `S20hwclock.sh` `S30avahi-daemon`
+- **Our links:** `rcS.d` `S01mountall` `S01seedrng` `S02alignment` `S02clockkeep` `S03udev` `S04hostname` `S05sysctl`
+  `S04firstboot-hostname` `S06watchdog` `S07growroot` `S07sshkeys` `S07pstore-save` `S07syslog` `S08networking`; `rc5.d` `S02dbus-1` `S09sshd` `S20hwclock.sh` `S30avahi-daemon`
   (all linked by `rootfs/board/arca/post-build.sh`). `/usr/sbin/set-hostname` is an overlay file (`overlay/usr/sbin/set-hostname`, mode 0755 set by the
   same script). **sshd generates an ed25519 host key only** (`overlay/etc/init.d/sshd`; `post-build.sh` removes the
   RSA key and links ed25519 into `/home/root/data/ssh`, on p3): measured on a reference unit, `ssh-keyscan` offers only `ssh-ed25519`, and the first-boot generation took

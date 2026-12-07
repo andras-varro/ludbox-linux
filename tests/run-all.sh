@@ -78,7 +78,8 @@ bad()     { printf '  %s✗%s %s\n' "$RED" "$RST" "$1"; }
 skipmsg() { printf '  %s—%s %s\n' "$YEL" "$RST" "$1"; }
 head2()   { printf '\n%s%s%s\n' "$BLD" "$1" "$RST"; }
 note()    { printf '    %s\n' "$1"; }
-
+# The running shellcheck's version number; empty when it prints no "version:" line.
+sc_version() { shellcheck --version 2>/dev/null | awk '/^version:/ {print $2; exit}'; }
 # ── PHASE 1 table: the shell suites ────────────────────────────────────────
 # name|scope.  Every tests/*_test.sh on disk must appear here, and so must
 # doc_check.sh; a suite that is added and not classified is a HARNESS ERROR,
@@ -111,6 +112,9 @@ SUITE_ROWS=(
     "arca_kernel_tarball_test.sh|deploy"
     "arca_hostname_test.sh|deploy"
     "arca_growroot_test.sh|deploy"
+    "arca_clockkeep_test.sh|deploy"
+    "arca_sshkeys_test.sh|deploy"
+    "arca_pstore_save_test.sh|deploy"
     "dump_boot_regs_test.sh|deploy"
     "setup_build_env_test.sh|deploy"
     "smoke_first_screen_test.sh|deploy"
@@ -503,6 +507,23 @@ RATCHET
         env ARCA_SC_BASELINE="$T/sc_low_baseline.txt" ARCA_SC_FILES="$T/scratchet/ratchet.sh" \
             bash "$ME" --only=shellcheck
 
+    # Version header.  The same low baseline that control 7 fails on, once with a
+    # header naming another shellcheck (must be SKIPPED, exit 0, and say so) and
+    # once with the running version (must still fail: the skip is not a bypass).
+    { printf '# shellcheck-version: 0.0.0-other\n'; cat "$T/sc_low_baseline.txt"; } > "$T/sc_other_ver.txt"
+    control "8 a baseline from another shellcheck version skips tier 2" 0 \
+        env ARCA_SC_BASELINE="$T/sc_other_ver.txt" ARCA_SC_FILES="$T/scratchet/ratchet.sh" \
+            bash "$ME" --only=shellcheck
+    if grep -q 'ratchet SKIPPED' "$T/out" && grep -q 'skipped: .*shellcheck tier 2' "$T/out"; then
+        sc_pass=$((sc_pass+1)); ok "8b   …and it is reported as skipped, not passed"
+    else
+        sc_fail=$((sc_fail+1)); bad "8b   the version skip was not reported as a skip"
+    fi
+    { printf '# shellcheck-version: %s\n' "$(sc_version)"; cat "$T/sc_low_baseline.txt"; } > "$T/sc_same_ver.txt"
+    control "9 same version + a finding above the baseline still fails tier 2" 1 \
+        env ARCA_SC_BASELINE="$T/sc_same_ver.txt" ARCA_SC_FILES="$T/scratchet/ratchet.sh" \
+            bash "$ME" --only=shellcheck
+
     printf '\n%s%d controls fired, %d did not%s\n' "$BLD" "$sc_pass" "$sc_fail" "$RST"
     [ "$sc_fail" -eq 0 ] && { printf '%srun-all.sh --self-test: PASS%s\n' "$GRN" "$RST"; exit 0; }
     printf '%srun-all.sh --self-test: FAIL%s\n' "$RED" "$RST"; exit 1
@@ -758,7 +779,7 @@ phase_shellcheck() {
         harness "no shell scripts to check — git ls-files returned nothing"
         return
     fi
-    note "$(printf '%s scripts, baseline %s rows' "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" "$(grep -c '[^[:space:]]' "$SC_BASELINE" | tr -d ' ')")"
+    note "$(printf '%s scripts, baseline %s rows' "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" "$(grep -c '^[^#[:space:]]' "$SC_BASELINE" | tr -d ' ')")"
 
     local raw="$LOGDIR/sc.txt"
     # shellcheck disable=SC2086  # $files is a newline list of paths, no spaces
@@ -776,7 +797,22 @@ phase_shellcheck() {
         grep -E ' error: |\[SC11[0-9]{2}\]' "$raw" | head -8 | sed 's/^/    /'
     fi
 
-    # TIER 2
+    # TIER 2.  The baseline is a per-version artefact (a newer shellcheck reports
+    # other (file, code) pairs on unchanged source), so it carries a header line
+    # "# shellcheck-version: X" written by --only=shellcheck-baseline.  When the
+    # running shellcheck differs, the ratchet is SKIPPED with a warning: neither a
+    # pass nor a failure, because the numbers are not comparable.  Tier 1 above
+    # stays a hard zero on every version.  A baseline with no header is compared
+    # as before.
+    local base_ver run_ver
+    base_ver="$(sed -n 's/^# shellcheck-version: *//p' "$SC_BASELINE" | head -1)"
+    run_ver="$(sc_version)"
+    if [ -n "$base_ver" ] && [ "$base_ver" != "$run_ver" ]; then
+        skip_n=$((skip_n+1)); SKIPPED_LIST+=("shellcheck tier 2")
+        skipmsg "tier 2  ratchet SKIPPED: baseline was generated with shellcheck $base_ver, this is ${run_ver:-unknown}"
+        note "the counts are not comparable across versions; regenerate on this version with: bash tests/run-all.sh --only=shellcheck-baseline"
+        return
+    fi
     local cur="$LOGDIR/sc-tally.txt" regress=0
     sed -E 's/^([^:]+):[0-9]+:[0-9]+: [a-z]+: .*\[(SC[0-9]+)\]$/\1 \2/' "$raw" \
         | grep -E '^[^ ]+ SC[0-9]+$' | sort | uniq -c \
@@ -792,7 +828,7 @@ phase_shellcheck() {
         fi
     done < "$cur"
     local improved
-    improved="$(awk 'NR==FNR{now[$1" "$2]=$3; next} {b=$3; k=$1" "$2; nn=(k in now)?now[k]:0; if (nn<b) c++} END {print c+0}' "$cur" "$SC_BASELINE")"
+    improved="$(awk 'NR==FNR{now[$1" "$2]=$3; next} /^#/ {next} {b=$3; k=$1" "$2; nn=(k in now)?now[k]:0; if (nn<b) c++} END {print c+0}' "$cur" "$SC_BASELINE")"
     if [ "$regress" -eq 0 ]; then
         pass_n=$((pass_n+1))
         ok "tier 2  ratchet: no (file, code) count above the baseline"
@@ -816,14 +852,16 @@ phase_baseline() {
     ( cd "$REPO_ROOT" && shellcheck -f gcc $files ) >"$raw" 2>&1
     sed -E 's/^([^:]+):[0-9]+:[0-9]+: [a-z]+: .*\[(SC[0-9]+)\]$/\1 \2/' "$raw" \
         | grep -E '^[^ ]+ SC[0-9]+$' | sort | uniq -c \
-        | awk '{print $2" "$3" "$1}' | sort > "$SC_BASELINE.new"
-    if [ ! -s "$SC_BASELINE.new" ]; then
+        | awk '{print $2" "$3" "$1}' | sort > "$SC_BASELINE.rows"
+    if [ ! -s "$SC_BASELINE.rows" ]; then
         harness "the regenerated baseline is empty — refusing to write it"
-        rm -f "$SC_BASELINE.new"
+        rm -f "$SC_BASELINE.rows"
         return
     fi
+    { printf '# shellcheck-version: %s\n' "$(sc_version)"; cat "$SC_BASELINE.rows"; } > "$SC_BASELINE.new"
+    rm -f "$SC_BASELINE.rows"
     mv "$SC_BASELINE.new" "$SC_BASELINE"
-    ok "baseline rewritten: $(grep -c '[^[:space:]]' "$SC_BASELINE" | tr -d ' ') rows"
+    ok "baseline rewritten: $(grep -c '^[^#[:space:]]' "$SC_BASELINE" | tr -d ' ') rows (shellcheck $(sc_version))"
     pass_n=$((pass_n+1))
 }
 

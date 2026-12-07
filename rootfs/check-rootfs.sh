@@ -130,7 +130,7 @@ for d in rcS.d rc5.d rc0.d rc6.d; do
     check_links "$d"
     check "every etc/$d link resolves to an executable init.d script (and there is at least one)" $?
 done
-for want in rcS.d/S01mountall rcS.d/S04firstboot-hostname rcS.d/S04hostname rcS.d/S06watchdog rcS.d/S08networking rc5.d/S02dbus-1 rc5.d/S09sshd rc5.d/S30avahi-daemon rc5.d/S20hwclock.sh; do
+for want in rcS.d/S01mountall rcS.d/S02clockkeep rcS.d/S04firstboot-hostname rcS.d/S04hostname rcS.d/S06watchdog rcS.d/S07sshkeys rcS.d/S07pstore-save rcS.d/S08networking rc5.d/S02dbus-1 rc5.d/S09sshd rc5.d/S30avahi-daemon rc5.d/S20hwclock.sh; do
     has "etc/$want"
     check "etc/$want exists" $?
 done

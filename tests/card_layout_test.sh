@@ -295,6 +295,7 @@ echo "$KR" > "$KO/kernel.release"
 for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
 echo dtbo > "$KO/overlays/v3d-only.dtbo"
+echo dtbo > "$KO/overlays/ramoops.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
 # K3: the Pi 3 kernel out directory (kernel/rpi4/build-image.sh --board rpi3: release -v7, the three Pi 3 DTBs).
@@ -628,8 +629,8 @@ if [ "$HAVE_SFDISK" = yes ]; then
     # Negative controls: each differs from the accepted table in one respect.
     GROWN="${ARCA_TABLE/size=1048576/size=3145728}"
     table_case yes "$TMP/grown.img" "$GROWN" "4G" "p3 grown to 3x (same start) is accepted"
-    P2MOVED="${ARCA_TABLE/start=147456/start=147458}"
-    table_case no "$TMP/p2moved.img" "$P2MOVED" "" "p2 start +2 sectors is rejected"
+    P2MOVED="${ARCA_TABLE/start=147456/start=147454}"
+    table_case no "$TMP/p2moved.img" "$P2MOVED" "" "p2 start -2 sectors is rejected (+2 overlaps p3, which newer sfdisk refuses to write)"
     P3MOVED="${ARCA_TABLE/start=2244608/start=2244610}"
     table_case no "$TMP/p3moved.img" "$P3MOVED" "" "p3 start +2 sectors is rejected (its start is pinned)"
     TWO='label: dos

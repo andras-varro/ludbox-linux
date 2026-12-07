@@ -34,6 +34,8 @@ link rcS.d S01mountall    mountall
 # After mountall by name order: seedrng writes its new seed to the root filesystem.
 link rcS.d S01seedrng     seedrng
 link rcS.d S02alignment   alignment
+# No-RTC boards only (it exits 0 where an RTC exists): the saved clock comes back before syslog and the first log line.
+link rcS.d S02clockkeep   clockkeep
 link rcS.d S03udev        udev
 # Sorts before S04hostname: a generic image names itself before the kernel name is set.
 link rcS.d S04firstboot-hostname firstboot-hostname
@@ -42,6 +44,10 @@ link rcS.d S05sysctl      sysctl
 link rcS.d S06watchdog    watchdog
 # Once, on the first boot of a bigger card; after the watchdog is being fed, because a large resize can run for minutes.
 link rcS.d S07growroot    growroot
+# Keys left on p1 by a PC (a card with no screen): imported once, p1 mounted only for this.
+link rcS.d S07sshkeys     sshkeys
+# Copies a previous boot's crash record out of pstore to the log partition (a no-op without pstore).
+link rcS.d S07pstore-save pstore-save
 link rcS.d S07syslog      syslog
 link rcS.d S08networking  networking
 link rc5.d S02dbus-1      dbus-1
@@ -59,6 +65,7 @@ for lvl in rc0.d rc6.d; do
     link $lvl K10sshd       sshd
     link $lvl K20dbus-1     dbus-1
     link $lvl K30hwclock.sh hwclock.sh
+    link $lvl K35clockkeep  clockkeep
     link $lvl K40syslog     syslog
     link $lvl K50seedrng    seedrng
     link $lvl K99watchdog   watchdog

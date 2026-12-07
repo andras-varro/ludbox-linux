@@ -1,0 +1,60 @@
+#!/bin/sh
+# Keep the clock across reboots on a board with no RTC (the Raspberry Pi). Without an RTC the
+# clock starts at 1970 every boot until time-sync reaches a server, so early log lines, file
+# mtimes and the update clock check all see 1970. This saves the time to a file on the root (p3,
+# plain storage that survives a reboot) and puts it back early in the boot, but only when the saved
+# time is later than the current clock, so a clock that is already right is never moved backwards.
+# Presence of an RTC is detected (a rtc class device in sysfs), not looked up by board name: with
+# one, hwclock.sh owns the clock and this does nothing at all.
+#   start  restore the saved time when it is later than now
+#   save   write the current time (time-sync calls it after each successful sync)
+#   stop   save
+# save never writes an earlier time than the file already holds, so a boot that never got its
+# clock back cannot overwrite a good value with 1970.
+# The ARCA_* variables point the script at a fixture for the host test; on the unit they are unset.
+FILE=${ARCA_CLOCKKEEP_FILE:-/home/root/data/clock}
+RTC_DIR=${ARCA_RTC_DIR:-/sys/class/rtc}
+
+has_rtc() {
+    for r in "$RTC_DIR"/rtc*; do
+        [ -e "$r" ] && return 0
+    done
+    return 1
+}
+
+# saved: the stored epoch seconds, or nothing and failure when absent or not a plain number
+saved() {
+    read -r v < "$FILE" 2>/dev/null || return 1
+    case "$v" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    echo "$v"
+}
+
+save() {
+    now=$(date +%s)
+    old=$(saved) || old=0
+    [ "$now" -gt "$old" ] || return 0
+    mkdir -p "$(dirname "$FILE")" 2>/dev/null
+    echo "$now" > "$FILE.tmp" 2>/dev/null && mv -f "$FILE.tmp" "$FILE"
+}
+
+restore() {
+    old=$(saved) || return 0
+    now=$(date +%s)
+    [ "$old" -gt "$now" ] || return 0
+    date -u -s "@$old" >/dev/null 2>&1 && echo "clockkeep: clock restored from the saved time"
+}
+
+case "$1" in
+    start|stop|save)
+        has_rtc && exit 0
+        case "$1" in
+            start) restore ;;
+            *) save ;;
+        esac
+        ;;
+    restart|reload) ;;
+    *) echo "Usage: $0 {start|stop|save|restart|reload}" >&2; exit 1 ;;
+esac
+exit 0

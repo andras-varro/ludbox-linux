@@ -19,6 +19,8 @@ sync_once() {
     for server in time.nist.gov time-a-g.nist.gov time-b-g.nist.gov time-c-g.nist.gov; do
         if rdate -s "$server" >/dev/null 2>&1; then
             hwclock -w
+            # No RTC (a Pi): keep the synced time for the next boot; exits 0 and does nothing where an RTC exists.
+            [ -x /etc/init.d/clockkeep ] && /etc/init.d/clockkeep save
             : > "$MARKER"
             echo "$server"
             return 0
