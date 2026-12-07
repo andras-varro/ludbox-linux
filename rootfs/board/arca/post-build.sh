@@ -35,6 +35,7 @@ link rcS.d S01mountall    mountall
 link rcS.d S01seedrng     seedrng
 link rcS.d S02alignment   alignment
 # No-RTC boards only (it exits 0 where an RTC exists): the saved clock comes back before syslog and the first log line.
+# clockkeep, sshkeys and pstore-save come from device-files via provision-rules.conf, which also makes their rcS.d links (so an update gets them); the K35 link below is the card only.
 link rcS.d S02clockkeep   clockkeep
 link rcS.d S03udev        udev
 # Sorts before S04hostname: a generic image names itself before the kernel name is set.
