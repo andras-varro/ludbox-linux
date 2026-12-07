@@ -4,3 +4,4 @@ unit=no
 secret=no
 reboot=no
 default=no
+files=yes

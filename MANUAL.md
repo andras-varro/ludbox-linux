@@ -322,7 +322,7 @@ Copy settings and data to a FAT32 USB stick (folder `ludbox-backup`) and restore
 | Control | What it does | Only with |
 |---|---|---|
 | Item list (BACK UP THIS UNIT) | Tap a row to mark it; flags SECRET, UNIT, REBOOT. Secret items start unmarked. UP / DN scroll | |
-| EXPORT TO USB | Writes one backup with the marked items. Game items (Retro games, ScummVM games) go as plain files into a `ludbox-files-<unit name>` folder beside it, so a later export copies only new or changed games; a file FAT32 cannot hold (over 4 GB, or a name with a character FAT32 forbids, such as `:` or `?`) is skipped and counted in the status line ("n GAME FILES WERE NOT COPIED"). Import restores them from that folder | |
+| EXPORT TO USB | Writes one backup with the marked items. Game and picture items (Retro games, ScummVM games, Pictures library) go as plain files into a `ludbox-files-<unit name>` folder beside it, so a later export copies only new or changed files; a file FAT32 cannot hold (over 4 GB, or a name with a character FAT32 forbids, such as `:` or `?`) is skipped and counted in the status line ("n FILES WERE NOT COPIED"). Import restores them from that folder | |
 | IMPORT FROM USB | Lists backups on the stick; choose one, then mark what to import ("n UNKNOWN ITEMS LEFT OUT"; from another unit, unit-bound items start unmarked) | |
 | SELECT ALL / NONE, IMPORT SELECTED | Mark all or none; IMPORT SELECTED asks, then replaces those items | |
 | REBOOT NOW / DONE | After an import that needs a reboot | |

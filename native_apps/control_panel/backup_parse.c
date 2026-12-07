@@ -123,6 +123,14 @@ bool bk_parse_done(const char *line, bool *reboot) {
     return flag(&p, "reboot", reboot);
 }
 
+bool bk_parse_files(const char *line, int *copied, int *skipped) {
+    int c, u, s;
+    if (sscanf(line, "files copied=%d unchanged=%d skipped=%d", &c, &u, &s) != 3) return false;
+    *copied = c;
+    *skipped = s;
+    return true;
+}
+
 bool bk_last_error(const char *out, char *msg, size_t n) {
     const char *found = NULL;
     for (const char *l = out; l && *l; ) {

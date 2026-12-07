@@ -4,6 +4,7 @@
 # Usage:
 #   arca-backup items                        list the backup items this unit declares
 #   arca-backup export <dir> <id>...         write <dir>/ludbox-backup-<host>-<stamp>.tar.gz
+#                                            (files=yes items: copied into <dir>/ludbox-files-<host>/ instead)
 #   arca-backup archives <dir>               list the backup archives in <dir>, newest first
 #   arca-backup contents <archive>           what an archive holds, as THIS unit understands it
 #   arca-backup import <archive> <id>...     restore the selected items from an archive
@@ -15,6 +16,8 @@
 #   archive <filename>
 #   info host=<h> version=<v> date=<d>
 #   unknown <id>                  (contents: an id the archive has and this unit does not declare)
+#   files copied=<n> unchanged=<n> skipped=<n>   (export/import with a files=yes item, before exported/done)
+#   skipped <name|size|case|link> <path>      (after files: at most ten, a file not copied and why)
 #   imported <id>
 #   done reboot=<yes|no>
 #   error <text>                  (and a nonzero exit; nothing is written after it)
@@ -22,7 +25,8 @@
 # What "state" is: the item files /opt/arca/backup.d/<id>.item, one per item, installed by the
 # component that owns the files (format: DEVELOPING.md#plug-in-file-formats). This
 # script knows no path of its own. ARCA_ROOT (default empty, meaning /) moves the whole tree
-# for the host test and nothing else.
+# for the host test and nothing else; ARCA_BACKUP_FS and ARCA_BACKUP_FREE stand in for the target's
+# filesystem type and free bytes there, which that test cannot produce.
 #
 # Import writes ONLY paths the importing unit's own item files declare for the selected ids, and
 # an archive is refused whole if any member is absolute, has a ".." component, is a hard link, or
@@ -173,6 +177,133 @@ line_restore() {
   fi
 }
 
+# fs_type <dir>: the type of the filesystem holding dir (or its nearest existing ancestor), read from
+# /proc/mounts because BusyBox stat has no -f. ARCA_BACKUP_FS overrides it: the host test cannot mount vfat.
+fs_type() {
+  if [ -n "${ARCA_BACKUP_FS:-}" ]; then echo "$ARCA_BACKUP_FS"; return; fi
+  ft_d=$(existing_dir "$1")
+  ft_d=$(cd "$ft_d" 2> /dev/null && pwd -P)
+  awk -v d="${ft_d:-/}" '
+    { m = $2; gsub(/\\040/, " ", m)
+      if ((d == m || m == "/" || index(d, m "/") == 1) && length(m) >= best) { best = length(m); t = $3 } }
+    END { print t }' /proc/mounts 2> /dev/null
+}
+
+# existing_dir <path>: path, or its nearest ancestor that is a directory
+existing_dir() {
+  ed_d=$1
+  while [ ! -d "$ed_d" ] && [ "$ed_d" != "${ed_d%/*}" ]; do ed_d=${ed_d%/*}; done
+  [ -d "$ed_d" ] && echo "$ed_d" || echo .
+}
+
+# free_bytes <dir>: free space on dir's filesystem. ARCA_BACKUP_FREE overrides it for the host test.
+free_bytes() {
+  if [ -n "${ARCA_BACKUP_FREE:-}" ]; then echo "$ARCA_BACKUP_FREE"; return; fi
+  df -Pk "$(existing_dir "$1")" 2> /dev/null | awk 'END { printf "%.0f\n", $4 * 1024 }'
+}
+
+# err_reason <where> <fallback> <file>...: the user-facing cause of a failed write, from the stderr
+# the failing programs left in the files (the first file with text supplies an unrecognised message).
+# <where> is what was written to, "stick" or "unit". The status line has room for about 48 characters.
+err_reason() {
+  er_w=$1
+  er_f=$2
+  shift 2
+  er_all=$(cat "$@" 2> /dev/null)
+  case "$er_all" in
+    *"No space left"*) echo "the $er_w is full" ; return ;;
+    *"File too large"*) echo "over 4 GB, the FAT file size limit" ; return ;;
+    *"Read-only file system"*) echo "the $er_w is read-only" ; return ;;
+    *"Input/output error"*) echo "write error on the $er_w" ; return ;;
+  esac
+  for er_x in "$@"; do
+    # The shell's own "<script>: <line>: can't create <long path>: <cause>" is cut to the cause.
+    er_l=$(awk 'NF { l = $0 } END { print l }' "$er_x" 2> /dev/null \
+      | sed -e "s/^.*can[no']*t create .*: /cannot write to the $er_w: /" -e 's/^[a-z]*: //')
+    if [ -n "$er_l" ]; then echo "$er_l"; return; fi
+  done
+  echo "$er_f"
+}
+
+# mb <bytes>: whole megabytes, rounded up
+mb() {
+  awk -v b="$1" 'BEGIN { printf "%.0f\n", (b + 1048575) / 1048576 - 0.5 }'
+}
+
+# sync_files <from> <to> <where> <pattern>...: copies the regular files under the patterns (globs
+# relative to <from>) to the same relative paths under <to>. A file whose copy at <to> has the same
+# size and an mtime within 2 s (FAT keeps 2 s) is left alone, so a second backup copies only what
+# changed; the mtime is carried with touch -r. Nothing is ever deleted. Links and special files are
+# not copied (find does not descend a linked directory either). Onto a FAT filesystem a name FAT
+# refuses, a second name differing only in case, and (vfat) a file over 4 GiB-1 are skipped and
+# reported, not fatal. The bytes to copy are checked against the free space BEFORE the first write.
+# Each copy goes through .arca-copying in the target directory (PART, so the trap removes it) and is
+# renamed into place. Sets NCOPY, NSAME, NSKIP; the plan is left in $TMP/sf.plan.
+sync_files() {
+  sf_from=$1
+  sf_to=$2
+  sf_where=$3
+  shift 3
+  # shellcheck disable=SC2068
+  (cd "$sf_from" 2> /dev/null || exit 0
+    for p in $@; do
+      for g in $p; do { [ -e "$g" ] || [ -L "$g" ]; } && echo "$g"; done
+    done) | sort -u | prune_covered > "$TMP/sf.roots"
+  : > "$TMP/sf.src"
+  : > "$TMP/sf.dst"
+  : > "$TMP/sf.odd"
+  while IFS= read -r r; do
+    (cd "$sf_from" && find "$r" -type f -exec stat -c '%s %Y %n' {} + && find "$r" ! -type f ! -type d) \
+      2> /dev/null >> "$TMP/sf.src"
+    (cd "$sf_to" 2> /dev/null && find "$r" -type f -exec stat -c '%s %Y %n' {} +) 2> /dev/null >> "$TMP/sf.dst"
+  done < "$TMP/sf.roots"
+  awk -v fs="$(fs_type "$sf_to")" -v D="$TMP/sf.dst" '
+    function nm(l, a) { return substr(l, length(a[1]) + length(a[2]) + 3) }
+    BEGIN {
+      while ((getline l < D) > 0) { split(l, a, " "); n = nm(l, a); ds[n] = a[1]; dm[n] = a[2] }
+      fat = (fs == "vfat" || fs == "msdos" || fs == "exfat"); big = (fs == "vfat" || fs == "msdos")
+    }
+    # find ! -type f lines carry no size: a link or a special file
+    $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ { print "S link " $0; next }
+    {
+      split($0, a, " "); n = nm($0, a); s = $1 + 0; m = $2 + 0
+      if (n ~ /(^|\/)\.arca-copying$/) next
+      if (fat) {
+        if (n ~ /[:*?"<>|\\]/ || n ~ /[. ]\// || n ~ /[. ]$/ || n ~ /[\001-\037]/) { print "S name " n; next }
+        if (big && s > 4294967295) { print "S size " n; next }
+        k = tolower(n); if (k in seen) { print "S case " n; next }; seen[k] = 1
+      }
+      if ((n in ds) && ds[n] + 0 == s && dm[n] - m <= 2 && m - dm[n] <= 2) { print "U " n; next }
+      need += s - ((n in ds) ? ds[n] : 0)
+      print "C " n
+    }
+    END { printf "N %.0f\n", need }' "$TMP/sf.src" > "$TMP/sf.plan"
+  NSAME=$(grep -c '^U ' "$TMP/sf.plan")
+  NSKIP=$(grep -c '^S ' "$TMP/sf.plan")
+  sf_need=$(sed -n 's/^N //p' "$TMP/sf.plan")
+  sf_free=$(free_bytes "$sf_to")
+  if awk -v n="$sf_need" -v f="${sf_free:-0}" 'BEGIN { exit !(n > f) }'; then
+    die "the $sf_where is full: need $(mb "$sf_need") MB, $(mb "$sf_free") MB free"
+  fi
+  NCOPY=0
+  sed -n 's/^C //p' "$TMP/sf.plan" > "$TMP/sf.copy"
+  while IFS= read -r n; do
+    case "$n" in */*) sf_d=${n%/*} ;; *) sf_d=. ;; esac
+    PART="$sf_to/$sf_d/.arca-copying"
+    { mkdir -p "$sf_to/$sf_d" && cp "$sf_from/$n" "$PART" && touch -r "$sf_from/$n" "$PART" \
+      && mv -f "$PART" "$sf_to/$n"; } 2> "$TMP/sf.err" \
+      || die "$(err_reason "$sf_where" "cannot copy ${n##*/}" "$TMP/sf.err")"
+    NCOPY=$((NCOPY + 1))
+  done < "$TMP/sf.copy"
+  PART=""
+}
+
+# files_report: the "files" summary line and the first ten "skipped" lines of the last sync_files
+files_report() {
+  echo "files copied=$NCOPY unchanged=$NSAME skipped=$NSKIP"
+  sed -n 's/^S /skipped /p' "$TMP/sf.plan" | head -n 10
+}
+
 cmd_export() {
   [ $# -ge 2 ] || die "usage: export <dir> <id>..."
   dir=$1
@@ -180,9 +311,17 @@ cmd_export() {
   for id in "$@"; do
     item_file "$id" > /dev/null || die "unknown item $id"
   done
+  # files=yes items (games, pictures) are copied as plain files beside the archive, not into it: gzip gains
+  # nothing on game data or photos, FAT holds no file over 4 GiB-1, and a second backup copies only what changed.
+  tids=""
+  fids=""
+  for id in "$@"; do
+    if [ "$(getkey "$ITEMDIR/$id.item" files)" = yes ]; then fids="$fids $id"; else tids="$tids $id"; fi
+  done
+  fids=${fids# }
   mktmp
   : > "$TMP/list"
-  for id in "$@"; do
+  for id in $tids; do
     paths=$(getkey "$ITEMDIR/$id.item" paths)
     # shellcheck disable=SC2086
     (cd "${ROOT:-/}" && for p in $paths; do
@@ -192,36 +331,55 @@ cmd_export() {
     done) >> "$TMP/list"
   done
   mkdir -p "$ROOT/tmp" || die "cannot create $ROOT/tmp"
-  for id in "$@"; do
+  for id in $tids; do
     line_spec "$id" && line_stage "$id" && LINESTAGED=1
     [ -f "$ROOT/tmp/ludbox-line-$id" ] && echo "tmp/ludbox-line-$id" >> "$TMP/list"
   done
   host=$(host_name)
   host=${host:-unit}
   stamp=$(date +%Y%m%d-%H%M)
+  # One files folder per unit, beside its archives: every export of that unit refreshes it in place.
+  fdir="ludbox-files-$host"
   {
     echo "host=$host"
     echo "version=$(os_version)"
     echo "date=$stamp"
     echo "ids=$*"
+    if [ -n "$fids" ]; then
+      echo "files=$fdir"
+      echo "fileids=$fids"
+    fi
   } > "$ROOT/$INFO" || die "cannot write the info member"
   mkdir -p "$dir" || die "cannot create $dir"
+  if [ -n "$fids" ]; then
+    # A link in the folder (a stick formatted ext4) would point the copy at a path on the unit.
+    [ -L "$dir/$fdir" ] && die "unsafe link $fdir"
+    mkdir -p "$dir/$fdir" 2> "$TMP/mkerr" || die "$(err_reason stick "cannot create $fdir" "$TMP/mkerr")"
+    find "$dir/$fdir" -type l | grep -q . && die "unsafe link in $fdir"
+    fpaths=""
+    for id in $fids; do fpaths="$fpaths $(getkey "$ITEMDIR/$id.item" paths)"; done
+    # shellcheck disable=SC2086
+    sync_files "${ROOT:-/}" "$dir/$fdir" stick $fpaths
+  fi
   out="$dir/ludbox-backup-$host-$stamp.tar.gz"
   # The info member goes FIRST: read_info stops reading after it, so opening a multi-GB archive costs
   # a few KB of gzip, not the whole stream. It is added here, not to list, so sort cannot move it.
   { echo "$INFO"; sort -u "$TMP/list" | prune_covered | awk -v i="$INFO" '$0 != i'; } > "$TMP/list.u"
   # Stream tar into gzip. POSIX sh has no pipefail: tar's status goes to a file from inside the left
   # side of the pipe, gzip's is the pipeline's own. A missing or non-zero status file is a failure.
+  # Both stderrs are kept (gzip's braced, so a redirect the shell cannot open lands there too) and the
+  # failure is reported by its cause: a write error on the stick shows up in gzip's, not tar's.
   PART="$out.part"
   rm -f "$TMP/rc"
-  if { { tar -cf - -C "${ROOT:-/}" -T "$TMP/list.u"; echo "$?" > "$TMP/rc"; } | gzip -c > "$PART"; } \
-    && [ "$(cat "$TMP/rc" 2> /dev/null)" = 0 ]; then
-    mv "$PART" "$out" || die "tar failed"
+  if { { tar -cf - -C "${ROOT:-/}" -T "$TMP/list.u" 2> "$TMP/tarerr"; echo "$?" > "$TMP/rc"; } \
+    | { gzip -c > "$PART"; } 2> "$TMP/gzerr"; } && [ "$(cat "$TMP/rc" 2> /dev/null)" = 0 ]; then
+    mv "$PART" "$out" 2> "$TMP/mverr" || die "$(err_reason stick "cannot rename the archive" "$TMP/mverr")"
   else
     rm -f "$PART" "$out"
-    die "tar failed"
+    die "$(err_reason stick "tar failed" "$TMP/gzerr" "$TMP/tarerr")"
   fi
   PART=""
+  [ -n "$fids" ] && files_report
   echo "exported $out"
 }
 
@@ -258,6 +416,8 @@ read_info() {
   INFO_VERSION=$(getkey "$TMP/$INFO" version)
   INFO_DATE=$(getkey "$TMP/$INFO" date)
   INFO_IDS=$(getkey "$TMP/$INFO" ids)
+  INFO_FILES=$(getkey "$TMP/$INFO" files)
+  INFO_FILEIDS=$(getkey "$TMP/$INFO" fileids)
 }
 
 cmd_contents() {
@@ -344,11 +504,31 @@ cmd_import() {
       *) die "item not in archive $id" ;;
     esac
   done
+  # files= items come from the folder beside the archive (its name is in the info member), checked
+  # before anything is written. Archives made before files= carry those items as members instead.
+  fsel=""
+  fpaths=""
+  for id in "$@"; do
+    case " $INFO_FILEIDS " in
+      *" $id "*)
+        fsel="$fsel $id"
+        fpaths="$fpaths $(getkey "$ITEMDIR/$id.item" paths)"
+        ;;
+    esac
+  done
+  if [ -n "$fsel" ]; then
+    case "$INFO_FILES" in ludbox-files-*) ;; *) die "bad files folder $INFO_FILES" ;; esac
+    case "$INFO_FILES" in */* | *..*) die "bad files folder $INFO_FILES" ;; esac
+    case "$arc" in */*) fsrc=${arc%/*}/$INFO_FILES ;; *) fsrc=$INFO_FILES ;; esac
+    [ -d "$fsrc" ] || die "missing folder $INFO_FILES"
+  fi
   # One extract pass for every selected item: each pass decompresses the whole
   # archive, which is minutes on this CPU once retro games are in it.
   reboot=no
   : > "$TMP/sel"
   for id in "$@"; do
+    [ "$(getkey "$ITEMDIR/$id.item" reboot)" = yes ] && reboot=yes
+    case " $fsel " in *" $id "*) continue ;; esac
     paths=$(getkey "$ITEMDIR/$id.item" paths)
     while IFS= read -r m; do
       s=${m#./}
@@ -362,11 +542,11 @@ cmd_import() {
         fi
       done
     done < "$TMP/members"
-    [ "$(getkey "$ITEMDIR/$id.item" reboot)" = yes ] && reboot=yes
   done
   if [ -s "$TMP/sel" ]; then
     sort -u "$TMP/sel" | prune_covered > "$TMP/sel.p"
-    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "${ROOT:-/}" -T "$TMP/sel.p" || die "tar failed"
+    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "${ROOT:-/}" -T "$TMP/sel.p" 2> "$TMP/tarerr" \
+      || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
   fi
   # line= items: the member is one staged line, merged into the target file, never extracted over it.
   # An archive without the member (or with a line that lacks the prefix) leaves the file untouched.
@@ -377,6 +557,8 @@ cmd_import() {
     line_restore "$TMP/tmp/ludbox-line-$id" || die "cannot write $LPATH"
     [ "$(getkey "$ITEMDIR/$id.item" reboot)" = yes ] && reboot=yes
   done
+  # shellcheck disable=SC2086
+  [ -n "$fsel" ] && sync_files "$fsrc" "${ROOT:-/}" unit $fpaths && files_report
   for id in "$@"; do echo "imported $id"; done
   echo "done reboot=$reboot"
 }

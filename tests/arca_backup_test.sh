@@ -254,6 +254,78 @@ OUTN=$(run export "$W/stickpw/n" scores)
 cp "$R/etc/shadow" "$W/shadow.before"
 check "an archive without the member: import of rootpw refused (item not in it)" "error item not in archive rootpw" "$(run import "${OUTN#exported }" rootpw)"
 rm -f "$R/opt/arca/backup.d/rootpw.item"
+echo "== files=yes items: copied beside the archive, never into it"
+# The games item (files=yes) goes to <dir>/ludbox-files-<host>/ as plain files; the tar holds only the rest.
+mkdir -p "$R/opt/games/snes"; echo rom1 > "$R/opt/games/snes/a.sfc"; echo rom2 > "$R/opt/games/b.sfc"
+item games "Games" "opt/games" no no no
+printf 'files=yes\n' >> "$R/opt/arca/backup.d/games.item"
+FX="$W/fx/ludbox-backup"; FXF="$FX/ludbox-files-myhost"
+OUTF=$(run export "$FX" games scores)
+ARCF=$(printf '%s\n' "$OUTF" | sed -n 's/^exported //p')
+check "files export: copy count line first" "files copied=2 unchanged=0 skipped=0" "$(printf '%s\n' "$OUTF" | grep '^files ')"
+check "games files are not archive members" "0" "$(tar -tzf "$ARCF" 2> /dev/null | grep -c '^opt/games/')"
+check "normal item is still an archive member" "1" "$(tar -tzf "$ARCF" 2> /dev/null | grep -c '^home/root/data/snake.hig$')"
+check "games files copied beside the archive, same content" "rom1 rom2" "$(cat "$FXF/opt/games/snes/a.sfc") $(cat "$FXF/opt/games/b.sfc")"
+check "info names the files folder and the file ids" "files=ludbox-files-myhost
+fileids=games" "$(tar -xzOf "$ARCF" tmp/ludbox-backup.info 2> /dev/null | grep '^file')"
+OUTF2=$(run export "$FX" games scores)
+check "second export: nothing copied, all unchanged" "files copied=0 unchanged=2 skipped=0" "$(printf '%s\n' "$OUTF2" | grep '^files ')"
+printf 'rom1 changed\n' > "$R/opt/games/snes/a.sfc"
+OUTF3=$(run export "$FX" games scores)
+check "one changed file: exactly one copy" "files copied=1 unchanged=1 skipped=0" "$(printf '%s\n' "$OUTF3" | grep '^files ')"
+check "the changed file landed in the folder" "rom1 changed" "$(cat "$FXF/opt/games/snes/a.sfc")"
+ln -s ../../etc/hostname "$R/opt/games/lnk"
+OUTF4=$(run export "$FX" games scores)
+check "a symlink is skipped with reason link" "skipped link opt/games/lnk" "$(printf '%s\n' "$OUTF4" | grep '^skipped ')"
+check "the symlink is not in the folder" "no" "$({ [ -e "$FXF/opt/games/lnk" ] || [ -L "$FXF/opt/games/lnk" ]; } && echo yes || echo no)"
+rm -f "$R/opt/games/lnk"
+# FAT (test override): a name FAT refuses, and a case twin of another name.
+echo x > "$R/opt/games/a:b.bin"; echo x > "$R/opt/games/X.ROM"; echo y > "$R/opt/games/x.rom"
+OUTV=$(ARCA_BACKUP_FS=vfat; export ARCA_BACKUP_FS; run export "$FX" games scores)
+check "vfat: a name FAT refuses is skipped" "skipped name opt/games/a:b.bin" "$(printf '%s\n' "$OUTV" | grep '^skipped name')"
+check "vfat: one case twin copied, the other skipped" "1" "$(find "$FXF/opt/games" -maxdepth 1 -iname x.rom | wc -l | tr -d ' ')"
+check "vfat: the case twin skipped with reason case" "1" "$(printf '%s\n' "$OUTV" | grep -c '^skipped case opt/games/[Xx]\.[Rr][Oo][Mm]$')"
+check "vfat: counts" "files copied=1 unchanged=2 skipped=2" "$(printf '%s\n' "$OUTV" | grep '^files ')"
+rm -f "$R/opt/games/a:b.bin" "$R/opt/games/X.ROM" "$R/opt/games/x.rom"
+# Free space (test override): 1 byte free, a non-empty games file must be refused before any write.
+OUTFULL=$(ARCA_BACKUP_FREE=1; export ARCA_BACKUP_FREE; run export "$W/full/ludbox-backup" games)
+RCFULL=$?
+check "full stick: refused with the reason" "1" "$(printf '%s\n' "$OUTFULL" | grep -c '^error the stick is full: need ')"
+check "full stick: exit status nonzero" "yes" "$([ "$RCFULL" -ne 0 ] && echo yes || echo no)"
+check "full stick: no archive written" "0" "$(find "$W/full/ludbox-backup" -maxdepth 1 -name '*.tar.gz' 2> /dev/null | wc -l | tr -d ' ')"
+check "full stick: no game file copied" "0" "$(find "$W/full/ludbox-backup" -type f | wc -l | tr -d ' ')"
+# Import restores the folder's files; a missing folder is refused before anything is written.
+GSNAP=$(cd "$R" && find opt/games -type f | sort | xargs md5sum)
+RT="$W/rt/ludbox-backup"
+OUTRT=$(run export "$RT" games)
+ARCRT=$(printf '%s\n' "$OUTRT" | sed -n 's/^exported //p')
+rm -rf "$R/opt/games"
+check "import of a files= item prints imported" "imported games" "$(run import "$ARCRT" games | grep '^imported')"
+check "import restores the games files byte for byte" "$GSNAP" "$(cd "$R" && find opt/games -type f | sort | xargs md5sum)"
+rm -rf "$R/opt/games"
+mv "$RT/ludbox-files-myhost" "$RT/away"
+OUTM=$(run import "$ARCRT" games); RCM=$?
+check "missing folder: refused with its name" "error missing folder ludbox-files-myhost" "$OUTM"
+check "missing folder: exit status nonzero" "yes" "$([ "$RCM" -ne 0 ] && echo yes || echo no)"
+check "missing folder: nothing written" "no" "$([ -e "$R/opt/games" ] && echo yes || echo no)"
+mv "$RT/away" "$RT/ludbox-files-myhost"
+# Backward compatibility: an archive built the old way (games as tar members, no fileids line).
+mkdir -p "$W/oldnew/tmp"
+printf 'host=myhost\nversion=1.2\ndate=20200101-0000\nids=games\n' > "$W/oldnew/tmp/ludbox-backup.info"
+tar -cf - -C "$W/oldnew" tmp/ludbox-backup.info -C "$RT/ludbox-files-myhost" opt/games | gzip -c > "$W/oldnew.tar.gz"
+check "old-way archive has no fileids line" "0" "$(tar -xzOf "$W/oldnew.tar.gz" tmp/ludbox-backup.info | grep -c '^fileids=')"
+check "old-way archive imports its games from the tar" "imported games
+done reboot=no" "$(run import "$W/oldnew.tar.gz" games)"
+check "old-way games restored byte for byte" "$GSNAP" "$(cd "$R" && find opt/games -type f | sort | xargs md5sum)"
+# Unwritable stick (not as root): the cause, not "tar failed".
+if [ "$(id -u)" != 0 ]; then
+  mkdir -p "$W/ro"; chmod 555 "$W/ro"
+  check "unwritable stick: reported with its cause" "error cannot write to the stick: Permission denied" "$(run export "$W/ro" games)"
+  chmod 755 "$W/ro"
+else
+  echo "  skip unwritable stick: running as root"
+fi
+rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
 }
 

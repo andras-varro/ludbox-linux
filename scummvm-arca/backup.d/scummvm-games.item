@@ -4,4 +4,5 @@ unit=no
 secret=no
 reboot=no
 default=no
+files=yes
 note=Only games in /home/root/data/games are backed up. Move other games there and add them again in ScummVM.

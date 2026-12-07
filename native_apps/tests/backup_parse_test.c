@@ -69,6 +69,9 @@ int main(void) {
     CHECK(bk_last_error("exported x\nerror first\nerror stick is full\n", e, sizeof e) && !strcmp(e, "stick is full"));
     CHECK(!bk_last_error("exported x\n", e, sizeof e));
     CHECK(bk_last_error("error a very long reason that does not fit in the buffer at all", e, 10) && strlen(e) == 9);
+    int fc = -1, fs = -1;
+    CHECK(bk_parse_files("files copied=3 unchanged=500 skipped=2", &fc, &fs) && fc == 3 && fs == 2);
+    CHECK(!bk_parse_files("exported /x.tar.gz", &fc, &fs) && !bk_parse_files("files copied=3", &fc, &fs));
     /* E */
     BkItem plain = { "p", "P", false, false, false, false }, sec = { "s", "S", false, true, false, false },
            unit = { "u", "U", true, false, false, false }, lib = { "l", "L", false, false, false, true };

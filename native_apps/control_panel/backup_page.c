@@ -4,7 +4,6 @@
  * Exposed only as cp_backup_page (cp_page.h).  What is state is not decided
  * here: /usr/sbin/arca-backup reads the item files in /opt/arca/backup.d and
  * this page lists what `arca-backup items` prints as a marked list_view (the
- * first Control Panel user of common/list_view).  Secret items start unmarked.
  * first Control Panel user of common/list_view).  Secret items start unmarked, and so
  * do default=no items (the pictures library) in the export view.
  *   HOME      the unit's items; EXPORT TO USB, IMPORT FROM USB
@@ -12,6 +11,8 @@
  *   IMPORT    that archive's items (secret ones, and unit-bound ones from
  *             another unit, start unmarked, with a warning); IMPORT SELECTED
  *   DONE      "IMPORTED n ITEMS"; REBOOT NOW only if the engine said so
+ * Large items (files=yes: games, pictures) go to the stick as plain files, not into the archive; a file the
+ * engine could not copy (a name FAT refuses, a link) is counted in the status line.
  * IMPORT also carries a SELECT ALL / SELECT NONE strip under its list (one list row less).
  *
  * The stick is found the way file_manager does: `arca-storage mount`, parsed by
@@ -444,11 +445,14 @@ static void line_contents(const char *l) {
 }
 
 static int imported_seen;
+static int files_skipped;   /* from the engine's "files" line: plain files it could not copy */
 static void line_imported(const char *l) {
     char id[BK_ID_MAX];
     bool rb;
+    int copied;
     if (bk_parse_imported(l, id, sizeof id)) imported_seen++;
     else if (bk_parse_done(l, &rb)) imp_reboot_wanted = rb;
+    else bk_parse_files(l, &copied, &files_skipped);
 }
 
 /* argv = engine, verb, target, then the marked ids of it[]; returns the id count. */
@@ -472,7 +476,9 @@ static void fail_status(const char *what, const char *why) {
 
 static char exported_path[160];
 static void line_exported(const char *l) {
+    int copied;
     if (!strncmp(l, "exported ", 9)) snprintf(exported_path, sizeof exported_path, "%s", l + 9);
+    else bk_parse_files(l, &copied, &files_skipped);
 }
 
 static void do_export(void) {
@@ -487,11 +493,16 @@ static void do_export(void) {
     }
     if (run_engine(argv, why, sizeof why) != 0) { fail_status("EXPORT FAILED", why); return; }
     exported_path[0] = '\0';
+    files_skipped = 0;
     each_line(out_buf, line_exported);
     if (!exported_path[0]) { cp_status_keep("EXPORT GAVE NO FILE NAME", false); return; }
     char msg[64];
-    snprintf(msg, sizeof msg, "EXPORTED %.52s", fm_base(exported_path));
-    cp_status_keep(msg, true);
+    if (files_skipped > 0)
+        snprintf(msg, sizeof msg, "EXPORTED, BUT %d FILE%s NOT COPIED", files_skipped,
+                 files_skipped == 1 ? " WAS" : "S WERE");
+    else
+        snprintf(msg, sizeof msg, "EXPORTED %.52s", fm_base(exported_path));
+    cp_status_keep(msg, files_skipped == 0);
 }
 
 static void do_archives(void) {
@@ -533,12 +544,17 @@ static void do_import(void) {
         return;
     }
     imported_seen = 0;
+    files_skipped = 0;
     imp_reboot_wanted = false;
     if (run_engine(argv, why, sizeof why) != 0) { fail_status("IMPORT FAILED", why); return; }
     each_line(out_buf, line_imported);
     done_n = imported_seen;
-    char msg[40];
-    snprintf(msg, sizeof msg, "IMPORTED %d ITEM%s", done_n, done_n == 1 ? "" : "S");
+    char msg[64];
+    if (files_skipped > 0)
+        snprintf(msg, sizeof msg, "IMPORTED %d ITEM%s, %d FILE%s NOT COPIED", done_n,
+                 done_n == 1 ? "" : "S", files_skipped, files_skipped == 1 ? "" : "S");
+    else
+        snprintf(msg, sizeof msg, "IMPORTED %d ITEM%s", done_n, done_n == 1 ? "" : "S");
     go_view(V_DONE);
     cp_status_keep(msg, true);
 }

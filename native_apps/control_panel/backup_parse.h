@@ -45,6 +45,9 @@ bool bk_parse_info(const char *line, char *host, size_t hn, char *version, size_
 bool bk_parse_unknown(const char *line, char *id, size_t n);
 bool bk_parse_imported(const char *line, char *id, size_t n);
 bool bk_parse_done(const char *line, bool *reboot);
+/* "files copied=<n> unchanged=<n> skipped=<n>" (a files=yes item was exported or imported):
+ * the copied and skipped counts; false on any other line. */
+bool bk_parse_files(const char *line, int *copied, int *skipped);
 /* The text after the last "error " line of out; false when there is none. */
 bool bk_last_error(const char *out, char *msg, size_t n);
 
