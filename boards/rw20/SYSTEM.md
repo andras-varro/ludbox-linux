@@ -148,8 +148,8 @@ With these numbers the panel needs no custom driver on any kernel: it reduces to
 blocker to any future kernel work, and it now lives here rather than only inside a binary on a
 2018 SD card.
 
-**DSS overlay planes — three overlays, and the hardware scaler is proven but not used.** ⚠️ **Operator ruling
-2026-10-04: low return, so nothing ships on it.** Native apps draw 800×480 into `fb0` and need no scaling;
+**DSS overlay planes — three overlays, and the hardware scaler is proven but used by the retro frontend only.** ⚠️ **Operator ruling
+2026-10-04: low return, so nothing else ships on it; retro is the one exception ([below](#the-dss-overlay-scaler-is-deliberately-unused)).** Native apps draw 800×480 into `fb0` and need no scaling;
 ScummVM's software nearest-neighbour is sharp and already cheap (below), so the hardware path saves a few
 percent of a CPU that is not the limit; and sharp output needs an unbuilt, untested kernel patch. A HUD
 plane, colour-key sprites and YUV video go with it. The rest of this section is kept as measured fact. Two overlays scale:
@@ -1497,7 +1497,13 @@ filesystem. Recovery: [Boot chain, partitions and recovery](#boot-chain-partitio
 
 ### The DSS overlay scaler is deliberately unused
 
-Operator ruling, 2026-10-04: low return; it always filters and the result was rejected at the panel. Apps draw to `fb0`. Facts: [Display](#display).
+Operator ruling, 2026-10-04: low return; it always filters and the result was rejected at the panel. Apps draw to `fb0`.
+**Exception, operator ruling 2026-12-06: the retro frontend.** Every retro system's `.sys` sets `video=overlay` (`retro/systems/*.sys`,
+since commit `22c6933`, 2026-10-25: overlay beat software present on every core), and `native_apps/retro/retro_video.c:281` drives the
+fb1 plane with `OMAPFB_SETUP_PLANE`/`OMAPFB_SETUP_MEM`; the scaler always filters. Where `/sys/module/omapdss` is absent the frontend
+falls back to `fbdev` (`video_resolve()`, `native_apps/retro/retro_scale.c:23`; that is the case on a Raspberry Pi). Whether
+`/sys/module/omapdss` exists on an RW20 running our 7.3.4 kernel is **not verified**, so retro taking the overlay there is
+**[inferred]**. Frontend detail: `retro/README.md`. Facts: [Display](#display).
 
 ### p1: what writing it costs
 
