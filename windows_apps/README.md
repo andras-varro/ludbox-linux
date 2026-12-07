@@ -1,23 +1,26 @@
 # Windows programs on the Pi 4 (lab)
 
-A research setup that runs 32-bit Windows programs of the Windows 9x era on a Pi 4 unit without a Windows installation: x86 Wine under [box86](https://github.com/ptitSeb/box86) in a Debian 12 armhf chroot, a bare Xorg on the firmware framebuffer, one Wine virtual desktop the size of the panel, and [VirtualGL](https://github.com/VirtualGL/virtualgl) for OpenGL on the V3D render node. It is not part of the card image or of `provision.sh`; everything lives under one lab directory on the unit (default `/home/root/winlab`), and the unit's own system is not changed.
+A research setup that runs 32-bit Windows programs of the Windows 9x era on a Pi 4 unit without a Windows installation: x86 Wine under [box86](https://github.com/ptitSeb/box86) in a Debian 12 armhf chroot, a bare Xorg on the firmware framebuffer, one Wine virtual desktop the size of the panel, and [VirtualGL](https://github.com/VirtualGL/virtualgl) for OpenGL on the V3D render node. It is not part of the card image or of `provision.sh`; everything lives under one lab directory on the unit (default `/home/root/winlab`), except the home tile's manifest `/opt/arca/apps/windows_games.app` and the installer folder `/home/root/data/windows`.
 
 Pi 4 only. The RW20 is out of scope (one Cortex-A8 core, 234 MB RAM) [inferred, not tried].
 
 | File | What it is |
 |---|---|
 | `make-stage1.sh` | First stage of the chroot on the build host: `debootstrap --foreign` of Debian 12 armhf, packed as a tarball. |
-| `setup.sh` | On the unit: unpacks the tarball, runs the second stage, installs `run.sh` and `play.sh`, copies this folder to `/root/winlab-src` in the chroot and runs `chroot-setup.sh`. |
-| `chroot-setup.sh` | In the chroot: Debian packages, box86 (with the three `box86-*.patch` files) and VirtualGL (`/opt/VirtualGL`) from pinned commits, the stack preload, Wine 9.0 i386 from WineHQ checked against pinned hashes, the wrappers, the X config, a Wine prefix with `prefix.reg`. |
-| `run.sh` | `<lab>/run.sh "<command>"`: runs a command in the chroot and mounts proc, sys, dev, pts, shm and tmp once. |
-| `play.sh` | `<lab>/play.sh <directory under C:\> <program>.exe [<argument>...]`: stops the unit's app, starts Xorg, runs the program on V3D, and when the program exits or Ctrl+Alt+Backspace stops Xorg, stops Wine and Xorg and starts the unit's app again. |
+| `setup.sh` | On the unit: unpacks the tarball, runs the second stage, installs `run.sh`, `play.sh`, `win.sh` and `folder.sh`, copies this folder to `/root/winlab-src` in the chroot and runs `chroot-setup.sh`, then makes the Windows Games folder, its home tile `/opt/arca/apps/windows_games.app` and the installer folder `/home/root/data/windows`. |
+| `chroot-setup.sh` | In the chroot: Debian packages, box86 (with the three `box86-*.patch` files) and VirtualGL (`/opt/VirtualGL`) from pinned commits, the stack preload, Wine 9.0 i386 from WineHQ checked against pinned hashes, the wrappers, `winsession` and `winentries`, the X config, a Wine prefix with `prefix.reg`. |
+| `run.sh` | `<lab>/run.sh "<command>"`: runs a command in the chroot; mounts proc, sys, dev, pts, shm and tmp, and binds `/home/root/data/windows` to `/mnt/d` (drive D:), once. |
+| `winsession.sh` | `winsession` in the chroot, the one session runner: starts Xorg, maps D: and each bound USB stick (E: onwards), runs the program on V3D, waits until every Windows process has exited or Xorg has stopped, then stops Wine and Xorg. `play <tile>` (then records the tile's screen size), `install` (reporting Windows 98), `run <directory under C:\> <program>.exe [<argument>...]`, `stop`. |
+| `winentries.sh` | `winentries` in the chroot: makes the Windows Games folder `/ludbox/apps` (an Install tile, one tile per program shortcut in a Start Menu or on a Desktop, one per added program), with the icons as 96x96 PPM, and drops the icons and screen sizes of tiles that are gone. `add <program> [<name>]` adds a program by hand. |
+| `win.sh`, `folder.sh` | The unit's side, `<lab>/win.sh` and `<lab>/folder.sh`: `folder.sh` makes the folder and opens it in the launcher's folder mode; `win.sh play <tile>` and `win.sh install` mount and bind the USB sticks and run `winsession`, and `play` first sets the framebuffer to the tile's screen size. |
+| `play.sh` | `<lab>/play.sh <directory under C:\> <program>.exe [<argument>...]`: from a shell, stops the unit's app, runs one session (`winsession run`) and starts the unit's app again. |
 | `wine.sh`, `wineserver.sh` | `/usr/local/bin/wine` and `wineserver` in the chroot: the x86 binaries under box86, prefix `/root/.wine`, `win32`. `wine` preloads `growstack.so`; `WINE_DIR` selects another unpacked build. |
 | `growstack.c` | The native preload `/usr/local/lib/growstack.so` (see Findings). |
 | `box86-epoll-pwait2.patch` | Wraps glibc's `__epoll_pwait2_time64`, which the Wine 11 wineserver calls (see Findings). |
 | `box86-signal-emu-state.patch` | Keeps a dynarec block's emulated registers and flags intact across a guest signal handler (see Findings). |
 | `box86-custommem-lock.patch` | Replaces box86's two memory-tracking mutexes with lock words that hold the owner's thread id, so the signal entry can release them (see Findings). |
 | `get-wine.sh` | `get-wine <version> <dest> [<sha256>...]`: any other WineHQ stable i386 build for Debian 12, checked against the WineHQ index. |
-| `xorg-fbdev.conf`, `xstart.sh` | `/etc/X11/xorg-fbdev.conf` (fbdev on `/dev/fb0`, the keyboard on `event0`, no hotplug) and `xstart`, which starts Xorg as `:0`, waits for it, and keeps a Wine desktop that fits the screen centred on it (see Findings). |
+| `xorg-fbdev.conf`, `xstart.sh` | `/etc/X11/xorg-fbdev.conf` (fbdev on `/dev/fb0`, no hotplug) and `xstart`, which adds an evdev device for each keyboard and mouse present, starts Xorg as `:0`, waits for it, keeps a Wine desktop that fits the screen centred on it, and records the largest desktop size that held (see Findings). |
 | `prefix.reg` | Prefix defaults: the virtual desktop at 800x480, a fixed Direct3D video memory size. |
 
 ## Setting it up
@@ -29,11 +32,20 @@ windows_apps/make-stage1.sh stage1.tgz
 sh windows_apps/setup.sh stage1.tgz            # lab in /home/root/winlab; a second argument picks another directory
 ```
 
-`setup.sh` builds box86 on the unit and downloads the Debian packages and Wine; the finished chroot holds build tools, X, Mesa and Wine.
+`setup.sh` builds box86 on the unit and downloads the Debian packages and Wine; the finished chroot holds build tools, X, Mesa and Wine. The Windows Games folder needs the unit's `app_launcher` built with its folder mode (`app_launcher <fb> <touch> --folder <directory> <title>`, `native_apps/app_launcher`).
+
+## The Windows Games folder
+
+The home screen's **Windows Games** tile opens a folder of tiles in the launcher's own look: **Install** and one tile per installed program. A tile starts Xorg, Wine and the program, and the folder comes back when the program and every other Windows process have exited (Ctrl+Alt+Backspace stops a program that does not quit). Back, Esc, pad Start or the X return to the home screen.
+
+- **Installing:** put the installer in `/home/root/data/windows` (Files can copy it there from a USB stick), or leave it on a vfat USB stick. **Install** opens Wine's file browser on D: (that folder); each mounted stick is E:, F: and so on. Run the installer from there and close the browser when it is done; the folder is then made again. The session reports Windows 98 to the installer (see Findings), and the prefix's own version comes back when it ends.
+- **Tiles:** one for each shortcut that an installer put in a Start Menu or on a Desktop and that names a program, minus uninstallers, documents, web links, set-up and configuration tools; one per name. The icon is the shortcut's, as Wine saved it. An install that put no shortcut adds the new programs on C: instead (at most six).
+- **Screen size:** Wine offers a program only the display modes that fit the screen (see Findings), so a tile's first session runs on a larger framebuffer (`PROBE_SCREEN` in `win.sh`). That session records the largest desktop the program set, widened to the panel's 5:3, as `<id>.screen` in the folder, and later sessions run on that size, so a program's mode fills the height. The firmware scales the framebuffer to the HDMI output, and the launcher puts the panel's size back when the folder returns. `rm /home/root/winlab/root/ludbox/apps/<id>.screen` makes the next session probe again.
+- **By hand:** `/home/root/winlab/run.sh "winentries add /root/.wine/drive_c/<directory>/<program>.exe [<name>]"` adds a program with its own icon; `rm /home/root/winlab/root/ludbox/added/<file>.run` and `run.sh winentries` remove it again. The folder is made again every time it is opened.
 
 ## Running a program
 
-One program on the panel, with the unit's app back afterwards:
+One program on the panel from a shell, with the unit's app back afterwards:
 
 ```sh
 /home/root/winlab/play.sh Games/<folder> <program>.exe
@@ -95,7 +107,10 @@ Measured on a Pi 4 with the 32-bit `-v7l` kernel and Wine 9.0 unless a finding n
 - **Native code called from Wine faults on PROT_NONE pages just below the main stack.** Status: confirmed, fixed by `growstack.so`. Evidence: `SIGSEGV` in `memset` (libc) on an address just below `[stack]` with `prot=0`, right after wined3d probes llvmpipe; Wine reports `handle_syscall_fault c0000005` and the GL calls fail. Cause: Wine's 32-bit `mmap_init` reserves the address space up to the next 256 MB boundary above its own stack pointer; under box86 that pointer is on the emulated stack, so the native main stack can no longer grow, and LLVM needs a deep one. With the preload (48 MB, `ulimit -s 65536`) the log has no `SIGSEGV` line.
 - **llvmpipe reports system RAM as video memory, which older programs can misread.** Status: value confirmed, effect on a program not shown. `prefix.reg` sets `HKCU\Software\Wine\Direct3D` `VideoMemorySize` to `64`.
 - **Programs that open registry keys with access mask 0 cannot save their settings unless Wine reports a 9x version.** Status: confirmed. Evidence: a relay trace shows `RegOpenKeyExA(..., access 0)` and every `NtSetValueKey` returning `c0000022`, so the program never stores its settings and keeps its defaults. Fix: `AppDefaults\<program>.exe` `Version`=`win98`; Wine then opens the keys with `MAXIMUM_ALLOWED`, and the program wrote its settings on the next run.
-- **A program that insists on a display mode larger than the virtual desktop quits.** Status: confirmed for one program (its log: the mode "is not available"). Wine offers modes up to the desktop size. Fix: set the program's own resolution to a mode that fits, or enlarge the desktop.
+- **Wine 9.0 offers a program the display modes up to the X screen's size, and a program that insists on a larger mode quits.** Status: confirmed for two programs that quit on the 800x480 screen (one logged that the mode "is not available"); on a 1280x768 screen, with the virtual desktop still configured at 800x480, one of them set 800x600 and the desktop followed. Fix: each tile's session runs on a screen that holds the largest mode its program has set (The Windows Games folder); a program's own resolution setting is the alternative.
+- **Wine 9.0 creates its virtual desktop window at the screen's size and resizes it to the configured size a moment later.** Status: confirmed by sampling the `Wine desktop` window several times a second: one sample at the full screen, then the configured size. `xstart` therefore counts a desktop size only once two samples in a row agree.
+- **An installer of that era can stop silently after its first dialog while Wine reports an NT version.** Status: confirmed for one installer: after its licence dialog no further window came up; with Wine reporting Windows 98 it went on to its folder dialog, started from the Install tile's file browser with no per-program setting. Fix: `winsession install` reports Windows 98 for the whole session, because an installer's own program names are not known in advance, and puts the prefix's own version back afterwards.
+- **Clicks reach a centred desktop at the right place.** Status: confirmed for one program: `xdotool` clicks on the X screen at its buttons' positions, with its 800x600 desktop centred on a 1000x600 screen, pressed those buttons. A real mouse moves the same X pointer [inferred].
 - **Wine resizes its virtual desktop to the display mode a program sets, and with no window manager the window stays in the screen's top-left corner.** Status: confirmed, fixed in `xstart`. Evidence: a program that sets 640x480 on the 800x480 panel left a black strip on the right only, and `xdotool getwindowgeometry` showed the `Wine desktop` window at 640x480 at 0,0. `xstart` keeps every desktop that fits the screen centred while its Xorg runs; started through `play.sh`, the same program sat at 80,0 with equal bars and kept rendering.
 - **A windowed program as tall as the panel loses its bottom rows.** Status: confirmed for one program at 640x480: in the 800x480 desktop its title bar takes the top rows, so the bottom of the client area is off the screen, and the window sits at the desktop's left edge. Its fullscreen mode sets the display mode instead, and the desktop is then centred (see above).
 - **A fullscreen 8-bit DirectDraw mode runs.** Status: confirmed for one program at 640x480x8: the frame is complete with its palette and centred, and Wine's `+fps` channel counts its presents (`ddraw_surface_update_frontbuffer`). The same program's OpenGL mode on V3D is faster (below).
@@ -122,4 +137,10 @@ Measured on a Pi 4 with the 32-bit `-v7l` kernel and Wine 9.0 unless a finding n
 - A higher CPU clock (the card's `config.txt`, a change outside the lab) against the same program.
 - Whether the sound is audible.
 - A DirectDraw program that blits sprites (an 8-bit fullscreen frame works, see Findings).
-- Mouse input in a centred desktop.
+- Whether the firmware keeps the aspect ratio when it scales a framebuffer of another size to the HDMI output.
+- A mode that a program first needs after its tile has a recorded screen smaller than that mode is not offered, so it is never recorded; removing `<id>.screen` probes again.
+- An install session that is killed rather than ended leaves the prefix reporting Windows 98.
+- Game pads in a session (`xstart` leaves them out), and keyboards or mice plugged in after the session started.
+- A CD image mounted as a drive, for programs that read their disc.
+- Removing a tile from the launcher (only by hand, see The Windows Games folder).
+- The Install tile sorts among the program tiles by name, and the file browser opens at its default size rather than filling the screen.

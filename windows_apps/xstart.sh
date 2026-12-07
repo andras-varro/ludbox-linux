@@ -1,10 +1,33 @@
 #!/bin/sh
 # xstart.sh - installed as /usr/local/bin/xstart in the lab chroot: start a bare Xorg on /dev/fb0 as :0
-# (xorg-fbdev.conf) and wait until it answers. Stop the unit's own app first (/etc/init.d/arca-app stop
-# on the host); both draw to the same framebuffer.
+# and wait until it answers. The configuration is xorg-fbdev.conf plus one evdev device per keyboard and
+# mouse present now; a game pad (a js handler) is left out. Nothing else may draw to the framebuffer
+# meanwhile: the unit's launcher waits for its child (win.sh), or /etc/init.d/arca-app is stopped. The
+# screen is the framebuffer's size at the start. The largest desktop size that held while this Xorg runs is
+# kept in /tmp/xstart-desktop as "<width> <height>".
+DESKTOP_MAX=/tmp/xstart-desktop
 pkill -x Xorg 2>/dev/null && sleep 1
-rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
-Xorg :0 -config /etc/X11/xorg-fbdev.conf -nolisten tcp -noreset -novtswitch -sharevts vt1 \
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 "$DESKTOP_MAX"
+conf=/tmp/xorg-lab.conf
+{
+    cat /etc/X11/xorg-fbdev.conf
+    awk '
+        function emit() {
+            if (h ~ /(kbd|mouse)/ && h !~ /js[0-9]/ && match(h, /event[0-9]+/)) {
+                ev = substr(h, RSTART, RLENGTH)
+                printf "\nSection \"InputDevice\"\n    Identifier \"%s\"\n    Driver \"evdev\"\n", ev
+                printf "    Option \"Device\" \"/dev/input/%s\"\n", ev
+                printf "    Option \"XkbOptions\" \"terminate:ctrl_alt_bksp\"\nEndSection\n"
+                layout = layout "    InputDevice \"" ev "\" \"SendCoreEvents\"\n"
+            }
+            h = ""
+        }
+        /^H: Handlers=/ { h = $0 " " }
+        /^$/ { emit() }
+        END { emit(); printf "\nSection \"ServerLayout\"\n    Identifier \"l\"\n    Screen \"s\"\n%sEndSection\n", layout }
+    ' /proc/bus/input/devices
+} > "$conf"
+Xorg :0 -config "$conf" -nolisten tcp -noreset -novtswitch -sharevts vt1 \
     -logfile /root/xorg.log >/root/xorg.out 2>&1 &
 xorg=$!
 
@@ -12,10 +35,30 @@ xorg=$!
 # window stays in the screen's top-left corner. While this Xorg runs, a desktop that fits the screen is
 # kept centred.
 centre_desktops() {
+    mw=0
+    mh=0
+    seen=
     while kill -0 "$xorg" 2>/dev/null; do
         geo=$(xdotool getdisplaygeometry 2>/dev/null) || geo=
+        now=
         for w in $(xdotool search --name 'Wine desktop$' 2>/dev/null); do
             eval "$(xdotool getwindowgeometry --shell "$w")"
+            now="$now $w:${WIDTH}x$HEIGHT"
+            # A new desktop window has the screen's size until Wine sets its own, so a size counts once two
+            # samples in a row agree.
+            case "$seen " in
+            *" $w:${WIDTH}x$HEIGHT "*)
+                if [ "$WIDTH" -gt "$mw" ] || [ "$HEIGHT" -gt "$mh" ]; then
+                    if [ "$WIDTH" -gt "$mw" ]; then
+                        mw=$WIDTH
+                    fi
+                    if [ "$HEIGHT" -gt "$mh" ]; then
+                        mh=$HEIGHT
+                    fi
+                    echo "$mw $mh" > "$DESKTOP_MAX"
+                fi
+                ;;
+            esac
             x=$(( (${geo% *} - WIDTH) / 2 ))
             y=$(( (${geo#* } - HEIGHT) / 2 ))
             if [ "$x" -lt 0 ]; then
@@ -28,6 +71,7 @@ centre_desktops() {
                 xdotool windowmove "$w" "$x" "$y"
             fi
         done
+        seen=$now
         sleep 1
     done
 }

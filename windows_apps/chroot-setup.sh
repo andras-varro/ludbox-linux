@@ -43,6 +43,8 @@ PACKAGES=(
     libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
     # fetching and unpacking programs, scripted input
     curl ca-certificates cabextract unzip xz-utils p7zip-full unshield xdotool
+    # the Windows Games folder: tile icons from shortcut icons and programs
+    imagemagick icoutils
 )
 
 export DEBIAN_FRONTEND=noninteractive
@@ -82,6 +84,8 @@ install -m 755 "$SRC/wine.sh" /usr/local/bin/wine
 install -m 755 "$SRC/wineserver.sh" /usr/local/bin/wineserver
 install -m 755 "$SRC/get-wine.sh" /usr/local/bin/get-wine
 install -m 755 "$SRC/xstart.sh" /usr/local/bin/xstart
+install -m 755 "$SRC/winsession.sh" /usr/local/bin/winsession
+install -m 755 "$SRC/winentries.sh" /usr/local/bin/winentries
 install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
 
 if [ ! -x /root/wine/bin/wine ]; then
