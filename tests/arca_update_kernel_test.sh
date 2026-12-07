@@ -133,6 +133,12 @@ for KM in rpi3 rpi4; do
   # (b4) a part without config.txt (an older release): no body file is staged or saved, config.txt is the unit's body as before
   mkasset arca2; mksig b4$KM; fresh root; run run >/dev/null 2>&1; boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; run keep >/dev/null 2>&1
   [ ! -e "$T/p1/slot-a/config.body" ] && [ ! -e "$T/p1/slot-a/config.old" ] && [ "$(cat "$T/p1/config.txt")" = "$(printf 'os_prefix=slot-a/\n%s' "$(cat "$T/p1/config.txt0")")" ]; ok $? "$L b4: a part without config.txt keeps today's bytes and writes no body file"
+  # (b5) keep ran twice (a crash after its commit, then the retry): the second commit must not overwrite config.old, so revert restores the original body
+  BODY=1 mkasset arca2; mksig b5$KM; fresh root; cp "$T/p1/config.txt" "$T/cfg.before"; run run >/dev/null 2>&1
+  boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; rm -rf "$T/trial.snap"; cp -r "$T/trial" "$T/trial.snap"; run keep >/dev/null 2>&1
+  rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; run keep >/dev/null 2>&1
+  rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; echo 6.12.61 > "$T/uname"; echo "console=tty1" > "$T/cmdline"; run boot >/dev/null 2>&1
+  [ "$(tstate)" = reverted ] && cmp -s "$T/p1/config.txt" "$T/cfg.before" && [ ! -e "$T/p1/slot-a" ]; ok $? "$L b5: keep twice (crash, retry) then revert restores the original config.txt byte for byte (old=root)"
   # (d) same release as the running one: p1 untouched, apps still update
   mkasset arca2; mksig s3$KM; fresh slot; echo "$K" > "$T/uname"; p1sum p1.before
   run run >/dev/null 2>&1; p1sum p1.after

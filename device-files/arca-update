@@ -279,10 +279,11 @@ kdrv_rpi_stage() {
 # krpi_body SLOT: the body the slot's config is built from: its config.body if staged, else the unit's config.txt
 krpi_body() { if [ -s "$BD/slot-$1/config.body" ]; then echo "$BD/slot-$1/config.body"; else echo "$BD/config.txt"; fi; }
 kdrv_rpi_arm() { kopen || return 1; s=$(krecord slot); krpi_cfg "$(krpi_body "$s")" "$BD/tryboot.txt" "$s"; rc=$?; sync; kclose; return $rc; }
-# commit with a staged body: the committed config.txt is saved first as slot-<s>/config.old, which revert restores
+# commit with a staged body: the committed config.txt is saved first as slot-<s>/config.old, which revert restores; only while
+# config.txt still names another slot, so a commit run again after a crash never saves the new body as the old one
 kdrv_rpi_commit() {
     kopen || return 1; s=$(krecord slot); rc=0
-    if [ -s "$BD/slot-$s/config.body" ]; then
+    if [ -s "$BD/slot-$s/config.body" ] && [ "$(krpi_prefix "$BD/config.txt")" != "$s" ]; then
         if ! { cp "$BD/config.txt" "$BD/slot-$s/config.old.tmp" && mv -f "$BD/slot-$s/config.old.tmp" "$BD/slot-$s/config.old"; }; then rc=1; fi
     fi
     if [ $rc = 0 ]; then krpi_cfg "$(krpi_body "$s")" "$BD/config.txt" "$s" && rm -f "$BD/tryboot.txt"; rc=$?; fi
