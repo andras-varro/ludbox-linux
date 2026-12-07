@@ -38,6 +38,7 @@
 #include "common/update_trial.h"
 #include "common/top_bar.h"
 #include "common/product.h"
+#include "common/customization.h"
 #include "common/board.h"
 #include "common/hidden_apps.h"
 #include <stdio.h>
@@ -147,6 +148,7 @@ typedef struct {
     TopBar      bar;
     StatusCtx   status_ctx;
     const StatusMsg *msg;           /* the message shown, NULL = none */
+    char        title[CUSTOM_TITLE_MAX + 1];  /* the title bar text: a copy, re-read after each app returns */
 } Launcher;
 
 /* Prints the layout receipts ("launcher: safe …", "launcher: bar …") — see
@@ -341,6 +343,16 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
                         app->icon_color, false);
 }
 
+/* The title bar text (customization.h): the operator's launcher_title, else the
+ * product name.  Read at start and again whenever an app returns, so a change made
+ * in the Control Panel shows without restarting the launcher.  The bar holds
+ * l->title, a copy that only this function writes. */
+static void refresh_title(Launcher *l) {
+    snprintf(l->title, sizeof(l->title), "%s", customization_launcher_title());
+    l->bar.title = l->title;
+    l->needs_redraw = true;
+}
+
 static void draw_launcher(Launcher *l) {
     fb_clear(&l->fb, BG_COLOR);
 
@@ -348,7 +360,7 @@ static void draw_launcher(Launcher *l) {
      * message left (the tap target), the title, CPU and clock, and the exit X.
      * The keyboard rings on the message and on the exit X are drawn inside
      * their targets, so the top edge of the screen does not clip them. */
-    l->bar.title = product_name();
+    l->bar.title = l->title;
     top_bar_draw(&l->fb, &l->bar);
 
     /* Tiles for current page */
@@ -561,6 +573,7 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
     }
 
     /* Re-acquire framebuffer (restore 32bpp in case child left 16bpp) */
+    refresh_title(l);                    /* the app may have been the Control Panel */
     fb_set_bpp(fb_dev, 32);
     if (fb_init(&l->fb, fb_dev) != 0)
         LOG_ERROR(&l->logger, "Failed to re-initialise framebuffer");
@@ -816,6 +829,7 @@ int main(int argc, char *argv[]) {
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
     top_bar_init(&launcher.bar, false, true);   /* no back: the exit X opens the power dialog */
+    refresh_title(&launcher);
     launcher.needs_redraw = true;  /* Force initial frame draw */
 
     /* Compute grid layout based on screen dimensions */
