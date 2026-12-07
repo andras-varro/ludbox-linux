@@ -3,7 +3,7 @@
 #
 # Usage:
 #   arca-backup items                        list the backup items this unit declares
-#   arca-backup export <dir> <id>...         write <dir>/ludbox-backup-<host>-<stamp>.tar.gz
+#   arca-backup export <dir> <id>...         write <dir>/ludbox-backup-<host>-<stamp>[-<n>].tar.gz (never overwrites)
 #                                            (files=yes items: copied into <dir>/ludbox-files-<host>/ instead)
 #   arca-backup archives <dir>               list the backup archives in <dir>, newest first
 #   arca-backup contents <archive>           what an archive holds, as THIS unit understands it
@@ -18,6 +18,7 @@
 #   unknown <id>                  (contents: an id the archive has and this unit does not declare)
 #   files copied=<n> unchanged=<n> skipped=<n>   (export/import with a files=yes item, before exported/done)
 #   skipped <name|size|case|link> <path>      (after files: at most ten, a file not copied and why)
+#   board <id> skipped: made on <b>, this is <b2>   (import: a board=yes item whose archive is from another board; not restored)
 #   imported <id>
 #   done reboot=<yes|no>
 #   error <text>                  (and a nonzero exit; nothing is written after it)
@@ -40,6 +41,7 @@
 # gzip, writing "$out.part" and renaming it on success; every import reader re-reads the .gz.
 # The info member is tmp/ludbox-backup.info, written under the root's tmp for the length of the
 # export so every member shares one -C and nothing lands in /. Import never extracts it.
+# It also records board=<id> (arca-board.sh) so a board=yes item (touch calibration) is not restored onto another board.
 
 ROOT="${ARCA_ROOT:-}"
 ITEMDIR="${ARCA_BACKUP_ITEMS:-$ROOT/opt/arca/backup.d}"   # override: provision.sh runs the repo's items
@@ -88,6 +90,16 @@ item_file() {
 
 yesno() {
   [ "$1" = yes ] && echo yes || echo no
+}
+
+# this_board: the board id this unit runs on, or nothing when it cannot be read (then nothing is
+# recorded on export and nothing is skipped on import). The lib is /usr/lib/arca/arca-board.sh;
+# ARCA_BOARD_LIB and ARCA_BOARD_COMPAT (its own override) stand in for it and the device tree in the host test.
+this_board() {
+  (
+    # shellcheck disable=SC1090
+    . "${ARCA_BOARD_LIB:-$ROOT/usr/lib/arca/arca-board.sh}" 2> /dev/null && arca_board 2> /dev/null
+  )
 }
 
 # item_line <id>: the "item" contract line
@@ -337,13 +349,17 @@ cmd_export() {
   done
   host=$(host_name)
   host=${host:-unit}
+  board=$(this_board)
   stamp=$(date +%Y%m%d-%H%M)
+  # The archive name carries seconds; a name already on the stick gets -2, -3 ... and is never overwritten.
+  nstamp=$(date +%Y%m%d-%H%M%S)
   # One files folder per unit, beside its archives: every export of that unit refreshes it in place.
   fdir="ludbox-files-$host"
   {
     echo "host=$host"
     echo "version=$(os_version)"
     echo "date=$stamp"
+    [ -n "$board" ] && echo "board=$board"
     echo "ids=$*"
     if [ -n "$fids" ]; then
       echo "files=$fdir"
@@ -361,7 +377,12 @@ cmd_export() {
     # shellcheck disable=SC2086
     sync_files "${ROOT:-/}" "$dir/$fdir" stick $fpaths
   fi
-  out="$dir/ludbox-backup-$host-$stamp.tar.gz"
+  out="$dir/ludbox-backup-$host-$nstamp.tar.gz"
+  n=1
+  while [ -e "$out" ] || [ -e "$out.part" ]; do
+    n=$((n + 1))
+    out="$dir/ludbox-backup-$host-$nstamp-$n.tar.gz"
+  done
   # The info member goes FIRST: read_info stops reading after it, so opening a multi-GB archive costs
   # a few KB of gzip, not the whole stream. It is added here, not to list, so sort cannot move it.
   { echo "$INFO"; sort -u "$TMP/list" | prune_covered | awk -v i="$INFO" '$0 != i'; } > "$TMP/list.u"
@@ -395,7 +416,7 @@ cmd_archives() {
   done
 }
 
-# read_info <archive>: sets TMP, INFO_HOST/VERSION/DATE/IDS
+# read_info <archive>: sets TMP, INFO_HOST/VERSION/DATE/BOARD/IDS
 read_info() {
   [ -f "$1" ] || die "no such archive $1"
   mktmp
@@ -415,6 +436,7 @@ read_info() {
   INFO_HOST=$(getkey "$TMP/$INFO" host)
   INFO_VERSION=$(getkey "$TMP/$INFO" version)
   INFO_DATE=$(getkey "$TMP/$INFO" date)
+  INFO_BOARD=$(getkey "$TMP/$INFO" board)
   INFO_IDS=$(getkey "$TMP/$INFO" ids)
   INFO_FILES=$(getkey "$TMP/$INFO" files)
   INFO_FILEIDS=$(getkey "$TMP/$INFO" fileids)
@@ -504,6 +526,22 @@ cmd_import() {
       *) die "item not in archive $id" ;;
     esac
   done
+  # board=yes items are valid only on the board they were made on: skip one whose archive says another
+  # board (one line each), restore the rest. An archive that records no board, or a unit that cannot
+  # tell its own, skips nothing.
+  if [ -n "$INFO_BOARD" ]; then
+    mine=$(this_board)
+    keep=""
+    for id in "$@"; do
+      if [ -n "$mine" ] && [ "$mine" != "$INFO_BOARD" ] && [ "$(getkey "$ITEMDIR/$id.item" board)" = yes ]; then
+        echo "board $id skipped: made on $INFO_BOARD, this is $mine"
+      else
+        keep="$keep $id"
+      fi
+    done
+    # shellcheck disable=SC2086
+    set -- $keep
+  fi
   # files= items come from the folder beside the archive (its name is in the info member), checked
   # before anything is written. Archives made before files= carry those items as members instead.
   fsel=""

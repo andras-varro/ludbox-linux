@@ -85,7 +85,7 @@ D=$(tar -xzOf "$ARC" tmp/ludbox-backup.info | sed -n 's/^date=//p')
 check "contents" "info host=myhost version=1.2 date=$D
 item scores unit=no secret=no reboot=no High scores
 item hostname unit=yes secret=no reboot=yes Host name" "$(run contents "$ARC")"
-check "archives lists it" "archive $(basename "$ARC")" "$(run archives "$W/stick/ludbox-backup")"
+check "archives lists it" "archive $(basename "$ARC")" "$(run archives "$W/stick/ludbox-backup" | grep -Fx "archive $(basename "$ARC")")"
 check "archives of a missing dir is empty, exit 0" "" "$(run archives "$W/none"; echo -n)"
 
 echo "== archive open reads only the front"
@@ -325,6 +325,49 @@ if [ "$(id -u)" != 0 ]; then
 else
   echo "  skip unwritable stick: running as root"
 fi
+# board=yes: an item valid only on the board it was made on (the touch calibration).
+echo "== board= items"
+printf 'ti,omap3-rw20\0ti,omap3\0' > "$W/compat-rw20"
+printf 'raspberrypi,400\0raspberrypi,4-model-b\0brcm,bcm2711\0' > "$W/compat-rpi4"
+printf 'name=Cal\npaths=etc/cal.conf\nunit=yes\nsecret=no\nreboot=no\nboard=yes\n' > "$R/opt/arca/backup.d/cal.item"
+echo rw20cal > "$R/etc/cal.conf"
+runb() { # runb <compat file> <args...>
+  c=$1; shift
+  PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" ARCA_BOARD_LIB="$HERE/lib/arca-board.sh" ARCA_BOARD_COMPAT="$c" dash "$ENGINE" "$@" 2>&1
+}
+BOUT=$(runb "$W/compat-rw20" export "$W/bstick" cal scores)
+BARC=${BOUT#exported }
+check "export records the board in the info member" "board=rw20" "$(tar -xzOf "$BARC" tmp/ludbox-backup.info 2> /dev/null | grep '^board=')"
+echo pi-cal > "$R/etc/cal.conf"; echo 1 > "$R/home/root/data/snake.hig"
+check "other board: the board=yes item is skipped with one line, the rest restored" "board cal skipped: made on rw20, this is rpi4
+imported scores
+done reboot=no" "$(runb "$W/compat-rpi4" import "$BARC" cal scores)"
+check "other board: the skipped item's file is untouched" "pi-cal" "$(cat "$R/etc/cal.conf")"
+check "other board: the other item was restored" "100" "$(cat "$R/home/root/data/snake.hig")"
+check "same board: the board=yes item is restored" "imported cal
+done reboot=no" "$(runb "$W/compat-rw20" import "$BARC" cal)"
+check "same board: the file came back" "rw20cal" "$(cat "$R/etc/cal.conf")"
+# An archive made before the board was recorded restores as before: nothing says it is wrong.
+mkdir -p "$W/oldb/tmp" "$W/oldb/etc"
+printf 'host=h\nversion=1\ndate=x\nids=cal\n' > "$W/oldb/tmp/ludbox-backup.info"
+echo oldcal > "$W/oldb/etc/cal.conf"
+tar -cf - -C "$W/oldb" tmp/ludbox-backup.info etc/cal.conf | gzip -c > "$W/oldb.tar.gz"
+check "old archive without a board restores the item" "imported cal
+done reboot=no" "$(runb "$W/compat-rpi4" import "$W/oldb.tar.gz" cal)"
+check "old archive: the file came back" "oldcal" "$(cat "$R/etc/cal.conf")"
+rm -f "$R/opt/arca/backup.d/cal.item" "$R/etc/cal.conf"
+
+echo "== archive names are never reused"
+mkdir -p "$W/fakedate"
+printf '#!/bin/sh\necho 20260101-1200%s\n' '30' > "$W/fakedate/date"
+chmod +x "$W/fakedate/date"
+N1=$(PATH="$W/fakedate:${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" export "$W/same" scores 2>&1)
+N2=$(PATH="$W/fakedate:${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" export "$W/same" hostname 2>&1)
+N3=$(PATH="$W/fakedate:${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" export "$W/same" scores 2>&1)
+check "three exports in one second: three distinct names" "3" "$(printf '%s\n%s\n%s\n' "$N1" "$N2" "$N3" | sort -u | wc -l | tr -d ' ')"
+check "three archives on the stick, all matching the list glob" "3" "$(run archives "$W/same" | grep -c '^archive ludbox-backup-')"
+check "the second export is still its own content" "etc/hostname etc/hosts " "$(tar -tzf "${N2#exported }" 2> /dev/null | grep -v '^tmp/' | tr '\n' ' ')"
+check "the first export kept its own content" "1" "$(tar -tzf "${N1#exported }" 2> /dev/null | grep -c 'snake.hig')"
 rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
 }
