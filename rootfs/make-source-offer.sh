@@ -392,10 +392,14 @@ while IFS=$'\t' read -r rid rso rcommit rurl; do
         git -C "$rsrc" checkout -f -q "$rcommit" || die "$rid: $rcommit is not in $rurl"
         git -C "$rsrc" clean -fdxq
         [ "$(git -C "$rsrc" rev-parse HEAD)" = "$rcommit" ] || die "$rid: HEAD is not $rcommit"
-        # picodrive carries its Cyclone, libchdr, emu2413, dr_libs and libpicofe submodules; the
-        # build runs 'git submodule update --init --recursive' too.
-        git -C "$rsrc" submodule update --init --recursive -q || die "$rid: submodule update failed"
-        git -C "$rsrc" submodule foreach --recursive -q 'git clean -ffdxq'
+        # The offer ships the tree the build compiled, so submodules are initialised exactly where
+        # retro/build-cores.sh initialises them: picodrive (Cyclone, libchdr, emu2413, dr_libs, libpicofe).
+        # No other core's build fetches any, and mupen64plus-next carries a gitlink with no .gitmodules
+        # entry, so a blanket 'submodule update' fails there.
+        if [ "$rid" = picodrive ]; then
+            git -C "$rsrc" submodule update --init --recursive -q || die "$rid: submodule update failed"
+            git -C "$rsrc" submodule foreach --recursive -q 'git clean -ffdxq'
+        fi
         rtime="$(git -C "$rsrc" log -1 --format=%ct "$rcommit")"
         ( cd "$rsrc" && tar "${TAR_OWNER[@]}" --sort=name --mtime="@$rtime" --exclude=.git \
               --transform "s|^\./|${rname}-${rcommit}/|" -cf - . ) | xz -T0 -6 >"$STAGE/$rmember"
