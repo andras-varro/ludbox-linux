@@ -33,6 +33,7 @@ kname() { if [ "$KM" = rpi3 ]; then echo kernel7.img; else echo kernel7l.img; fi
 cname() { if [ "$KM" = rpi3 ]; then echo cmdline-pi3.txt; else echo cmdline.txt; fi; }
 mkpart() {   # mkpart MODEL RELEASE: update/kernel-<model>/ and the modules tree of the release
     d="$A/update/kernel-$1"; mkdir -p "$d/dtb" "$A/root/lib/modules/$2"; echo "$2" > "$d/KERNEL"; echo "zimage-$2" > "$d/zImage"
+    mkdir -p "$d/overlays"; echo map > "$d/overlays/overlay_map.dtb"   # the real part has it in overlays/, never in dtb/
     if [ "$1" = rpi3 ]; then echo d3b > "$d/dtb/bcm2710-rpi-3-b.dtb"; echo d3ap > "$d/dtb/bcm2837-rpi-3-a-plus.dtb"
     else echo d400 > "$d/dtb/bcm2711-rpi-400.dtb"; mkdir -p "$d/overlays"; echo ov > "$d/overlays/x.dtbo"; echo quiet > "$d/args"; fi
     echo "mod-$2" > "$A/root/lib/modules/$2/modules.dep"
@@ -96,7 +97,7 @@ for KM in rpi3 rpi4; do
   run run >"$T/out" 2>&1; ok $? "$L n: apply with a kernel part succeeds on the rpi driver"
   md5sum "$T/p1/config.txt" "$T/p1/$(kname)" | cmp -s - "$T/n.before"; ok $? "$L n: config.txt and the root kernel are untouched by staging"
   # shellcheck disable=SC2016  # single quotes on purpose: eval expands them below
-  if [ $KM = rpi3 ]; then extra='[ ! -e "$T/p1/slot-a/overlays" ] && [ "$(cat "$T/p1/slot-a/cmdline-pi3.txt")" = "console=tty1 quiet loglevel=3 u4slot=a" ] && [ ! -e "$T/p1/slot-a/cmdline.txt" ] && [ -f "$T/p1/slot-a/bcm2837-rpi-3-a-plus.dtb" ]'
+  if [ $KM = rpi3 ]; then extra='[ -f "$T/p1/slot-a/overlays/overlay_map.dtb" ] && [ ! -e "$T/p1/slot-a/overlays/x.dtbo" ] && [ "$(cat "$T/p1/slot-a/cmdline-pi3.txt")" = "console=tty1 quiet loglevel=3 u4slot=a" ] && [ ! -e "$T/p1/slot-a/cmdline.txt" ] && [ -f "$T/p1/slot-a/bcm2837-rpi-3-a-plus.dtb" ]'
   else extra='[ -f "$T/p1/slot-a/overlays/x.dtbo" ] && [ "$(cat "$T/p1/slot-a/cmdline.txt")" = "console=tty1 quiet u4slot=a" ] && [ ! -e "$T/p1/slot-a/cmdline-pi3.txt" ] && [ -f "$T/p1/slot-a/bcm2711-rpi-400.dtb" ]'; fi
   [ "$(cat "$T/p1/slot-a/$(kname)")" = "zimage-$K" ] && [ ! -e "$T/p1/slot-a/zImage" ] && eval "$extra"; ok $? "$L n: slot-a holds the model's kernel as $(kname), its DTBs and a cmdline.txt with u4slot=a"
   [ "$(head -n 1 "$T/p1/tryboot.txt")" = os_prefix=slot-a/ ] && [ "$(sed -n '2,$p' "$T/p1/tryboot.txt")" = "$(cat "$T/p1/config.txt")" ]; ok $? "$L n: tryboot.txt is config.txt plus os_prefix=slot-a/ as its first line"
@@ -251,6 +252,26 @@ rm -f "$T/trybooted"; mkdir -p "$T/inst/lib/modules/$K"; echo mod > "$T/inst/lib
 # (k5) control: p1 already holds the part
 fieldunit same; p1sum p1.before; run keep >/dev/null 2>&1; p1sum p1.after
 [ "$(tstate)" = kept ] && cmp -s "$T/p1.before" "$T/p1.after" && [ ! -e "$T/trybooted" ]; ok $? "k5: control: p1 already holds the part, keep arms nothing"
+# (k6) a slot the script itself staged and committed is "same": the part's overlays/ holds overlay_map.dtb, the slot's overlays/ too (and so
+# did only the slot's own find, one level too deep); every file byte-identical, yet the check said "differs" and keep armed a trial forever.
+# loop MODE: fieldunit root; keep arms (slot a), the trial boot passes, the second keep commits; then NOARGS=1 drops args from the installed part
+aloop() {
+    fieldunit root; [ -z "${NOARGS:-}" ] || rm -f "$T/inst/usr/lib/arca/kernel-$KM/args"
+    run keep >/dev/null 2>&1; boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; run keep >"$T/out" 2>&1
+}
+for KM in rpi4 rpi3; do
+    K=$(rel arca2)
+    aloop
+    [ "$(tstate)" = kept ] && [ "$(wc -l < "$T/p1/slot-a/$(cname)")" -eq 1 ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "k6 $KM: full A2 loop: the second keep commits slot a and arms no new trial (no tryboot.txt, no slot-b)"
+    trialpass; run keep >/dev/null 2>&1
+    [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "k6 $KM: a third keep still arms nothing"
+    # a re-run of the same asset over the committed slot is apps-only
+    echo old > "$T/inst/opt/x/file"; rm -rf "$T/trial" "$T/trybooted"; mksig k6$KM; p1sum p1.before; run run >/dev/null 2>&1; p1sum p1.after
+    cmp -s "$T/p1.before" "$T/p1.after" && [ ! -e "$T/trial/kernel.slot" ] && [ ! -e "$T/trybooted" ] && [ "$(cat "$T/inst/opt/x/file")" = new ]; ok $? "k6 $KM: re-running the update over the script's own committed slot is apps-only"
+    NOARGS=1 aloop
+    [ "$(tstate)" = kept ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "k6 $KM: the installed part without args: the second keep arms no new trial"
+done
+KM=rpi4; K=$(rel arca2)
 # (b6) an old flat Pi 3 p1 (no cmdline-pi3.txt) migrates
 KM=rpi3; K=$(rel arca2)
 mkasset arca2; mksig b6; fresh root; rm -f "$T/p1/cmdline-pi3.txt"; run run >"$T/out" 2>&1; rc=$?

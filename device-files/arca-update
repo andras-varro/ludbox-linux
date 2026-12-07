@@ -332,7 +332,9 @@ kdrv_rpi_same() {
         d="$BD/slot-$cur"; cn=$(krpi_cmdname "$m"); rc=0
         cmp -s "$pd/zImage" "$d/$kn" || rc=1
         for f in "$pd"/dtb/*.dtb; do cmp -s "$f" "$d/${f##*/}" || rc=1; done
-        [ "$(cd "$pd/dtb" && find . -name "*.dtb" | sort)" = "$(cd "$d" && find . -name "*.dtb" | sort)" ] || rc=1
+        # top level only, by glob: find would recurse into overlays/ (BusyBox find may lack -maxdepth)
+        pl=$(for f in "$pd"/dtb/*.dtb; do echo "${f##*/}"; done | LC_ALL=C sort); sl=$(for f in "$d"/*.dtb; do echo "${f##*/}"; done | LC_ALL=C sort)
+        [ "$pl" = "$sl" ] || rc=1
         if [ -d "$pd/overlays" ]; then
             [ "$(cd "$pd/overlays" && find . -type f | sort)" = "$(cd "$d/overlays" 2>/dev/null && find . -type f | sort)" ] || rc=1
             for f in $(cd "$pd/overlays" && find . -type f); do cmp -s "$pd/overlays/$f" "$d/overlays/$f" || rc=1; done
