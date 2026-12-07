@@ -88,8 +88,8 @@ int main(void) {
       rotation_label(s, sizeof s, 90, true);   CHECK(!strcmp(s, "ROTATION: 90"), "E label '%s'", s);
       rotation_label(s, sizeof s, 270, false); CHECK(!strcmp(s, "ROTATION: 270"), "E label '%s'", s);
       rotation_label(s, sizeof s, 0, false);   CHECK(!strcmp(s, "ROTATION: 0"), "E label '%s'", s);
-      rotation_label(s, sizeof s, 90, false);  CHECK(!strcmp(s, "ROTATION: 90 (NEEDS VRFB)"), "E label '%s'", s);
-      rotation_label(s, sizeof s, 180, false); CHECK(!strcmp(s, "ROTATION: 180 (NEEDS VRFB)"), "E label '%s'", s); }
+      rotation_label(s, sizeof s, 90, false);  CHECK(!strcmp(s, "ROTATION: 90 (UNSUPPORTED)"), "E label '%s'", s);
+      rotation_label(s, sizeof s, 180, false); CHECK(!strcmp(s, "ROTATION: 180 (UNSUPPORTED)"), "E label '%s'", s); }
 
     printf("rotation_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

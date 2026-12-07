@@ -7,8 +7,8 @@
  * File: /opt/games/arca_config.conf
  */
 
-#ifndef CONFIG_H
-#define CONFIG_H
+#ifndef ARCA_COMMON_CONFIG_H
+#define ARCA_COMMON_CONFIG_H
 
 #include <stdbool.h>
 #include <stdio.h>      /* FILE — file_write_atomic_* */
@@ -200,4 +200,4 @@ int file_write_atomic_commit(FILE *f, const char *tmp_path, const char *path);
 /* Give up: close the temp file and unlink it. path is left untouched. */
 void file_write_atomic_abort(FILE *f, const char *tmp_path);
 
-#endif /* CONFIG_H */
+#endif /* ARCA_COMMON_CONFIG_H */

@@ -322,7 +322,7 @@ Copy settings and data to a FAT32 USB stick (folder `ludbox-backup`) and restore
 | Control | What it does | Only with |
 |---|---|---|
 | Item list (BACK UP THIS UNIT) | Tap a row to mark it; flags SECRET, UNIT, REBOOT. Secret items start unmarked. UP / DN scroll | |
-| EXPORT TO USB | Writes one backup with the marked items | |
+| EXPORT TO USB | Writes one backup with the marked items. Game items (Retro games, ScummVM games) go as plain files into a `ludbox-files-<unit name>` folder beside it, so a later export copies only new or changed games; a file FAT32 cannot hold (over 4 GB, or a name with a character FAT32 forbids, such as `:` or `?`) is skipped and counted in the status line ("n GAME FILES WERE NOT COPIED"). Import restores them from that folder | |
 | IMPORT FROM USB | Lists backups on the stick; choose one, then mark what to import ("n UNKNOWN ITEMS LEFT OUT"; from another unit, unit-bound items start unmarked) | |
 | SELECT ALL / NONE, IMPORT SELECTED | Mark all or none; IMPORT SELECTED asks, then replaces those items | |
 | REBOOT NOW / DONE | After an import that needs a reboot | |
@@ -613,7 +613,7 @@ Plays games of older consoles and computers through emulators. No games or BIOS 
 |---|---|
 | `picodrive_renderer=fast` | Mega Drive: faster, less exact drawing (`accurate` default, `good`, `fast`) |
 | `dosbox_pure_cycles=<number>` | DOS: the speed of the emulated PC; lower for old games that run too fast or stutter (for example 315, 1320, 2750, 4720) |
-| `retro_start=GAME.EXE` | DOS: start that program directly instead of a DOS prompt |
+| `retro_start=GAME.EXE` | DOS: start that program directly instead of a DOS prompt; a program in a subfolder works too, as `retro_start=DIR\GAME.EXE` |
 | `uae4arm_resolution=320x240` | Amiga: the cheapest picture size (already the default) |
 
 Every option of every emulator, and a settings file for all games of one emulator: [retro/README.md](retro/README.md) (developer detail).

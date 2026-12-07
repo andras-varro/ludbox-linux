@@ -112,7 +112,7 @@ static inline int rotation_next_degrees(int deg) {
 static inline void rotation_label(char *out, size_t n, int deg, bool vrfb) {
     int q = rotation_from_degrees(deg);
     bool honoured = rotation_plan(q, vrfb, false).quarter == q;
-    snprintf(out, n, "ROTATION: %d%s", q * 90, honoured ? "" : " (NEEDS VRFB)");
+    snprintf(out, n, "ROTATION: %d%s", q * 90, honoured ? "" : " (UNSUPPORTED)");
 }
 
 #endif /* ROTATION_H */

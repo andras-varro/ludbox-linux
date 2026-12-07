@@ -180,6 +180,45 @@ void text_truncate(char *dest, size_t dest_size, const char *src,
     dest[n] = '\0';
 }
 
+/* Case kept (text_truncate upcases, which would rewrite file names), the cut in
+ * the middle so a name's start AND end survive: two disks of one game differ
+ * only near the end, where a tail cut removes the difference. */
+void text_fit_mid(char *dest, size_t dest_size, const char *src, int max_width, int scale) {
+    if (dest == NULL || dest_size == 0) return;
+    int cw = text_measure_width("M", scale);
+    int fit = (cw > 0) ? max_width / cw : 0;           /* code points that fit */
+    bool too_wide = max_width > 0 && cw > 0 && text_measure_width(src, scale) > max_width;
+    if (!too_wide || fit <= 5) {
+        /* Whole, or too narrow for two ends: a plain tail cut, buffer-bounded. */
+        size_t keep = strlen(src), dots = 0;
+        if (too_wide) {
+            dots = fit < 3 ? (size_t)(fit > 0 ? fit : 0) : 3;
+            keep = utf8_prefix_bytes(src, fit > 3 ? (size_t)(fit - 3) : 0);
+        }
+        if (keep + dots > dest_size - 1) {
+            dots = dots ? (dest_size - 1 < 3 ? dest_size - 1 : 3) : 0;
+            keep = utf8_cut_boundary(src, dest_size - 1 - dots);
+        }
+        memcpy(dest, src, keep);
+        for (size_t i = 0; i < dots; i++) dest[keep + i] = '.';
+        dest[keep + dots] = '\0';
+        return;
+    }
+    size_t tail_cp = (size_t)(fit - 3) / 2, head_cp = (size_t)(fit - 3) - tail_cp;
+    size_t head_b = utf8_prefix_bytes(src, head_cp);
+    size_t tail_off = utf8_prefix_bytes(src, utf8_len_cp(src) - tail_cp);
+    size_t tail_b = strlen(src) - tail_off;
+    if (head_b + 3 + tail_b > dest_size - 1) {         /* buffer too small for both ends: tail dropped */
+        tail_b = 0;
+        if (head_b + 3 > dest_size - 1) head_b = utf8_cut_boundary(src, dest_size > 4 ? dest_size - 4 : 0);
+    }
+    memcpy(dest, src, head_b);
+    size_t n = head_b;
+    for (int i = 0; i < 3 && n < dest_size - 1; i++) dest[n++] = '.';
+    memcpy(dest + n, src + tail_off, tail_b);
+    dest[n + tail_b] = '\0';
+}
+
 // ============================================================================
 // BUTTON AUTO-SIZING
 // ============================================================================
