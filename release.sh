@@ -1025,6 +1025,8 @@ build_update_asset() {
             fi
             [[ ! -f "$kp/args" ]] || cp "$kp/args" "$uw/a/update/kernel-$km/args" || err "update asset: cannot stage the $km kernel args"
             [[ ! -f "$kp/config.txt" ]] || cp "$kp/config.txt" "$uw/a/update/kernel-$km/config.txt" || err "update asset: cannot stage the $km config.txt"
+            # the rootfs carries a copy of the part too: a unit whose installed updater drops the part (an older rule) gets it from here at `keep` (arca-update, kernel_pending_trial)
+            if ! { mkdir -p "$uw/a/root/usr/lib/arca/kernel-$km" && cp -a "$uw/a/update/kernel-$km/." "$uw/a/root/usr/lib/arca/kernel-$km/"; }; then err "update asset: cannot stage the $km part copy for the rootfs"; fi
         done
     fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777

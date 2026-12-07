@@ -45,6 +45,7 @@ mkasset() {
     echo new > "$A/root/opt/x/file"; echo rpi4 > "$A/update/BOARD"
     printf 'exit %s\n' "${2:-0}" > "$A/update/selftest.sh"
     printf 'install\t0644\t/opt/x/file\t-\n' > "$A/update/plan"; echo 'exit 0' > "$A/update/executor.sh"
+    if [ -n "${STAGED:-}" ]; then mkdir -p "$A/root/usr/sbin"; cp "$STAGED" "$A/root/usr/sbin/arca-update"; fi
     if [ "$1" != - ]; then
         for m in rpi3 rpi4; do if [ -z "${ONLY:-}" ] || [ "$ONLY" = "$m" ]; then mkpart "$m" "$(rel "$1" "$m")"; fi; done
         if [ -n "${WRONGDTB:-}" ]; then rm -f "$A"/update/kernel-rpi4/dtb/*; echo d3b > "$A/update/kernel-rpi4/dtb/bcm2710-rpi-3-b.dtb"; fi
@@ -207,5 +208,56 @@ mkasset - ; mksig r2; run revert >/dev/null 2>&1; run run >/dev/null 2>&1; [ "$(
 # (m) an apps-only update does not touch p1 or create kernel records
 mkasset -; mksig r3; fresh slot; p1sum p1.before; run run >/dev/null 2>&1; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; run keep >/dev/null 2>&1
 p1sum p1.after; cmp -s "$T/p1.before" "$T/p1.after" && [ "$(tstate)" = kept ] && [ ! -e "$T/trial/kernel.slot" ]; ok $? "m: an asset with no kernel part leaves p1 untouched"
+# ---- handoff to the asset's own updater : the handover, field delivery at keep, the old flat Pi 3 p1
+KM=rpi4; K=$(rel arca2)
+mkstaged() {   # the script under test plus a line that records which copy ran `apply`
+    printf '%s\n' "[ \"\${1:-}\" != apply ] || echo staged >> \"$T/marker\"" > "$T/marker.line"
+    sed '1r '"$T/marker.line" "$UPD" > "$T/staged"
+    sed '/^# arca-update-handoff: 1$/d' "$T/staged" > "$T/staged.nocap"
+}
+mkstaged
+# (h1) a staged, capable updater in the asset applies the update
+STAGED="$T/staged" mkasset arca2; mksig h1; fresh root; rm -f "$T/marker"; run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$T/marker" 2>/dev/null)" = staged ] && applied; ok $? "h1: the asset's own updater (capable) applies the update after verification"
+[ ! -d "$T/st/lock" ] && grep -q '^state=rebooting' "$T/st/status"; ok $? "h1: the lock is gone and the status ends in rebooting after the handover"
+# (h2) loop guard
+STAGED="$T/staged" mkasset arca2; mksig h2; fresh root; rm -f "$T/marker"; ARCA_UPDATE_HANDOFF=1 run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$T/marker" ] && applied; ok $? "h2: with ARCA_UPDATE_HANDOFF set the running script applies itself"
+# (h3) a signature failure never execs the staged script
+STAGED="$T/staged" mkasset arca2; echo BAD > "$T/srv/ludbox-update-rpi4.tar.gz.sig"; echo BAD > "$T/srv/ludbox-update-rpi4.tar.gz.sig2"; fresh root; rm -f "$T/marker"; run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 5 ] && [ ! -e "$T/marker" ]; ok $? "h3: a signature failure exits 5 and never runs the staged script"
+# (h4) a staged script without the capability marker is not exec'd
+STAGED="$T/staged.nocap" mkasset arca2; mksig h4; fresh root; rm -f "$T/marker"; run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$T/marker" ] && applied; ok $? "h4: a staged script without the handoff capability is not exec'd, the running one applies"
+
+# fieldunit MODE: a unit after an old-rule apply: the rootfs carries the part (root/usr/lib/arca/kernel-$KM), p1 is flat (MODE root) or already holds the part (MODE same), the trial is trial-passed
+fieldunit() {
+    mkasset arca2; mksig f; fresh "$1"; echo "$K" > "$T/uname"
+    mkdir -p "$T/inst/usr/lib/arca" "$T/inst/lib/modules/$K"; cp -a "$A/update/kernel-$KM" "$T/inst/usr/lib/arca/kernel-$KM"; echo mod > "$T/inst/lib/modules/$K/modules.dep"
+    [ "$1" != same ] || { fresh slot; echo "$K" > "$T/uname"; mksame; }
+    trialpass
+}
+trialpass() { mkdir -p "$T/trial"; echo trial-passed > "$T/trial/state"; echo 1 > "$T/trial/boots"; echo 'exit 0' > "$T/trial/selftest.sh"; echo "update applied" > "$T/trial/message"; : > "$T/trial/shadowed.list"; : > "$T/trial/added.list"; }
+# (k1) keep delivers the kernel part from the rootfs copy
+fieldunit root; run keep >"$T/out" 2>&1; rc=$?
+{ [ "$rc" -eq 0 ] && grep -q kept "$T/out" && applied && [ "$(tstate)" = pending ] && [ "$(cat "$T/trial/kernel.slot")" = a ] && [ -e "$T/p1/tryboot.txt" ]; }; ok $? "k1: keep arms a kernel-only trial from the rootfs copy (slot a, tryboot.txt, trybooted)"
+boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; run keep >"$T/out" 2>&1
+[ "$(tstate)" = kept ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ] && [ ! -e "$T/p1/tryboot.txt" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "k2: the trial boot passes, keep commits and does not re-arm"
+# (k3) a revert records bad-kernel; a later keep with the same part does not re-arm
+fieldunit root; run keep >/dev/null 2>&1; run revert >/dev/null 2>&1
+[ "$(tstate)" = reverted ] && [ -s "$T/trial/bad-kernel" ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -e "$T/p1/slot-a" ]; ok $? "k3: reverting the kernel-only trial records bad-kernel"
+rm -f "$T/trybooted"; mkdir -p "$T/inst/lib/modules/$K"; echo mod > "$T/inst/lib/modules/$K/modules.dep"; echo "$K" > "$T/uname"; trialpass; run keep >/dev/null 2>&1
+[ ! -e "$T/trybooted" ] && [ ! -e "$T/p1/tryboot.txt" ] && [ "$(tstate)" = kept ] && [ ! -e "$T/p1/slot-a" ]; ok $? "k4: a later keep with the same part does not re-arm after a revert"
+# (k5) control: p1 already holds the part
+fieldunit same; p1sum p1.before; run keep >/dev/null 2>&1; p1sum p1.after
+[ "$(tstate)" = kept ] && cmp -s "$T/p1.before" "$T/p1.after" && [ ! -e "$T/trybooted" ]; ok $? "k5: control: p1 already holds the part, keep arms nothing"
+# (b6) an old flat Pi 3 p1 (no cmdline-pi3.txt) migrates
+KM=rpi3; K=$(rel arca2)
+mkasset arca2; mksig b6; fresh root; rm -f "$T/p1/cmdline-pi3.txt"; run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && applied && [ "$(cat "$T/p1/slot-a/cmdline-pi3.txt")" = "console=tty1 u4slot=a" ]; ok $? "b6: a flat Pi 3 p1 without cmdline-pi3.txt arms a kernel trial, slot-a/cmdline-pi3.txt built from cmdline.txt with u4slot=a"
+mkasset arca2; mksig b7; fresh root; rm -f "$T/p1/cmdline-pi3.txt" "$T/p1/start.elf"; p1sum p1.before; run run >"$T/out" 2>&1; rc=$?
+grep -q 'kernel part skipped' "$T/out"; ok $? "b7: a flat p1 without start.elf is still refused"
+untouched "b7: ... apps-only continues, p1 untouched"
+KM=rpi4
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_kernel_test: PASS"; else echo "arca_update_kernel_test: $fail FAILED"; exit 1; fi

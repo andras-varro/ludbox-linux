@@ -1,5 +1,6 @@
 #!/bin/sh
 # arca-update - on-device update from a signed GitHub release asset.
+# arca-update-handoff: 1
 #
 #   arca-update check     one line "available=yes|no latest=<tag>" ; downloads only the 64-byte .sig
 #   arca-update start [--from DIR]  run a full update detached (returns at once; poll `status`)
@@ -33,6 +34,13 @@
 #   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
 # /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
+# HANDOFF: the installed script verifies (both signatures, md5, board); when the asset's own root/usr/sbin/arca-update differs and carries
+# the line `# arca-update-handoff: 1` (line 3 above), `run` execs it as `arca-update apply` (same pid, so the lock and status stay valid; env
+# ARCA_UPDATE_HANDOFF=1 is the loop guard). `apply` is internal: it refuses without that env and without owning the lock, re-checks the md5 and
+# applies the stage. A new release's rules therefore decide how it is applied, not the old installed copy's.
+# FIELD PATH: every asset also installs each kernel part under root/usr/lib/arca/kernel-<model>/. A unit whose old updater dropped the
+# part gets it at `keep`: when the committed boot files differ, keep arms a kernel-only trial (kernel_pending_trial; keep, then a second
+# keep after the trial boot). A revert of it records the part's fingerprint in $TRIAL/bad-kernel and it is not armed again.
 # KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4; rw20 and unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
 # Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
@@ -232,7 +240,7 @@ krpi_cmdline() {
 }
 # kdrv_rpi_check STAGE: the model's firmware chain must be on p1, the part must carry that model's zImage and DTBs, p1 must have room.
 kdrv_rpi_check() {
-    m=$(kmodel); st="$1"; pd="$st/update/kernel-$m"; rc=1
+    m=$(kmodel); pd="$1"; rc=1
     case "$m" in
         rpi3) fw="start.elf bootcode.bin"; dtbs="bcm2710-*.dtb bcm2837-*.dtb" ;;
         rpi4) fw="start4.elf"; dtbs="bcm2711-*.dtb" ;;
@@ -240,6 +248,8 @@ kdrv_rpi_check() {
     esac
     kopen || return 1
     cur=$(krpi_prefix "$BD/config.txt"); cn=$(krpi_cmdname "$m"); base="$BD/$cn"; if [ -n "$cur" ]; then base="$BD/slot-$cur/$cn"; fi
+    # an old flat Pi 3 p1 has only cmdline.txt: the candidate slot gets cmdline-pi3.txt built from it
+    if [ -z "$cur" ] && [ "$m" = rpi3 ] && [ ! -s "$base" ]; then base="$BD/cmdline.txt"; fi
     miss=""; for f in $fw; do [ -f "$BD/$f" ] || miss="$miss $f"; done
     have=no; for g in $dtbs; do ls "$pd"/dtb/$g >/dev/null 2>&1 && have=yes; done
     if [ ! -s "$BD/config.txt" ] || [ -n "$miss" ] || [ ! -s "$base" ]; then
@@ -265,9 +275,10 @@ kdrv_rpi_plan() {
 # from it instead of the unit's config.txt (a part without one, from an older release, keeps the unit's body).
 kdrv_rpi_stage() {
     kopen || return 1
-    m=$(krecord model); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
+    m=$(krecord model); pd="$1"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
     cur=$(krecord old); cand=$(krecord slot); d="$BD/slot-$cand"
     cn=$(krpi_cmdname "$m"); base="$BD/$cn"; if [ "$cur" != root ]; then base="$BD/slot-$cur/$cn"; fi
+    if [ "$cur" = root ] && [ "$m" = rpi3 ] && [ ! -s "$base" ]; then base="$BD/cmdline.txt"; fi
     rm -f "$BD/tryboot.txt" "$BD/tryboot.txt.tmp"; rm -rf "$d"; mkdir -p "$d"
     if ! cp "$pd/zImage" "$d/$kn" || ! cp "$pd"/dtb/*.dtb "$d/"; then kclose; return 1; fi
     if [ -d "$pd/overlays" ]; then cp -r "$pd/overlays" "$d/overlays" || { kclose; return 1; }; fi
@@ -314,7 +325,7 @@ kdrv_none_check() { echo "no known kernel boot chain on this unit: the kernel pa
 kdrv_rw20_same() { return 0; }
 kdrv_none_same() { return 0; }
 kdrv_rpi_same() {
-    m=$(kmodel); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
+    m=$(kmodel); pd="$1"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
     kopen || return 1
     cur=$(krpi_prefix "$BD/config.txt"); rc=1
     if [ -n "$cur" ] && [ -d "$BD/slot-$cur" ]; then
@@ -418,6 +429,7 @@ trial_revert() {
     if [ -f "$APPLIED" ] && ! cmp -s "$APPLIED" "$TRIAL/applied.old" 2>/dev/null; then cp "$APPLIED" "$TRIAL/bad-release"; fi
     if [ -f "$TRIAL/applied.old" ]; then cp "$TRIAL/applied.old" "$APPLIED"; else rm -f "$APPLIED"; fi
     printf '%s\n' "$1" > "$TRIAL/revert-notice"
+    [ -f "$TRIAL/kernel.fp" ] && cp "$TRIAL/kernel.fp" "$TRIAL/bad-kernel"   # a reverted field-delivered kernel is not armed again
     trial_clear
     trial_set reverted "$1"
     sync
@@ -467,8 +479,45 @@ cmd_keep() {
     kernel_commit || { echo "arca-update: cannot commit the kernel slot, nothing kept" >&2; exit 1; }
     trial_set kept "update kept"
     kernel_cleanup_old
+    [ ! -f "$TRIAL/selftest.sh" ] || mv "$TRIAL/selftest.sh" "$TRIAL/selftest.keep"
     trial_clear
     echo kept
+    if kernel_pending_trial; then sync; kernel_reboot; else rm -f "$TRIAL/selftest.keep"; fi
+}
+
+# kernel_pending_trial: field delivery. The rootfs carries the kernel part (root/usr/lib/arca/kernel-<model>/, put there by every
+# update, even by an older installed updater that dropped the part itself). When the committed boot files differ from it, `keep`
+# arms a kernel-only trial: same lifecycle, but a revert keeps the release and records the part's fingerprint in bad-kernel.
+# Returns 0 when it armed a trial (the caller reboots).
+kernel_pending_trial() {
+    km=$(kmodel); drv=$(kdriver); pd="$ROOT/usr/lib/arca/kernel-$km"
+    [ "$drv" = rpi ] && [ -f "$pd/KERNEL" ] && [ -f "$TRIAL/selftest.keep" ] || return 1
+    krel=$(head -n 1 "$pd/KERNEL")
+    case "$krel" in ""|*[!A-Za-z0-9._+-]*) return 1 ;; esac
+    [ -d "$ROOT/lib/modules/$krel" ] || return 1
+    fp=$(cd "$pd" && find . -type f | LC_ALL=C sort | while read -r f; do md5sum "$f"; done | md5sum | cut -c1-32)
+    if [ -f "$TRIAL/bad-kernel" ] && [ "$(cat "$TRIAL/bad-kernel")" = "$fp" ]; then return 1; fi
+    if "kdrv_${drv}_same" "$pd"; then return 1; fi
+    "kdrv_${drv}_check" "$pd" || { echo "arca-update: the rootfs kernel part is not applied" >&2; return 1; }
+    mkdir -p "$TRIAL"; : > "$TRIAL/shadowed.list"; : > "$TRIAL/added.list"
+    mv "$TRIAL/selftest.keep" "$TRIAL/selftest.sh"
+    if [ -f "$APPLIED" ]; then cp "$APPLIED" "$TRIAL/applied.old"; fi
+    if ls "$DEVDIR"/snd/pcmC* >/dev/null 2>&1; then echo yes; else echo no; fi > "$TRIAL/had-sound"
+    if ls "$DEVDIR"/input/event* >/dev/null 2>&1; then echo yes; else echo no; fi > "$TRIAL/had-input"
+    kplan=$("kdrv_${drv}_plan"); IFS=" " read -r k1 k2 k3 <<EOP
+$kplan
+EOP
+    { echo "$krel" > "$TRIAL/kernel.release"; echo "$drv" > "$TRIAL/kernel.driver"; echo "$km" > "$TRIAL/kernel.model"; echo "$k1" > "$TRIAL/kernel.old"
+      echo "$k2" > "$TRIAL/kernel.slot"; echo "$k3" > "$TRIAL/kernel.migrate"; $UNAME -r > "$TRIAL/kernel.oldrelease"; echo "$fp" > "$TRIAL/kernel.fp"; } \
+        || { trial_clear; return 1; }
+    echo 0 > "$TRIAL/boots"
+    trial_set installing "kernel being installed"
+    if ! "kdrv_${drv}_stage" "$pd" || ! "kdrv_${drv}_arm"; then
+        kernel_revert; trial_clear; trial_set kept "update kept"; return 1
+    fi
+    trial_set pending "new kernel staged: waiting for the trial boot"
+    setstate rebooting "update kept, restarting into the new kernel"
+    return 0
 }
 
 cmd_revert() {
@@ -528,6 +577,30 @@ cmd_run() {
     fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
+    # Hand over: everything above is the RUNNING script's job (its keys, its code). What is applied is decided by the asset's own copy of
+    # this script when it declares the capability and differs from the running one (an old installed updater must not decide for a new asset).
+    nx="$WORK/stage/root/usr/sbin/arca-update"
+    if [ -z "${ARCA_UPDATE_HANDOFF:-}" ] && [ -f "$nx" ] && ! cmp -s "$nx" "$0" && grep -q '^# arca-update-handoff: 1$' "$nx"; then
+        setstate applying "handing over to the update's own installer"
+        ARCA_UPDATE_HANDOFF=1; export ARCA_UPDATE_HANDOFF
+        exec sh "$nx" apply
+    fi
+    apply_stage
+}
+
+# cmd_apply (internal): the second half of `run`, executed by the staged script after the running one verified the asset. Only the
+# process that took the lock (exec keeps its pid) and left the verified stage may apply; it never downloads or checks signatures.
+cmd_apply() {
+    if [ -z "${ARCA_UPDATE_HANDOFF:-}" ] || [ "$(cat "$STATE_DIR/lock/pid" 2>/dev/null)" != "$$" ] \
+        || [ ! -f "$WORK/stage/update/MANIFEST.md5" ] || [ ! -f "$WORK/asset.sig" ]; then
+        echo "arca-update: apply is internal to run" >&2; exit 2
+    fi
+    trap 'rm -rf "$STATE_DIR/lock"' EXIT
+    ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
+    apply_stage
+}
+
+apply_stage() {
     # kernel part: only this model's part counts; the other parts' modules are never installed. The part is applied when its release
     # differs from the running one OR its boot files (kernel, dtbs, overlays, command line, config.txt) differ from the committed
     # ones (kdrv_<drv>_same); it is dropped (apps-only update) only when both are the same, or when the boot chain's driver refuses it.
@@ -544,10 +617,10 @@ cmd_run() {
     done
     kneed=no
     if [ -n "$krel" ]; then
-        if [ "$krel" != "$($UNAME -r)" ] || ! "kdrv_${kdrv}_same" "$WORK/stage"; then kneed=yes; fi
+        if [ "$krel" != "$($UNAME -r)" ] || ! "kdrv_${kdrv}_same" "$WORK/stage/update/kernel-$km"; then kneed=yes; fi
     fi
     if [ "$kneed" = yes ]; then
-        if "kdrv_${kdrv}_check" "$WORK/stage"; then
+        if "kdrv_${kdrv}_check" "$WORK/stage/update/kernel-$km"; then
             KPART=yes
         else
             echo "arca-update: kernel part skipped, applying the apps only" >&2
@@ -580,7 +653,7 @@ EOP
     echo 0 > "$TRIAL/boots"
     trial_set installing "update being installed"
     if [ "$KPART" = yes ]; then
-        "kdrv_${kdrv}_stage" "$WORK/stage" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot write the kernel slot, the update was undone: re-run it" 8; }
+        "kdrv_${kdrv}_stage" "$WORK/stage/update/kernel-$km" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot write the kernel slot, the update was undone: re-run it" 8; }
     fi
     if [ -d "$WORK/stage/root" ]; then
         ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) \
@@ -622,6 +695,7 @@ case "$CMD" in
     status) cmd_status ;;
     run) cmd_run ;;
     scan) cmd_scan ;;
+    apply) cmd_apply ;;
     boot) mkdir -p "$STATE_DIR"; cmd_boot ;;
     trialtest) cmd_trialtest ;;
     keep) cmd_keep ;;
