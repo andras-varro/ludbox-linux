@@ -667,6 +667,8 @@ ScummVM went from 80 % to 32 % CPU using these; the VNC client independently reu
 `sizeof(long) == 4` and `time_t` is 32 bits on every armhf board we build for (RW20, BeagleBone, Pi 3; a 32-bit Pi OS image).
 Never compute `(now.tv_sec - epoch_0) * 1000000L`: it overflows. Baseline timers to *current* time, not epoch zero.
 
+⚠️ **BusyBox `wc -c` on the Pi's 32-bit system silently wraps at 4 GB**: a larger file or stream is reported modulo 2^32, with no error and exit 0 (measured by the operator on a Pi unit, 2026-12-06; the wrap misled a series of size measurements). Never size anything that can pass 4 GB (an image, a backup archive, a `dd` stream) with `wc -c` on a unit; measure it on the host, or cross-check a device-side size against a second method (`stat -c %s`, `du`) [unverified that those two are exempt].
+
 ---
 
 ## 7. Kernel policy
