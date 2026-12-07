@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# arca_sshkeys_test.sh — regression for rootfs/board/arca/overlay/etc/init.d/sshkeys, the boot
+# arca_sshkeys_test.sh — regression for device-files/sshkeys, the boot
 # import of SSH keys left on the FAT boot partition (p1) by a PC, for a card with no screen.
 #
 #   A  import: the keys of p1's authorized_keys land in root's ~/.ssh/authorized_keys, a key
@@ -25,7 +25,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-KEYS="$REPO_DIR/rootfs/board/arca/overlay/etc/init.d/sshkeys"
+KEYS="$REPO_DIR/device-files/sshkeys"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 PASS=0

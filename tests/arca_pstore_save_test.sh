@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# arca_pstore_save_test.sh — regression for rootfs/board/arca/overlay/etc/init.d/pstore-save, the boot
+# arca_pstore_save_test.sh — regression for device-files/pstore-save, the boot
 # copy of the previous boot's pstore (ramoops) crash record to the log partition.
 #
 #   A  records present: each is copied under pstore-<time>-<name> with its content, then removed from pstore
@@ -19,7 +19,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-SAVE="$REPO_DIR/rootfs/board/arca/overlay/etc/init.d/pstore-save"
+SAVE="$REPO_DIR/device-files/pstore-save"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 PASS=0

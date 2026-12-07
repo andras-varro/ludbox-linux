@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# arca_clockkeep_test.sh — regression for rootfs/board/arca/overlay/etc/init.d/clockkeep, the saved
+# arca_clockkeep_test.sh — regression for device-files/clockkeep, the saved
 # clock that stands in for a missing RTC (a Raspberry Pi starts at 1970 every boot otherwise).
 #
 #   A  start restores the saved time when it is later than the clock; a saved time that is equal,
@@ -22,7 +22,7 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-CK="$REPO_DIR/rootfs/board/arca/overlay/etc/init.d/clockkeep"
+CK="$REPO_DIR/device-files/clockkeep"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 PASS=0
