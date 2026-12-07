@@ -327,8 +327,8 @@ Full detail, measurements and the flags each component uses:
   `-mfpu=neon`, libpng needs `-DPNG_ARM_NEON_OPT=0`.
 - **No `SCHED_RR` audio thread.** On the RW20's single 600 MHz core an RT audio thread starves the main thread
   and you get a black screen.
-- **The RW20's DSS overlay scaler is deliberately unused** (operator ruling): apps draw to `fb0`.
-  [`boards/rw20/SYSTEM.md#operator-facing`](boards/rw20/SYSTEM.md#operator-facing).
+- **The RW20's DSS overlay scaler is deliberately unused** (operator ruling): native apps draw to `fb0`; the retro frontend is the one exception (`video=overlay`).
+  [`boards/rw20/SYSTEM.md#the-dss-overlay-scaler-is-deliberately-unused`](boards/rw20/SYSTEM.md#the-dss-overlay-scaler-is-deliberately-unused).
 - Before optimising a software renderer, read
   `SYSTEM_ANALYSIS.md#65-software-rendering-techniques-that-paid-off`.
 
