@@ -13,6 +13,7 @@
 #include "cp_ui.h"
 #include "cp_exec.h"
 #include "update_parse.h"
+#include "../common/board.h"
 #include "../common/common.h"
 #include "../common/product.h"
 
@@ -231,7 +232,11 @@ static CpPageResult update_input(Config *cfg, int tx, int ty, bool touching, uin
     btn_install.disabled = running() || avail != 1;
     if (button_update(&btn_check, tx, ty, touching, now)) { start_check(); act = CP_PAGE_REDRAW; }
     if (button_update(&btn_install, tx, ty, touching, now)) {
-        cp_confirm("INSTALL UPDATE", "THE UNIT RESTARTS\nWHEN IT IS DONE", "INSTALL", confirmed_install);
+        /* Pi: an update that carries a kernel installs the image's config.txt whole */
+        cp_confirm("INSTALL UPDATE",
+                   board_profile() == BOARD_RPI4 ? "THE UNIT RESTARTS WHEN DONE\nEDITS TO CONFIG.TXT ARE LOST"
+                                                 : "THE UNIT RESTARTS\nWHEN IT IS DONE",
+                   "INSTALL", confirmed_install);
         return CP_PAGE_IDLE;
     }
     if (button_take_dirty()) act = CP_PAGE_REDRAW;
