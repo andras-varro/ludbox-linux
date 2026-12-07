@@ -5,7 +5,7 @@
 # source the library), so a pattern changed in one and not the other makes the release builder produce an asset
 # the device refuses, or accept one it should not. Host-only, no root, no device.
 #
-#   wsl.exe -e bash -lc "cd /mnt/c/work/roomwizard && ./tests/arca_payload_test.sh"
+#   ./tests/arca_payload_test.sh            (from the repo root; in WSL on a Windows host)
 #
 # PAYLOAD_LIB=<path> and ARCA_UPDATE_SCRIPT=<path> grade other copies (the sabotage runs use them).
 
