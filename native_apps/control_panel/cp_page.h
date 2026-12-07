@@ -137,6 +137,7 @@ extern const CpPage cp_backup_page;    /* backup_page.c */
 extern const CpPage cp_wifi_page;      /* wifi_page.c */
 extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_update_page;    /* update_page.c */
+extern const CpPage cp_customization_page; /* customization_page.c */
 
 /* The Audio page's OUT setting, for another page that offers a shortcut to it
  * (the Bluetooth page's USE FOR AUDIO).  One writer: cp_audio_set_output()

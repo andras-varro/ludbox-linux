@@ -109,6 +109,7 @@ typedef enum {
 static const CpPage *const all_home_pages[] = {
     &cp_audio_page,
     &cp_display_page,
+    &cp_customization_page,
     &cp_led_page,
     &cp_usb_page,
     &cp_bluetooth_page,
