@@ -58,6 +58,14 @@
 #define MAX_APPS        24
 #define APPS_DIR        "/opt/arca/apps"
 
+/* Folder mode (`--folder DIR TITLE`): the same home over another manifest
+ * directory, started as a child of the home.  Leaving it (the X, Back, Start)
+ * exits back to the home instead of opening the power dialog. */
+static const char *apps_dir = APPS_DIR;
+static const char *folder_title;   /* NULL on the home */
+
+static volatile sig_atomic_t quit_flag = 0;
+
 /* Post-launch cooldown: ignore ALL input (gamepad, touch, mouse) for this
  * many milliseconds after returning from a child process.  This prevents
  * auto-relaunch caused by stale/repeat key events, resistive touch noise,
@@ -274,17 +282,18 @@ static int scan_apps(Launcher *l) {
     free_icons(l);
     l->app_count = 0;
 
-    DIR *dir = opendir(APPS_DIR);
+    DIR *dir = opendir(apps_dir);
     if (!dir) {
-        LOG_WARN(&l->logger, "Cannot open %s", APPS_DIR);
+        LOG_WARN(&l->logger, "Cannot open %s", apps_dir);
         l->total_pages = 1;
         return 0;
     }
 
     /* The hidden-apps list (hidden_apps.h): manifests the user switched off on
      * the Control Panel's Apps page.  Read here, on every scan, so a change made
-     * in a child shows when it exits (launch_app rescans) with no restart. */
-    char *hidden = hidden_apps_load(HIDDEN_APPS_PATH);
+     * in a child shows when it exits (launch_app rescans) with no restart.  It
+     * names home manifests only, so a folder does not read it. */
+    char *hidden = folder_title ? NULL : hidden_apps_load(HIDDEN_APPS_PATH);
 
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL && l->app_count < MAX_APPS) {
@@ -299,7 +308,7 @@ static int scan_apps(Launcher *l) {
         }
 
         char path[512];
-        snprintf(path, sizeof(path), "%s/%s", APPS_DIR, name);
+        snprintf(path, sizeof(path), "%s/%s", apps_dir, name);
 
         AppEntry app;
         if (load_manifest(path, &app) == 0) {
@@ -343,12 +352,14 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
                         app->icon_color, false);
 }
 
-/* The title bar text (customization.h): the operator's launcher_title, else the
- * product name.  Read at start and again whenever an app returns, so a change made
- * in the Control Panel shows without restarting the launcher.  The bar holds
- * l->title, a copy that only this function writes. */
+/* The title bar text: a folder's own title; on the home the operator's
+ * launcher_title (customization.h), else the product name.  Read at start and
+ * again whenever an app returns, so a change made in the Control Panel shows
+ * without restarting the launcher.  The bar holds l->title, a copy that only
+ * this function writes. */
 static void refresh_title(Launcher *l) {
-    snprintf(l->title, sizeof(l->title), "%s", customization_launcher_title());
+    snprintf(l->title, sizeof(l->title), "%s",
+             folder_title ? folder_title : customization_launcher_title());
     l->bar.title = l->title;
     l->needs_redraw = true;
 }
@@ -378,7 +389,10 @@ static void draw_launcher(Launcher *l) {
     }
 
     /* Empty-state message */
-    if (l->app_count == 0) {
+    if (l->app_count == 0 && folder_title) {
+        text_draw_centered(&l->fb, l->fb.width / 2, 220,
+                           "This folder is empty", RGB(150, 150, 150), 3);
+    } else if (l->app_count == 0) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "No apps installed", RGB(150, 150, 150), 3);
         text_draw_centered(&l->fb, l->fb.width / 2, 260,
@@ -455,6 +469,15 @@ static void open_power_dialog(void) {
     modal_dialog_show(&power_dialog);
 }
 
+/* Leaving the home is the power dialog; leaving a folder returns to the home. */
+static void leave_home(void) {
+    if (folder_title) {
+        quit_flag = 1;
+    } else {
+        open_power_dialog();
+    }
+}
+
 /* The ring and the selection are icon_grid_focus_frame()'s, the model the
  * Control Panel home uses too; touch_press is this frame's real press.
  *  Returns:  >= 0  app index to launch
@@ -467,12 +490,12 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
     /* The bar (message, X) is a pane: LB/RB/Tab/Shift+Tab switch to it and
      * back, and B/Esc/Select on it return to the grid.  On the grid BACK
      * (Select / Backspace) and PAUSE (Start / Escape) mean "leave" in every
-     * app; here leaving is the power dialog, as the X is. */
+     * app; here leaving is leave_home(), as the X is. */
     bool leave = b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed;
     bool in_bar = l->focus.shown && l->focus.sel < -1;
     bool bar_back = in_bar && (leave || b[BTN_ID_CANCEL].pressed);
     if (leave && !bar_back) {
-        open_power_dialog();
+        leave_home();
         return -1;
     }
 
@@ -491,7 +514,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
                                     l->msg != NULL, pane, bar_back, fresh);
     if (act == ICON_GRID_NAV_MSG) return TOUCH_MESSAGE;   /* as a tap on it */
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
-        open_power_dialog();
+        leave_home();
         return -1;
     }
     return act >= 0 && act < l->app_count ? act : -1;
@@ -757,7 +780,6 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
 /* ════════════════════════════════════════════════════════════════════════ */
 
 /* Graceful SIGTERM handling for clean shutdown from init script */
-static volatile sig_atomic_t quit_flag = 0;
 static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
 
 int main(int argc, char *argv[]) {
@@ -776,14 +798,24 @@ int main(int argc, char *argv[]) {
     const char *touch_dev = "/dev/input/touchscreen0";
     if (argc > 1) fb_dev    = argv[1];
     if (argc > 2) touch_dev = argv[2];
+    if (argc > 3) {
+        if (argc != 6 || strcmp(argv[3], "--folder") != 0 || argv[4][0] != '/' || !argv[5][0]) {
+            fprintf(stderr, "usage: app_launcher [FB [TOUCH [--folder DIR TITLE]]]\n");
+            return 2;
+        }
+        apps_dir = argv[4];
+        folder_title = argv[5];
+    }
 
     printf("%s App Launcher\n", product_name());
     printf("=======================\n");
 
-    /* Singleton guard — exit immediately if another instance is running */
-    int lock_fd = acquire_instance_lock("app_launcher");
+    /* Singleton guard — exit immediately if another instance is running.  A
+     * folder runs under the home, so it holds a lock of its own. */
+    const char *instance = folder_title ? "app_folder" : "app_launcher";
+    int lock_fd = acquire_instance_lock(instance);
     if (lock_fd < 0) {
-        fprintf(stderr, "app_launcher: another instance is already running\n");
+        fprintf(stderr, "%s: another instance is already running\n", instance);
         return 1;
     }
 
@@ -794,7 +826,7 @@ int main(int argc, char *argv[]) {
     memset(&launcher, 0, sizeof(launcher));
 
     /* Initialize logger */
-    logger_init(&launcher.logger, "app_launcher", LOG_LEVEL_INFO, true);
+    logger_init(&launcher.logger, instance, LOG_LEVEL_INFO, true);
 
     /* Turn off LEDs — they stay yellow after boot from the firmware */
     hw_leds_off();
@@ -828,7 +860,7 @@ int main(int argc, char *argv[]) {
     memset(&launcher.input, 0, sizeof(launcher.input));
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
-    top_bar_init(&launcher.bar, false, true);   /* no back: the exit X opens the power dialog */
+    top_bar_init(&launcher.bar, false, true);   /* no back: the exit X is leave_home() */
     refresh_title(&launcher);
     launcher.needs_redraw = true;  /* Force initial frame draw */
 
@@ -845,7 +877,7 @@ int main(int argc, char *argv[]) {
     {
         static bool notice_done;
         char notice[128];
-        if (!notice_done) {
+        if (!notice_done && !folder_title) {   /* the home shows it */
             notice_done = true;
             if (update_trial_read_notice(notice, sizeof notice)) {
                 /* Deleted only when answered: a launcher killed by a rollback's
@@ -939,7 +971,7 @@ int main(int argc, char *argv[]) {
                 LOG_DEBUG(&launcher.logger, "Touch: (%d, %d)", ts.x, ts.y);
             int result = handle_touch(&launcher, &ts);
             if (result == -2) {
-                open_power_dialog();             /* with no finger on the panel */
+                leave_home();                    /* with no finger on the panel */
             } else if (result >= 0) {
                 /* Back from the child, the selection is the tile that was used. */
                 icon_grid_focus_land(&grid, &launcher.focus,

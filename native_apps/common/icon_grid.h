@@ -20,6 +20,7 @@
 #include "ui_focus.h"
 #include "touch_input.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define ICON_GRID_ICON_SIZE 96      /* icons are drawn at exactly this size */
@@ -47,10 +48,16 @@ int  icon_grid_pages(const IconGrid *g, int count);
 void icon_grid_tile_xy(const IconGrid *g, int idx_on_page, int *x, int *y);
 
 /* One tile: the 96x96 `icon` if non-NULL, otherwise a `letter_color` square
- * carrying the label's first letter; the label centred underneath. */
+ * carrying the label's first letter; the label centred underneath, cut to the
+ * tile by icon_grid_fit_label(). */
 void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
                          const char *label, const uint32_t *icon,
                          uint32_t letter_color, bool highlight);
+
+/* The label a tile `tile_w` pixels wide draws: `label` when it fits, otherwise
+ * as many whole code points as fit, without trailing spaces, followed by "...".
+ * Written to `dst`, NUL-terminated within `size` bytes; nothing when size is 0. */
+void icon_grid_fit_label(char *dst, size_t size, const char *label, int tile_w);
 
 /* The keyboard/gamepad selection ring around a tile. */
 void icon_grid_draw_selection(Framebuffer *fb, const IconGrid *g, int tx, int ty);
