@@ -309,12 +309,34 @@ kernel_reboot() {
 }
 kdrv_rw20_check() { echo "kernel updates on the RW20 are not implemented yet (U-Boot fatwrite)" >&2; return 1; }
 kdrv_none_check() { echo "no known kernel boot chain on this unit: the kernel part is not applied" >&2; return 1; }
+# kdrv_<drv>_same STAGE: 0 when the committed boot state already holds exactly what the part would stage (rpi: the committed slot's kernel,
+# dtbs, overlays, command line and config.body, file for file; a flat layout is never the same), 1 otherwise. rw20 and none refuse a part anyway.
+kdrv_rw20_same() { return 0; }
+kdrv_none_same() { return 0; }
+kdrv_rpi_same() {
+    m=$(kmodel); pd="$1/update/kernel-$m"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
+    kopen || return 1
+    cur=$(krpi_prefix "$BD/config.txt"); rc=1
+    if [ -n "$cur" ] && [ -d "$BD/slot-$cur" ]; then
+        d="$BD/slot-$cur"; cn=$(krpi_cmdname "$m"); rc=0
+        cmp -s "$pd/zImage" "$d/$kn" || rc=1
+        for f in "$pd"/dtb/*.dtb; do cmp -s "$f" "$d/${f##*/}" || rc=1; done
+        [ "$(cd "$pd/dtb" && find . -name "*.dtb" | sort)" = "$(cd "$d" && find . -name "*.dtb" | sort)" ] || rc=1
+        if [ -d "$pd/overlays" ]; then
+            [ "$(cd "$pd/overlays" && find . -type f | sort)" = "$(cd "$d/overlays" 2>/dev/null && find . -type f | sort)" ] || rc=1
+            for f in $(cd "$pd/overlays" && find . -type f); do cmp -s "$pd/overlays/$f" "$d/overlays/$f" || rc=1; done
+        elif [ -d "$d/overlays" ]; then rc=1; fi
+        krpi_cmdline "$d/$cn" "$pd/args" "$cur" | cmp -s - "$d/$cn" || rc=1
+        if [ -s "$pd/config.txt" ]; then cmp -s "$pd/config.txt" "$d/config.body" || rc=1; fi
+    fi
+    kclose; return $rc
+}
 
 # kernel_revert / kernel_commit / kernel_cleanup_old: no-ops when this trial has no kernel part.
 kernel_revert() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
     "kdrv_$(krecord driver)_revert"
-    r=$(krecord release); [ -n "$r" ] && rm -rf "${ROOT:?}/lib/modules/$r"
+    r=$(krecord release); o=$(krecord oldrelease); [ -n "$r" ] && [ "$r" != "$o" ] && rm -rf "${ROOT:?}/lib/modules/$r"
     return 0
 }
 kernel_commit() { [ -f "$TRIAL/kernel.slot" ] || return 0; "kdrv_$(krecord driver)_commit"; }
@@ -506,8 +528,9 @@ cmd_run() {
     fi
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
 
-    # kernel part: only this model's part counts; the other parts' modules are never installed. The part is dropped (apps-only
-    # update) when its release is the running one or the boot chain's driver refuses it.
+    # kernel part: only this model's part counts; the other parts' modules are never installed. The part is applied when its release
+    # differs from the running one OR its boot files (kernel, dtbs, overlays, command line, config.txt) differ from the committed
+    # ones (kdrv_<drv>_same); it is dropped (apps-only update) only when both are the same, or when the boot chain's driver refuses it.
     KPART=no; km=$(kmodel); kdrv=$(kdriver); krel=""
     if [ "$km" != none ] && [ -f "$WORK/stage/update/kernel-$km/KERNEL" ]; then
         krel=$(head -n 1 "$WORK/stage/update/kernel-$km/KERNEL")
@@ -519,7 +542,11 @@ cmd_run() {
         case "$r" in ""|*[!A-Za-z0-9._+-]*) fail "refused: bad kernel release string in the asset" 6 ;; esac
         [ "$r" = "$krel" ] || rm -rf "${WORK:?}/stage/root/lib/modules/$r"
     done
-    if [ -n "$krel" ] && [ "$krel" != "$($UNAME -r)" ]; then
+    kneed=no
+    if [ -n "$krel" ]; then
+        if [ "$krel" != "$($UNAME -r)" ] || ! "kdrv_${kdrv}_same" "$WORK/stage"; then kneed=yes; fi
+    fi
+    if [ "$kneed" = yes ]; then
         if "kdrv_${kdrv}_check" "$WORK/stage"; then
             KPART=yes
         else

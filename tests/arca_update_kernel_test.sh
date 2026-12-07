@@ -78,6 +78,16 @@ nouboot() { for f in slot try tried zImage zImage-a zImage-b dtb-a dtb-b u-boot.
 # untouched LABEL: the run left p1 as it was, the apps updated, no kernel part, a plain reboot
 untouched() { p1sum p1.after; [ "$rc" -eq 0 ] && cmp -s "$T/p1.before" "$T/p1.after" && [ "$(cat "$T/inst/opt/x/file")" = new ] && [ ! -e "$T/trial/kernel.slot" ] && [ ! -e "$T/trybooted" ]; ok $? "$1"; }
 
+# mksame: make the committed slot a (fresh slot) hold exactly the files the staged part $A/update/kernel-$KM would write
+mksame() {
+    pd="$A/update/kernel-$KM"; d="$T/p1/slot-a"; rm -rf "$d"; mkdir -p "$d"
+    cp "$pd/zImage" "$d/$(kname)"; cp "$pd"/dtb/*.dtb "$d/"; if [ -d "$pd/overlays" ]; then cp -r "$pd/overlays" "$d/overlays"; fi
+    if [ -s "$pd/config.txt" ]; then cp "$pd/config.txt" "$d/config.body"; fi
+    if [ -f "$pd/args" ]; then echo "console=tty1 quiet u4slot=a" > "$d/$(cname)"; else echo "console=tty1 u4slot=a" > "$d/$(cname)"; fi
+}
+# applied: the run staged a candidate slot, armed tryboot.txt and wrote the kernel records
+applied() { [ -f "$T/trial/kernel.slot" ] && [ -e "$T/p1/tryboot.txt" ] && [ -d "$T/p1/slot-$(cat "$T/trial/kernel.slot")" ] && [ -e "$T/trybooted" ]; }
+
 for KM in rpi3 rpi4; do
   K=$(rel arca2); K3=$(rel arca3); L="$KM"; if [ $KM = rpi3 ]; then OM=rpi4; else OM=rpi3; fi
   # (n) first kernel update from the root layout: slot a staged, tryboot.txt last, config.txt and the root kernel untouched
@@ -139,10 +149,35 @@ for KM in rpi3 rpi4; do
   rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; run keep >/dev/null 2>&1
   rm -rf "$T/trial"; cp -r "$T/trial.snap" "$T/trial"; echo 6.12.61 > "$T/uname"; echo "console=tty1" > "$T/cmdline"; run boot >/dev/null 2>&1
   [ "$(tstate)" = reverted ] && cmp -s "$T/p1/config.txt" "$T/cfg.before" && [ ! -e "$T/p1/slot-a" ]; ok $? "$L b5: keep twice (crash, retry) then revert restores the original config.txt byte for byte (old=root)"
-  # (d) same release as the running one: p1 untouched, apps still update
-  mkasset arca2; mksig s3$KM; fresh slot; echo "$K" > "$T/uname"; p1sum p1.before
+  # (d) same release as the running one AND identical boot files: p1 untouched, apps still update
+  BODY=1 mkasset arca2; mksig s3$KM; fresh slot; echo "$K" > "$T/uname"; mksame; p1sum p1.before
   run run >/dev/null 2>&1; p1sum p1.after
-  cmp -s "$T/p1.before" "$T/p1.after" && [ "$(tstate)" = pending ] && [ "$(cat "$T/inst/opt/x/file")" = new ]; ok $? "$L d: a kernel release equal to the running one leaves p1 untouched, apps still update"
+  cmp -s "$T/p1.before" "$T/p1.after" && [ "$(tstate)" = pending ] && [ "$(cat "$T/inst/opt/x/file")" = new ] && [ ! -e "$T/trial/kernel.slot" ] && [ ! -e "$T/trybooted" ]; ok $? "$L d: same release and identical boot files leave p1 untouched, apps still update"
+  # (s1) same release, committed slot present, the part's config.txt differs: the kernel part is applied
+  BODY=1 mkasset arca2; mksig s4$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo 'dtoverlay=old' >> "$T/p1/slot-a/config.body"; p1sum p1.before
+  run run >/dev/null 2>&1; applied
+  ok $? "$L s1: same release, config.txt differs: the kernel part is applied (slot b staged, tryboot.txt armed, records written)"
+  # (s2) same release, config identical, one dtb or one overlay differs: applied
+  BODY=1 mkasset arca2; mksig s5$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo changed > "$T/p1/slot-a/bcm2711-rpi-400.dtb"; [ $KM = rpi3 ] && echo changed > "$T/p1/slot-a/bcm2710-rpi-3-b.dtb"
+  run run >/dev/null 2>&1; applied; ok $? "$L s2: same release, a dtb differs: applied"
+  if [ $KM = rpi4 ]; then BODY=1 mkasset arca2; mksig s6$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo changed > "$T/p1/slot-a/overlays/x.dtbo"
+    run run >/dev/null 2>&1; applied; ok $? "$L s2: same release, an overlay differs: applied"
+    BODY=1 mkasset arca2; mksig s7$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo extra > "$T/p1/slot-a/overlays/extra.dtbo"
+    run run >/dev/null 2>&1; applied; ok $? "$L s2: same release, an extra overlay on p1: applied"; fi
+  # (s3) same release, flat p1 layout (no os_prefix): applied, the migration path
+  BODY=1 mkasset arca2; mksig s8$KM; fresh root; echo "$K" > "$T/uname"
+  run run >/dev/null 2>&1; applied; ok $? "$L s3: same release, flat p1 layout: applied (migration to slot a)"
+  # (s4) full trial of s1: the trial boot has the SAME uname -r; keep commits the new body, the running modules stay
+  BODY=1 mkasset arca2; mksig s9$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo 'dtoverlay=old' >> "$T/p1/slot-a/config.body"
+  mkdir -p "$T/inst/lib/modules/$K"; echo mod-run > "$T/inst/lib/modules/$K/modules.dep"
+  run run >/dev/null 2>&1; echo "console=tty1 u4slot=b" > "$T/cmdline"; run boot >/dev/null 2>&1; grep -q trialtest "$T/spawned"; ok $? "$L s4: the trial boot of the same release is recognised by the slot"
+  run trialtest >/dev/null 2>&1; run keep >/dev/null 2>&1
+  [ "$(cat "$T/p1/config.txt")" = "$(printf 'os_prefix=slot-b/\n%s' "$BODYX")" ] && [ ! -e "$T/p1/tryboot.txt" ] && [ "$(tstate)" = kept ] && [ -f "$T/inst/lib/modules/$K/modules.dep" ] && [ ! -e "$T/p1/slot-a" ]; ok $? "$L s4: keep commits the new config.txt and slot b, the modules of the shared release are not deleted"
+  # (s5) revert of a same-release trial must not delete the running release's modules
+  BODY=1 mkasset arca2; mksig s10$KM; fresh slot; echo "$K" > "$T/uname"; mksame; echo 'dtoverlay=old' >> "$T/p1/slot-a/config.body"
+  mkdir -p "$T/inst/lib/modules/$K"; echo mod-run > "$T/inst/lib/modules/$K/modules.dep"
+  run run >/dev/null 2>&1; run revert >/dev/null 2>&1
+  [ ! -e "$T/p1/slot-b" ] && [ ! -e "$T/p1/tryboot.txt" ] && [ -f "$T/inst/lib/modules/$K/modules.dep" ]; ok $? "$L s5: revert of a same-release trial keeps the running modules"
   # (o) the other model's part only: apps-only, nothing of it installed
   ONLY=$OM mkasset arca2; mksig o1$KM; fresh root; p1sum p1.before; run run >"$T/out" 2>&1; rc=$?
   [ ! -d "$T/inst/lib/modules/$(rel arca2 $OM)" ]; ok $? "$L o: an asset with only the $OM part installs none of its modules"
