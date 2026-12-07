@@ -89,7 +89,7 @@ grow() {
     fi
     fs=$((blocks << (lsz + 1)))   # 1 KiB << lsz is 2 << lsz sectors
     if [ $((psize - fs)) -ge $((2 << lsz)) ]; then
-        echo "growroot: growing the filesystem from $((fs / 2048)) to $((psize / 2048)) MiB"
+        echo "growroot: growing the filesystem from $((fs / 2048)) to $((psize / 2048)) MiB; this can take minutes, do not power off"
         "$RESIZE2FS" "$pdev" > /dev/null 2>&1 || echo "growroot: resize2fs failed" >&2
     fi
     return 0

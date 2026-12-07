@@ -210,6 +210,9 @@ void two_finger_hint_draw(Framebuffer *fb, uint32_t shown_ms, bool has_touch);
 // Uppercase src into dest and cut it with "..." to fit max_width pixels
 // (<= 0: no width limit) and dest_size bytes.  Always NUL-terminated within
 // dest_size; writes nothing when dest_size is 0.
+// Cut src to max_width px with "..." in the MIDDLE (start and end kept), case
+// kept (<= 0: no width limit).  Always NUL-terminated within dest_size.
+void text_fit_mid(char *dest, size_t dest_size, const char *src, int max_width, int scale);
 void text_truncate(char *dest, size_t dest_size, const char *src,
                    int max_width, int scale);
 

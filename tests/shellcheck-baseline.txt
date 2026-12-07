@@ -1,3 +1,4 @@
+# shellcheck-version: 0.7.0
 browser_games/compile_servlet.sh SC2034 1
 browser_games/compile_servlet.sh SC2086 1
 deploy-all.sh SC2207 1

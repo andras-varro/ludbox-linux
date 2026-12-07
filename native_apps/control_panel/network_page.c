@@ -13,12 +13,14 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "../common/common.h"
+#include "network_fmt.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,8 +33,9 @@
 typedef struct {
     char name[20];
     char state[20];      /* operstate, upper-cased: UP, DOWN, UNKNOWN, ... */
-    char ip[20];         /* first IPv4 address, or "NO IPV4" */
+    char ip[32];         /* first IPv4 address (+ " LINK-LOCAL" for 169.254/16), or "NO IPV4" */
     char mac[24];
+    uint32_t addr;       /* the address in ip, host order */
 } NetIface;
 
 /* One reading.  Zeroed before every fill, so two readings of the same network
@@ -58,6 +61,7 @@ static int cmp_iface(const void *a, const void *b) {
 /* The default route's gateway and device, from /proc/net/route. */
 static void read_gateway(NetReading *r) {
     snprintf(r->gateway, sizeof(r->gateway), "NONE");
+    char onlink[16] = "";
     FILE *f = fopen("/proc/net/route", "r");
     if (!f) return;
     char line[256];
@@ -67,14 +71,18 @@ static void read_gateway(NetReading *r) {
             unsigned long dest, gateway;
             if (sscanf(line, "%31s %lx %lx", iface, &dest, &gateway) != 3 || dest != 0)
                 continue;
-            struct in_addr addr;
-            char ip[INET_ADDRSTRLEN];
-            addr.s_addr = (in_addr_t)gateway;
-            inet_ntop(AF_INET, &addr, ip, sizeof(ip));
-            snprintf(r->gateway, sizeof(r->gateway), "%s (%.15s)", ip, iface);   /* IFNAMSIZ - 1 */
+            /* The file prints the network-order address as a host-endian hex word. */
+            uint32_t gw = ntohl((uint32_t)gateway);
+            if (gw == 0) {                       /* on-link (zeroconf): not a gateway; keep looking */
+                if (!onlink[0]) snprintf(onlink, sizeof(onlink), "%.15s", iface);
+                continue;
+            }
+            net_format_gateway(r->gateway, sizeof(r->gateway), gw, iface);
             break;
         }
     }
+    if (strcmp(r->gateway, "NONE") == 0 && onlink[0])
+        net_format_gateway(r->gateway, sizeof(r->gateway), 0, onlink);
     fclose(f);
 }
 
@@ -129,10 +137,13 @@ static void read_ifaces(NetReading *r) {
         if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
         for (int i = 0; i < r->iface_count; i++) {
             NetIface *it = &r->ifaces[i];
-            if (strcmp(it->name, ifa->ifa_name) != 0 || strcmp(it->ip, "NO IPV4") != 0)
+            if (!net_label_is_iface(ifa->ifa_name, it->name)) continue;
+            uint32_t a = ntohl(((struct sockaddr_in *)ifa->ifa_addr)->sin_addr.s_addr);
+            /* First address wins, except that a routable one replaces a link-local one. */
+            if (strcmp(it->ip, "NO IPV4") != 0 && !(net_is_link_local(it->addr) && !net_is_link_local(a)))
                 continue;
-            inet_ntop(AF_INET, &((struct sockaddr_in *)ifa->ifa_addr)->sin_addr,
-                      it->ip, sizeof(it->ip));
+            it->addr = a;
+            net_format_ip(it->ip, sizeof(it->ip), a);
         }
     }
     freeifaddrs(ifaddr);
@@ -216,7 +227,7 @@ static void network_page_layout(void) {
             vals[nv++] = net.ifaces[i].ip;
             vals[nv++] = net.ifaces[i].mac;
         }
-        vals[nv++] = "255.255.255.255";
+        vals[nv++] = "169.254.255.255 LINK-LOCAL";   /* the widest an address row gets */
         vals[nv++] = "ff:ff:ff:ff:ff:ff";
         for (int i = 0; i < nv; i++) {
             if (fit_value(vals[i], value_x, 2, cut, sizeof(cut))) clipped++;

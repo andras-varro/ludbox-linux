@@ -213,9 +213,9 @@ EOT
         skipped "p3 moved" "sfdisk could not write the table"
     fi
 
-    MOVED_TABLE=$(echo "$ARCA_TABLE" | sed 's/^2 : start=147456/2 : start=147458/')
+    MOVED_TABLE=$(echo "$ARCA_TABLE" | sed 's/^2 : start=147456/2 : start=147454/')
     if build_table "$TMP/moved.img" "$MOVED_TABLE"; then
-        expect_disk no "$TMP/moved.img" "p2 start moved by 2 sectors is rejected"
+        expect_disk no "$TMP/moved.img" "p2 start moved by -2 sectors is rejected"
     else
         skipped "p2 moved" "sfdisk could not write the table"
     fi

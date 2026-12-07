@@ -199,7 +199,7 @@ per line (`#` lines ignored). The picker lists the playlist as one game and **hi
 
 A `.opt` file takes `key=value` and RetroArch's own `key = "value"` form; `#` starts a comment line. Option files are device data and never go in the repo.
 A key the core never sees: `retro_start=PROG.EXE`, for a core that loads by path; the frontend appends it to the content, so DOSBox Pure loads
-`GAME.ZIP#PROG.EXE` and skips its program list.
+`GAME.ZIP#PROG.EXE` and skips its program list. A program in a subfolder works too: `retro_start=DIR\PROG.EXE` loads `GAME.ZIP#DIR\PROG.EXE`.
 
 Keys that matter per core (names from each core's own option source in the pinned clone; a `.sys` `opts=` overrides a built-in default):
 

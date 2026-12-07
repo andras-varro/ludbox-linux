@@ -161,7 +161,7 @@ hint while root is locked ("bad salt" means exactly this).
    [unverified: that `.local` names resolve from Windows and macOS PCs, and a Windows
    command for copying the key without `ssh-copy-id`]
 5. Check that `ssh root@<ip>` logs in with the key, then on the SSH page choose
-   **KEY ONLY**. **OFF** closes the port instead, also across reboots.
+   **KEY ONLY**. **OFF** closes the port instead, also across reboots. With no screen (a headless Pi), put your public key on the card's boot partition (the one a PC can read) as a file named `authorized_keys`: the next boot adds it for root and renames the file `authorized_keys.imported`; then `ssh root@<ip>` works with no password.
 
 After you flash a card again, the unit has a new host key: run `ssh-keygen -R <ip>` or SSH
 refuses with a warning.

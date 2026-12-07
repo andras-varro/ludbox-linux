@@ -45,3 +45,9 @@ dtparam=watchdog=on
 # Serial console on the mini UART, GPIO 14/15 (ttyS0, cmdline.txt and /etc/inittab). The PL011 stays
 # with the on-board Bluetooth, which the kernel attaches itself (krnbt, on by default).
 enable_uart=1
+
+# Reserve RAM for ramoops (kernel/rpi4/arca.config: pstore): the previous boot's oops, panic and console tail
+# survive a warm reset, a watchdog reset included, and init.d/pstore-save copies them to the log partition.
+# Both Pis: the overlay is in the firmware overlay set and its default region is used (what it reserves, and
+# that the contents survive a watchdog reset, are unmeasured; overlays/README in the kernel out directory says).
+dtoverlay=ramoops

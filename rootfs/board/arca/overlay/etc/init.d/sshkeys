@@ -1,0 +1,71 @@
+#!/bin/sh
+# A card with no screen has no way in: root is locked and the Control Panel is where a key is
+# normally added. So the boot partition (p1, FAT, the one partition a PC can write) is the
+# hand-over point: a file `authorized_keys` at its root is appended to root's own
+# ~/.ssh/authorized_keys and renamed `authorized_keys.imported`, so a key is taken once and the
+# card does not go on advertising it. sshd is key-only by default (PermitRootLogin
+# prohibit-password), so an imported key is enough to log in.
+# Only lines that start with an OpenSSH key type and carry a key are taken (no option prefix, so
+# nothing in the file can add a forced command); a key already present is not added twice;
+# anything else in the file is ignored. Absent file, no p1 or a failed mount: silent, exit 0.
+# It never fails the boot. p1 is mounted only for this, read-write, and unmounted again.
+# The ARCA_* variables point the script at a fixture for the host test; on the unit they are unset.
+P1DEV=${ARCA_P1DEV:-/dev/mmcblk0p1}
+MNT=${ARCA_MNT:-/var/volatile/p1-keys}
+HOMEDIR=${ARCA_HOME:-/home/root}
+MOUNT=${ARCA_MOUNT:-mount}
+UMOUNT=${ARCA_UMOUNT:-umount}
+NAME=authorized_keys
+
+# import <file>: append the new keys of <file>, print how many
+import() {
+    src=$1
+    dir=$HOMEDIR/.ssh
+    dst=$dir/authorized_keys
+    mkdir -p "$dir" || return 1
+    chmod 700 "$dir"
+    [ -e "$dst" ] || : > "$dst"
+    # A last line without its newline must not swallow the first key appended.
+    if [ -s "$dst" ] && [ -n "$(tail -c 1 "$dst")" ]; then echo >> "$dst"; fi
+    n=0
+    set -f
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=$(printf '%s' "$line" | tr -d '\r')
+        # shellcheck disable=SC2086  # word splitting is the point; globbing is off (set -f)
+        set -- $line
+        case "$1" in
+            ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh.com|sk-ecdsa-sha2-nistp256@openssh.com) ;;
+            *) continue ;;
+        esac
+        [ -n "$2" ] || continue
+        grep -qF -- "$1 $2" "$dst" && continue
+        printf '%s\n' "$line" >> "$dst"
+        n=$((n + 1))
+    done < "$src"
+    chmod 600 "$dst"
+    echo "$n"
+}
+
+case "$1" in
+    start)
+        [ -e "$P1DEV" ] || exit 0
+        mkdir -p "$MNT" || exit 0
+        "$MOUNT" -t vfat -o nodev,nosuid,noexec "$P1DEV" "$MNT" 2> /dev/null || exit 0
+        if [ -f "$MNT/$NAME" ]; then
+            if cnt=$(import "$MNT/$NAME"); then
+                if mv -f "$MNT/$NAME" "$MNT/$NAME.imported"; then
+                    echo "ssh keys: $cnt imported from the boot partition"
+                else
+                    echo "sshkeys: could not rename $NAME on the boot partition" >&2
+                fi
+            else
+                echo "sshkeys: could not write $HOMEDIR/.ssh/authorized_keys" >&2
+            fi
+        fi
+        sync
+        "$UMOUNT" "$MNT" 2> /dev/null
+        ;;
+    stop|restart|reload) ;;
+    *) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 1 ;;
+esac
+exit 0

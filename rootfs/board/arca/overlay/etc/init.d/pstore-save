@@ -1,0 +1,38 @@
+#!/bin/sh
+# Keep the previous boot's crash record. With pstore and ramoops (the Pi kernel's CONFIG_PSTORE_RAM and the
+# ramoops overlay in config.txt) an oops, a panic or the kernel console tail survives a warm reset, even a
+# watchdog reset; it appears as files under /sys/fs/pstore. Copy them to the log partition with this boot's
+# time in the name, then delete them from pstore so the RAM backend does not fill (a full one stops recording).
+# A file is deleted only after its copy succeeded. A no-op when the kernel has no pstore (the RW20), when it
+# is mounted empty, or when there is nothing in it. It never fails the boot.
+# The ARCA_* variables point the script at a fixture for the host test; on the unit they are unset.
+PSTORE=${ARCA_PSTORE:-/sys/fs/pstore}
+LOGDIR=${ARCA_LOGDIR:-/home/root/log}
+MOUNT=${ARCA_MOUNT:-mount}
+
+save() {
+    [ -d "$PSTORE" ] || return 0
+    # The kernel does not mount it by itself, and a mounted one is not touched again.
+    if ! mountpoint -q "$PSTORE" 2> /dev/null; then
+        "$MOUNT" -t pstore pstore "$PSTORE" 2> /dev/null || return 0
+    fi
+    stamp=$(date +%Y%m%d-%H%M%S)
+    for f in "$PSTORE"/*; do
+        [ -f "$f" ] || continue
+        name=${f##*/}
+        mkdir -p "$LOGDIR"
+        if cp -p "$f" "$LOGDIR/pstore-$stamp-$name" 2> /dev/null; then
+            rm -f "$f"
+            echo "pstore-save: kept $name as $LOGDIR/pstore-$stamp-$name" >&2
+        else
+            echo "pstore-save: could not copy $name, left in pstore" >&2
+        fi
+    done
+}
+
+case "$1" in
+    start) save ;;
+    stop|restart|reload) ;;
+    *) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 1 ;;
+esac
+exit 0

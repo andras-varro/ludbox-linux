@@ -215,6 +215,12 @@ int touch_init(TouchInput *touch, const char *device) {
         touch->raw_max_x = abs_x.maximum;
         touch->raw_min_y = abs_y.minimum;
         touch->raw_max_y = abs_y.maximum;
+        // Seed the last-known raw position from the device, not from 0: the evdev
+        // layer drops an ABS event whose value equals the device's current one, so
+        // a first touch at the same spot as the previous process's last touch emits
+        // no ABS_X/ABS_Y at all, and the press would be read at the stale 0,0.
+        touch->last_x = abs_x.value;
+        touch->last_y = abs_y.value;
         LIB_LOG(touch_note, "Touch hardware range: X [%d..%d], Y [%d..%d]",
                abs_x.minimum, abs_x.maximum, abs_y.minimum, abs_y.maximum);
     } else {

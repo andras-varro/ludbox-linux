@@ -408,7 +408,7 @@ static int  test_vis[DISP_TEST_COUNT];    /* disp_tests[] index of each shown te
 static int  test_n;                       /* how many are shown */
 
 #define DISP_BL_LABEL        "BACKLIGHT"
-#define DISP_ROT_WIDEST      "ROTATION: 180 (NEEDS VRFB)"
+#define DISP_ROT_WIDEST      "ROTATION: 180 (UNSUPPORTED)"
 #define DISP_PORTRAIT_NOTE   "ON NEXT LAUNCH - CALIBRATE AT ROTATION 0"
 #define DISP_STEP_BTN_W      45
 #define DISP_STEP_BTN_H      30

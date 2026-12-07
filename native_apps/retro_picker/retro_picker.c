@@ -640,6 +640,21 @@ static int game_count(void *c) { (void)c; return g_ngames; }
 
 static int is_fav(const Game *g) { return rl_find(&g_fav, g_sys[g->sys].id, list_file(g)) >= 0; }
 
+/* The list draws a row's title with lv_fit(), a tail cut: two disks of one game ("... (Disk 1 of 2)",
+ * "... (Disk 2 of 2)") then show the same text.  So the title is cut here, in the middle, to the width
+ * list_view.c's draw_row() would give it (same pads, icon square, detail), and lv_fit() finds it fits. */
+static ListView g_lv;                        /* the games list (drawn in main) */
+static void title_fit(char *dst, size_t n, const char *title, const char *detail)
+{
+    int pad = fb_ui_pc(8);
+    int isz = g_lv.row_h - pad;
+    if (isz < 8) isz = 8;
+    int w = g_lv.rect.w - 2 * LV_BORDER - LV_BAR_W;
+    int tw = w - pad - isz - pad - pad;
+    if (detail && detail[0]) tw -= text_measure_width(detail, g_lv.scale) + fb_ui_pc(10);
+    text_fit_mid(dst, n, title, tw, g_lv.scale);
+}
+
 static void game_row(void *c, int i, LvRow *out)
 {
     (void)c;
@@ -648,13 +663,17 @@ static void game_row(void *c, int i, LvRow *out)
     const Game *g = &g_games[i];
     int kind = g_views[g_view].kind;
     bool star = kind != VK_FAV && is_fav(g);
-    out->title = g->title;
+    static char title[16][128];
+    int sl = slot++ % 16;
+    char *t = title[sl];
     out->glyph = LV_GLYPH_FILE;
-    if (kind == VK_SYS && !star) return;
-    char *d = detail[slot++ % 16];
+    if (kind == VK_SYS && !star) { title_fit(t, sizeof title[0], g->title, NULL); out->title = t; return; }
+    char *d = detail[sl];
     if (kind == VK_SYS) snprintf(d, 64, "*");                                  /* the system is in the title */
     else snprintf(d, 64, "%s%s", star ? "* " : "", g_sys[g->sys].name);        /* say which system */
     out->detail = d;
+    title_fit(t, sizeof title[0], g->title, d);
+    out->title = t;
 }
 
 static int         pick_count(void *c) { (void)c; return g_nviews; }
@@ -784,7 +803,6 @@ static void run_game(Dev *d, const System *s, const Game *g)
 
 static TopBar   g_bar;
 static TopPick  g_pick;
-static ListView g_lv;
 static bool g_lv_edge;   /* the list's yellow cursor edge: a touch hides it, a key shows it */
 
 static TpExt pick_ext(void)
