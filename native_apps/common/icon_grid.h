@@ -120,9 +120,16 @@ int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_n
 typedef struct {
     IconGridGesture gest;
     int             bar;    /* the bar target pressed (ICON_GRID_NAV_*), 0 = none */
+    uint32_t        down_ms;    /* when the finger went down (icon_grid_touch_hold) */
 } IconGridTouch;
 int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
                     const TouchState *ts, int bar_target);
+
+/* A long press: call right after icon_grid_touch() with the same TouchState and
+ * the frame time.  A finger (or mouse button) held for `hold_ms` on a tile
+ * without leaving the dead zone returns that ABSOLUTE tile once, and its
+ * release then opens nothing; else -1. */
+int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, uint32_t hold_ms);
 
 /* Keyboard/pad movement over ABSOLUTE item indices, the launcher's model:
  * Left/Right step -1/+1 in reading order (off the end of a row onto the next,

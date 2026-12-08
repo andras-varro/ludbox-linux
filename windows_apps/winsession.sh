@@ -11,6 +11,8 @@
 #                                    Setup 5.5 and later installers and the programs they carry), with an
 #                                    empty CD drive I: that takes an image double-clicked there; afterwards
 #                                    the folder is made again, and the new tiles keep the session's discs
+#   winsession uninstall             Wine's Add/Remove Programs list, whose Remove runs a program's own
+#                                    uninstaller; afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
 #   winsession stop                  stop Wine and Xorg
 APPS=/ludbox/apps
@@ -261,6 +263,10 @@ install)
     wincd discs > "$discs"
     winentries new "$before" "$discs"
     ;;
+uninstall)
+    cd /root && session wine uninstaller
+    winentries
+    ;;
 run)
     if [ $# -lt 3 ]; then
         echo "usage: winsession run <directory under C:\\> <program>.exe [<argument>...]" >&2
@@ -275,7 +281,7 @@ stop)
     stop
     ;;
 *)
-    echo "usage: winsession play <id> | install | run <directory> <program>.exe [<argument>...] | stop" >&2
+    echo "usage: winsession play <id> | install | uninstall | run <directory> <program>.exe [<argument>...] | stop" >&2
     exit 2
     ;;
 esac

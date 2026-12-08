@@ -411,3 +411,15 @@ int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
     if (r == ICON_GRID_G_FLIP) *page += flip;
     return r >= 0 ? r : -1;
 }
+
+int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, uint32_t hold_ms) {
+    if (ts->pressed) {
+        s->down_ms = now;
+    }
+    if (ts->released || !ts->held || !s->gest.armed || s->gest.swipe || s->gest.tile < 0 ||
+        now - s->down_ms < hold_ms) {
+        return -1;
+    }
+    s->gest.armed = false;   /* the release opens nothing */
+    return s->gest.tile;
+}

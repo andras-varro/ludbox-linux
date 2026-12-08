@@ -5,9 +5,9 @@
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session
 # runs on a framebuffer of the size in its <id>.screen (winsession records it), and on PROBE_SCREEN when
 # there is none yet; the launcher puts the unit's size back when it takes the framebuffer again. An install
-# session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
+# or uninstall session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
-# Usage: win.sh play <tile id> | win.sh install
+# Usage: win.sh play <tile id> | win.sh install | win.sh uninstall
 LAB="${WINLAB:-/home/root/winlab}"
 R=$LAB/root
 PROBE_SCREEN=1280x768
@@ -30,8 +30,11 @@ play)
 install)
     cmd="winsession install"
     ;;
+uninstall)
+    cmd="winsession uninstall"
+    ;;
 *)
-    echo "usage: win.sh play <tile id> | win.sh install" >&2
+    echo "usage: win.sh play <tile id> | win.sh install | win.sh uninstall" >&2
     exit 2
     ;;
 esac

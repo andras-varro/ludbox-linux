@@ -1,7 +1,8 @@
 #!/bin/sh
 # winentries.sh - installed as /usr/local/bin/winentries in the lab chroot: make the Windows Games folder
-# of the unit's launcher, /ludbox/apps. It holds an Install tile, one tile per program shortcut that an
-# installer put in a Start Menu or on a Desktop, and one per added program (/ludbox/added). A tile is the
+# of the unit's launcher, /ludbox/apps. It holds the Install and Uninstall tiles (pinned first), one tile per
+# program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
+# (/ludbox/added). A tile is the
 # manifest <id>.app, the script <id>.sh that the launcher starts (win.sh play <id> on the unit), the run
 # file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
 # screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
@@ -158,13 +159,19 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install tile and the unit's Windows Games tile (a window in four colours).
+# Drawn icons for the Install and Uninstall tiles and the unit's Windows Games tile (a window in four colours).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
             -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
             -fill '#60c060' -draw 'rectangle 42,38 54,56' -draw 'polygon 32,56 64,56 48,72' \
             -depth 8 "ppm:$APPS/install.ppm"
+    fi
+    if [ ! -s "$APPS/uninstall.ppm" ]; then
+        convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
+            -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
+            -stroke '#e04030' -strokewidth 8 -draw 'line 36,43 60,67' -draw 'line 60,43 36,67' \
+            -depth 8 "ppm:$APPS/uninstall.ppm"
     fi
     if [ ! -s /ludbox/windows_games.ppm ]; then
         convert -size 96x96 "xc:$TILE_BG" \
@@ -183,10 +190,12 @@ make_folder() {
     NAMES=$(mktemp)
     rm -f "$APPS"/w-*.app "$APPS"/w-*.sh "$APPS"/w-*.run
     static_icons
-    printf '#!/bin/sh\nexec %s/win.sh install\n' "$LAB" > "$APPS/install.sh"
-    chmod 755 "$APPS/install.sh"
-    printf 'name=Install\nexec=%s/install.sh\nicon=%s/install.ppm\nargs=none\n' "$HOST_APPS" "$HOST_APPS" \
-        > "$APPS/install.app"
+    for t in install:Install uninstall:Uninstall; do
+        printf '#!/bin/sh\nexec %s/win.sh %s\n' "$LAB" "${t%%:*}" > "$APPS/${t%%:*}.sh"
+        chmod 755 "$APPS/${t%%:*}.sh"
+        printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \
+            "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
+    done
     printf '%s\n' "$MENUS" | while IFS= read -r m; do
         shortcuts "$m" "$XDG_APPS"
     done

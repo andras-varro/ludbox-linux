@@ -314,6 +314,57 @@ int main(void) {
         expect("a swipe opens nothing", r, -1);
     }
 
+    printf("group 7  icon_grid_touch_hold: a long press on a tile\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        g.tile_w = 100; g.tile_h = 100; g.left = 200; g.top = 100;
+        IconGridTouch s;
+        int page = 0, cx, cy;
+        icon_grid_tile_xy(&g, 4, &cx, &cy);  cx += 50; cy += 50;      /* tile 4 */
+        TouchState dn = { cx, cy, true, false, true }, hd = { cx, cy, false, false, true },
+                   up = { cx, cy, false, true, false };
+        const uint32_t H = 600;
+
+        memset(&s, 0, sizeof s);
+        icon_grid_touch(&s, &g, 9, &page, &dn, -1);
+        expect("the press frame is no hold", icon_grid_touch_hold(&s, &dn, 1000, H), -1);
+        icon_grid_touch(&s, &g, 9, &page, &hd, -1);
+        expect("held short of the time: no hold", icon_grid_touch_hold(&s, &hd, 1599, H), -1);
+        icon_grid_touch(&s, &g, 9, &page, &hd, -1);
+        expect("held for the time: the tile (absolute index)", icon_grid_touch_hold(&s, &hd, 1600, H), 4);
+        icon_grid_touch(&s, &g, 9, &page, &hd, -1);
+        expect("  ... once", icon_grid_touch_hold(&s, &hd, 1700, H), -1);
+        expect("  ... and its release opens nothing", icon_grid_touch(&s, &g, 9, &page, &up, -1), -1);
+
+        icon_grid_touch(&s, &g, 9, &page, &dn, -1);
+        icon_grid_touch_hold(&s, &dn, 2000, H);
+        expect("a release before the time still opens the tile", icon_grid_touch(&s, &g, 9, &page, &up, -1), 4);
+        expect("  ... and is no hold", icon_grid_touch_hold(&s, &up, 2700, H), -1);
+
+        TouchState tap = { cx, cy, true, true, false };
+        expect("a quick tap opens the tile", icon_grid_touch(&s, &g, 9, &page, &tap, -1), 4);
+        expect("  ... and is no hold", icon_grid_touch_hold(&s, &tap, 3000, H), -1);
+
+        TouchState mv = { cx + 80, cy, false, false, true };
+        icon_grid_touch(&s, &g, 9, &page, &dn, -1);
+        icon_grid_touch_hold(&s, &dn, 4000, H);
+        icon_grid_touch(&s, &g, 9, &page, &mv, -1);
+        expect("a finger that left the dead zone is no hold", icon_grid_touch_hold(&s, &mv, 4700, H), -1);
+        icon_grid_touch(&s, &g, 9, &page, &up, -1);
+
+        TouchState gdn = { 5, 5, true, false, true }, ghd = { 5, 5, false, false, true }, gup = { 5, 5, false, true, false };
+        icon_grid_touch(&s, &g, 9, &page, &gdn, -1);
+        icon_grid_touch_hold(&s, &gdn, 5000, H);
+        icon_grid_touch(&s, &g, 9, &page, &ghd, -1);
+        expect("held on no tile: no hold", icon_grid_touch_hold(&s, &ghd, 5700, H), -1);
+        icon_grid_touch(&s, &g, 9, &page, &gup, -1);
+
+        icon_grid_touch(&s, &g, 9, &page, &dn, ICON_GRID_NAV_EXIT);
+        icon_grid_touch_hold(&s, &dn, 6000, H);
+        icon_grid_touch(&s, &g, 9, &page, &hd, ICON_GRID_NAV_EXIT);
+        expect("held on a bar target: no hold", icon_grid_touch_hold(&s, &hd, 6700, H), -1);
+    }
+
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",
            fails, fails == 1 ? "" : "s");
     return fails ? 1 : 0;
