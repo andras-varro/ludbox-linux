@@ -32,6 +32,8 @@
 # bluetoothctl: bluetoothctl's non-interactive connect exits 0 on failure and sits out its
 # whole --timeout, while Device1.Connect returns an error in ~5 s on a page timeout.
 #
+# watch also recovers a wedged controller (see "recovering a wedged controller" below).
+#
 # start exits 0 whatever happens: a unit with no dongle and no modules must still boot.
 
 DAEMON=/usr/libexec/bluetooth/bluetoothd
@@ -93,6 +95,7 @@ start_bluealsa() {
 HCI=hci0
 BUS=unix:path=/run/dbus/system_bus_socket
 WATCHPID=/var/run/bluetooth-watch.pid
+RECOVERPID=/var/run/bluetooth-recover.pid
 # Seconds to wait before each connect round. The first gives bluealsa time to register its
 # endpoints once bluetoothd is up; a device found connected is skipped in later rounds. The
 # 120 s rounds keep trying for minutes after a USB recovery brings the dongle back, because
@@ -158,6 +161,141 @@ reconnect_all() {
     [ "$left" -gt 0 ] || return
   done
   log "reconnect: $left bonded device(s) did not answer (off or out of range)"
+}
+
+# ── recovering a wedged controller ──
+# Measured 2026-12-08 on a Pi 3 (BCM43430A1 on a UART, hci_uart_bcm) after a long A2DP session:
+# AVDTP Suspend timed out, then every HCI command did ("hci0: command 0x041f tx timeout",
+# HCI Reset -110) and "bluetoothctl power off/on" failed. Unbinding the adapter's parent device
+# from its driver and binding it again, then powering on, brought it back. The image has no
+# from its driver and binding it again, then powering on, brought it back. The trigger is the
+# kernel's own verdict, read passively (see recover-watch below). An adapter that is off on
+# purpose issues no commands, so it logs none, and one that is not powered is left alone.
+# Every recovery is logged to syslog as bt-recover, with the last kernel line. The BT_*
+# variables are for the host test.
+SYSFS=${BT_SYSFS:-/sys}
+RSTATE=${BT_RECOVER_STATE:-/var/run/bluetooth-recover}
+RECOVER_GAP=${BT_RECOVER_GAP:-120}           # s between recoveries
+RECOVER_BACKOFF=${BT_RECOVER_BACKOFF:-3600}  # s between recoveries after 3 failures in a row
+
+rlog() { ${BT_LOGGER:-logger} -t bt-recover "$*" 2>/dev/null; }
+nap() { ${BT_SLEEP:-sleep} "$1"; }
+# shellcheck disable=SC2086 # BT_POWERED_CMD is a command line
+powered() {
+  if [ -n "$BT_POWERED_CMD" ]; then $BT_POWERED_CMD; else prop "/org/bluez/$HCI" org.bluez.Adapter1 Powered | grep -q 'boolean true'; fi
+}
+# shellcheck disable=SC2086 # BT_POWERON_CMD is a command line
+power_on() {
+  if [ -n "$BT_POWERON_CMD" ]; then $BT_POWERON_CMD; else bluetoothctl --timeout 10 power on 2>/dev/null | grep -q succeeded; fi
+}
+# Wait up to $2 s for hci0 to be gone ($1 = gone) or present ($1 = back); true when it is.
+hci_wait() {
+  w=0
+  while :; do
+    if [ -e "$SYSFS/class/bluetooth/$HCI" ]; then [ "$1" = back ] && return 0; else [ "$1" = gone ] && return 0; fi
+    [ "$w" -lt "$2" ] || return 1
+    nap 1
+    w=$((w + 1))
+  done
+}
+
+# Unbind and rebind hci0's parent device. $1 = why, $2 = the last kernel line.
+recover_do() {
+  dev=$(readlink -f "$SYSFS/class/bluetooth/$HCI/device" 2>/dev/null)
+  id=${dev##*/}
+  drv=$(readlink -f "$dev/driver" 2>/dev/null)
+  if [ -z "$id" ] || [ ! -d "$drv" ]; then
+    rlog "no bindable parent device for $HCI, nothing done"
+    return 1
+  fi
+  rlog "rebinding $id on ${drv##*/} ($1; last kernel line: $2)"
+  echo "$id" > "$drv/unbind" 2>/dev/null
+  hci_wait gone "${BT_WAIT_TRIES:-10}"
+  nap 2
+  echo "$id" > "$drv/bind" 2>/dev/null
+  hci_wait back "${BT_WAIT_TRIES:-20}" || { rlog "$HCI did not come back after bind of $id"; return 1; }
+  t=0
+  while [ "$t" -lt 5 ]; do
+    nap 3
+    power_on && { rlog "$HCI powered on again"; return 0; }
+    t=$((t + 1))
+  done
+  rlog "$HCI is back but power on failed"
+  return 1
+}
+
+# Event-driven, no polling (operator rule: a timed probe of the controller or a timed fork
+# disturbs A2DP and spikes the CPU on these boards). recover-watch is one long-lived process
+# that sleeps in a blocking read of /dev/kmsg (cat into a fifo, because the shell's byte-wise
+# read cannot read kmsg itself) and wakes only when the kernel logs a line. Nothing is run
+# until the second "hci0: command ... tx timeout" (or "Opcode ... failed: -110") record within
+# 30 s of the first; only then does it look at bluetoothd and rebind. Records older than the
+# last handled one are ignored, so a restart that replays the ring buffer cannot re-trigger.
+recover_trigger() { # $1 = kernel usec of the record, $2 = the record
+  [ -e "$SYSFS/class/bluetooth/$HCI" ] || return 0
+  # Stale: a replayed record from before this boot's watcher or a past recovery.
+  up=0
+  read -r up _ < "${BT_UPTIME:-/proc/uptime}" 2>/dev/null
+  [ $(( ${1} + 60000000 )) -ge $(( ${up%.*} * 1000000 )) ] || return 0
+  powered || return 0   # off on purpose, or bluetoothd not up: not ours to power
+  now=${BT_NOW:-$(date +%s)}
+  fails=$(cat "$RSTATE/fails" 2>/dev/null); fails=${fails:-0}
+  lastrec=$(cat "$RSTATE/last" 2>/dev/null); lastrec=${lastrec:-0}
+  gap=$RECOVER_GAP
+  [ "$fails" -lt 3 ] || gap=$RECOVER_BACKOFF
+  [ $((now - lastrec)) -ge "$gap" ] || return 0
+  [ "$fails" -lt 3 ] || rlog "3 recoveries failed in a row, retrying only every $gap s"
+  echo "$now" > "$RSTATE/last"
+  if recover_do "2 tx timeouts within 30 s" "${2#*;}"; then
+    echo 0 > "$RSTATE/fails"
+  else
+    echo $((fails + 1)) > "$RSTATE/fails"
+  fi
+  read -r up _ < "${BT_UPTIME:-/proc/uptime}" 2>/dev/null
+  seen=$(( ${up%.*} * 1000000 + 999999 ))   # records logged by the rebind itself are not new
+}
+
+# Reads kmsg records "pri,seq,usec,flags;text" on stdin until EOF.
+recover_loop() {
+  seen=0
+  prev=
+  while read -r rec; do
+    case "$rec" in
+      *"hci0: command 0x"*"tx timeout"*|*"hci0: Opcode 0x"*"failed: -110"*) ;;
+      *) continue ;;
+    esac
+    ts=${rec#*,*,}; ts=${ts%%,*}
+    case "$ts" in ''|*[!0-9]*) continue ;; esac
+    [ "$ts" -gt "$seen" ] || continue
+    if [ -n "$prev" ] && [ $((ts - prev)) -le 30000000 ]; then
+      prev=
+      recover_trigger "$ts" "$rec"
+    else
+      prev=$ts
+    fi
+  done
+}
+
+recover_watch() {
+  echo $$ > "$RECOVERPID"
+  mkdir -p "$RSTATE"
+  fifo=$RSTATE/kmsg.fifo
+  cpid=
+  trap '[ -z "$cpid" ] || kill "$cpid" 2>/dev/null; rm -f "$fifo"; exit 0' TERM
+  while :; do
+    rm -f "$fifo"; mkfifo "$fifo" || return 1
+    cat "${BT_KMSG:-/dev/kmsg}" > "$fifo" 2>/dev/null &
+    cpid=$!
+    recover_loop < "$fifo"
+    kill "$cpid" 2>/dev/null
+    [ -z "$BT_ONESHOT" ] || return 0
+    sleep 5   # kmsg overrun ends the reader: start over, never spin
+  done
+}
+
+recover_pid() {
+  p=$(cat "$RECOVERPID" 2>/dev/null) || return 0
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q ' recover-watch' && echo "$p"
 }
 
 # Launch bluetoothd exactly as start does; sets nothing, prints nothing.
@@ -239,6 +377,16 @@ start_watch() {
   echo "  reconnect watcher started (pid $!)"
 }
 
+start_recover() {
+  p=$(recover_pid)
+  if [ -n "$p" ]; then
+    echo "  recovery watcher already running (pid $p)"
+    return 0
+  fi
+  "$0" recover-watch </dev/null >/dev/null 2>&1 &
+  echo "  recovery watcher started (pid $!)"
+}
+
 is_loaded() { lsmod | cut -d' ' -f1 | grep -qx "$(echo "${1%.ko}" | tr - _)"; }
 
 # uinput: bluetoothd's AVRCP (profiles/audio/avctp.c) creates one input device per connected
@@ -298,9 +446,13 @@ case "$1" in
     fi
     start_bluealsa
     start_watch
+    start_recover
     ;;
   watch)
     watch
+    ;;
+  recover-watch)
+    recover_watch
     ;;
   candidates)
     candidates "$2"
@@ -310,6 +462,9 @@ case "$1" in
     p=$(watch_pid)
     [ -z "$p" ] || kill "$p" 2>/dev/null
     rm -f "$WATCHPID"
+    p=$(recover_pid)
+    [ -z "$p" ] || kill "$p" 2>/dev/null
+    rm -f "$RECOVERPID"
     stop_exe bluealsa
     stop_exe bluetoothd
     # Reverse load order, so a redeploy's restart loads the new modules. A module in use
@@ -327,6 +482,8 @@ case "$1" in
     echo "bluealsa: ${pids:-not running}"
     p=$(watch_pid)
     echo "reconnect watcher: ${p:-not running}"
+    p=$(recover_pid)
+    echo "recovery watcher: ${p:-not running}"
     for a in /sys/class/bluetooth/hci*; do
       [ -e "$a" ] && echo "adapter: ${a##*/}"
     done

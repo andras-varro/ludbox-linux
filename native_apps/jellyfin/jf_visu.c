@@ -213,10 +213,10 @@ static void line(const JfVisu *v, uint8_t *dst, int x0, int y0, int x1, int y1, 
 static void draw_scope(const JfVisu *v, uint8_t *dst, const int16_t *s, int m, int cy, int amp, bool mirror, int t) {
     const int w = v->w, h = v->h;
     int px = 0, py = 0, qy = 0;
-    /* Up to JF_VISU_AUTO_DIM wide the m samples sit one per pixel, right-aligned (the RW20's look, unchanged). A wider image
-     * stretches them over the whole width (16.16 step, no divide per point; lines join the points), else the trace covers
-     * only the right m px. */
-    const bool stretch = w > JF_VISU_AUTO_DIM && m > 1;
+    /* m = min(n, w). With a sample per pixel (m == w) they sit one per pixel. With fewer samples than pixels (a 1920 panel at
+     * quality Low gives w = 640 against 512 samples) they stretch over the whole width (16.16 step, no divide per point; lines
+     * join the points); right-aligned they would leave the left w - m px without a trace. */
+    const bool stretch = m > 1 && m < w;
     const uint32_t step = stretch ? ((uint32_t)(w - 1) << 16) / (uint32_t)(m - 1) : 0;
     for (int k = 0; k < m; k++) {
         int x = stretch ? (int)(((uint32_t)k * step) >> 16) : w - m + k, y = clampi(cy + ((s[k] * amp) >> 15), 0, h - 1);

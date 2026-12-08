@@ -6,7 +6,7 @@
  *   A  every map pixel of both maps stays inside the buffer (+1 and +w+1), weights sum 240..256
  *   B  decay: after a burst the image max never rises and reaches 0 in silence
  *   C  waveform: a full-scale square touches h/2 +- h/3; n == 0 draws nothing and the warp still runs;
- *      fewer than w samples read exactly n (ASAN with an exact-size malloc)
+ *      fewer than w samples read exactly n (ASAN with an exact-size malloc) and span the whole width
  *   D  chunking: at most ceil(h/8) rows per step, fields change only after the dwell
  *   E  uint32 now_ms wrap: no hang, no field change every frame
  *   F  palette: entry 0 black; each family has >= 3 hue buckets among saturated entries
@@ -138,17 +138,23 @@ static void group_c(void) {
         jf_visu_step(&v, a, ns[k], (uint32_t)(k * 33));
         free(a);
     }
-    /* 7 samples: only the right 7 columns carry wave */
+    /* fewer samples than pixels: the trace spans the whole width, first column to last (7 samples at 400, and 512 samples
+     * at 640, the Pi's 1920 panel at quality Low, where right-aligning left the left 128 columns empty) */
     jf_visu_free(&v);
-    jf_visu_init(&v, w, h); jf_visu_set_scene(&v, JF_VISU_F_ZOOM, JF_VISU_W_SCOPE, JF_VISU_P_FIRE);
-    int16_t seven[7] = {32767, 32767, 32767, 32767, 32767, 32767, 32767};
-    jf_visu_step(&v, seven, 7, 0);
-    p = jf_visu_image(&v);
-    int left = 0;
-    for (int y = 0; y < h; y++) for (int x = 0; x < w - 7; x++) if (p[y * w + x]) left++;
-    CHECK(left == 0, "C 7 samples drew %d pixels left of the wave", left);
-    CHECK(p[(h / 2 + (32767 * (h / 3) >> 15)) * w + w - 1] == 255, "C last sample not drawn at the right edge");
-    jf_visu_free(&v);
+    int16_t full[512];
+    for (int i = 0; i < 512; i++) full[i] = 32767;
+    const int span[][2] = {{400, 7}, {640, 512}};
+    for (unsigned k = 0; k < sizeof span / sizeof span[0]; k++) {
+        const int sw = span[k][0], sn = span[k][1], row = h / 2 + (32767 * (h / 3) >> 15);
+        jf_visu_init(&v, sw, h); jf_visu_set_scene(&v, JF_VISU_F_ZOOM, JF_VISU_W_SCOPE, JF_VISU_P_FIRE);
+        jf_visu_step(&v, full, sn, 0);
+        p = jf_visu_image(&v);
+        int first = -1;
+        for (int x = 0; x < sw && first < 0; x++) if (p[row * sw + x] == 255) first = x;
+        CHECK(first >= 0 && first <= 3, "C %d samples at w=%d: trace starts at column %d, want 0..3", sn, sw, first);
+        CHECK(p[row * sw + sw - 1] == 255, "C %d samples at w=%d: last sample not drawn at the right edge", sn, sw);
+        jf_visu_free(&v);
+    }
 }
 
 static int map_hash(const JfVisu *v) {
