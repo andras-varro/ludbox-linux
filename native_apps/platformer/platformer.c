@@ -88,7 +88,9 @@
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 #define MAX_ENEMIES      20
-#define MAX_LEVELS       3
+#define NUM_WORLDS       4
+#define LEVELS_PER_WORLD 3
+#define MAX_LEVELS       (NUM_WORLDS * LEVELS_PER_WORLD)
 #define INITIAL_LIVES    3
 #define TRAINING_LIVES   10      /* Training mode: lives a game starts with */
 #define TRAINING_COINS_PER_LIFE 50  /* Training mode: coins per extra life */
@@ -133,6 +135,72 @@
 #define COLOR_FLAG_POLE     RGB(180, 180, 180)
 #define COLOR_FLAG_CLOTH    RGB(0, 180, 0)
 #define COLOR_HUD_BG        RGB(20, 20, 30)
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Worlds: a theme is every colour the tiles, backdrop, enemies, coins and goal
+ * flag are drawn with, plus which backdrop and enemy variant to draw.  World 1
+ * holds the constants above, so it renders exactly as it always did.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+typedef enum { BG_OFFICE = 0, BG_WAREHOUSE, BG_ROOFTOP, BG_SERVER } BackdropKind;
+
+typedef struct {
+    const char *name;
+    BackdropKind backdrop;
+    int enemy_style;                 /* 0 printer, 1 crate, 2 drone, 3 server blade */
+    uint32_t sky_top, sky_bottom;
+    uint32_t ground, ground_top, ground_line;
+    uint32_t plat_bg, plat_top, plat_line;
+    uint32_t hazard_bg, hazard_stripe;
+    uint32_t enemy_body, enemy_dark, enemy_eye, enemy_paper;
+    uint32_t coin_outer, coin_inner, coin_shine;
+    uint32_t flag_pole, flag_cloth;
+    uint32_t deco_a, deco_b, deco_c; /* backdrop colours, per backdrop kind */
+} WorldTheme;
+
+static const WorldTheme world_themes[NUM_WORLDS] = {
+    { "OFFICE", BG_OFFICE, 0,
+      COLOR_SKY_TOP, COLOR_SKY_BOTTOM,
+      COLOR_GROUND, COLOR_GROUND_TOP, COLOR_GROUND_LINE,
+      COLOR_PLATFORM_BG, COLOR_PLATFORM_TOP, COLOR_PLATFORM_LINE,
+      COLOR_HAZARD_BG, COLOR_HAZARD_STRIPE,
+      COLOR_ENEMY_BODY, COLOR_ENEMY_DARK, COLOR_ENEMY_EYE, COLOR_ENEMY_PAPER,
+      COLOR_COIN_OUTER, COLOR_COIN_INNER, COLOR_COIN_SHINE,
+      COLOR_FLAG_POLE, COLOR_FLAG_CLOTH,
+      0, 0, 0 },
+    { "WAREHOUSE", BG_WAREHOUSE, 1,
+      RGB(52, 48, 40), RGB(84, 76, 54),
+      RGB(110, 110, 112), RGB(150, 150, 150), RGB(70, 70, 74),
+      RGB(170, 125, 60), RGB(205, 160, 80), RGB(110, 75, 35),
+      RGB(210, 120, 20), RGB(30, 30, 30),
+      RGB(190, 140, 70), RGB(120, 85, 40), RGB(255, 230, 80), RGB(230, 210, 160),
+      RGB(255, 190, 40), RGB(255, 225, 120), RGB(255, 255, 210),
+      RGB(200, 200, 60), RGB(230, 120, 20),
+      RGB(70, 66, 56), RGB(40, 38, 32), RGB(255, 220, 110) },
+    { "ROOFTOP", BG_ROOFTOP, 2,
+      RGB(8, 12, 40), RGB(32, 38, 84),
+      RGB(70, 70, 82), RGB(110, 114, 130), RGB(40, 40, 50),
+      RGB(60, 70, 100), RGB(100, 115, 150), RGB(35, 40, 60),
+      RGB(190, 40, 60), RGB(250, 230, 120),
+      RGB(90, 100, 140), RGB(50, 58, 90), RGB(120, 240, 255), RGB(180, 190, 220),
+      RGB(240, 230, 140), RGB(255, 250, 200), RGB(255, 255, 255),
+      RGB(200, 210, 230), RGB(255, 70, 120),
+      RGB(20, 24, 56), RGB(250, 230, 130), RGB(240, 240, 255) },
+    { "SERVER ROOM", BG_SERVER, 3,
+      RGB(6, 18, 30), RGB(10, 34, 48),
+      RGB(36, 48, 60), RGB(60, 200, 170), RGB(20, 28, 38),
+      RGB(50, 62, 80), RGB(90, 150, 200), RGB(24, 34, 48),
+      RGB(0, 120, 150), RGB(90, 255, 200),
+      RGB(70, 90, 110), RGB(35, 50, 65), RGB(60, 255, 120), RGB(120, 200, 230),
+      RGB(80, 220, 255), RGB(170, 245, 255), RGB(235, 255, 255),
+      RGB(150, 190, 210), RGB(60, 255, 140),
+      RGB(14, 26, 38), RGB(60, 255, 120), RGB(255, 170, 40) },
+};
+
+static const WorldTheme *th = &world_themes[0];   /* the loaded level's world */
+
+static int level_world(int level_num)  { return level_num / LEVELS_PER_WORLD; }
+static int level_in_world(int level_num) { return level_num % LEVELS_PER_WORLD; }
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Data Structures
@@ -725,6 +793,257 @@ static void build_level_3(void) {
  * Level Loading & Entity Spawning
  * ═══════════════════════════════════════════════════════════════════════════ */
 
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Worlds 2-4 (levels 4-12).  Reach budget, from the physics constants: jump
+ * speed 8.5 px/tick under 0.55 gravity peaks at ~66 px (4.1 tiles) after 15
+ * ticks and lands 31 ticks later, i.e. 93 px (5.8 tiles) at WALK_SPEED.  Rules
+ * used here: a ground gap or hazard is at most 4 tiles wide, a hop between
+ * platforms crosses at most 3 tiles and rises at most 2 (a solid crate is at
+ * most 3 above what the player stands on).  Ground surface is row 28.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+static void lv_begin(int width) {
+    level_width = width;
+    level_height = 30;
+    memset(level_tiles, TILE_EMPTY, sizeof(level_tiles));
+    memset(coins_collected, 0, sizeof(coins_collected));
+    level_fill(0, 28, width - 1, 29, TILE_SOLID);
+    level_tiles[27][2] = TILE_SPAWN;
+}
+static void lv_gap(int x1, int x2)    { level_fill(x1, 28, x2, 29, TILE_EMPTY); }
+static void lv_hazard(int x1, int x2) { level_fill(x1, 28, x2, 28, TILE_HAZARD); }
+static void lv_crate(int x, int w, int h) { level_fill(x, 28 - h, x + w - 1, 27, TILE_SOLID); }
+static void lv_enemy(int x, int y)    { level_tiles[y][x] = TILE_ENEMY; }
+static void lv_goal(int x) {
+    level_tiles[27][x] = TILE_GOAL;
+    level_tiles[26][x] = TILE_GOAL;
+    level_tiles[25][x] = TILE_GOAL;
+}
+
+/* World 2-1: crate stairs, pallets, one pit */
+static void build_level_4(void) {
+    lv_begin(100);
+    lv_crate(10, 2, 2); lv_crate(13, 2, 3); lv_crate(16, 2, 4);
+    lv_gap(24, 27);
+    level_platform(32, 26, 3, TILE_PLATFORM);
+    level_platform(37, 24, 3, TILE_PLATFORM);
+    level_platform(42, 26, 3, TILE_PLATFORM);
+    lv_hazard(50, 52);
+    lv_crate(58, 2, 2);
+    lv_gap(66, 69);
+    level_platform(72, 26, 3, TILE_PLATFORM);
+    level_platform(77, 24, 3, TILE_PLATFORM);
+    level_platform(82, 22, 3, TILE_PLATFORM);
+    level_platform(88, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(10, 25, 2); level_coins(13, 24, 2);
+    level_coins(16, 23, 2); level_coins(19, 27, 3);
+    level_coins(24, 26, 1); level_coins(25, 24, 2); level_coins(27, 26, 1);
+    level_coins(32, 25, 3); level_coins(37, 23, 3); level_coins(42, 25, 3);
+    level_coins(50, 25, 3); level_coins(58, 25, 2);
+    level_coins(73, 25, 2); level_coins(78, 23, 2); level_coins(83, 21, 2);
+    level_coins(89, 25, 2); level_coins(92, 27, 3);
+    lv_enemy(20, 27); lv_enemy(38, 23); lv_enemy(46, 27); lv_enemy(55, 27);
+    lv_enemy(62, 27); lv_enemy(86, 27); lv_enemy(93, 27);
+    lv_goal(96);
+}
+
+/* World 2-2: hazard strips with pallet bridges, crate pyramids */
+static void build_level_5(void) {
+    lv_begin(105);
+    lv_gap(14, 16); lv_gap(30, 33); lv_gap(62, 64); lv_gap(80, 83);
+    lv_hazard(22, 24); lv_hazard(46, 48); lv_hazard(70, 72);
+    level_platform(21, 26, 5, TILE_PLATFORM);
+    level_platform(45, 26, 5, TILE_PLATFORM);
+    level_platform(69, 26, 5, TILE_PLATFORM);
+    lv_crate(36, 2, 2); lv_crate(38, 2, 3);
+    lv_crate(54, 2, 2); lv_crate(57, 2, 3); lv_crate(60, 2, 2);
+    level_platform(86, 26, 3, TILE_PLATFORM);
+    level_platform(91, 24, 3, TILE_PLATFORM);
+    level_platform(96, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(10, 27, 3); level_coins(22, 24, 3);
+    level_coins(36, 25, 2); level_coins(38, 24, 2);
+    level_coins(43, 27, 2); level_coins(45, 24, 5);
+    level_coins(54, 25, 2); level_coins(57, 24, 2); level_coins(60, 25, 2);
+    level_coins(69, 24, 5); level_coins(76, 27, 2);
+    level_coins(86, 25, 3); level_coins(91, 23, 3); level_coins(96, 25, 3);
+    lv_enemy(8, 27); lv_enemy(19, 27); lv_enemy(27, 27); lv_enemy(42, 27);
+    lv_enemy(51, 27); lv_enemy(67, 27); lv_enemy(76, 27); lv_enemy(88, 27);
+    lv_enemy(99, 27);
+    lv_goal(101);
+}
+
+/* World 2-3: a catwalk over the aisle, then a climbing arc */
+static void build_level_6(void) {
+    lv_begin(110);
+    lv_gap(20, 23); lv_gap(50, 53); lv_gap(76, 79);
+    level_platform(21, 26, 2, TILE_PLATFORM);
+    level_platform(77, 26, 2, TILE_PLATFORM);
+    level_platform(24, 26, 3, TILE_PLATFORM);
+    level_platform(28, 24, 3, TILE_PLATFORM);
+    level_platform(32, 22, 6, TILE_PLATFORM);
+    level_platform(40, 22, 5, TILE_PLATFORM);
+    level_platform(47, 24, 3, TILE_PLATFORM);
+    lv_crate(60, 2, 2); lv_crate(63, 2, 3); lv_crate(66, 2, 2);
+    level_platform(84, 26, 3, TILE_PLATFORM);
+    level_platform(88, 24, 3, TILE_PLATFORM);
+    level_platform(92, 22, 3, TILE_PLATFORM);
+    level_platform(96, 24, 3, TILE_PLATFORM);
+    level_platform(100, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(21, 25, 2);
+    level_coins(24, 25, 3); level_coins(28, 23, 3); level_coins(32, 21, 6);
+    level_coins(40, 21, 5); level_coins(47, 23, 3);
+    level_coins(56, 27, 2); level_coins(60, 25, 2); level_coins(63, 24, 2);
+    level_coins(66, 25, 2); level_coins(77, 25, 2);
+    level_coins(84, 25, 3); level_coins(88, 23, 3); level_coins(92, 21, 3);
+    level_coins(96, 23, 3); level_coins(100, 25, 3);
+    lv_enemy(10, 27); lv_enemy(16, 27); lv_enemy(30, 27); lv_enemy(34, 21);
+    lv_enemy(42, 21); lv_enemy(45, 27); lv_enemy(57, 27); lv_enemy(70, 27);
+    lv_enemy(82, 27);
+    lv_goal(106);
+}
+
+/* World 3-1: rooftop to rooftop, water tanks to climb */
+static void build_level_7(void) {
+    lv_begin(100);
+    lv_gap(16, 19); lv_gap(34, 37); lv_gap(56, 59); lv_gap(78, 81);
+    level_platform(22, 26, 2, TILE_PLATFORM); lv_crate(24, 3, 3);
+    level_platform(44, 26, 2, TILE_PLATFORM); lv_crate(46, 3, 3);
+    lv_hazard(66, 68);
+    level_platform(61, 26, 3, TILE_PLATFORM);
+    level_platform(65, 24, 3, TILE_PLATFORM);
+    level_platform(69, 22, 3, TILE_PLATFORM);
+    level_platform(73, 24, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(17, 24, 2);
+    level_coins(22, 25, 2); level_coins(24, 24, 3);
+    level_coins(35, 24, 2); level_coins(44, 25, 2); level_coins(46, 24, 3);
+    level_coins(57, 24, 2); level_coins(61, 25, 3); level_coins(65, 23, 3);
+    level_coins(69, 21, 3); level_coins(73, 23, 3); level_coins(79, 24, 2);
+    level_coins(85, 27, 3); level_coins(90, 27, 2);
+    lv_enemy(10, 27); lv_enemy(30, 27); lv_enemy(41, 27); lv_enemy(52, 27);
+    lv_enemy(63, 27); lv_enemy(73, 27); lv_enemy(88, 27);
+    lv_goal(94);
+}
+
+/* World 3-2: skybridges over two long drops */
+static void build_level_8(void) {
+    lv_begin(108);
+    lv_gap(25, 48); lv_gap(67, 82); lv_gap(92, 95);
+    level_platform(26, 26, 3, TILE_PLATFORM);
+    level_platform(32, 25, 3, TILE_PLATFORM);
+    level_platform(38, 24, 3, TILE_PLATFORM);
+    level_platform(44, 25, 3, TILE_PLATFORM);
+    lv_hazard(54, 56);
+    lv_crate(60, 2, 2);
+    level_platform(68, 26, 2, TILE_PLATFORM);
+    level_platform(72, 25, 2, TILE_PLATFORM);
+    level_platform(76, 26, 2, TILE_PLATFORM);
+    level_platform(80, 25, 2, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(10, 27, 3);
+    level_coins(26, 25, 3); level_coins(32, 24, 3); level_coins(38, 23, 3);
+    level_coins(44, 24, 3); level_coins(54, 25, 3); level_coins(60, 25, 2);
+    level_coins(68, 25, 2); level_coins(72, 24, 2); level_coins(76, 25, 2);
+    level_coins(80, 24, 2); level_coins(85, 27, 3);
+    level_coins(93, 25, 2); level_coins(99, 27, 3);
+    lv_enemy(12, 27); lv_enemy(20, 27); lv_enemy(39, 23); lv_enemy(51, 27);
+    lv_enemy(64, 27); lv_enemy(87, 27); lv_enemy(99, 27);
+    lv_goal(104);
+}
+
+/* World 3-3: tanks, a crate pyramid, antenna ledges and a high route */
+static void build_level_9(void) {
+    lv_begin(115);
+    lv_gap(18, 21); lv_gap(44, 47); lv_gap(72, 75); lv_gap(104, 107);
+    lv_hazard(30, 32); lv_hazard(66, 68); lv_hazard(90, 92);
+    level_platform(34, 26, 2, TILE_PLATFORM); lv_crate(36, 3, 3);
+    lv_crate(52, 2, 2); lv_crate(55, 2, 3); lv_crate(58, 2, 4); lv_crate(61, 2, 3);
+    level_platform(73, 26, 2, TILE_PLATFORM);
+    level_platform(80, 26, 3, TILE_PLATFORM);
+    level_platform(85, 24, 3, TILE_PLATFORM);
+    level_platform(89, 22, 4, TILE_PLATFORM);
+    level_platform(95, 24, 3, TILE_PLATFORM);
+    level_platform(100, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(10, 27, 3); level_coins(19, 24, 2);
+    level_coins(30, 25, 3); level_coins(34, 25, 2); level_coins(36, 24, 3);
+    level_coins(52, 25, 2); level_coins(55, 24, 2); level_coins(58, 23, 2);
+    level_coins(61, 24, 2); level_coins(66, 25, 3); level_coins(73, 25, 2);
+    level_coins(80, 25, 3); level_coins(85, 23, 3); level_coins(89, 21, 4);
+    level_coins(95, 23, 3); level_coins(100, 25, 3);
+    level_coins(105, 24, 2); level_coins(108, 27, 2);
+    lv_enemy(8, 27); lv_enemy(25, 27); lv_enemy(41, 27); lv_enemy(49, 27);
+    lv_enemy(70, 27); lv_enemy(78, 27); lv_enemy(86, 23); lv_enemy(98, 27);
+    lv_goal(111);
+}
+
+/* World 4-1: racks and trays, short hazard strips */
+static void build_level_10(void) {
+    lv_begin(100);
+    lv_gap(30, 32); lv_gap(70, 73);
+    lv_hazard(20, 22); lv_hazard(40, 42); lv_hazard(60, 62); lv_hazard(82, 84);
+    lv_crate(10, 2, 2); lv_crate(48, 2, 2); lv_crate(90, 2, 2);
+    level_platform(19, 26, 5, TILE_PLATFORM);
+    level_platform(81, 26, 5, TILE_PLATFORM);
+    level_platform(52, 26, 3, TILE_PLATFORM);
+    level_platform(56, 24, 3, TILE_PLATFORM);
+    level_platform(66, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(10, 25, 2); level_coins(19, 24, 5);
+    level_coins(30, 25, 3); level_coins(35, 27, 3); level_coins(40, 25, 3);
+    level_coins(48, 25, 2); level_coins(52, 25, 3); level_coins(56, 23, 3);
+    level_coins(60, 25, 3); level_coins(66, 25, 3); level_coins(71, 25, 2);
+    level_coins(81, 24, 5); level_coins(90, 25, 2); level_coins(94, 27, 2);
+    lv_enemy(6, 27); lv_enemy(15, 27); lv_enemy(26, 27); lv_enemy(36, 27);
+    lv_enemy(45, 27); lv_enemy(57, 27); lv_enemy(77, 27); lv_enemy(87, 27);
+    lv_goal(96);
+}
+
+/* World 4-2: a floor of live current crossed on floating trays */
+static void build_level_11(void) {
+    lv_begin(110);
+    lv_gap(18, 21); lv_gap(84, 87);
+    lv_crate(12, 2, 2); lv_crate(28, 2, 2); lv_crate(30, 2, 3);
+    lv_hazard(44, 69);
+    level_platform(45, 26, 3, TILE_PLATFORM);
+    level_platform(50, 25, 3, TILE_PLATFORM);
+    level_platform(55, 24, 3, TILE_PLATFORM);
+    level_platform(60, 25, 3, TILE_PLATFORM);
+    level_platform(65, 26, 3, TILE_PLATFORM);
+    level_platform(92, 26, 3, TILE_PLATFORM);
+    level_platform(97, 24, 3, TILE_PLATFORM);
+    level_platform(102, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(12, 25, 2); level_coins(18, 24, 4);
+    level_coins(28, 25, 2); level_coins(30, 24, 2);
+    level_coins(45, 25, 3); level_coins(50, 24, 3); level_coins(55, 23, 3);
+    level_coins(60, 24, 3); level_coins(65, 25, 3);
+    level_coins(75, 27, 3); level_coins(85, 24, 2);
+    level_coins(92, 25, 3); level_coins(97, 23, 3); level_coins(102, 25, 3);
+    lv_enemy(8, 27); lv_enemy(24, 27); lv_enemy(36, 27); lv_enemy(51, 24);
+    lv_enemy(74, 27); lv_enemy(80, 27); lv_enemy(95, 27); lv_enemy(100, 27);
+    lv_goal(106);
+}
+
+/* World 4-3: the mainframe, a little of everything */
+static void build_level_12(void) {
+    lv_begin(120);
+    lv_gap(20, 23); lv_gap(52, 55); lv_gap(100, 103);
+    lv_crate(30, 2, 2); lv_crate(33, 2, 3); lv_crate(36, 2, 4);
+    lv_crate(39, 2, 3); lv_crate(42, 2, 2);
+    lv_hazard(60, 62); lv_hazard(66, 68); lv_hazard(72, 74);
+    lv_hazard(80, 96);
+    level_platform(81, 26, 3, TILE_PLATFORM);
+    level_platform(86, 25, 3, TILE_PLATFORM);
+    level_platform(91, 24, 3, TILE_PLATFORM);
+    level_platform(106, 26, 3, TILE_PLATFORM);
+    level_coins(5, 27, 3); level_coins(20, 24, 4);
+    level_coins(30, 25, 2); level_coins(33, 24, 2); level_coins(36, 23, 2);
+    level_coins(39, 24, 2); level_coins(42, 25, 2);
+    level_coins(52, 24, 4); level_coins(60, 25, 3); level_coins(66, 25, 3);
+    level_coins(72, 25, 3);
+    level_coins(81, 25, 3); level_coins(86, 24, 3); level_coins(91, 23, 3);
+    level_coins(100, 24, 4); level_coins(106, 25, 3); level_coins(115, 27, 2);
+    lv_enemy(10, 27); lv_enemy(26, 27); lv_enemy(47, 27); lv_enemy(57, 27);
+    lv_enemy(77, 27); lv_enemy(87, 24); lv_enemy(98, 27); lv_enemy(108, 27);
+    lv_goal(112);
+}
+
 static void spawn_enemies_from_tiles(void) {
     enemy_count = 0;
     total_coins = 0;
@@ -775,8 +1094,18 @@ static void load_level(int level_num) {
     case 0: build_level_1(); break;
     case 1: build_level_2(); break;
     case 2: build_level_3(); break;
-    default: build_level_1(); break;
+    case 3: build_level_4(); break;
+    case 4: build_level_5(); break;
+    case 5: build_level_6(); break;
+    case 6: build_level_7(); break;
+    case 7: build_level_8(); break;
+    case 8: build_level_9(); break;
+    case 9: build_level_10(); break;
+    case 10: build_level_11(); break;
+    case 11: build_level_12(); break;
+    default: level_num = 0; build_level_1(); break;
     }
+    th = &world_themes[level_world(level_num)];
 
     /* Find spawn */
     player.spawn_x = 2.0f * TILE_SIZE;
@@ -1441,39 +1770,39 @@ static void draw_single_tile(int tx, int ty, int sx, int sy) {
     switch (t) {
     case TILE_SOLID:
         /* Ground block: brown body with green top strip */
-        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE, COLOR_GROUND);
-        fb_fill_rect(&fb, sx, sy, TILE_SIZE, 3, COLOR_GROUND_TOP);
+        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE, th->ground);
+        fb_fill_rect(&fb, sx, sy, TILE_SIZE, 3, th->ground_top);
         /* Brick pattern */
         fb_draw_line(&fb, sx, sy + TILE_SIZE / 2, sx + TILE_SIZE, sy + TILE_SIZE / 2,
-                     COLOR_GROUND_LINE);
+                     th->ground_line);
         fb_draw_line(&fb, sx + TILE_SIZE / 2, sy + 3, sx + TILE_SIZE / 2, sy + TILE_SIZE / 2,
-                     COLOR_GROUND_LINE);
+                     th->ground_line);
         fb_draw_line(&fb, sx + TILE_SIZE / 4, sy + TILE_SIZE / 2,
-                     sx + TILE_SIZE / 4, sy + TILE_SIZE, COLOR_GROUND_LINE);
+                     sx + TILE_SIZE / 4, sy + TILE_SIZE, th->ground_line);
         fb_draw_line(&fb, sx + TILE_SIZE * 3 / 4, sy + TILE_SIZE / 2,
-                     sx + TILE_SIZE * 3 / 4, sy + TILE_SIZE, COLOR_GROUND_LINE);
+                     sx + TILE_SIZE * 3 / 4, sy + TILE_SIZE, th->ground_line);
         break;
 
     case TILE_PLATFORM:
         /* Thinner wooden platform */
-        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE / 2 + 2, COLOR_PLATFORM_BG);
-        fb_fill_rect(&fb, sx, sy, TILE_SIZE, 3, COLOR_PLATFORM_TOP);
-        fb_draw_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE / 2 + 2, COLOR_PLATFORM_LINE);
+        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE / 2 + 2, th->plat_bg);
+        fb_fill_rect(&fb, sx, sy, TILE_SIZE, 3, th->plat_top);
+        fb_draw_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE / 2 + 2, th->plat_line);
         /* Wood grain */
-        fb_draw_line(&fb, sx + 2, sy + 4, sx + TILE_SIZE - 2, sy + 4, COLOR_PLATFORM_LINE);
+        fb_draw_line(&fb, sx + 2, sy + 4, sx + TILE_SIZE - 2, sy + 4, th->plat_line);
         break;
 
     case TILE_HAZARD:
         /* Red with yellow warning stripes */
-        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE, COLOR_HAZARD_BG);
+        fb_fill_rect(&fb, sx, sy, TILE_SIZE, TILE_SIZE, th->hazard_bg);
         for (int i = 0; i < TILE_SIZE; i += 6) {
-            fb_fill_rect(&fb, sx + i, sy, 3, 3, COLOR_HAZARD_STRIPE);
-            fb_fill_rect(&fb, sx + i + 3, sy + TILE_SIZE - 3, 3, 3, COLOR_HAZARD_STRIPE);
+            fb_fill_rect(&fb, sx + i, sy, 3, 3, th->hazard_stripe);
+            fb_fill_rect(&fb, sx + i + 3, sy + TILE_SIZE - 3, 3, 3, th->hazard_stripe);
         }
         /* Spikes */
         for (int i = 2; i < TILE_SIZE - 2; i += 5) {
-            fb_draw_line(&fb, sx + i, sy + 6, sx + i + 2, sy + 2, COLOR_HAZARD_STRIPE);
-            fb_draw_line(&fb, sx + i + 2, sy + 2, sx + i + 4, sy + 6, COLOR_HAZARD_STRIPE);
+            fb_draw_line(&fb, sx + i, sy + 6, sx + i + 2, sy + 2, th->hazard_stripe);
+            fb_draw_line(&fb, sx + i + 2, sy + 2, sx + i + 4, sy + 6, th->hazard_stripe);
         }
         break;
 
@@ -1499,33 +1828,33 @@ static void draw_coin(int sx, int sy) {
     int anim = (int)(current_frame / 8) % 4;
     if (anim == 1 || anim == 3) r -= 1;
 
-    fb_fill_circle(&fb, cx, cy, r, COLOR_COIN_OUTER);
-    fb_fill_circle(&fb, cx, cy, r - 2, COLOR_COIN_INNER);
+    fb_fill_circle(&fb, cx, cy, r, th->coin_outer);
+    fb_fill_circle(&fb, cx, cy, r - 2, th->coin_inner);
 
     /* Dollar sign or shine */
     if (anim < 2) {
-        fb_draw_line(&fb, cx, cy - r + 2, cx, cy + r - 2, COLOR_COIN_OUTER);
+        fb_draw_line(&fb, cx, cy - r + 2, cx, cy + r - 2, th->coin_outer);
     }
     /* Sparkle */
-    fb_draw_pixel(&fb, cx - 1, cy - r + 1, COLOR_COIN_SHINE);
+    fb_draw_pixel(&fb, cx - 1, cy - r + 1, th->coin_shine);
 }
 
 static void draw_goal(int sx, int sy) {
     /* Flag pole */
     int pole_x = sx + TILE_SIZE / 2;
-    fb_draw_line(&fb, pole_x, sy, pole_x, sy + TILE_SIZE, COLOR_FLAG_POLE);
-    fb_draw_line(&fb, pole_x + 1, sy, pole_x + 1, sy + TILE_SIZE, COLOR_FLAG_POLE);
+    fb_draw_line(&fb, pole_x, sy, pole_x, sy + TILE_SIZE, th->flag_pole);
+    fb_draw_line(&fb, pole_x + 1, sy, pole_x + 1, sy + TILE_SIZE, th->flag_pole);
 
     /* Flag cloth (triangular) */
     int flag_top = sy + 2;
     int flag_h = TILE_SIZE / 2;
     for (int row = 0; row < flag_h; row++) {
         int w = flag_h - row;
-        fb_fill_rect(&fb, pole_x + 2, flag_top + row, w, 1, COLOR_FLAG_CLOTH);
+        fb_fill_rect(&fb, pole_x + 2, flag_top + row, w, 1, th->flag_cloth);
     }
 
     /* Pole ball top */
-    fb_fill_circle(&fb, pole_x, sy, 2, COLOR_COIN_OUTER);
+    fb_fill_circle(&fb, pole_x, sy, 2, th->coin_outer);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1686,18 +2015,34 @@ static void draw_enemy_walker(Enemy *e, int sx, int sy) {
     int w = e->width, h = e->height;
 
     /* Body — printer/box shape */
-    fb_fill_rect(&fb, sx + 1, sy + 2, w - 2, h - 4, RGB(180,180,180));
-    fb_fill_rect(&fb, sx + 1, sy + 2, w - 2, 3, RGB(120,120,120));
+    fb_fill_rect(&fb, sx + 1, sy + 2, w - 2, h - 4, th->enemy_body);
+    fb_fill_rect(&fb, sx + 1, sy + 2, w - 2, 3, th->enemy_dark);
 
-    /* Paper sticking out top */
-    fb_fill_rect(&fb, sx + 3, sy, w - 6, 4, RGB(240,240,230));
-    if (e->anim_frame)
-        fb_fill_rect(&fb, sx + 4, sy - 2, w - 8, 3, RGB(240,240,230));
+    /* Top: paper (printer), tape (crate), antenna (drone), LED strip (blade) */
+    switch (th->enemy_style) {
+    case 1:
+        fb_fill_rect(&fb, sx + w / 2 - 2, sy + 2, 4, h - 4, th->enemy_paper);
+        break;
+    case 2:
+        fb_draw_line(&fb, sx + w / 2, sy + 2, sx + w / 2, sy - 3, th->enemy_dark);
+        fb_fill_circle(&fb, sx + w / 2, sy - 3 - (e->anim_frame ? 1 : 0), 2, th->enemy_paper);
+        break;
+    case 3:
+        for (int i = 0; i < 3; i++)
+            fb_fill_rect(&fb, sx + 3 + i * 4, sy,
+                         2, 3, ((i + e->anim_frame) & 1) ? th->enemy_eye : th->enemy_dark);
+        break;
+    default:
+        fb_fill_rect(&fb, sx + 3, sy, w - 6, 4, th->enemy_paper);
+        if (e->anim_frame)
+            fb_fill_rect(&fb, sx + 4, sy - 2, w - 8, 3, th->enemy_paper);
+        break;
+    }
 
     /* Eyes */
     int ex1 = sx + w / 3, ex2 = sx + w * 2 / 3;
-    fb_fill_circle(&fb, ex1, sy + h / 2, 2, RGB(255,60,60));
-    fb_fill_circle(&fb, ex2, sy + h / 2, 2, RGB(255,60,60));
+    fb_fill_circle(&fb, ex1, sy + h / 2, 2, th->enemy_eye);
+    fb_fill_circle(&fb, ex2, sy + h / 2, 2, th->enemy_eye);
 
     /* Mouth */
     fb_draw_line(&fb, sx + w / 3, sy + h * 2 / 3,
@@ -1705,8 +2050,8 @@ static void draw_enemy_walker(Enemy *e, int sx, int sy) {
 
     /* Feet */
     int fo = e->anim_frame ? 1 : 0;
-    fb_fill_rect(&fb, sx + 2, sy + h - 2 - fo, 3, 2, RGB(120,120,120));
-    fb_fill_rect(&fb, sx + w - 5, sy + h - 2 + fo - 1, 3, 2, RGB(120,120,120));
+    fb_fill_rect(&fb, sx + 2, sy + h - 2 - fo, 3, 2, th->enemy_dark);
+    fb_fill_rect(&fb, sx + w - 5, sy + h - 2 + fo - 1, 3, 2, th->enemy_dark);
 }
 
 static void draw_enemies_all(void) {
@@ -1755,6 +2100,105 @@ static void draw_tiles(void) {
  * HUD Drawing
  * ═══════════════════════════════════════════════════════════════════════════ */
 
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Backdrops: filled rects and lines only, scrolled at a fraction of the camera.
+ * World 1 has none (the plain sky).
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+static unsigned bg_hash(unsigned a) {
+    a ^= a >> 16; a *= 0x45d9f3bu; a ^= a >> 16; a *= 0x45d9f3bu; a ^= a >> 16;
+    return a;
+}
+
+static void draw_backdrop(void) {
+    int w = (int)fb.width;
+    int hy = 28 * TILE_SIZE - (int)camera.y + world_offset_y();   /* ground surface */
+    int cam = (int)camera.x;
+    if (th->backdrop == BG_OFFICE) return;
+
+    if (th->backdrop == BG_WAREHOUSE) {
+        int sc = cam / 2;
+        /* Pillars and a beam across the wall */
+        fb_fill_rect(&fb, 0, hy - 250, w, 10, th->deco_b);
+        for (int i = sc / 160; i <= (sc + w) / 160 + 1; i++) {
+            int x = i * 160 - sc;
+            fb_fill_rect(&fb, x, hy - 240, 14, 240, th->deco_a);
+            fb_draw_line(&fb, x + 14, hy - 240, x + 14, hy, th->deco_b);
+            /* Dim hanging lamp with a glow */
+            int lx = x + 80;
+            fb_draw_line(&fb, lx, hy - 240, lx, hy - 210, th->deco_b);
+            fb_fill_rect(&fb, lx - 12, hy - 210, 24, 6, th->deco_c);
+            fb_fill_rect(&fb, lx - 6, hy - 204, 12, 3, th->deco_c);
+        }
+        /* Shelving racks at a slower scroll */
+        int sc2 = cam / 3;
+        for (int i = sc2 / 120; i <= (sc2 + w) / 120 + 1; i++) {
+            unsigned h = bg_hash((unsigned)i);
+            int x = i * 120 - sc2 + 30;
+            int sh = 60 + (int)(h % 3) * 20;
+            fb_fill_rect(&fb, x, hy - sh, 60, sh, th->deco_b);
+            for (int r = 1; r * 20 < sh; r++)
+                fb_draw_line(&fb, x, hy - r * 20, x + 59, hy - r * 20, th->deco_a);
+        }
+        return;
+    }
+
+    if (th->backdrop == BG_ROOFTOP) {
+        /* Stars, fixed to the screen; moon; skyline in two layers */
+        for (int i = 0; i < 40; i++) {
+            unsigned h = bg_hash((unsigned)i + 77u);
+            int x = (int)(h % (unsigned)w);
+            int y = (int)((h >> 10) % (unsigned)(hy > 60 ? hy - 40 : 60));
+            fb_draw_pixel(&fb, x, y, th->deco_c);
+        }
+        fb_fill_circle(&fb, w - 120 - (cam / 40) % 60, 90, 22, th->deco_c);
+        for (int layer = 0; layer < 2; layer++) {
+            int div = layer ? 3 : 6;
+            int sc = cam / div;
+            int cell = 70 + layer * 10;
+            uint32_t body = layer ? RGB(16, 20, 50) : RGB(24, 30, 66);
+            for (int i = sc / cell; i <= (sc + w) / cell + 1; i++) {
+                unsigned h = bg_hash((unsigned)i * 2u + (unsigned)layer);
+                int bw = 46 + (int)(h % 20);
+                int bh = 70 + (int)((h >> 8) % 110) + layer * 20;
+                int x = i * cell - sc;
+                fb_fill_rect(&fb, x, hy - bh, bw, bh, body);
+                if ((h >> 20) % 4 == 0) {            /* antenna */
+                    fb_draw_line(&fb, x + bw / 2, hy - bh, x + bw / 2, hy - bh - 26, body);
+                    fb_fill_rect(&fb, x + bw / 2 - 1, hy - bh - 28, 3, 3, RGB(255, 60, 60));
+                } else if ((h >> 20) % 4 == 1) {      /* water tank */
+                    fb_fill_rect(&fb, x + 8, hy - bh - 14, 22, 14, body);
+                    fb_draw_line(&fb, x + 12, hy - bh, x + 12, hy - bh - 2, body);
+                }
+                for (int wy = hy - bh + 8; wy < hy - 10; wy += 14)
+                    for (int wx = x + 6; wx < x + bw - 8; wx += 12)
+                        if (bg_hash((unsigned)(wx - x) * 31u + (unsigned)(hy - wy) + h) % 3 == 0)
+                            fb_fill_rect(&fb, wx, wy, 5, 7, th->deco_b);
+            }
+        }
+        return;
+    }
+
+    /* BG_SERVER: dark wall, racks with blinking LEDs, cable trays */
+    int sc = cam / 2;
+    fb_fill_rect(&fb, 0, hy - 200, w, 6, th->deco_a);          /* cable tray */
+    fb_fill_rect(&fb, 0, hy - 190, w, 2, th->deco_a);
+    for (int i = sc / 90; i <= (sc + w) / 90 + 1; i++) {
+        int x = i * 90 - sc + 10;
+        fb_fill_rect(&fb, x, hy - 170, 70, 170, th->deco_a);
+        fb_draw_rect(&fb, x, hy - 170, 70, 170, RGB(30, 50, 66));
+        for (int r = 0; r < 8; r++) {
+            int ry = hy - 164 + r * 20;
+            fb_fill_rect(&fb, x + 4, ry, 62, 14, RGB(8, 16, 24));
+            for (int l = 0; l < 4; l++) {
+                bool on = (bg_hash((unsigned)(i * 64 + r * 4 + l) + (current_frame / 6)) & 3) != 0;
+                fb_fill_rect(&fb, x + 8 + l * 8, ry + 5, 4, 4,
+                             on ? ((l & 1) ? th->deco_b : th->deco_c) : RGB(20, 36, 48));
+            }
+        }
+    }
+}
+
 static void draw_hud(void) {
     fb_fill_rect(&fb, 0, 0, (int)fb.width, HUD_HEIGHT, RGB(20,20,30));
 
@@ -1762,7 +2206,8 @@ static void draw_hud(void) {
     snprintf(buf, sizeof(buf), "SCORE: %d", score);
     fb_draw_text(&fb, 90, 12, buf, COLOR_WHITE, 2);
 
-    snprintf(buf, sizeof(buf), "LEVEL %d", current_level + 1);
+    snprintf(buf, sizeof(buf), "WORLD %d-%d", level_world(current_level) + 1,
+             level_in_world(current_level) + 1);
     int tw = text_measure_width(buf, 2);
     fb_draw_text(&fb, (int)fb.width / 2 - tw / 2, 12, buf, COLOR_CYAN, 2);
 
@@ -1862,7 +2307,8 @@ static void draw_all(void) {
 
     /* Sky background */
     fb_fill_rect_gradient(&fb, 0, 0, (int)fb.width, (int)fb.height,
-                          RGB(135,206,235), RGB(100,180,220));
+                          th->sky_top, th->sky_bottom);
+    draw_backdrop();
 
     /* Game world */
     draw_tiles();
@@ -1887,7 +2333,8 @@ static void draw_all(void) {
         fb_fill_rect_alpha(&fb, 0, 0, (int)fb.width, (int)fb.height,
                            COLOR_BLACK, 140);
         char buf[64];
-        snprintf(buf, sizeof(buf), "LEVEL %d COMPLETE!", current_level + 1);
+        snprintf(buf, sizeof(buf), "WORLD %d-%d COMPLETE!", level_world(current_level) + 1,
+                 level_in_world(current_level) + 1);
         text_draw_centered(&fb, (int)fb.width / 2, (int)fb.height / 2 - 40,
                           buf, COLOR_WHITE, 3);
         snprintf(buf, sizeof(buf), "SCORE: %d   COINS: %d/%d",
@@ -2048,8 +2495,19 @@ int main(int argc, char *argv[]) {
     const char *fb_device    = "/dev/fb0";
     const char *touch_device = "/dev/input/touchscreen0";
 
-    if (argc > 1) fb_device    = argv[1];
-    if (argc > 2) touch_device = argv[2];
+    int start_level = 0;     /* test-only: --level N (1..12) starts play there */
+    int npos = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            if (n >= 1 && n <= MAX_LEVELS) start_level = n;
+            else fprintf(stderr, "platformer: --level wants 1..%d\n", MAX_LEVELS);
+        } else if (npos == 0) {
+            fb_device = argv[i]; npos++;
+        } else if (npos == 1) {
+            touch_device = argv[i]; npos++;
+        }
+    }
 
     /* Singleton guard */
     int lock_fd = acquire_instance_lock("platformer");
@@ -2095,6 +2553,14 @@ int main(int argc, char *argv[]) {
 
     /* Initialize game */
     init_game();
+    if (start_level > 0) {
+        training_mode = false;
+        reset_game();
+        current_level = start_level - 1;
+        load_level(current_level);
+        current_screen = SCREEN_PLAYING;
+        play_start_ms = get_time_ms();
+    }
 
     printf("Office Runner started! Press Ctrl+C to exit.\n");
 
