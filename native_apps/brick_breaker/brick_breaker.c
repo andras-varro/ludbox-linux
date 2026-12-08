@@ -4,7 +4,7 @@
  * Features:
  *   - Touch-controlled paddle (drag to move, tap to launch)
  *   - Keyboard, gamepad, and mouse support via unified gamepad module
- *   - 10 levels with varied brick patterns and increasing difficulty
+ *   - 10 hand-made levels, then endless generated levels (difficulty stops rising at level 10)
  *   - 9 power-ups in opposing pairs with permanent stacking behavior
  *   - Gradient bricks, glowing ball, ~30 FPS rendering on a fixed 1/30 s game tick
  *   - High-score leaderboard, audio feedback, LED effects
@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <time.h>
 #include <unistd.h>
 #include <signal.h>
@@ -29,6 +30,7 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "bb_levelgen.h"
 
 /* ══════════════════════════════════════════════════════════════════════════
  *  Constants
@@ -250,6 +252,7 @@ static HighScoreTable hs;
 static bool         running = true;
 static uint32_t     frame_time_ms;  /* updated each frame */
 static bool test_mode = false;     /* special test levels: the menu's EASY, or --test */
+static int  start_level = 1;       /* new games start here: test-only --level N */
 
 /* Start menu (../common/start_menu.h): START, DIFFICULTY, EXIT.  EASY is the
  * old TEST mode (level 1 all explosive bricks, level 2+ every brick drops a
@@ -357,6 +360,7 @@ typedef enum {
     PAT_DIAMOND,
     PAT_BORDER,
     PAT_STRIPES,
+    PAT_MASK,        /* generated level: see gen_mask */
 } BrickPattern;
 
 typedef struct {
@@ -365,6 +369,10 @@ typedef struct {
     BrickPattern pattern;
     float       speed_mult;          /* ball speed multiplier */
 } LevelDef;
+
+/* PAT_MASK layout of the level last returned by level_def(): bit c = brick in
+ * column c of 12. Kept outside LevelDef so the hand-made table stays as is. */
+static unsigned short gen_mask[BRICK_ROWS_BASE];
 
 static const LevelDef levels[MAX_LEVELS] = {
     { 5, {1,1,1,1,1,0,0,0},             PAT_STANDARD,     1.0f },
@@ -378,6 +386,24 @@ static const LevelDef levels[MAX_LEVELS] = {
     { 8, {3,3,3,3,2,2,1,1},             PAT_PYRAMID,      1.35f },
     { 8, {4,4,3,3,2,2,1,1},             PAT_DIAMOND,      1.4f },
 };
+
+/* The level's definition. Levels 1..MAX_LEVELS are the hand-made table; every
+ * level above is generated from its number (bb_levelgen.h) at the level-10
+ * health and ball speed, so difficulty stops growing and the levels never end. */
+static const LevelDef *level_def(int level, LevelDef *buf) {
+    if (level <= MAX_LEVELS)
+        return &levels[level < 1 ? 0 : level - 1];
+    BbGenLevel g;
+    gen_level(level, &g);
+    const LevelDef *top = &levels[MAX_LEVELS - 1];
+    memset(buf, 0, sizeof(*buf));
+    buf->rows = g.rows;
+    for (int i = 0; i < BRICK_ROWS_BASE; i++) buf->health[i] = top->health[i];
+    buf->pattern = PAT_MASK;
+    buf->speed_mult = top->speed_mult;
+    for (int i = 0; i < BB_GEN_ROWS && i < BRICK_ROWS_BASE; i++) gen_mask[i] = g.mask[i];
+    return buf;
+}
 
 /* ══════════════════════════════════════════════════════════════════════════
  *  Helpers
@@ -482,16 +508,19 @@ static bool pattern_has_brick(BrickPattern pat, int row, int col, int rows, int 
         return row == 0 || row == rows - 1 || col == 0 || col == cols - 1;
     case PAT_STRIPES:
         return col % 3 != 1;  /* every 3rd column gap */
+    case PAT_MASK:
+        return true;          /* create_bricks reads the mask itself */
     }
     return true;
 }
 
 static void create_bricks(void) {
-    const LevelDef *lv = &levels[clampi(game.level - 1, 0, MAX_LEVELS - 1)];
+    LevelDef lvbuf;
+    const LevelDef *lv = level_def(game.level, &lvbuf);
     int brick_w = (AREA_W - BRICK_PAD * (brick_cols + 1)) / brick_cols;
     game.brick_count = 0;
     game.bricks_left = 0;
-    
+
     /* Scale the level's row count proportionally to the available brick_rows.
      * In landscape: brick_rows == BRICK_ROWS_BASE (8), so scaled_rows == lv->rows (unchanged).
      * In portrait:  brick_rows is larger (~14), so levels get proportionally more rows. */
@@ -501,7 +530,15 @@ static void create_bricks(void) {
 
     for (int r = 0; r < scaled_rows && r < brick_rows; r++) {
         for (int c = 0; c < brick_cols; c++) {
-            if (!pattern_has_brick(lv->pattern, r, c, scaled_rows, brick_cols))
+            if (lv->pattern == PAT_MASK) {
+                /* Generated level: sample the 12-column mask at the brick
+                 * column's centre (mirror-symmetric for 8 and 12 columns). */
+                int mr = r * lv->rows / scaled_rows;
+                int mc = (2 * c + 1) * BB_GEN_COLS / (2 * brick_cols);
+                if (mr >= lv->rows) mr = lv->rows - 1;
+                if (mc >= BB_GEN_COLS) mc = BB_GEN_COLS - 1;
+                if (!((gen_mask[mr] >> mc) & 1)) continue;
+            } else if (!pattern_has_brick(lv->pattern, r, c, scaled_rows, brick_cols))
                 continue;
 
             /* Map this row back to the base health pattern.
@@ -570,6 +607,19 @@ static void create_bricks(void) {
                 game.bricks_left++;
             }
         }
+    }
+
+    /* The random indestructible rule must never leave a level with nothing to
+     * break (cannot happen in practice with 40+ bricks; kept as a guarantee). */
+    if (game.bricks_left == 0 && game.brick_count > 0) {
+        Brick *b = &game.bricks[0];
+        b->type = BRICK_NORMAL;
+        b->health = lv->health[0] > 0 ? lv->health[0] : 1;
+        b->max_health = b->health;
+        int ci = clampi(b->health - 1, 0, 5);
+        b->color_top = brick_colors[ci][0];
+        b->color_bot = brick_colors[ci][1];
+        game.bricks_left = 1;
     }
 }
 
@@ -655,7 +705,8 @@ static void reset_ball_on_paddle(void) {
     game.ball_count = 0;
     float start_x = game.paddle_x;
     float start_y = PADDLE_Y - BALL_RADIUS - 1;
-    const LevelDef *lv = &levels[clampi(game.level - 1, 0, MAX_LEVELS - 1)];
+    LevelDef lvbuf;
+    const LevelDef *lv = level_def(game.level, &lvbuf);
     Ball *b = add_ball(start_x, start_y, 0, 0, ball_base_speed * lv->speed_mult);
     if (b) {
         b->stuck = true;
@@ -828,7 +879,7 @@ static void init_level(void) {
 static void reset_game(void) {
     game.score = 0;
     game.lives = STARTING_LIVES;
-    game.level = 1;
+    game.level = start_level;
     game.screen = SCREEN_PLAYING;
     init_level();
 }
@@ -1851,39 +1902,18 @@ static void handle_input(void) {
     case SCREEN_LEVEL_COMPLETE:
         if (st.pressed) {
             if (button_check_press(&btn_next_level, button_is_touched(&btn_next_level, st.x, st.y), now)) {
-                if (game.level < MAX_LEVELS) {
-                    game.level++;
-                    init_level();
-                    game.screen = SCREEN_PLAYING;
-                } else {
-                    /* Beat all levels! */
-                    game.screen = SCREEN_GAME_OVER;
-                    {
-                        char info[64];
-                        snprintf(info, sizeof(info), "ALL %d LEVELS COMPLETE!", MAX_LEVELS);
-                        gameover_init(&gos, &fb, game.score, "YOU WIN!", info,
-                                      "BRICK BREAKER", &hs, &touch, &gamepad_mgr);
-                    }
-                }
+                if (game.level < INT_MAX) game.level++;   /* levels never run out */
+                init_level();
+                game.screen = SCREEN_PLAYING;
                 audio_beep(&audio);
             }
         }
         /* Gamepad: advance to next level with Jump/Action */
         if (gp_input.buttons[BTN_ID_JUMP].pressed ||
             gp_input.buttons[BTN_ID_ACTION].pressed) {
-            if (game.level < MAX_LEVELS) {
-                game.level++;
-                init_level();
-                game.screen = SCREEN_PLAYING;
-            } else {
-                game.screen = SCREEN_GAME_OVER;
-                {
-                    char info[64];
-                    snprintf(info, sizeof(info), "ALL %d LEVELS COMPLETE!", MAX_LEVELS);
-                    gameover_init(&gos, &fb, game.score, "YOU WIN!", info,
-                              "BRICK BREAKER", &hs, &touch, &gamepad_mgr);
-                }
-            }
+            if (game.level < INT_MAX) game.level++;
+            init_level();
+            game.screen = SCREEN_PLAYING;
             audio_beep(&audio);
         }
         break;
@@ -1908,16 +1938,23 @@ int main(int argc, char *argv[]) {
     const char *fb_device = "/dev/fb0";
     const char *touch_device = "/dev/input/touchscreen0";
 
-    /* Check for --test flag */
+    /* Flags (--test, and the test-only --level N) are not device paths: the
+     * first two arguments that are not flags are the fb and touch devices. */
+    int npath = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--test") == 0) {
             test_mode = true;
             printf("TEST MODE ENABLED\n");
+        } else if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            start_level = n < 1 ? 1 : n;
+            printf("START LEVEL %d\n", start_level);
+        } else if (npath == 0) {
+            fb_device = argv[i]; npath++;
+        } else if (npath == 1) {
+            touch_device = argv[i]; npath++;
         }
     }
-
-    if (argc > 1) fb_device = argv[1];
-    if (argc > 2) touch_device = argv[2];
 
     // Singleton guard — prevent duplicate instances
     int lock_fd = acquire_instance_lock("brick_breaker");
