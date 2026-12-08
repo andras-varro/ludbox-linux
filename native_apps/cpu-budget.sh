@@ -67,6 +67,7 @@ cpu_budget() {
         frogger)        echo 70 ;;   # 53 53 53
         platformer)     echo 75 ;;   # 54 53 55
         brick_breaker)  echo 75 ;;   # 53 54 53
+        coffee_run)     echo 80 ;;   # unmeasured: the start-menu budget of its siblings until a run on an RW20 measures it
         audio_mix_test) echo 25 ;;   # 13 13 14
         retro_picker)   echo 60 ;;   # 42 41 43  (measured 2026-10-26, idle list, no input)
         frame)          echo 45 ;;   # 31 30 (measured 2026-10-30, start menu, no input; the slideshow itself idles near 1%)

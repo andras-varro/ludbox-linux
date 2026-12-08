@@ -332,6 +332,9 @@ step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c               "${C
 step "23/40" "brick_breaker"
 $CC "${WARN[@]}" -O2 brick_breaker/brick_breaker.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/brick_breaker -lm "${AUDIO_LIBS[@]}"
 
+step "23b/40" "coffee_run"
+$CC "${WARN[@]}" -O2 coffee_run/coffee_run.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/coffee_run -lm "${AUDIO_LIBS[@]}"
+
 step "24/40" "samegame"
 $CC "${WARN[@]}" -O2 samegame/samegame.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
 
@@ -471,7 +474,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 # happens to carry the source file's mode.  A third copy for the md5 check would
 # have recreated exactly that bug, and a fourth for
 # --bundle would recreate it again.
-GAMES_BINARIES=(snake tetris pong brick_breaker samegame frogger platformer
+GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
                 wifi_country arca_fetch arca_sigtool arca_tryboot)

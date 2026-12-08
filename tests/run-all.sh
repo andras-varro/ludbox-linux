@@ -200,6 +200,8 @@ CTEST_ROWS=(
     "input_scan_test|-I common|common/input_scan.c"
     "input_slots_test|-I common|common/input_slots.c"
     "retro_slots_test|-I common -I retro|common/input_slots.c"
+    "bb_levelgen_test|-I common -I brick_breaker -fsanitize=undefined|"
+    "cr_maze_test|-I common -I coffee_run -fsanitize=undefined|"
     "json_test|-I common -fsanitize=undefined|common/json.c"
     "jf_api_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jf_shared/jf_api.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_tags.c common/http.c common/json.c common/logger.c|-lssl -lcrypto"
     "jf_core_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jellyfin/jf_core.c jf_shared/jf_model.c jf_shared/jf_url.c jellyfin/jf_url_music.c jf_shared/jf_login.c jf_shared/jf_tags.c common/config.c common/json.c"

@@ -44,6 +44,7 @@ snake|Snake|/opt/games/snake|/opt/arca/icons/snake.ppm|fb,touch
 tetris|Tetris|/opt/games/tetris|/opt/arca/icons/tetris.ppm|fb,touch
 pong|Pong|/opt/games/pong|/opt/arca/icons/pong.ppm|fb,touch
 brick_breaker|Brick Breaker|/opt/games/brick_breaker|/opt/arca/icons/brick_breaker.ppm|fb,touch
+coffee_run|Coffee Run|/opt/games/coffee_run|/opt/arca/icons/coffee_run.ppm|fb,touch
 samegame|SameGame|/opt/games/samegame|/opt/arca/icons/samegame.ppm|fb,touch
 frogger|Frogger|/opt/games/frogger|/opt/arca/icons/frogger.ppm|fb,touch
 platformer|Office Runner|/opt/games/platformer|/opt/arca/icons/platformer.ppm|fb,touch
