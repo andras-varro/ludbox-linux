@@ -57,6 +57,7 @@ REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
 TRYBOOT="${ARCA_UPDATE_TRYBOOT:-/opt/games/arca_tryboot}"   # rpi driver: restart with the firmware tryboot flag (BusyBox reboot cannot)
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
 APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
+OS_RELEASE="${ARCA_UPDATE_OS_RELEASE:-/etc/os-release}"   # VERSION_ID="v3.3.0" (quoted); the running release tag
 STATUS="$STATE_DIR/status"
 TIMESYNC="${ARCA_UPDATE_TIMESYNC:-/etc/init.d/time-sync}"   # `once` = one synchronous sync attempt
 TIMEMARK="${ARCA_UPDATE_TIMEMARK:-/run/arca-time-synced}"   # written by time-sync on each success
@@ -145,6 +146,26 @@ fetch_to() {   # fetch_to NAME DEST MINFREE_MB [FINAL-URL-FILE]
     fail "download of $1 failed: $err" 3
 }
 
+# vparts TAG: sets maj, min, pat for v<MAJ>.<MIN>.<PATCH> (leading v optional); returns 1 for anything else
+# (a suffix such as -rc1 or a git describe string included).
+vparts() {
+    v=${1#v}
+    case "$v" in [0-9]*.[0-9]*.[0-9]*) ;; *) return 1 ;; esac
+    maj=${v%%.*}; rest=${v#*.}; min=${rest%%.*}; pat=${rest#*.}
+    case "$pat" in *.*) return 1 ;; esac
+    for p in "$maj" "$min" "$pat"; do case "$p" in ''|*[!0-9]*) return 1 ;; esac; done
+}
+# tag_newer A B: exit 0 when tag A is newer than B, 1 when equal or older, 2 when either does not parse.
+tag_newer() {
+    vparts "$1" || return 2
+    a1=$maj; a2=$min; a3=$pat
+    vparts "$2" || return 2
+    b1=$maj; b2=$min; b3=$pat
+    if [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return; fi
+    if [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return; fi
+    [ "$a3" -gt "$b3" ]
+}
+
 cmd_check() {
     mkdir -p "$STATE_DIR" "$WORK"
     setstate checking "asking the release for its signature"
@@ -158,6 +179,11 @@ cmd_check() {
     if [ -f "$APPLIED" ] && cmp -s "$APPLIED" "$WORK/latest.sig"; then av=no
     elif [ -f "$TRIAL/bad-release" ] && cmp -s "$TRIAL/bad-release" "$WORK/latest.sig"; then av=no   # reverted: not offered again
     else av=yes; fi
+    # A release not newer than the running one is not an update, whatever its signature says. Unparseable on either side: keep av.
+    if [ "$av" = yes ] && [ -n "$tag" ]; then
+        running=$(sed -n 's/^VERSION_ID=//p' "$OS_RELEASE" 2>/dev/null | head -n 1 | tr -d '"')
+        tag_newer "$tag" "$running"; [ $? -eq 1 ] && av=no
+    fi
     if [ -n "$tag" ]; then setstate idle "check done" "available=$av" "latest=$tag"; echo "available=$av latest=$tag"; return; fi
     setstate idle "check done" "available=$av"
     echo "available=$av"

@@ -53,7 +53,7 @@ EX
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
-run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
+run() { PATH="$T/bin:$PATH" ARCA_UPDATE_OS_RELEASE="${ARCA_UPDATE_OS_RELEASE:-$T/os-release-absent}" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
   ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" ARCA_UPDATE_BACKUP="$T/bin/backup" \
   ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
@@ -169,6 +169,18 @@ FAKE_FINAL="https://x/releases/download/v1;rm -rf/ludbox-update-rw20.tar.gz.sig"
 reset
 run check >"$T/out" 2>&1
 grep -q 'available=yes' "$T/out" && ! grep -q 'latest' "$T/out" && ! run status | grep -q '^latest='; ok $? "latest: no final URL (side-load, test base) means no latest key"
+# ── running release vs the latest tag: an older or equal tag is not offered ──
+osr() { printf 'NAME="Ludbox Linux"\nID=arca\nVERSION_ID="%s"\n' "$1" > "$T/os-release"; }
+check_vs() {   # check_vs RUNNING LATEST : the check's output for a unit running RUNNING while LATEST is published
+    reset; osr "$1"
+    ARCA_UPDATE_OS_RELEASE="$T/os-release" FAKE_FINAL="https://github.com/o/r/releases/download/$2/ludbox-update-rw20.tar.gz.sig" run check >"$T/out" 2>&1
+    cat "$T/out"
+}
+check_vs v3.3.0 v3.2.3 | grep -qx 'available=no latest=v3.2.3'; ok $? "newer-check: running v3.3.0, latest v3.2.3 is not offered"
+check_vs v3.3.0 v3.3.0 | grep -qx 'available=no latest=v3.3.0'; ok $? "newer-check: running v3.3.0, latest v3.3.0 is not offered"
+check_vs v3.3.0 v3.3.1 | grep -qx 'available=yes latest=v3.3.1'; ok $? "newer-check: running v3.3.0, latest v3.3.1 is offered"
+check_vs v3.9.2 v3.10.0 | grep -qx 'available=yes latest=v3.10.0'; ok $? "newer-check: running v3.9.2, latest v3.10.0 is offered (numeric, not string)"
+check_vs v3.3.0-5-gdeadbee v3.2.3 | grep -qx 'available=yes latest=v3.2.3'; ok $? "newer-check: dev describe string running, no applied sig: signature result stands (yes)"
 # ── clock: a unit whose clock is not set yet cannot verify a certificate ──
 cat > "$T/bin/timesync" <<EX
 #!/bin/sh
