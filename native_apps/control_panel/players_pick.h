@@ -18,7 +18,7 @@
 #include <string.h>
 #include "../common/gamepad.h"
 
-#define PP_TEXT_LEN    (INPUT_SCAN_NAME_LEN + 32)   /* a full device name plus " (UNPLUGGED)" or "AUTO: " */
+#define PP_TEXT_LEN    (INPUT_SCAN_NAME_LEN + 64)   /* a full device name plus " (UNPLUGGED)", "AUTO: " or a duplicate-name suffix */
 #define PP_MAX_DEVS    (GAMEPAD_MAX_PADS + GAMEPAD_MAX_PER_KIND)
 #define PP_MAX_ENTRIES (1 + PP_MAX_DEVS + 1)
 
@@ -46,7 +46,35 @@ static inline void pp_ident_short(const InputIdent *id, char *out, size_t n) {
     if (sl && strncmp(sl, "/input", 6) == 0) *sl = '\0';
     const char *port = strrchr(stem, '-');
     port = (port && port[1]) ? port + 1 : stem;
-    snprintf(out, n, "%s PORT %.32s", bus, port[0] ? port : "?");
+    snprintf(out, n, "%s PORT %.24s", bus, port[0] ? port : "?");
+}
+
+/* The name of dev[i] as every Input-page site shows it.  A name another listed device also has gets a suffix that
+ * tells them apart: " (Pn)", n the 1-based player slot, or, for a device with no slot, " (<pp_ident_short>)".  A unique
+ * name is unchanged; a device with no name is shown by pp_ident_short alone.  The one copy of this rule. */
+static inline void pp_label(const GamepadDevice *dev, int n, int i, char *out, size_t sz) {
+    const GamepadDevice *d = &dev[i];
+    if (!d->name[0]) { pp_ident_short(&d->ident, out, sz); return; }
+    bool dup = false;
+    for (int j = 0; j < n && !dup; j++)
+        dup = j != i && strcmp(dev[j].name, d->name) == 0;
+    if (!dup) { snprintf(out, sz, "%s", d->name); return; }
+    if (d->slot >= 0) { snprintf(out, sz, "%s (P%d)", d->name, d->slot + 1); return; }
+    char who[40];
+    pp_ident_short(&d->ident, who, sizeof(who));
+    snprintf(out, sz, "%s (%s)", d->name, who);
+}
+
+/* The pad test follows whichever pad last sent input beyond the dead zone.  `norm` is an axis normalised to
+ * -1000..1000 (a hat or a trigger likewise), or for a key its value (0 release, nonzero press). */
+#define PP_DEAD_ZONE 250
+static inline bool pp_event_active(bool key, int norm) {
+    if (key) return norm != 0;
+    return norm > PP_DEAD_ZONE || norm < -PP_DEAD_ZONE;
+}
+/* The pad the test shows after one event: `cand` when the event is active, else `cur` stays. */
+static inline int pp_follow(int cur, int cand, bool active) {
+    return active ? cand : cur;
 }
 
 /* held/id/pinned/present are gamepad_slot_info()'s answer for the slot.  n is clamped to PP_MAX_DEVS. */
@@ -61,10 +89,7 @@ static inline void pp_build(PlayersPick *p, const GamepadDevice *dev, int n,
     p->ndev = n;
     p->count = 1 + n + (extra ? 1 : 0);
     snprintf(p->label[0], PP_TEXT_LEN, "AUTO");
-    for (int i = 0; i < n; i++) {
-        if (dev[i].name[0]) snprintf(p->label[1 + i], PP_TEXT_LEN, "%s", dev[i].name);
-        else                pp_ident_short(&dev[i].ident, p->label[1 + i], PP_TEXT_LEN);
-    }
+    for (int i = 0; i < n; i++) pp_label(dev, n, i, p->label[1 + i], PP_TEXT_LEN);
     if (held && pinned && at >= 0) {
         p->cur = 1 + at;
         p->kind = PP_PINNED;
@@ -80,7 +105,7 @@ static inline void pp_build(PlayersPick *p, const GamepadDevice *dev, int n,
         p->cur = 0;
         p->kind = PP_AUTO;
         if (held && present && at >= 0)
-            snprintf(p->text, PP_TEXT_LEN, "AUTO: %s", dev[at].name[0] ? dev[at].name : "?");
+            snprintf(p->text, PP_TEXT_LEN, "AUTO: %.*s", PP_TEXT_LEN - 8, p->label[1 + at]);
         else
             snprintf(p->text, PP_TEXT_LEN, "AUTO");
     }

@@ -13,6 +13,8 @@
  *   D  pinned to an unplugged device: one extra entry LAST, current, "(UNPLUGGED)", kind LOST
  *   E  pp_action: AUTO unpins, a device entry pins that device, the extra entry and out of range do nothing
  *   F  a nameless device is listed by its identity; a full table is clamped
+ *   G  same-named devices get " (Pn)" or, slotless, " (<identity>)"; unique names unchanged
+ *   H  the pad test follows the last pad active beyond the dead zone (pp_event_active, pp_follow)
  */
 #include "players_pick.h"
 
@@ -71,6 +73,44 @@ int main(void) {
     for (int i = 0; i < PP_MAX_DEVS + 3; i++) mkdev(&many[i], "PAD", (uint16_t)(10 + i), "usb-x-1.1/input0");
     pp_build(&p, many, PP_MAX_DEVS + 3, false, NULL, false, false);
     CHECK(p.ndev == PP_MAX_DEVS && p.count == 1 + PP_MAX_DEVS);
+
+    /* G: devices sharing a name are told apart by player slot, else by identity; unique names are untouched */
+    {
+        GamepadDevice t[4];
+        mkdev(&t[0], "8BitDo Pro 2", 1, "usb-x-1.1/input0");
+        mkdev(&t[1], "8BitDo Pro 2", 2, "usb-x-1.2/input0");
+        mkdev(&t[2], "KEYBOARD", 3, "usb-x-1.3/input0");
+        t[0].slot = 0; t[1].slot = 1; t[2].slot = 2;
+        char b[PP_TEXT_LEN];
+        pp_label(t, 3, 0, b, sizeof(b)); CHECK(strcmp(b, "8BitDo Pro 2 (P1)") == 0);
+        pp_label(t, 3, 1, b, sizeof(b)); CHECK(strcmp(b, "8BitDo Pro 2 (P2)") == 0);
+        pp_label(t, 3, 2, b, sizeof(b)); CHECK(strcmp(b, "KEYBOARD") == 0);
+        pp_build(&p, t, 3, false, NULL, false, false);
+        CHECK(strcmp(p.label[1], "8BitDo Pro 2 (P1)") == 0 && strcmp(p.label[2], "8BitDo Pro 2 (P2)") == 0);
+        CHECK(strcmp(p.label[3], "KEYBOARD") == 0);
+        pp_build(&p, t, 3, true, &t[1].ident, true, true);          /* the field text uses the same label */
+        CHECK(strcmp(p.text, "8BitDo Pro 2 (P2)") == 0);
+        pp_build(&p, t, 3, true, &t[1].ident, false, true);
+        CHECK(strcmp(p.text, "AUTO: 8BitDo Pro 2 (P2)") == 0);
+        t[1].slot = -1;                                              /* one slotless: identity */
+        pp_label(t, 3, 0, b, sizeof(b)); CHECK(strcmp(b, "8BitDo Pro 2 (P1)") == 0);
+        pp_label(t, 3, 1, b, sizeof(b)); CHECK(strcmp(b, "8BitDo Pro 2 (USB PORT 1.2)") == 0);
+        GamepadDevice u[3];                                          /* three of a name */
+        for (int i = 0; i < 3; i++) { mkdev(&u[i], "PAD", (uint16_t)i, "usb-x-1.1/input0"); u[i].slot = i; }
+        for (int i = 0; i < 3; i++) {
+            char want[32]; snprintf(want, sizeof(want), "PAD (P%d)", i + 1);
+            pp_label(u, 3, i, b, sizeof(b)); CHECK(strcmp(b, want) == 0);
+        }
+        mkdev(&t[0], "A", 1, "usb-x-1.1/input0"); mkdev(&t[1], "B", 2, "usb-x-1.2/input0");
+        t[0].slot = 0; t[1].slot = 1;                                /* unique: unchanged */
+        pp_label(t, 2, 0, b, sizeof(b)); CHECK(strcmp(b, "A") == 0);
+    }
+
+    /* H: the pad test follows the last pad active beyond the dead zone */
+    CHECK(!pp_event_active(false, 0) && !pp_event_active(false, PP_DEAD_ZONE) && !pp_event_active(false, -PP_DEAD_ZONE));
+    CHECK(pp_event_active(false, PP_DEAD_ZONE + 1) && pp_event_active(false, -1000));
+    CHECK(pp_event_active(true, 1) && !pp_event_active(true, 0));
+    CHECK(pp_follow(-1, 3, true) == 3 && pp_follow(2, 3, false) == 2 && pp_follow(2, 3, true) == 3);
 
     printf("players_pick_test: %d checks, %d failures\n", checks, fails);
     return fails != 0;

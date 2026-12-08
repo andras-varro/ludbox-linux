@@ -296,14 +296,27 @@ static void input_load_axes(InputPageState *s, int slot, int fd) {
     }
 }
 
+/* A tester node's name as the page shows it anywhere: pp_label()'s rule over the manager's device list, the device
+ * found by its node path (its first node) and else by name; a node the manager does not list keeps its plain name. */
+static void input_dev_label(const InputDev *d, char *out, size_t sz) {
+    GamepadDevice gd[PP_MAX_DEVS];
+    int n = gamepad_devices(cp_gamepad(), gd, PP_MAX_DEVS);
+    int at = -1;
+    for (int i = 0; i < n && at < 0; i++) if (strcmp(gd[i].path, d->path) == 0) at = i;
+    for (int i = 0; i < n && at < 0; i++) if (strcmp(gd[i].name, d->name) == 0) at = i;
+    if (at >= 0) pp_label(gd, n, at, out, sz);
+    else snprintf(out, sz, "%.*s", (int)sz - 1, d->name);
+}
+
 /* One line naming the node behind the last event, node first so a truncated
  * product name still says which /dev/input/event* it was. */
 static void input_src_line(const InputPageState *s, char *out, size_t out_size,
                            int max_w, int scale) {
-    char raw[DEV_NAME_LEN+32];
+    char raw[DEV_NAME_LEN+96], lab[DEV_NAME_LEN+64];
     if (s->last_dev>=0 && s->last_dev<s->dev_cnt) {
         const InputDev *d=&s->devs[s->last_dev];
-        snprintf(raw,sizeof(raw),"FROM EVENT%d: %s",d->ev_num,d->name);
+        input_dev_label(d,lab,sizeof(lab));
+        snprintf(raw,sizeof(raw),"FROM EVENT%d: %.*s",d->ev_num,(int)sizeof(lab)-1,lab);
     } else {
         snprintf(raw,sizeof(raw),"LISTENING ON %d NODE%s - USE ANY",
                  s->fd_cnt, s->fd_cnt==1?"":"S");
@@ -428,30 +441,54 @@ static void input_proc_exit_keys(InputPageState *s) {
   }
 }
 
+/* The pad whose state the tester shows is the one that last sent input beyond the dead zone (pp_follow()); on a
+ * change the previous pad's axes and buttons are cleared, and events from any other pad are not shown.  Select and
+ * Start of any pad still feed the exit hold. */
+static void input_pad_reset(PadSt *p) {
+    p->lx=p->ly=p->rx=p->ry=0; p->dx=p->dy=0; p->tl=p->tr=0; p->btn_cnt=0;
+    memset(p->btns,0,sizeof(p->btns));
+}
+
 static int input_proc_pad(InputPageState *s) {
   int n=0;
   for (int k=0; k<s->fd_cnt; k++) {
     const int *mn=s->pad.amin[k], *mx=s->pad.amax[k];
+    const int dev=s->fd_dev[k];
     struct input_event e;
     while (read(s->fds[k],&e,sizeof(e))==(ssize_t)sizeof(e)) {
-        if (e.type==EV_ABS || e.type==EV_KEY) { s->last_dev=s->fd_dev[k]; n++; }
+        int norm=0, c=0, bi=-1;
         if (e.type==EV_ABS) {
-            int c=e.code;
+            c=e.code;
             if (c>ABS_MAX) continue;
-            if (c==ABS_X) s->pad.lx=input_norm_axis(e.value,mn[c],mx[c]);
-            else if (c==ABS_Y) s->pad.ly=input_norm_axis(e.value,mn[c],mx[c]);
-            else if (c==ABS_RX||c==ABS_Z) s->pad.rx=input_norm_axis(e.value,mn[c],mx[c]);
-            else if (c==ABS_RY||c==ABS_RZ) s->pad.ry=input_norm_axis(e.value,mn[c],mx[c]);
-            else if (c==ABS_HAT0X) s->pad.dx=e.value>0?1:e.value<0?-1:0;
-            else if (c==ABS_HAT0Y) s->pad.dy=e.value>0?1:e.value<0?-1:0;
-            else if (c==ABS_BRAKE) s->pad.tl=input_norm_trig(e.value,mn[c],mx[c]);
-            else if (c==ABS_GAS) s->pad.tr=input_norm_trig(e.value,mn[c],mx[c]);
+            if (c==ABS_X||c==ABS_Y||c==ABS_RX||c==ABS_Z||c==ABS_RY||c==ABS_RZ) norm=input_norm_axis(e.value,mn[c],mx[c]);
+            else if (c==ABS_HAT0X||c==ABS_HAT0Y) norm=e.value>0?1000:e.value<0?-1000:0;
+            else if (c==ABS_BRAKE||c==ABS_GAS) norm=input_norm_trig(e.value,mn[c],mx[c]);
         } else if (e.type==EV_KEY) {
             /* Native codes, as every app sees them: a hid-generic pad's
              * Select/Start would otherwise show as buttons 6/7 and fill the
              * LB/RB bars. */
-            int c=input_pad_key(s->devs[s->fd_dev[k]].pad_layout, e.code);
-            int bi=-1;
+            c=input_pad_key(s->devs[dev].pad_layout, e.code);
+            norm=e.value;
+            /* Select and Start, held: cp_key_back()'s BACK and PAUSE under the
+             * default input_config.conf map (a remapped pad still exits by
+             * these, and by touch). */
+            if (c==BTN_SELECT || c==BTN_START)
+                ui_hold_key(&s->hold, e.value, get_time_ms());
+        } else continue;
+        int now_dev=pp_follow(s->last_dev, dev, pp_event_active(e.type==EV_KEY, norm));
+        if (now_dev!=s->last_dev) { input_pad_reset(&s->pad); s->last_dev=now_dev; }
+        if (dev!=s->last_dev) continue;
+        n++;
+        if (e.type==EV_ABS) {
+            if (c==ABS_X) s->pad.lx=norm;
+            else if (c==ABS_Y) s->pad.ly=norm;
+            else if (c==ABS_RX||c==ABS_Z) s->pad.rx=norm;
+            else if (c==ABS_RY||c==ABS_RZ) s->pad.ry=norm;
+            else if (c==ABS_HAT0X) s->pad.dx=norm>0?1:norm<0?-1:0;
+            else if (c==ABS_HAT0Y) s->pad.dy=norm>0?1:norm<0?-1:0;
+            else if (c==ABS_BRAKE) s->pad.tl=norm;
+            else if (c==ABS_GAS) s->pad.tr=norm;
+        } else {
             if (c>=BTN_GAMEPAD && c<BTN_GAMEPAD+16) bi=c-BTN_GAMEPAD;
             else if (c>=BTN_SOUTH && c<=BTN_THUMBR) bi=c-BTN_SOUTH;
             else if (c>=BTN_TRIGGER && c<BTN_TRIGGER+16) bi=c-BTN_TRIGGER;
@@ -459,11 +496,6 @@ static int input_proc_pad(InputPageState *s) {
                 s->pad.btns[bi]=(e.value!=0);
                 if (bi>=s->pad.btn_cnt) s->pad.btn_cnt=bi+1;
             }
-            /* Select and Start, held: cp_key_back()'s BACK and PAUSE under the
-             * default input_config.conf map (a remapped pad still exits by
-             * these, and by touch). */
-            if (c==BTN_SELECT || c==BTN_START)
-                ui_hold_key(&s->hold, e.value, get_time_ms());
             if (c==BTN_TL) s->pad.tl=e.value?1000:0;
             if (c==BTN_TR) s->pad.tr=e.value?1000:0;
         }
@@ -1073,6 +1105,12 @@ static void draw_pad_test(Framebuffer *fb, InputPageState *s) {
     text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
                        "GAMEPAD TEST", COLOR_WHITE, 3);
     draw_hold_hint(fb, PAD_HOLD_HINT);
+    if (s->last_dev>=0 && s->last_dev<s->dev_cnt) {
+        char who[DEV_NAME_LEN+64], tn[256];
+        input_dev_label(&s->devs[s->last_dev], who, sizeof(who));
+        text_truncate(tn, sizeof(tn), who, SCREEN_SAFE_WIDTH-20, 2);
+        text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+52, tn, COLOR_CYAN, 2);
+    }
     int sw=screen_base_width, sr=55;
     int lcx=SCREEN_SAFE_LEFT+30+sr, lcy=SCREEN_SAFE_TOP+80+sr;
     input_draw_stick(fb,lcx,lcy,sr,s->pad.lx,s->pad.ly,"LEFT STICK");

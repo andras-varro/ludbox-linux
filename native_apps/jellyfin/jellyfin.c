@@ -488,7 +488,7 @@ int main(int argc, char *argv[])
                 else { fprintf(stderr, JF_APP_BIN ": visualiser out of memory\n"); ui.visu_up = false; ui.dirty = true; touch_set_hide_multi(&touch, false); fb_set_native(&fb, false); touch_set_screen_size(&touch, fb.width, fb.height); pointer_invalidate(&ptr); continue; }
             }
             if (now - visu_t0 < TWO_FINGER_HINT_MS) {   /* the exit hint: drawn into the back buffer, then copied over the front one (the present above bypasses it) */
-                static const char *hint = "HOLD TWO FINGERS TO EXIT";
+                const char *hint = touch_present(&touch) ? "HOLD TWO FINGERS TO EXIT" : "PRESS B OR ESC TO EXIT";
                 int hs = 2 * fb_ui_scale_pct() / 100;   /* physical size on a native surface */
                 if (hs < 2) hs = 2;
                 int hw = text_measure_width(hint, hs) + fb_ui_px_x(32), hh = text_measure_height(hs) + fb_ui_px_y(24);
