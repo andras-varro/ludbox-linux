@@ -437,6 +437,21 @@ int gamepad_player_mask(const GamepadManager *gm);
 int gamepad_load_slot_pins(GamepadManager *gm, const char *path);
 
 /**
+ * The same pins on a bare table, for a program with no GamepadManager (Retro):
+ * reads slot_p1..slot_p4 from `path` and input_slots_pin()s each value that
+ * parses.  Returns the pins applied.  gamepad_load_slot_pins() is this plus
+ * the manager's bookkeeping.
+ */
+int gamepad_pins_load(InputSlotTable *t, const char *path);
+
+/**
+ * A device's identity as the slot table keys it (EVIOCGID, EVIOCGUNIQ,
+ * EVIOCGPHYS; `path` stands in for a node that reports no phys): the same
+ * reading gamepad.c itself uses, so a pin written by the Input page matches.
+ */
+void gamepad_ident_of_fd(int fd, const char *path, InputIdent *id);
+
+/**
  * Every connected pad and keyboard, one entry per identity (a keyboard's
  * several nodes are one; a keyboard+touchpad combo's mouse node counts as a
  * keyboard), into out[max], ordered by event node number so a list does not

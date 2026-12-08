@@ -9,6 +9,8 @@
 #include "input_scan.h"
 #include "hardware.h"
 #include "blank_decide.h"
+#include "gamepad.h"
+#include "retro_slots.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,11 +20,14 @@
 
 #define MAXN 8
 static InputNode nodes[MAXN]; static int nn;
-static int pad_of[MAXN];                 /* node -> pad port, -1 for keyboards */
+static int pad_of[MAXN];                 /* node -> pad port; keyboards -1, mice -3, a pad past the served ports -2 */
+static int kport[MAXN];                  /* keyboard node -> the port its keys-as-pad bits go to, -1 none */
+static InputSlotTable slots;             /* the Input page's P1..P4 (slot_p1..p4), the port numbers; loaded at open */
+static bool slots_on, assigned_computer; /* pins loaded; the in_computer the ports were assigned under */
 static uint16_t joy[2]; static int16_t ana[2][2][2];
 static int amin[MAXN][8], amax[MAXN][8];
 static uint8_t key[512];                  /* by RETROK */
-static int kjoy;                          /* keyboard-as-pad bits */
+static int kjoy[2];                       /* keyboard-as-pad bits, per port */
 static bool menu_req, menu_on;
 static uint8_t mq[16]; static int mq_n;     /* menu event queue */
 static uint16_t pm[2];                      /* pad bits (incl. left stick) last poll, for edges */
@@ -78,6 +83,27 @@ static uint32_t ch_of(unsigned rk)
     return rk == 13 ? 13 : rk == 8 ? 8 : rk == 9 ? 9 : rk == 27 ? 27 : 0;
 }
 
+/* The ports of every pad and keyboard, from the Input page's player slots (retro_slots.h).  Redone
+ * whenever the node set or in_computer changes; held bits are dropped, since a port may have moved. */
+static void assign_ports(void)
+{
+    RetroDev d[MAXN]; int idx[MAXN], port[MAXN], n = 0;
+    for (int i = 0; i < nn; i++) {
+        bool pad = nodes[i].kind == INPUT_KIND_PAD;
+        if (!pad && pad_of[i] != -1) continue;
+        d[n].kbd = !pad;
+        gamepad_ident_of_fd(nodes[i].fd, nodes[i].path, &d[n].id);
+        idx[n++] = i;
+    }
+    if (!slots_on) { input_slots_clear(&slots); gamepad_pins_load(&slots, CONFIG_FILE_PATH); slots_on = true; }
+    retro_assign_ports(&slots, d, n, in_computer, port);
+    for (int k = 0; k < n; k++) {
+        if (d[k].kbd) kport[idx[k]] = port[k]; else pad_of[idx[k]] = port[k] >= 0 ? port[k] : -2;
+    }
+    assigned_computer = in_computer;
+    memset(joy, 0, sizeof joy); memset(ana, 0, sizeof ana); memset(kjoy, 0, sizeof kjoy);
+}
+
 static void scan(void)
 {
     /* A BT keyboard with a pointer interface (the 5.1 combos) is one node classified MOUSE and is read
@@ -87,10 +113,8 @@ static void scan(void)
     nn = input_scan(nodes, nn, MAXN, cap);
     for (int i = old; i < nn; i++) {
         pad_of[i] = nodes[i].kind == INPUT_KIND_MOUSE && !nodes[i].keys ? -3 : -1;
+        kport[i] = -1;
         if (nodes[i].kind == INPUT_KIND_PAD) {
-            int used[2] = { 0, 0 };
-            for (int j = 0; j < i; j++) if (pad_of[j] >= 0) used[pad_of[j]] = 1;   /* only nodes already assigned: later slots hold stale 0 */
-            pad_of[i] = used[0] ? (used[1] ? -2 : 1) : 0;
             for (int a = 0; a < 8; a++) {
                 struct input_absinfo ai;
                 amin[i][a] = -32768; amax[i][a] = 32767;
@@ -98,9 +122,17 @@ static void scan(void)
                     { amin[i][a] = ai.minimum; amax[i][a] = ai.maximum; }
             }
         }
+    }
+    assign_ports();
+    for (int i = old; i < nn; i++) {
+        bool pad = nodes[i].kind == INPUT_KIND_PAD;
+        int port = pad ? pad_of[i] : pad_of[i] == -1 ? kport[i] : -1;
+        char where[40] = "";
+        if (pad_of[i] == -2) snprintf(where, sizeof where, " -> ignored (slot past port %d)", RETRO_PORTS - 1);
+        else if (port >= 0) snprintf(where, sizeof where, " -> port %d (P%d)", port, port + 1);
+        else if (!pad && pad_of[i] == -1) snprintf(where, sizeof where, in_computer ? " -> core keyboard" : " -> ignored (no pad port)");
         fprintf(stderr, "retro: input %s %s \"%s\"%s\n", nodes[i].path,
-                nodes[i].kind == INPUT_KIND_PAD ? "pad" : pad_of[i] == -3 ? "mouse" : "keyboard", nodes[i].name,
-                pad_of[i] >= 0 ? (pad_of[i] ? " -> port 1" : " -> port 0") : "");
+                pad ? "pad" : pad_of[i] == -3 ? "mouse" : "keyboard", nodes[i].name, where);
     }
 }
 
@@ -124,7 +156,7 @@ static int16_t norm(int i, int a, int v)
     return (int16_t)(n < -32768 ? -32768 : n > 32767 ? 32767 : n);
 }
 
-static void kbd_joy(unsigned rk, bool down)
+static void kbd_joy(unsigned rk, bool down, int port)
 {
     int b = -1;
     switch (rk) {
@@ -132,12 +164,13 @@ static void kbd_joy(unsigned rk, bool down)
     case 'z': b = 0; break; case 'x': b = 8; break; case 'a': b = 1; break; case 's': b = 9; break;
     case 'q': b = 10; break; case 'w': b = 11; break; case 13: b = 3; break; case 303: case 8: b = 2; break;
     }
-    if (b >= 0) { if (down) kjoy |= 1 << b; else kjoy &= ~(1 << b); }
+    if (b >= 0) { if (down) kjoy[port] |= 1 << b; else kjoy[port] &= ~(1 << b); }
 }
 
 void in_poll(void)
 {
     double t = now_s();
+    if (in_computer != assigned_computer) assign_ports();   /* the core asked for the keyboard: it leaves its pad slot */
     if (input_sig_gate_poll(&node_gate, (uint32_t)(t * 1000.0))) { scan(); input_sig_gate_baseline(&node_gate, input_node_sig()); }
     for (int i = 0; i < nn; i++) {
         struct input_event ev[32];
@@ -213,7 +246,7 @@ void in_poll(void)
                         continue;
                     }
                     key[rk] = down;
-                    if (!in_computer) kbd_joy(rk, down);
+                    if (!in_computer && kport[i] >= 0) kbd_joy(rk, down, kport[i]);
                     if (in_kbd_cb) in_kbd_cb(down, rk, down ? ch_of(rk) : 0, mods());
                 }
             }
@@ -221,7 +254,8 @@ void in_poll(void)
         if (r < 0 && errno == ENODEV) {
             fprintf(stderr, "retro: input %s gone\n", nodes[i].path);
             if (pad_of[i] >= 0) joy[pad_of[i]] = 0;
-            for (int j = i; j + 1 < nn; j++) { pad_of[j] = pad_of[j + 1];
+            if (pad_of[i] == -1 && kport[i] >= 0) kjoy[kport[i]] = 0;
+            for (int j = i; j + 1 < nn; j++) { pad_of[j] = pad_of[j + 1]; kport[j] = kport[j + 1];
                 memcpy(amin[j], amin[j + 1], sizeof amin[j]); memcpy(amax[j], amax[j + 1], sizeof amax[j]); }
             nn = input_scan_drop(nodes, nn, i); i--;
         }
@@ -247,7 +281,7 @@ void in_poll(void)
         pm[p] = m;
     }
     /* A held button, key or stick sends no events: it is activity for as long as it is held. */
-    bool held = kjoy || mbtn;
+    bool held = kjoy[0] || kjoy[1] || mbtn;
     for (int p = 0; p < 2 && !held; p++) held = pm[p] != 0;
     for (unsigned rk = 0; rk < 512 && !held; rk++) held = key[rk] != 0;
     if (held) hw_blank_keepalive();
@@ -257,7 +291,7 @@ void in_release(void)
 {
     for (unsigned rk = 0; rk < 512; rk++)
         if (key[rk]) { key[rk] = 0; if (in_kbd_cb) in_kbd_cb(false, rk, 0, 0); }
-    kjoy = 0; memset(joy, 0, sizeof joy); memset(ana, 0, sizeof ana);
+    memset(kjoy, 0, sizeof kjoy); memset(joy, 0, sizeof joy); memset(ana, 0, sizeof ana);
     mrx = mry = mx = my = 0; mbtn = mwh = mwhp = 0;
 }
 
@@ -281,7 +315,7 @@ int16_t in_state(unsigned port, unsigned dev, unsigned idx, unsigned id)
         return 0;
     }
     if (port > 1) return 0;
-    unsigned bits = joy[port] | (port == 0 && !in_computer ? (unsigned)kjoy : 0);
+    unsigned bits = joy[port] | (!in_computer ? (unsigned)kjoy[port] : 0);
     /* left stick also drives the d-pad, for cores that only read digital */
     int16_t ax = ana[port][0][0], ay = ana[port][0][1];
     if (ax < -16000) bits |= 1 << 6;

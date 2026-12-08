@@ -23,6 +23,7 @@
  */
 #include "cp_page.h"
 #include "cp_ui.h"
+#include "players_pick.h"
 #include "../common/common.h"
 #include "../common/input_scan.h"
 #include "../common/remote_tap.h"
@@ -590,110 +591,89 @@ static int band_item_w(const char *const *labels, int n, int share, int scale) {
 }
 
 /* ── PLAYERS: which pad or keyboard is P1..P4 ───────────────────────────── */
-/* One Cycler per player slot.  Its entries are AUTO (unpinned), then every
- * connected pad and keyboard in gamepad_devices()' order, then — only while
- * the slot is pinned to a device that is not in that list — the pin itself,
- * so stepping off it in either direction is possible and it is never offered
- * again once left.  Every entry list is rebuilt from cp_gamepad() on each
- * draw and each input(): the panel's main loop rescans the devices, so an
- * index kept across frames would point at a different controller. */
+/* One drop-down field per player slot, like the Audio page's OUTPUT field: a Button for the input and the look (touch,
+ * focus, disabled, press feedback) with the drop-down arrow drawn over its right end, and one shared
+ * common/top_pick.h popup (CpPage.field) that a tap, or ACTION on the focused field, opens anchored on it.  The
+ * popup's entries (players_pick.h) are AUTO (unpinned), every connected pad and keyboard in gamepad_devices()' order,
+ * then — only while the slot is pinned to a device that is not in that list — the pin itself.  The entries are a
+ * snapshot taken when the popup opens, so a rescan under an open popup cannot move a row beneath the finger; the
+ * pick pins that snapshot's device.  The field's own text is rebuilt from cp_gamepad() on each draw and each input():
+ * the panel's main loop rescans the devices. */
 #define PLAYER_ROW_H     40
 #define PLAYER_ROW_GAP   8
-#define PLAYER_LABEL_W   36   /* "P1" at scale 2, and a gap before the cycler */
+#define PLAYER_LABEL_W   36   /* "P1" at scale 2, and a gap before the field */
 #define PLAYER_COL_GAP   20
-#define PLAYER_TEXT_LEN  96
-#define PLAYER_MAX_DEVS  (GAMEPAD_MAX_PADS + GAMEPAD_MAX_PER_KIND)
 #define PLAYER_COLOR_AUTO    COLOR_LABEL    /* unpinned: the slot follows plug order */
 #define PLAYER_COLOR_PINNED  COLOR_WHITE
 #define PLAYER_COLOR_LOST    COLOR_YELLOW   /* pinned, not connected */
 
-static Cycler player_cyc[INPUT_SLOTS];
+static Button player_field[INPUT_SLOTS];
 static int    sec_players_y;   /* the PLAYERS section header */
 static int    player_cols;     /* 2 in landscape (P1 P2 / P3 P4), 1 in portrait */
 /* What the last draw painted per row, so input() repaints only on a change. */
-static char   player_shown[INPUT_SLOTS][PLAYER_TEXT_LEN];
+static char   player_shown[INPUT_SLOTS][PP_TEXT_LEN];
 static bool   player_shown_dis[INPUT_SLOTS];
 
-typedef struct {
-    int      count;   /* entries */
-    int      cur;     /* the entry the slot is at now */
-    uint32_t color;
-    char     text[PLAYER_TEXT_LEN];
-} PlayerRow;
+static TopPick     player_pick;
+static bool        player_pick_ready;
+static int         player_pick_slot = -1;   /* the slot the popup was opened for */
+static PlayersPick player_snap;             /* its entries, as of opening */
+static GamepadDevice player_snap_dev[PP_MAX_DEVS];
 
-typedef struct {
-    GamepadDevice dev[PLAYER_MAX_DEVS];
-    int           n;
-} PlayerDevs;
-
-static void player_devs(PlayerDevs *d) {
-    d->n = gamepad_devices(cp_gamepad(), d->dev, PLAYER_MAX_DEVS);
+static int player_pick_count(void *ctx) { (void)ctx; return player_snap.count; }
+static const char *player_pick_name(void *ctx, int i) {
+    (void)ctx;
+    return i >= 0 && i < player_snap.count ? player_snap.label[i] : "";
 }
 
-/* No name is stored with a pin, so an absent pinned device is shown by its
- * identity: a Bluetooth pad by its MAC (uniq), a wired one by its USB port —
- * the phys stem's last "-" field, "1.2" of "usb-musb-hdrc.1.auto-1.2/input0". */
-static void player_ident_short(const InputIdent *id, char *out, size_t n) {
-    const char *bus = id->bus == BUS_BLUETOOTH ? "BT"
-                    : id->bus == BUS_USB       ? "USB" : "ID";
-    if (id->uniq[0]) {
-        snprintf(out, n, "%s %s", bus, id->uniq);
-        return;
+static TopPick *input_page_field(void) {
+    if (!player_pick_ready) {
+        TpSource src = { player_pick_count, player_pick_name, NULL };
+        tp_init(&player_pick, src);
+        player_pick_ready = true;
     }
-    char stem[sizeof(id->phys)];
-    snprintf(stem, sizeof(stem), "%s", id->phys);
-    char *sl = strrchr(stem, '/');
-    if (sl && strncmp(sl, "/input", 6) == 0) *sl = '\0';
-    const char *port = strrchr(stem, '-');
-    port = (port && port[1]) ? port + 1 : stem;
-    snprintf(out, n, "%s PORT %s", bus, port[0] ? port : "?");
+    return &player_pick;
 }
 
-static void player_row(const PlayerDevs *d, int slot, PlayerRow *r) {
+static void input_page_leave(void) {
+    if (player_pick_ready) tp_close(&player_pick);
+}
+
+/* The slot's entries from the manager now: dev (PP_MAX_DEVS) receives the devices, p the entries. */
+static void player_entries(int slot, GamepadDevice *dev, PlayersPick *p) {
+    int n = gamepad_devices(cp_gamepad(), dev, PP_MAX_DEVS);
     InputIdent id;
     bool pinned = false, present = false;
     bool held = gamepad_slot_info(cp_gamepad(), slot, &id, &pinned, &present);
-    int at = -1;
-    for (int i = 0; held && i < d->n; i++)
-        if (input_ident_equal(&d->dev[i].ident, &id)) { at = i; break; }
-    bool extra = held && pinned && at < 0;
-    r->count = 1 + d->n + (extra ? 1 : 0);
-    if (held && pinned && at >= 0) {
-        r->cur = 1 + at;
-        r->color = PLAYER_COLOR_PINNED;
-        if (d->dev[at].name[0]) snprintf(r->text, sizeof(r->text), "%s", d->dev[at].name);
-        else player_ident_short(&id, r->text, sizeof(r->text));
-    } else if (extra) {
-        char who[64];
-        player_ident_short(&id, who, sizeof(who));
-        r->cur = 1 + d->n;
-        r->color = present ? PLAYER_COLOR_PINNED : PLAYER_COLOR_LOST;
-        snprintf(r->text, sizeof(r->text), "%s%s", who, present ? "" : " (UNPLUGGED)");
-    } else {
-        r->cur = 0;
-        r->color = PLAYER_COLOR_AUTO;
-        if (held && present && at >= 0)
-            snprintf(r->text, sizeof(r->text), "AUTO: %s",
-                     d->dev[at].name[0] ? d->dev[at].name : "?");
-        else
-            snprintf(r->text, sizeof(r->text), "AUTO");
-    }
+    pp_build(p, dev, n, held, &id, pinned, present);
 }
 
-/* Steps slot by dir through its entries and pins or unpins to match, keeping
- * cfg in step.  A controller pinned elsewhere leaves that slot, which reverts
- * to AUTO — input_slots does that; the next draw reads it fresh. */
-static bool player_step(Config *cfg, int slot, int dir) {
-    PlayerDevs d;
-    PlayerRow r;
-    player_devs(&d);
-    player_row(&d, slot, &r);
-    int next = cycler_step(r.cur, r.count, dir);
-    if (next == r.cur || next > d.n) return false;
-    int rc = next == 0 ? gamepad_slot_unpin(cp_gamepad(), slot, cfg)
-                       : gamepad_slot_pin(cp_gamepad(), &d.dev[next - 1].ident, slot, cfg);
+/* Applies a pick from the snapshot and pins or unpins to match, keeping cfg in step.  A controller pinned elsewhere
+ * leaves that slot, which reverts to AUTO — input_slots does that; the next draw reads it fresh. */
+static void player_apply(Config *cfg, int slot, int picked) {
+    int act = pp_action(&player_snap, picked);
+    if (act == -2) return;
+    int rc = act == -1 ? gamepad_slot_unpin(cp_gamepad(), slot, cfg)
+                       : gamepad_slot_pin(cp_gamepad(), &player_snap_dev[act].ident, slot, cfg);
     if (rc == -2) cp_status("PLAYER SET, BUT NOT SAVED", false);
-    return true;
+}
+
+/* Puts the slot's current choice on its field: text, colour, size and enabled state.  Returns true when something the
+ * eye sees differs from what the last draw painted, which is when the page needs a repaint.  Touches the button's press latch not
+ * at all, so a tap in progress survives it. */
+static bool player_sync(int sl, PlayersPick *p) {
+    GamepadDevice dev[PP_MAX_DEVS];
+    player_entries(sl, dev, p);
+    Button *b = &player_field[sl];
+    uint32_t col = p->kind == PP_AUTO ? PLAYER_COLOR_AUTO
+                 : p->kind == PP_LOST ? PLAYER_COLOR_LOST : PLAYER_COLOR_PINNED;
+    b->disabled = p->count <= 1;         /* nothing to choose between */
+    b->text_color = col;
+    b->border_color = col;
+    text_to_uppercase(b->text, p->text, sizeof(b->text));
+    b->text_scale = text_measure_width(b->text, 2) <= b->max_text_width ? 2 : 1;
+    bool changed = b->disabled != player_shown_dis[sl] || strcmp(p->text, player_shown[sl]) != 0;
+    return changed;
 }
 
 /* Re-run whenever the logical screen changes (rebuild_ui()).  Each row shares
@@ -775,10 +755,12 @@ static void input_page_layout(void) {
         int col_w = (CONTENT_WIDTH - (player_cols - 1) * PLAYER_COL_GAP) / player_cols;
         for (int s = 0; s < INPUT_SLOTS; s++) {
             int col = s % player_cols, row = s / player_cols;
-            cycler_init(&player_cyc[s],
-                        CONTENT_LEFT + col * (col_w + PLAYER_COL_GAP) + PLAYER_LABEL_W,
-                        sec_players_y + 26 + row * (PLAYER_ROW_H + PLAYER_ROW_GAP),
-                        col_w - PLAYER_LABEL_W, PLAYER_ROW_H);
+            button_init_full(&player_field[s],
+                             CONTENT_LEFT + col * (col_w + PLAYER_COL_GAP) + PLAYER_LABEL_W,
+                             sec_players_y + 26 + row * (PLAYER_ROW_H + PLAYER_ROW_GAP),
+                             col_w - PLAYER_LABEL_W, PLAYER_ROW_H, "AUTO", BTN_COLOR_SECONDARY,
+                             COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+            button_set_max_text_width(&player_field[s], player_field[s].width - TP_EXTRA - 8);
         }
     }
 
@@ -786,12 +768,12 @@ static void input_page_layout(void) {
      * CONTENT_Y, which comes from a per-unit touch inset, so a button pushed
      * past the touchable rect looks perfect in a screenshot and is dead to a
      * finger.  The bottom is the last PLAYERS row; the right edge the last
-     * button or cycler as placed in any row.  A label wider than its button
+     * button or field as placed in any row.  A label wider than its button
      * is cut, and both rows' labels are counted, and so is the CALIBRATED row's
-     * longer value if it runs past the content edge.  A cycler cuts its own
+     * longer value if it runs past the content edge.  A field cuts its own
      * entry text, so the PLAYERS rows add nothing to that count. */
     {
-        const Cycler *last = &player_cyc[INPUT_SLOTS - 1];
+        const Button *last = &player_field[INPUT_SLOTS - 1];
         int bottom = last->y + last->height - CONTENT_Y;
         int right  = 0;
         for (int i = 0; i < 3; i++)
@@ -824,7 +806,7 @@ static void input_page_layout(void) {
                "(safe %dx%d, %s)\n",
                verdict, bottom, CONTENT_H, right, CONTENT_RIGHT, clipped,
                touch_h, touch_rows, touch_scale, test_rows, test_scale,
-               player_cols, player_cyc[0].width + PLAYER_LABEL_W,
+               player_cols, player_field[0].width + PLAYER_LABEL_W,
                SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT,
                CONTENT_WIDTH < 600 ? "portrait" : "landscape");
     }
@@ -867,25 +849,19 @@ static void input_page_draw(Framebuffer *fb) {
     }
 
     draw_section_header(fb, sec_players_y, "PLAYERS");
-    PlayerDevs d;
-    player_devs(&d);
     for (int sl = 0; sl < INPUT_SLOTS; sl++) {
-        Cycler *c = &player_cyc[sl];
-        PlayerRow r;
-        player_row(&d, sl, &r);
-        c->disabled = r.count <= 1;      /* nothing to choose between */
-        c->text_color = r.color;
-        /* Scale 2 when the entry fits between the arrows (cycler_draw()'s
-         * zone arithmetic), else 1 rather than a cut name. */
-        int zone = c->height < (c->width >> 2) ? c->height : (c->width >> 2);
-        c->text_scale = text_measure_width(r.text, 2) <= c->width - 2 * zone - 8 ? 2 : 1;
+        PlayersPick p;
+        player_sync(sl, &p);
+        Button *b = &player_field[sl];
         char label[4];
         snprintf(label, sizeof(label), "P%d", sl + 1);
-        fb_draw_text(fb, c->x - PLAYER_LABEL_W, c->y + (c->height - text_measure_height(2)) / 2,
+        fb_draw_text(fb, b->x - PLAYER_LABEL_W, b->y + (b->height - text_measure_height(2)) / 2,
                      label, COLOR_LABEL, 2);
-        cycler_draw(fb, c, r.text);
-        snprintf(player_shown[sl], sizeof(player_shown[sl]), "%s", r.text);
-        player_shown_dis[sl] = c->disabled;
+        button_draw(fb, b);
+        UiRect fr = { b->x, b->y, b->width, b->height };
+        tp_draw_field_arrow(fb, fr);
+        snprintf(player_shown[sl], sizeof(player_shown[sl]), "%s", p.text);
+        player_shown_dis[sl] = b->disabled;
     }
 }
 
@@ -1259,22 +1235,29 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
     }
 
     /* PLAYERS: fresh from the manager every frame — a pad that came or went
-     * in the main loop's rescan repaints the rows that show it. */
+     * in the main loop's rescan repaints the rows that show it.  A pick arrives here when the panel calls input()
+     * after the popup closes; it is applied to the slot the popup was opened for, from the snapshot it listed. */
     {
-        PlayerDevs d;
-        player_devs(&d);
-        for (int sl = 0; sl < INPUT_SLOTS; sl++) {
-            PlayerRow r;
-            player_row(&d, sl, &r);
-            player_cyc[sl].disabled = r.count <= 1;
-            if (player_cyc[sl].disabled != player_shown_dis[sl] ||
-                strcmp(r.text, player_shown[sl]) != 0)
-                if (act == CP_PAGE_IDLE) act = CP_PAGE_REDRAW;
+        input_page_field();
+        int picked = tp_take(&player_pick);
+        if (picked >= 0 && player_pick_slot >= 0) {
+            player_apply(cfg, player_pick_slot, picked);
+            player_pick_slot = -1;
+            if (act == CP_PAGE_IDLE) act = CP_PAGE_REDRAW;
         }
         for (int sl = 0; sl < INPUT_SLOTS; sl++) {
-            int dir = cycler_check_tap(&player_cyc[sl], tx, ty, touching);
-            if (dir && player_step(cfg, sl, dir) && act == CP_PAGE_IDLE)
-                act = CP_PAGE_REDRAW;
+            PlayersPick p;
+            if (player_sync(sl, &p) && act == CP_PAGE_IDLE) act = CP_PAGE_REDRAW;
+        }
+        for (int sl = 0; sl < INPUT_SLOTS && !player_pick.up; sl++) {
+            if (!button_update(&player_field[sl], tx, ty, touching, now)) continue;
+            player_pick_slot = sl;
+            player_entries(sl, player_snap_dev, &player_snap);
+            player_pick.sel = player_snap.cur;
+            TpExt pe = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP, SCREEN_SAFE_RIGHT, SCREEN_SAFE_BOTTOM };
+            UiRect fr = { player_field[sl].x, player_field[sl].y, player_field[sl].width, player_field[sl].height };
+            tp_field_open(&player_pick, fr, &pe);
+            act = CP_PAGE_REDRAW;
         }
     }
     return act;
@@ -1655,7 +1638,7 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     state->scr = INPUT_SCR_MAIN;
 }
 
-/* Keyboard focus: the touch-tool row, the tester row and the PLAYERS rows, as
+/* Keyboard focus: the touch-tool row, the tester row and the PLAYERS fields, as
  * input() hit-tests them; a tester with no device of its kind, and a player
  * row with nothing to choose, is disabled and skipped. */
 static int input_page_focusables(UiRect *out, int max) {
@@ -1665,13 +1648,10 @@ static int input_page_focusables(UiRect *out, int max) {
     for (int i = 0; i < 3; i++)
         n = focus_add_button(out, n, max, test_btns[i]);
     for (int sl = 0; sl < INPUT_SLOTS; sl++)
-        n = focus_add_cycler(out, n, max, &player_cyc[sl]);
+        n = focus_add_button(out, n, max, &player_field[sl]);
     return n;
 }
 
-/* LEFT/RIGHT on a PLAYERS row steps it.  idx is resolved against the list
- * focusables() writes now, so a disabled widget skipped earlier in it cannot
- * shift which row it names. */
 /* RESET DEFAULTS has already cleared slot_p1..slot_p4 from cfg; the manager's
  * live pins follow, or the page would keep showing pins the file lost. */
 static void input_page_reset_defaults(Config *cfg) {
@@ -1680,21 +1660,6 @@ static void input_page_reset_defaults(Config *cfg) {
         gamepad_slot_unpin(cp_gamepad(), sl, cfg);
 }
 
-#define INPUT_FOCUS_MAX (TOUCH_SLOTS + 3 + INPUT_SLOTS)
-static bool input_page_focus_nudge(Config *cfg, int idx, int dir) {
-    UiRect r[INPUT_FOCUS_MAX];
-    int n = input_page_focusables(r, INPUT_FOCUS_MAX);
-    if (idx < 0 || idx >= n) return false;
-    for (int sl = 0; sl < INPUT_SLOTS; sl++) {
-        if (player_cyc[sl].disabled) continue;
-        UiRect c = cycler_rect(&player_cyc[sl]);
-        if (c.x == r[idx].x && c.y == r[idx].y && c.w == r[idx].w && c.h == r[idx].h) {
-            player_step(cfg, sl, dir);
-            return true;
-        }
-    }
-    return false;
-}
 
 const CpPage cp_input_page = {
     .name           = "Input",
@@ -1705,7 +1670,8 @@ const CpPage cp_input_page = {
     .draw           = input_page_draw,
     .input          = input_page_input,
     .focusables     = input_page_focusables,
-    .focus_nudge    = input_page_focus_nudge,
+    .leave          = input_page_leave,
+    .field          = input_page_field,
     .reset_defaults = input_page_reset_defaults,
     .run_fullscreen = input_page_run_fullscreen,
 };

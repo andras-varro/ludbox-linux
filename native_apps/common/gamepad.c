@@ -233,6 +233,8 @@ static void read_ident(int fd, const char *path, InputIdent *id) {
         snprintf(id->phys, sizeof(id->phys), "%.*s", (int)sizeof(id->phys) - 1, path);
 }
 
+void gamepad_ident_of_fd(int fd, const char *path, InputIdent *id) { read_ident(fd, path, id); }
+
 /* A button already held when the node is opened (typically: held across a
  * rescan) produces no press event, so ask the kernel for the current level. */
 static void seed_mouse_buttons(int fd, bool *btn) {
@@ -1673,11 +1675,10 @@ static int persist_pins(const GamepadManager *gm, Config *mem) {
     return 0;
 }
 
-int gamepad_load_slot_pins(GamepadManager *gm, const char *path) {
+int gamepad_pins_load(InputSlotTable *t, const char *path) {
     Config cfg;
     int applied = 0;
-    if (!gm || !path) return 0;
-    snprintf(gm->slot_config_path, sizeof(gm->slot_config_path), "%s", path);
+    if (!t || !path) return 0;
     config_init_path(&cfg, path);
     if (config_load(&cfg) == 0) {
         for (int s = 0; s < INPUT_SLOTS; s++) {
@@ -1685,12 +1686,20 @@ int gamepad_load_slot_pins(GamepadManager *gm, const char *path) {
             InputIdent id;
             slot_key(s, key, sizeof(key));
             const char *v = config_get(&cfg, key, NULL);
-            if (v && input_ident_parse(v, &id) && input_slots_pin(&gm->slots, &id, s) == s) {
+            if (v && input_ident_parse(v, &id) && input_slots_pin(t, &id, s) == s) {
                 LIB_LOG(gp_note, "gamepad: P%d pinned to %s", s + 1, v);
                 applied++;
             }
         }
     }
+    return applied;
+}
+
+int gamepad_load_slot_pins(GamepadManager *gm, const char *path) {
+    int applied;
+    if (!gm || !path) return 0;
+    snprintf(gm->slot_config_path, sizeof(gm->slot_config_path), "%s", path);
+    applied = gamepad_pins_load(&gm->slots, path);
     rebucket(gm);
     return applied;
 }
