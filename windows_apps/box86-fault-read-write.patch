@@ -1,0 +1,16 @@
+--- a/src/libtools/signals.c
++++ b/src/libtools/signals.c
+@@ -607,6 +607,13 @@
+             sigcontext->uc_mcontext.gregs[REG_TRAPNO] = ((info->si_code==SEGV_ACCERR) || (info->si_errno==0x1234) || ((uintptr_t)info->si_addr==0))?13:14;
+         } else if((info->si_code==SEGV_ACCERR) && !(prot&PROT_WRITE)) {
+             sigcontext->uc_mcontext.gregs[REG_ERR] = 0x0002;    // write flag issue
++#ifdef __arm__
++            // A page without read access faults on reads as well; the fault status from the kernel (WnR, bit 11,
++            // also set by arm64 kernels for 32-bit tasks) tells which access it was.
++            if(ucntx && !(((ucontext_t*)ucntx)->uc_mcontext.error_code & (1<<11))) {
++                sigcontext->uc_mcontext.gregs[REG_ERR] = 0x0004;
++            }
++#endif
+             sigcontext->uc_mcontext.gregs[REG_TRAPNO] = 14;
+         } else {
+             if((info->si_code!=SEGV_ACCERR) && abs((intptr_t)info->si_addr-(intptr_t)sigcontext->uc_mcontext.gregs[REG_ESP])<8)

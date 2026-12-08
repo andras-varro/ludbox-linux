@@ -19,6 +19,9 @@ BOX86_PATCHES=(
     # Makes the memory-tracking locks recognisable as the interrupted thread's own at signal entry, so a
     # signal that lands while one is being taken no longer leaves the handler waiting on its own thread.
     "$SRC/box86-custommem-lock.patch"
+    # Reports a read of a page without access as a read, not a write, to the x86 side, so a program that
+    # loads files into reserved memory from its access-violation handler sees the right access.
+    "$SRC/box86-fault-read-write.patch"
 )
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl
