@@ -37,32 +37,12 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ## Bugs
 
-Operator reports against v3.2.2 (2026-12-03) and v3.3.0 (2026-12-08); not reproduced unless the status says so.
+Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
 
 ### B89. Networking stops after an address change until reboot — open, operator report 2026-12-03, future
 
 Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
 an address or interface change keeps the unit reachable without a reboot.
-
-### B97. The Update page offers an older release as an update — open, operator report 2026-12-08 (Pi 3, v3.3.0 card)
-
-A unit on v3.3.0, with v3.2.3 still the latest published release, shows "Latest: v3.2.3, Update available: YES", and Install
-starts downloading the older release. **Done when** the page offers an update only when the latest release is newer than the
-running one (an older or equal one reads "up to date"), with a host test for older, equal and newer tags.
-
-### B99. Bluetooth headset audio breaks up and stops on a Pi 3 — open, operator report 2026-12-08 (v3.3.0 card), not reproduced
-
-Two symptoms on the same unit. Ludfin playback broke up at track start, with the visualiser on, and in plain playback; the same
-app with the visualiser played about 8 minutes on the wired headphone jack without a breakup (operator, the same day), so the
-operator takes it for a Bluetooth problem [inferred]. And while a Retro game ran, sound through the paired headset stopped; the headset still shows as connected, and the Audio page cannot
-play through it either. Measured the same day on that unit: AVDTP `Suspend`/`Abort` timeouts, then bluealsa listed only the SCO
-PCM, then every HCI command timed out (`command 0x041f tx timeout`; HCI Reset `0x0c03` `-110`) and `bluetoothctl power` failed:
-the onboard BCM43430A1 (`hci_uart_bcm`, PL011) had wedged. Unbinding and rebinding `serial0-0` on `hci_uart_bcm` recovered it.
-Cause of the stall unknown; the unit was on Wi-Fi (same combo chip) [inferred candidate]; under-voltage unmeasured (no
-`get_throttled` node). Operator decision the same day: no manual reset button; the Bluetooth service recovers a wedged
-controller by itself (rebind the driver of `hci0`'s device) and logs each recovery with the last `hci0:` kernel line; and an A/B
-on the Pi 3 (long Ludfin and Retro sessions with the headset, on Wi-Fi versus Ethernet with Wi-Fi off) to find the cause. **Done when** the
-cause is found and the headset plays without breakups and keeps playing, or recovers without a re-pair.
 
 ---
 
