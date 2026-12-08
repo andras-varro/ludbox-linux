@@ -201,6 +201,7 @@ CTEST_ROWS=(
     "input_slots_test|-I common|common/input_slots.c"
     "retro_slots_test|-I common -I retro|common/input_slots.c"
     "bb_levelgen_test|-I common -I brick_breaker -fsanitize=undefined|"
+    "bb_ball_test|-I common -I brick_breaker -fsanitize=undefined|"
     "cr_maze_test|-I common -I coffee_run -fsanitize=undefined|"
     "json_test|-I common -fsanitize=undefined|common/json.c"
     "jf_api_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jf_shared/jf_api.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_tags.c common/http.c common/json.c common/logger.c|-lssl -lcrypto"

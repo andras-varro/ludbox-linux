@@ -31,6 +31,7 @@
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
 #include "bb_levelgen.h"
+#include "bb_ball.h"
 
 /* ══════════════════════════════════════════════════════════════════════════
  *  Constants
@@ -283,6 +284,7 @@ static GameOverScreen gos;  /* unified game over screen */
 static bool     play_clock_live;
 static uint32_t play_last_ms;
 static float    tick_acc;
+static BbStuck  ball_stuck;     /* no-progress watch for a lone ball, see update_balls() */
 /* Analog stick + d-pad paddle velocity, px per tick.  handle_input() samples
  * it once per frame (zero outside play) and every tick of that frame applies
  * it, so the paddle moves the same distance per second at any frame rate. */
@@ -713,6 +715,7 @@ static void reset_ball_on_paddle(void) {
         /* Re-initialize trail to paddle position (add_ball already did this) */
     }
     game.ball_launched = false;
+    bb_stuck_reset(&ball_stuck, get_time_ms());
 }
 
 static void launch_ball(void) {
@@ -977,14 +980,20 @@ static void ball_substep(Ball *b, float frac, int paddle_left, int paddle_right)
     if (b->x - BALL_RADIUS < AREA_X) {
         b->x = AREA_X + BALL_RADIUS;
         b->dx = fabsf(b->dx);
+        bb_ball_clamp(&b->dx, &b->dy);
+        bb_stuck_bounce(&ball_stuck);
     }
     if (b->x + BALL_RADIUS > AREA_X + AREA_W) {
         b->x = AREA_X + AREA_W - BALL_RADIUS;
         b->dx = -fabsf(b->dx);
+        bb_ball_clamp(&b->dx, &b->dy);
+        bb_stuck_bounce(&ball_stuck);
     }
     if (b->y - BALL_RADIUS < AREA_Y) {
         b->y = AREA_Y + BALL_RADIUS;
         b->dy = fabsf(b->dy);
+        bb_ball_clamp(&b->dx, &b->dy);
+        bb_stuck_bounce(&ball_stuck);
     }
 
     /* Paddle collision */
@@ -1001,6 +1010,7 @@ static void ball_substep(Ball *b, float frac, int paddle_left, int paddle_right)
         float out_angle = -M_PI / 2.0f + angle;
         b->dx = cosf(out_angle) * b->speed;
         b->dy = sinf(out_angle) * b->speed;
+        bb_stuck_reset(&ball_stuck, get_time_ms());
 
         /* ⚠️ **No `audio_interrupt()` before an effect on the mix bus** —
          * these five sites had one, and on the bus it means "stop ALL
@@ -1105,6 +1115,7 @@ static void ball_substep(Ball *b, float frac, int paddle_left, int paddle_right)
         }
 
         if (brick_destroyed) {
+            bb_stuck_reset(&ball_stuck, get_time_ms());
             if (br->type != BRICK_INDESTRUCTIBLE) {
                 game.bricks_left--;
             }
@@ -1146,10 +1157,40 @@ static void ball_substep(Ball *b, float frac, int paddle_left, int paddle_right)
             if (overlap_t < min_o) min_o = overlap_t;
             if (overlap_b < min_o) min_o = overlap_b;
 
-            if (min_o == overlap_l || min_o == overlap_r)
-                b->dx = -b->dx;
-            else
-                b->dy = -b->dy;
+            /* Resolve on the axis of least penetration and push the ball out
+             * of the brick on that side, with the velocity set away from it
+             * (not negated: a ball still inside after the push would flip
+             * back into the brick each step and shuttle in the pocket).  Both
+             * axes only on a genuine corner: the two penetrations equal. */
+            float min_x = overlap_l < overlap_r ? overlap_l : overlap_r;
+            float min_y = overlap_t < overlap_b ? overlap_t : overlap_b;
+            bool hit_x = min_x <= min_y;
+            bool hit_y = min_y <= min_x;
+            if (fabsf(min_x - min_y) > 1.0f) {
+                hit_x = min_x < min_y;
+                hit_y = !hit_x;
+            }
+            if (hit_x) {
+                if (overlap_l < overlap_r) {
+                    b->x = br->x - BALL_RADIUS;
+                    b->dx = -fabsf(b->dx);
+                } else {
+                    b->x = br->x + br->w + BALL_RADIUS;
+                    b->dx = fabsf(b->dx);
+                }
+            }
+            if (hit_y) {
+                if (overlap_t < overlap_b) {
+                    b->y = br->y - BALL_RADIUS;
+                    b->dy = -fabsf(b->dy);
+                } else {
+                    b->y = br->y + br->h + BALL_RADIUS;
+                    b->dy = fabsf(b->dy);
+                }
+            }
+            (void)min_o;
+            bb_ball_clamp(&b->dx, &b->dy);
+            bb_stuck_bounce(&ball_stuck);
         }
 
         /* Speed up slightly — on base_speed, so the effect multiplier stays
@@ -1209,6 +1250,22 @@ static void update_balls(void) {
         }
     }
     game.ball_count = alive;
+
+    /* Safety net: a lone launched ball that has made no progress (paddle hit
+     * or destroyed brick) for 6 s or 10 bounces is turned 15..25 degrees,
+     * speed kept, angle clamped.  Never moved.  With several balls, or none
+     * in flight, the watch just re-baselines. */
+    uint32_t snow = get_time_ms();
+    bool lone = game.ball_launched && game.ball_count == 1 &&
+                !game.balls[0].stuck;
+    if (!lone) {
+        bb_stuck_reset(&ball_stuck, snow);
+    } else if (bb_stuck_check(&ball_stuck, snow, true)) {
+        Ball *b = &game.balls[0];
+        float deg = 15.0f + randf() * 10.0f;
+        bb_ball_rotate(&b->dx, &b->dy, (rand() & 1) ? deg : -deg);
+        bb_stuck_reset(&ball_stuck, snow);
+    }
 }
 
 static void update_powerups(void) {
@@ -1402,6 +1459,7 @@ static void update_game(void) {
         play_clock_live = true;
         play_last_ms    = now;
         tick_acc        = 0.0f;
+        bb_stuck_reset(&ball_stuck, now);   /* pause and menus are not stuck time */
         return;
     }
 
