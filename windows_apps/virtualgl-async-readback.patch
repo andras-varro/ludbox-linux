@@ -1,0 +1,294 @@
+diff --git a/common/rr.h b/common/rr.h
+index 95fba99..ae2b579 100644
+--- a/common/rr.h
++++ b/common/rr.h
+@@ -106,8 +106,8 @@ enum rrcomp
+ };
+ 
+ /* Readback types */
+-#define RR_READBACKOPT  3
+-enum rrread { RRREAD_NONE = 0, RRREAD_SYNC, RRREAD_PBO };
++#define RR_READBACKOPT  4
++enum rrread { RRREAD_NONE = 0, RRREAD_SYNC, RRREAD_PBO, RRREAD_ASYNC };
+ 
+ static const enum rrtrans _Trans[RR_COMPRESSOPT] =
+ {
+diff --git a/server/FakePbuffer.h b/server/FakePbuffer.h
+index dd82c55..ee62fcb 100644
+--- a/server/FakePbuffer.h
++++ b/server/FakePbuffer.h
+@@ -34,6 +34,7 @@ namespace backend
+ 			GLXDrawable getID(void) { return id; }
+ 			VGLFBConfig getFBConfig(void) { return config; }
+ 			GLuint getFBO(void) { return fbo; }
++			GLuint getRBO(int index) { return rboc[index]; }
+ 			int getWidth(void) { return width; }
+ 			int getHeight(void) { return height; }
+ 
+diff --git a/server/VirtualWin.cpp b/server/VirtualWin.cpp
+index 165146e..5e49649 100644
+--- a/server/VirtualWin.cpp
++++ b/server/VirtualWin.cpp
+@@ -19,6 +19,13 @@
+ #include "fakerconfig.h"
+ #include "glxvisual.h"
+ #include "vglutil.h"
++#include "faker.h"
++#include "glpf.h"
++#include "PbufferHashEGL.h"
++#include "RBOContext.h"
++
++extern "C" void _vgl_disableFaker(void);
++extern "C" void _vgl_enableFaker(void);
+ 
+ using namespace util;
+ using namespace common;
+@@ -26,6 +33,141 @@ using namespace faker;
+ using namespace server;
+ 
+ 
++// Reads a finished color renderbuffer into an X11 transport frame on a
++// separate thread with its own EGL context (sharing the RBO context), so the
++// application thread waits only if the previous frame is still being read.
++
++namespace faker
++{
++	class AsyncReader : public Runnable
++	{
++		public:
++
++			AsyncReader(X11Trans *trans_, Display *dpy_, Window win_) :
++				trans(trans_), dpy(dpy_), win(win_), ctx(EGL_NO_CONTEXT), fbo(0),
++				rbo(0), width(0), height(0), thread(NULL), deadYet(false)
++			{
++				work.wait();
++				RBOCONTEXT.createContext(backend::RBOContext::REFCOUNT_CONTEXT);
++				if(!_eglBindAPI(EGL_OPENGL_API))
++					THROW("Could not enable OpenGL API");
++				ctx = _eglCreateContext(EDPY, (EGLConfig)0, RBOCONTEXT.getContext(),
++					NULL);
++				if(!ctx)
++				{
++					RBOCONTEXT.destroyContext(backend::RBOContext::REFCOUNT_CONTEXT);
++					THROW_EGL("eglCreateContext()");
++				}
++				thread = new Thread(this);
++				thread->start();
++			}
++
++			~AsyncReader(void)
++			{
++				idle.wait();
++				deadYet = true;
++				work.signal();
++				if(thread) { thread->stop();  delete thread;  thread = NULL; }
++				_eglBindAPI(EGL_OPENGL_API);
++				_eglDestroyContext(EDPY, ctx);
++				RBOCONTEXT.destroyContext(backend::RBOContext::REFCOUNT_CONTEXT);
++			}
++
++			void drain(void)
++			{
++				idle.wait();
++				idle.signal();
++				thread->checkError();
++			}
++
++			void submit(GLuint rbo_, int width_, int height_)
++			{
++				idle.wait();
++				try
++				{
++					thread->checkError();
++				}
++				catch(...)
++				{
++					idle.signal();
++					throw;
++				}
++				rbo = rbo_;  width = width_;  height = height_;
++				work.signal();
++			}
++
++		protected:
++
++			void run(void)
++			{
++				_vgl_disableFaker();
++				try
++				{
++					if(!_eglBindAPI(EGL_OPENGL_API))
++						THROW("Could not enable OpenGL API");
++					if(!_eglMakeCurrent(EDPY, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx))
++						THROW_EGL("eglMakeCurrent()");
++					_glGenFramebuffers(1, &fbo);
++					_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++					while(true)
++					{
++						work.wait();
++						if(deadYet) break;
++						readFrame();
++						idle.signal();
++					}
++				}
++				catch(std::exception &e)
++				{
++					thread->setError(e);
++					idle.signal();
++				}
++				if(fbo) { _glDeleteFramebuffers(1, &fbo);  fbo = 0; }
++				_eglMakeCurrent(EDPY, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++				_eglReleaseThread();
++				_vgl_enableFaker();
++			}
++
++		private:
++
++			void readFrame(void)
++			{
++				FBXFrame *f = trans->getFrame(dpy, win, width, height);
++				f->flags |= FRAME_BOTTOMUP;
++				GLenum glFormat = pf_glformat[f->pf->id],
++					type = pf_gldatatype[f->pf->id];
++				if(glFormat == GL_NONE) THROW("Unsupported pixel format");
++
++				TRY_GL();
++				_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++					GL_RENDERBUFFER, rbo);
++				_glReadBuffer(GL_COLOR_ATTACHMENT0);
++				int pitch = f->pitch;
++				_glPixelStorei(GL_PACK_ALIGNMENT,
++					pitch % 8 == 0 ? 8 : pitch % 4 == 0 ? 4 : pitch % 2 == 0 ? 2 : 1);
++				_glReadPixels(0, 0, min(width, f->hdr.framew),
++					min(height, f->hdr.frameh), glFormat, type, f->bits);
++				_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++					GL_RENDERBUFFER, 0);
++				CATCH_GL("Could not read pixels");
++
++				if(fconfig.logo) f->addLogo();
++				trans->sendFrame(f, false);
++			}
++
++			X11Trans *trans;
++			Display *dpy;
++			Window win;
++			EGLContext ctx;
++			GLuint fbo, rbo;
++			int width, height;
++			Thread *thread;
++			Event work, idle;
++			bool deadYet;
++	};
++}
++
++
+ static const int trans2pf[RRTRANS_FORMATOPT] =
+ {
+ 	PF_RGB, PF_RGBX, PF_BGR, PF_BGRX, PF_XBGR, PF_XRGB
+@@ -51,6 +193,7 @@ VirtualWin::VirtualWin(Display *dpy_, Window win) :
+ 	eventdpy = NULL;
+ 	oldDraw = NULL;  newWidth = newHeight = -1;
+ 	x11trans = NULL;
++	asyncReader = NULL;
+ 	#ifdef USEXV
+ 	xvtrans = NULL;
+ 	#endif
+@@ -91,6 +234,7 @@ VirtualWin::~VirtualWin(void)
+ {
+ 	mutex.lock(false);
+ 	delete oldDraw;  oldDraw = NULL;
++	delete asyncReader;  asyncReader = NULL;
+ 	delete x11trans;  x11trans = NULL;
+ 	delete vglconn;  vglconn = NULL;
+ 	#ifdef USEXV
+@@ -165,6 +309,7 @@ void VirtualWin::cleanup(void)
+ {
+ 	CriticalSection::SafeLock l(mutex);
+ 	if(deletedByWM) THROW("Window has been deleted by window manager");
++	if(oldDraw && asyncReader) asyncReader->drain();
+ 	delete oldDraw;  oldDraw = NULL;
+ }
+ 
+@@ -325,6 +470,8 @@ void VirtualWin::readback(GLint drawBuf, bool spoilLast, bool sync)
+ 		}
+ 	}
+ 
++	if(sendAsync(drawBuf, sync, doStereo, compress)) return;
++
+ 	if(strlen(fconfig.transport) > 0)
+ 	{
+ 		sendPlugin(drawBuf, spoilLast, sync, doStereo, stereoMode);
+@@ -358,6 +505,34 @@ void VirtualWin::readback(GLint drawBuf, bool spoilLast, bool sync)
+ }
+ 
+ 
++// Hands the back buffer to the asynchronous reader and returns true if the
++// configuration allows it.  Any other readback waits for the reader first.
++
++bool VirtualWin::sendAsync(GLint drawBuf, bool sync, bool doStereo,
++	int compress)
++{
++	if(fconfig.readback == RRREAD_ASYNC && fconfig.egl && edpy == EGL_NO_DISPLAY
++		&& oglDraw && drawBuf == GL_BACK && !sync && !doStereo && !isStereo()
++		&& compress == RRCOMP_PROXY && strlen(fconfig.transport) == 0
++		&& fconfig.spoil
++		&& (fconfig.gamma == 0.0 || fconfig.gamma == 1.0 || fconfig.gamma == -1.0))
++	{
++		backend::FakePbuffer *pb = PBHASHEGL.find(oglDraw->getGLXDrawable());
++		GLuint rbo = pb ? pb->getRBO(1) : 0;
++		if(rbo)
++		{
++			if(!x11trans) x11trans = new X11Trans();
++			if(!asyncReader) asyncReader = new AsyncReader(x11trans, dpy, x11Draw);
++			if(_eglGetCurrentContext()) _glFlush();
++			asyncReader->submit(rbo, oglDraw->getWidth(), oglDraw->getHeight());
++			return true;
++		}
++	}
++	if(asyncReader) asyncReader->drain();
++	return false;
++}
++
++
+ TempContext *VirtualWin::setupPluginTempContext(GLint drawBuf)
+ {
+ 	// This code is largely copied from VirtualDrawable::readPixels().  It
+diff --git a/server/VirtualWin.h b/server/VirtualWin.h
+index a59922d..af1f4d3 100644
+--- a/server/VirtualWin.h
++++ b/server/VirtualWin.h
+@@ -26,6 +26,8 @@
+ 
+ namespace faker
+ {
++	class AsyncReader;
++
+ 	class VirtualWin : public VirtualDrawable
+ 	{
+ 		public:
+@@ -69,11 +71,13 @@ namespace faker
+ 				int stereoMode);
+ 			#endif
+ 			TempContext *setupPluginTempContext(GLint drawBuf);
++			bool sendAsync(GLint drawBuf, bool sync, bool doStereo, int compress);
+ 
+ 			Display *eventdpy;
+ 			OGLDrawable *oldDraw;
+ 			int newWidth, newHeight;
+ 			server::X11Trans *x11trans;
++			AsyncReader *asyncReader;
+ 			#ifdef USEXV
+ 			server::XVTrans *xvtrans;
+ 			#endif
+diff --git a/server/fakerconfig.cpp b/server/fakerconfig.cpp
+index 3a5377e..890c775 100644
+--- a/server/fakerconfig.cpp
++++ b/server/fakerconfig.cpp
+@@ -432,6 +432,7 @@ void fconfig_reloadenv(void)
+ 		if(!strnicmp(env, "N", 1)) readback = RRREAD_NONE;
+ 		else if(!strnicmp(env, "P", 1)) readback = RRREAD_PBO;
+ 		else if(!strnicmp(env, "S", 1)) readback = RRREAD_SYNC;
++		else if(!strnicmp(env, "A", 1)) readback = RRREAD_ASYNC;
+ 		else
+ 		{
+ 			char *t = NULL;  int itemp = strtol(env, &t, 10);

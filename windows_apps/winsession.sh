@@ -66,8 +66,10 @@ session() {
         wineserver -k 2>/dev/null
     ) &
     watch=$!
-    # The pipe stays open until the last Windows process exits, and the cap stops an error loop.
-    DISPLAY=:0 WINEDEBUG=-all /opt/VirtualGL/bin/vglrun -d egl "$@" 2>&1 | head -c 50000000 >> "$LOG"
+    # The pipe stays open until the last Windows process exits, and the cap stops an error loop. The frame is
+    # read back off the program's rendering thread (virtualgl-async-readback.patch) unless VGL_READBACK is set.
+    DISPLAY=:0 WINEDEBUG=-all VGL_READBACK="${VGL_READBACK:-async}" /opt/VirtualGL/bin/vglrun -d egl "$@" 2>&1 \
+        | head -c 50000000 >> "$LOG"
     wineserver -w 2>/dev/null
     kill "$watch" 2>/dev/null
     stop

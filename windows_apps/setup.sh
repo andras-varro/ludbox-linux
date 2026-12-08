@@ -40,7 +40,7 @@ cat /etc/resolv.conf > "$R/etc/resolv.conf"
 cat /etc/hosts > "$R/etc/hosts"
 mkdir -p "$R/root/winlab-src" "$R/ludbox"
 echo "$WINLAB" > "$R/ludbox/host-lab"
-for f in chroot-setup.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch get-wine.sh growstack.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c; do
+for f in chroot-setup.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch virtualgl-async-readback.patch get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
 "$WINLAB/run.sh" "bash /root/winlab-src/chroot-setup.sh"

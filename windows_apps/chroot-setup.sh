@@ -1,8 +1,9 @@
 #!/bin/bash
 # chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
-# (with local patches) and VirtualGL built from pinned commits, the stack preload, i386 Wine from WineHQ checked against pinned
-# hashes, the wrappers, the X config, and a Wine prefix with the lab defaults. A second run skips the
-# builds, the Wine download and the prefix creation when they are already in place.
+# (with local patches) and VirtualGL (with a local patch) built from pinned commits, the native preloads,
+# i386 Wine from WineHQ checked against pinned hashes, the wrappers, the X config, and a Wine prefix with
+# the lab defaults. A second run skips the builds, the Wine download and the prefix creation when they are
+# already in place.
 set -euo pipefail
 
 SRC=/root/winlab-src
@@ -23,6 +24,10 @@ BOX86_PATCHES=(
 VGL_URL=https://github.com/VirtualGL/virtualgl
 VGL_TAG=3.1.5
 VGL_COMMIT=d045fcf1777e7b47913ea363d14f71b1fb26b2b9
+VGL_PATCHES=(
+    # VGL_READBACK=async: a reader thread reads each finished frame while the program renders the next.
+    "$SRC/virtualgl-async-readback.patch"
+)
 WINE_VER=9.0
 # sha256 of the WineHQ bookworm debs of WINE_VER: wine-stable-i386, wine-stable.
 WINE_SHA=(e4fa2fa0869475988a1b847bac0f8a579a6369bd8db763e1f003cb6162df4669
@@ -68,22 +73,25 @@ if [ "$(cat /usr/local/lib/box86.id 2>/dev/null)" != "$BOX86_ID" ]; then
 fi
 box86 -v
 
-if [ "$(cat /opt/VirtualGL/.commit 2>/dev/null)" != "$VGL_COMMIT" ]; then
+VGL_ID="$VGL_COMMIT $(sha256sum "${VGL_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
+if [ "$(cat /opt/VirtualGL/.id 2>/dev/null)" != "$VGL_ID" ]; then
     rm -rf /root/src/virtualgl
     git clone -q --depth 1 -b "$VGL_TAG" "$VGL_URL" /root/src/virtualgl
     if [ "$(git -C /root/src/virtualgl rev-parse HEAD)" != "$VGL_COMMIT" ]; then
         echo "chroot-setup.sh: VirtualGL $VGL_TAG is not commit $VGL_COMMIT" >&2
         exit 1
     fi
+    git -C /root/src/virtualgl apply "${VGL_PATCHES[@]}"
     mkdir /root/src/virtualgl/build
     (cd /root/src/virtualgl/build \
         && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/VirtualGL -DVGL_FAKEOPENCL=0 \
             -DVGL_USEXV=0 -DVGL_FAKEXCB=0 -DTJPEG_LIBRARY=-lturbojpeg -DTJPEG_INCLUDE_DIR=/usr/include \
         && make -j"$(nproc)" && make install)
-    echo "$VGL_COMMIT" > /opt/VirtualGL/.commit
+    echo "$VGL_ID" > /opt/VirtualGL/.id
 fi
 
 gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/growstack.so "$SRC/growstack.c"
+gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/noaffinity.so "$SRC/noaffinity.c"
 i686-w64-mingw32-gcc -O2 -Wall -Wextra -s -o /usr/local/lib/wincd-define.exe "$SRC/wincd-define.c"
 install -m 755 "$SRC/wine.sh" /usr/local/bin/wine
 install -m 755 "$SRC/wineserver.sh" /usr/local/bin/wineserver
