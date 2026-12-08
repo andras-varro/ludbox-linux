@@ -31,6 +31,8 @@ WINE_SHA=(e4fa2fa0869475988a1b847bac0f8a579a6369bd8db763e1f003cb6162df4669
 PACKAGES=(
     # building box86 and the preload
     git cmake build-essential python3
+    # building the CD helper, a Windows program (wincd-define)
+    gcc-mingw-w64-i686-win32
     # bare Xorg on the framebuffer, Mesa (llvmpipe)
     xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev xinit x11-xserver-utils xauth
     libgl1 libgl1-mesa-dri libegl1 libgles2 mesa-utils
@@ -82,12 +84,14 @@ if [ "$(cat /opt/VirtualGL/.commit 2>/dev/null)" != "$VGL_COMMIT" ]; then
 fi
 
 gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/growstack.so "$SRC/growstack.c"
+i686-w64-mingw32-gcc -O2 -Wall -Wextra -s -o /usr/local/lib/wincd-define.exe "$SRC/wincd-define.c"
 install -m 755 "$SRC/wine.sh" /usr/local/bin/wine
 install -m 755 "$SRC/wineserver.sh" /usr/local/bin/wineserver
 install -m 755 "$SRC/get-wine.sh" /usr/local/bin/get-wine
 install -m 755 "$SRC/xstart.sh" /usr/local/bin/xstart
 install -m 755 "$SRC/winsession.sh" /usr/local/bin/winsession
 install -m 755 "$SRC/winentries.sh" /usr/local/bin/winentries
+install -m 755 "$SRC/wincd.sh" /usr/local/bin/wincd
 install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
 
 if [ ! -x /root/wine/bin/wine ]; then

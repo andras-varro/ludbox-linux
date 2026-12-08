@@ -3,26 +3,32 @@
 # of the unit's launcher, /ludbox/apps. It holds an Install tile, one tile per program shortcut that an
 # installer put in a Start Menu or on a Desktop, and one per added program (/ludbox/added). A tile is the
 # manifest <id>.app, the script <id>.sh that the launcher starts (win.sh play <id> on the unit), the run
-# file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, and the
-# screen size <id>.screen once the tile has run (winsession). Paths in a manifest are the unit's, under
-# the lab directory named in /ludbox/host-lab.
+# file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
+# screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
+# line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
+# are the unit's, under the lab directory named in /ludbox/host-lab.
 #   winentries                          make the folder again
 #   winentries add <program> [<name>]   add a program (a Unix path in the chroot), then make the folder
-#   winentries new <list>               after an install that put no shortcut, add the programs of drive C:
-#                                       that are not in <list> (winsession snapshot), then make the folder
+#   winentries new <list> [<discs>]     after an install: add the programs of drive C: that are not in
+#                                       <list> (winsession snapshot) when it put no shortcut, make the
+#                                       folder, and give each new tile the images listed in <discs>
+#   winentries hide <path>              hold the Desktop shortcuts for a play session and print where
+#                                       <path> is meanwhile
+#   winentries show                     put the held Desktop shortcuts back
 set -u
 APPS=/ludbox/apps
 ADDED=/ludbox/added
+HELD=/ludbox/desktop-held
 DRIVE_C=/root/.wine/drive_c
 MENUS="$DRIVE_C/ProgramData/Microsoft/Windows/Start Menu/Programs
 $DRIVE_C/users/root/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
-DESKTOPS="$DRIVE_C/users/Public/Desktop
-$DRIVE_C/users/root/Desktop"
+PUBLIC_DESKTOP=$DRIVE_C/users/Public/Desktop
+USER_DESKTOP=$DRIVE_C/users/root/Desktop
 XDG_APPS=/root/.local/share/applications/wine/Programs
 XDG_ICONS=/root/.local/share/icons/hicolor
 TILE_BG='#2d2d3c'
 # Shortcuts and programs that are not the game: uninstallers, documents, links, set-up and config tools.
-NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update)([^a-z]|$)'
+NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|safe mode)([^a-z]|$)'
 MAX_NEW=6
 
 LAB=$(cat /ludbox/host-lab 2>/dev/null) || LAB=
@@ -169,6 +175,7 @@ static_icons() {
 }
 
 make_folder() {
+    desk_show
     mkdir -p "$APPS" "$ADDED"
     SEEN=$(mktemp)
     NAMES=$(mktemp)
@@ -181,9 +188,9 @@ make_folder() {
     printf '%s\n' "$MENUS" | while IFS= read -r m; do
         shortcuts "$m" "$XDG_APPS"
     done
-    printf '%s\n' "$DESKTOPS" | while IFS= read -r m; do
-        shortcuts "$m" /root/Desktop
-    done
+    # winemenubuilder writes the .desktop files of Desktop shortcuts to the user's Desktop.
+    shortcuts "$PUBLIC_DESKTOP" "$USER_DESKTOP"
+    shortcuts "$USER_DESKTOP" "$USER_DESKTOP"
     for a in "$ADDED"/*.run; do
         if [ -f "$a" ]; then
             { IFS= read -r kind; IFS= read -r path; IFS= read -r name; } < "$a"
@@ -192,13 +199,49 @@ make_folder() {
             fi
         fi
     done
-    # Icons and screen sizes (winsession) of tiles that are gone.
-    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen; do
+    # Icons, screen sizes (winsession) and disc lists of tiles that are gone.
+    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.cd; do
         if [ -f "$p" ] && [ ! -f "${p%.*}.app" ]; then
             rm -f "$p"
         fi
     done
     rm -f "$SEEN" "$NAMES"
+}
+
+# Wine's virtual desktop draws an icon for each shortcut directly in the user's or the public Desktop, which
+# shows while a program starts, so a play session holds them in $HELD (desk_hide) and puts them back
+# afterwards (desk_show); every folder build puts back what a stopped session left there.
+# move_lnk <from> <to> <mv option>
+move_lnk() {
+    if [ -d "$1" ]; then
+        mkdir -p "$2"
+        find "$1" -mindepth 1 -maxdepth 1 -type f -iname '*.lnk' -exec mv "$3" {} "$2/" \;
+    fi
+}
+
+desk_show() {
+    move_lnk "$HELD/public" "$PUBLIC_DESKTOP" -n
+    move_lnk "$HELD/user" "$USER_DESKTOP" -n
+}
+
+desk_hide() {
+    desk_show
+    move_lnk "$PUBLIC_DESKTOP" "$HELD/public" -f
+    move_lnk "$USER_DESKTOP" "$HELD/user" -f
+}
+
+# held_path <path>: where <path> is while the Desktop shortcuts are held.
+held_path() {
+    rel=
+    case $1 in
+    "$PUBLIC_DESKTOP"/*/* | "$USER_DESKTOP"/*/*) ;;
+    "$PUBLIC_DESKTOP"/*) rel=public/${1#"$PUBLIC_DESKTOP"/} ;;
+    "$USER_DESKTOP"/*) rel=user/${1#"$USER_DESKTOP"/} ;;
+    esac
+    case $rel in
+    *.[lL][nN][kK]) echo "$HELD/$rel" ;;
+    *) echo "$1" ;;
+    esac
 }
 
 # add <program> [<name>]
@@ -232,10 +275,12 @@ add)
     ;;
 new)
     if [ $# -lt 2 ] || [ ! -f "$2" ]; then
-        echo "usage: winentries new <list>" >&2
+        echo "usage: winentries new <list> [<discs>]" >&2
         exit 2
     fi
     after=$(mktemp)
+    tiles=$(mktemp)
+    find "$APPS" -maxdepth 1 -name 'w-*.app' | sort > "$tiles"
     find "$DRIVE_C" -path "$DRIVE_C/windows" -prune -o \( -iname '*.exe' -o -iname '*.lnk' \) -print 2>/dev/null \
         | sort > "$after"
     fresh=$(comm -13 "$2" "$after")
@@ -250,9 +295,26 @@ new)
         done
     fi
     make_folder
+    if [ -s "${3:-}" ]; then
+        find "$APPS" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
+            cp "$3" "${app%.app}.cd"
+        done
+    fi
+    rm -f "$tiles"
+    ;;
+hide)
+    if [ $# -lt 2 ]; then
+        echo "usage: winentries hide <path>" >&2
+        exit 2
+    fi
+    desk_hide
+    held_path "$2"
+    ;;
+show)
+    desk_show
     ;;
 *)
-    echo "usage: winentries [add <program> [<name>] | new <list>]" >&2
+    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | show]" >&2
     exit 2
     ;;
 esac

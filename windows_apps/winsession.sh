@@ -3,12 +3,14 @@
 # on the panel. Xorg starts on the framebuffer (xstart), the program runs on V3D, and the session lasts
 # until every Windows process has exited or Xorg has stopped (Ctrl+Alt+Backspace); then Wine and Xorg are
 # stopped. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
-# next letter from E:. Program output goes to /root/session.log, capped.
-#   winsession play <id>             the tile <id> of the Windows Games folder (winentries), then record
-#                                    the tile's screen size (screen_record)
+# next letter from E:; CD drives start at I: (wincd). Program output goes to /root/session.log, capped.
+#   winsession play <id>             the tile <id> of the Windows Games folder (winentries) with its discs
+#                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
+#                                    hide), then record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
-#                                    Setup 5.5 and later installers and the programs they carry);
-#                                    afterwards the folder is made again
+#                                    Setup 5.5 and later installers and the programs they carry), with an
+#                                    empty CD drive I: that takes an image double-clicked there; afterwards
+#                                    the folder is made again, and the new tiles keep the session's discs
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
 #   winsession stop                  stop Wine and Xorg
 APPS=/ludbox/apps
@@ -19,6 +21,7 @@ INNO_KEYS=/root/winsession-inno
 
 stop() {
     wineserver -k 2>/dev/null
+    wincd eject
     if pkill -x Xorg 2>/dev/null; then
         i=0
         while pgrep -x Xorg >/dev/null && [ "$i" -lt 20 ]; do
@@ -39,6 +42,15 @@ drives() {
             shift
         fi
     done
+    if [ -s "${CDS:-}" ]; then
+        set --
+        while IFS= read -r img; do
+            set -- "$@" "$img"
+        done < "$CDS"
+        wincd drives "$@"
+    else
+        wincd drives
+    fi
 }
 
 # session <command>...: run the command under VirtualGL in the current directory and wait for the end.
@@ -199,17 +211,20 @@ play)
     fi
     { IFS= read -r kind; IFS= read -r path; } < "$run"
     case $kind in
-    lnk)
-        cd /root && session wine start /wait /unix "$path"
-        ;;
-    exe)
-        cd "$(dirname "$path")" && session wine "$(basename "$path")"
-        ;;
+    lnk | exe) ;;
     *)
         echo "winsession: $run has kind '$kind'" >&2
         exit 1
         ;;
     esac
+    path=$(winentries hide "$path") || exit 1
+    CDS=$APPS/$2.cd
+    if [ "$kind" = lnk ]; then
+        cd /root && session wine start /wait /unix "$path"
+    else
+        cd "$(dirname "$path")" && session wine "$(basename "$path")"
+    fi
+    winentries show
     screen_record "$2"
     ;;
 install)
@@ -223,7 +238,9 @@ install)
         wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     inno_clear
-    winentries new "$before"
+    discs=/tmp/winsession-discs
+    wincd discs > "$discs"
+    winentries new "$before" "$discs"
     ;;
 run)
     if [ $# -lt 3 ]; then
