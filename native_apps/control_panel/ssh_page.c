@@ -111,23 +111,30 @@ static void read_ssh(void) {
     wipe(shadow, sizeof(shadow));
 }
 
-/* The first up, non-loopback, non-link-local IPv4 address. */
-static void read_net(void) {
-    char hn[HOST_MAX + 1];
-    if (gethostname(hn, sizeof(hn)) == 0) { hn[HOST_MAX] = '\0'; snprintf(host, sizeof(host), "%s", hn); }
-    else snprintf(host, sizeof(host), "UNKNOWN");
-    snprintf(ip, sizeof(ip), "NO IPV4");
+/* The first up, non-loopback, non-link-local IPv4 address (cp_page.h). */
+bool cp_local_ipv4(char *out, size_t cap) {
+    if (cap == 0) return false;
+    out[0] = '\0';
     struct ifaddrs *ifa0;
-    if (getifaddrs(&ifa0) != 0) return;
-    for (struct ifaddrs *a = ifa0; a; a = a->ifa_next) {
+    if (getifaddrs(&ifa0) != 0) return false;
+    bool found = false;
+    for (struct ifaddrs *a = ifa0; a && !found; a = a->ifa_next) {
         if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET) continue;
         if ((a->ifa_flags & IFF_LOOPBACK) || !(a->ifa_flags & IFF_UP)) continue;
         struct in_addr ad = ((struct sockaddr_in *)a->ifa_addr)->sin_addr;
         if ((ntohl(ad.s_addr) >> 16) == 0xA9FE) continue;            /* 169.254/16 */
-        inet_ntop(AF_INET, &ad, ip, sizeof(ip));
-        break;
+        found = inet_ntop(AF_INET, &ad, out, (socklen_t)cap) != NULL;
     }
     freeifaddrs(ifa0);
+    if (!found) out[0] = '\0';
+    return found;
+}
+
+static void read_net(void) {
+    char hn[HOST_MAX + 1];
+    if (gethostname(hn, sizeof(hn)) == 0) { hn[HOST_MAX] = '\0'; snprintf(host, sizeof(host), "%s", hn); }
+    else snprintf(host, sizeof(host), "UNKNOWN");
+    if (!cp_local_ipv4(ip, sizeof(ip))) snprintf(ip, sizeof(ip), "NO IPV4");
 }
 
 /* ── Layout ─────────────────────────────────────────────────────────────── */

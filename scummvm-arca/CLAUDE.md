@@ -36,10 +36,8 @@ Consequences you must respect:
 `build_arm_deps()` cross-compiles zlib and libpng into `arm-deps-softfp/` and is idempotent. It runs on
 every code path — do not add a shortcut that skips it.
 
-**Warning baseline: two, both pre-existing** (recorded 2026-08-03) — `oss-mixer.cpp:298`
-unused-result, and a `getaddrinfo` static-link note from timidity. `arca.o` itself is clean, and
-`native_apps/` is at zero, so treat any *third* warning as yours. The `oss-mixer.cpp` one is a real
-defect and is open work in [`../IMPROVEMENT_PLAN.md`](../IMPROVEMENT_PLAN.md).
+**Warning baseline** (full build, 2026-12-07): in `backend-files/` only `arca-events.cpp:92` `-Wclass-memaccess`,
+also on upstream main; the rest come from upstream engine sources. A new one in `backend-files/` or `native_apps/common/` is yours.
 
 **The `check-arm-safe.sh` gate runs from inside `strip_binary()`, ahead of the in-place `strip`** —
 that is the only moment an unstripped ScummVM binary exists, and the gate is meaningless on a stripped
@@ -106,6 +104,9 @@ launch, so the mode depends entirely on which app last ran.
 `backend-files/configure.patch`). The build refreshes them, but a *deployed* ScummVM keeps
 whatever it was built with — redeploy ScummVM after changing touch or framebuffer code in
 `native_apps/common/`.
+
+**A click inside one read is still a click.** For a press and its release in one read of a mouse node, `pollMouseFd`
+emits the press and queues the release, as `gamepad.c` does (measured on a Pi 4 through the screen mirror, 2026-12-07).
 
 **The backend is an ordinary `fb_init()` client, bezel included.** It has no bezel logic of its
 own: `_fb->width`/`_fb->height` are the logical (visible) screen. Everything that indexes

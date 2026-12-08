@@ -7,8 +7,8 @@
  *
  *   cd native_apps && gcc -Wall -Wextra -Wno-unused-parameter -I common \
  *       -o build/pointer_test tests/pointer_test.c common/pointer.c \
- *       common/framebuffer.c common/board.c common/font.c common/hardware.c common/config.c \
- *       && ./build/pointer_test
+ *       common/framebuffer.c common/fb_native.c common/board.c common/font.c \
+ *       common/hardware.c common/config.c && ./build/pointer_test
  *
  * Group 1 is the start state, group 2 motion and the clamp to the bounds
  * (right/bottom exclusive), group 3 the show/hide rule, group 4 a bounds change
@@ -17,7 +17,8 @@
  * stick, group 9 what pointer_paint() presents on an in-memory surface: the old
  * arrow erased after a partial present (pointer_repaint) and after a full one
  * (pointer_invalidate), a covered still arrow drawn again, the back buffer
- * never holding it.
+ * never holding it; group 10 an absolute pointer: it lands on the reported
+ * point whatever the delta, clamped, and relative motion goes on from there.
  *
  * ⚠️ What it cannot see: whether each app calls pointer_repaint() after its own
  * partial presents, whether each app passes the REAL finger press and its
@@ -360,6 +361,30 @@ int main(void) {
         expect("the move after a full frame paints", pointer_paint(&p, &fb), 1);
         expect("... nothing else differs", stray(10, 12), 0);
         expect("the back buffer is still clean", dirty_back(), 0);
+    }
+
+    printf("[10] an absolute pointer puts it on the reported point\n");
+    {
+        PointerModel am;
+        pointer_model_init(&am, b);
+        in = move(-300, 100);       /* a delta from another base is not added */
+        in.abs = true; in.ax = 30; in.ay = 400;
+        pointer_model_step(&am, &in, b);
+        expect("lands on x", am.x, 30);
+        expect("lands on y", am.y, 400);
+        expect("a point shows it", am.shown, 1);
+        in = none(); in.abs = true; in.ax = 0; in.ay = 479;
+        pointer_model_step(&am, &in, b);
+        expect("clamped to left", am.x, 10);
+        expect("clamped to bottom - 1", am.y, 459);
+        in = move(5, -5);
+        pointer_model_step(&am, &in, b);
+        expect("a relative move goes on from there, x", am.x, 15);
+        expect("... y", am.y, 454);
+        in = none(); in.abs = true; in.ax = 200; in.ay = 100; in.touch_press = true;
+        pointer_model_step(&am, &in, b);
+        expect("a finger in the same frame hides it", am.shown, 0);
+        expect("... on the point", am.x, 200);
     }
 
 

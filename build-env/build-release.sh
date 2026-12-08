@@ -65,7 +65,7 @@ stage_bundle() {
     rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*
     bash release.sh --stage-only --skip-tests --out "$OUT/bundle" --payload "gpu=$GPUTAR" ${UKARGS[@]+"${UKARGS[@]}"} \
         --component native_apps --component vnc_client --component scummvm-arca \
-        --component bluetooth --component wifi --component usb_host --component retro
+        --component bluetooth --component wifi --component screen_mirror --component usb_host --component retro
     rm -rf "$OUT/release"; mkdir -p "$OUT/release"
     local f n=0
     for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*; do

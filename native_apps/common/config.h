@@ -27,9 +27,9 @@
  * would rewrite the file with the overflow deleted.  A per-game file removes the
  * risk by construction: a set holds at most AUDIO_BED_MAX_TRACKS music keys.
  *
- * ⚠️ The fx_* paths deliberately stay GLOBAL, and this is the arithmetic that
- * permits it: with music moved out, a fully-populated global file is 6 system +
- * 11 fx_* = 17 keys, comfortably under 32.  Do not move them here.
+ * ⚠️ The fx_* paths deliberately stay GLOBAL, and this is the rule that permits
+ * it: with music moved out, a fully-populated global file (the system keys plus
+ * the fx_* names in audio.c) stays under the 32-key cap.  Do not move them here.
  *
  * ⚠️ These two must agree with ARCA_SOUND_SET_DIR / ARCA_SOUND_SET_EXT in
  * native_apps/sound-sets.sh — ./check-bed-files.sh is the gate, because a

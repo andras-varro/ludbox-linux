@@ -9,7 +9,8 @@
  *
  *   cd native_apps && gcc -Wall -Wextra -Wno-unused-parameter -I common \
  *       -o build/gamepad_latch_test tests/gamepad_latch_test.c \
- *       common/gamepad.c common/input_slots.c common/input_scan.c common/framebuffer.c common/font.c common/hardware.c \
+ *       common/gamepad.c common/input_slots.c common/input_scan.c common/framebuffer.c common/fb_native.c \
+ *       common/board.c common/font.c common/hardware.c \
  *       common/config.c common/touch_input.c -lm && ./build/gamepad_latch_test
  *
  * The bug: `.held` used to be *stored* in the caller's InputState, written
@@ -682,6 +683,107 @@ static void test_mouse_follows_runtime_resize(void) {
     screen_base_width = save_w; screen_base_height = save_h;
 }
 
+/* ═══ 10. An absolute pointer lands where it reports ════════════════════════
+ * The screen mirror's virtual pointer reports ABS_X/ABS_Y over 0..32767. The
+ * pointer goes to that point through the touch chain (input_abs_point), with no
+ * acceleration and no native-mode scale; the kernel drops an ABS event whose
+ * value did not change, so a lone axis combines with the last known other one;
+ * opening the node moves nothing; a relative mouse beside it stays accelerated. */
+static int abs_enc(int x, int w) {
+    return (x * 32767 + (w - 1) / 2) / (w - 1);
+}
+
+static void refill(int fd) {
+    if (ftruncate(fd, 0) < 0) { perror("ftruncate"); exit(2); }
+    rewind_fd(fd);
+}
+
+static void test_absolute_pointer(void) {
+    printf("\n10. an absolute pointer lands exactly, a relative mouse is accelerated\n");
+
+    int save_w = screen_base_width, save_h = screen_base_height;
+    int save_pw = screen_panel_width, save_ph = screen_panel_height;
+    int save_vx = screen_view_x, save_vy = screen_view_y, save_rot = screen_rotation;
+    GamepadManager gm;
+    InputState st;
+
+    screen_base_width = 800; screen_base_height = 480;
+    screen_panel_width = 800; screen_panel_height = 480;
+    screen_view_x = 0; screen_view_y = 0; screen_rotation = 0;
+    manager_init(&gm);
+    memset(&st, 0, sizeof(st));
+    gm.mouse_accel.sensitivity    = 1.5f;
+    gm.mouse_accel.acceleration   = 2.0f;
+    gm.mouse_accel.low_threshold  = 3;
+    gm.mouse_accel.high_threshold = 15;
+    gamepad_set_mouse_position(&gm, 100, 100);
+
+    int ab = fake_fd(), om = fake_fd();
+    gm.mouse_fds[0] = ab; gm.mouse_count = 1;
+    gm.mouse_abs[0].on = true;
+    gm.mouse_abs[0].min_x = 0; gm.mouse_abs[0].max_x = 32767;
+    gm.mouse_abs[0].min_y = 0; gm.mouse_abs[0].max_y = 32767;
+    gm.mouse_abs_x[0] = abs_enc(700, 800);
+    gm.mouse_abs_y[0] = abs_enc(400, 480);
+
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("open seed: x unmoved", st.mouse_x, 100);
+    expect_int("open seed: y unmoved", st.mouse_y, 100);
+    expect_int("open seed: no point reported", st.mouse_abs, 0);
+
+    feed(ab, EV_ABS, ABS_X, abs_enc(400, 800)); feed(ab, EV_ABS, ABS_Y, abs_enc(240, 480));
+    feed(ab, EV_SYN, SYN_REPORT, 0);
+    rewind_fd(ab);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("abs: x lands", st.mouse_x, 400);
+    expect_int("abs: y lands", st.mouse_y, 240);
+    expect_int("abs: a point reported", st.mouse_abs, 1);
+    expect_int("abs: dx is the change", st.mouse_dx, 300);
+    expect_int("abs: dy is the change", st.mouse_dy, 140);
+
+    /* A native-mode scale changes nothing; a lone ABS_X keeps Y. */
+    fb_ui_scale_test_override(240);
+    refill(ab);
+    feed(ab, EV_ABS, ABS_X, abs_enc(100, 800)); feed(ab, EV_SYN, SYN_REPORT, 0);
+    rewind_fd(ab);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    fb_ui_scale_test_override(0);
+    expect_int("abs at 240 %: x lands", st.mouse_x, 100);
+    expect_int("lone ABS_X: y kept", st.mouse_y, 240);
+    expect_int("lone ABS_X: dx", st.mouse_dx, -300);
+    expect_int("lone ABS_X: dy", st.mouse_dy, 0);
+
+    refill(ab);
+    feed(ab, EV_ABS, ABS_Y, abs_enc(50, 480)); feed(ab, EV_SYN, SYN_REPORT, 0);
+    rewind_fd(ab);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("lone ABS_Y: x kept", st.mouse_x, 100);
+    expect_int("lone ABS_Y: y lands", st.mouse_y, 50);
+
+    /* No event, no motion. */
+    refill(ab);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("quiet poll: x kept", st.mouse_x, 100);
+    expect_int("quiet poll: dx 0", st.mouse_dx, 0);
+    expect_int("quiet poll: no point reported", st.mouse_abs, 0);
+
+    /* A relative mouse beside it: 100 is past high_threshold, so 3x. */
+    gm.mouse_fds[1] = om; gm.mouse_count = 2;
+    memset(&gm.mouse_abs[1], 0, sizeof(gm.mouse_abs[1]));
+    feed(om, EV_REL, REL_X, 100); feed(om, EV_SYN, SYN_REPORT, 0);
+    rewind_fd(om);
+    gamepad_poll(&gm, &st, 0, 0, false);
+    expect_int("relative mouse beside it: accelerated", st.mouse_x, 400);
+    expect_int("relative move: no point reported", st.mouse_abs, 0);
+
+    close(ab); close(om);
+    gm.mouse_fds[0] = gm.mouse_fds[1] = -1; gm.mouse_count = 0;
+    gamepad_close(&gm);
+    screen_base_width = save_w; screen_base_height = save_h;
+    screen_panel_width = save_pw; screen_panel_height = save_ph;
+    screen_view_x = save_vx; screen_view_y = save_vy; screen_rotation = save_rot;
+}
+
 /* ═══ 12. Key repeat on the navigation buttons ══════════════════════════════
  * The clock is a stub, so time steps without sleeping.  A kernel autorepeat
  * (EV_KEY value 2) re-sets an already set latch and must add no pulse of its
@@ -779,6 +881,7 @@ int main(void) {
     test_two_mice_two_keyboards();
     test_tab_and_shift_tab();
     test_mouse_follows_runtime_resize();
+    test_absolute_pointer();
     test_key_repeat();
 
     printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "PASSED",

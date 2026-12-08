@@ -180,6 +180,9 @@ typedef struct {
      * its clamp — for a pointer that keeps its own position (pointer.c,
      * clamped to SCREEN_SAFE_*).  0 on a quiet poll. */
     int mouse_dx, mouse_dy;
+    /* An absolute pointer reported a point this poll: mouse_x/y is where it
+     * points, and a pointer that keeps its own position takes it as is. */
+    bool mouse_abs;
     int mouse_wheel;  /* net wheel detents this poll, + = up (away from user) */
 } InputState;
 
@@ -236,6 +239,13 @@ typedef struct {
      * another that is still holding it.  Seeded from EVIOCGKEY at open, so a
      * button held across a rescan is still held after it. */
     bool mouse_btn[GAMEPAD_MAX_PER_KIND][3];
+
+    /* An absolute pointer node's range, and its last raw reading: the kernel
+     * drops an ABS event whose value did not change, so a lone ABS_X combines
+     * with the Y already known.  Seeded at open; the pointer moves only on an event. */
+    InputAbs mouse_abs[GAMEPAD_MAX_PER_KIND];
+    int mouse_abs_x[GAMEPAD_MAX_PER_KIND];
+    int mouse_abs_y[GAMEPAD_MAX_PER_KIND];
 
     /* Internal previous-frame state for edge detection (abstract buttons) of
      * the any-device state, and of each player */

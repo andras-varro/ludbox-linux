@@ -53,6 +53,11 @@ static void ev(int fd, int code, int value) {
     e.type = EV_KEY; e.code = code; e.value = value;
     if (write(fd, &e, sizeof(e)) != (ssize_t)sizeof(e)) { perror("write"); exit(2); }
 }
+static void ev_type(int fd, int type, int code, int value) {
+    struct input_event e; memset(&e, 0, sizeof(e));
+    e.type = type; e.code = code; e.value = value;
+    if (write(fd, &e, sizeof(e)) != (ssize_t)sizeof(e)) { perror("write"); exit(2); }
+}
 static void poll_once(GamepadManager *gm, InputState *st, int fd) {
     if (lseek(fd, 0, SEEK_SET) < 0) { perror("lseek"); exit(2); }
     gamepad_poll(gm, st, 0, 0, false);
@@ -110,6 +115,33 @@ int main(void) {
     ev(fd, KEY_SPACE, 1);
     poll_once(&gm, &st, fd);
     CHECK(any_button(&st));
+    gamepad_close(&gm);
+
+    /* absolute pointer node, dark panel: the waking ABS event wakes the panel
+     * and still moves the pointer */
+    memset(&st, 0, sizeof(st)); gamepad_init(&gm); gamepad_close(&gm);
+    fd = fake_fd();
+    gm.mouse_fds[0] = fd; gm.mouse_count = 1;
+    gm.mouse_abs[0].on = true;
+    gm.mouse_abs[0].max_x = gm.mouse_abs[0].max_y = 32767;
+    fake_dark = true;
+    ev_type(fd, EV_ABS, ABS_X, 32767); ev_type(fd, EV_ABS, ABS_Y, 32767);
+    poll_once(&gm, &st, fd);
+    CHECK(!fake_dark);
+    CHECK(st.mouse_x == gm.mouse_screen_w - 1 && st.mouse_y == gm.mouse_screen_h - 1);
+    gamepad_close(&gm);
+
+    /* ... while a waking button press on it is swallowed */
+    memset(&st, 0, sizeof(st)); gamepad_init(&gm); gamepad_close(&gm);
+    fd = fake_fd();
+    gm.mouse_fds[0] = fd; gm.mouse_count = 1;
+    gm.mouse_abs[0].on = true;
+    gm.mouse_abs[0].max_x = gm.mouse_abs[0].max_y = 32767;
+    fake_dark = true;
+    ev_type(fd, EV_KEY, BTN_LEFT, 1);
+    poll_once(&gm, &st, fd);
+    CHECK(!fake_dark);
+    CHECK(!st.mouse_left_held);
     gamepad_close(&gm);
 
     printf("%d checks, %d failed\n", checks, fails);

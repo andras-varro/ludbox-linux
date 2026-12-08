@@ -70,7 +70,7 @@ don't copy.
 | `lib/CLAUDE.md` | the sourced shell libraries and the root-level `provision.sh`: SSH gate, plan compilers, bundle layout, the card-layout identification rules |
 | `device-files/CLAUDE.md` | what is installed verbatim, and how to author the two rules files |
 | `tests/CLAUDE.md` | the host regressions, what each cannot see, sabotage-harness discipline |
-| `scummvm-arca/CLAUDE.md`, `vnc_client/CLAUDE.md` | those ports |
+| `scummvm-arca/CLAUDE.md`, `vnc_client/CLAUDE.md`, `screen_mirror/CLAUDE.md` | those ports and the screen mirror |
 | `rootfs/CLAUDE.md` | our own root filesystem (p3): Buildroot tree, ABI, rc links, the generic card image, its offline installer, host naming |
 | `kernel/CLAUDE.md` | our 7.3.4 image: its patches, DT changes, build script and out-of-tree drivers — notes in `kernel/README.md` |
 
@@ -152,7 +152,7 @@ installed **only** by the provision rules — never by a component script. All o
 
 **Components** (each a subdir with a `build-and-deploy.sh`): `native_apps` (C games + launcher +
 tools), `scummvm-arca` (ScummVM backend port), `vnc_client`, `usb_host` (installs the `usb`
-device-file group: pad, USB-audio and USB-storage module loaders, no reboot), `bluetooth` (BlueZ, BT modules, dongle firmware, boot start), `wifi` (wpa_supplicant, `wifi` device-file group, boot start).
+device-file group: pad, USB-audio and USB-storage module loaders, no reboot), `bluetooth` (BlueZ, BT modules, dongle firmware, boot start), `wifi` (wpa_supplicant, `wifi` device-file group, boot start), `screen_mirror` (framebuffer mirror for a browser, view-only unless remote control is on, `mirror` device-file group, boot start).
 
 **Toolchain:** `./setup-build-env.sh` is the one home for the host package set — it probes what is
 missing, prints the exact `apt` line before running it, and `--scummvm` also clones the gitignored
@@ -173,7 +173,7 @@ one from inside an `ssh` heredoc again.
 
 ### Redeploy scope by changed file
 
-All three components link objects from `native_apps/common/`, so what you touched decides how much has
+The C components link objects from `native_apps/common/`, so what you touched decides how much has
 to go out. A *deployed* binary keeps whatever it was built with, and a stale one does not error — it
 misparses. When in doubt, over-deploy — the failure mode is silent.
 
@@ -181,7 +181,8 @@ misparses. When in doubt, over-deploy — the failure mode is silent.
 |---|---|
 | an app's own source, `common/common.c`, `common/gamepad.c`, `common/pointer.c` | `native_apps` |
 | `common/audio.c`, `common/audio_wav.c`, `common/audio_bed.c`, `common/audio.h` | `native_apps` only — **measured**: neither `vnc_client` (`Makefile` `SRCS`) nor ScummVM links `audio.o`; ScummVM reaches the device half through `audio_out.o` and never the mix-bus client layer |
-| `common/logger.c`, `common/ui_focus.c`, `common/product.c` | `native_apps` + `vnc_client` — **measured** for `ui_focus.c`, and the same for `product.c`: `vnc_client/Makefile` `SRCS` links them, `configure.patch` does not name them |
+| `common/logger.c`, `common/ui_focus.c` | `native_apps` + `vnc_client` — **measured** for `ui_focus.c`: `vnc_client/Makefile` `SRCS` links them, `configure.patch` does not name them |
+| `common/product.c` | `native_apps` + `vnc_client` + `screen_mirror` — `vnc_client/Makefile` `SRCS` and `screen_mirror/Makefile` link it, `configure.patch` does not name it |
 | `common/framebuffer.c`, `common/fb_native.c`, `common/touch_input.c`, `common/hardware.c`, `common/board.c`, `common/config.c`, `common/input_scan.c`, `common/overtemp.h`, `common/blank_decide.h` (read by `hardware.c`), `native_apps/sysmon/mon_ring.h` (both read by `framebuffer.c`) | **all three** — `./deploy-all.sh <ip>`; ScummVM is the slow one. ⚠️ **Measured from `scummvm-arca/backend-files/configure.patch`, which is the list** — it appends each of these `.o` to ScummVM's `OBJS`, so a header in that chain counts too |
 | `common/audio_out.c`, `common/audio_gen.c` (+ `audio_out.h`, `audio_gen.h`) | `native_apps` + **ScummVM** (it also reads `/etc/audio_pcm.conf`) — ⚠️ **two, not three: measured 2026-09-09**, `vnc_client/Makefile`'s `SRCS` names neither, and no `audio_out` symbol appears anywhere in that tree. They are on ScummVM's `OBJS` via `configure.patch`, which is why the row above cannot speak for them |
 | anything in `device-files/` (`arca-app`, the rules files, …) | neither — **only** `./provision.sh <ip>`, which ends in a reboot (or a new `make-card-image.sh` image, offline) |

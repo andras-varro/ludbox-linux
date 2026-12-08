@@ -48,9 +48,9 @@
 # p3/p2 is the offline executor's job.
 
 ARCA_PROVISION_TYPES="install link link-opt unlink"
-ARCA_PROVISION_GROUPS_ALL="base mdns usb bluetooth wifi backup rpi4"
-ARCA_PROVISION_GROUPS_DEFAULT="base mdns usb bluetooth wifi backup"
-ARCA_PROVISION_GROUPS_OPTIONAL="mdns usb bluetooth wifi backup"
+ARCA_PROVISION_GROUPS_ALL="base mdns usb bluetooth wifi mirror backup rpi4"
+ARCA_PROVISION_GROUPS_DEFAULT="base mdns usb bluetooth wifi mirror backup"
+ARCA_PROVISION_GROUPS_OPTIONAL="mdns usb bluetooth wifi mirror backup"
 # A board group is named after its board (lib/arca-board.sh) and is enabled by the board the plan is
 # for, never by a flag. rw20 has none: the base group is the RoomWizard's.
 ARCA_PROVISION_GROUPS_BOARD="rpi4"

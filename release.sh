@@ -118,7 +118,7 @@ err()  { echo -e "${RED}  ✗ $*${NC}" >&2; exit 1; }
 # base kernel config, is tracked); on a fresh clone it builds them from the tracked config.
 # retro is here as of 2026-10-31: its --bundle stages every core except IMAGE_EXCLUDE
 # (retro/build-and-deploy.sh), and builds them from the pinned clones in ~/retro-src.
-RELEASE_COMPONENTS=(native_apps vnc_client scummvm-arca usb_host bluetooth wifi retro)
+RELEASE_COMPONENTS=(native_apps vnc_client scummvm-arca usb_host bluetooth wifi screen_mirror retro)
 
 usage() {
     echo "Usage: $0 --stage-only [--out <dir>] [--component <name>]... [--source-offer]"
@@ -797,6 +797,18 @@ corresponding source is the unmodified upstream releases
 
 together with the Buildroot configuration `rootfs/configs/arca_defconfig` and the
 build script `rootfs/build-rootfs.sh` in this project's repository, which rebuild both.
+
+screen_mirror
+-------------
+`arca_mirror` links LibVNCServer 0.9.14 (GPLv2+), zlib 1.2.13 (zlib licence) and
+libjpeg-turbo 2.1.5.1 (IJG / BSD-3-Clause) statically; the corresponding source is the
+unmodified upstream releases named in `vnc_client/build-deps.sh`, with `screen_mirror/` in
+this project's repository.  The web viewer in /opt/screen_mirror/www is noVNC 1.7.0, whose
+core is MPL-2.0 and whose HTML, CSS and image files carry more permissive licences; its
+`LICENSE.txt` is installed beside it.  `app/ui.js` carries one change, applied by
+`screen_mirror/fetch-novnc.sh`.  Source:
+
+    https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.tar.gz
 
 retro
 -----

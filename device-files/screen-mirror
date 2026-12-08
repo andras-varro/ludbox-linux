@@ -1,0 +1,105 @@
+#!/bin/sh
+# Screen mirror at boot: arca_mirror serves a view-only copy of the framebuffer to a browser
+# (HTTP 5800, with noVNC) and to VNC viewers (RFB 5900), behind an 8-character password.
+#
+# Off by default: the key screen_mirror=on in /opt/games/arca_config.conf (written by the
+# Control Panel) turns it on, and an absent key, a missing file or any other value means off.
+# start does nothing and exits 0 while the key is off. With the key on it exits nonzero, with
+# one line on stderr, when the daemon cannot run (binary or www missing, no valid password,
+# process gone within a second), so the Control Panel can say why.
+#
+# With screen_mirror_control=on as well (same rule: anything but on is off), uinput is loaded
+# and the daemon gets --control, so keyboard and mouse events from the viewer act on the unit.
+#
+# The password is /opt/screen_mirror/password (0600, one line of 1 to 8 characters), which the
+# Control Panel writes. With the key on, start refuses to run without a valid one. The script
+# never creates or prints it.
+#
+# The daemon's stderr goes to a file on the tmpfs, truncated at every start; the daemon
+# itself rate-limits what it writes. Every path below can be overridden through the
+# environment, for the host test.
+
+CONFIG=${MIRROR_CONFIG:-/opt/games/arca_config.conf}
+DIR=${MIRROR_DIR:-/opt/screen_mirror}
+BIN=${MIRROR_BIN:-$DIR/arca_mirror}
+WWW=${MIRROR_WWW:-$DIR/www}
+PASSFILE=${MIRROR_PASSWORD:-$DIR/password}
+RUNDIR=${MIRROR_RUNDIR:-/var/run}
+PIDFILE=$RUNDIR/screen-mirror.pid
+LOGFILE=$RUNDIR/screen-mirror.log
+
+key_on() {
+  [ -f "$CONFIG" ] || return 1
+  [ "$(sed -n "s/^$1=//p" "$CONFIG" 2>/dev/null | tail -n 1)" = on ]
+}
+
+running() {
+  [ -f "$PIDFILE" ] || return 1
+  pid=$(cat "$PIDFILE" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+do_start() {
+  key_on screen_mirror || return 0
+  if [ ! -x "$BIN" ]; then
+    echo "screen-mirror: $BIN is missing (deploy screen_mirror)" >&2
+    return 1
+  fi
+  if [ ! -d "$WWW" ]; then
+    echo "screen-mirror: $WWW is missing (deploy screen_mirror)" >&2
+    return 1
+  fi
+  line=
+  [ -f "$PASSFILE" ] && IFS= read -r line < "$PASSFILE"
+  if [ -z "$line" ] || [ "${#line}" -gt 8 ]; then
+    line=
+    echo "screen-mirror: no valid password in $PASSFILE (set one in the Control Panel)" >&2
+    return 1
+  fi
+  line=
+  running && return 0
+  mkdir -p "$RUNDIR" 2>/dev/null
+  ctl=
+  if key_on screen_mirror_control; then
+    modprobe uinput 2>/dev/null
+    ctl=--control
+  fi
+  ( exec "$BIN" --password-file "$PASSFILE" --www "$WWW" ${ctl:+"$ctl"} ) </dev/null >/dev/null 2>"$LOGFILE" &
+  echo $! > "$PIDFILE"
+  sleep 1
+  if ! running; then
+    rm -f "$PIDFILE"
+    echo "screen-mirror: the daemon exited at start (see $LOGFILE)" >&2
+    return 1
+  fi
+  return 0
+}
+
+do_stop() {
+  if running; then
+    pid=$(cat "$PIDFILE")
+    kill "$pid" 2>/dev/null
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 3 ]; do
+      sleep 1
+      i=$((i + 1))
+    done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+  fi
+  rm -f "$PIDFILE"
+  return 0
+}
+
+case "$1" in
+  start) do_start; exit $? ;;
+  stop) do_stop; exit $? ;;
+  restart) do_stop; do_start; exit $? ;;
+  status)
+    if running; then
+      echo "screen-mirror running (pid $(cat "$PIDFILE"))"
+      exit 0
+    fi
+    echo "screen-mirror not running"
+    exit 1 ;;
+  *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac

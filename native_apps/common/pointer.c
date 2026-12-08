@@ -49,10 +49,14 @@ PointerTouch pointer_model_step(PointerModel *m, const PointerInput *in,
                                 PointerBounds b) {
     PointerTouch t = { false, false, false };
 
+    /* An absolute pointer replaces the position.  Its delta is measured from
+     * gamepad.c's cursor, not from this one, so it is not added. */
+    int bx = in->abs ? in->ax : m->x, by = in->abs ? in->ay : m->y;
+    int dx = in->abs ? 0 : in->dx, dy = in->abs ? 0 : in->dy;
+
     /* The right stick: velocity times elapsed time, whole pixels now, the
      * remainder kept so a slow push still arrives.  Back inside the dead zone
      * the remainder is dropped, so a tap of the stick cannot creep later. */
-    int dx = in->dx, dy = in->dy;
     {
         float vx, vy;
         pointer_stick_velocity(in->sx, in->sy, &vx, &vy);
@@ -72,9 +76,9 @@ PointerTouch pointer_model_step(PointerModel *m, const PointerInput *in,
 
     /* Re-clamp every frame: the bounds are the live SCREEN_SAFE_*, which a
      * bezel change or a calibration moves under us. */
-    m->x = clamp_axis(m->x + dx, b.left, b.right);
-    m->y = clamp_axis(m->y + dy, b.top, b.bottom);
-    if (dx || dy) m->shown = true;
+    m->x = clamp_axis(bx + dx, b.left, b.right);
+    m->y = clamp_axis(by + dy, b.top, b.bottom);
+    if (dx || dy || in->abs) m->shown = true;
 
     if (in->touch_press) {
         /* A real finger wins: it hides the pointer, and a click it lands on
@@ -161,6 +165,9 @@ void pointer_update(Pointer *p, const InputState *in, bool touch_press,
     PointerInput pi = { 0 };
     pi.dx            = in->mouse_dx;
     pi.dy            = in->mouse_dy;
+    pi.abs           = in->mouse_abs;
+    pi.ax            = in->mouse_x;
+    pi.ay            = in->mouse_y;
     const ButtonState *rc = &in->buttons[BTN_ID_STICK_CLICK];   /* R3 = left button */
     pi.left_pressed  = in->mouse_left_pressed  != 0 || rc->pressed;
     pi.left_released = in->mouse_left_released != 0 || rc->released;

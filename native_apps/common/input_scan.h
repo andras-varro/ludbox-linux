@@ -20,6 +20,8 @@
 #include <linux/input.h>
 #include <stdint.h>
 
+#include "rotation.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -105,11 +107,75 @@ typedef enum {
     INPUT_PAD_SEQUENTIAL,
 } InputPadLayout;
 
+/* The EVIOCGABS range of an absolute pointer's ABS_X and ABS_Y. */
+typedef struct {
+    bool on;
+    int  min_x, max_x, min_y, max_y;
+} InputAbs;
+
+/* One axis: clamp into [lo,hi], then onto 0..phys-1, rounded to nearest. */
+static inline int input_abs_axis(int v, int lo, int hi, int phys) {
+    if (hi <= lo || phys <= 1) {
+        return 0;
+    }
+    if (v < lo) {
+        v = lo;
+    }
+    if (v > hi) {
+        v = hi;
+    }
+    return ((v - lo) * (phys - 1) + (hi - lo) / 2) / (hi - lo);
+}
+
+/* PURE (header-inline, like input_media_action). An absolute pointer's raw
+ * reading (vx, vy) -> the logical surface point (*lx, *ly), by the chain touch
+ * uses in touch_input.c scale_coordinates: clamp into the range, onto the
+ * physical panel (phys_w x phys_h, landscape), rotate by `quarter`, subtract the
+ * view origin, clamp into the w x h surface. An empty range maps to 0. */
+static inline void input_abs_point(const InputAbs *a, int vx, int vy, int quarter,
+                                   int phys_w, int phys_h, int view_x, int view_y,
+                                   int w, int h, int *lx, int *ly) {
+    int px = input_abs_axis(vx, a->min_x, a->max_x, phys_w);
+    int py = input_abs_axis(vy, a->min_y, a->max_y, phys_h);
+    rotation_point(quarter, phys_w, phys_h, px, py, lx, ly);
+    *lx -= view_x;
+    *ly -= view_y;
+    if (*lx < 0) {
+        *lx = 0;
+    }
+    if (*lx >= w) {
+        *lx = w - 1;
+    }
+    if (*ly < 0) {
+        *ly = 0;
+    }
+    if (*ly >= h) {
+        *ly = h - 1;
+    }
+}
+
+/* PURE. input_abs_point() for a caller that holds the panel dimensions as the
+ * rotated surface reports them (panel_w x panel_h, swapped in a tall quarter):
+ * un-swaps them to the physical panel, falling back to 800x480 while unset. */
+static inline void input_abs_surface_point(const InputAbs *a, int vx, int vy, int quarter,
+                                           int panel_w, int panel_h, int view_x, int view_y,
+                                           int w, int h, int *lx, int *ly) {
+    int pw = rotation_is_tall(quarter) ? panel_h : panel_w;
+    int ph = rotation_is_tall(quarter) ? panel_w : panel_h;
+    input_abs_point(a, vx, vy, quarter, pw > 1 ? pw : 800, ph > 1 ? ph : 480,
+                    view_x, view_y, w, h, lx, ly);
+}
+
+/* The pointer's own level, for an absolute node: no event reports a value the
+ * kernel considers unchanged, so the other axis and a resync read it here. */
+void input_abs_seed(int fd, int *x, int *y);
+
 /* One node found by input_scan(). fd is open O_RDONLY|O_NONBLOCK. */
 typedef struct {
     char      path[INPUT_SCAN_PATH_LEN];
     int       fd;
     InputKind kind;
+    InputAbs  abs;    /* a MOUSE node that reports ABS_X/ABS_Y: its range */
     bool      keys;   /* also carries a keyboard: a keyboard+touchpad combo is one
                          node, classified MOUSE, whose reader must forward its keys */
     InputPadLayout pad_layout;   /* input_pad_layout() of a PAD node; NATIVE otherwise */
