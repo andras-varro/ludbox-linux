@@ -6,8 +6,8 @@
 # next letter from E:. Program output goes to /root/session.log, capped.
 #   winsession play <id>             the tile <id> of the Windows Games folder (winentries), then record
 #                                    the tile's screen size (screen_record)
-#   winsession install               Wine's file browser on D:, reporting Windows 98; afterwards the folder
-#                                    is made again
+#   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
+#                                    Setup 5.5 and later installers); afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
 #   winsession stop                  stop Wine and Xorg
 APPS=/ludbox/apps
@@ -107,6 +107,27 @@ version_restore() {
     wineserver -w
 }
 
+# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so each such installer on D: or a stick, and the
+# <name>.tmp it starts, report Windows 10 through AppDefaults while the session reports Windows 98.
+inno_defaults() {
+    find /mnt/d /media/usb* -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
+        v=$(head -c 1048576 "$f" | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' | head -n 1)
+        v=${v##*\(}
+        if [ -z "$v" ]; then
+            continue
+        fi
+        major=${v%%.*}
+        minor=${v#*.}
+        if [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 5 ]; }; then
+            n=$(basename "$f")
+            for k in "$n" "${n%.*}.tmp"; do
+                WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /d win10 /f >/dev/null
+            done
+        fi
+    done
+    wineserver -w
+}
+
 case ${1:-} in
 play)
     case ${2:-} in
@@ -141,6 +162,7 @@ install)
     # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, so
     # the session reports Windows 98, and the prefix's own version comes back afterwards (version_restore).
     rm -f "$VERSION_OLD"
+    inno_defaults
     cd /root && session sh -c "wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
         wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
