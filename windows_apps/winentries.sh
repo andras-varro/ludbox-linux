@@ -158,7 +158,7 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install tile and the unit's Windows Games tile.
+# Drawn icons for the Install tile and the unit's Windows Games tile (a window in four colours).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
@@ -167,9 +167,11 @@ static_icons() {
             -depth 8 "ppm:$APPS/install.ppm"
     fi
     if [ ! -s /ludbox/windows_games.ppm ]; then
-        convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
-            -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
-            -fill '#e0b030' -draw 'polygon 40,40 40,72 66,56' \
+        convert -size 96x96 "xc:$TILE_BG" \
+            -fill '#e04030' -draw 'polygon 8,17 46,12 46,46 8,51' \
+            -fill '#40a840' -draw 'polygon 50,12 88,7 88,41 50,46' \
+            -fill '#3070d0' -draw 'polygon 8,55 46,50 46,84 8,89' \
+            -fill '#f0c020' -draw 'polygon 50,50 88,45 88,79 50,84' \
             -depth 8 ppm:/ludbox/windows_games.ppm
     fi
 }
