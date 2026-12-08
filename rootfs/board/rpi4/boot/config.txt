@@ -15,6 +15,9 @@ kernel=kernel7l.img
 # display stays on the firmware framebuffer. The retro frontend renders GPU cores on it (N64). Pi 4 family only:
 # the overlay is the Pi 4 family's V3D 4.2 (a Pi 3 unit hides GPU systems at runtime).
 dtoverlay=v3d-only
+# The CPU at 1.8 GHz instead of 1.5 GHz where the firmware allows it: later Pi 4B revisions (two-phase power
+# delivery) and the Pi 400. Raspberry Pi OS ships the same line.
+arm_boost=1
 [all]
 
 # The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the
