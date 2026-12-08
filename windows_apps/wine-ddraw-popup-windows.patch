@@ -1,0 +1,101 @@
+--- a/dlls/ddraw/surface.c
++++ b/dlls/ddraw/surface.c
+@@ -54,6 +54,45 @@
+     return surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_FRONTBUFFER;
+ }
+ 
++/* In exclusive mode the primary is the whole screen. The process's own windows above the swapchain
++ * window have separate window surfaces, and one that never paints would hide the primary, so the update
++ * goes into each of them. */
++static BOOL ddraw_surface_blt_to_windows(struct ddraw *ddraw, const RECT *rect, HDC surface_dc)
++{
++    DWORD pid, current_pid = GetCurrentProcessId();
++    RECT window_rect, r;
++    BOOL ret = TRUE;
++    HWND window;
++    HDC dc;
++
++    for (window = GetTopWindow(NULL); window; window = GetWindow(window, GW_HWNDNEXT))
++    {
++        if (!IsWindowVisible(window) || !GetWindowThreadProcessId(window, &pid) || pid != current_pid)
++        {
++            continue;
++        }
++        if (GetWindowRect(window, &window_rect) && IntersectRect(&r, &window_rect, rect))
++        {
++            if ((dc = GetDCEx(window, 0, DCX_WINDOW | DCX_CACHE | DCX_CLIPSIBLINGS)))
++            {
++                ret = BitBlt(dc, r.left - window_rect.left, r.top - window_rect.top, r.right - r.left,
++                        r.bottom - r.top, surface_dc, r.left, r.top, SRCCOPY) && ret;
++                ReleaseDC(window, dc);
++            }
++            else
++            {
++                ret = FALSE;
++            }
++        }
++        if (window == ddraw->swapchain_window)
++        {
++            break;
++        }
++    }
++
++    return ret;
++}
++
+ /* This is slow, of course. Also, in case of locks, we can't prevent other
+  * applications from drawing to the screen while we've locked the frontbuffer.
+  * We'd like to do this in wined3d instead, but for that to work wined3d needs
+@@ -145,6 +184,12 @@
+         return hr;
+     }
+ 
++    /* A read-back from the screen would replace the primary with what the windows above it show. */
++    if (ddraw->swapchain_window && read)
++    {
++        return DD_OK;
++    }
++
+     wined3d_texture = ddraw_surface_get_default_texture(surface, read ? (rect ? DDRAW_SURFACE_RW : DDRAW_SURFACE_WRITE)
+             : DDRAW_SURFACE_READ);
+ 
+@@ -156,21 +201,28 @@
+     if (surface->palette)
+         wined3d_palette_apply_to_dc(surface->palette->wined3d_palette, surface_dc);
+ 
+-    if (!(screen_dc = GetDC(NULL)))
++    if (ddraw->swapchain_window)
+     {
+-        wined3d_texture_release_dc(wined3d_texture, surface->sub_resource_idx, surface_dc);
+-        ERR("Failed to get screen DC.\n");
+-        return E_FAIL;
++        ret = ddraw_surface_blt_to_windows(ddraw, rect, surface_dc);
+     }
+-
+-    if (read)
+-        ret = BitBlt(surface_dc, x, y, w, h,
+-                screen_dc, x, y, SRCCOPY);
+     else
+-        ret = BitBlt(screen_dc, x, y, w, h,
+-                surface_dc, x, y, SRCCOPY);
++    {
++        if (!(screen_dc = GetDC(NULL)))
++        {
++            wined3d_texture_release_dc(wined3d_texture, surface->sub_resource_idx, surface_dc);
++            ERR("Failed to get screen DC.\n");
++            return E_FAIL;
++        }
++
++        if (read)
++            ret = BitBlt(surface_dc, x, y, w, h,
++                    screen_dc, x, y, SRCCOPY);
++        else
++            ret = BitBlt(screen_dc, x, y, w, h,
++                    surface_dc, x, y, SRCCOPY);
+ 
+-    ReleaseDC(NULL, screen_dc);
++        ReleaseDC(NULL, screen_dc);
++    }
+     wined3d_texture_release_dc(wined3d_texture, surface->sub_resource_idx, surface_dc);
+ 
+     if (!ret)

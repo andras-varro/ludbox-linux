@@ -1,9 +1,9 @@
 #!/bin/bash
 # chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
 # (with local patches) and VirtualGL (with a local patch) built from pinned commits, the native preloads,
-# i386 Wine from WineHQ checked against pinned hashes, the wrappers, the X config, and a Wine prefix with
-# the lab defaults. A second run skips the builds, the Wine download and the prefix creation when they are
-# already in place.
+# i386 Wine from WineHQ checked against pinned hashes with its ddraw.dll rebuilt from the same version's
+# source and a local patch, the wrappers, the X config, and a Wine prefix with the lab defaults. A second
+# run skips the builds, the Wine download and the prefix creation when they are already in place.
 set -euo pipefail
 
 SRC=/root/winlab-src
@@ -32,12 +32,20 @@ WINE_VER=9.0
 # sha256 of the WineHQ bookworm debs of WINE_VER: wine-stable-i386, wine-stable.
 WINE_SHA=(e4fa2fa0869475988a1b847bac0f8a579a6369bd8db763e1f003cb6162df4669
           5ecf5899550b4e809ebf1698c9dc2c30629509b8f0f177d56f62796835b8f95d)
+WINE_SRC_URL=https://dl.winehq.org/wine/source/9.0/wine-9.0.tar.xz
+WINE_SRC_SHA=7cfd090a5395f5b76d95bb5defac8a312c8de4c070c1163b8b58da38330ca6ee
+WINE_PATCHES=(
+    # In exclusive mode, while one of the program's own windows is in front of its DirectDraw window, ddraw
+    # draws the primary into each of the program's windows above that window instead of the screen DC, which
+    # a virtual desktop clips by every top-level window, and skips the read-back from the screen.
+    "$SRC/wine-ddraw-popup-windows.patch"
+)
 
 PACKAGES=(
     # building box86 and the preload
     git cmake build-essential python3
-    # building the CD helper, a Windows program (wincd-define)
-    gcc-mingw-w64-i686-win32
+    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw
+    gcc-mingw-w64-i686-win32 flex bison
     # bare Xorg on the framebuffer, Mesa (llvmpipe)
     xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev xinit x11-xserver-utils xauth
     libgl1 libgl1-mesa-dri libegl1 libgles2 mesa-utils
@@ -104,6 +112,29 @@ install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
 
 if [ ! -x /root/wine/bin/wine ]; then
     get-wine "$WINE_VER" /root/wine "${WINE_SHA[@]}"
+fi
+
+# Only the PE ddraw.dll is built; the tools it needs come from the same configure.
+DDRAW_ID="$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
+if [ "$(cat /root/wine/ddraw.id 2>/dev/null)" != "$DDRAW_ID" ]; then
+    WINE_SRC=/root/dl/winehq/wine-$WINE_VER.tar.xz
+    mkdir -p /root/dl/winehq
+    if [ ! -f "$WINE_SRC" ]; then
+        curl -fsSL -o "$WINE_SRC.part" "$WINE_SRC_URL"
+        mv "$WINE_SRC.part" "$WINE_SRC"
+    fi
+    echo "$WINE_SRC_SHA  $WINE_SRC" | sha256sum -c --quiet
+    rm -rf /root/src/wine
+    mkdir -p /root/src/wine/build
+    tar -xJf "$WINE_SRC" -C /root/src/wine --strip-components=1
+    git -C /root/src/wine apply "${WINE_PATCHES[@]}"
+    (cd /root/src/wine/build \
+        && ../configure -q --enable-archs=i386 --without-x --without-freetype --disable-tests \
+        && make -j"$(nproc)" dlls/ddraw/i386-windows/ddraw.dll)
+    i686-w64-mingw32-strip -o /root/wine/lib/wine/i386-windows/ddraw.dll \
+        /root/src/wine/build/dlls/ddraw/i386-windows/ddraw.dll
+    echo "$DDRAW_ID" > /root/wine/ddraw.id
+    rm -rf /root/src/wine
 fi
 wine --version
 
