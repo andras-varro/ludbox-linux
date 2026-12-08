@@ -14,6 +14,7 @@ APPS=/ludbox/apps
 DRIVE_C=/root/.wine/drive_c
 LOG=/root/session.log
 VERSION_OLD=/tmp/winsession-version
+INNO_KEYS=/root/winsession-inno
 
 stop() {
     wineserver -k 2>/dev/null
@@ -108,10 +109,19 @@ version_restore() {
 }
 
 # inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so each such installer on D: or a stick, and the
-# <name>.tmp it starts, report Windows 10 through AppDefaults while the session reports Windows 98.
+# <name>.tmp it starts, report Windows 10 through AppDefaults while the session reports Windows 98. The setup
+# data is in the installer's first MiB, or in <name>-0.bin next to an installer built without the setup
+# loader. The keys go by file name, so they last only for the session (INNO_KEYS, inno_clear).
 inno_defaults() {
+    inno_clear
     find /mnt/d /media/usb* -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
-        v=$(head -c 1048576 "$f" | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' | head -n 1)
+        for s in "$f" "${f%.*}-0.bin"; do
+            v=$(head -c 1048576 "$s" 2>/dev/null | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' \
+                | head -n 1)
+            if [ -n "$v" ]; then
+                break
+            fi
+        done
         v=${v##*\(}
         if [ -z "$v" ]; then
             continue
@@ -121,10 +131,25 @@ inno_defaults() {
         if [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 5 ]; }; then
             n=$(basename "$f")
             for k in "$n" "${n%.*}.tmp"; do
-                WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /d win10 /f >/dev/null
+                echo "$k" >> "$INNO_KEYS"
+                WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /d win10 /f \
+                    > /dev/null < /dev/null
             done
         fi
     done
+    wineserver -w
+}
+
+# inno_clear: remove the versions that inno_defaults set, also those of a session that ended early.
+inno_clear() {
+    if [ ! -f "$INNO_KEYS" ]; then
+        return 0
+    fi
+    sort -u "$INNO_KEYS" | while IFS= read -r k; do
+        WINEDEBUG=-all wine reg delete "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /f \
+            >> "$LOG" 2>&1 < /dev/null
+    done
+    rm -f "$INNO_KEYS"
     wineserver -w
 }
 
@@ -166,6 +191,7 @@ install)
     cd /root && session sh -c "wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
         wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
+    inno_clear
     winentries new "$before"
     ;;
 run)
