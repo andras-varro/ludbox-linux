@@ -7,7 +7,8 @@
 #   winsession play <id>             the tile <id> of the Windows Games folder (winentries), then record
 #                                    the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
-#                                    Setup 5.5 and later installers); afterwards the folder is made again
+#                                    Setup 5.5 and later installers and the programs they carry);
+#                                    afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
 #   winsession stop                  stop Wine and Xorg
 APPS=/ludbox/apps
@@ -108,12 +109,18 @@ version_restore() {
     wineserver -w
 }
 
-# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so each such installer on D: or a stick, and the
-# <name>.tmp it starts, report Windows 10 through AppDefaults while the session reports Windows 98. The setup
-# data is in the installer's first MiB, or in <name>-0.bin next to an installer built without the setup
-# loader. The keys go by file name, so they last only for the session (INNO_KEYS, inno_clear).
+# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows 98,
+# AppDefaults report Windows 10 for each such installer on D: or a stick and the <name>.tmp it starts, and for
+# each program in its file list (innoextract) with its <name>.tmp, since an installer can unpack a further Inno
+# Setup installer and run it. The setup data is in the installer's first MiB, or in <name>-0.bin next to an
+# installer built without the setup loader. A name that has a version of its own keeps it. The keys go by file
+# name, so they last only for the session (INNO_KEYS, inno_clear).
 inno_defaults() {
     inno_clear
+    names=/tmp/winsession-inno-names
+    list=/tmp/winsession-inno-list
+    held=/tmp/winsession-inno-held
+    : > "$names"
     find /mnt/d /media/usb* -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
         for s in "$f" "${f%.*}-0.bin"; do
             v=$(head -c 1048576 "$s" 2>/dev/null | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' \
@@ -129,15 +136,27 @@ inno_defaults() {
         major=${v%%.*}
         minor=${v#*.}
         if [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 5 ]; }; then
-            n=$(basename "$f")
-            for k in "$n" "${n%.*}.tmp"; do
-                echo "$k" >> "$INNO_KEYS"
-                WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /d win10 /f \
-                    > /dev/null < /dev/null
-            done
+            basename "$f" >> "$names"
+            if ! innoextract -l "$f" > "$list" 2>&1; then
+                echo "inno_defaults: no file list from $(basename "$f")" >> "$LOG"
+            fi
+            grep -o -i -E '"[^"]*\.exe"' "$list" | tr -d '"' | sed 's#.*/##' >> "$names"
         fi
     done
-    wineserver -w
+    if [ ! -s "$names" ]; then
+        return 0
+    fi
+    rm -f /tmp/winsession-inno.reg
+    WINEDEBUG=-all wine reg export 'HKCU\Software\Wine\AppDefaults' 'Z:\tmp\winsession-inno.reg' /y \
+        > /dev/null 2>&1 < /dev/null
+    tr -d '\r\000' < /tmp/winsession-inno.reg 2>/dev/null | awk '
+        /^\[/ { k = $0; sub(/^\[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\/, "", k); sub(/\]$/, "", k); next }
+        /^"Version"=/ && k !~ /\\/ { print tolower(k) }' > "$held"
+    tr '[:upper:]' '[:lower:]' < "$names" | sed 's/\.exe$//' | while IFS= read -r n; do
+        echo "$n.exe"
+        echo "$n.tmp"
+    done | sort -u | grep -v -x -F -f "$held" > "$INNO_KEYS"
+    inno_import '"win10"'
 }
 
 # inno_clear: remove the versions that inno_defaults set, also those of a session that ended early.
@@ -145,11 +164,23 @@ inno_clear() {
     if [ ! -f "$INNO_KEYS" ]; then
         return 0
     fi
-    sort -u "$INNO_KEYS" | while IFS= read -r k; do
-        WINEDEBUG=-all wine reg delete "HKCU\\Software\\Wine\\AppDefaults\\$k" /v Version /f \
-            >> "$LOG" 2>&1 < /dev/null
-    done
+    inno_import -
     rm -f "$INNO_KEYS"
+}
+
+# inno_import <data>: one registry import that sets Version to <data> ("win10", or - to remove it) under
+# AppDefaults for each name in INNO_KEYS.
+inno_import() {
+    if [ ! -s "$INNO_KEYS" ]; then
+        return 0
+    fi
+    {
+        echo REGEDIT4
+        while IFS= read -r k; do
+            printf '\n[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s]\n"Version"=%s\n' "$k" "$1"
+        done < "$INNO_KEYS"
+    } > /tmp/winsession-inno.reg
+    WINEDEBUG=-all wine reg import 'Z:\tmp\winsession-inno.reg' >> "$LOG" 2>&1 < /dev/null
     wineserver -w
 }
 

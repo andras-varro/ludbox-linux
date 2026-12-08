@@ -45,6 +45,8 @@ PACKAGES=(
     curl ca-certificates cabextract unzip xz-utils p7zip-full unshield xdotool
     # the Windows Games folder: tile icons from shortcut icons and programs
     imagemagick icoutils
+    # winsession install: the programs an Inno Setup installer carries
+    innoextract
 )
 
 export DEBIAN_FRONTEND=noninteractive
