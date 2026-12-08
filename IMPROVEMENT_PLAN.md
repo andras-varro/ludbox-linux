@@ -37,12 +37,28 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ## Bugs
 
-Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
+Operator reports against v3.2.2 (2026-12-03) and v3.3.0 (2026-12-08); not reproduced unless the status says so.
 
 ### B89. Networking stops after an address change until reboot — open, operator report 2026-12-03, future
 
 Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
 an address or interface change keeps the unit reachable without a reboot.
+
+### B97. The Update page offers an older release as an update — open, operator report 2026-12-08 (Pi 3, v3.3.0 card)
+
+A unit on v3.3.0, with v3.2.3 still the latest published release, shows "Latest: v3.2.3, Update available: YES", and Install
+starts downloading the older release. **Done when** the page offers an update only when the latest release is newer than the
+running one (an older or equal one reads "up to date"), with a host test for older, equal and newer tags.
+
+### B98. Ludfin audio breaks up on a Pi 3 — open, operator report 2026-12-08 (v3.3.0 card), not reproduced
+
+Playback breaks up at track start, with the visualiser on, and in plain playback; the same app played cleanly before, also on an
+RW20. **Done when** the cause is found and playback on the Pi 3 is clean, or a defect with its cause is filed.
+
+### B99. Bluetooth headset audio stops during Retro on a Pi 3 — open, operator report 2026-12-08 (v3.3.0 card), not reproduced
+
+While a Retro game ran, sound through the paired headset stopped; the headset still shows as connected, and the Audio page cannot
+play through it either. **Done when** the cause is found and the headset keeps playing, or recovers without a re-pair.
 
 ---
 
@@ -51,6 +67,19 @@ an address or interface change keeps the unit reachable without a reboot.
 Userspace.
 
 ---
+
+### F173. Ludkino: fall back to the software decoder when the hardware one fails — open, operator request 2026-12-08
+
+The decoder is chosen once at startup, by whether an H.264 m2m device exists (`jv_url.c`, `jfvideo.c`), and the choice also
+shapes the stream request (`jv_core.c`: H.264 stereo for the hardware path; the libavcodec path decodes only the MPEG stream it
+asks for). So when `vid_dec_hw_open` fails (`vid_player.c`), the stream already arriving cannot be played and playback fails.
+**Done when** a failed hardware open, before the first picture, re-requests the stream with the software limits and plays it
+once through libavcodec, logs the switch, and a host test shows one software retry and no loop.
+
+### F174. Update page: block the page during a download, with Cancel — open, operator request 2026-12-08
+
+During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
+progress and a Cancel button that stops the download and removes the partial file, and the page cannot be left otherwise.
 
 ### F145. Update a unit from a bundle — open, operator request 2026-10-10, not designed
 
@@ -68,8 +97,15 @@ Operator 2026-12-04, three more parts, in this order:
 2. **Kernel and deeper system parts**, with a way back: the RW20's U-Boot fallback kernel and the Pi's `tryboot`
    (boot the new kernel once, commit only after it comes up). The Pi half is written, not yet run on hardware with a real
    update: one asset for both Pis with `update/kernel-rpi3/` and `update/kernel-rpi4/` parts, `arca-update` choosing the part
-   by `compatible` and the driver by `/proc/device-tree/chosen/bootloader` (firmware `tryboot` on both Pis, no U-Boot). Open: that
-   run, the shared card booting, and the RW20 driver (refuses a kernel part today).
+   by `compatible` and the driver by `/proc/device-tree/chosen/bootloader` (firmware `tryboot` on both Pis, no U-Boot). The Pi
+   half ran on hardware in the v3.3.0 device tests (2026-12-07, Pi 3 and Pi 400). Open: the RW20 driver; `kdrv_rw20_check` in
+   `device-files/arca-update` refuses a kernel part. What the RW20 has today (`uboot/BUILD.md`, read, not measured): `rwboot`
+   boots `uImage-fallback` only when `uImage-system` fails to load or fails its CRC, never after a kernel that loads and then
+   hangs, and that path is untested; `ENV_IS_NOWHERE`, so no boot counter survives a reset; the card image writes the same kernel
+   to both files. Proposal, not agreed: U-Boot built with FAT write; the updater writes `uImage-trial` and `trial=1` into
+   `uEnv.txt`; U-Boot writes `trial=0` before booting the trial kernel, so a hang ends in a watchdog reset onto `uImage-system`;
+   Keep copies the trial kernel to both names, revert records it as bad (as on the Pi). The first such update replaces
+   `u-boot.img` with no way back but a re-flash: try it on a desk unit first.
 3. **Hybrid update signing, remaining:** the signer, verifier and device check exist (Ed25519 `.sig` plus ML-DSA-65 `.sig2`,
    both required). Open: the release Docker image (`build-env/`, OpenSSL 1.1.1) has no OpenSSL >= 3.5 signer, so
    `build-env/run.sh --key` cannot yet make a signed asset; and a hybrid-signed update has not been tried on a device.
