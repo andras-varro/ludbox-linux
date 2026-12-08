@@ -1,7 +1,9 @@
 #!/bin/bash
-# Downloads the pinned noVNC release, verifies its sha256, makes one change to app/ui.js
-# and unpacks it to www/ next to this script, together with the tracked index.vnc.
-# www/.fetch-id is this script's sha256, so a changed script means a stale www/.
+# Downloads the pinned noVNC release, verifies its sha256, makes one change to app/ui.js,
+# adds one module tag to vnc.html and unpacks it to www/ next to this script, together with the
+# tracked index.vnc and relative-mouse.js.
+# www/.fetch-id is the sha256 of this script followed by relative-mouse.js, so a change to either
+# means a stale www/.
 set -eu
 
 VERSION="1.7.0"
@@ -40,9 +42,35 @@ if [ "$(grep -c 'UI.reconnectPassword = null;' "$WORK/x/app/ui.js")" != 1 ]; the
     exit 1
 fi
 
+# relative-mouse.js wraps these noVNC names at run time; each must be defined in core/rfb.js.
+for name in _sendEncodings _handleRect _handleMouse _sendMouse _convertButtonMask \
+            clientEncodings pointerEvent extendedPointerEvent; do
+    if ! grep -qE "^    (static )?${name}\(" "$WORK/x/core/rfb.js"; then
+        echo "fetch-novnc: core/rfb.js has no $name, which relative-mouse.js wraps" >&2
+        exit 1
+    fi
+done
+for name in _extendedPointerEventSupported _rfbConnectionState _viewOnly _mouseButtonMask _FBU _canvas _sock; do
+    if ! grep -q "this\.${name}\b" "$WORK/x/core/rfb.js"; then
+        echo "fetch-novnc: core/rfb.js has no $name, which relative-mouse.js reads" >&2
+        exit 1
+    fi
+done
+if ! grep -qE '^    showStatus\(' "$WORK/x/app/ui.js"; then
+    echo "fetch-novnc: app/ui.js has no showStatus, which relative-mouse.js calls" >&2
+    exit 1
+fi
+
+# One module tag loads relative-mouse.js after noVNC's own error handler.
+sed -i 's|^\( *\)<script type="module" crossorigin="anonymous" src="app/error-handler.js"></script>$|&\n\1<script type="module" src="relative-mouse.js"></script>|' "$WORK/x/vnc.html"
+if [ "$(grep -c 'src="relative-mouse.js"' "$WORK/x/vnc.html")" != 1 ]; then
+    echo "fetch-novnc: vnc.html has no error-handler script tag to add the module after" >&2
+    exit 1
+fi
+
 rm -rf "$WORK/x/tests" "$WORK/x/docs" "$WORK/x/.github" "$WORK/x/po" "$WORK/x/snap" "$WORK/x/utils"
-cp "$HERE/index.vnc" "$WORK/x/index.vnc"
+cp "$HERE/index.vnc" "$HERE/relative-mouse.js" "$WORK/x/"
 rm -rf "$WWW"
-sha256sum "$HERE/fetch-novnc.sh" | cut -d' ' -f1 > "$WORK/x/.fetch-id"
+cat "$HERE/fetch-novnc.sh" "$HERE/relative-mouse.js" | sha256sum | cut -d' ' -f1 > "$WORK/x/.fetch-id"
 mv "$WORK/x" "$WWW"
 echo "noVNC $VERSION installed in $WWW"

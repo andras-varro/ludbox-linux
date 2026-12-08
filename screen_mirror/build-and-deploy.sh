@@ -112,7 +112,7 @@ echo ""
 ts "[1/4] noVNC"
 PIN=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' fetch-novnc.sh)
 [[ -n "$PIN" ]] || err "no VERSION in fetch-novnc.sh"
-if [[ -f www/vnc.html && "$(cat www/.fetch-id 2>/dev/null)" == "$(sha256sum fetch-novnc.sh | cut -d' ' -f1)" ]]; then
+if [[ -f www/vnc.html && "$(cat www/.fetch-id 2>/dev/null)" == "$(cat fetch-novnc.sh relative-mouse.js | sha256sum | cut -d' ' -f1)" ]]; then
     ok "www/ is noVNC $PIN"
 else
     info "fetching noVNC $PIN"
@@ -120,7 +120,7 @@ else
     ok "www/ is noVNC $PIN"
 fi
 # The tracked index.vnc is copied on every build, so an edit to it reaches www/ without a refetch.
-cp index.vnc www/index.vnc || err "could not copy index.vnc into www/"
+cp index.vnc relative-mouse.js www/ || err "could not copy index.vnc and relative-mouse.js into www/"
 echo ""
 
 # ── 2. build ────────────────────────────────────────────────────────────────

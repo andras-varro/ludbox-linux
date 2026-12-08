@@ -303,17 +303,22 @@ static void ignore_ptr(int mask, int x, int y, rfbClientPtr cl)
     (void)mask; (void)x; (void)y; (void)cl;
 }
 
-/* Remote control: a virtual keyboard and pointer, made once at start so every app that scans
-   /dev/input finds them, fed by the browser's key and pointer events. */
+/* Remote control: a virtual keyboard, an absolute pointer and a relative mouse, made once at start
+   so every app that scans /dev/input finds them, fed by the browser's key and pointer events. */
 typedef struct {
     int on;
     int kbd_fd;
     int mouse_fd;
+    int rel_fd;
     MirrorKeys keys;
     MirrorPtr ptr;
+    MirrorPtr rel;
 } Control;
 
-static Control g_ctl = { 0, -1, -1, { { 0 }, { 0 }, 0 }, { 0 } };
+static Control g_ctl = { 0, -1, -1, -1, { { 0 }, { 0 }, 0 }, { 0 }, { 0 } };
+
+/* QEMU Pointer Motion Change pseudo-encoding, -257 */
+#define ENC_POINTER_MOTION_CHANGE 0xFFFFFEFFu
 
 static int uinput_finish(int fd, const char *name, int abs_max)
 {
@@ -374,6 +379,27 @@ static int make_mouse(void)
     return uinput_finish(fd, "arca-mirror virtual pointer", MIRROR_ABS_MAX);
 }
 
+static int make_rel_mouse(void)
+{
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+
+    if (fd < 0) {
+        return -1;
+    }
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_EVBIT, EV_REL);
+    ioctl(fd, UI_SET_EVBIT, EV_MSC);
+    ioctl(fd, UI_SET_MSCBIT, MSC_SCAN);
+    ioctl(fd, UI_SET_EVBIT, EV_SYN);
+    ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+    ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
+    ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
+    ioctl(fd, UI_SET_RELBIT, REL_X);
+    ioctl(fd, UI_SET_RELBIT, REL_Y);
+    ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
+    return uinput_finish(fd, "arca-mirror virtual mouse", 0);
+}
+
 static void put_event(int fd, int type, int code, int value)
 {
     struct input_event ev;
@@ -398,17 +424,112 @@ static void put_key(int code, int down)
     put_syn(g_ctl.kbd_fd);
 }
 
-static void put_mouse(const MirrorEv *ev, int n)
+static void put_pointer(int fd, const MirrorEv *ev, int n)
 {
     for (int i = 0; i < n; i++) {
         int type = ev[i].type == MIRROR_EV_KEY ? EV_KEY : ev[i].type == MIRROR_EV_ABS ? EV_ABS : EV_REL;
 
-        put_event(g_ctl.mouse_fd, type, ev[i].code, ev[i].value);
+        put_event(fd, type, ev[i].code, ev[i].value);
     }
     if (n > 0) {
-        put_syn(g_ctl.mouse_fd);
+        put_syn(fd);
     }
 }
+
+static void release_pointers(void)
+{
+    MirrorEv ev[MIRROR_PTR_OUT_MAX];
+
+    put_pointer(g_ctl.mouse_fd, ev, mirror_ptr_release_all(&g_ctl.ptr, ev, MIRROR_PTR_OUT_MAX));
+    put_pointer(g_ctl.rel_fd, ev, mirror_ptr_release_all(&g_ctl.rel, ev, MIRROR_PTR_OUT_MAX));
+}
+
+/* The -257 rectangle with x 0 switches the client to relative deltas. It goes out as an update
+   message of its own between two of the library's updates: this loop is the only writer, and the
+   send mutex covers a library built with threads. */
+static void send_relative_mode(rfbClientPtr cl)
+{
+    uint8_t buf[sz_rfbFramebufferUpdateMsg + sz_rfbFramebufferUpdateRectHeader];
+    rfbFramebufferUpdateMsg msg;
+    rfbFramebufferUpdateRectHeader rect;
+    rfbBool ok;
+
+    memset(&msg, 0, sizeof msg);
+    memset(&rect, 0, sizeof rect);
+    msg.type = rfbFramebufferUpdate;
+    msg.nRects = Swap16IfLE(1);
+    rect.r.w = Swap16IfLE(cl->screen->width);
+    rect.r.h = Swap16IfLE(cl->screen->height);
+    rect.encoding = Swap32IfLE(ENC_POINTER_MOTION_CHANGE);
+    memcpy(buf, &msg, sz_rfbFramebufferUpdateMsg);
+    memcpy(buf + sz_rfbFramebufferUpdateMsg, &rect, sz_rfbFramebufferUpdateRectHeader);
+    LOCK(cl->sendMutex);
+    ok = (cl->ublen == 0 || rfbSendUpdateBuf(cl)) && rfbWriteExact(cl, (char *)buf, sizeof buf) >= 0;
+    UNLOCK(cl->sendMutex);
+    if (!ok) {
+        rfbCloseClient(cl);
+    }
+}
+
+/* Applies the pointer mode the client's latest SetEncodings asks for. The library gives no hook
+   on that message; its own received-message counter says which SetEncodings is the latest. */
+static void client_sync(rfbClientPtr cl)
+{
+    MirrorMode *mode = cl->clientData;
+    rfbStatList *st;
+
+    if (mode == NULL) {
+        return;
+    }
+    st = rfbStatLookupMessage(cl, rfbSetEncodings);
+    if (st == NULL) {
+        return;
+    }
+    switch (mirror_mode_step(mode, st->rcvdCount)) {
+    case MIRROR_MODE_TO_REL:
+        release_pointers();
+        send_relative_mode(cl);
+        break;
+    case MIRROR_MODE_TO_ABS:
+        release_pointers();
+        break;
+    default:
+        break;
+    }
+}
+
+static void sync_clients(rfbScreenInfoPtr s)
+{
+    rfbClientIteratorPtr it = rfbGetClientIterator(s);
+    rfbClientPtr cl;
+
+    while ((cl = rfbClientIteratorNext(it)) != NULL) {
+        if (cl->state == RFB_NORMAL) {
+            client_sync(cl);
+        }
+    }
+    rfbReleaseClientIterator(it);
+}
+
+static rfbBool enable_pointer_motion(rfbClientPtr cl, void **data, int enc)
+{
+    rfbStatList *st;
+
+    (void)data;
+    if ((uint32_t)enc != ENC_POINTER_MOTION_CHANGE || cl->clientData == NULL) {
+        return FALSE;
+    }
+    st = rfbStatLookupMessage(cl, rfbSetEncodings);
+    if (st != NULL) {
+        mirror_mode_listed(cl->clientData, st->rcvdCount);
+    }
+    return TRUE;
+}
+
+static int g_motion_encs[] = { (int)ENC_POINTER_MOTION_CHANGE, 0 };
+
+static rfbProtocolExtension g_motion_ext = { NULL, NULL, g_motion_encs, enable_pointer_motion,
+                                             NULL, NULL, NULL, NULL, NULL };
 
 static void control_key(rfbBool down, rfbKeySym key, rfbClientPtr cl)
 {
@@ -425,18 +546,23 @@ static void control_key(rfbBool down, rfbKeySym key, rfbClientPtr cl)
 static void control_ptr(int mask, int x, int y, rfbClientPtr cl)
 {
     MirrorEv ev[MIRROR_PTR_OUT_MAX];
+    MirrorMode *mode = cl->clientData;
 
     g_input_us = now_us();
+    client_sync(cl);
+    if (mode != NULL && mode->rel) {
+        put_pointer(g_ctl.rel_fd, ev, mirror_rel_event(&g_ctl.rel, x, y, mask, ev, MIRROR_PTR_OUT_MAX));
+        return;
+    }
     /* the library's cursor position: drawn into frames for a viewer without cursor encoding */
     rfbDefaultPtrAddEvent(mask, x, y, cl);
-    put_mouse(ev, mirror_ptr_event(&g_ctl.ptr, x, y, cl->screen->width, cl->screen->height, mask, ev,
-                                   MIRROR_PTR_OUT_MAX));
+    put_pointer(g_ctl.mouse_fd, ev, mirror_ptr_event(&g_ctl.ptr, x, y, cl->screen->width,
+                                                     cl->screen->height, mask, ev, MIRROR_PTR_OUT_MAX));
 }
 
 static void control_release_all(void)
 {
     int codes[MIRROR_HELD_MAX];
-    MirrorEv ev[MIRROR_PTR_OUT_MAX];
     int n;
 
     if (!g_ctl.on) {
@@ -446,12 +572,13 @@ static void control_release_all(void)
     for (int i = 0; i < n; i++) {
         put_key(codes[i], 0);
     }
-    put_mouse(ev, mirror_ptr_release_all(&g_ctl.ptr, ev, MIRROR_PTR_OUT_MAX));
+    release_pointers();
 }
 
 static void client_gone(rfbClientPtr cl)
 {
-    (void)cl;
+    free(cl->clientData);
+    cl->clientData = NULL;
     control_release_all();
 }
 
@@ -459,6 +586,15 @@ static enum rfbNewClientAction new_client(rfbClientPtr cl)
 {
     if (keepalive(cl->sock) < 0) {
         rfbErr("cannot enable keepalive on a viewer socket: %s\n", strerror(errno));
+    }
+    if (g_ctl.on) {
+        MirrorMode *mode = malloc(sizeof *mode);
+
+        if (mode == NULL) {
+            return RFB_CLIENT_REFUSE;
+        }
+        mirror_mode_init(mode);
+        cl->clientData = mode;
     }
     cl->clientGoneHook = client_gone;
     return RFB_CLIENT_ACCEPT;
@@ -468,12 +604,21 @@ static int control_start(void)
 {
     mirror_keys_init(&g_ctl.keys);
     mirror_ptr_init(&g_ctl.ptr);
+    mirror_ptr_init(&g_ctl.rel);
     g_ctl.kbd_fd = make_keyboard();
     if (g_ctl.kbd_fd < 0) {
         return -1;
     }
     g_ctl.mouse_fd = make_mouse();
-    if (g_ctl.mouse_fd < 0) {
+    if (g_ctl.mouse_fd >= 0) {
+        g_ctl.rel_fd = make_rel_mouse();
+    }
+    if (g_ctl.mouse_fd < 0 || g_ctl.rel_fd < 0) {
+        if (g_ctl.mouse_fd >= 0) {
+            ioctl(g_ctl.mouse_fd, UI_DEV_DESTROY);
+            close(g_ctl.mouse_fd);
+            g_ctl.mouse_fd = -1;
+        }
         ioctl(g_ctl.kbd_fd, UI_DEV_DESTROY);
         close(g_ctl.kbd_fd);
         g_ctl.kbd_fd = -1;
@@ -490,8 +635,10 @@ static void control_stop(void)
     }
     control_release_all();
     g_ctl.on = 0;
+    ioctl(g_ctl.rel_fd, UI_DEV_DESTROY);
     ioctl(g_ctl.mouse_fd, UI_DEV_DESTROY);
     ioctl(g_ctl.kbd_fd, UI_DEV_DESTROY);
+    close(g_ctl.rel_fd);
     close(g_ctl.mouse_fd);
     close(g_ctl.kbd_fd);
 }
@@ -629,6 +776,9 @@ int main(int argc, char **argv)
                 strerror(errno));
         return start_failed(&m);
     }
+    if (control) {
+        rfbRegisterProtocolExtension(&g_motion_ext);
+    }
 
     rfbInitServer(m.screen);
     if (m.screen->listenSock == RFB_INVALID_SOCKET || m.screen->httpListenSock == RFB_INVALID_SOCKET) {
@@ -694,6 +844,9 @@ int main(int argc, char **argv)
                 }
             }
             rfbProcessEvents(m.screen, (long)left);
+            if (control) {
+                sync_clients(m.screen);
+            }
             if (gated) {
                 m.screen->httpListenSock = listen4;
                 m.screen->httpListen6Sock = listen6;

@@ -341,12 +341,98 @@ static void test_pointer(void)
     CHECK(mirror_ptr_event(&p, 1, 1, 800, 480, 0x1f, e, MIRROR_PTR_OUT_MAX - 1) == 0);
 }
 
+static void test_relative(void)
+{
+    MirrorPtr p;
+    MirrorEv e[MIRROR_PTR_OUT_MAX];
+    int n;
+
+    /* the offset is the delta: REL_X then REL_Y, nothing else */
+    mirror_ptr_init(&p);
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER + 5, MIRROR_REL_CENTER - 3, 0, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 2);
+    CHECK(e[0].type == MIRROR_EV_REL && e[0].code == REL_X && e[0].value == 5);
+    CHECK(e[1].type == MIRROR_EV_REL && e[1].code == REL_Y && e[1].value == -3);
+
+    /* one axis only */
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER + 1, 0, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].code == REL_Y && e[0].value == 1);
+
+    /* a button change without motion carries the offset in both fields */
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_LEFT, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].type == MIRROR_EV_KEY && e[0].code == BTN_LEFT && e[0].value == 1);
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_LEFT, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 0);                                          /* held, no edge, no motion */
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, 0, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].code == BTN_LEFT && e[0].value == 0);
+
+    /* motion first, then the button */
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER + 2, MIRROR_REL_CENTER, MIRROR_MASK_RIGHT, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 2 && e[0].code == REL_X && e[1].code == BTN_RIGHT && e[1].value == 1);
+
+    /* the wheel is one detent per fresh bit */
+    mirror_ptr_init(&p);
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_WHEEL_UP, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].type == MIRROR_EV_REL && e[0].code == REL_WHEEL && e[0].value == 1);
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_WHEEL_UP, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 0);
+    n = mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_WHEEL_DOWN, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].code == REL_WHEEL && e[0].value == -1);
+
+    /* the extremes of the field */
+    mirror_ptr_init(&p);
+    n = mirror_rel_event(&p, 0, 0xFFFF, 0, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 2 && e[0].value == -32767 && e[1].value == 32768);
+
+    /* held buttons release through the shared release, and a short cap writes nothing */
+    mirror_rel_event(&p, MIRROR_REL_CENTER, MIRROR_REL_CENTER, MIRROR_MASK_MIDDLE, e, MIRROR_PTR_OUT_MAX);
+    n = mirror_ptr_release_all(&p, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 1 && e[0].code == BTN_MIDDLE && e[0].value == 0);
+    CHECK(mirror_rel_event(&p, 1, 1, 0x1f, e, MIRROR_PTR_OUT_MAX - 1) == 0);
+    n = mirror_rel_event(&p, 1, 1, 0x1f, e, MIRROR_PTR_OUT_MAX);
+    CHECK(n == 7 && n <= MIRROR_PTR_OUT_MAX);
+}
+
+static void test_mode(void)
+{
+    MirrorMode m;
+
+    /* absolute until a SetEncodings lists -257 */
+    mirror_mode_init(&m);
+    CHECK(mirror_mode_step(&m, 0) == MIRROR_MODE_KEEP);
+    CHECK(mirror_mode_step(&m, 1) == MIRROR_MODE_KEEP);
+
+    /* message 2 lists it: the client is sent the rectangle once */
+    mirror_mode_listed(&m, 2);
+    CHECK(mirror_mode_step(&m, 2) == MIRROR_MODE_TO_REL && m.rel);
+    CHECK(mirror_mode_step(&m, 2) == MIRROR_MODE_KEEP);
+
+    /* the list sent again keeps the mode and sends nothing */
+    mirror_mode_listed(&m, 3);
+    CHECK(mirror_mode_step(&m, 3) == MIRROR_MODE_KEEP && m.rel);
+
+    /* a later message without it is absolute again */
+    CHECK(mirror_mode_step(&m, 4) == MIRROR_MODE_TO_ABS && !m.rel);
+    CHECK(mirror_mode_step(&m, 4) == MIRROR_MODE_KEEP);
+    CHECK(mirror_mode_step(&m, 5) == MIRROR_MODE_KEEP);
+
+    /* a list without it that follows the one with it, seen in one step, never goes relative */
+    mirror_mode_listed(&m, 6);
+    CHECK(mirror_mode_step(&m, 7) == MIRROR_MODE_KEEP && !m.rel);
+
+    /* and it can switch on again */
+    mirror_mode_listed(&m, 8);
+    CHECK(mirror_mode_step(&m, 8) == MIRROR_MODE_TO_REL);
+}
+
 int main(void)
 {
     test_keymap();
     test_keys();
     test_encoding();
     test_pointer();
+    test_relative();
+    test_mode();
     printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

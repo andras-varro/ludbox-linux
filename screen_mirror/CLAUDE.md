@@ -81,18 +81,24 @@ starts it after; start does nothing while the key is off. **It never writes
 `--control` (passed by the init script when `screen_mirror_control=on`; the Control Panel page writes
 that key and restarts the service) makes a viewer's keyboard and mouse act on the unit.
 
-- **Two uinput devices are created once, before `rfbInitServer`**: `arca-mirror virtual keyboard` (all
-  key codes) and `arca-mirror virtual pointer`, an absolute pointer (`ABS_X` and `ABS_Y` over
-  0..`MIRROR_ABS_MAX`, the wheel, left, right and middle buttons, `INPUT_PROP_POINTER`, no `BTN_TOUCH`).
-  The pointer also declares `EV_MSC`: joydev (`drivers/input/joydev.c`, `joydev_dev_is_absolute_mouse`)
+- **Three uinput devices are created once, before `rfbInitServer`**: `arca-mirror virtual keyboard` (all
+  key codes), `arca-mirror virtual pointer`, an absolute pointer (`ABS_X` and `ABS_Y` over
+  0..`MIRROR_ABS_MAX`, the wheel, left, right and middle buttons, `INPUT_PROP_POINTER`, no `BTN_TOUCH`),
+  and `arca-mirror virtual mouse`, a relative mouse (`REL_X`, `REL_Y`, `REL_WHEEL`, the same three
+  buttons). The pointer declares `EV_MSC`: joydev (`drivers/input/joydev.c`, `joydev_dev_is_absolute_mouse`)
   leaves an absolute mouse alone only when its event types are one of a few exact sets, and with the
-  wheel's `EV_REL` that set includes `EV_MSC`; without it the pointer also gets a `js` node.
-  Both are `BUS_VIRTUAL` with vendor and product 0. Apps rescan `/dev/input` periodically
+  wheel's `EV_REL` that set includes `EV_MSC`; without it the pointer also gets a `js` node. The mouse
+  declares `EV_MSC` as well.
+  All are `BUS_VIRTUAL` with vendor and product 0. Apps rescan `/dev/input` periodically
   (`INPUT_SIG_CHECK_MS`), so devices made at daemon start are found everywhere. `input_classify`
   (`../native_apps/common/input_scan.c`) takes an absolute device with a left button and no `BTN_TOUCH`
-  as a mouse; with a touch bit it would be a touchscreen, which no mouse reader opens. `arca_mirror` exits 1
-  with one stderr line when either cannot be made (no `uinput` module, no node); it never falls back to
-  view-only. Both are destroyed at shutdown, after every held key and button is released; a viewer that
+  as a mouse; with a touch bit it would be a touchscreen, which no mouse reader opens. The relative
+  device is a mouse everywhere (`REL_X`, `REL_Y` and a left button): the Control Panel input page lists
+  it, the launcher cursor moves by it through `gamepad.c`'s sensitivity and acceleration, and a reader
+  that caps its mice (the retro frontend takes two) can skip a physical mouse when control is on.
+  `arca_mirror` exits 1
+  with one stderr line when any cannot be made (no `uinput` module, no node); it never falls back to
+  view-only. All are destroyed at shutdown, after every held key and button is released; a viewer that
   disconnects releases them too.
 - **The password is entry 0 of LibVNCServer's password list, and `authPasswdFirstViewOnly` is 1 only with
   control.** LibVNCServer 0.9.14 (`main.c`, `rfbCheckPasswordByList`) marks a login at or above that index
@@ -101,18 +107,37 @@ that key and restarts the service) makes a viewer's keyboard and mouse act on th
 - **Keys** map from X11 keysyms to Linux key codes in `mirror_input.c` (US layout; a keysym with no key
   is dropped). The key that went down is the key that comes up, so Shift released first still releases
   the letter. At most `MIRROR_HELD_MAX` keys are held at once; further downs are ignored.
-- **The pointer is absolute.** Each pointer event writes the viewer's position as `ABS_X` and `ABS_Y`,
+- **The pointer is absolute until a viewer asks for relative motion.** Each pointer event writes the viewer's position as `ABS_X` and `ABS_Y`,
   scaled from the served framebuffer size to 0..`MIRROR_ABS_MAX`, then the button edges, then the wheel
   detents (`mirror_ptr_event`). The position goes first, so a click lands where the viewer clicked. The
   apps map the value back to framebuffer pixels and then through the rotation and the view origin, the
   chain touch uses (`input_abs_point` in `input_scan.c`), so the pointer is where the viewer points from
   the first event on, also after an app switch. The fixed range keeps the device valid when an app
   changes the framebuffer size.
+- **Relative mode follows the QEMU Pointer Motion Change pseudo-encoding (-257), per client.** A client
+  whose latest SetEncodings lists -257 is relative: the server sends it one FramebufferUpdate with a -257
+  rectangle (x 0, y 0, the framebuffer size) and reads its PointerEvent x and y as a signed delta plus
+  `MIRROR_REL_CENTER` (0x7FFF), written as `REL_X` and `REL_Y` to the mouse device (`mirror_rel_event`;
+  a button change without motion sends 0x7FFF twice). Buttons and wheel behave as in absolute mode, on
+  the mouse device. A later SetEncodings without -257 returns the client to absolute with no message.
+  LibVNCServer 0.9.14 has no SetEncodings hook, so a protocol extension (`g_motion_ext`) records the
+  message number that listed -257 per client (`MirrorMode`, in `cl->clientData`) and `client_sync` compares
+  it with the client's SetEncodings counter (`rfbStatLookupMessage`) before each pointer event and after
+  each `rfbProcessEvents`; the rectangle is written under the client's `sendMutex`, after its pending
+  update bytes. Each mode change releases the held buttons of both pointer devices.
 - **Known effects** (measured on a Pi 4 with framebuffer grabs, 2026-12-07, unless marked). The pointer
   lands on the viewer's point in the launcher, the Control Panel and the ScummVM GUI; ScummVM's theme
   arrow draws its first row one pixel below its hotspot, and after a start ScummVM's arrow stays where
   ScummVM puts it until the first pointer event. The retro frontend reads only relative mouse motion
-  (`../retro/README.md`), so the pointer does not move inside a core (inferred); X apps are not checked.
+  (`../retro/README.md`), so the absolute pointer does not move inside a core; the relative mode is
+  the one that does (inferred); X apps are not checked.
+  In relative mode (measured 2026-12-08 with headless Chrome, whose real pointer lock is refused, so the
+  page's lock was stubbed) the locked moves arrive on the mouse device as `REL_X` and `REL_Y` summing to
+  the page's `movementX` and `movementY`, a button as its two edges, and after the lock is left only
+  absolute events follow. In desktop Edge the real lock engages and the unit's arrow follows the motion
+  (operator, 2026-12-08), faster than the browser cursor: the browser's motion already carries the
+  desktop's pointer acceleration (inferred), and `gamepad.c` applies the unit's mouse sensitivity and acceleration
+  (`input_config_defaults`) on top, as for a physical mouse.
   The Control Panel input tester reads only `EV_REL` and shows the pointer's buttons but no motion. A
   viewer without the cursor pseudo-encoding draws LibVNCServer's X cursor into the picture. The virtual
   keyboard takes a player slot (P1 to P4, `native_apps/common/input_slots.h`) for as long as control is on.
@@ -122,8 +147,24 @@ that key and restarts the service) makes a viewer's keyboard and mouse act on th
 ## noVNC
 
 `fetch-novnc.sh` downloads the pinned release, checks its sha256, unpacks it into the gitignored `www/`
-(without tests and docs) and adds the tracked `index.vnc`. It writes its own sha256 to `www/.fetch-id`,
-which `build-and-deploy.sh` compares with the current script to decide whether to fetch again.
+(without tests and docs) and adds the tracked `index.vnc` and `relative-mouse.js`. It writes the sha256 of
+itself followed by `relative-mouse.js` to `www/.fetch-id`, which `build-and-deploy.sh` compares with the
+current pair to decide whether to fetch again.
+
+**One module for relative mouse mode.** `relative-mouse.js` is loaded by a single
+`<script type="module">` tag that `fetch-novnc.sh` adds to `vnc.html` after the error handler (and counts).
+It wraps `RFB.prototype._sendEncodings`, `_handleRect`, `_handleMouse`, `_sendMouse` and
+`RFB.messages.clientEncodings`, and uses `RFB.messages.pointerEvent`, `extendedPointerEvent` and
+`RFB._convertButtonMask`; `fetch-novnc.sh` fails when `core/rfb.js` or `app/ui.js` lacks one of them, and
+the module logs an error and adds no button when one is missing at run time. A control-bar button locks the
+pointer to the canvas and adds -257 to the SetEncodings list. Nothing is sent as relative until the
+server's x=0 rectangle arrives; with no answer within about a second the lock is left and the status line
+says the unit offers no relative mode. A refused lock (`pointerlockerror`) leaves the mode at once and
+the status line says the browser refused it; the
+promise Chrome's `requestPointerLock` returns is caught, because noVNC's error handler
+(`app/error-handler.js`) covers the viewer with its error page on any unhandled rejection. Locked mouse movement goes out as offsets from 0x7FFF (large moves
+are split into 16-bit steps); Esc leaves the lock, drops -257 from the list and noVNC's absolute handling
+resumes.
 
 **One change to noVNC: a rejected password is forgotten.** `index.vnc` opens the viewer with
 `reconnect`, so a tab survives a service restart (the REMOTE CONTROL switch, a reboot). noVNC 1.7.0
@@ -140,6 +181,8 @@ tarball, measured), run `./build-and-deploy.sh`, and check the page in a browser
 
 `../tests/arca_screen_mirror_test.sh` grades the init script through a stub daemon;
 `../native_apps/tests/mirror_fb_test.c` grades the pixel conversion and tile diff;
-`../native_apps/tests/mirror_input_test.c` grades the keysym map, the held-key table and the pointer
-model. Blind: BusyBox's `sleep` on a unit, the uinput devices and how the apps
-classify them, the HTTP gate, and the daemon against a real framebuffer and browser.
+`../native_apps/tests/mirror_input_test.c` grades the keysym map, the held-key table, the absolute and relative pointer models and the mode
+sequence (list, rectangle, back to absolute). Blind: BusyBox's `sleep` on a unit, the uinput devices and
+how the apps classify them, the SetEncodings and rectangle exchange with a real client, the HTTP gate,
+`relative-mouse.js` in a browser (`fetch-novnc.sh` checks only that the noVNC names it uses exist), and the daemon against a real
+framebuffer and browser.

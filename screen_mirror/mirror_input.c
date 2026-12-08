@@ -194,17 +194,12 @@ static int enc_axis(int v, int n)
     return (int)(((long long)v * MIRROR_ABS_MAX + (n - 1) / 2) / (n - 1));
 }
 
-int mirror_ptr_event(MirrorPtr *p, int x, int y, int w, int h, int mask, MirrorEv *out, int cap)
+/* Button edges, then wheel detents, appended at out[n]. */
+static int buttons_wheel(MirrorPtr *p, int mask, MirrorEv *out, int n)
 {
     int wheel = MIRROR_MASK_WHEEL_UP | MIRROR_MASK_WHEEL_DOWN;
     int fresh = mask & ~p->mask & wheel;
-    int n = 0;
 
-    if (cap < MIRROR_PTR_OUT_MAX) {
-        return 0;
-    }
-    out[n++] = (MirrorEv){ MIRROR_EV_ABS, ABS_X, enc_axis(x, w) };
-    out[n++] = (MirrorEv){ MIRROR_EV_ABS, ABS_Y, enc_axis(y, h) };
     for (int i = 0; i < 3; i++) {
         int now = mask & button_bits[i].bit;
 
@@ -221,6 +216,57 @@ int mirror_ptr_event(MirrorPtr *p, int x, int y, int w, int h, int mask, MirrorE
     }
     p->mask = mask;
     return n;
+}
+
+int mirror_ptr_event(MirrorPtr *p, int x, int y, int w, int h, int mask, MirrorEv *out, int cap)
+{
+    int n = 0;
+
+    if (cap < MIRROR_PTR_OUT_MAX) {
+        return 0;
+    }
+    out[n++] = (MirrorEv){ MIRROR_EV_ABS, ABS_X, enc_axis(x, w) };
+    out[n++] = (MirrorEv){ MIRROR_EV_ABS, ABS_Y, enc_axis(y, h) };
+    return buttons_wheel(p, mask, out, n);
+}
+
+int mirror_rel_event(MirrorPtr *p, int x, int y, int mask, MirrorEv *out, int cap)
+{
+    int dx = x - MIRROR_REL_CENTER;
+    int dy = y - MIRROR_REL_CENTER;
+    int n = 0;
+
+    if (cap < MIRROR_PTR_OUT_MAX) {
+        return 0;
+    }
+    if (dx != 0) {
+        out[n++] = (MirrorEv){ MIRROR_EV_REL, REL_X, dx };
+    }
+    if (dy != 0) {
+        out[n++] = (MirrorEv){ MIRROR_EV_REL, REL_Y, dy };
+    }
+    return buttons_wheel(p, mask, out, n);
+}
+
+void mirror_mode_init(MirrorMode *m)
+{
+    *m = (MirrorMode){ 0 };
+}
+
+void mirror_mode_listed(MirrorMode *m, uint32_t seq)
+{
+    m->listed_seq = seq;
+}
+
+int mirror_mode_step(MirrorMode *m, uint32_t seq)
+{
+    int want = seq != 0 && m->listed_seq == seq;
+
+    if (want == m->rel) {
+        return MIRROR_MODE_KEEP;
+    }
+    m->rel = want;
+    return want ? MIRROR_MODE_TO_REL : MIRROR_MODE_TO_ABS;
 }
 
 int mirror_ptr_release_all(MirrorPtr *p, MirrorEv *out, int cap)

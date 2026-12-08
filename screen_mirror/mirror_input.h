@@ -1,6 +1,6 @@
 /* mirror_input.h: the pure input rules of arca_mirror's remote control: X keysym to
  * Linux key code, the held-key tracker and the pointer model that turns noVNC's pointer
- * into absolute axis events. libc only, no I/O.
+ * into absolute axis events or, in relative mode, relative motion. libc only, no I/O.
  *
  * Host test: native_apps/tests/mirror_input_test.c.
  */
@@ -16,7 +16,7 @@
 
 typedef struct {
     int type;     /* MIRROR_EV_KEY, MIRROR_EV_REL or MIRROR_EV_ABS */
-    int code;     /* KEY_*, BTN_*, ABS_X, ABS_Y or REL_WHEEL */
+    int code;     /* KEY_*, BTN_*, ABS_X, ABS_Y, REL_X, REL_Y or REL_WHEEL */
     int value;    /* key: 1 down, 0 up; REL: the delta; ABS: 0..MIRROR_ABS_MAX */
 } MirrorEv;
 
@@ -68,6 +68,33 @@ void mirror_ptr_init(MirrorPtr *p);
  * the events to write (ABS_X, ABS_Y, button edges, wheel edges; cap must be at least
  * MIRROR_PTR_OUT_MAX). The position comes first, so a click lands where the viewer clicked. */
 int mirror_ptr_event(MirrorPtr *p, int x, int y, int w, int h, int mask, MirrorEv *out, int cap);
+
+/* In relative mode (RFB pseudo-encoding -257) the PointerEvent position is a signed delta
+ * plus this offset; a button change without motion sends the offset itself. */
+#define MIRROR_REL_CENTER 0x7FFF
+
+/* A relative pointer event: REL_X and REL_Y when nonzero, then button edges and wheel edges.
+ * The state is a MirrorPtr of its own, so the absolute and relative devices keep separate
+ * buttons. cap must be at least MIRROR_PTR_OUT_MAX. */
+int mirror_rel_event(MirrorPtr *p, int x, int y, int mask, MirrorEv *out, int cap);
+
+/* Pointer mode of one client. seq counts the client's SetEncodings messages from 1 and
+ * listed_seq is the one that listed -257, so only the latest message decides. */
+typedef struct {
+    uint32_t listed_seq;
+    int rel;
+} MirrorMode;
+
+enum { MIRROR_MODE_KEEP, MIRROR_MODE_TO_REL, MIRROR_MODE_TO_ABS };
+
+void mirror_mode_init(MirrorMode *m);
+
+/* A SetEncodings message, number seq, lists -257. */
+void mirror_mode_listed(MirrorMode *m, uint32_t seq);
+
+/* The mode change owed after the messages up to number seq: TO_REL means the client is
+ * sent the -257 rectangle, TO_ABS needs nothing on the wire. */
+int mirror_mode_step(MirrorMode *m, uint32_t seq);
 
 /* Releases every held button and forgets the mask. */
 int mirror_ptr_release_all(MirrorPtr *p, MirrorEv *out, int cap);
