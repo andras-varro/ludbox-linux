@@ -370,6 +370,7 @@ retro_licence() {
         snes9x2002|snes9x2002-noasm) echo "Snes9x-non-commercial" ;;
         picodrive) echo "PicoDrive-non-commercial" ;;
         a5200) echo "GPL-2.0-or-later;Altirra-OS-permissive (built-in 5200 OS ROM)" ;;
+        gpsp) echo "GPL-2.0-or-later;GPL-2.0 (built-in open GBA BIOS)" ;;
         mupen64plus-next) echo "GPL-2.0" ;;
         *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
     esac
