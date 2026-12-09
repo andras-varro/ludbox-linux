@@ -90,6 +90,9 @@ ArcaEventSource::ArcaEventSource()
 
 	memset(_cornerTaps, 0, sizeof(_cornerTaps));
 	memset(_pending,    0, sizeof(_pending));
+	memset(_mouseAbs,   0, sizeof(_mouseAbs));
+	memset(_mouseAbsX,  0, sizeof(_mouseAbsX));
+	memset(_mouseAbsY,  0, sizeof(_mouseAbsY));
 	for (int i = 0; i < MAX_KEYBOARDS; i++) { _keyboardFds[i] = -1; _keyboardNodes[i] = -1; }
 	for (int i = 0; i < MAX_MICE; i++)      { _mouseFds[i] = -1;    _mouseNodes[i] = -1; }
 
@@ -197,6 +200,7 @@ void ArcaEventSource::scanInputDevices() {
 		snprintf(nodes[n].path, sizeof(nodes[n].path), "%s%d", kEventPrefix, _mouseNodes[i]);
 		nodes[n].fd = _mouseFds[i];
 		nodes[n].kind = INPUT_KIND_MOUSE;
+		nodes[n].abs = _mouseAbs[i];
 		nodes[n].name[0] = '\0';
 		n++;
 	}
@@ -212,24 +216,28 @@ void ArcaEventSource::scanInputDevices() {
 	for (int i = held; i < n; i++) {
 		const InputNode &nd = nodes[i];
 		int node = atoi(nd.path + sizeof(kEventPrefix) - 1);
+		int mouseSlot = -1;
 		if (nd.kind == INPUT_KIND_PAD) {
 			_gamepadFd = nd.fd;
 			_gamepadLayout = nd.pad_layout;
 			loadGamepadAxisCalibration();
 			warning("Arca: Detected gamepad '%s' at %s", nd.name, nd.path);
 		} else if (nd.kind == INPUT_KIND_KEYBOARD &&
-		           addToSlot(_keyboardFds, _keyboardNodes, MAX_KEYBOARDS, nd.fd, node)) {
+		           addToSlot(_keyboardFds, _keyboardNodes, MAX_KEYBOARDS, nd.fd, node) >= 0) {
 			warning("Arca: Detected keyboard '%s' at %s", nd.name, nd.path);
 		} else if (nd.kind == INPUT_KIND_MOUSE &&
-		           addToSlot(_mouseFds, _mouseNodes, MAX_MICE, nd.fd, node)) {
+		           (mouseSlot = addToSlot(_mouseFds, _mouseNodes, MAX_MICE, nd.fd, node)) >= 0) {
 			warning("Arca: Detected mouse '%s' at %s", nd.name, nd.path);
+			_mouseAbs[mouseSlot] = nd.abs;
+			_mouseAbsX[mouseSlot] = _mouseAbsY[mouseSlot] = 0;
+			if (nd.abs.on) input_abs_seed(nd.fd, &_mouseAbsX[mouseSlot], &_mouseAbsY[mouseSlot]);
 			// A keyboard+touchpad combo is one node, classified MOUSE, and
 			// pollMouseFd() reads only its buttons.  Open it again as a
 			// keyboard: evdev gives every open file every event, so each
 			// reader takes its own half and keeps its own disconnect.
 			if (nd.keys) {
 				int kfd = open(nd.path, O_RDONLY | O_NONBLOCK);
-				if (kfd >= 0 && addToSlot(_keyboardFds, _keyboardNodes, MAX_KEYBOARDS, kfd, node))
+				if (kfd >= 0 && addToSlot(_keyboardFds, _keyboardNodes, MAX_KEYBOARDS, kfd, node) >= 0)
 					warning("Arca: Detected keyboard '%s' at %s (same node)", nd.name, nd.path);
 				else if (kfd >= 0)
 					close(kfd);
@@ -260,15 +268,15 @@ int ArcaEventSource::countOpen(const int *fds, int n) {
 	return c;
 }
 
-bool ArcaEventSource::addToSlot(int *fds, int *nodes, int n, int fd, int node) {
+int ArcaEventSource::addToSlot(int *fds, int *nodes, int n, int fd, int node) {
 	for (int i = 0; i < n; i++) {
 		if (fds[i] < 0) {
 			fds[i] = fd;
 			nodes[i] = node;
-			return true;
+			return i;
 		}
 	}
-	return false;  // every slot taken; the caller closes fd
+	return -1;  // every slot taken; the caller closes fd
 }
 
 void ArcaEventSource::closeInputDevices() {
@@ -787,22 +795,36 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 	struct input_event ev;
 	int accumDx = 0, accumDy = 0;
 	int buttonChanges = 0;
+	int buttonPressed = 0;
 	int buttonState = _prevMouseButtons;
 	InputSynDrop sd = { false, false };
+	bool absMoved = false;   // an absolute pointer reported a position this poll
 
 	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd, &ev)) continue;
 		if (ev.type == EV_REL) {
 			if (ev.code == REL_X) accumDx += ev.value;
 			else if (ev.code == REL_Y) accumDy += ev.value;
+		} else if (ev.type == EV_ABS && _mouseAbs[slot].on) {
+			if (ev.code == ABS_X) {
+				_mouseAbsX[slot] = ev.value;
+				absMoved = true;
+			} else if (ev.code == ABS_Y) {
+				_mouseAbsY[slot] = ev.value;
+				absMoved = true;
+			}
 		} else if (ev.type == EV_KEY) {
 			int bit = -1;
 			if (ev.code == BTN_LEFT)   bit = 0;
 			if (ev.code == BTN_RIGHT)  bit = 1;
 			if (ev.code == BTN_MIDDLE) bit = 2;
 			if (bit >= 0) {
-				if (ev.value) buttonState |=  (1 << bit);
-				else          buttonState &= ~(1 << bit);
+				if (ev.value) {
+					buttonState |= (1 << bit);
+					buttonPressed |= (1 << bit);
+				} else {
+					buttonState &= ~(1 << bit);
+				}
 				buttonChanges |= (1 << bit);
 			}
 		}
@@ -829,6 +851,29 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 			      (input_caps_test(keys, BTN_MIDDLE) ? 4 : 0);
 		buttonChanges |= (buttonState ^ lvl) | (_prevMouseButtons ^ lvl);
 		buttonState = lvl;
+		if (_mouseAbs[slot].on) {
+			input_abs_seed(fd, &_mouseAbsX[slot], &_mouseAbsY[slot]);
+			absMoved = true;
+		}
+	}
+
+	// An absolute pointer goes to the point it reports by touch's chain, ahead of
+	// the button edges so a click lands where the pointer is.  The physical panel
+	// is the surface dimensions un-swapped in portrait.
+	if (absMoved) {
+		int quarter = screen_rotation & 3;
+		int ax, ay;
+		input_abs_surface_point(&_mouseAbs[slot], _mouseAbsX[slot], _mouseAbsY[slot], quarter,
+		                        screen_panel_width, screen_panel_height, screen_view_x, screen_view_y,
+		                        _screenW, _screenH, &ax, &ay);
+		int sx, sy, sw, sh;
+		cursorBounds(sx, sy, sw, sh);
+		if (ax < sx) ax = sx;
+		if (ax >= sx + sw) ax = sx + sw - 1;
+		if (ay < sy) ay = sy;
+		if (ay >= sy + sh) ay = sy + sh - 1;
+		_mouseX = ax;
+		_mouseY = ay;
 	}
 
 	// BUG-INPUT-004 FIX: Helper to flush accumulated mouse movement into the
@@ -836,7 +881,7 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 	// movement accumulated during the same read batch as a button change would
 	// be lost because the local accumDx/accumDy variables are discarded on return.
 	auto flushMouseMovement = [&]() {
-		if (accumDx == 0 && accumDy == 0) return;
+		if (accumDx == 0 && accumDy == 0 && !absMoved) return;
 		float speed = sqrtf((float)(accumDx * accumDx + accumDy * accumDy));
 		float multiplier;
 		if (speed < (float)_mouseLowThreshold)
@@ -867,6 +912,7 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 		pushEvent(moveEv);
 		accumDx = 0;
 		accumDy = 0;
+		absMoved = false;
 	};
 
 	// Button changes have priority
@@ -875,11 +921,14 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 
 		bool nowDown = (buttonState & (1 << bit)) != 0;
 		bool wasDown = (_prevMouseButtons & (1 << bit)) != 0;
-		if (nowDown == wasDown) continue;
+		// A press released within one read (a fast click, a touchpad tap, a remote
+		// viewer) leaves the level as it was: still a click, the release queued behind.
+		bool tapped = !wasDown && !nowDown && (buttonPressed & (1 << bit));
+		if (nowDown == wasDown && !tapped) continue;
 
 		if (bit == 2) {
 			// Middle click -> Ctrl+F5 (GMM)
-			if (nowDown) {
+			if (nowDown || tapped) {
 				Common::Event ctrlDown, f5Down, f5Up, ctrlUp;
 				ctrlDown.type        = Common::EVENT_KEYDOWN;
 				ctrlDown.kbd.keycode = Common::KEYCODE_LCTRL;
@@ -909,13 +958,20 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 		int gameX, gameY;
 		transformCoordinates(_mouseX, _mouseY, gameX, gameY);
 
-		if (bit == 0)
-			event.type = nowDown ? Common::EVENT_LBUTTONDOWN : Common::EVENT_LBUTTONUP;
-		else
-			event.type = nowDown ? Common::EVENT_RBUTTONDOWN : Common::EVENT_RBUTTONUP;
+		bool down = nowDown || tapped;
+		if (bit == 0) {
+			event.type = down ? Common::EVENT_LBUTTONDOWN : Common::EVENT_LBUTTONUP;
+		} else {
+			event.type = down ? Common::EVENT_RBUTTONDOWN : Common::EVENT_RBUTTONUP;
+		}
 
 		event.mouse.x = gameX;
 		event.mouse.y = gameY;
+		if (tapped) {
+			Common::Event up = event;
+			up.type = bit == 0 ? Common::EVENT_LBUTTONUP : Common::EVENT_RBUTTONUP;
+			pushEvent(up);
+		}
 		// BUG-INPUT-004 FIX: Only update the specific bit so other button
 		// changes in the same batch are not masked.
 		if (nowDown) _prevMouseButtons |= (1 << bit);
@@ -927,8 +983,9 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 	}
 	_prevMouseButtons = buttonState;
 
-	// Movement with 3-tier acceleration (same model as gamepad.c)
-	if (accumDx != 0 || accumDy != 0) {
+	// Movement with 3-tier acceleration (same model as gamepad.c); an absolute
+	// pointer has no relative axes, so its move passes through with a zero delta.
+	if (accumDx != 0 || accumDy != 0 || absMoved) {
 		float speed = sqrtf((float)(accumDx * accumDx + accumDy * accumDy));
 		float multiplier;
 

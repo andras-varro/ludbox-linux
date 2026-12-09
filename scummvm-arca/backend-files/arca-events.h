@@ -143,13 +143,18 @@ private:
 	int _mouseFds[MAX_MICE];
 	int _mouseNodes[MAX_MICE];
 	int _mouseNext;  // round-robin start, so one busy mouse cannot starve another
+	// An absolute pointer slot's range and last raw reading: the kernel drops an
+	// unchanged ABS value, so a lone ABS_X combines with the Y already known.
+	InputAbs _mouseAbs[MAX_MICE];
+	int _mouseAbsX[MAX_MICE];
+	int _mouseAbsY[MAX_MICE];
 	int _gamepadFd;
 	int _gamepadLayout;  // InputPadLayout (input_scan.h) of _gamepadFd; 0 is native
 
 	void scanInputDevices();         // common/input_scan.c walks /dev/input/event0..31
 	void closeInputDevices();        // Close all USB device fds
 	static int countOpen(const int *fds, int n);
-	static bool addToSlot(int *fds, int *nodes, int n, int fd, int node);
+	static int addToSlot(int *fds, int *nodes, int n, int fd, int node);  // slot index, -1 when full
 
 	// Hot-plug check
 	InputSigGate _nodeGate;          // input_scan.h: /dev/input fingerprint, checked every INPUT_SIG_CHECK_MS

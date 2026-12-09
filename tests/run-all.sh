@@ -113,6 +113,7 @@ SUITE_ROWS=(
     "arca_hostname_test.sh|deploy"
     "arca_growroot_test.sh|deploy"
     "arca_clockkeep_test.sh|deploy"
+    "arca_screen_mirror_test.sh|deploy"
     "arca_sshkeys_test.sh|deploy"
     "arca_pstore_save_test.sh|deploy"
     "dump_boot_regs_test.sh|deploy"
@@ -294,6 +295,9 @@ CTEST_ROWS=(
     "term_args_test|-I common|"
     "file_manager_test|-I.|file_manager/fm_core.c"
     "vnc_pad_test|-I common -I ../vnc_client|../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c"
+    "mirror_fb_test|-I ../screen_mirror|../screen_mirror/mirror_fb.c"
+    "mirror_input_test|-I ../screen_mirror|../screen_mirror/mirror_input.c"
+    "mirror_logic_test|-I.|control_panel/mirror_logic.c"
 )
 
 # Files named *_test.c that are NOT host regressions: ARM tools that

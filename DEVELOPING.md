@@ -19,7 +19,7 @@ Arca is the project's codename; you will see it in paths and file names.
 Each component directory also has a `CLAUDE.md` (authoring guidance for that component) and a
 `README.md` (what it is and how to use it):
 [native_apps](native_apps/CLAUDE.md) · [scummvm-arca](scummvm-arca/CLAUDE.md) ·
-[vnc_client](vnc_client/CLAUDE.md).
+[vnc_client](vnc_client/CLAUDE.md) · [screen_mirror](screen_mirror/CLAUDE.md).
 
 **The rule:** component docs describe their own code only. Device facts belong in
 SYSTEM_ANALYSIS.md, open work belongs in IMPROVEMENT_PLAN.md. Link, don't copy.
@@ -206,6 +206,7 @@ arca-linux/
 ├── bluetooth/                   # BlueZ + btmon, BT modules (incl. rfcomm), RTL8761CU firmware, boot start; BlueALSA (a2dp-source, hfp-ag)
 ├── wifi/                        # wpa_supplicant staged from the Buildroot target tree, the `wifi` device-file group (S92wifi, DHCP script)
 ├── uboot/                       # Our own mainline U-Boot v2026.10 board port (rw20-board.patch), build.sh and BUILD.md; host build only
+├── screen_mirror/               # Framebuffer mirror (RFB + noVNC in a browser), view-only unless remote control is on, the `mirror` device-file group (S93screen-mirror)
 └── vnc_client/                  # VNC remote desktop viewer
 ```
 

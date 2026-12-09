@@ -119,6 +119,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_input_page,
     &cp_network_page,
     &cp_ssh_page,
+    &cp_mirror_page,
     &cp_monitor_page,
     &cp_system_page,
     &cp_backup_page,

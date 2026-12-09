@@ -533,6 +533,7 @@ vnc_client/build-and-deploy.sh
 usb_host/build-and-deploy.sh
 bluetooth/build-and-deploy.sh
 wifi/build-and-deploy.sh
+screen_mirror/build-and-deploy.sh
 scummvm-arca/build-and-deploy.sh
 "
 

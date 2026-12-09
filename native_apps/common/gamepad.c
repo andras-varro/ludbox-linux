@@ -412,6 +412,11 @@ static void scan_devices(GamepadManager *gm) {
             memcpy(gm->mouse_name[k], nd->name, sizeof(nd->name));   /* same INPUT_SCAN_*_LEN */
             memcpy(gm->mouse_path[k], nd->path, sizeof(nd->path));   /* same INPUT_SCAN_*_LEN */
             seed_mouse_buttons(nd->fd, gm->mouse_btn[k]);
+            gm->mouse_abs[k] = nd->abs;
+            gm->mouse_abs_x[k] = gm->mouse_abs_y[k] = 0;
+            if (nd->abs.on) {
+                input_abs_seed(nd->fd, &gm->mouse_abs_x[k], &gm->mouse_abs_y[k]);
+            }
             announce_found(gm->announced_mouse[k], sizeof(gm->announced_mouse[k]),
                            "mouse", nd->name, nd->path);
         } else if (nd->kind == INPUT_KIND_MEDIA) {
@@ -696,6 +701,7 @@ void gamepad_close(GamepadManager *gm) {
     gm->keyboard_count = gm->mouse_count = 0;
     gm->media_count = 0;
     memset(gm->mouse_btn, 0, sizeof(gm->mouse_btn));
+    memset(gm->mouse_abs, 0, sizeof(gm->mouse_abs));
 }
 
 void gamepad_rescan(GamepadManager *gm) {
@@ -1172,6 +1178,7 @@ static bool poll_keyboard(GamepadManager *gm) {
  * before they are ORed into this frame's held state. */
 static bool poll_mouse(GamepadManager *gm, InputState *state) {
     state->mouse_dx = state->mouse_dy = 0;
+    state->mouse_abs = false;
     state->mouse_wheel = 0;
     gm->mouse_left_down_ev = false;
     if (gm->mouse_count <= 0) {
@@ -1183,6 +1190,7 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
 
     struct input_event ev;
     int accum_dx = 0, accum_dy = 0, accum_wheel = 0;
+    int abs_k = -1;   /* the absolute node that reported a position this poll */
     bool left_held = false, right_held = false, middle_held = false;
     bool lost = false;
 
@@ -1198,6 +1206,8 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
                 if (hw_blank_note_activity()) continue;   /* woke a dark panel */
             } else if (ev.type == EV_KEY) {
                 hw_blank_keepalive();
+            } else if (ev.type == EV_ABS && gm->mouse_abs[k].on) {
+                hw_blank_note_activity();   /* wakes a dark panel; the position still applies */
             }
             if (ev.type == EV_REL) {
                 if (ev.code == REL_X)
@@ -1225,6 +1235,14 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
                     else
                         latch_key(lat, dev, ev.code, down);   /* its partner node's keys */
                 }
+            } else if (ev.type == EV_ABS && gm->mouse_abs[k].on) {
+                if (ev.code == ABS_X) {
+                    gm->mouse_abs_x[k] = ev.value;
+                    abs_k = k;
+                } else if (ev.code == ABS_Y) {
+                    gm->mouse_abs_y[k] = ev.value;
+                    abs_k = k;
+                }
             }
             /* SYN_REPORT ignored — we batch all events in the read loop */
         }
@@ -1236,6 +1254,10 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
              * take the level from the kernel, as the open-time seed does.
              * The edges follow from prev_mouse_* below. */
             seed_mouse_buttons(fd, btn);
+            if (gm->mouse_abs[k].on) {
+                input_abs_seed(fd, &gm->mouse_abs_x[k], &gm->mouse_abs_y[k]);
+                abs_k = k;
+            }
             lost = true;
         }
         left_held   = left_held   || btn[0];
@@ -1284,6 +1306,23 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
             gm->mouse_x = gm->mouse_screen_w - 1;
         if (gm->mouse_y >= gm->mouse_screen_h)
             gm->mouse_y = gm->mouse_screen_h - 1;
+    }
+
+    /* An absolute pointer goes to the point it reports, by touch's chain: the
+     * physical panel is the surface dimensions un-swapped in portrait. */
+    if (abs_k >= 0) {
+        int quarter = screen_rotation & 3;
+        int nx, ny;
+        input_abs_surface_point(&gm->mouse_abs[abs_k], gm->mouse_abs_x[abs_k],
+                                gm->mouse_abs_y[abs_k], quarter,
+                                screen_panel_width, screen_panel_height,
+                                screen_view_x, screen_view_y,
+                                gm->mouse_screen_w, gm->mouse_screen_h, &nx, &ny);
+        state->mouse_dx += nx - gm->mouse_x;
+        state->mouse_dy += ny - gm->mouse_y;
+        state->mouse_abs = true;
+        gm->mouse_x = nx;
+        gm->mouse_y = ny;
     }
 
     /* Update mouse button state */

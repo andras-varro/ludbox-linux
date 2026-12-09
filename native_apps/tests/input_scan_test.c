@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "input_scan.h"
+#include "rotation.h"
 
 static int g_pass, g_fail;
 
@@ -83,6 +84,22 @@ static InputCaps caps_touchscreen(void) {
     input_caps_set(c.abs, ABS_X);
     input_caps_set(c.abs, ABS_Y);
     input_caps_set(c.key, BTN_TOUCH);
+    return c;
+}
+
+/* What the screen mirror's virtual pointer reports: absolute X/Y, buttons, wheel, no BTN_TOUCH. */
+static InputCaps caps_abs_pointer(void) {
+    InputCaps c;
+    memset(&c, 0, sizeof(c));
+    input_caps_set(c.ev, EV_KEY);
+    input_caps_set(c.ev, EV_ABS);
+    input_caps_set(c.ev, EV_REL);
+    input_caps_set(c.abs, ABS_X);
+    input_caps_set(c.abs, ABS_Y);
+    input_caps_set(c.rel, REL_WHEEL);
+    input_caps_set(c.key, BTN_LEFT);
+    input_caps_set(c.key, BTN_RIGHT);
+    input_caps_set(c.key, BTN_MIDDLE);
     return c;
 }
 
@@ -286,6 +303,73 @@ int main(void) {
     check(input_pad_key(INPUT_PAD_SEQUENTIAL, BTN_SELECT) == BTN_SELECT &&
           input_pad_key(INPUT_PAD_SEQUENTIAL, BTN_START) == BTN_START,
           "SEQUENTIAL: 0x13a/0x13b are left alone");
+
+    /* ── Absolute pointer ───────────────────────────────────────────── */
+    InputCaps ap = caps_abs_pointer();
+    check(input_classify(&ap, "virtual pointer") == INPUT_KIND_MOUSE,
+          "ABS_X+ABS_Y+BTN_LEFT, no BTN_TOUCH, is a mouse");
+    InputCaps ap_touch = caps_abs_pointer();
+    input_caps_set(ap_touch.key, BTN_TOUCH);
+    check(input_classify(&ap_touch, "touch") == INPUT_KIND_NONE,
+          "the same bits with BTN_TOUCH are a touchscreen: nothing");
+    InputCaps ap_pad = caps_abs_pointer();
+    input_caps_set(ap_pad.key, BTN_SOUTH);
+    check(input_classify(&ap_pad, "combo") == INPUT_KIND_PAD,
+          "abs pointer plus a gamepad button is a pad");
+    InputCaps ap_nowheel = caps_abs_pointer();
+    memset(ap_nowheel.rel, 0, sizeof(ap_nowheel.rel));
+    memset(ap_nowheel.ev, 0, sizeof(ap_nowheel.ev));
+    input_caps_set(ap_nowheel.ev, EV_KEY);
+    input_caps_set(ap_nowheel.ev, EV_ABS);
+    check(input_classify(&ap_nowheel, "p") == INPUT_KIND_MOUSE, "abs pointer without a wheel is a mouse");
+    InputCaps ap_noleft = caps_abs_pointer();
+    memset(ap_noleft.key, 0, sizeof(ap_noleft.key));
+    input_caps_set(ap_noleft.key, BTN_RIGHT);
+    check(input_classify(&ap_noleft, "p") == INPUT_KIND_NONE, "abs without BTN_LEFT is nothing");
+
+    {
+        InputAbs r = { true, 0, 32767, 0, 32767 };
+        int lx, ly;
+        input_abs_point(&r, 0, 0, ROT_0, 800, 480, 0, 0, 800, 480, &lx, &ly);
+        check(lx == 0 && ly == 0, "abs point: origin");
+        input_abs_point(&r, 32767, 32767, ROT_0, 800, 480, 0, 0, 800, 480, &lx, &ly);
+        check(lx == 799 && ly == 479, "abs point: far corner");
+        input_abs_point(&r, 16384, 16384, ROT_0, 800, 480, 0, 0, 800, 480, &lx, &ly);
+        check(lx == 400 && ly == 240, "abs point: middle");
+        input_abs_point(&r, 16384, 16384, ROT_0, 800, 480, 10, 20, 780, 440, &lx, &ly);
+        check(lx == 390 && ly == 220, "abs point: view offset subtracted");
+        input_abs_point(&r, 0, 0, ROT_0, 800, 480, 10, 20, 780, 440, &lx, &ly);
+        check(lx == 0 && ly == 0, "abs point: under the bezel clamps to 0");
+        input_abs_point(&r, 32767, 32767, ROT_0, 800, 480, 10, 20, 780, 440, &lx, &ly);
+        check(lx == 779 && ly == 439, "abs point: past the surface clamps to w-1, h-1");
+        input_abs_point(&r, -50, 40000, ROT_0, 800, 480, 0, 0, 800, 480, &lx, &ly);
+        check(lx == 0 && ly == 479, "abs point: raw outside the range clamps");
+        input_abs_point(&r, 32767, 0, ROT_90, 800, 480, 0, 0, 480, 800, &lx, &ly);
+        check(lx == 0 && ly == 0, "abs point: ROT_90 right/top is logical 0,0");
+        input_abs_point(&r, 0, 32767, ROT_90, 800, 480, 0, 0, 480, 800, &lx, &ly);
+        check(lx == 479 && ly == 799, "abs point: ROT_90 left/bottom is logical far corner");
+        int px, py, rx, ry;
+        input_abs_point(&r, 5000, 12000, ROT_0, 800, 480, 0, 0, 800, 480, &px, &py);
+        rotation_point(ROT_270, 800, 480, px, py, &rx, &ry);
+        input_abs_point(&r, 5000, 12000, ROT_270, 800, 480, 0, 0, 480, 800, &lx, &ly);
+        check(lx == rx && ly == ry, "abs point: ROT_270 is rotation_point of the panel pixel");
+        InputAbs off = { true, 100, 100, 7, 7 };
+        input_abs_point(&off, 100, 5, ROT_0, 800, 480, 0, 0, 800, 480, &lx, &ly);
+        check(lx == 0 && ly == 0, "abs point: an empty range maps to 0 without dividing by zero");
+
+        static const int widths[] = { 480, 800, 1920 };
+        for (int wi = 0; wi < 3; wi++) {
+            int W = widths[wi], bad = 0;
+            for (int x = 0; x < W; x++) {
+                int v = (x * 32767 + (W - 1) / 2) / (W - 1);
+                input_abs_point(&r, v, 0, ROT_0, W, 480, 0, 0, W, 480, &lx, &ly);
+                if (lx != x) bad++;
+            }
+            char what[64];
+            snprintf(what, sizeof(what), "abs point: round trip over width %d", W);
+            check(bad == 0, what);
+        }
+    }
 
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

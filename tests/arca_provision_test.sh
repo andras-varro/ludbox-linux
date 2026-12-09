@@ -695,6 +695,21 @@ assert_eq "device-files/wifi-dhcp.script" "$(awk -F'\t' '$1 == "install" && $3 =
 assert_eq "../init.d/wifi" "$(awk -F'\t' '$1 == "link" && $3 == "/etc/rc5.d/S92wifi" {print $4}' "$WPLAN")" \
     "F12d the wifi group links S92wifi"
 
+# ── F12e: the screen_mirror component's group ─────────────────────────────────
+# screen_mirror/build-and-deploy.sh installs the init script and its boot link from the plan.
+MPLAN="$FW/mirrorplan"
+if arca_provision_plan_component "$RULES" mirror > "$MPLAN" 2>/dev/null; then
+    ok "F12e the mirror component plan compiles"
+else
+    bad "F12e the mirror component plan compiles"
+fi
+assert_eq "1" "$(awk -F'\t' '$1 == "install"' "$MPLAN" | wc -l | tr -d ' ')" \
+    "F12e the mirror group installs one file, the init script"
+assert_eq "device-files/screen-mirror" "$(awk -F'\t' '$1 == "install" && $3 == "/etc/init.d/screen-mirror" {print $4}' "$MPLAN")" \
+    "F12e the mirror group installs /etc/init.d/screen-mirror from device-files/screen-mirror"
+assert_eq "../init.d/screen-mirror" "$(awk -F'\t' '$1 == "link" && $3 == "/etc/rc5.d/S93screen-mirror" {print $4}' "$MPLAN")" \
+    "F12e the mirror group links S93screen-mirror"
+
 # ── F13-F14: the summary line accounts for every action ──────────────────────
 #
 # A hand-rolled summary once listed 27 of 35 actions; the breakdown must add up to the

@@ -138,6 +138,12 @@ extern const CpPage cp_wifi_page;      /* wifi_page.c */
 extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_update_page;    /* update_page.c */
 extern const CpPage cp_customization_page; /* customization_page.c */
+extern const CpPage cp_mirror_page;    /* mirror_page.c */
+
+/* The unit's first up, non-loopback, non-link-local IPv4 address in dotted
+ * form: true, or false with out empty.  The one reader, in ssh_page.c, for the
+ * pages that show where to reach the unit. */
+bool cp_local_ipv4(char *out, size_t cap);
 
 /* The Audio page's OUT setting, for another page that offers a shortcut to it
  * (the Bluetooth page's USE FOR AUDIO).  One writer: cp_audio_set_output()

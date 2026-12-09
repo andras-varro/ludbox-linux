@@ -29,6 +29,15 @@ bool input_name_is_touchscreen(const char *name) {
                     strstr(name, "PANJIT"));
 }
 
+/* ABS_X + ABS_Y + BTN_LEFT, and none of a touchscreen's contact key (BTN_TOUCH)
+ * or a relative pointer's motion (REL_X + REL_Y: a touchpad combo moves by those). */
+static bool caps_abs_pointer(const InputCaps *caps) {
+    return input_caps_test(caps->ev, EV_ABS) && input_caps_test(caps->ev, EV_KEY) &&
+           input_caps_test(caps->abs, ABS_X) && input_caps_test(caps->abs, ABS_Y) &&
+           input_caps_test(caps->key, BTN_LEFT) && !input_caps_test(caps->key, BTN_TOUCH) &&
+           !(input_caps_test(caps->rel, REL_X) && input_caps_test(caps->rel, REL_Y));
+}
+
 InputKind input_classify(const InputCaps *caps, const char *name) {
     if (!caps || input_name_is_touchscreen(name))
         return INPUT_KIND_NONE;
@@ -43,6 +52,10 @@ InputKind input_classify(const InputCaps *caps, const char *name) {
         (input_caps_test(caps->key, BTN_GAMEPAD) || input_caps_test(caps->key, BTN_SOUTH) ||
          input_caps_test(caps->key, BTN_A) || input_caps_test(caps->key, BTN_JOYSTICK)))
         return INPUT_KIND_PAD;
+
+    /* Mouse, absolute: a pointer that reports where it is. */
+    if (caps_abs_pointer(caps))
+        return INPUT_KIND_MOUSE;
 
     /* Mouse: a relative pointing device with a left button. */
     if (has_rel && has_key &&
@@ -183,6 +196,19 @@ int input_scan_with(InputNode *nodes, int n, int max, const int cap[INPUT_KIND_C
         if (input_read_caps(fd, &caps) == 0)
             kind = input_select(input_classify(&caps, name), held, cap);
 
+        InputAbs abs = { false, 0, 0, 0, 0 };
+        if (kind == INPUT_KIND_MOUSE && caps_abs_pointer(&caps)) {
+            struct input_absinfo ax, ay;
+            if (ioctl(fd, EVIOCGABS(ABS_X), &ax) == 0 && ioctl(fd, EVIOCGABS(ABS_Y), &ay) == 0 &&
+                ax.maximum > ax.minimum && ay.maximum > ay.minimum) {
+                abs.on = true;
+                abs.min_x = ax.minimum; abs.max_x = ax.maximum;
+                abs.min_y = ay.minimum; abs.max_y = ay.maximum;
+            } else {
+                kind = INPUT_KIND_NONE;   /* an unusable range: fail closed */
+            }
+        }
+
         if (kind == INPUT_KIND_NONE) {
             close(fd);
             continue;
@@ -193,6 +219,7 @@ int input_scan_with(InputNode *nodes, int n, int max, const int cap[INPUT_KIND_C
         snprintf(nd->name, sizeof(nd->name), "%s", name);
         nd->fd = fd;
         nd->kind = kind;
+        nd->abs = abs;
         nd->keys = input_caps_is_keyboard(&caps);
         nd->pad_layout = (kind == INPUT_KIND_PAD) ? input_pad_layout(&caps)
                                                   : INPUT_PAD_NATIVE;
@@ -352,4 +379,14 @@ void input_sig_gate_baseline(InputSigGate *g, unsigned long sig) {
 bool input_sig_gate_poll(InputSigGate *g, uint32_t now_ms) {
     if (!input_sig_gate_due(g, now_ms)) return false;
     return input_sig_gate_feed(g, now_ms, input_node_sig());
+}
+
+void input_abs_seed(int fd, int *x, int *y) {
+    struct input_absinfo ai;
+    if (ioctl(fd, EVIOCGABS(ABS_X), &ai) == 0) {
+        *x = ai.value;
+    }
+    if (ioctl(fd, EVIOCGABS(ABS_Y), &ai) == 0) {
+        *y = ai.value;
+    }
 }

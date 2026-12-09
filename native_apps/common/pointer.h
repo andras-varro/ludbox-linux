@@ -59,6 +59,8 @@ typedef struct {
 /* One frame of input for the model. */
 typedef struct {
     int  dx, dy;                        /* this poll's motion */
+    bool abs;                           /* an absolute pointer is at (ax, ay); dx/dy are ignored */
+    int  ax, ay;
     int  sx, sy;                        /* right stick, -1000..+1000 */
     int  dt_ms;                         /* time since the previous step (stick only) */
     bool left_pressed, left_released, left_held;
