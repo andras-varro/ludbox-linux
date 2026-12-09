@@ -55,8 +55,24 @@
 
 /* ── Limits ─────────────────────────────────────────────────────────────── */
 
-#define MAX_APPS        24
+#define MAX_APPS        64
 #define APPS_DIR        "/opt/arca/apps"
+
+/* Folder mode (`--folder DIR TITLE`): the same home over another manifest
+ * directory, started as a child of the home.  Leaving it (the X, Back, Start)
+ * exits back to the home instead of opening the power dialog.  A tile held
+ * LONG_PRESS_MS (finger, mouse button, or the launch key, which in a folder acts
+ * on release) opens the hide dialog: HIDE adds the tile's stem to the
+ * folder's own hidden-apps list, DIR/hidden_apps.list (hidden_apps.h), and
+ * SHOW ALL deletes that list.  A pinned tile (manifest pinned=yes) and the
+ * last tile shown have no HIDE, so a tile is always left to hold. */
+static const char *apps_dir = APPS_DIR;
+static const char *folder_title;   /* NULL on the home */
+static char folder_list[512];      /* DIR/hidden_apps.list */
+static bool folder_hidden_any;     /* that list names a tile */
+#define LONG_PRESS_MS 600
+
+static volatile sig_atomic_t quit_flag = 0;
 
 /* Post-launch cooldown: ignore ALL input (gamepad, touch, mouse) for this
  * many milliseconds after returning from a child process.  This prevents
@@ -97,6 +113,13 @@ enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
 static int  power_press = -1;    /* dialog button the current touch went down on */
+/* The folder's hide dialog: HIDE, SHOW ALL and CANCEL, each present
+ * only when it applies, so the action of a button is looked up. */
+enum { HD_HIDE, HD_SHOW, HD_CANCEL };
+static ModalDialog hide_dialog;
+static int  hide_action[MODAL_MAX_BUTTONS];
+static int  hide_tile = -1;    /* the tile it was opened on */
+static int  hide_press = -1;   /* dialog button the current touch went down on */
 /* Returned by handle_touch() and handle_gamepad_input() for "open the page that
  * fixes the shown message"; -2 is the exit X, so this is -3. */
 #define TOUCH_MESSAGE   (-3)
@@ -118,11 +141,13 @@ typedef enum {
 
 typedef struct {
     char      name[64];
+    char      stem[64];         /* the manifest file name without ".app", "" when too long */
     char      exec_path[256];
     char      icon_path[256];
     ArgMode   args;
     bool      needs_touch;      /* manifest requires=touch: unusable without a touchscreen */
-    uint32_t *icon_pixels;      /* Loaded & scaled to ICON_GRID_ICON_SIZE², or NULL */
+    bool      pinned;           /* manifest pinned=yes: before the other tiles, never hidden */
+    uint32_t *icon_pixels;     /* Loaded & scaled to ICON_GRID_ICON_SIZE², or NULL */
     uint32_t  icon_color;       /* Auto-assigned colour for letter tile   */
 } AppEntry;
 
@@ -241,6 +266,8 @@ static int load_manifest(const char *path, AppEntry *app) {
             app->args = parse_args(val);
         else if (strcmp(key, "requires") == 0)
             app->needs_touch = (strstr(val, "touch") != NULL);
+        else if (strcmp(key, "pinned") == 0)
+            app->pinned = (strcmp(val, "yes") == 0);
     }
     fclose(f);
 
@@ -270,36 +297,54 @@ static void free_icons(Launcher *l) {
     }
 }
 
+static bool app_before(const AppEntry *a, const AppEntry *b) {
+    if (a->pinned != b->pinned) {
+        return a->pinned;
+    }
+    return strcasecmp(a->name, b->name) < 0;
+}
+
 static int scan_apps(Launcher *l) {
     free_icons(l);
     l->app_count = 0;
 
-    DIR *dir = opendir(APPS_DIR);
+    DIR *dir = opendir(apps_dir);
     if (!dir) {
-        LOG_WARN(&l->logger, "Cannot open %s", APPS_DIR);
+        LOG_WARN(&l->logger, "Cannot open %s", apps_dir);
         l->total_pages = 1;
         return 0;
     }
 
-    /* The hidden-apps list (hidden_apps.h): manifests the user switched off on
-     * the Control Panel's Apps page.  Read here, on every scan, so a change made
-     * in a child shows when it exits (launch_app rescans) with no restart. */
-    char *hidden = hidden_apps_load(HIDDEN_APPS_PATH);
+    /* The hidden-apps list (hidden_apps.h): on the home, manifests the user
+     * switched off on the Control Panel's Apps page; in a folder, the tiles
+     * hidden with a long press (folder_list).  Read here, on every scan, so a
+     * change made in a child shows when it exits (launch_app rescans) with no
+     * restart. */
+    char *hidden = hidden_apps_load(folder_title ? folder_list : HIDDEN_APPS_PATH);
+    folder_hidden_any = false;
+    int over = 0;
 
     struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL && l->app_count < MAX_APPS) {
+    while ((ent = readdir(dir)) != NULL) {
         const char *name = ent->d_name;
         int len = (int)strlen(name);
         if (len < 5 || strcmp(name + len - 4, ".app") != 0) continue;
 
         char stem[64];
-        if (hidden_apps_stem(name, stem, sizeof stem) && hidden_apps_hides(hidden, stem)) {
+        if (!hidden_apps_stem(name, stem, sizeof stem)) {
+            stem[0] = '\0';
+        } else if (hidden_apps_hides(hidden, stem)) {
             LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
+            folder_hidden_any = folder_title != NULL;
+            continue;
+        }
+        if (l->app_count == MAX_APPS) {
+            over++;
             continue;
         }
 
         char path[512];
-        snprintf(path, sizeof(path), "%s/%s", APPS_DIR, name);
+        snprintf(path, sizeof(path), "%s/%s", apps_dir, name);
 
         AppEntry app;
         if (load_manifest(path, &app) == 0) {
@@ -308,6 +353,7 @@ static int scan_apps(Launcher *l) {
                 continue;
             }
             load_icon(&app);
+            snprintf(app.stem, sizeof app.stem, "%s", stem);
             l->apps[l->app_count++] = app;
             LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.name, app.exec_path);
         } else {
@@ -316,11 +362,14 @@ static int scan_apps(Launcher *l) {
     }
     closedir(dir);
     free(hidden);
+    if (over > 0) {
+        LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", over, apps_dir, MAX_APPS);
+    }
 
-    /* Sort alphabetically by display name */
+    /* Pinned tiles first, then by display name */
     for (int i = 0; i < l->app_count - 1; i++)
         for (int j = i + 1; j < l->app_count; j++)
-            if (strcasecmp(l->apps[i].name, l->apps[j].name) > 0) {
+            if (app_before(&l->apps[j], &l->apps[i])) {
                 AppEntry tmp = l->apps[i];
                 l->apps[i]  = l->apps[j];
                 l->apps[j]  = tmp;
@@ -343,12 +392,14 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
                         app->icon_color, false);
 }
 
-/* The title bar text (customization.h): the operator's launcher_title, else the
- * product name.  Read at start and again whenever an app returns, so a change made
- * in the Control Panel shows without restarting the launcher.  The bar holds
- * l->title, a copy that only this function writes. */
+/* The title bar text: a folder's own title; on the home the operator's
+ * launcher_title (customization.h), else the product name.  Read at start and
+ * again whenever an app returns, so a change made in the Control Panel shows
+ * without restarting the launcher.  The bar holds l->title, a copy that only
+ * this function writes. */
 static void refresh_title(Launcher *l) {
-    snprintf(l->title, sizeof(l->title), "%s", customization_launcher_title());
+    snprintf(l->title, sizeof(l->title), "%s",
+             folder_title ? folder_title : customization_launcher_title());
     l->bar.title = l->title;
     l->needs_redraw = true;
 }
@@ -378,7 +429,10 @@ static void draw_launcher(Launcher *l) {
     }
 
     /* Empty-state message */
-    if (l->app_count == 0) {
+    if (l->app_count == 0 && folder_title) {
+        text_draw_centered(&l->fb, l->fb.width / 2, 220,
+                           "This folder is empty", RGB(150, 150, 150), 3);
+    } else if (l->app_count == 0) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "No apps installed", RGB(150, 150, 150), 3);
         text_draw_centered(&l->fb, l->fb.width / 2, 260,
@@ -397,6 +451,7 @@ static void draw_launcher(Launcher *l) {
 
     /* The dialog highlights its focused button itself, always. */
     modal_dialog_draw(&power_dialog, &l->fb);
+    modal_dialog_draw(&hide_dialog, &l->fb);
     modal_dialog_draw(&notice_dialog, &l->fb);
 
     fb_swap(&l->fb);
@@ -455,24 +510,75 @@ static void open_power_dialog(void) {
     modal_dialog_show(&power_dialog);
 }
 
+/* Leaving the home is the power dialog; leaving a folder returns to the home. */
+static void leave_home(void) {
+    if (folder_title) {
+        quit_flag = 1;
+    } else {
+        open_power_dialog();
+    }
+}
+
+static bool tile_hideable(const Launcher *l, int idx) {
+    return l->app_count > 1 && l->apps[idx].stem[0] && !l->apps[idx].pinned;
+}
+
+/* The long press on tile idx has something to offer: HIDE, or SHOW ALL. */
+static bool hide_offers(const Launcher *l, int idx) {
+    return idx >= 0 && idx < l->app_count && (tile_hideable(l, idx) || folder_hidden_any);
+}
+
+/* The hide dialog on tile idx, focus on CANCEL; false when it would offer
+ * nothing (a pinned tile or the last tile shown, and nothing hidden). */
+static bool open_hide_dialog(Launcher *l, int idx) {
+    if (!hide_offers(l, idx)) {
+        return false;
+    }
+    bool can_hide = tile_hideable(l, idx);
+    int n = (can_hide ? 1 : 0) + (folder_hidden_any ? 1 : 0) + 1;
+    char msg[48];
+    snprintf(msg, sizeof msg, "%.40s", l->apps[idx].name);
+    modal_dialog_init(&hide_dialog, can_hide ? "HIDE TILE?" : "SHOW HIDDEN TILES?",
+                      can_hide ? msg : NULL, n);
+    int b = 0;
+    if (can_hide) {
+        hide_action[b] = HD_HIDE;
+        modal_dialog_set_button(&hide_dialog, b++, "HIDE", BTN_COLOR_INFO, COLOR_WHITE);
+    }
+    if (folder_hidden_any) {
+        hide_action[b] = HD_SHOW;
+        modal_dialog_set_button(&hide_dialog, b++, "SHOW ALL", BTN_COLOR_PRIMARY, COLOR_WHITE);
+    }
+    hide_action[b] = HD_CANCEL;
+    modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
+    modal_dialog_set_focus(&hide_dialog, b);
+    hide_tile = idx;
+    hide_press = -1;
+    modal_dialog_show(&hide_dialog);
+    return true;
+}
+
 /* The ring and the selection are icon_grid_focus_frame()'s, the model the
  * Control Panel home uses too; touch_press is this frame's real press.
  *  Returns:  >= 0  app index to launch
  *            -1    nothing (navigation only, or no input)
  */
-static int handle_gamepad_input(Launcher *l, bool touch_press) {
+static bool     key_armed;   /* in a folder: a launch key is down, toward LONG_PRESS_MS */
+static uint32_t key_ms;
+
+static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     InputState *inp = &l->input;
     const ButtonState *b = inp->buttons;
 
     /* The bar (message, X) is a pane: LB/RB/Tab/Shift+Tab switch to it and
      * back, and B/Esc/Select on it return to the grid.  On the grid BACK
      * (Select / Backspace) and PAUSE (Start / Escape) mean "leave" in every
-     * app; here leaving is the power dialog, as the X is. */
+     * app; here leaving is leave_home(), as the X is. */
     bool leave = b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed;
     bool in_bar = l->focus.shown && l->focus.sel < -1;
     bool bar_back = in_bar && (leave || b[BTN_ID_CANCEL].pressed);
     if (leave && !bar_back) {
-        open_power_dialog();
+        leave_home();
         return -1;
     }
 
@@ -484,6 +590,27 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
     bool enter = b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed;
     int pane = b[BTN_ID_NEXT].pressed ? 1 : b[BTN_ID_PREV].pressed ? -1 : 0;
 
+    /* In a folder the launch key acts on release; held LONG_PRESS_MS on a tile
+     * it opens the hide dialog, anywhere else it acts then. */
+    if (folder_title) {
+        bool kheld = b[BTN_ID_JUMP].held || b[BTN_ID_ACTION].held;
+        if (enter) {
+            key_armed = true;
+            key_ms = now;
+            enter = false;
+        } else if (key_armed && !kheld) {
+            key_armed = false;
+            enter = true;
+        } else if (key_armed && now - key_ms >= LONG_PRESS_MS) {
+            key_armed = false;
+            if (l->focus.shown && l->focus.sel >= 0 && l->focus.sel < l->app_count &&
+                open_hide_dialog(l, l->focus.sel)) {
+                return -1;
+            }
+            enter = true;
+        }
+    }
+
     /* The bar's message is a stop in the focus model beside the X (left of it);
      * whether it is showing is passed in each frame. */
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
@@ -491,7 +618,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
                                     l->msg != NULL, pane, bar_back, fresh);
     if (act == ICON_GRID_NAV_MSG) return TOUCH_MESSAGE;   /* as a tap on it */
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
-        open_power_dialog();
+        leave_home();
         return -1;
     }
     return act >= 0 && act < l->app_count ? act : -1;
@@ -721,9 +848,9 @@ static void choose_power(Launcher *l, int idx) {
     }
 }
 
-static int power_button_at(int x, int y) {
-    for (int i = 0; i < power_dialog.button_count; i++)
-        if (button_is_touched(&power_dialog.buttons[i], x, y)) return i;
+static int dialog_button_at(ModalDialog *d, int x, int y) {
+    for (int i = 0; i < d->button_count; i++)
+        if (button_is_touched(&d->buttons[i], x, y)) return i;
     return -1;
 }
 
@@ -734,12 +861,12 @@ static int power_button_at(int x, int y) {
 static void handle_power_dialog(Launcher *l, const TouchState *ts) {
     InputState *inp = &l->input;
 
-    if (ts->pressed) power_press = power_button_at(ts->x, ts->y);
+    if (ts->pressed) power_press = dialog_button_at(&power_dialog, ts->x, ts->y);
     /* No else: a quick tap delivers press and release in the same poll. */
     if (ts->released && power_press >= 0) {
         int p = power_press;
         power_press = -1;
-        if (power_button_at(ts->x, ts->y) == p) { choose_power(l, p); return; }
+        if (dialog_button_at(&power_dialog, ts->x, ts->y) == p) { choose_power(l, p); return; }
     }
 
     const ButtonState *b = inp->buttons;
@@ -752,12 +879,68 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
         choose_power(l, power_dialog.focus);
 }
 
+/* HIDE adds the tile's stem to folder_list, SHOW ALL deletes the list;
+ * either rescans.  A shorter list re-anchors the ring itself (IconGridFocus). */
+static void choose_hide(Launcher *l, int btn) {
+    modal_dialog_hide(&hide_dialog);
+    hide_press = -1;
+    int act = (btn >= 0 && btn < hide_dialog.button_count) ? hide_action[btn] : HD_CANCEL;
+    if (act == HD_CANCEL) {
+        return;
+    }
+    int rc = -1;
+    if (act == HD_HIDE) {
+        const char *stem = l->apps[hide_tile].stem;
+        char *list = hidden_apps_load(folder_list);
+        char *next = list ? hidden_apps_with(list, stem, true) : NULL;
+        rc = next ? hidden_apps_save(folder_list, next) : -1;
+        free(next);
+        free(list);
+        LOG_INFO(&l->logger, "Hid tile: %s", stem);
+    } else {
+        rc = hidden_apps_save(folder_list, "");
+        LOG_INFO(&l->logger, "Showed all hidden tiles");
+    }
+    if (rc != 0) {
+        LOG_ERROR(&l->logger, "could not write %s", folder_list);
+    }
+    scan_apps(l);
+    l->needs_redraw = true;
+}
+
+/* The power dialog's rules: a touch acts on release over the button it went
+ * down on, so the finger of the long press that opened it chooses nothing. */
+static void handle_hide_dialog(Launcher *l, const TouchState *ts) {
+    if (ts->pressed) {
+        hide_press = dialog_button_at(&hide_dialog, ts->x, ts->y);
+    }
+    if (ts->released && hide_press >= 0) {
+        int p = hide_press;
+        hide_press = -1;
+        if (dialog_button_at(&hide_dialog, ts->x, ts->y) == p) {
+            choose_hide(l, p);
+            return;
+        }
+    }
+
+    const ButtonState *b = l->input.buttons;
+    int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                  btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
+    if (dir >= 0) {
+        modal_dialog_focus_step(&hide_dialog, (UiDir)dir);
+    }
+    if (b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed || b[BTN_ID_CANCEL].pressed) {
+        choose_hide(l, -1);
+    } else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
+        choose_hide(l, hide_dialog.focus);
+    }
+}
+
 /* ════════════════════════════════════════════════════════════════════════ */
 /*  Main                                                                   */
 /* ════════════════════════════════════════════════════════════════════════ */
 
 /* Graceful SIGTERM handling for clean shutdown from init script */
-static volatile sig_atomic_t quit_flag = 0;
 static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
 
 int main(int argc, char *argv[]) {
@@ -776,14 +959,29 @@ int main(int argc, char *argv[]) {
     const char *touch_dev = "/dev/input/touchscreen0";
     if (argc > 1) fb_dev    = argv[1];
     if (argc > 2) touch_dev = argv[2];
+    if (argc > 3) {
+        if (argc != 6 || strcmp(argv[3], "--folder") != 0 || argv[4][0] != '/' || !argv[5][0]) {
+            fprintf(stderr, "usage: app_launcher [FB [TOUCH [--folder DIR TITLE]]]\n");
+            return 2;
+        }
+        apps_dir = argv[4];
+        folder_title = argv[5];
+        if ((size_t)snprintf(folder_list, sizeof folder_list, "%s/hidden_apps.list", apps_dir) >=
+            sizeof folder_list) {
+            fprintf(stderr, "app_launcher: folder path too long: %s\n", apps_dir);
+            return 2;
+        }
+    }
 
     printf("%s App Launcher\n", product_name());
     printf("=======================\n");
 
-    /* Singleton guard — exit immediately if another instance is running */
-    int lock_fd = acquire_instance_lock("app_launcher");
+    /* Singleton guard — exit immediately if another instance is running.  A
+     * folder runs under the home, so it holds a lock of its own. */
+    const char *instance = folder_title ? "app_folder" : "app_launcher";
+    int lock_fd = acquire_instance_lock(instance);
     if (lock_fd < 0) {
-        fprintf(stderr, "app_launcher: another instance is already running\n");
+        fprintf(stderr, "%s: another instance is already running\n", instance);
         return 1;
     }
 
@@ -794,7 +992,7 @@ int main(int argc, char *argv[]) {
     memset(&launcher, 0, sizeof(launcher));
 
     /* Initialize logger */
-    logger_init(&launcher.logger, "app_launcher", LOG_LEVEL_INFO, true);
+    logger_init(&launcher.logger, instance, LOG_LEVEL_INFO, true);
 
     /* Turn off LEDs — they stay yellow after boot from the firmware */
     hw_leds_off();
@@ -828,7 +1026,7 @@ int main(int argc, char *argv[]) {
     memset(&launcher.input, 0, sizeof(launcher.input));
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
-    top_bar_init(&launcher.bar, false, true);   /* no back: the exit X opens the power dialog */
+    top_bar_init(&launcher.bar, false, true);   /* no back: the exit X is leave_home() */
     refresh_title(&launcher);
     launcher.needs_redraw = true;  /* Force initial frame draw */
 
@@ -845,7 +1043,7 @@ int main(int argc, char *argv[]) {
     {
         static bool notice_done;
         char notice[128];
-        if (!notice_done) {
+        if (!notice_done && !folder_title) {   /* the home shows it */
             notice_done = true;
             if (update_trial_read_notice(notice, sizeof notice)) {
                 /* Deleted only when answered: a launcher killed by a rollback's
@@ -869,6 +1067,8 @@ int main(int argc, char *argv[]) {
         bool old_dialog  = modal_dialog_is_active(&power_dialog);
         int  old_focus   = power_dialog.focus;
         bool old_notice  = modal_dialog_is_active(&notice_dialog);
+        bool old_hide  = modal_dialog_is_active(&hide_dialog);
+        int  old_hd_focus = hide_dialog.focus;
 
         /* Poll touch (non-blocking) */
         touch_poll(&launcher.touch);
@@ -931,6 +1131,8 @@ int main(int argc, char *argv[]) {
         } else if (modal_dialog_is_active(&power_dialog)) {
             /* Closing it (or a failed command's screen) repaints via old_dialog. */
             handle_power_dialog(&launcher, &ts);
+        } else if (modal_dialog_is_active(&hide_dialog)) {
+            handle_hide_dialog(&launcher, &ts);
         } else {
             /* Touch first: a page it flips this frame is the page the focus
              * model then re-anchors the selection onto.  A mouse click is in
@@ -938,8 +1140,16 @@ int main(int argc, char *argv[]) {
             if (ts.pressed)
                 LOG_DEBUG(&launcher.logger, "Touch: (%d, %d)", ts.x, ts.y);
             int result = handle_touch(&launcher, &ts);
+            /* In a folder a tile held LONG_PRESS_MS opens the hide dialog
+             * when it has something to offer; else the hold stays a tap. */
+            if (result == -1 && folder_title && hide_offers(&launcher, home_touch.gest.tile)) {
+                int held = icon_grid_touch_hold(&home_touch, &ts, now, LONG_PRESS_MS);
+                if (held >= 0) {
+                    open_hide_dialog(&launcher, held);
+                }
+            }
             if (result == -2) {
-                open_power_dialog();             /* with no finger on the panel */
+                leave_home();                    /* with no finger on the panel */
             } else if (result >= 0) {
                 /* Back from the child, the selection is the tile that was used. */
                 icon_grid_focus_land(&grid, &launcher.focus,
@@ -950,8 +1160,9 @@ int main(int argc, char *argv[]) {
                 launch_message(&launcher, fb_dev, touch_dev);
             }
 
-            /* Handle gamepad / keyboard navigation */
-            int gp_result = handle_gamepad_input(&launcher, ts.pressed);
+            /* Handle gamepad / keyboard navigation, not under a dialog the hold just opened */
+            int gp_result = modal_dialog_is_active(&hide_dialog)
+                          ? -1 : handle_gamepad_input(&launcher, ts.pressed, now);
             if (gp_result >= 0) {
                 launch_app(&launcher, &launcher.apps[gp_result], NULL, fb_dev, touch_dev);
                 launcher.needs_redraw = true;  /* State changed after launch return */
@@ -967,6 +1178,7 @@ int main(int argc, char *argv[]) {
         bool info_only = false;
         if (status_refresh(&launcher, get_time_ms(), &info_only)) {
             if (info_only && !launcher.needs_redraw && !modal_dialog_is_active(&power_dialog) &&
+                !modal_dialog_is_active(&hide_dialog) &&
                 top_bar_info_present(&launcher.fb, &launcher.bar, NULL))
                 pointer_repaint(&launcher.pointer);
             else
@@ -977,6 +1189,8 @@ int main(int argc, char *argv[]) {
         if (modal_dialog_is_active(&notice_dialog) != old_notice ||
             modal_dialog_is_active(&power_dialog) != old_dialog ||
             power_dialog.focus != old_focus ||
+            modal_dialog_is_active(&hide_dialog) != old_hide ||
+            hide_dialog.focus != old_hd_focus ||
             launcher.focus.sel   != old_sel.sel   ||
             launcher.focus.shown != old_sel.shown ||
             launcher.current_page != old_page     ||

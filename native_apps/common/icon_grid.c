@@ -7,12 +7,15 @@
 #include "focus_ring.h"
 #include "list_view.h"      /* lv_drag_deadzone(): the one dead-zone value, shared with the lists */
 #include "ppm.h"
+#include "utf8.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define TILE_GAP_X      20
 #define TILE_GAP_Y      20
 #define LABEL_SCALE     2
+#define LABEL_PAD       4       /* per side, between a label and its tile's edge */
 #define DOTS_H          30
 #define MAX_TILE_W      200
 #define MAX_TILE_H      150
@@ -124,8 +127,33 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
     }
 
     /* Label — centred below icon */
+    char fit[128];
+    icon_grid_fit_label(fit, sizeof fit, label, g->tile_w);
     int label_y = icon_y + ICON_GRID_ICON_SIZE + 10;
-    text_draw_centered(fb, tx + g->tile_w / 2, label_y, label, LABEL_COLOR, LABEL_SCALE);
+    text_draw_centered(fb, tx + g->tile_w / 2, label_y, fit, LABEL_COLOR, LABEL_SCALE);
+}
+
+void icon_grid_fit_label(char *dst, size_t size, const char *label, int tile_w) {
+    if (size == 0) {
+        return;
+    }
+    int max_w = tile_w - 2 * LABEL_PAD;
+    size_t keep = strlen(label);
+    bool cut = false;
+    if (text_measure_width(label, LABEL_SCALE) > max_w) {
+        int room = (max_w - text_measure_width("...", LABEL_SCALE)) / text_measure_width("M", LABEL_SCALE);
+        keep = utf8_prefix_bytes(label, room > 0 ? (size_t)room : 0);
+        cut = true;
+    }
+    if (keep + (cut ? 3 : 0) > size - 1) {
+        keep = utf8_cut_boundary(label, size > 4 ? size - 4 : 0);
+        cut = true;
+    }
+    while (cut && keep > 0 && label[keep - 1] == ' ') {
+        keep--;
+    }
+    memcpy(dst, label, keep);
+    snprintf(dst + keep, size - keep, "%s", cut ? "..." : "");
 }
 
 void icon_grid_draw_ring(Framebuffer *fb, int x, int y, int w, int h) {
@@ -382,4 +410,16 @@ int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
     int r = icon_grid_gesture_release(&s->gest, g, tile, ts->x, ts->y, *page, pages, &flip);
     if (r == ICON_GRID_G_FLIP) *page += flip;
     return r >= 0 ? r : -1;
+}
+
+int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, uint32_t hold_ms) {
+    if (ts->pressed) {
+        s->down_ms = now;
+    }
+    if (ts->released || !ts->held || !s->gest.armed || s->gest.swipe || s->gest.tile < 0 ||
+        now - s->down_ms < hold_ms) {
+        return -1;
+    }
+    s->gest.armed = false;   /* the release opens nothing */
+    return s->gest.tile;
 }

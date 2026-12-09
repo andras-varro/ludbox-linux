@@ -1,0 +1,99 @@
+diff --git a/src/custommem.c b/src/custommem.c
+index 85bf96e8..68f1b87b 100644
+--- a/src/custommem.c
++++ b/src/custommem.c
+@@ -5,6 +5,9 @@
+ #include <dlfcn.h>
+ #include <signal.h>
+ #include <errno.h>
++#include <sched.h>
++#include <unistd.h>
++#include <sys/syscall.h>
+ 
+ #include "box86context.h"
+ #include "elfloader.h"
+@@ -49,8 +52,44 @@ static kh_lockaddress_t    *lockaddress = NULL;
+ static uint32_t            mutex_prot;
+ static uint32_t            mutex_blocks;
+ #else
+-static pthread_mutex_t     mutex_prot;
+-static pthread_mutex_t     mutex_blocks;
++// A guest signal handler can interrupt native code that holds one of these and then take it again, so the
++// signal entry releases them when the interrupted thread owns them. A pthread mutex records its owner after
++// the store that acquires it, and a signal between the two leaves a lock the entry cannot see as its own:
++// the handler then waits on itself. A lock word holding the owner's thread id is taken and owned in one step.
++// It keeps the error-checking semantics of the mutex it replaces, which callers rely on (protectDB allocates
++// under mutex_prot and the allocator takes it again): a lock by the owner returns at once, and an unlock by
++// a thread that does not own it does nothing.
++static uint32_t            mutex_prot;
++static uint32_t            mutex_blocks;
++static __thread uint32_t   custommem_tid;
++static uint32_t custommem_self(void)
++{
++    if(!custommem_tid) {
++        custommem_tid = (uint32_t)syscall(SYS_gettid);
++    }
++    return custommem_tid;
++}
++static void custommem_lock(uint32_t* m)
++{
++    uint32_t tid = custommem_self();
++    if(__atomic_load_n(m, __ATOMIC_RELAXED) == tid) {
++        return;
++    }
++    uint32_t expected = 0;
++    while(!__atomic_compare_exchange_n(m, &expected, tid, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
++        expected = 0;
++        sched_yield();
++    }
++}
++static int custommem_unlock(uint32_t* m)
++{
++    uint32_t expected = custommem_self();
++    return __atomic_compare_exchange_n(m, &expected, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
++}
++#undef mutex_lock
++#undef mutex_unlock
++#define mutex_lock(A)       custommem_lock(A)
++#define mutex_unlock(A)     custommem_unlock(A)
+ #endif
+ #define MEMPROT_SHIFT 12
+ #define MEMPROT_SIZE (1<<(32-MEMPROT_SHIFT))
+@@ -1115,7 +1154,7 @@ int unlockCustommemMutex()
+         }
+     #else
+     #define GO(A, B)                    \
+-        i = checkUnlockMutex(&A);       \
++        i = custommem_unlock(&A);       \
+         if(i) {                         \
+             ret|=(1<<B);                \
+         }
+@@ -1143,13 +1182,10 @@ static void init_mutexes(void)
+     arm_lock_stored(&mutex_blocks, 0);
+     arm_lock_stored(&mutex_prot, 0);
+     #else
+-    pthread_mutexattr_t attr;
+-    pthread_mutexattr_init(&attr);
+-    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK);
+-    pthread_mutex_init(&mutex_blocks, &attr);
+-    pthread_mutex_init(&mutex_prot, &attr);
+-
+-    pthread_mutexattr_destroy(&attr);
++    // also runs in a forked child, whose only thread has another id than the parent thread it copies
++    custommem_tid = 0;
++    __atomic_store_n(&mutex_blocks, 0, __ATOMIC_RELEASE);
++    __atomic_store_n(&mutex_prot, 0, __ATOMIC_RELEASE);
+     #endif
+ }
+ 
+@@ -1250,10 +1286,6 @@ void fini_custommem_helper(box86context_t *ctx)
+         box_free(p_blocks[i].block);
+         #endif
+     box_free(p_blocks);
+-    #ifndef USE_CUSTOM_MUTEX
+-    pthread_mutex_destroy(&mutex_blocks);
+-    pthread_mutex_destroy(&mutex_prot);
+-    #endif
+ }
+ 
+ #ifdef DYNAREC

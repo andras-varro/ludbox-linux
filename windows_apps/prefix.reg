@@ -1,0 +1,30 @@
+REGEDIT4
+
+; Prefix defaults for the lab: every program runs in one virtual desktop the size of the panel, black
+; like the unit's screen while a program starts, and Direct3D reports a fixed amount of video memory
+; (llvmpipe reports system RAM, which older programs misread). I: to L: are CD-ROM drives, and a disc
+; image opened in Wine goes into I: (wincd). chroot-setup.sh imports this file with `wine reg import`.
+
+[HKEY_LOCAL_MACHINE\Software\Wine\Drives]
+"i:"="cdrom"
+"j:"="cdrom"
+"k:"="cdrom"
+"l:"="cdrom"
+
+[HKEY_CLASSES_ROOT\.iso]
+@="wincd.iso"
+
+[HKEY_CLASSES_ROOT\wincd.iso\shell\open\command]
+@="Z:\\usr\\local\\bin\\wincd insert \"%1\""
+
+[HKEY_CURRENT_USER\Control Panel\Colors]
+"Background"="0 0 0"
+
+[HKEY_CURRENT_USER\Software\Wine\Explorer]
+"Desktop"="Default"
+
+[HKEY_CURRENT_USER\Software\Wine\Explorer\Desktops]
+"Default"="800x480"
+
+[HKEY_CURRENT_USER\Software\Wine\Direct3D]
+"VideoMemorySize"="64"

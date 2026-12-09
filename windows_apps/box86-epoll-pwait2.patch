@@ -1,0 +1,36 @@
+--- a/src/wrapped/wrappedlibc.c
++++ b/src/wrapped/wrappedlibc.c
+@@ -2297,3 +2297,23 @@
+     return ret;
+ }
++// glibc 2.35 time64 entry point: the timeout has the same layout on x86 and ARM, the events are realigned.
++int __epoll_pwait2_time64(int epfd, struct epoll_event* events, int maxevents, const void* timeout, const void* sigmask);
++EXPORT int32_t my___epoll_pwait2_time64(x86emu_t* emu, int32_t epfd, void* events, int32_t maxevents, void* timeout, void* sigmask)
++{
++    (void)emu;
++    if(maxevents<=0) {
++        errno = EINVAL;
++        return -1;
++    }
++    struct epoll_event _events[maxevents];
++    struct { int64_t tv_sec; int32_t tv_nsec; int32_t pad; } ts = {0};
++    if(timeout) {
++        memcpy(&ts, timeout, 12);
++    }
++    int32_t ret = __epoll_pwait2_time64(epfd, events?_events:NULL, maxevents, timeout?&ts:NULL, sigmask);
++    if(ret>0) {
++        UnalignEpollEvent(events, _events, ret);
++    }
++    return ret;
++}
+ #endif
+--- a/src/wrapped/wrappedlibc_private.h
++++ b/src/wrapped/wrappedlibc_private.h
+@@ -260,2 +260,3 @@
+ GO(epoll_wait, iFipii)
++GO(__epoll_pwait2_time64, iFipipp)
+ #else
+@@ -266,2 +267,3 @@
+ GOM(epoll_wait, iFEipii)    //%% need realign of epoll_event structure
++GOM(__epoll_pwait2_time64, iFEipipp)    //%% need realign of epoll_event structure
+ #endif

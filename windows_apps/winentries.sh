@@ -1,0 +1,331 @@
+#!/bin/sh
+# winentries.sh - installed as /usr/local/bin/winentries in the lab chroot: make the Windows Games folder
+# of the unit's launcher, /ludbox/apps. It holds the Install and Uninstall tiles (pinned first), one tile per
+# program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
+# (/ludbox/added). A tile is the
+# manifest <id>.app, the script <id>.sh that the launcher starts (win.sh play <id> on the unit), the run
+# file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
+# screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
+# line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
+# are the unit's, under the lab directory named in /ludbox/host-lab.
+#   winentries                          make the folder again
+#   winentries add <program> [<name>]   add a program (a Unix path in the chroot), then make the folder
+#   winentries new <list> [<discs>]     after an install: add the programs of drive C: that are not in
+#                                       <list> (winsession snapshot) when it put no shortcut, make the
+#                                       folder, and give each new tile the images listed in <discs>
+#   winentries hide <path>              hold the Desktop shortcuts for a play session and print where
+#                                       <path> is meanwhile
+#   winentries show                     put the held Desktop shortcuts back
+set -u
+APPS=/ludbox/apps
+ADDED=/ludbox/added
+HELD=/ludbox/desktop-held
+DRIVE_C=/root/.wine/drive_c
+MENUS="$DRIVE_C/ProgramData/Microsoft/Windows/Start Menu/Programs
+$DRIVE_C/users/root/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+PUBLIC_DESKTOP=$DRIVE_C/users/Public/Desktop
+USER_DESKTOP=$DRIVE_C/users/root/Desktop
+XDG_APPS=/root/.local/share/applications/wine/Programs
+XDG_ICONS=/root/.local/share/icons/hicolor
+TILE_BG='#2d2d3c'
+# Shortcuts and programs that are not the game: uninstallers, documents, links, set-up and config tools.
+NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|safe mode)([^a-z]|$)'
+MAX_NEW=6
+
+LAB=$(cat /ludbox/host-lab 2>/dev/null) || LAB=
+if [ -z "$LAB" ]; then
+    echo "winentries: /ludbox/host-lab names no lab directory" >&2
+    exit 1
+fi
+HOST_APPS=$LAB/root$APPS
+
+not_game() {
+    printf '%s\n' "$1" | grep -qiE "$NOT_GAME"
+}
+
+slug() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-' | sed 's/^-//; s/-$//' \
+        | cut -c1-24
+}
+
+# to_ppm <image> <ppm>: the largest frame of an image, flattened on the tile colour, at 96x96.
+to_ppm() {
+    w=$(identify -format '%w\n' "$1" 2>/dev/null | sort -n | tail -1)
+    if [ -z "$w" ]; then
+        return 1
+    fi
+    n=$(identify -format '%w %p\n' "$1" | sort -n | tail -1 | cut -d' ' -f2)
+    if [ "$w" -le 96 ]; then
+        filter=point
+    else
+        filter=Lanczos
+    fi
+    convert "$1[$n]" -background "$TILE_BG" -alpha remove -alpha off -filter "$filter" -resize 96x96 \
+        -gravity center -extent 96x96 -depth 8 "ppm:$2"
+}
+
+# icon_png <.desktop file>: the widest PNG that winemenubuilder saved for a shortcut. Its size
+# directories follow the program's icons, which need not be square.
+icon_png() {
+    ic=$(sed -n 's/^Icon=//p' "$1" 2>/dev/null | head -1)
+    if [ -z "$ic" ]; then
+        return 1
+    fi
+    if [ -f "$ic" ]; then
+        echo "$ic"
+        return 0
+    fi
+    best=
+    bw=0
+    for p in "$XDG_ICONS"/*/apps/"$ic".png; do
+        if [ -f "$p" ]; then
+            w=$(identify -format '%w' "$p" 2>/dev/null)
+            if [ "${w:-0}" -gt "$bw" ]; then
+                bw=$w
+                best=$p
+            fi
+        fi
+    done
+    if [ -z "$best" ]; then
+        return 1
+    fi
+    echo "$best"
+}
+
+# icon_exe <program> <ppm>: the program's own icon, with icoutils.
+icon_exe() {
+    if ! command -v wrestool >/dev/null; then
+        return 1
+    fi
+    t=$(mktemp -d)
+    wrestool -x -t 14 -o "$t" "$1" 2>/dev/null
+    for ico in "$t"/*.ico; do
+        if [ -f "$ico" ]; then
+            to_ppm "$ico" "$2" && break
+        fi
+    done
+    rm -rf "$t"
+    [ -s "$2" ]
+}
+
+# tile <kind> <path> <name> <.desktop file or empty>
+tile() {
+    id=w-$(slug "$3")-$(printf '%s' "$2" | cksum | awk '{printf "%08x", $1}')
+    if grep -qxF "$id" "$SEEN" || grep -qxiF "$3" "$NAMES"; then
+        return 0
+    fi
+    echo "$id" >> "$SEEN"
+    echo "$3" >> "$NAMES"
+    printf '%s\n%s\n' "$1" "$2" > "$APPS/$id.run"
+    printf '#!/bin/sh\nexec %s/win.sh play %s\n' "$LAB" "$id" > "$APPS/$id.sh"
+    chmod 755 "$APPS/$id.sh"
+    ppm=$APPS/$id.ppm
+    if [ ! -s "$ppm" ]; then
+        rm -f "$ppm"
+        if [ -n "$4" ] && png=$(icon_png "$4"); then
+            to_ppm "$png" "$ppm" || rm -f "$ppm"
+        elif [ "$1" = exe ]; then
+            icon_exe "$2" "$ppm" || rm -f "$ppm"
+        fi
+    fi
+    {
+        echo "name=$3"
+        echo "exec=$HOST_APPS/$id.sh"
+        if [ -s "$ppm" ]; then
+            echo "icon=$HOST_APPS/$id.ppm"
+        fi
+        echo "args=none"
+    } > "$APPS/$id.app"
+}
+
+# shortcuts <root> <.desktop root or empty>: a tile for each game shortcut under <root>.
+shortcuts() {
+    find -H "$1" -iname '*.lnk' 2>/dev/null | sort | while IFS= read -r lnk; do
+        rel=${lnk#"$1"/}
+        rel=$(printf '%s' "$rel" | sed 's/\.[lL][nN][kK]$//')
+        name=${rel##*/}
+        if not_game "$name"; then
+            continue
+        fi
+        # A shortcut to a document or a web page names no program.
+        if ! tr -d '\000' < "$lnk" | grep -aqiE '\.(exe|bat|com)'; then
+            continue
+        fi
+        df=
+        if [ -n "$2" ]; then
+            df=$2/$rel.desktop
+        fi
+        tile lnk "$lnk" "$name" "$df"
+    done
+}
+
+# Drawn icons for the Install and Uninstall tiles and the unit's Windows Games tile (a window in four colours).
+static_icons() {
+    if [ ! -s "$APPS/install.ppm" ]; then
+        convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
+            -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
+            -fill '#60c060' -draw 'rectangle 42,38 54,56' -draw 'polygon 32,56 64,56 48,72' \
+            -depth 8 "ppm:$APPS/install.ppm"
+    fi
+    if [ ! -s "$APPS/uninstall.ppm" ]; then
+        convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
+            -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
+            -stroke '#e04030' -strokewidth 8 -draw 'line 36,43 60,67' -draw 'line 60,43 36,67' \
+            -depth 8 "ppm:$APPS/uninstall.ppm"
+    fi
+    if [ ! -s /ludbox/windows_games.ppm ]; then
+        convert -size 96x96 "xc:$TILE_BG" \
+            -fill '#e04030' -draw 'polygon 8,17 46,12 46,46 8,51' \
+            -fill '#40a840' -draw 'polygon 50,12 88,7 88,41 50,46' \
+            -fill '#3070d0' -draw 'polygon 8,55 46,50 46,84 8,89' \
+            -fill '#f0c020' -draw 'polygon 50,50 88,45 88,79 50,84' \
+            -depth 8 ppm:/ludbox/windows_games.ppm
+    fi
+}
+
+make_folder() {
+    desk_show
+    mkdir -p "$APPS" "$ADDED"
+    SEEN=$(mktemp)
+    NAMES=$(mktemp)
+    rm -f "$APPS"/w-*.app "$APPS"/w-*.sh "$APPS"/w-*.run
+    static_icons
+    for t in install:Install uninstall:Uninstall; do
+        printf '#!/bin/sh\nexec %s/win.sh %s\n' "$LAB" "${t%%:*}" > "$APPS/${t%%:*}.sh"
+        chmod 755 "$APPS/${t%%:*}.sh"
+        printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \
+            "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
+    done
+    printf '%s\n' "$MENUS" | while IFS= read -r m; do
+        shortcuts "$m" "$XDG_APPS"
+    done
+    # winemenubuilder writes the .desktop files of Desktop shortcuts to the user's Desktop.
+    shortcuts "$PUBLIC_DESKTOP" "$USER_DESKTOP"
+    shortcuts "$USER_DESKTOP" "$USER_DESKTOP"
+    for a in "$ADDED"/*.run; do
+        if [ -f "$a" ]; then
+            { IFS= read -r kind; IFS= read -r path; IFS= read -r name; } < "$a"
+            if [ -f "$path" ]; then
+                tile "$kind" "$path" "$name" ""
+            fi
+        fi
+    done
+    # Icons, screen sizes (winsession) and disc lists of tiles that are gone.
+    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.cd; do
+        if [ -f "$p" ] && [ ! -f "${p%.*}.app" ]; then
+            rm -f "$p"
+        fi
+    done
+    rm -f "$SEEN" "$NAMES"
+}
+
+# Wine's virtual desktop draws an icon for each shortcut directly in the user's or the public Desktop, which
+# shows while a program starts, so a play session holds them in $HELD (desk_hide) and puts them back
+# afterwards (desk_show); every folder build puts back what a stopped session left there.
+# move_lnk <from> <to> <mv option>
+move_lnk() {
+    if [ -d "$1" ]; then
+        mkdir -p "$2"
+        find "$1" -mindepth 1 -maxdepth 1 -type f -iname '*.lnk' -exec mv "$3" {} "$2/" \;
+    fi
+}
+
+desk_show() {
+    move_lnk "$HELD/public" "$PUBLIC_DESKTOP" -n
+    move_lnk "$HELD/user" "$USER_DESKTOP" -n
+}
+
+desk_hide() {
+    desk_show
+    move_lnk "$PUBLIC_DESKTOP" "$HELD/public" -f
+    move_lnk "$USER_DESKTOP" "$HELD/user" -f
+}
+
+# held_path <path>: where <path> is while the Desktop shortcuts are held.
+held_path() {
+    rel=
+    case $1 in
+    "$PUBLIC_DESKTOP"/*/* | "$USER_DESKTOP"/*/*) ;;
+    "$PUBLIC_DESKTOP"/*) rel=public/${1#"$PUBLIC_DESKTOP"/} ;;
+    "$USER_DESKTOP"/*) rel=user/${1#"$USER_DESKTOP"/} ;;
+    esac
+    case $rel in
+    *.[lL][nN][kK]) echo "$HELD/$rel" ;;
+    *) echo "$1" ;;
+    esac
+}
+
+# add <program> [<name>]
+add() {
+    case $1 in
+    /*) ;;
+    *)
+        echo "winentries: '$1' is not an absolute path" >&2
+        return 2
+        ;;
+    esac
+    if [ ! -f "$1" ]; then
+        echo "winentries: no program $1" >&2
+        return 1
+    fi
+    name=${2:-$(basename "$1" | sed 's/\.[eE][xX][eE]$//')}
+    mkdir -p "$ADDED"
+    printf 'exe\n%s\n%s\n' "$1" "$name" > "$ADDED/$(slug "$name")-$(printf '%s' "$1" | cksum | awk '{printf "%08x", $1}').run"
+}
+
+case ${1:-} in
+"")
+    make_folder
+    ;;
+add)
+    if [ $# -lt 2 ]; then
+        echo "usage: winentries add <program> [<name>]" >&2
+        exit 2
+    fi
+    add "$2" "${3:-}" && make_folder
+    ;;
+new)
+    if [ $# -lt 2 ] || [ ! -f "$2" ]; then
+        echo "usage: winentries new <list> [<discs>]" >&2
+        exit 2
+    fi
+    after=$(mktemp)
+    tiles=$(mktemp)
+    find "$APPS" -maxdepth 1 -name 'w-*.app' | sort > "$tiles"
+    find "$DRIVE_C" -path "$DRIVE_C/windows" -prune -o \( -iname '*.exe' -o -iname '*.lnk' \) -print 2>/dev/null \
+        | sort > "$after"
+    fresh=$(comm -13 "$2" "$after")
+    rm -f "$after"
+    if ! printf '%s\n' "$fresh" | grep -qi '\.lnk$'; then
+        printf '%s\n' "$fresh" | grep -i '\.exe$' | while IFS= read -r exe; do
+            if ! not_game "$(basename "$exe" | sed 's/\.[eE][xX][eE]$//')"; then
+                echo "$exe"
+            fi
+        done | head -n "$MAX_NEW" | while IFS= read -r exe; do
+            add "$exe"
+        done
+    fi
+    make_folder
+    if [ -s "${3:-}" ]; then
+        find "$APPS" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
+            cp "$3" "${app%.app}.cd"
+        done
+    fi
+    rm -f "$tiles"
+    ;;
+hide)
+    if [ $# -lt 2 ]; then
+        echo "usage: winentries hide <path>" >&2
+        exit 2
+    fi
+    desk_hide
+    held_path "$2"
+    ;;
+show)
+    desk_show
+    ;;
+*)
+    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | show]" >&2
+    exit 2
+    ;;
+esac
