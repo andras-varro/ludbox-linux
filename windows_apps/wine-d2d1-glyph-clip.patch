@@ -1,0 +1,24 @@
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1408,12 +1408,18 @@
+         goto done;
+     }
+ 
+-    d2d_size_set(&bitmap_size, bounds.right - bounds.left, bounds.bottom - bounds.top);
+-    if (!bitmap_size.width || !bitmap_size.height)
++    /* Only the part on the target is rasterized. A zoomed run can exceed the texture size limit, which is
++     * 4096 pixels on some GL drivers, below the d3d11 minimum that d2d otherwise relies on. */
++    bounds.left = max(bounds.left, 0);
++    bounds.top = max(bounds.top, 0);
++    bounds.right = min(bounds.right, (LONG)render_target->pixel_size.width);
++    bounds.bottom = min(bounds.bottom, (LONG)render_target->pixel_size.height);
++    if (bounds.right <= bounds.left || bounds.bottom <= bounds.top)
+     {
+-        /* Empty run, nothing to do. */
++        /* Empty run or off the target, nothing to do. */
+         goto done;
+     }
++    d2d_size_set(&bitmap_size, bounds.right - bounds.left, bounds.bottom - bounds.top);
+ 
+     if (texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+         bitmap_size.width *= 3;

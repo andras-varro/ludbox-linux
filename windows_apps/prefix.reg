@@ -2,8 +2,10 @@ REGEDIT4
 
 ; Prefix defaults for the lab: every program runs in one virtual desktop the size of the panel, black
 ; like the unit's screen while a program starts, and Direct3D reports a fixed amount of video memory
-; (llvmpipe reports system RAM, which older programs misread). I: to L: are CD-ROM drives, and a disc
-; image opened in Wine goes into I: (wincd). chroot-setup.sh imports this file with `wine reg import`.
+; (llvmpipe reports system RAM, which older programs misread). winex11 opens no X input method, because
+; box86's XCreateIC wrapper faults while winex11 holds its window lock (README, Findings). I: to L: are
+; CD-ROM drives, and a disc image opened in Wine goes into I: (wincd). chroot-setup.sh imports this file
+; with `wine reg import`.
 
 [HKEY_LOCAL_MACHINE\Software\Wine\Drives]
 "i:"="cdrom"
@@ -28,3 +30,6 @@ REGEDIT4
 
 [HKEY_CURRENT_USER\Software\Wine\Direct3D]
 "VideoMemorySize"="64"
+
+[HKEY_CURRENT_USER\Software\Wine\X11 Driver]
+"UseXIM"="N"

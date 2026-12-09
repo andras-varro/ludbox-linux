@@ -29,7 +29,7 @@ XDG_APPS=/root/.local/share/applications/wine/Programs
 XDG_ICONS=/root/.local/share/icons/hicolor
 TILE_BG='#2d2d3c'
 # Shortcuts and programs that are not the game: uninstallers, documents, links, set-up and config tools.
-NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|safe mode)([^a-z]|$)'
+NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|documentation|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|safe mode)([^a-z]|$)'
 MAX_NEW=6
 
 LAB=$(cat /ludbox/host-lab 2>/dev/null) || LAB=

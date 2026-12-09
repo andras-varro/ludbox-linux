@@ -1,0 +1,863 @@
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3541,13 +3541,35 @@
+     return S_OK;
+ }
+ 
++/* Miter joins and caps that reach beyond half the stroke width are not taken into account. */
++static HRESULT d2d_geometry_get_widened_bounds(ID2D1Geometry *iface, float stroke_width,
++        const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
++{
++    float dx = stroke_width / 2.0f, dy = stroke_width / 2.0f;
++    HRESULT hr;
++
++    if (FAILED(hr = ID2D1Geometry_GetBounds(iface, transform, bounds)))
++        return hr;
++    if (transform)
++    {
++        dx *= sqrtf(transform->_11 * transform->_11 + transform->_21 * transform->_21);
++        dy *= sqrtf(transform->_12 * transform->_12 + transform->_22 * transform->_22);
++    }
++    bounds->left -= dx;
++    bounds->top -= dy;
++    bounds->right += dx;
++    bounds->bottom += dy;
++
++    return S_OK;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_GetWidenedBounds(ID2D1PathGeometry1 *iface, float stroke_width,
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_get_widened_bounds((ID2D1Geometry *)iface, stroke_width, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_StrokeContainsPoint(ID2D1PathGeometry1 *iface,
+@@ -3800,12 +3822,310 @@
+     return S_OK;
+ }
+ 
++static HRESULT d2d_geometry_tessellate_fill(const struct d2d_geometry *geometry, ID2D1TessellationSink *sink)
++{
++    D2D1_TRIANGLE *triangles;
++    const struct d2d_face *f;
++    size_t i;
++
++    if (!geometry->fill.face_count)
++        return S_OK;
++    if (!(triangles = malloc(geometry->fill.face_count * sizeof(*triangles))))
++        return E_OUTOFMEMORY;
++    for (i = 0; i < geometry->fill.face_count; ++i)
++    {
++        f = &geometry->fill.faces[i];
++        triangles[i].point1 = geometry->fill.vertices[f->v[0]];
++        triangles[i].point2 = geometry->fill.vertices[f->v[1]];
++        triangles[i].point3 = geometry->fill.vertices[f->v[2]];
++    }
++    ID2D1TessellationSink_AddTriangles(sink, triangles, geometry->fill.face_count);
++    free(triangles);
++
++    return S_OK;
++}
++
++/* The flattened figures go through a path geometry, whose triangulation becomes the tessellation. */
++static HRESULT d2d_geometry_tessellate(ID2D1Geometry *iface, ID2D1Factory *factory,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
++{
++    ID2D1GeometrySink *path_sink;
++    ID2D1PathGeometry *path;
++    HRESULT hr;
++
++    if (tolerance <= 0.0f)
++        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
++    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(factory, &path)))
++        return hr;
++    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &path_sink)))
++    {
++        hr = ID2D1Geometry_Simplify(iface, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES, transform, tolerance,
++                (ID2D1SimplifiedGeometrySink *)path_sink);
++        if (SUCCEEDED(hr))
++            hr = ID2D1GeometrySink_Close(path_sink);
++        ID2D1GeometrySink_Release(path_sink);
++    }
++    if (SUCCEEDED(hr))
++        hr = d2d_geometry_tessellate_fill(unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path), sink);
++    ID2D1PathGeometry_Release(path);
++
++    return hr;
++}
++
++struct d2d_widen
++{
++    ID2D1SimplifiedGeometrySink *sink;
++    const D2D1_MATRIX_3X2_F *transform;
++    float hw;
++    float tolerance;
++    float miter_limit;
++    D2D1_LINE_JOIN join;
++    D2D1_CAP_STYLE start_cap;
++    D2D1_CAP_STYLE end_cap;
++};
++
++/* All pieces of a widened outline get the orientation of the rectangle outlines, so the nonzero rule fills
++ * their union. */
++static void d2d_widen_add_polygon(const struct d2d_widen *w, D2D1_POINT_2F *p, unsigned int count)
++{
++    D2D1_POINT_2F tmp;
++    float area = 0.0f;
++    unsigned int i;
++
++    for (i = 0; i < count; ++i)
++    {
++        area += p[i].x * p[(i + 1) % count].y - p[(i + 1) % count].x * p[i].y;
++    }
++    if (area == 0.0f)
++        return;
++    if (area < 0.0f)
++    {
++        for (i = 0; i < count / 2; ++i)
++        {
++            tmp = p[i];
++            p[i] = p[count - 1 - i];
++            p[count - 1 - i] = tmp;
++        }
++    }
++    if (w->transform)
++    {
++        for (i = 0; i < count; ++i)
++        {
++            d2d_point_transform(&p[i], w->transform, p[i].x, p[i].y);
++        }
++    }
++
++    ID2D1SimplifiedGeometrySink_BeginFigure(w->sink, p[0], D2D1_FIGURE_BEGIN_FILLED);
++    ID2D1SimplifiedGeometrySink_AddLines(w->sink, &p[1], count - 1);
++    ID2D1SimplifiedGeometrySink_EndFigure(w->sink, D2D1_FIGURE_END_CLOSED);
++}
++
++static void d2d_widen_add_disc(const struct d2d_widen *w, const D2D1_POINT_2F *c)
++{
++    static const float two_pi = 6.28318531f;
++    D2D1_POINT_2F p[64];
++    unsigned int i, n = 8;
++
++    if (w->tolerance < w->hw)
++        n = min(max((unsigned int)ceilf(two_pi / (2.0f * acosf(1.0f - w->tolerance / w->hw))), 8u), 64u);
++    for (i = 0; i < n; ++i)
++    {
++        d2d_point_set(&p[i], c->x + w->hw * cosf(two_pi * i / n), c->y + w->hw * sinf(two_pi * i / n));
++    }
++    d2d_widen_add_polygon(w, p, n);
++}
++
++/* d0 and d1 are the unit directions of the segments that meet at p. Only the outer side of a turn has a gap
++ * between the two segment quads. */
++static void d2d_widen_add_join(const struct d2d_widen *w, const D2D1_POINT_2F *p,
++        const D2D1_POINT_2F *d0, const D2D1_POINT_2F *d1)
++{
++    const float cross = d0->x * d1->y - d0->y * d1->x, dot = d2d_point_dot(d0, d1);
++    D2D1_POINT_2F q[4];
++    float s;
++
++    if (fabsf(cross) < 1e-4f && dot > 0.0f)
++        return;
++    if (w->join == D2D1_LINE_JOIN_ROUND)
++    {
++        d2d_widen_add_disc(w, p);
++        return;
++    }
++
++    s = cross > 0.0f ? -w->hw : w->hw;
++    q[0] = *p;
++    d2d_point_set(&q[1], p->x - s * d0->y, p->y + s * d0->x);
++    d2d_point_set(&q[3], p->x - s * d1->y, p->y + s * d1->x);
++    if (w->join != D2D1_LINE_JOIN_BEVEL && (1.0f + dot) * w->miter_limit * w->miter_limit >= 2.0f)
++    {
++        d2d_point_set(&q[2], p->x + (q[1].x + q[3].x - 2.0f * p->x) / (1.0f + dot),
++                p->y + (q[1].y + q[3].y - 2.0f * p->y) / (1.0f + dot));
++        d2d_widen_add_polygon(w, q, 4);
++        return;
++    }
++    q[2] = q[3];
++    d2d_widen_add_polygon(w, q, 3);
++}
++
++static void d2d_widen_add_cap(const struct d2d_widen *w, D2D1_CAP_STYLE cap, const D2D1_POINT_2F *p,
++        const D2D1_POINT_2F *d)
++{
++    D2D1_POINT_2F q[3];
++
++    if (cap == D2D1_CAP_STYLE_ROUND)
++    {
++        d2d_widen_add_disc(w, p);
++    }
++    else if (cap == D2D1_CAP_STYLE_TRIANGLE)
++    {
++        d2d_point_set(&q[0], p->x - w->hw * d->y, p->y + w->hw * d->x);
++        d2d_point_set(&q[1], p->x + w->hw * d->x, p->y + w->hw * d->y);
++        d2d_point_set(&q[2], p->x + w->hw * d->y, p->y - w->hw * d->x);
++        d2d_widen_add_polygon(w, q, 3);
++    }
++}
++
++static void d2d_widen_figure(const struct d2d_widen *w, const D2D1_POINT_2F *v, size_t count, BOOL closed)
++{
++    D2D1_POINT_2F *p, d, first_d = {0}, prev_d = {0}, a, b, q[4];
++    size_t i, m = 0, segment_count;
++    float len, ea, eb;
++
++    if (!(p = malloc(count * sizeof(*p))))
++    {
++        ERR("Failed to allocate %Iu points.\n", count);
++        return;
++    }
++    for (i = 0; i < count; ++i)
++    {
++        if (!m || memcmp(&p[m - 1], &v[i], sizeof(*v)))
++            p[m++] = v[i];
++    }
++    if (closed && m > 1 && !memcmp(&p[m - 1], &p[0], sizeof(*p)))
++        --m;
++    if (m < 2)
++    {
++        if (m && !closed && w->start_cap == D2D1_CAP_STYLE_ROUND)
++            d2d_widen_add_disc(w, &p[0]);
++        free(p);
++        return;
++    }
++
++    segment_count = closed ? m : m - 1;
++    for (i = 0; i < segment_count; ++i)
++    {
++        a = p[i];
++        b = p[(i + 1) % m];
++        d2d_point_subtract(&d, &b, &a);
++        len = d2d_point_length(&d);
++        d2d_point_scale(&d, 1.0f / len);
++
++        ea = !closed && !i && w->start_cap == D2D1_CAP_STYLE_SQUARE ? w->hw : 0.0f;
++        eb = !closed && i == segment_count - 1 && w->end_cap == D2D1_CAP_STYLE_SQUARE ? w->hw : 0.0f;
++        d2d_point_set(&q[0], a.x - ea * d.x + w->hw * d.y, a.y - ea * d.y - w->hw * d.x);
++        d2d_point_set(&q[1], b.x + eb * d.x + w->hw * d.y, b.y + eb * d.y - w->hw * d.x);
++        d2d_point_set(&q[2], b.x + eb * d.x - w->hw * d.y, b.y + eb * d.y + w->hw * d.x);
++        d2d_point_set(&q[3], a.x - ea * d.x - w->hw * d.y, a.y - ea * d.y + w->hw * d.x);
++        d2d_widen_add_polygon(w, q, 4);
++
++        if (i)
++            d2d_widen_add_join(w, &a, &prev_d, &d);
++        else
++            first_d = d;
++        prev_d = d;
++    }
++
++    if (closed)
++    {
++        d2d_widen_add_join(w, &p[0], &prev_d, &first_d);
++    }
++    else
++    {
++        d2d_point_scale(&first_d, -1.0f);
++        d2d_widen_add_cap(w, w->start_cap, &p[0], &first_d);
++        d2d_widen_add_cap(w, w->end_cap, &p[m - 1], &prev_d);
++    }
++    free(p);
++}
++
++/* inner maps the source geometry into the space of the stroke, transform maps the widened outline. The
++ * flattened figures are read from the path while it is still open, which skips the intersection and
++ * triangulation of a Close. Dashes are not supported. */
++static HRESULT d2d_geometry_widen(ID2D1Geometry *src, ID2D1Factory *factory, const D2D1_MATRIX_3X2_F *inner,
++        float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
++        ID2D1SimplifiedGeometrySink *sink)
++{
++    const struct d2d_geometry *flat;
++    const struct d2d_figure *figure;
++    ID2D1GeometrySink *path_sink;
++    ID2D1PathGeometry *path;
++    struct d2d_widen w;
++    float scale;
++    HRESULT hr;
++    size_t i;
++
++    if (tolerance <= 0.0f)
++        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
++    if (transform && (scale = sqrtf(fabsf(transform->_11 * transform->_22 - transform->_12 * transform->_21))) > 0.0f)
++        tolerance /= scale;
++
++    w.sink = sink;
++    w.transform = transform;
++    w.hw = stroke_width / 2.0f;
++    w.tolerance = tolerance;
++    w.miter_limit = 10.0f;
++    w.join = D2D1_LINE_JOIN_MITER;
++    w.start_cap = w.end_cap = D2D1_CAP_STYLE_FLAT;
++    if (stroke_style)
++    {
++        w.miter_limit = max(ID2D1StrokeStyle_GetMiterLimit(stroke_style), 1.0f);
++        w.join = ID2D1StrokeStyle_GetLineJoin(stroke_style);
++        w.start_cap = ID2D1StrokeStyle_GetStartCap(stroke_style);
++        w.end_cap = ID2D1StrokeStyle_GetEndCap(stroke_style);
++        if (ID2D1StrokeStyle_GetDashStyle(stroke_style) != D2D1_DASH_STYLE_SOLID)
++            FIXME("Ignoring dash style %#x.\n", ID2D1StrokeStyle_GetDashStyle(stroke_style));
++    }
++
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, D2D1_FILL_MODE_WINDING);
++    if (w.hw <= 0.0f)
++        return S_OK;
++
++    if (FAILED(hr = ID2D1Factory_CreatePathGeometry(factory, &path)))
++        return hr;
++    if (SUCCEEDED(hr = ID2D1PathGeometry_Open(path, &path_sink)))
++    {
++        if (SUCCEEDED(hr = ID2D1Geometry_Simplify(src, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES, inner,
++                tolerance, (ID2D1SimplifiedGeometrySink *)path_sink)))
++        {
++            flat = unsafe_impl_from_ID2D1Geometry((ID2D1Geometry *)path);
++            for (i = 0; i < flat->u.path.figure_count; ++i)
++            {
++                figure = &flat->u.path.figures[i];
++                d2d_widen_figure(&w, figure->vertices, figure->vertex_count,
++                        !!(figure->flags & D2D_FIGURE_FLAG_CLOSED));
++            }
++        }
++        ID2D1GeometrySink_Release(path_sink);
++    }
++    ID2D1PathGeometry_Release(path);
++
++    return hr;
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Tessellate(ID2D1PathGeometry1 *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    if (geometry->u.path.state != D2D_GEOMETRY_STATE_CLOSED)
++        return D2DERR_WRONG_STATE;
++    if ((!transform || !memcmp(transform, &identity, sizeof(identity)))
++            && !geometry->fill.bezier_vertex_count && !geometry->fill.arc_vertex_count)
++        return d2d_geometry_tessellate_fill(geometry, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_CombineWithGeometry(ID2D1PathGeometry1 *iface,
+@@ -3855,10 +4175,13 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1PathGeometry1(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen((ID2D1Geometry *)iface, geometry->factory, NULL, stroke_width, stroke_style,
++            transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_path_geometry_Open(ID2D1PathGeometry1 *iface, ID2D1GeometrySink **sink)
+@@ -4023,19 +4346,38 @@
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_GetBounds(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, transform %p, bounds %p stub!\n", iface, transform, bounds);
++    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
++    const D2D1_ELLIPSE *e = &geometry->u.ellipse.ellipse;
++    D2D1_POINT_2F c = e->point;
++    float dx = e->radiusX, dy = e->radiusY;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
++
++    if (transform)
++    {
++        d2d_point_transform(&c, transform, e->point.x, e->point.y);
++        dx = sqrtf(transform->_11 * transform->_11 * e->radiusX * e->radiusX
++                + transform->_21 * transform->_21 * e->radiusY * e->radiusY);
++        dy = sqrtf(transform->_12 * transform->_12 * e->radiusX * e->radiusX
++                + transform->_22 * transform->_22 * e->radiusY * e->radiusY);
++    }
++
++    bounds->left = c.x - dx;
++    bounds->top = c.y - dy;
++    bounds->right = c.x + dx;
++    bounds->bottom = c.y + dy;
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_GetWidenedBounds(ID2D1EllipseGeometry *iface,
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_get_widened_bounds((ID2D1Geometry *)iface, stroke_width, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_StrokeContainsPoint(ID2D1EllipseGeometry *iface,
+@@ -4066,32 +4408,141 @@
+     return E_NOTIMPL;
+ }
+ 
++/* Clockwise from the top edge like the rectangle outlines, with a cubic Bézier for each corner. */
++static void d2d_rounded_figure_add(const D2D1_RECT_F *rect, float rx, float ry,
++        D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
++        ID2D1SimplifiedGeometrySink *sink)
++{
++    static const float k = 1.0f - 0.55228475f;
++    const float l = rect->left, t = rect->top, r = rect->right, b = rect->bottom;
++    const BOOL hline = r - l > 2.0f * rx, vline = b - t > 2.0f * ry, corners = rx > 0.0f && ry > 0.0f;
++    D2D1_BEZIER_SEGMENT corner;
++    D2D1_POINT_2F p[17], *s;
++    unsigned int i;
++
++    d2d_point_set(&p[0], l + rx, t);
++    d2d_point_set(&p[1], r - rx, t);
++    d2d_point_set(&p[2], r - k * rx, t);
++    d2d_point_set(&p[3], r, t + k * ry);
++    d2d_point_set(&p[4], r, t + ry);
++    d2d_point_set(&p[5], r, b - ry);
++    d2d_point_set(&p[6], r, b - k * ry);
++    d2d_point_set(&p[7], r - k * rx, b);
++    d2d_point_set(&p[8], r - rx, b);
++    d2d_point_set(&p[9], l + rx, b);
++    d2d_point_set(&p[10], l + k * rx, b);
++    d2d_point_set(&p[11], l, b - k * ry);
++    d2d_point_set(&p[12], l, b - ry);
++    d2d_point_set(&p[13], l, t + ry);
++    d2d_point_set(&p[14], l, t + k * ry);
++    d2d_point_set(&p[15], l + k * rx, t);
++    d2d_point_set(&p[16], l + rx, t);
++
++    if (transform)
++    {
++        for (i = 0; i < ARRAY_SIZE(p); ++i)
++        {
++            d2d_point_transform(&p[i], transform, p[i].x, p[i].y);
++        }
++    }
++    if (tolerance <= 0.0f)
++        tolerance = D2D1_DEFAULT_FLATTENING_TOLERANCE;
++
++    ID2D1SimplifiedGeometrySink_BeginFigure(sink, p[0], D2D1_FIGURE_BEGIN_FILLED);
++    for (i = 0; i < 4; ++i)
++    {
++        s = &p[4 * i];
++        if ((i & 1) ? vline : hline)
++            ID2D1SimplifiedGeometrySink_AddLines(sink, &s[1], 1);
++        if (!corners)
++        {
++            if (rx > 0.0f || ry > 0.0f)
++                ID2D1SimplifiedGeometrySink_AddLines(sink, &s[4], 1);
++            continue;
++        }
++        corner.point1 = s[2];
++        corner.point2 = s[3];
++        corner.point3 = s[4];
++        if (option == D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES)
++            d2d_geometry_flatten_cubic(sink, &s[1], &corner, tolerance);
++        else
++            ID2D1SimplifiedGeometrySink_AddBeziers(sink, &corner, 1);
++    }
++    ID2D1SimplifiedGeometrySink_EndFigure(sink, D2D1_FIGURE_END_CLOSED);
++}
++
++static void d2d_ellipse_geometry_add_figure(const D2D1_ELLIPSE *e, D2D1_GEOMETRY_SIMPLIFICATION_OPTION option,
++        const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1SimplifiedGeometrySink *sink)
++{
++    D2D1_RECT_F r;
++
++    r.left = e->point.x - e->radiusX;
++    r.top = e->point.y - e->radiusY;
++    r.right = e->point.x + e->radiusX;
++    r.bottom = e->point.y + e->radiusY;
++    d2d_rounded_figure_add(&r, e->radiusX, e->radiusY, option, transform, tolerance, sink);
++}
++
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Simplify(ID2D1EllipseGeometry *iface,
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, option %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
++
++    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+             iface, option, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, D2D1_FILL_MODE_ALTERNATE);
++    d2d_ellipse_geometry_add_figure(&geometry->u.ellipse.ellipse, option, transform, tolerance, sink);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Tessellate(ID2D1EllipseGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_CombineWithGeometry(ID2D1EllipseGeometry *iface,
+         ID2D1Geometry *geometry, D2D1_COMBINE_MODE combine_mode, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *ellipse = impl_from_ID2D1EllipseGeometry(iface);
++    D2D1_FILL_MODE fill_mode;
++    HRESULT hr;
++
++    /* Both outlines in one sink, and the fill rule yields the combined area: alternate for xor, nonzero for the
++     * union of figures that run in the same direction, as the closed shapes of this file do. The outline of a
++     * union keeps the inner edges. */
++    if (combine_mode == D2D1_COMBINE_MODE_UNION)
++        fill_mode = D2D1_FILL_MODE_WINDING;
++    else if (combine_mode == D2D1_COMBINE_MODE_XOR)
++        fill_mode = D2D1_FILL_MODE_ALTERNATE;
++    else
++    {
++        FIXME("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++                iface, geometry, combine_mode, transform, tolerance, sink);
++        return E_NOTIMPL;
++    }
++
++    TRACE("iface %p, geometry %p, combine_mode %#x, transform %p, tolerance %.8e, sink %p.\n",
+             iface, geometry, combine_mode, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, fill_mode);
++    d2d_ellipse_geometry_add_figure(&ellipse->u.ellipse.ellipse, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,
++            NULL, tolerance, sink);
++    if (FAILED(hr = ID2D1Geometry_Simplify(geometry, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES,
++            transform, tolerance, sink)))
++        return hr;
++    /* The sink of a path geometry takes the last fill mode, which the simplified input has overwritten. */
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, fill_mode);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_ellipse_geometry_Outline(ID2D1EllipseGeometry *iface,
+@@ -4132,10 +4583,13 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1EllipseGeometry(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen((ID2D1Geometry *)iface, geometry->factory, NULL, stroke_width, stroke_style,
++            transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_ellipse_geometry_GetEllipse(ID2D1EllipseGeometry *iface, D2D1_ELLIPSE *ellipse)
+@@ -4329,10 +4783,10 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_get_widened_bounds((ID2D1Geometry *)iface, stroke_width, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_StrokeContainsPoint(ID2D1RectangleGeometry *iface,
+@@ -4485,9 +4939,11 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_Tessellate(ID2D1RectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rectangle_geometry_CombineWithGeometry(ID2D1RectangleGeometry *iface,
+@@ -4538,10 +4994,13 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1RectangleGeometry(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen((ID2D1Geometry *)iface, geometry->factory, NULL, stroke_width, stroke_style,
++            transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rectangle_geometry_GetRect(ID2D1RectangleGeometry *iface, D2D1_RECT_F *rect)
+@@ -4712,19 +5171,44 @@
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetBounds(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, transform %p, bounds %p stub!\n", iface, transform, bounds);
++    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
++    const D2D1_RECT_F *rect = &geometry->u.rounded_rectangle.rounded_rect.rect;
++    D2D1_POINT_2F p;
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, bounds %p.\n", iface, transform, bounds);
++
++    if (!transform)
++    {
++        *bounds = *rect;
++        return S_OK;
++    }
++
++    /* The corners of the enclosing rectangle bound the rounded corners as well. */
++    bounds->left = FLT_MAX;
++    bounds->top = FLT_MAX;
++    bounds->right = -FLT_MAX;
++    bounds->bottom = -FLT_MAX;
++
++    d2d_point_transform(&p, transform, rect->left, rect->top);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, rect->left, rect->bottom);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, rect->right, rect->bottom);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, rect->right, rect->top);
++    d2d_rect_expand(bounds, &p);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetWidenedBounds(ID2D1RoundedRectangleGeometry *iface,
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_get_widened_bounds((ID2D1Geometry *)iface, stroke_width, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_StrokeContainsPoint(
+@@ -4760,18 +5244,29 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, option %#x, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
++    const D2D1_ROUNDED_RECT *rr = &geometry->u.rounded_rectangle.rounded_rect;
++    float rx, ry;
++
++    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+             iface, option, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    rx = min(max(rr->radiusX, 0.0f), (rr->rect.right - rr->rect.left) / 2.0f);
++    ry = min(max(rr->radiusY, 0.0f), (rr->rect.bottom - rr->rect.top) / 2.0f);
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, D2D1_FILL_MODE_ALTERNATE);
++    d2d_rounded_figure_add(&rr->rect, rx, ry, option, transform, tolerance, sink);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_Tessellate(ID2D1RoundedRectangleGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_CombineWithGeometry(
+@@ -4822,10 +5317,13 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1RoundedRectangleGeometry(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen((ID2D1Geometry *)iface, geometry->factory, NULL, stroke_width, stroke_style,
++            transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_rounded_rectangle_geometry_GetRoundedRect(ID2D1RoundedRectangleGeometry *iface,
+@@ -5035,10 +5533,45 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
++    D2D1_POINT_2F p;
++    D2D1_RECT_F r;
++    HRESULT hr;
++    float w;
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    /* The stroke of a transformed geometry is not scaled by its own transform. Miter joins and caps beyond half
++     * the stroke width are not taken into account. */
++    if (FAILED(hr = ID2D1Geometry_GetBounds(geometry->u.transformed.src_geometry, &geometry->transform, &r)))
++        return hr;
++    w = stroke_width / 2.0f;
++    r.left -= w;
++    r.top -= w;
++    r.right += w;
++    r.bottom += w;
++
++    if (!transform)
++    {
++        *bounds = r;
++        return S_OK;
++    }
++
++    bounds->left = FLT_MAX;
++    bounds->top = FLT_MAX;
++    bounds->right = -FLT_MAX;
++    bounds->bottom = -FLT_MAX;
++    d2d_point_transform(&p, transform, r.left, r.top);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, r.left, r.bottom);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, r.right, r.bottom);
++    d2d_rect_expand(bounds, &p);
++    d2d_point_transform(&p, transform, r.right, r.top);
++    d2d_rect_expand(bounds, &p);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_StrokeContainsPoint(ID2D1TransformedGeometry *iface,
+@@ -5108,9 +5641,11 @@
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_Tessellate(ID2D1TransformedGeometry *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_transformed_geometry_CombineWithGeometry(ID2D1TransformedGeometry *iface,
+@@ -5161,10 +5696,13 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1TransformedGeometry(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen(geometry->u.transformed.src_geometry, geometry->factory, &geometry->transform,
++            stroke_width, stroke_style, transform, tolerance, sink);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_transformed_geometry_GetSourceGeometry(ID2D1TransformedGeometry *iface,
+@@ -5320,10 +5858,10 @@
+         float stroke_width, ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform,
+         float tolerance, D2D1_RECT_F *bounds)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p stub!\n",
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, bounds %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, bounds);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_get_widened_bounds((ID2D1Geometry *)iface, stroke_width, transform, bounds);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_StrokeContainsPoint(ID2D1GeometryGroup *iface,
+@@ -5358,18 +5896,33 @@
+         D2D1_GEOMETRY_SIMPLIFICATION_OPTION option, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, option %#x, transform %p, tolerance %.8e, sink %p stub!.\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1GeometryGroup(iface);
++    HRESULT hr;
++    UINT32 i;
++
++    TRACE("iface %p, option %#x, transform %p, tolerance %.8e, sink %p.\n",
+             iface, option, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    for (i = 0; i < geometry->u.group.geometry_count; ++i)
++    {
++        if (FAILED(hr = ID2D1Geometry_Simplify(geometry->u.group.src_geometries[i],
++                option, transform, tolerance, sink)))
++            return hr;
++    }
++    /* Each member sets its own fill mode on the sink. */
++    ID2D1SimplifiedGeometrySink_SetFillMode(sink, geometry->u.group.fill_mode);
++
++    return S_OK;
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_Tessellate(ID2D1GeometryGroup *iface,
+         const D2D1_MATRIX_3X2_F *transform, float tolerance, ID2D1TessellationSink *sink)
+ {
+-    FIXME("iface %p, transform %p, tolerance %.8e, sink %p stub!\n", iface, transform, tolerance, sink);
++    struct d2d_geometry *geometry = impl_from_ID2D1GeometryGroup(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, transform %p, tolerance %.8e, sink %p.\n", iface, transform, tolerance, sink);
++
++    return d2d_geometry_tessellate((ID2D1Geometry *)iface, geometry->factory, transform, tolerance, sink);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_geometry_group_CombineWithGeometry(ID2D1GeometryGroup *iface,
+@@ -5420,10 +5973,13 @@
+         ID2D1StrokeStyle *stroke_style, const D2D1_MATRIX_3X2_F *transform, float tolerance,
+         ID2D1SimplifiedGeometrySink *sink)
+ {
+-    FIXME("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p stub!\n",
++    struct d2d_geometry *geometry = impl_from_ID2D1GeometryGroup(iface);
++
++    TRACE("iface %p, stroke_width %.8e, stroke_style %p, transform %p, tolerance %.8e, sink %p.\n",
+             iface, stroke_width, stroke_style, transform, tolerance, sink);
+ 
+-    return E_NOTIMPL;
++    return d2d_geometry_widen((ID2D1Geometry *)iface, geometry->factory, NULL, stroke_width, stroke_style,
++            transform, tolerance, sink);
+ }
+ 
+ static D2D1_FILL_MODE STDMETHODCALLTYPE d2d_geometry_group_GetFillMode(ID2D1GeometryGroup *iface)
