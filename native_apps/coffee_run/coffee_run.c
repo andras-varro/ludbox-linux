@@ -148,9 +148,22 @@ static void bfs_field(int16_t f[CR_H][CR_W], int sx, int sy) {
     }
 }
 
+/* Easing: the first levels are a warm-up. Espresso lasts longer, chasers move slower and
+ * leave the pen later; from level 4 the original tuning applies. */
 static int fright_ms(void) {
-    int v = 6500 - (level - 1) * 300;
+    int v = 9000 - (level - 1) * 800;
     return v < 3000 ? 3000 : v;
+}
+
+/* chaser tiles/s x1000 at 100 % speed; the courier runs at 1536 */
+static int chaser_tps(void) {
+    static const int t[4] = { 1150, 1250, 1350, 1400 };
+    return t[(level > 4 ? 4 : level) - 1];
+}
+
+/* pen release delay scale in percent */
+static uint32_t release_scale(void) {
+    return level == 1 ? 200 : level == 2 ? 150 : 100;
 }
 
 static int speed_pct(void) {
@@ -171,7 +184,7 @@ static void reset_positions(void) {
         chaser[i].e.prog = 0;
         chaser[i].mode = i == 0 ? M_RUN : M_PEN;
         chaser[i].fright = false;
-        chaser[i].release_ms = rel[i];
+        chaser[i].release_ms = rel[i] * release_scale() / 100;
     }
     game_ms = 0;
     fright_until = 0;
@@ -391,7 +404,7 @@ static void update_game(uint32_t dt) {
         eat_at_player();
         for (int i = 0; i < CR_CH_COUNT; i++) {
             Chaser *c = &chaser[i];
-            int tps = c->mode == M_EYES ? 3200 : c->fright ? 900 : (c->mode == M_PEN ? 700 : 1400 * pct / 100);
+            int tps = c->mode == M_EYES ? 3200 : c->fright ? 900 : (c->mode == M_PEN ? 700 : chaser_tps() * pct / 100);
             if (c->mode == M_OUT) tps = 1000;
             ent_move(&c->e, (int)(step * (uint32_t)tps / 1000), c);
         }
