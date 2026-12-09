@@ -44,6 +44,11 @@ int  video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw,
 const char *video_resolve(const char *name, int omap_present);
 /* Creates the folder and any missing parents (mkdir -p). 0 when it is now a directory, else -1 with errno set. */
 int  retro_ensure_dir(const char *path);
+/* retro_unzip.c: a zip content file unpacked for a core that loads from memory. retro_ext_in_list: 1 when
+ * the name's extension is a token of the core's '|' list, case-insensitive, and never "zip". retro_unzip:
+ * unpacks `zip` into /tmp/retro-unzip and writes the path of the first matching file to out; -1 on failure. */
+int  retro_ext_in_list(const char *name, const char *exts);
+int  retro_unzip(const char *zip, const char *exts, char *out, size_t outsz);
 int  fb0_open(void);       /* shared: fd of /dev/fb0, 16bpp 2-page mode */
 void fb0_restore(void);
 void vsync_guard(double pan_time);   /* returns once a vsync happened after pan_time */

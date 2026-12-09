@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -265,6 +266,17 @@ __attribute__((noinline)) static void run_core(void (*f)(void))
                        "d24", "d25", "d26", "d27", "d28", "d29", "d30", "d31");
 }
 
+/* 1 if the core's '|'-separated extension list names zip itself */
+static int exts_list_zip(const char *exts)
+{
+    for (const char *p = exts; p && *p; ) {
+        const char *e = strchr(p, '|'); size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n == 3 && !strncasecmp(p, "zip", 3)) return 1;
+        p = e ? e + 1 : p + n;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *vname = getenv("RETRO_VIDEO");
@@ -323,7 +335,8 @@ int main(int argc, char **argv)
     set_poll(poll_cb); set_state(in_state);
     init();
     struct sysinfo_ si; memset(&si, 0, sizeof si); get_info(&si);
-    fprintf(stderr, "retro: core %s %s\n", si.name, si.version);
+    fprintf(stderr, "retro: core %s %s (exts %s, fullpath %d, block_extract %d)\n", si.name, si.version,
+            si.exts ? si.exts : "-", si.need_fullpath, si.block_extract);
 
     struct gameinfo gi, *gp = NULL; void *buf = NULL;
     if (!strcmp(content, "-") && !no_game_ok) {
@@ -340,8 +353,21 @@ int main(int argc, char **argv)
             fprintf(stderr, "retro: starting %s\n", gpath);
         } else snprintf(gpath, sizeof gpath, "%s", content);
         memset(&gi, 0, sizeof gi); gi.path = gpath;
-        FILE *f = fopen(content, "rb");
-        if (!f && !si.need_fullpath) { perror(content); vb->close(); return 1; }
+        /* A core that neither sets block_extract nor lists zip among its extensions expects the frontend to
+         * unpack archives, as libretro frontends do, whether it loads by path or from memory; fceumm given
+         * a zip fails "Not an iNES file". The extracted file is loaded instead, while content still names
+         * the save file. A core that lists zip (DOSBox Pure, picodrive) gets the archive itself. */
+        static char xpath[600];
+        const char *src = content;
+        const char *zext = strrchr(content, '.');
+        if (!si.block_extract && zext && !strcasecmp(zext, ".zip") && !exts_list_zip(si.exts)
+            && retro_unzip(content, si.exts, xpath, sizeof xpath) == 0) {
+            const char *xb = strrchr(xpath, '/');
+            fprintf(stderr, "retro: extracted %s from zip\n", xb ? xb + 1 : xpath);
+            src = xpath; gi.path = xpath;
+        }
+        FILE *f = fopen(src, "rb");
+        if (!f && !si.need_fullpath) { perror(src); vb->close(); return 1; }
         if (f) {
             fseek(f, 0, SEEK_END); gi.size = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
             if (!si.need_fullpath) { buf = malloc(gi.size); if (!buf || fread(buf, 1, gi.size, f) != gi.size) return 1; gi.data = buf; }
