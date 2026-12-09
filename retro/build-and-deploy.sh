@@ -17,7 +17,7 @@
 #     <ip>          unit IPv4 address; deploys as root over SSH key auth
 #     --no-build    skip the build; deploy what is already in the out dir
 #     --no-pgo      build vice plain -O2 even if a profile exists (see pgo-vice.sh)
-#     core ...      build only these (default: all). Ids: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200
+#     core ...      build only these (default: all). Ids: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp
 #     --bundle <dir>  build (unless --no-build), then stage the shipped cores, their .sys files and
 #                   their system-dir files under <dir>/root/ with a declared-mode manifest, for
 #                   release.sh and rootfs/commission-offline.sh. No device, no SSH. Leaves out
@@ -73,7 +73,7 @@ Usage: retro/build-and-deploy.sh <ip> [--no-build] [--no-pgo] [core ...]
                 (default ~/retro-build/out, or $RETRO_OUT).
   --no-pgo      Build vice plain -O2 even if a PGO profile exists (retro/pgo-vice.sh).
   core ...      Build only these cores (default: all). Ids: ep128emu-core fuse
-                fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200. Not allowed with --no-build.
+                fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp. Not allowed with --no-build.
 
   --bundle <dir>  Stage the shipped cores, their .sys files and system-dir files under
                 <dir>/root/ with a declared-mode manifest (what release.sh and

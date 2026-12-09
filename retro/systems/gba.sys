@@ -1,0 +1,5 @@
+# Retro station system definition; keys: name core exts opts roms video (see native_apps/retro_picker/retro_picker.c)
+name=Game Boy Advance
+core=gpsp_libretro.so
+exts=gba,agb
+video=overlay

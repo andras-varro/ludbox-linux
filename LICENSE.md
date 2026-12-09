@@ -144,7 +144,9 @@ taken as GPL-2.0-or-later, by assumption (operator, 2026-10-29).** **a5200 (pin 
 GPL v2, file headers say "or any later version") **and embeds the AltirraOS 5200 OS ROM** (`emu/altirra_5200_os.c`, notice: "Copyright (C)
 2008-2010 Avery Lee. Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided
 the copyright notice and this notice are preserved. This file is offered as-is, without any warranty."); Altirra's own licence file was not
-read, and Atari's BIOS is not shipped. The uae4arm repository has no `COPYING`; 27 of its
+read, and Atari's BIOS is not shipped. **gpSP (pin `5819380`) is GPL-2.0-or-later** (`COPYING` is GPL v2, `main.c:5-8` says "or (at your option)
+any later version", `arm/arm_codegen.h` is MIT) **and embeds an open replacement GBA BIOS** (`bios/open_gba_bios.bin`, by Normmatt and the VBA-M team,
+"distributed under the GPL2 license", `bios/README.md`), so the core ships under GPL-2.0; Nintendo's BIOS is not shipped. The uae4arm repository has no `COPYING`; 27 of its
 source files at `26f444f` carry the GPL-2.0-or-later header (measured by grep) and the rest carry UAE copyright
 lines with no grant, which we read as parts of the same GPL work. Its bundled `capsimg` (non-commercial,
 "not free software") is not built: the build passes `CAPS=` empty. **Fuse embeds the Spectrum 48/128 ROMs, whose

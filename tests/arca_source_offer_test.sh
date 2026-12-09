@@ -286,7 +286,7 @@ expect "G2 a shipped core missing from the offer fails (negative control)" 1 "$(
 rm -rf "$T/o" "$T/o.repo"; retro_offer "$T/o"; sed -i 's|^\(retro-zz-core-commit.*content:retro/build-cores.sh:\)\[zz-core\]=|\1[nope]=|' "$T/o/SOURCES.csv"
 expect "G3 a core whose pin the build table does not hold fails" 1 "$(run "$T/o")" "retro-zz-core-commit"
 n="$(retro_shipped_cores "$REPO_DIR" | wc -l)"
-if [ "$n" = 10 ]; then ok "G4 the real tree ships 10 cores"; else bad "G4 retro_shipped_cores found $n cores, not 10"; fi
+if [ "$n" = 11 ]; then ok "G4 the real tree ships 11 cores"; else bad "G4 retro_shipped_cores found $n cores, not 11"; fi
 miss=0
 while IFS=$'\t' read -r cid cso _ _; do
     grep -q -P "^\*/$cso\tretro-$cid\$" "$REPO_DIR/rootfs/source-map.tsv" || { miss=$((miss+1)); echo "no map row: $cid"; }

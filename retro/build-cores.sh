@@ -12,7 +12,7 @@
 #   retro/build-cores.sh [--out DIR] [--work DIR] [--pgo-gen|--no-pgo] [core ...]
 #     --out DIR   output directory for the stripped .so files (default ~/retro-build/out)
 #     --work DIR  clone/build area, one subdirectory per core (default ~/retro-build)
-#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 mupen64plus-next (default: all but the GPU cores)
+#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next (default: all but the GPU cores)
 #     --except ID leave this core out of the default (all) selection; repeatable
 #   The GPU cores (mupen64plus-next) build only by name, against the Raspberry Pi 4 GPU stack in
 #   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds both.
@@ -29,7 +29,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # ── Table: core key, upstream URL, pinned commit, extra make args, output .so ──
-CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 mupen64plus-next)
+CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next)
 GPU_CORES=(mupen64plus-next)
 
 declare -A CORE_URL=(
@@ -46,6 +46,7 @@ declare -A CORE_URL=(
     [dosbox-pure]=https://codeberg.org/schelling/dosbox-pure
     [picodrive]=https://github.com/libretro/picodrive
     [a5200]=https://github.com/libretro/a5200
+    [gpsp]=https://github.com/libretro/gpsp
     [mupen64plus-next]=https://github.com/libretro/mupen64plus-libretro-nx
 )
 declare -A CORE_COMMIT=(
@@ -62,6 +63,7 @@ declare -A CORE_COMMIT=(
     [dosbox-pure]=d9c1356a6376fc35bd9a900b46c4666b3f4500e6
     [picodrive]=1890c2932234c9d30f4cd3851d02228baae8f09e
     [a5200]=40c6f2f1ad4a3145b328d5baaf010fae6c7e752b
+    [gpsp]=5819380c2ffb0900219d700a382ee68c464ebb99
     [mupen64plus-next]=8623e490a8773fcb6c10f424cebbdb0ac44e88ea
 )
 # Extra make variables beyond platform=unix and the toolchain.
@@ -79,6 +81,7 @@ declare -A CORE_MAKE_EXTRA=(
     [dosbox-pure]="STRIPCMD=true"
     [picodrive]="-f Makefile.libretro platform=armv-neon-softfloat-armasm"   # ARM asm cores (Cyclone 68K, DrZ80, SVP/SH2 DRC); the platform name carries no -mcpu, so our -march=armv7-a is not contradicted
     [a5200]=""
+    [gpsp]="platform=armv-softfloat"   # the Makefile's generic 32-bit ARM platform (ARM dynarec, -marm, no -mcpu); under platform=unix it picks the build host's x86 dynarec
     [mupen64plus-next]="ARCH=arm WITH_DYNAREC=arm HAVE_NEON=1 FORCE_GLES3=1 CPUFLAGS=-marm"   # GLideN64 on OpenGL ES 3, so Pi 4/400 only (n64.sys requires=gles3); the ARM dynarec runs in ARM state; its armv platforms add a -mcpu, so plain unix
 )
 declare -A CORE_SO=(
@@ -95,6 +98,7 @@ declare -A CORE_SO=(
     [dosbox-pure]=dosbox_pure_libretro.so
     [picodrive]=picodrive_libretro.so
     [a5200]=a5200_libretro.so
+    [gpsp]=gpsp_libretro.so
     [mupen64plus-next]=mupen64plus_next_libretro.so
 )
 
