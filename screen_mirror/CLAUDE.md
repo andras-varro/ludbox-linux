@@ -147,7 +147,9 @@ that key and restarts the service) makes a viewer's keyboard and mouse act on th
 ## noVNC
 
 `fetch-novnc.sh` downloads the pinned release, checks its sha256, unpacks it into the gitignored `www/`
-(without tests and docs) and adds the tracked `index.vnc` and `relative-mouse.js`. It writes the sha256 of
+(without tests and docs) and adds the tracked `index.vnc` and `relative-mouse.js`. It strips the SVGs'
+`inkscape:export-filename` (a path on the noVNC author's machine, which the release leak gate
+refuses) and fails when any `/home/` path is left. It writes the sha256 of
 itself followed by `relative-mouse.js` to `www/.fetch-id`, which `build-and-deploy.sh` compares with the
 current pair to decide whether to fetch again.
 

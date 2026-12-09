@@ -69,6 +69,15 @@ if [ "$(grep -c 'src="relative-mouse.js"' "$WORK/x/vnc.html")" != 1 ]; then
 fi
 
 rm -rf "$WORK/x/tests" "$WORK/x/docs" "$WORK/x/.github" "$WORK/x/po" "$WORK/x/snap" "$WORK/x/utils"
+
+# The app/images SVGs carry Inkscape's export-filename, a path on the noVNC author's machine.
+# It does nothing in a browser, and the release leak gate refuses any /home/<user> path in a
+# bundle, so it is removed, and the fetch fails if any /home/ path is left anywhere.
+find "$WORK/x" -name '*.svg' -exec sed -i -E 's/[[:space:]]*inkscape:export-filename="[^"]*"//' {} +
+if grep -rlaE '/home/[A-Za-z0-9._-]+' "$WORK/x" >&2; then
+    echo "fetch-novnc: the files above still hold a /home/ path" >&2
+    exit 1
+fi
 cp "$HERE/index.vnc" "$HERE/relative-mouse.js" "$WORK/x/"
 rm -rf "$WWW"
 cat "$HERE/fetch-novnc.sh" "$HERE/relative-mouse.js" | sha256sum | cut -d' ' -f1 > "$WORK/x/.fetch-id"

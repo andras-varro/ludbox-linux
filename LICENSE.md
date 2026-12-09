@@ -67,6 +67,7 @@ repository that is not free for any use**, so read them before packaging a relea
 
 | File | Licence | What it is |
 |---|---|---|
+| `windows_apps/box86-*.patch`, `wine-ddraw-popup-windows.patch`, `virtualgl-async-readback.patch` | the patched project's: box86 **MIT**, Wine **LGPL-2.1-or-later**, VirtualGL wxWindows Library Licence **[unverified]** | Patches that `windows_apps/chroot-setup.sh` applies on the unit. The Windows lab is in no release bundle or card image, so no binary of it is distributed; bundling it would bring the source duty for Wine and every Debian package in it. |
 | `scummvm-arca/vkeybd_arca.zip` | **GPL-3.0-or-later** | A 2× scaled derivative of ScummVM's own `vkeybd_small.zip` virtual-keyboard pack, produced by the committed `make_vkeybd_scaled.py`. Derived from ScummVM, so it carries ScummVM's licence, not this project's. |
 | `kernel/patches/*.patch` | **GPL-2.0-only** | Patches to Linux 7.3.4 source, authored in this project. A patch is a derivative of the file it edits, so it carries the kernel's licence, not this project's. They apply to the **kernel image** and, through its tree, to the modules `build-image.sh` installs; the 4.14 module recipes (`kernel/patches-modules/`) are separate. |
 | `kernel/drivers/*/` | **GPL-2.0-only** | Out-of-tree kernel drivers; `cy8ctmg120_ts.c` is adapted from the kernel's `drivers/input/touchscreen/cy8ctmg110_ts.c`, so it carries the kernel's licence, not this project's. |
@@ -117,6 +118,7 @@ actually pin, because "current upstream" is not a fact anyone can check later.
 |---|---|---|---|
 | ScummVM | commit `eaccc4614e88476f73293dd3ad033ffc76c37ab8`, pinned in `scummvm-arca/upstream-commit` (the build refuses any other HEAD) | **GPL-3.0-or-later** | `setup-build-env.sh --scummvm` clones and checks it out into `scummvm/` (gitignored); `scummvm-arca/build-and-deploy.sh` builds it |
 | LibVNCServer / LibVNCClient | 0.9.14 (sha256-pinned tarball) | **GPL-2.0-or-later** | `vnc_client/build-deps.sh` |
+| noVNC | 1.7.0 (sha256-pinned tarball) | **MPL-2.0** core and `app/*.js`; HTML and CSS BSD-2-Clause; font SIL OFL 1.1; `app/images/` CC-BY-SA 3.0 (its `LICENSE.txt`) | `screen_mirror/fetch-novnc.sh`, which changes `app/ui.js`, `vnc.html` and the SVGs (its comments say how) |
 | libjpeg-turbo | 2.1.5.1 (sha256-pinned tarball) | IJG · BSD-3-Clause · zlib | `vnc_client/build-deps.sh` |
 | zlib | 1.2.13 (`vnc_client`), 1.3.1 (ScummVM), both sha256-pinned | zlib licence | both build scripts |
 | libpng | 1.6.43 (sha256-pinned tarball) | PNG Reference Library License v2 | `scummvm-arca/build-and-deploy.sh` |
@@ -226,6 +228,8 @@ release published from it is available**, because the offer is honoured for the 
 | `scummvm` | **GPL-3.0-or-later** | Corresponding source: upstream ScummVM plus `scummvm-arca/backend-files/`. Written offer in `NOTICE`. |
 | `scummremastered.zip`, `gui-icons.dat` | **GPL-3.0-or-later** | ScummVM's own theme and GUI data, staged verbatim from the ScummVM tree. Same offer. |
 | `vkeybd_arca.zip` | **GPL-3.0-or-later** | Derivative of ScummVM's `vkeybd_small.zip` (see above). Same offer. |
+| `arca_mirror` | **GPL-2.0-or-later** | Links LibVNCServer statically. Corresponding source: LibVNCServer 0.9.14, zlib, libjpeg-turbo, plus `screen_mirror/` in this repository. |
+| `/opt/screen_mirror/www` (noVNC) | MPL-2.0 and the per-file licences above | Its `LICENSE.txt` is installed beside it. The changed MPL file (`app/ui.js`) ships as source, and `NOTICE` names the upstream tarball and the changes. |
 | `vnc_client` | **GPL-2.0-or-later** | Links LibVNCClient. Corresponding source: LibVNCServer 0.9.14, zlib, libjpeg-turbo, plus this repository. |
 | `xpad.ko`, `joydev.ko`, `ff-memless.ko`, `usb-storage.ko`, the USB audio modules | **GPL-2.0-only** | Kernel modules. ⚠️ **Written source offer required**, and it is in `NOTICE`: unmodified upstream Linux 7.3.4 from kernel.org, plus `kernel/patches/` and `kernel/config-7.3.4`. They are in-tree drivers built by `kernel/build-image.sh`. |
 | `bluetoothd`, `bluetoothctl`, `libbluetooth.so.3` | **GPL-2.0-or-later** | BlueZ 5.66. Written offer in `NOTICE`: the upstream tarball plus `bluetooth/build-bluez.sh`. They link the device's own glib, dbus and readline dynamically. |

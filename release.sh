@@ -804,23 +804,27 @@ screen_mirror
 libjpeg-turbo 2.1.5.1 (IJG / BSD-3-Clause) statically; the corresponding source is the
 unmodified upstream releases named in `vnc_client/build-deps.sh`, with `screen_mirror/` in
 this project's repository.  The web viewer in /opt/screen_mirror/www is noVNC 1.7.0, whose
-core is MPL-2.0 and whose HTML, CSS and image files carry more permissive licences; its
-`LICENSE.txt` is installed beside it.  `app/ui.js` carries one change, applied by
-`screen_mirror/fetch-novnc.sh`.  Source:
+core is MPL-2.0, whose HTML and CSS are BSD-2-Clause, whose font is SIL OFL 1.1 and whose
+images are CC-BY-SA 3.0; its `LICENSE.txt` (the per-file list) is installed beside it.
+`screen_mirror/fetch-novnc.sh` changes it in three places: one line in `app/ui.js`, one
+script tag in `vnc.html` (which loads this project's `relative-mouse.js`) and the removal of
+an Inkscape export path from the SVG images.  Source:
 
     https://github.com/novnc/noVNC/archive/refs/tags/v1.7.0.tar.gz
 
 retro
 -----
 The libretro cores in /home/root/data/retro/cores are third-party emulators, each under
-its own licence: FCEUmm, PCSX-ReARMed, uae4arm and DOSBox Pure under the GPL (version 2
-or later, or 2 only for FCEUmm and PCSX-ReARMed); the AROS Kickstart replacement inside
-uae4arm under the AROS Public License; MAME 2003-Plus (classic MAME non-commercial
+its own licence: FCEUmm, PCSX-ReARMed, uae4arm, DOSBox Pure, a5200 and gpSP under the GPL
+(version 2 or later, or 2 only for FCEUmm and PCSX-ReARMed); the AROS Kickstart replacement inside
+uae4arm under the AROS Public License; the open replacement GBA BIOS inside gpSP under the
+GPL 2; the AltirraOS 5200 ROM inside a5200 under its author's royalty-free copying notice;
+MAME 2003-Plus (classic MAME non-commercial
 licence), snes9x2002 (Snes9x non-commercial licence) and PicoDrive (non-commercial
 licence) for non-commercial use only.  The pinned upstream commits and the licence file
 read for each are listed in `retro/README.md`, and the build recipe is
 `retro/build-cores.sh`, which together with the patches in `retro/patches/` is the
-corresponding source for the GPL cores.  No game, BIOS or ROM image is included.  The
+corresponding source for the GPL cores.  No game, and no console maker's BIOS or ROM image, is included.  The
 Enterprise, ZX Spectrum and Commodore 64 cores embed ROMs without a redistribution grant
 and are deliberately NOT part of this bundle (`retro/README.md`, "Cores not in the image").
 
