@@ -1,0 +1,25 @@
+diff --git a/engines/mm/shared/utils/engine_data.cpp b/engines/mm/shared/utils/engine_data.cpp
+index 87a8e4155b1..e1353060d9a 100644
+--- a/engines/mm/shared/utils/engine_data.cpp
++++ b/engines/mm/shared/utils/engine_data.cpp
+@@ -184,14 +184,18 @@ bool DataArchive::hasFile(const Common::Path &path) const {
+ 
+ int DataArchive::listMembers(Common::ArchiveMemberList &list) const {
+ 	Common::ArchiveMemberList innerList;
+-	int result = _zip->listMembers(innerList);
++	_zip->listMembers(innerList);
++	int result = 0;
+ 
+-	// Modify the results to change the filename
++	// Only this game's subfolder; members of the other games' folders have no public name
+ 	for (Common::ArchiveMemberList::iterator it = innerList.begin();
+ 		it != innerList.end(); ++it) {
++		if (!(*it)->getName().hasPrefixIgnoreCase(_innerfolder))
++			continue;
+ 		Common::ArchiveMemberPtr member = Common::ArchiveMemberPtr(
+ 			new DataArchiveMember(*it, _innerfolder, _publicFolder));
+ 		list.push_back(member);
++		result++;
+ 	}
+ 
+ 	return result;

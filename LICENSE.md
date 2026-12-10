@@ -68,6 +68,7 @@ repository that is not free for any use**, so read them before packaging a relea
 | File | Licence | What it is |
 |---|---|---|
 | `scummvm-arca/vkeybd_arca.zip` | **GPL-3.0-or-later** | A 2× scaled derivative of ScummVM's own `vkeybd_small.zip` virtual-keyboard pack, produced by the committed `make_vkeybd_scaled.py`. Derived from ScummVM, so it carries ScummVM's licence, not this project's. |
+| `scummvm-arca/backend-files/*.patch` | **GPL-3.0-or-later** | Patches to ScummVM source at the pinned commit (`configure`, engine fixes), authored in this project. A patch is a derivative of the file it edits, so it carries ScummVM's licence. |
 | `kernel/patches/*.patch` | **GPL-2.0-only** | Patches to Linux 7.3.4 source, authored in this project. A patch is a derivative of the file it edits, so it carries the kernel's licence, not this project's. They apply to the **kernel image** and, through its tree, to the modules `build-image.sh` installs; the 4.14 module recipes (`kernel/patches-modules/`) are separate. |
 | `kernel/drivers/*/` | **GPL-2.0-only** | Out-of-tree kernel drivers; `cy8ctmg120_ts.c` is adapted from the kernel's `drivers/input/touchscreen/cy8ctmg110_ts.c`, so it carries the kernel's licence, not this project's. |
 | `uboot/rw20-board.patch` | **GPL-2.0-or-later** (the `.dts` hunk is **GPL-2.0-only**, per its SPDX line) | Adds board `rw20` to U-Boot v2026.10, authored in this project. A patch is a derivative of the tree it edits, so it carries U-Boot's licence, not this project's. `uboot/BUILD.md` beside it is our own documentation. |
