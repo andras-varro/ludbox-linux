@@ -375,13 +375,15 @@ config_ok() {
     for l in arm_64bit=0 enable_uart=1; do
         grep -qx "$l" "$1" || return 1
     done
-    [ "$(grep -v '^#' "$1" | grep -vx 'dtoverlay=v3d-only' | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ] || return 1
+    [ "$(grep -v '^#' "$1" | grep -vx -e 'dtoverlay=v3d-only' -e 'arm_boost=1' | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ] || return 1
     # the V3D overlay is in [pi4] and in no other section: the Pi 3 has no V3D
     [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="dtoverlay=v3d-only"{print s}')" = "[pi4]" ] || return 1
+    # the 1.8 GHz clock is a Pi 4 family setting: once, in [pi4]
+    [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="arm_boost=1"{print s}')" = "[pi4]" ] || return 1
     # the ramoops overlay (the crash record in RAM, kernel/rpi4/arca.config pstore) is for both Pis: once, in [all]
     [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="dtoverlay=ramoops"{print s}')" = "[all]" ]
 }
-config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, cmdline-pi3.txt and kernel7.img for [pi3], kernel7l.img for [pi4], enable_uart=1"
+config_ok "$CONFIG"; chk "E config.txt says arm_64bit=0, cmdline-pi3.txt and kernel7.img for [pi3], kernel7l.img and arm_boost=1 for [pi4], enable_uart=1"
 sed 's/^kernel=kernel7l\.img$/kernel=kernel7.img/' "$CONFIG" > "$T/config.k"
 differs "$CONFIG" "$T/config.k" "config with the Pi 4 on the Pi 3 kernel"
 ! config_ok "$T/config.k"; chk "E negative control: a config.txt giving the Pi 4 the Pi 3 kernel"
@@ -394,6 +396,12 @@ differs "$CONFIG" "$T/config.64" "config 64-bit"
 grep -vx 'dtoverlay=ramoops' "$CONFIG" > "$T/config.noram"
 differs "$CONFIG" "$T/config.noram" "config without the ramoops overlay"
 ! config_ok "$T/config.noram"; chk "E negative control: a config.txt without dtoverlay=ramoops"
+grep -vx 'arm_boost=1' "$CONFIG" > "$T/config.noboost"
+differs "$CONFIG" "$T/config.noboost" "config without arm_boost"
+! config_ok "$T/config.noboost"; chk "E negative control: a config.txt without arm_boost=1"
+grep -vx 'arm_boost=1' "$CONFIG" | sed 's/^disable_overscan=1$/&\narm_boost=1/' > "$T/config.boostall"
+differs "$CONFIG" "$T/config.boostall" "config with arm_boost in [all]"
+! config_ok "$T/config.boostall"; chk "E negative control: a config.txt with arm_boost=1 in [all] instead of [pi4]"
 
 # fw_ok LIST: well-formed and pinned, carries both Pis' p1 boot files (Pi 4: start4/fixup4; Pi 3: bootcode/start/fixup), a licence document per source commit.
 # Prints the first defect.
