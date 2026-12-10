@@ -134,6 +134,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 | SSH | Remote login: mode, root login, root password, host name. |
 | Monitor | Uptime, load, temperature, memory and storage, with graphs. |
 | System, Log | Date, time and time zone; the unit's logs, read-only. |
+| Wine Cellar | Raspberry Pi 4 and 400 only (shown on a Pi 3 as untested; not on the RoomWizard): install, update or remove the Windows-programs add-on (below). |
 | Backup | Export your settings, scores, saves and keys to a USB stick (a `ludbox-backup` folder), or import them back after re-flashing a card; REBOOT NOW appears only if an imported item needs it. The export holds passwords and keys, so keep the stick private. |
 | Information | Kernel, host name, boot target and other identity figures; **RESET DEFAULTS** (backs the settings file up first). |
 
@@ -143,6 +144,8 @@ connect: on the reconnect screen tap **SETTINGS**, enter host, port and password
 **SAVE & RECONNECT**. Inside a session, hold the top-left corner for 3 seconds to reopen
 the settings. VNC passwords are cut to 8 characters, so use a throwaway LAN password.
 [unverified: connecting to a server that has no password]
+
+**Wine Cellar** (optional, Raspberry Pi 4 and 400) runs 32-bit Windows programs of the Windows 9x era, using Wine and an x86 emulator in a separate Linux system. It is not on the card image: **Control Panel, Wine Cellar, INSTALL** downloads it (about 0.45 GB; about 1.7 GB on the card; needs network access), checks its signature, installs it and prepares the Windows C: drive (about a minute). **UPDATE** appears when a newer version is released, **REMOVE** takes it off. A Pi 3 shows the page marked untested; the RoomWizard does not have it. No Windows program is included: you bring your own, and many will not run. A **bottle** is one Windows C: drive with everything installed in it; one is active at a time. **SWITCH** makes the selected bottle active. **NEW** makes an empty one (about a minute, about 0.6 GB). **SAVE COPY** copies the selected bottle under a new name. **IMPORT** copies a bottle from a folder on a USB stick (a folder holding `prefix/drive_c`), leaving the stick unchanged. **DELETE** removes the selected bottle and its programs, and **CLEAR THIS BOTTLE** empties the active one to a fresh C: drive; both ask first. **Backup** has an item **Wine Cellar bottles (large)**, off by default because bottles are big; it copies only the bottles. To restore, install Wine Cellar first, then import the backup. [unverified: a restore onto a re-flashed card]
 
 ## 5. Reaching the unit over SSH (optional)
 

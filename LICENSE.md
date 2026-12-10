@@ -67,7 +67,7 @@ repository that is not free for any use**, so read them before packaging a relea
 
 | File | Licence | What it is |
 |---|---|---|
-| `windows_apps/box86-*.patch`, `wine-ddraw-popup-windows.patch`, `virtualgl-async-readback.patch` | the patched project's: box86 **MIT**, Wine **LGPL-2.1-or-later**, VirtualGL wxWindows Library Licence **[unverified]** | Patches that `windows_apps/chroot-setup.sh` applies on the unit. The Windows lab is in no release bundle or card image, so no binary of it is distributed; bundling it would bring the source duty for Wine and every Debian package in it. |
+| `windows_apps/box86-*.patch`, `wine-ddraw-popup-windows.patch`, `virtualgl-async-readback.patch` | the patched project's: box86 **MIT**, Wine **LGPL-2.1-or-later**, VirtualGL **wxWindows Library Licence 3.1** (read in `virtualgl-3.1.5/LICENSE.txt`) | Patches that `windows_apps/build-component.sh` (and, on one unit, `chroot-setup.sh`) applies. The patched programs ship in the optional Wine Cellar release asset, so these patches are part of its source offer: see *The Wine Cellar component* below. |
 | `scummvm-arca/vkeybd_arca.zip` | **GPL-3.0-or-later** | A 2× scaled derivative of ScummVM's own `vkeybd_small.zip` virtual-keyboard pack, produced by the committed `make_vkeybd_scaled.py`. Derived from ScummVM, so it carries ScummVM's licence, not this project's. |
 | `kernel/patches/*.patch` | **GPL-2.0-only** | Patches to Linux 7.3.4 source, authored in this project. A patch is a derivative of the file it edits, so it carries the kernel's licence, not this project's. They apply to the **kernel image** and, through its tree, to the modules `build-image.sh` installs; the 4.14 module recipes (`kernel/patches-modules/`) are separate. |
 | `kernel/drivers/*/` | **GPL-2.0-only** | Out-of-tree kernel drivers; `cy8ctmg120_ts.c` is adapted from the kernel's `drivers/input/touchscreen/cy8ctmg110_ts.c`, so it carries the kernel's licence, not this project's. |
@@ -243,6 +243,18 @@ release published from it is available**, because the offer is honoured for the 
 | the `native_apps` games and tools, `app_launcher` | MIT. The `native_apps` binaries link the device's own glibc and `libasound` dynamically; `terminal` also links libvterm (MIT) statically, its copyright notice reproduced in `NOTICE`; `ludkino` also links FFmpeg (LGPL-2.1-or-later) statically | LGPL-2.1 §6 relinking: the objects and this repository are what a relink needs. |
 | `/opt/sound/fx_*.wav` (eleven sound effects) | **Not for commercial use** + **attribution to ElevenLabs (`elevenlabs.io`) required** (free account — see above) | ⚠️ **The one artifact that makes a bundle non-commercial.** A commercial redistribution must remove or replace them; every game falls back to its note tables without them, so removal breaks nothing. Stated in `NOTICE`. |
 | `/opt/sound/<stem><n>-mono.wav` (every music bed) | Royalty-free, commercial use permitted (musely.ai — see above) | None. No attribution required. Not this project's composition; stated in `NOTICE` anyway so a bundle carries its own provenance, along with the fact that removing any bed is safe. |
+
+### The Wine Cellar component (optional release asset, Raspberry Pi 4 and 400)
+
+`ludbox-update-winlab-rpi4.tar.gz` (signed, installed on demand by `arca-update component`) is not in the app bundle or the card image. It
+holds a Debian 12 armhf root filesystem with Wine 9.0 i386 (**LGPL-2.1-or-later**), box86 (**MIT**), VirtualGL 3.1.5 (**wxWindows Library
+Licence 3.1**, an LGPL-2-or-later with an exception for object code) and the Debian packages they need, **each under its own licence**
+(`/usr/share/doc/*/copyright` inside it). `ddraw.dll` and `wincd-define.exe` in it are built with MinGW from the Wine 9.0 source, `ddraw.dll`
+with `wine-ddraw-popup-windows.patch`; `growstack.so` and `noaffinity.so` are this project's MIT code. No Windows program and no part of Windows
+is included. The source duty is met by a second release asset, `ludbox-update-winlab-rpi4-sources.tar` (with `.sha256`; `release.sh --winlab-sources`),
+which holds the Debian source package of every installed package at its installed version, the box86 and VirtualGL sources at the pinned
+versions, `wine-9.0.tar.xz` and the patches; `release.sh --tag` refuses `--winlab` without it, and the bundle's `NOTICE` names both
+files. It is **not** read by `rootfs/make-source-offer.sh` or checked by `rootfs/check-source-offer.sh`, which cover the card image only.
 
 ### Firmware on a Raspberry Pi 4 card (board `rpi4`)
 

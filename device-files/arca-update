@@ -98,7 +98,7 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
     } > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
 }
 
-fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz"; exit "${2:-1}"; }
+fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2" "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2"; exit "${2:-1}"; }
 
 SRC_DIR=""      # set by --from: the asset is copied from here instead of downloaded
 
@@ -572,6 +572,7 @@ cmd_scan() {
 
 cmd_run() {
     mkdir -p "$STATE_DIR" "$WORK"
+    for cl in "$STATE_DIR"/comp-*.lock; do if [ -d "$cl" ] && comp_alive "$cl"; then echo "arca-update: a component job is running" >&2; exit 4; fi; done
     mkdir "$STATE_DIR/lock" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
     echo $$ > "$STATE_DIR/lock/pid"
     trap 'rm -rf "$STATE_DIR/lock"' EXIT
@@ -701,6 +702,177 @@ EOP
     kernel_reboot
 }
 
+# ── optional components (Wine Cellar and later ones) ────────────────────────────────────────────────────────────
+#   arca-update component status NAME                       key=value lines (installed id latest update board state message percent); never blocks
+#   arca-update component start install|remove|reset NAME [--from DIR]   detached; poll `component status`. install over an installed one = update
+#   arca-update component check NAME                        fetch + verify the small id file now, print latest=<id>
+# `component run ...` is what `start` detaches; `component refresh NAME` is the detached id refresh `status` spawns when its cache is stale.
+# Per release a component publishes <asset>.tar.gz and <asset>.id (one line: the component id), each with .sig and .sig2: the SAME two
+# signatures and keys as a system update. The id file lets `status` say latest=/update= without the big download; an install downloads
+# the tar only when the id differs from the installed one (--from always installs). The installer is the component's own command
+# (`<cmd> install <tar> --lab DIR | remove | reset | status`), which prints key=value tokens (installed=, id=) on `status`.
+# State is separate from the system update: $STATE_DIR/comp-NAME.{status,lock,log,latest,tried}. No percent: arca_fetch reports none.
+# One line per component here; board rules are functions that print supported|untested|unsupported.
+COMP_MODEL="${ARCA_UPDATE_MODEL:-/proc/device-tree/model}"   # test hook: a file holding the board model string
+COMP_STALE="${ARCA_UPDATE_COMP_STALE:-3600}"                 # seconds between background refreshes of the id
+comp_board_pi4() {   # Pi 4/400/CM4 supported, Pi 3 untested, everything else (RW20, Pi 5, Zero ...) unsupported
+    m=$(tr -d '\000' < "$COMP_MODEL" 2>/dev/null)
+    if [ -z "$m" ]; then if [ "$(board)" = rpi4 ]; then echo untested; else echo unsupported; fi; return; fi
+    case "$m" in
+        "Raspberry Pi 4"*|"Raspberry Pi Compute Module 4"*) echo supported ;;
+        "Raspberry Pi 3"*|"Raspberry Pi Compute Module 3"*) echo untested ;;
+        *) echo unsupported ;;
+    esac
+}
+comp_lookup() {   # sets C_ASSET (stem of the files), C_DIR, C_CMD, C_BOARD (function), C_MINMB (free MB needed to download)
+    case "$1" in
+        winlab) C_ASSET="$UPDATE_ASSET_STEM-winlab-rpi4"; C_DIR="${ARCA_UPDATE_WINLAB_DIR:-/home/root/winlab}"; C_CMD="${ARCA_UPDATE_WINLAB:-/usr/sbin/arca-winlab}"; C_BOARD=comp_board_pi4; C_MINMB=800 ;;
+        *) echo "arca-update: unknown component '$1'" >&2; exit 2 ;;
+    esac
+    CNAME="$1"; CSTATUS="$STATE_DIR/comp-$1.status"; CLOCK="$STATE_DIR/comp-$1.lock"
+}
+comp_idok() { case "$1" in ""|*[!A-Za-z0-9._-]*) return 1 ;; esac; [ "${#1}" -le 72 ]; }
+comp_alive() {   # comp_alive LOCKDIR: a live job holds it
+    p=$(cat "$1/pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+comp_installed() {   # sets CI_INST (yes|no) and CI_ID from the component's own `status`
+    CI_INST=no; CI_ID=""
+    [ -x "$C_CMD" ] || return 0
+    o=$("$C_CMD" status --lab "$C_DIR" 2>/dev/null | tr ' ' '\n' | tr -d '\r')
+    case "$(printf '%s\n' "$o" | sed -n 's/^installed=//p' | head -n 1)" in yes) CI_INST=yes ;; esac
+    CI_ID=$(printf '%s\n' "$o" | sed -n 's/^id=//p' | head -n 1)
+    comp_idok "$CI_ID" || CI_ID=""; [ "$CI_ID" = none ] && CI_ID=""
+    [ "$CI_INST" = yes ] || CI_ID=""
+}
+# comp_fetch_id: download <asset>.id + .sig + .sig2, verify both, cache the id in $STATE_DIR/comp-NAME.latest. Dies through fail() (callers that must not
+# touch the status file use `comp_refresh`, which runs it in a subshell with STATUS pointed away).
+comp_fetch_id() {
+    fetch_to "$C_ASSET.id" "$WORK/comp-id" 1
+    fetch_to "$C_ASSET.id.sig" "$WORK/comp-id.sig" 1
+    fetch_to "$C_ASSET.id.sig2" "$WORK/comp-id.sig2" 1
+    if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/comp-id" "$WORK/comp-id.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/comp-id" "$WORK/comp-id.sig2"; }; then
+        rm -f "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2"; fail "signature refused on the $CNAME id (both signatures must verify)" 5
+    fi
+    nid=$(head -n 1 "$WORK/comp-id" | tr -d '\r')
+    rm -f "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2"
+    comp_idok "$nid" || fail "the $CNAME id file holds no usable id" 6
+    echo "$nid" > "$STATE_DIR/comp-$CNAME.latest"
+}
+comp_refresh() {   # quietly refresh the cached latest id; never changes the job status
+    mkdir -p "$STATE_DIR" "$WORK"; date +%s > "$STATE_DIR/comp-$CNAME.tried"
+    STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; ( comp_fetch_id ) >/dev/null 2>&1
+    rm -f "$STATE_DIR/comp-$CNAME.refresh-status"
+}
+comp_exec() {   # comp_exec STATE args...: run the component's installer, mirror its last progress line into the message; fail() on error
+    cst="$1"; shift
+    log="$STATE_DIR/comp-$CNAME.log"; : > "$log"
+    "$C_CMD" "$@" >"$log" 2>&1 &
+    cpid=$!
+    while kill -0 "$cpid" 2>/dev/null; do
+        l=$(tail -n 1 "$log" 2>/dev/null | sed 's/^[a-z-]*: //' | tr -d '\r\000-\037' | cut -c1-100)
+        setstate "$cst" "${l:-working}"
+        sleep 1
+    done
+    wait "$cpid"; crc=$?
+    [ "$crc" -eq 0 ] || fail "$CNAME $1 failed: $(tail -n 1 "$log" | tr -d '\r\000-\037' | cut -c1-100)" 8
+}
+cmd_comp_status() {
+    comp_installed
+    bd=$($C_BOARD)
+    latest=$(head -n 1 "$STATE_DIR/comp-$CNAME.latest" 2>/dev/null)
+    comp_idok "$latest" || latest=""
+    upd=no; [ "$CI_INST" = yes ] && [ -n "$latest" ] && [ "$latest" != "$CI_ID" ] && upd=yes
+    st=idle; msg=""
+    if [ -f "$CSTATUS" ]; then
+        st=$(sed -n 's/^state=//p' "$CSTATUS" | head -n 1); msg=$(sed -n 's/^message=//p' "$CSTATUS" | head -n 1)
+        case "$st" in
+            downloading|verifying|installing|removing|resetting)
+                comp_alive "$CLOCK" || { st=failed; msg="interrupted: the job is not running"; } ;;
+            "done"|failed) ;;
+            *) st=idle ;;
+        esac
+    fi
+    case "$st" in idle|"done"|failed)
+        # stale or missing id: ask the release in the background (a status poll must never wait for the network)
+        now=$(date +%s); tried=$(cat "$STATE_DIR/comp-$CNAME.tried" 2>/dev/null); case "$tried" in ''|*[!0-9]*) tried=0 ;; esac
+        if [ "$bd" != unsupported ] && [ -z "$SRC_DIR" ] && [ $((now - tried)) -ge "$COMP_STALE" ] && ! comp_alive "$CLOCK"; then
+            mkdir -p "$STATE_DIR"; date +%s > "$STATE_DIR/comp-$CNAME.tried"
+            ( nohup setsid "$0" component refresh "$CNAME" >/dev/null 2>&1 </dev/null & )
+        fi ;;
+    esac
+    echo "installed=$CI_INST"; echo "id=$CI_ID"; echo "latest=$latest"; echo "update=$upd"; echo "board=$bd"
+    echo "state=$st"; echo "message=$msg"; echo "percent="
+}
+cmd_comp_start() {   # cmd_comp_start VERB
+    mkdir -p "$STATE_DIR"
+    if comp_alive "$CLOCK" || comp_alive "$STATE_DIR/lock"; then echo "arca-update: already running" >&2; exit 4; fi
+    rm -rf "$CLOCK"
+    if [ "$($C_BOARD)" = unsupported ]; then STATUS="$CSTATUS"; setstate failed "this board is not supported"; echo "arca-update: $CNAME is not supported on this board" >&2; exit 7; fi
+    STATUS="$CSTATUS"
+    setstate downloading "starting"
+    ( nohup setsid "$0" component run "$1" "$CNAME" ${FROM:+--from "$FROM"} >"$STATE_DIR/comp-$CNAME.run.log" 2>&1 </dev/null & )
+    echo started
+}
+cmd_comp_run() {   # cmd_comp_run VERB
+    verb="$1"
+    mkdir -p "$STATE_DIR" "$WORK"
+    mkdir "$CLOCK" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
+    echo $$ > "$CLOCK/pid"
+    trap 'rm -rf "$CLOCK"' EXIT
+    STATUS="$CSTATUS"
+    if comp_alive "$STATE_DIR/lock" || trial_active; then fail "a system update is running or its trial is pending: finish that first" 10; fi
+    [ "$($C_BOARD)" != unsupported ] || fail "this board is not supported" 7
+    [ -x "$C_CMD" ] || fail "the $CNAME installer $C_CMD is missing on this system" 8
+    case "$verb" in
+        remove) setstate removing "removing"; comp_exec removing remove --lab "$C_DIR"; setstate "done" "removed"; return ;;
+        reset) setstate resetting "resetting"; comp_exec resetting reset --lab "$C_DIR"; setstate "done" "reset done"; return ;;
+        install) ;;
+        *) fail "unknown verb $verb" 2 ;;
+    esac
+    comp_installed
+    setstate downloading "fetching $C_ASSET"
+    if [ -z "$SRC_DIR" ]; then
+        comp_fetch_id
+        nid=$(cat "$STATE_DIR/comp-$CNAME.latest")
+        if [ "$CI_INST" = yes ] && [ "$CI_ID" = "$nid" ]; then setstate "done" "already the latest version"; return; fi
+    fi
+    fetch_to "$C_ASSET.tar.gz.sig" "$WORK/comp-asset.sig" 1
+    fetch_to "$C_ASSET.tar.gz" "$WORK/comp-asset.tar.gz" "$C_MINMB"
+    fetch_to "$C_ASSET.tar.gz.sig2" "$WORK/comp-asset.sig2" 1
+    setstate verifying "checking the signature"
+    if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig2"; }; then
+        rm -f "$WORK/comp-asset.tar.gz"; fail "signature refused (Ed25519 and ML-DSA-65 must both verify): nothing was installed" 5
+    fi
+    setstate installing "starting the installer"
+    comp_exec installing install "$WORK/comp-asset.tar.gz" --lab "$C_DIR"
+    rm -f "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2"
+    setstate "done" "installed"
+}
+cmd_component() {
+    sub="${1:-}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+        status|check|refresh) cname="${1:-}"; [ $# -gt 0 ] && shift ;;
+        start|run) verb="${1:-}"; cname="${2:-}"; if [ $# -gt 1 ]; then shift 2; else shift $#; fi ;;
+        *) echo "usage: arca-update component status|check|refresh NAME | start|run install|remove|reset NAME [--from DIR]" >&2; exit 2 ;;
+    esac
+    [ -n "$cname" ] || { echo "arca-update: component name missing" >&2; exit 2; }
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --from) if [ -z "${2:-}" ] || [ ! -d "$2" ]; then echo "arca-update: --from needs an existing directory" >&2; exit 2; fi
+                    FROM="$2"; SRC_DIR="$2"; shift 2 ;;
+            *) echo "arca-update: unexpected argument $1" >&2; exit 2 ;;
+        esac
+    done
+    comp_lookup "$cname"
+    case "$sub" in
+        status) cmd_comp_status ;;
+        check) mkdir -p "$STATE_DIR" "$WORK"; STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; comp_fetch_id; rm -f "$STATUS"; date +%s > "$STATE_DIR/comp-$CNAME.tried"; echo "latest=$(cat "$STATE_DIR/comp-$CNAME.latest")" ;;
+        refresh) comp_refresh ;;
+        start) cmd_comp_start "$verb" ;;
+        run) cmd_comp_run "$verb" ;;
+    esac
+}
+
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 FROM=""
 case "$CMD" in
@@ -728,5 +900,6 @@ case "$CMD" in
     trialtest) cmd_trialtest ;;
     keep) cmd_keep ;;
     revert) cmd_revert ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep | revert" >&2; exit 2 ;;
+    component) cmd_component "$@" ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep | revert | component ..." >&2; exit 2 ;;
 esac

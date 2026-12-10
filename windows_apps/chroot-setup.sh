@@ -7,69 +7,12 @@
 set -euo pipefail
 
 SRC=/root/winlab-src
-BOX86_URL=https://github.com/ptitSeb/box86
-# v0.3.8-32-gbb716a2a: the v0.3.8 tag stops on an FS-prefixed TEST with an immediate that Wine 11 executes.
-BOX86_COMMIT=bb716a2a6576cc06da811bf55e31e2f6f03b7596
-BOX86_PATCHES=(
-    # Wraps the time64 epoll_pwait2 entry point, which the Wine 11 wineserver calls and box86 lacks.
-    "$SRC/box86-epoll-pwait2.patch"
-    # Keeps the emulated registers and flags of a dynarec block intact across a guest signal handler, so a
-    # program whose sound library suspends its main thread many times a second does not get corrupt flags.
-    "$SRC/box86-signal-emu-state.patch"
-    # Makes the memory-tracking locks recognisable as the interrupted thread's own at signal entry, so a
-    # signal that lands while one is being taken no longer leaves the handler waiting on its own thread.
-    "$SRC/box86-custommem-lock.patch"
-    # Reports a read of a page without access as a read, not a write, to the x86 side, so a program that
-    # loads files into reserved memory from its access-violation handler sees the right access.
-    "$SRC/box86-fault-read-write.patch"
-)
-# VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
-VGL_URL=https://github.com/VirtualGL/virtualgl
-VGL_TAG=3.1.5
-VGL_COMMIT=d045fcf1777e7b47913ea363d14f71b1fb26b2b9
-VGL_PATCHES=(
-    # VGL_READBACK=async: a reader thread reads each finished frame while the program renders the next.
-    "$SRC/virtualgl-async-readback.patch"
-)
-WINE_VER=9.0
-# sha256 of the WineHQ bookworm debs of WINE_VER: wine-stable-i386, wine-stable.
-WINE_SHA=(e4fa2fa0869475988a1b847bac0f8a579a6369bd8db763e1f003cb6162df4669
-          5ecf5899550b4e809ebf1698c9dc2c30629509b8f0f177d56f62796835b8f95d)
-WINE_SRC_URL=https://dl.winehq.org/wine/source/9.0/wine-9.0.tar.xz
-WINE_SRC_SHA=7cfd090a5395f5b76d95bb5defac8a312c8de4c070c1163b8b58da38330ca6ee
-WINE_PATCHES=(
-    # In exclusive mode, while one of the program's own windows is in front of its DirectDraw window, ddraw
-    # draws the primary into each of the program's windows above that window instead of the screen DC, which
-    # a virtual desktop clips by every top-level window, and skips the read-back from the screen.
-    "$SRC/wine-ddraw-popup-windows.patch"
-)
-
-PACKAGES=(
-    # building box86 and the preload
-    git cmake build-essential python3
-    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw
-    gcc-mingw-w64-i686-win32 flex bison
-    # bare Xorg on the framebuffer, Mesa (llvmpipe)
-    xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-evdev xinit x11-xserver-utils xauth
-    libgl1 libgl1-mesa-dri libegl1 libgles2 mesa-utils
-    # building VirtualGL
-    libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libgl-dev libglu1-mesa-dev libegl-dev
-    libopengl-dev libopengl0 libglx-dev
-    # the native libraries box86 wraps for Wine
-    libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
-    libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
-    libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
-    # fetching and unpacking programs, scripted input
-    curl ca-certificates cabextract unzip xz-utils p7zip-full unshield xdotool
-    # the Windows Games folder: tile icons from shortcut icons and programs
-    imagemagick icoutils
-    # winsession install: the programs an Inno Setup installer carries
-    innoextract
-)
+# shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
+. "$SRC/pins.sh"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -y -q --no-install-recommends "${PACKAGES[@]}"
+apt-get install -y -q --no-install-recommends "${BUILD_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}"
 
 BOX86_ID="$BOX86_COMMIT $(sha256sum "${BOX86_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
 if [ "$(cat /usr/local/lib/box86.id 2>/dev/null)" != "$BOX86_ID" ]; then
@@ -114,6 +57,7 @@ install -m 755 "$SRC/wincd.sh" /usr/local/bin/wincd
 install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
 
 if [ ! -x /root/wine/bin/wine ]; then
+    # shellcheck disable=SC2153  # WINE_SHA is set in pins.sh
     get-wine "$WINE_VER" /root/wine "${WINE_SHA[@]}"
 fi
 

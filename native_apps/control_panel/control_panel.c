@@ -116,6 +116,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_wifi_page,
     &cp_apps_page,
     &cp_update_page,
+    &cp_winlab_page,
     &cp_input_page,
     &cp_network_page,
     &cp_ssh_page,
@@ -178,6 +179,7 @@ CpCaps cp_caps(void) {
     c.leds      = hw_leds_present();
     c.vrfb      = false;
     c.updater   = access("/usr/sbin/arca-update", X_OK) == 0;
+    c.winlab    = c.updater && cp_winlab_supported();
     FILE *rt = fopen("/sys/class/graphics/fb0/rotate_type", "r");
     if (rt) {
         int v = -1;

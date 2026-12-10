@@ -59,16 +59,19 @@ stage_bundle() {
     if [ -d "$OUT/kernel-rpi3" ] && [ -d "$OUT/kernel-rpi4" ]; then
         UKARGS=(--update-kernel-rpi3 "$OUT/kernel-rpi3" --update-kernel-rpi4 "$OUT/kernel-rpi4")
     fi
+    # The Wine Cellar component is built OUTSIDE this container (windows_apps/build-component.sh drives Docker itself, ~43 min; there is no Docker in here).
+    # Put its output (winlab-rpi4.tar, winlab.id) into the arca-out volume as winlab/ first (docker cp); absent = a release without the component.
+    if [ -f "$OUT/winlab/winlab-rpi4.tar" ] && [ -s "$OUT/winlab/winlab.id" ]; then UKARGS+=(--winlab "$OUT/winlab"); fi
     log "bundle: release.sh --stage-only ${UKARGS[*]:-}"
     # release.sh writes the tarball, the update asset and its signature into /build/src/build, a volume that is
     # not copied out: clear stale ones (an old tag or date) first, then copy this run's into $OUT/release.
-    rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*
+    rm -f build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig* build/ludbox-update-*.id build/ludbox-update-*.id.sig*
     bash release.sh --stage-only --skip-tests --out "$OUT/bundle" --payload "gpu=$GPUTAR" ${UKARGS[@]+"${UKARGS[@]}"} \
         --component native_apps --component vnc_client --component scummvm-arca \
         --component bluetooth --component wifi --component screen_mirror --component usb_host --component retro
     rm -rf "$OUT/release"; mkdir -p "$OUT/release"
     local f n=0
-    for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig*; do
+    for f in build/ludbox-apps-*.tar.gz build/ludbox-update-*.tar.gz build/ludbox-update-*.tar.gz.sig* build/ludbox-update-*.id build/ludbox-update-*.id.sig*; do
         [ -f "$f" ] || continue
         cp "$f" "$OUT/release/"; n=$((n + 1))
     done

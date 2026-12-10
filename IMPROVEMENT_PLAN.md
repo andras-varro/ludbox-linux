@@ -132,6 +132,25 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
 
+### F175. Wine Cellar: finish what was built but not exercised — open, 2026-12-09
+
+The component installs and runs on a Pi 400; these were written but **not verified** and are not done until each is. (1) The Control
+Panel page cannot install from a USB stick: `arca-update component ... winlab --from DIR` takes a directory, the page passes none. (2) The
+install shows no download percentage. (3) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
+import, the game ran again, its drive links re-made at start), not across a re-flash. (4) IMPORT was measured through `arca-winlab bottle
+import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (5) The leak gate (`tests/leak_gate.sh`) refuses the real asset: every hit is third-party text (Debian copyright and data
+tables, hwdb and xkb vendor names, p7zip), so `tests/leak-allow.txt` needs entries scoped to `*update-winlab-*.tar.gz`.
+**Done when** each is run on a unit and the result is recorded in the commit message.
+
+### F176. Wine Cellar on the RoomWizard (RW20): try Win 3.1-era programs for fun — open, low priority, idea 2026-12-09
+
+box86 needs ARMv7 with NEON; the RW20's Cortex-A8 has NEON but is one 600 MHz core with 234 MB RAM, no GPU and no hardware integer divide.
+box86's dynarec and the Debian armhf runtime would each have to be built without an `sdiv`/`udiv` instruction
+(`native_apps/check-arm-safe.sh`), and whether the Wine of the day starts at all in that memory is **unmeasured**: nothing here says it
+works or that it is too slow. **Done when** box86 and a Wine build pass the `idiv` check, one Win 3.1 or Win 9x program (Minesweeper,
+Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
+stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.

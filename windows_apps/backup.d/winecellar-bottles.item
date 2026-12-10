@@ -1,0 +1,8 @@
+name=Wine Cellar bottles (large)
+paths=home/root/data/winecellar/bottles
+unit=no
+secret=no
+reboot=no
+default=no
+files=yes
+note=Only bottles in the Wine Cellar are backed up. Install Wine Cellar before restoring them. The installer folder (D:) is not included.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # setup.sh - build the Windows-programs lab on a Pi 4 unit: unpack the stage-1 tarball (make-stage1.sh),
 # run the debootstrap second stage, install the unit-side scripts, copy this folder into the chroot and
-# run chroot-setup.sh there, then make the Windows Games folder and its tile on the home screen. Run on
+# run chroot-setup.sh there, then make the Wine Cellar folder and its tile on the home screen. Run on
 # the unit as root with network access, from a copy of this folder. Everything lands under the lab
 # directory except the tile's manifest /opt/arca/apps/windows_games.app and the installer folder
 # /home/root/data/windows (drive D:). The folder needs an app_launcher with the folder mode.
@@ -40,13 +40,13 @@ cat /etc/resolv.conf > "$R/etc/resolv.conf"
 cat /etc/hosts > "$R/etc/hosts"
 mkdir -p "$R/root/winlab-src" "$R/ludbox"
 echo "$WINLAB" > "$R/ludbox/host-lab"
-for f in chroot-setup.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch box86-fault-read-write.patch virtualgl-async-readback.patch wine-ddraw-popup-windows.patch get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c; do
+for f in chroot-setup.sh pins.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch box86-fault-read-write.patch virtualgl-async-readback.patch wine-ddraw-popup-windows.patch get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
 "$WINLAB/run.sh" "bash /root/winlab-src/chroot-setup.sh"
 "$WINLAB/run.sh" winentries
 cat > /opt/arca/apps/windows_games.app <<EOF
-name=Windows Games
+name=Wine Cellar
 exec=$WINLAB/folder.sh
 icon=$R/ludbox/windows_games.ppm
 args=fb,touch

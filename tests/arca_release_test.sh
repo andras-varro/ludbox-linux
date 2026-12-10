@@ -822,6 +822,24 @@ for flag in --rootfs-build --uboot-src --cache; do
 done
 assert_eq "000" "$(grep -c . "$GATE_MARK")$(grep -c . "$OFFLOG")$(grep -c . "$GHLOG")" \
     "E7e and nothing ran for any of the three: no gate, no offer, no gh call"
+# E7g: the Wine Cellar component's source rides with it. --winlab-sources without --winlab is refused, and so is a publish
+# of --winlab without --winlab-sources, each before anything runs. The message is asserted, not the exit status (an unknown option also exits non-zero).
+reset_logs
+mkdir -p "$TMP/e7g-wl" "$TMP/e7g-src"; : > "$TMP/e7g-wl/winlab-rpi4.tar"; echo abc123 > "$TMP/e7g-wl/winlab.id"
+run_e "$PTREE" --stage-only --component native_apps --out "$TMP/e7g1" --winlab-sources "$TMP/e7g-src"
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF -e "--winlab-sources needs --winlab" && [ ! -e "$TMP/e7g1" ]; then
+    ok "E7g --winlab-sources without --winlab is refused"
+else
+    bad "E7g --winlab-sources without --winlab must be refused — exit $ST"
+fi
+run_e "$PTREE" --tag v1.4 --source-offer --out "$TMP/e7g2" --component native_apps --winlab "$TMP/e7g-wl"
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF -e "--tag with --winlab needs --winlab-sources" && [ ! -e "$TMP/e7g2" ]; then
+    ok "E7g a publish of --winlab without --winlab-sources is refused"
+else
+    bad "E7g a publish of --winlab without --winlab-sources must be refused — exit $ST"
+fi
+assert_eq "000" "$(grep -c . "$GATE_MARK")$(grep -c . "$OFFLOG")$(grep -c . "$GHLOG")" \
+    "E7g and nothing ran for either: no gate, no offer, no gh call"
 # E7f: a value option with no value is refused, as --tag and --out are
 reset_logs
 run_e "$PTREE" --stage-only --component native_apps --out "$TMP/e7f" --source-offer --cache

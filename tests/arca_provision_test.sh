@@ -847,6 +847,7 @@ echo "J. board groups: enabled by the board, never by a flag"
 PI_INITTAB="$(printf 'install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc/inittab')"
 PI_BRCMFMAC="$(printf 'install	0644	/etc/modprobe.d/brcmfmac.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/brcmfmac.conf')"
 PI_HCIUART="$(printf 'install	0644	/etc/modprobe.d/hci_uart.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/hci_uart.conf')"
+PI_WINLAB="$(printf 'install	0755	/usr/sbin/arca-winlab	rootfs/board/rpi4/overlay/usr/sbin/arca-winlab')"
 J=$(arca_provision_board_groups rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J1 rw20 has no board group"
 J=$(arca_provision_board_groups rpi4); JRC=$?
@@ -861,7 +862,8 @@ done
 J=$(arca_provision_plan_board "$RULES" rpi4); JRC=$?
 assert_eq "0:$PI_INITTAB
 $PI_BRCMFMAC
-$PI_HCIUART" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab, the brcmfmac options and the hci_uart blacklist, at 0644"
+$PI_HCIUART
+$PI_WINLAB" "$JRC:$J" "J4 the rpi4 board plan is exactly the Pi inittab, the brcmfmac options, the hci_uart blacklist and the Wine Cellar installer"
 J=$(arca_provision_plan_board "$RULES" rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J5 the rw20 board plan is empty"
 if arca_provision_plan_board "$RULES" x86 >/dev/null 2>&1; then

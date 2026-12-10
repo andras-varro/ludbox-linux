@@ -5,6 +5,7 @@
 # Usage: run.sh "<command>"
 R="${WINLAB:-/home/root/winlab}/root"
 D=/home/root/data/windows
+CELLAR=/home/root/data/winecellar
 if [ ! -x "$R/bin/sh" ]; then
     echo "run.sh: no chroot at $R" >&2
     exit 1
@@ -17,6 +18,21 @@ grep -q " $R/dev/shm " /proc/mounts || { mkdir -p "$R/dev/shm" && mount -t tmpfs
 grep -q " $R/tmp " /proc/mounts || mount -t tmpfs tmp "$R/tmp"
 if [ -d "$D" ]; then
     grep -q " $R/mnt/d " /proc/mounts || { mkdir -p "$R/mnt/d" && mount --bind "$D" "$R/mnt/d"; }
+fi
+# The Wine Cellar (the bottles) is bound at its own absolute path, so the links /root/.wine and
+# /ludbox/* that arca-winlab makes resolve the same on the unit and in the chroot.
+if [ -d "$CELLAR" ]; then
+    grep -q " $R$CELLAR " /proc/mounts || { mkdir -p "$R$CELLAR" && mount --bind "$CELLAR" "$R$CELLAR"; }
+fi
+# A bottle restored from a backup has no links (arca-backup copies regular files only), so the drives of
+# the prefix are made again here: C: and Z: always, D: the installer folder (winsession maps the sticks).
+P=$R/root/.wine
+if [ -d "$P/drive_c" ]; then
+    mkdir -p "$P/dosdevices"
+    [ -L "$P/dosdevices/c:" ] || ln -sfn ../drive_c "$P/dosdevices/c:"
+    [ -L "$P/dosdevices/z:" ] || ln -sfn / "$P/dosdevices/z:"
+    [ -L "$P/dosdevices/d:" ] || ln -sfn /mnt/d "$P/dosdevices/d:"
+    [ -L "$P/dosdevices/com1" ] || ln -sfn /dev/ttyS0 "$P/dosdevices/com1"
 fi
 exec chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$*"

@@ -139,6 +139,13 @@ extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_update_page;    /* update_page.c */
 extern const CpPage cp_customization_page; /* customization_page.c */
 extern const CpPage cp_mirror_page;    /* mirror_page.c */
+extern const CpPage cp_winlab_page;    /* winlab_page.c */
+
+/* False only when the updater says this board cannot run the Windows-programs
+ * component (board=unsupported); an old or silent updater counts as true, the
+ * page then says it is not available.  Asked once, the answer kept: the board
+ * does not change while the panel runs.  Implemented in winlab_page.c. */
+bool cp_winlab_supported(void);
 
 /* The unit's first up, non-loopback, non-link-local IPv4 address in dotted
  * form: true, or false with out empty.  The one reader, in ssh_page.c, for the

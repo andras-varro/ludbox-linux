@@ -18,11 +18,12 @@ enum {
     CP_NEED_BACKLIGHT = 2,   /* a backlight node */
     CP_NEED_LEDS      = 4,   /* LED class nodes */
     CP_NEED_VRFB      = 8,   /* omapfb VRFB rotation */
-    CP_NEED_UPDATER   = 16   /* /usr/sbin/arca-update is installed (provisioned) */
+    CP_NEED_UPDATER   = 16,  /* /usr/sbin/arca-update is installed (provisioned) */
+    CP_NEED_WINLAB    = 32   /* the Windows-programs component may run here: its status does not say board=unsupported */
 };
 
 typedef struct {
-    bool touch, backlight, leds, vrfb, updater;
+    bool touch, backlight, leds, vrfb, updater, winlab;
 } CpCaps;
 
 /* True when every capability in `needs` is present. */
@@ -31,7 +32,8 @@ static inline bool cp_caps_have(const CpCaps *c, unsigned needs) {
            (!(needs & CP_NEED_BACKLIGHT) || c->backlight) &&
            (!(needs & CP_NEED_LEDS)      || c->leds) &&
            (!(needs & CP_NEED_VRFB)      || c->vrfb) &&
-           (!(needs & CP_NEED_UPDATER)   || c->updater);
+           (!(needs & CP_NEED_UPDATER)   || c->updater) &&
+           (!(needs & CP_NEED_WINLAB)    || c->winlab);
 }
 
 /* Filters a table by its `needs` words: writes the indices of the entries this

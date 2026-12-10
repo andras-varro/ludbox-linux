@@ -1,5 +1,5 @@
 #!/bin/sh
-# win.sh - the unit's side of the Windows Games folder: one session of Windows programs on the panel,
+# win.sh - the unit's side of the Wine Cellar folder: one session of Windows programs on the panel,
 # started from a tile of the folder (folder.sh). The launcher waits for it and has released the
 # framebuffer and the input devices. USB sticks are mounted (arca-storage) and bound into the chroot,
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session

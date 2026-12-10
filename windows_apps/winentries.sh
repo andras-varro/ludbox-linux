@@ -1,5 +1,5 @@
 #!/bin/sh
-# winentries.sh - installed as /usr/local/bin/winentries in the lab chroot: make the Windows Games folder
+# winentries.sh - installed as /usr/local/bin/winentries in the lab chroot: make the Wine Cellar folder
 # of the unit's launcher, /ludbox/apps. It holds the Install and Uninstall tiles (pinned first), one tile per
 # program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
 # (/ludbox/added). A tile is the
@@ -159,7 +159,7 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install and Uninstall tiles and the unit's Windows Games tile (a window in four colours).
+# Drawn icons for the Install and Uninstall tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
@@ -174,11 +174,15 @@ static_icons() {
             -depth 8 "ppm:$APPS/uninstall.ppm"
     fi
     if [ ! -s /ludbox/windows_games.ppm ]; then
+        # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
+        # Windows programs without copying Microsoft's skewed four-colour flag, which is their trademark.
         convert -size 96x96 "xc:$TILE_BG" \
-            -fill '#e04030' -draw 'polygon 8,17 46,12 46,46 8,51' \
-            -fill '#40a840' -draw 'polygon 50,12 88,7 88,41 50,46' \
-            -fill '#3070d0' -draw 'polygon 8,55 46,50 46,84 8,89' \
-            -fill '#f0c020' -draw 'polygon 50,50 88,45 88,79 50,84' \
+            -fill '#8a5a2b' -draw 'circle 38,32 38,8' -draw 'rectangle 14,32 62,86' \
+            -fill '#9cc8e8' -draw 'circle 38,32 38,13' -draw 'rectangle 19,32 57,81' \
+            -fill '#8a5a2b' -draw 'rectangle 36,13 40,81' -draw 'rectangle 19,45 57,49' \
+            -fill '#5a1a2a' -draw 'roundrectangle 65,50 85,88 4,4' -draw 'rectangle 71,32 79,52' \
+            -fill '#c8a070' -draw 'rectangle 71,25 79,32' \
+            -fill '#e8dcc0' -draw 'rectangle 67,62 83,75' \
             -depth 8 ppm:/ludbox/windows_games.ppm
     fi
 }
@@ -291,7 +295,7 @@ new)
     fi
     after=$(mktemp)
     tiles=$(mktemp)
-    find "$APPS" -maxdepth 1 -name 'w-*.app' | sort > "$tiles"
+    find "$APPS/" -maxdepth 1 -name 'w-*.app' | sort > "$tiles"
     find "$DRIVE_C" -path "$DRIVE_C/windows" -prune -o \( -iname '*.exe' -o -iname '*.lnk' \) -print 2>/dev/null \
         | sort > "$after"
     fresh=$(comm -13 "$2" "$after")
@@ -307,7 +311,7 @@ new)
     fi
     make_folder
     if [ -s "${3:-}" ]; then
-        find "$APPS" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
+        find "$APPS/" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
             cp "$3" "${app%.app}.cd"
         done
     fi

@@ -20,6 +20,10 @@ int main(void) {
     CHECK(!cp_caps_have(&pi, CP_NEED_VRFB));
     CHECK(cp_caps_have(&mixed, CP_NEED_TOUCH | CP_NEED_LEDS));
     CHECK(!cp_caps_have(&mixed, CP_NEED_TOUCH | CP_NEED_BACKLIGHT));
+    {   CpCaps w = { .updater = true, .winlab = true }, nw = { .updater = true };
+        CHECK(cp_caps_have(&w, CP_NEED_UPDATER | CP_NEED_WINLAB));
+        CHECK(!cp_caps_have(&nw, CP_NEED_UPDATER | CP_NEED_WINLAB));   /* board=unsupported: page removed */
+    }
     {   /* cp_caps_select: table filter, in order, stride-aware */
         struct { int tag; unsigned needs; } t[3] = {
             { 0, CP_NEED_BACKLIGHT }, { 1, 0 }, { 2, CP_NEED_TOUCH } };

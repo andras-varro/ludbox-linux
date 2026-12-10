@@ -4,7 +4,7 @@
 # until every Windows process has exited or Xorg has stopped (Ctrl+Alt+Backspace); then Wine and Xorg are
 # stopped. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
 # next letter from E:; CD drives start at I: (wincd). Program output goes to /root/session.log, capped.
-#   winsession play <id>             the tile <id> of the Windows Games folder (winentries) with its discs
+#   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
 #                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
 #                                    hide), then record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno

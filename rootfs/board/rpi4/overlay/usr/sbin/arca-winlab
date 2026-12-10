@@ -1,0 +1,612 @@
+#!/bin/sh
+# arca-winlab - install, update, remove and report the Wine Cellar (the Windows-programs lab) from
+# the ready-made component tarball (build-component.sh), and keep its bottles. Runs on the unit as root,
+# with BusyBox ash and no network. The tree holds everything: the chroot, the unit-side scripts
+# (/usr/local/share/winlab/unit), the registry file for the Wine prefix and the component id. Outside the
+# lab directory only the tile manifest /opt/arca/apps/windows_games.app, the backup item, the installer
+# folder /home/root/data/windows (drive D:) and the cellar are used.
+# Bottles: a bottle is one Wine prefix plus the launcher tiles of its programs. All bottles live in ONE
+# folder outside the installed tree, the cellar /home/root/data/winecellar/bottles/<name>/ (prefix, apps,
+# added, desktop-held), so removing or updating the component never touches them. The lab reaches the
+# active one through links: <lab>/root/root/.wine and <lab>/root/ludbox/{apps,added,desktop-held} point at
+# the cellar by absolute path, and run.sh binds the cellar at that same path in the chroot, so the path
+# resolves on the unit and inside. Switching a bottle re-points the links while no session runs; the
+# active name is in /home/root/data/winecellar/active.
+# Each step prints one "arca-winlab: <step>" line, so a screen can show progress; making a Wine
+# prefix is the long one (about 45 s).
+# An install is made in <lab>.new and moved to <lab> only when every step worked, so a failed install
+# leaves an existing lab alone. Installing over a component is an update: the new tree is swapped in after
+# the unmount guard, the cellar stays, and no prefix is made when a bottle exists. A lab from before
+# bottles (a prefix inside the tree) is moved into the bottle "Default" (or "Migrated"). A directory
+# without component.id is foreign and refused. The lab path is written into the tile, the folder entries
+# and ludbox/host-lab as the FINAL path, never the .new one.
+# Deleting is guarded: run.sh and win.sh bind /dev, the installer folder, the cellar and the USB sticks
+# under the chroot, and a recursive delete across those mounts would erase the user's files, the bottles
+# or the unit's device nodes. Every delete first unmounts all mount points below the lab, deepest first,
+# checks /proc/mounts again, and refuses (non-zero exit, nothing deleted) if one is left; deleting inside
+# the cellar also refuses with a mount below the deleted folder. No delete follows a link.
+# Usage: arca-winlab install <winlab-rpi4.tar[.gz]> [--lab DIR]
+#        arca-winlab remove [--delete-bottles] [--lab DIR]   (keeps the cellar unless asked)
+#        arca-winlab status [--lab DIR]       (installed=yes|no id=<id> bottle=<active name>)
+#        arca-winlab bottle list|clear [--lab DIR]
+#        arca-winlab bottle new|switch|delete <name> [--lab DIR]
+#        arca-winlab bottle copy <from> <to> [--lab DIR]
+#        arca-winlab bottle import <dir> [<name>] [--lab DIR]   (copies a bottle folder in)
+#        arca-winlab reset [--lab DIR]                           (= bottle clear)
+# "bottle list" prints one line per bottle: bottle=<name> active=yes|no kb=<size>  (a name can hold
+# spaces, so read it as the text between "bottle=" and " active="). The lab dir defaults to /home/root/winlab.
+set -eu
+
+DEFAULT_LAB=/home/root/winlab
+DATA_DIR=/home/root/data/windows
+CELLAR=/home/root/data/winecellar
+BOTTLES=$CELLAR/bottles
+TILE=/opt/arca/apps/windows_games.app
+BACKUP_DIR=/opt/arca/backup.d
+BACKUP_ITEM=winecellar-bottles.item
+SHARE=/usr/local/share/winlab
+
+say() {
+    echo "arca-winlab: $*"
+}
+
+die() {
+    echo "arca-winlab: $*" >&2
+    exit 1
+}
+
+# check_lab <dir>: refuse an empty path, a relative one and the root of the filesystem.
+check_lab() {
+    case $1 in
+    "" | / | //*) die "refusing lab path '$1'" ;;
+    /*) ;;
+    *) die "lab path must be absolute: $1" ;;
+    esac
+    case $1 in
+    */../* | */.. | */./* | */.) die "lab path must be plain: $1" ;;
+    esac
+}
+
+# lab_mounts <dir>: the mount points strictly below <dir>, deepest first. /proc/mounts writes a space as
+# \040, so the prefix is compared in that form (ENVIRON: awk -v would turn the escape back into a space).
+lab_mounts() {
+    D=$(printf '%s/' "$1" | sed 's/ /\\040/g') awk 'index($2, ENVIRON["D"]) == 1 { print length($2), $2 }' /proc/mounts \
+        | sort -rn | cut -d' ' -f2-
+}
+
+# lab_busy <lab>: success while any process has the chroot of this lab as its root (Xorg, Wine, a shell).
+lab_busy() {
+    for p in /proc/[0-9]*; do
+        [ "${p#/proc/}" = "$$" ] && continue
+        r=$(readlink "$p/root" 2>/dev/null) || continue
+        case $r in
+        "$1/root" | "$1/root/"*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# stop_lab <dir>: end every process whose root is the chroot of this lab (Wine, Xorg, a shell in it).
+stop_lab() {
+    for p in /proc/[0-9]*; do
+        [ "${p#/proc/}" = "$$" ] && continue
+        r=$(readlink "$p/root" 2>/dev/null) || continue
+        case $r in
+        "$1/root" | "$1/root/"*) kill -TERM "${p#/proc/}" 2>/dev/null || true ;;
+        esac
+    done
+    sleep 2
+    for p in /proc/[0-9]*; do
+        [ "${p#/proc/}" = "$$" ] && continue
+        r=$(readlink "$p/root" 2>/dev/null) || continue
+        case $r in
+        "$1/root" | "$1/root/"*) kill -KILL "${p#/proc/}" 2>/dev/null || true ;;
+        esac
+    done
+}
+
+# unmount_tree <dir>: unmount everything below <dir>, then verify. Returns 1 if a mount remains.
+unmount_tree() {
+    for _ in 1 2 3; do
+        m=$(lab_mounts "$1")
+        [ -z "$m" ] && return 0
+        for mp in $m; do
+            umount "$mp" 2>/dev/null || true
+        done
+    done
+    m=$(lab_mounts "$1")
+    [ -z "$m" ] && return 0
+    echo "arca-winlab: still mounted below $1:" >&2
+    echo "$m" >&2
+    return 1
+}
+
+# safe_rm <dir>: the one recursive delete of a lab. Unmounts, re-checks, refuses with a mount left.
+safe_rm() {
+    check_lab "$1"
+    [ -e "$1" ] || return 0
+    # A symlink or odd path must not send the delete elsewhere: work on the resolved directory.
+    real=$(cd "$1" && pwd -P) || die "cannot enter $1"
+    check_lab "$real"
+    unmount_tree "$real" || die "refusing to delete $real: a mount remains below it"
+    if rm -rf --one-file-system /nonexistent-winlab-probe 2>/dev/null; then
+        rm -rf --one-file-system "$real"
+    else
+        rm -rf "$real"
+    fi
+}
+
+# lab_unmount <lab>: the guard before anything in the cellar is deleted: no mount of this lab may remain
+# (the cellar is bound below it), and none may sit below the folder about to go (cellar_rm checks that).
+lab_unmount() {
+    unmount_tree "$(cd "$1" && pwd -P)" || die "refusing: a mount remains below $1"
+}
+
+# cellar_rm <dir>: delete a folder below the cellar. Callers unmounted the lab first. Refuses a path
+# outside the cellar, a link, and a mount at or below the folder.
+cellar_rm() {
+    case $1 in
+    "$CELLAR"/?*) ;;
+    *) die "refusing to delete outside the cellar: $1" ;;
+    esac
+    case $1 in
+    */../* | */.. | */./* | */.) die "refusing odd path: $1" ;;
+    esac
+    [ -L "$1" ] && die "refusing to delete a link: $1"
+    [ -e "$1" ] || return 0
+    m=$(lab_mounts "$1")
+    if [ -n "$m" ] || grep -qF " $(printf '%s' "$1" | sed 's/ /\\040/g') " /proc/mounts; then
+        echo "arca-winlab: mounted at or below $1:" >&2
+        echo "$m" >&2
+        die "refusing to delete $1: a mount remains"
+    fi
+    rm -rf "$1"
+}
+
+# valid_name <name>: 1-32 of A-Z a-z 0-9 space _ -, no leading dot, dash or space, no trailing space.
+valid_name() {
+    case $1 in
+    "" | .* | -* | " "* | *" " | *[!A-Za-z0-9_\ -]*) return 1 ;;
+    esac
+    [ "${#1}" -le 32 ]
+}
+
+need_name() {
+    valid_name "$1" || die "bad bottle name '$1' (1-32 of letters, digits, space, _ and -; no leading dot or dash)"
+}
+
+# active_name: the active bottle's name, or nothing when none is set or its folder is gone.
+active_name() {
+    a=$(head -n 1 "$CELLAR/active" 2>/dev/null) || a=
+    if [ -n "$a" ] && valid_name "$a" && [ -d "$BOTTLES/$a" ]; then
+        printf '%s' "$a"
+    fi
+}
+
+set_active() {
+    printf '%s\n' "$1" > "$CELLAR/active.tmp"
+    mv "$CELLAR/active.tmp" "$CELLAR/active"
+}
+
+# first_bottle: "Default" if it exists, else the first folder in the cellar.
+first_bottle() {
+    if [ -d "$BOTTLES/Default" ]; then
+        printf 'Default'
+        return 0
+    fi
+    for d in "$BOTTLES"/*/; do
+        [ -d "$d" ] || continue
+        d=${d%/}
+        printf '%s' "${d##*/}"
+        return 0
+    done
+}
+
+# relink <link> <target>: make <link> a symlink to <target>; an empty real folder is replaced, a full one is not.
+relink() {
+    if [ -L "$1" ]; then
+        unlink "$1"
+    elif [ -d "$1" ]; then
+        rmdir "$1" 2>/dev/null || die "$1 is a real folder with files in it; not replacing it"
+    elif [ -e "$1" ]; then
+        die "$1 exists and is not a link"
+    fi
+    ln -s "$2" "$1"
+}
+
+# link_bottle <chroot root> <name>: point the prefix and the tile folders of the lab at the bottle.
+link_bottle() {
+    b=$BOTTLES/$2
+    mkdir -p "$1/root" "$1/ludbox" "$b/apps" "$b/added" "$b/desktop-held"
+    relink "$1/root/.wine" "$b/prefix"
+    relink "$1/ludbox/apps" "$b/apps"
+    relink "$1/ludbox/added" "$b/added"
+    relink "$1/ludbox/desktop-held" "$b/desktop-held"
+}
+
+# make_prefix <lab> <prefix path>: a Wine prefix there (the path is the same in the chroot); one step line each.
+make_prefix() {
+    say "creating the Wine prefix (about 45 s)"
+    WINLAB=$1 "$1/run.sh" "WINEPREFIX='$2' WINEDLLOVERRIDES='mscoree,mshtml=' wine wineboot -i" || return 1
+    say "importing the registry settings"
+    WINLAB=$1 "$1/run.sh" "WINEPREFIX='$2' wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg'" || return 1
+    WINLAB=$1 "$1/run.sh" "WINEPREFIX='$2' wineserver -w" || return 1
+}
+
+# new_bottle <lab> <name>: an empty bottle, built as .tmp-<name> and renamed when it is whole.
+new_bottle() {
+    t=$BOTTLES/.tmp-$2
+    [ -e "$t" ] && cellar_rm "$t"
+    mkdir -p "$t/apps" "$t/added" "$t/desktop-held"
+    make_prefix "$1" "$t/prefix" || return 1
+    mv "$t" "$BOTTLES/$2"
+}
+
+write_tile() {
+    cat > "$TILE" <<EOF
+name=Wine Cellar
+exec=$1/folder.sh
+icon=$1/root/ludbox/windows_games.ppm
+args=fb,touch
+EOF
+}
+
+# split_args: LAB, A1, A2 (words that are not options), DELB (--delete-bottles).
+split_args() {
+    LAB=$DEFAULT_LAB
+    DELB=
+    N=0
+    A1=
+    A2=
+    while [ $# -gt 0 ]; do
+        case $1 in
+        --lab) LAB=${2:?--lab needs a directory}; shift 2 ;;
+        --delete-bottles) DELB=1; shift ;;
+        -*) die "unknown argument $1" ;;
+        *)
+            N=$((N + 1))
+            case $N in
+            1) A1=$1 ;;
+            2) A2=$1 ;;
+            *) die "too many arguments" ;;
+            esac
+            shift
+            ;;
+        esac
+    done
+    check_lab "$LAB"
+}
+
+# need_lab: the lab must be an installed component; LABR is its resolved path.
+need_lab() {
+    [ -f "$LAB/root$SHARE/component.id" ] || die "no Wine Cellar lab at $LAB"
+    LABR=$(cd "$LAB" && pwd -P)
+}
+
+# need_idle: switching, deleting and clearing change what a running session uses.
+need_idle() {
+    if lab_busy "$LABR"; then
+        die "a Windows session is running ($LAB); end it first (arca-winlab does not stop it)"
+    fi
+}
+
+cmd_install() {
+    split_args "$@"
+    TAR=$A1
+    [ -n "$TAR" ] || die "usage: install <winlab-rpi4.tar[.gz]> [--lab DIR]"
+    [ -f "$TAR" ] || die "no such file: $TAR"
+    update=
+    if [ -e "$LAB" ] || [ -L "$LAB" ]; then
+        [ -f "$LAB/root$SHARE/component.id" ] \
+            || die "$LAB exists and is not a Wine Cellar component (no component.id); leaving it alone"
+        update=1
+    fi
+    NEW=$LAB.new
+    OLD=$LAB.old
+    [ -e "$OLD" ] && die "$OLD exists (a half-finished update); check it for a prefix, then remove it by hand"
+    ok=
+    made=
+    cleanup() {
+        if [ -z "$ok" ]; then
+            if [ -e "$NEW" ]; then
+                echo "arca-winlab: install failed, cleaning up $NEW" >&2
+                stop_lab "$NEW"
+                safe_rm "$NEW" || echo "arca-winlab: $NEW left in place" >&2
+            fi
+            if [ -n "$made" ]; then
+                cellar_rm "$BOTTLES/.tmp-$made" || true
+                cellar_rm "$BOTTLES/$made" || true
+            fi
+        fi
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM HUP
+    if [ -e "$NEW" ]; then
+        say "removing a leftover $NEW"
+        stop_lab "$NEW"
+        safe_rm "$NEW"
+    fi
+    say "unpacking $TAR"
+    mkdir -p "$NEW/root"
+    case $TAR in
+    *.gz | *.tgz) gunzip -c "$TAR" | tar -x -C "$NEW/root" ;;
+    *) tar -x -C "$NEW/root" -f "$TAR" ;;
+    esac
+    R=$NEW/root
+    [ -f "$R$SHARE/component.id" ] || die "$TAR is not a winlab component (no component.id)"
+    say "installing the unit scripts"
+    for f in run.sh play.sh win.sh folder.sh; do
+        cp "$R$SHARE/unit/$f" "$NEW/$f"
+        chmod 755 "$NEW/$f"
+    done
+    mkdir -p "$DATA_DIR" "$BOTTLES" "$R/ludbox"
+    cat /etc/resolv.conf > "$R/etc/resolv.conf"
+    cat /etc/hosts > "$R/etc/hosts"
+    # The final path: winentries bakes it into the entries it writes.
+    echo "$LAB" > "$R/ludbox/host-lab"
+
+    # Which bottle is active: the recorded one, else a prefix inside an older lab (moved after the swap),
+    # else a new "Default".
+    act=$(active_name)
+    migrate=
+    create=
+    if [ -n "$update" ] && [ -d "$LAB/root/root/.wine" ] && [ ! -L "$LAB/root/root/.wine" ]; then
+        migrate=Default
+        [ -e "$BOTTLES/Default" ] && migrate=Migrated
+        [ -e "$BOTTLES/$migrate" ] && die "the bottles Default and Migrated both exist; the prefix inside $LAB cannot be moved"
+        [ -n "$act" ] || act=$migrate
+    elif [ -z "$act" ]; then
+        act=$(first_bottle)
+        if [ -z "$act" ]; then
+            act=Default
+            create=1
+        fi
+    fi
+    if [ -n "$create" ]; then
+        say "making the first bottle $act"
+        made=$act
+        new_bottle "$NEW" "$act" || die "could not make the bottle $act"
+    fi
+    link_bottle "$R" "$act"
+    if [ -f "$R$SHARE/$BACKUP_ITEM" ]; then
+        say "installing the backup item"
+        mkdir -p "$BACKUP_DIR"
+        cp "$R$SHARE/$BACKUP_ITEM" "$BACKUP_DIR/$BACKUP_ITEM"
+    else
+        say "this tree has no $BACKUP_ITEM; the bottles are not in the backup"
+    fi
+    # The mounts run.sh left must be gone before the directory can move.
+    say "unmounting"
+    unmount_tree "$NEW" || die "mounts remain below $NEW"
+    if [ -n "$update" ]; then
+        say "stopping the running lab"
+        stop_lab "$LAB"
+        lab_unmount "$LAB"
+        say "swapping $NEW and $LAB"
+        mv "$LAB" "$OLD"
+        mv "$NEW" "$LAB" || { mv "$OLD" "$LAB"; die "could not move $NEW to $LAB; the old lab is back"; }
+    else
+        say "moving $NEW to $LAB"
+        mv "$NEW" "$LAB"
+    fi
+    ok=1
+    if [ -n "$migrate" ]; then
+        say "moving the prefix of the old lab into the bottle $migrate"
+        b=$BOTTLES/$migrate
+        mkdir -p "$b"
+        mv "$OLD/root/root/.wine" "$b/prefix"
+        for d in apps added desktop-held; do
+            if [ -d "$OLD/root/ludbox/$d" ] && [ ! -L "$OLD/root/ludbox/$d" ]; then
+                mv "$OLD/root/ludbox/$d" "$b/$d"
+            else
+                mkdir -p "$b/$d"
+            fi
+        done
+    fi
+    set_active "$act"
+    if [ -n "$update" ]; then
+        say "deleting the old tree"
+        safe_rm "$OLD"
+    fi
+    say "making the program entries"
+    WINLAB=$LAB "$LAB/run.sh" winentries
+    unmount_tree "$(cd "$LAB" && pwd -P)" || die "mounts remain below $LAB"
+    say "writing the home tile"
+    write_tile "$LAB"
+    say "installed id=$(cat "$LAB/root$SHARE/component.id") bottle=$act"
+}
+
+cmd_remove() {
+    split_args "$@"
+    if [ ! -e "$LAB" ]; then
+        say "no lab at $LAB"
+        exit 0
+    fi
+    [ -f "$LAB/root$SHARE/component.id" ] || die "$LAB is not a Wine Cellar component; leaving it alone"
+    say "stopping Wine and Xorg"
+    stop_lab "$LAB"
+    say "deleting $LAB (the cellar is kept unless --delete-bottles)"
+    safe_rm "$LAB"
+    if grep -qx "exec=$LAB/folder.sh" "$TILE" 2>/dev/null; then
+        say "removing the home tile"
+        rm -f "$TILE"
+    fi
+    rm -f /opt/arca/backup.d/winecellar-bottles.item
+    if [ -n "$DELB" ] && [ -e "$CELLAR" ]; then
+        say "deleting the cellar $CELLAR"
+        # cellar_rm takes only folders below the cellar, so the cellar itself goes as its parts.
+        cellar_rm "$BOTTLES"
+        rm -f "$CELLAR/active"
+        rmdir "$CELLAR" 2>/dev/null || true
+    fi
+    say "removed (the installer folder $DATA_DIR is kept)"
+}
+
+cmd_status() {
+    split_args "$@"
+    id=none
+    inst=no
+    if [ -f "$LAB/root$SHARE/component.id" ] && [ -x "$LAB/root/bin/sh" ]; then
+        inst=yes
+        id=$(cat "$LAB/root$SHARE/component.id")
+    fi
+    act=$(active_name)
+    echo "installed=$inst id=$id bottle=${act:-none}"
+}
+
+bottle_list() {
+    split_args "$@"
+    act=$(active_name)
+    for d in "$BOTTLES"/*/; do
+        [ -d "$d" ] || continue
+        d=${d%/}
+        n=${d##*/}
+        kb=$(du -sk "$d" | awk '{ print $1 }')
+        yes=no
+        [ "$n" = "$act" ] && yes=yes
+        echo "bottle=$n active=$yes kb=$kb"
+    done
+}
+
+bottle_new() {
+    split_args "$@"
+    need_name "$A1"
+    need_lab
+    need_idle
+    [ -e "$BOTTLES/$A1" ] && die "the bottle '$A1' exists"
+    mkdir -p "$BOTTLES"
+    trap 'unmount_tree "$LABR" || true; cellar_rm "$BOTTLES/.tmp-$A1" || true' EXIT
+    say "making the bottle $A1"
+    new_bottle "$LABR" "$A1" || die "could not make the bottle $A1"
+    if [ -z "$(active_name)" ]; then
+        link_bottle "$LABR/root" "$A1"
+        set_active "$A1"
+    fi
+    unmount_tree "$LABR" || die "mounts remain below $LAB"
+    say "bottle $A1 made"
+}
+
+bottle_copy() {
+    split_args "$@"
+    need_name "$A1"
+    need_name "$A2"
+    [ -d "$BOTTLES/$A1" ] || die "no bottle '$A1'"
+    [ -e "$BOTTLES/$A2" ] && die "the bottle '$A2' exists"
+    need_lab
+    # A running session has the active prefix open; its registry is not whole on disk.
+    if [ "$A1" = "$(active_name)" ]; then
+        need_idle
+    fi
+    t=$BOTTLES/.tmp-$A2
+    trap 'cellar_rm "$t" || true' EXIT
+    [ -e "$t" ] && cellar_rm "$t"
+    say "copying $A1 to $A2"
+    cp -a "$BOTTLES/$A1" "$t"
+    mv "$t" "$BOTTLES/$A2"
+    say "bottle $A2 saved"
+}
+
+bottle_switch() {
+    split_args "$@"
+    need_name "$A1"
+    [ -d "$BOTTLES/$A1" ] || die "no bottle '$A1'"
+    need_lab
+    need_idle
+    link_bottle "$LABR/root" "$A1"
+    set_active "$A1"
+    # run.sh makes the drive links a restored bottle lacks.
+    WINLAB=$LABR "$LABR/run.sh" true
+    unmount_tree "$LABR" || die "mounts remain below $LAB"
+    say "bottle $A1 is active"
+}
+
+bottle_import() {
+    split_args "$@"
+    src=${A1%/}
+    [ -n "$src" ] || die "usage: bottle import <dir> [<name>]"
+    [ -d "$src/prefix/drive_c" ] || die "$src is not a bottle folder (no prefix/drive_c)"
+    name=$A2
+    [ -n "$name" ] || name=${src##*/}
+    valid_name "$name" || die "bad bottle name '$name'; give a name: bottle import <dir> <name>"
+    [ -e "$BOTTLES/$name" ] && die "the bottle '$name' exists; import under another name"
+    need_lab
+    mkdir -p "$BOTTLES"
+    t=$BOTTLES/.tmp-$name
+    trap 'cellar_rm "$t" || true' EXIT
+    [ -e "$t" ] && cellar_rm "$t"
+    say "copying $src into the cellar as $name"
+    mkdir -p "$t"
+    cp -R "$src/prefix" "$t/prefix"
+    for d in apps added desktop-held; do
+        if [ -d "$src/$d" ]; then
+            cp -R "$src/$d" "$t/$d"
+        else
+            mkdir -p "$t/$d"
+        fi
+    done
+    mv "$t" "$BOTTLES/$name"
+    say "bottle $name imported"
+}
+
+bottle_delete() {
+    split_args "$@"
+    need_name "$A1"
+    [ -d "$BOTTLES/$A1" ] || die "no bottle '$A1'"
+    [ "$A1" = "$(active_name)" ] && die "the bottle '$A1' is the active one; switch to another first"
+    need_lab
+    need_idle
+    lab_unmount "$LAB"
+    say "deleting the bottle $A1"
+    cellar_rm "$BOTTLES/$A1"
+    say "bottle $A1 deleted"
+}
+
+# bottle_clear: the active bottle's Wine prefix is made again, empty (the old "reset").
+bottle_clear() {
+    split_args "$@"
+    need_lab
+    need_idle
+    act=$(active_name)
+    [ -n "$act" ] || die "no active bottle"
+    lab_unmount "$LAB"
+    say "deleting the C: drive of $act"
+    cellar_rm "$BOTTLES/$act/prefix.new"
+    cellar_rm "$BOTTLES/$act/prefix"
+    # run.sh rebuilds its mounts as needed.
+    # Not through the /root/.wine link: Wine cannot make a prefix behind a link that points nowhere yet.
+    make_prefix "$LABR" "$BOTTLES/$act/prefix.new" || die "could not make the prefix"
+    mv "$BOTTLES/$act/prefix.new" "$BOTTLES/$act/prefix"
+    say "making the program entries"
+    WINLAB=$LABR "$LABR/run.sh" winentries
+    say "unmounting"
+    unmount_tree "$LABR" || die "mounts remain below $LAB"
+    say "bottle $act cleared"
+}
+
+cmd_bottle() {
+    [ $# -ge 1 ] || die "usage: bottle list|new|copy|switch|import|delete|clear ..."
+    sub=$1
+    shift
+    case $sub in
+    list) bottle_list "$@" ;;
+    new) bottle_new "$@" ;;
+    copy) bottle_copy "$@" ;;
+    switch) bottle_switch "$@" ;;
+    import) bottle_import "$@" ;;
+    delete) bottle_delete "$@" ;;
+    clear) bottle_clear "$@" ;;
+    *) die "unknown bottle command $sub" ;;
+    esac
+}
+
+[ $# -ge 1 ] || die "usage: arca-winlab install|remove|reset|status|bottle ..."
+op=$1
+shift
+case $op in
+install) cmd_install "$@" ;;
+remove) cmd_remove "$@" ;;
+reset) bottle_clear "$@" ;;
+status) cmd_status "$@" ;;
+bottle) cmd_bottle "$@" ;;
+*) die "unknown command $op" ;;
+esac

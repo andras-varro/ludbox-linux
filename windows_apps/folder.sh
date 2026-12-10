@@ -1,5 +1,5 @@
 #!/bin/sh
-# folder.sh - the unit's Windows Games tile (windows_games.app): make the folder again from what is
+# folder.sh - the unit's Wine Cellar tile (windows_games.app): make the folder again from what is
 # installed (winentries in the lab chroot), then show it with the launcher's folder mode. The launcher
 # passes its framebuffer and touch devices. setup.sh installs it as <lab>/folder.sh. WINLAB names the lab
 # directory (default /home/root/winlab).
@@ -10,4 +10,4 @@ if [ $# -ne 2 ]; then
     exit 2
 fi
 "$LAB/run.sh" winentries
-exec /opt/arca/app_launcher "$1" "$2" --folder "$LAB/root/ludbox/apps" "Windows Games"
+exec /opt/arca/app_launcher "$1" "$2" --folder "$LAB/root/ludbox/apps" "Wine Cellar"

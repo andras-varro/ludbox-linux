@@ -148,6 +148,10 @@ usage() {
     echo "  --source-offer    Also write the corresponding source of the card image"
     echo "                    (rootfs/make-source-offer.sh, under the same tag) and attach"
     echo "                    it to the release. Needs the caches that script reads."
+    echo "  --winlab <d>      optional: a windows_apps/build-component.sh output directory (winlab-rpi4.tar, winlab.id). Publishes the Wine Cellar component"
+    echo "                    as ludbox-update-winlab-rpi4.tar.gz and .id, each with .sig and .sig2 (arca-update component ... winlab). Without it the release has none."
+    echo "  --winlab-sources <d> the build-component.sh --sources directory that matches --winlab: tarred as ludbox-update-winlab-rpi4-sources.tar and published beside"
+    echo "                    the asset (with .sha256). Needs --winlab; --tag refuses --winlab without it (Wine, box86 and the Debian packages carry a source duty)."
     echo "  --update-kernel-rpi3 <d> --update-kernel-rpi4 <d>"
     echo "                    Put both kernel parts into the Pi (rpi4) update asset: <d> is the --out of"
     echo "                    kernel/rpi4/build-image.sh --board rpi3 (release *-v7) and --board rpi4 (*-v7l)."
@@ -178,6 +182,7 @@ COMPONENTS=()
 SOURCE_OFFER=0
 UNSIGNED_UPDATE=0
 UPDATE_KERNEL_OUT3=""; UPDATE_KERNEL_OUT4=""
+WINLAB_DIR=""; WINLAB_SRC=""
 SOURCE_OUT="${HOME}/${PRODUCT_STEM}-source-out"
 IMAGES=()
 ROOTFS_BUILD=""
@@ -190,6 +195,8 @@ while [[ $# -gt 0 ]]; do
         --stage-only) STAGE_ONLY=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
         --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
+        --winlab)     WINLAB_DIR="${2:-}"; [[ -f "$WINLAB_DIR/winlab-rpi4.tar" && -s "$WINLAB_DIR/winlab.id" ]] || { echo "--winlab needs a build-component.sh output directory (winlab-rpi4.tar and winlab.id): ${2:-}"; usage; }; WINLAB_DIR="$(cd "$WINLAB_DIR" && pwd)"; shift 2 ;;
+        --winlab-sources) WINLAB_SRC="${2:-}"; [[ -d "$WINLAB_SRC" ]] || { echo "--winlab-sources needs the build-component.sh --sources directory: ${2:-}"; usage; }; WINLAB_SRC="$(cd "$WINLAB_SRC" && pwd)"; shift 2 ;;
         --payload)    [[ "${2:-}" == ?*=?* ]] || { echo "--payload needs NAME=TAR"; usage; }; PAYLOAD_GIVEN["${2%%=*}"]="${2#*=}"; shift 2 ;;
         --no-payload) [[ -n "${2:-}" ]] || { echo "--no-payload needs a payload name"; usage; }; PAYLOAD_OFF["$2"]=1; shift 2 ;;
         --source-offer) SOURCE_OFFER=1; shift ;;
@@ -261,6 +268,11 @@ done
 # before anything is built. --stage-only publishes nothing and is not affected.
 if [[ -n "$TAG" && $SOURCE_OFFER -eq 0 ]]; then
     err "--tag needs --source-offer: a release is not published without the source of what it ships. Nothing was built."
+fi
+# The Wine Cellar component ships Wine, box86 and Debian packages: LGPL/GPL binaries whose source has to go out with them.
+[[ -z "$WINLAB_SRC" || -n "$WINLAB_DIR" ]] || err "--winlab-sources needs --winlab: it is the source of that component. Nothing was built."
+if [[ -n "$TAG" && -n "$WINLAB_DIR" && -z "$WINLAB_SRC" ]]; then
+    err "--tag with --winlab needs --winlab-sources: a release is not published without the source of what it ships. Nothing was built."
 fi
 if [[ $SOURCE_OFFER -eq 1 ]]; then
     [[ -f "$SCRIPT_DIR/rootfs/make-source-offer.sh" ]] \
@@ -828,6 +840,31 @@ corresponding source for the GPL cores.  No game, and no console maker's BIOS or
 Enterprise, ZX Spectrum and Commodore 64 cores embed ROMs without a redistribution grant
 and are deliberately NOT part of this bundle (`retro/README.md`, "Cores not in the image").
 
+NOTICE
+if [[ -n "$WINLAB_DIR" ]]; then
+cat <<'NOTICE'
+Wine Cellar (optional component, Raspberry Pi 4 and 400 only)
+-------------------------------------------------------------
+This bundle does not contain it.  The release carries it as a separate signed asset,
+@STEM@-update-winlab-rpi4.tar.gz, which installs a Debian 12 armhf root
+filesystem holding Wine 9.0 (i386, LGPL 2.1 or later), box86 (MIT), VirtualGL
+3.1.5 (wxWindows Library Licence 3.1, the LGPL 2 or later with an exception for
+object code) and the Debian packages they need, each under its own licence (the
+list is in /usr/share/doc/*/copyright inside it).  `ddraw.dll` and `wincd-define.exe`
+in it are built from the Wine 9.0 source, with this project's patch for the first,
+by MinGW (Debian package mingw-w64).  The patches to box86, VirtualGL and Wine are in
+`windows_apps/` in this project's repository.  The corresponding source is the file
+
+    @STEM@-update-winlab-rpi4-sources.tar
+
+with its .sha256, attached to the same release: the Debian source package of every
+installed package at the installed version, the box86 and VirtualGL sources at the
+pinned versions, wine-9.0.tar.xz and the patches.  Same written offer terms as above.
+No Windows program, and no part of Windows, is included.
+
+NOTICE
+fi
+cat <<'NOTICE'
 Not included
 ------------
 No device configuration is published, deliberately: /etc/hosts carries a
@@ -839,7 +876,7 @@ contain `uImage-system` or any other file from the boot partition.
 NOTICE
 } > "$OUT_ABS/NOTICE"
 # The name is data (lib/product.sh); the heredocs above are quoted so their backticks stay literal.
-sed -i -e "s|@PRODUCT@|$PRODUCT_NAME|g" -e "s|@SOURCE_FILE@|$SOURCE_FILE|g" "$OUT_ABS/NOTICE"
+sed -i -e "s|@PRODUCT@|$PRODUCT_NAME|g" -e "s|@SOURCE_FILE@|$SOURCE_FILE|g" -e "s|@STEM@|$PRODUCT_STEM|g" "$OUT_ABS/NOTICE"
 
 # ── structural + policy checks on what was staged ───────────────────────────
 info "Checking bundle structure..."
@@ -1058,6 +1095,30 @@ build_update_asset() {
     ok "Update asset ($ub): $(du -h "$ua" | cut -f1), $(grep -c . "$uw/a/update/plan") plan record(s)"
 }
 for ub in $UPDATE_BOARDS; do build_update_asset "$ub"; done
+# The optional Wine Cellar component (windows_apps/build-component.sh output): <stem>-update-winlab-rpi4.tar.gz and a one-line id file beside it. They join
+# UPDATE_ASSETS so the leak gate scans them and the signing loop gives each its .sig and .sig2, with the same two keys as the update asset. The tar holds the
+# runtime tree only: the Wine prefix is made on the unit, so nothing from it can reach the leak gate. Consumer: arca-update `component`, tests/arca_update_component_test.sh.
+WINLAB_EXTRA=()
+if [[ -n "$WINLAB_DIR" ]]; then
+    wl="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-winlab-rpi4"
+    info "Winlab component: $wl.tar.gz from $WINLAB_DIR"
+    gzip -nc "$WINLAB_DIR/winlab-rpi4.tar" > "$wl.tar.gz" || err "winlab: cannot compress $WINLAB_DIR/winlab-rpi4.tar"
+    head -n 1 "$WINLAB_DIR/winlab.id" | tr -d '\r\n' > "$wl.id"; echo >> "$wl.id"
+    [[ "$(cat "$wl.id")" =~ ^[A-Za-z0-9._-]{1,72}$ ]] || err "winlab: $WINLAB_DIR/winlab.id holds no usable id"
+    WINLAB_EXTRA=("$wl.tar.gz" "$wl.id")
+    for wl_f in "${WINLAB_EXTRA[@]}"; do UPDATE_ASSETS+=("$wl_f"); UPDATE_SIGS+=("$wl_f.sig"); UPDATE_SIGS2+=("$wl_f.sig2"); done
+    ok "Winlab component: $(du -h "$wl.tar.gz" | cut -f1), id $(cat "$wl.id")"
+fi
+# Its corresponding source (build-component.sh --sources): one plain tar (the members are already compressed) and a sha256 beside it, published like the
+# source offer and so neither signed nor leak-scanned: it is upstream source, which is what the Wine, box86 and Debian licences ask for.
+WINLAB_SRC_TAR=""
+if [[ -n "$WINLAB_SRC" ]]; then
+    WINLAB_SRC_TAR="$SCRIPT_DIR/build/${PRODUCT_STEM}-update-winlab-rpi4-sources.tar"
+    info "Winlab sources: $WINLAB_SRC_TAR from $WINLAB_SRC"
+    tar -cf "$WINLAB_SRC_TAR" -C "$WINLAB_SRC" . || err "winlab: cannot tar $WINLAB_SRC"
+    ( cd "$(dirname "$WINLAB_SRC_TAR")" && sha256sum "$(basename "$WINLAB_SRC_TAR")" > "$WINLAB_SRC_TAR.sha256" ) || err "winlab: sha256sum of the sources tar failed"
+    ok "Winlab sources: $(du -h "$WINLAB_SRC_TAR" | cut -f1)"
+fi
 
 # ── the build-host leak gate ────────────────────────────────────────────────
 # After the tar, before anything is published: no artifact may carry the build host's
@@ -1163,7 +1224,9 @@ else
         } > "$NOTES_FILE"
     fi
 
-    ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig"); done   # --tag refuses --unsigned-update, so the .sig and .sig2 exist
+    ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig2"); done   # --tag refuses --unsigned-update, so the .sig and .sig2 exist
+    for wl_f in ${WINLAB_EXTRA[@]+"${WINLAB_EXTRA[@]}"}; do ASSETS+=("$wl_f" "$wl_f.sig" "$wl_f.sig2"); done
+    [[ -z "$WINLAB_SRC_TAR" ]] || ASSETS+=("$WINLAB_SRC_TAR" "$WINLAB_SRC_TAR.sha256")
     if [[ $SOURCE_OFFER -eq 1 ]]; then
         ASSETS+=("$SOURCE_OUT/$SOURCE_FILE" "$SOURCE_OUT/$SOURCE_FILE.sha256")
         ASSETS+=("${IMAGES[@]}")
