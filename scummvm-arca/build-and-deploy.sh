@@ -573,11 +573,10 @@ build_scummvm() {
     rm -f "$NATIVE_APPS_DIR/common/"*.o
     
     # Build, linked dynamically against the device's soft-float userspace (see TC above)
-    # Use -j4 for parallel compilation (adjust based on CPU cores)
     # Pass CC explicitly to ensure .c files use the ARM cross-compiler
     # LDFLAGS stays overridden to empty: it was the -static slot, and the dynamic link was
     # verified on the device built exactly this way.
-    make -j4 CC="$TC_CC" LDFLAGS=""
+    make -j"$(nproc)" CC="$TC_CC" LDFLAGS=""
     
     # Check if binary was created
     if [ -f "scummvm" ]; then
