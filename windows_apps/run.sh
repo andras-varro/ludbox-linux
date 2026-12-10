@@ -16,6 +16,10 @@ grep -q " $R/dev " /proc/mounts || mount --bind /dev "$R/dev"
 grep -q " $R/dev/pts " /proc/mounts || mount -t devpts devpts "$R/dev/pts"
 grep -q " $R/dev/shm " /proc/mounts || { mkdir -p "$R/dev/shm" && mount -t tmpfs shm "$R/dev/shm"; }
 grep -q " $R/tmp " /proc/mounts || mount -t tmpfs tmp "$R/tmp"
+# The unit's udev database: Xorg reads it to add a keyboard or mouse plugged in during a session.
+if [ -d /run/udev ]; then
+    grep -q " $R/run/udev " /proc/mounts || { mkdir -p "$R/run/udev" && mount --bind /run/udev "$R/run/udev"; }
+fi
 if [ -d "$D" ]; then
     grep -q " $R/mnt/d " /proc/mounts || { mkdir -p "$R/mnt/d" && mount --bind "$D" "$R/mnt/d"; }
 fi

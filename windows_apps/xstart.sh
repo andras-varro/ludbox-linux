@@ -1,7 +1,8 @@
 #!/bin/sh
 # xstart.sh - installed as /usr/local/bin/xstart in the lab chroot: start a bare Xorg on /dev/fb0 as :0
-# and wait until it answers. The configuration is xorg-fbdev.conf plus one evdev device per keyboard and
-# mouse present now; a game pad (a js handler) is left out. Nothing else may draw to the framebuffer
+# and wait until it answers. The configuration is xorg-fbdev.conf, which adds keyboards and mice as they come
+# and go through the unit's udev; without udev data, one evdev device per keyboard and mouse present now. A
+# game pad (a js handler) is left out either way. Nothing else may draw to the framebuffer
 # meanwhile: the unit's launcher waits for its child (win.sh), or /etc/init.d/arca-app is stopped. The
 # screen is the framebuffer's size at the start. The largest desktop size that held while this Xorg runs is
 # kept in /tmp/xstart-desktop as "<width> <height>".
@@ -9,8 +10,12 @@ DESKTOP_MAX=/tmp/xstart-desktop
 pkill -x Xorg 2>/dev/null && sleep 1
 rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 "$DESKTOP_MAX"
 conf=/tmp/xorg-lab.conf
+if [ -d /run/udev/data ]; then
+    # Xorg adds and removes the keyboards and mice itself (xorg-fbdev.conf), including the ones present now.
+    cp /etc/X11/xorg-fbdev.conf "$conf"
+else
 {
-    cat /etc/X11/xorg-fbdev.conf
+    sed 's/"Auto\(Add\|Enable\)Devices" "true"/"Auto\1Devices" "false"/' /etc/X11/xorg-fbdev.conf
     awk '
         function emit() {
             if (h ~ /(kbd|mouse)/ && h !~ /js[0-9]/ && match(h, /event[0-9]+/)) {
@@ -27,6 +32,7 @@ conf=/tmp/xorg-lab.conf
         END { emit(); printf "\nSection \"ServerLayout\"\n    Identifier \"l\"\n    Screen \"s\"\n%sEndSection\n", layout }
     ' /proc/bus/input/devices
 } > "$conf"
+fi
 Xorg :0 -config "$conf" -nolisten tcp -noreset -novtswitch -sharevts vt1 \
     -logfile /root/xorg.log >/root/xorg.out 2>&1 &
 xorg=$!
