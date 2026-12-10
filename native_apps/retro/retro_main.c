@@ -18,6 +18,7 @@
  * One stats line per second on stderr. */
 #define _GNU_SOURCE
 #include "retro.h"
+#include "cpu_hold.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <signal.h>
@@ -69,6 +70,8 @@ static const char *builtin_defaults[] = {
     "ep128emu_wait=5", "ep128emu_sdhq=0",
     "pcsx_rearmed_frameskip_type=auto",   /* skip rendering only when the audio ring runs low (env 62) */
     "dosbox_pure_audiorate=44100",        /* our output rate; the core's 48000 default costs a resample */
+    /* Cores that hold the CPU at its top clock while they run: <core>_retro_hold=cpu (read in main; a core .opt may add it to another) */
+    "dosbox_pure_retro_hold=cpu", "pcsx_rearmed_retro_hold=cpu", "mupen64plus_next_retro_hold=cpu",
     NULL };
 
 /* Takes "key=value" and RetroArch's own .opt form, key = "value": blanks round '=' and the quotes go. */
@@ -394,6 +397,11 @@ int main(int argc, char **argv)
         if (f) { size_t n = fread(srp, 1, srsz, f); fclose(f); fprintf(stderr, "retro: loaded %zu bytes %s\n", n, srm); }
     }
 
+    {   /* per-core clock hold: the table is builtin_defaults (or the core .opt); released after the loop and by atexit */
+        char hk[96]; snprintf(hk, sizeof hk, "%s_retro_hold", corename);
+        const char *hv = ovr_get(hk);
+        if (hv && !strcmp(hv, "cpu")) { atexit(cpu_hold_release); cpu_hold_max(); }
+    }
     in_open();
     double fps = av.fps > 1 ? av.fps : 60.0, period = 1.0 / fps;
     aud_open(av.rate > 0 ? av.rate : 44100, fps);
@@ -476,6 +484,7 @@ int main(int argc, char **argv)
         FILE *f = fopen(srm, "wb");
         if (f) { fwrite(srp, 1, srsz, f); fclose(f); fprintf(stderr, "retro: saved %s\n", srm); }
     }
+    cpu_hold_release();
     aud_close(); in_close();
     void (*hw_destroy)(void) = hw_destroy_fn();
     if (hw_destroy) { run_core(hw_destroy); }

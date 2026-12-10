@@ -345,7 +345,7 @@ step "26/40" "platformer"
 $CC "${WARN[@]}" -O2 platformer/platformer.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
 
 step "27/40" "app_launcher"
-$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/status_line.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
 
 step "28/40" "theremin"
 $CC "${WARN[@]}" -O2 -I. \
@@ -420,7 +420,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jf
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_unzip.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c retro/retro_hw.c common/gpu_cap.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
+$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_unzip.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c retro/retro_hw.c common/gpu_cap.c common/cpu_hold.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl
 
 # retro_picker: the launcher-side list of installed cores and their content; it execs /opt/games/retro.
 step "38/40" "retro_picker"

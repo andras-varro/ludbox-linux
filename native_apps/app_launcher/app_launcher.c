@@ -41,6 +41,7 @@
 #include "common/customization.h"
 #include "common/board.h"
 #include "common/hidden_apps.h"
+#include "common/cpu_hold.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,6 +148,7 @@ typedef struct {
     ArgMode   args;
     bool      needs_touch;      /* manifest requires=touch: unusable without a touchscreen */
     bool      pinned;           /* manifest pinned=yes: before the other tiles, never hidden */
+    bool      cpu_max;          /* manifest cpu=max: hold the CPU at its top clock while the app runs */
     uint32_t *icon_pixels;     /* Loaded & scaled to ICON_GRID_ICON_SIZE², or NULL */
     uint32_t  icon_color;       /* Auto-assigned colour for letter tile   */
 } AppEntry;
@@ -268,6 +270,8 @@ static int load_manifest(const char *path, AppEntry *app) {
             app->needs_touch = (strstr(val, "touch") != NULL);
         else if (strcmp(key, "pinned") == 0)
             app->pinned = (strcmp(val, "yes") == 0);
+        else if (strcmp(key, "cpu") == 0)
+            app->cpu_max = (strcmp(val, "max") == 0);
     }
     fclose(f);
 
@@ -644,6 +648,7 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
     touch_close(&l->touch);
     fb_close(&l->fb);
 
+    if (app->cpu_max) cpu_hold_max();   /* released after waitpid, whatever the exit */
     pid_t pid = fork();
     if (pid == 0) {
         /* ── Child process ────────────────────────────────────────── */
@@ -698,6 +703,8 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
     } else {
         perror("fork failed");
     }
+
+    cpu_hold_release();                  /* no-op unless this launch held it */
 
     /* Re-acquire framebuffer (restore 32bpp in case child left 16bpp) */
     refresh_title(l);                    /* the app may have been the Control Panel */
@@ -954,6 +961,7 @@ int main(int argc, char *argv[]) {
      * line-buffers its OWN file and so was never affected, which is what makes
      * this look like a missing printf rather than a buffering one. */
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc <= 3) cpu_hold_reset();    /* not a folder launcher: its parent may be holding the clock for us */
 
     const char *fb_dev    = "/dev/fb0";
     const char *touch_dev = "/dev/input/touchscreen0";

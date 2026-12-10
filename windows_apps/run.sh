@@ -33,6 +33,15 @@ if [ -d "$P/drive_c" ]; then
     [ -L "$P/dosdevices/z:" ] || ln -sfn / "$P/dosdevices/z:"
     [ -L "$P/dosdevices/d:" ] || ln -sfn /mnt/d "$P/dosdevices/d:"
     [ -L "$P/dosdevices/com1" ] || ln -sfn /dev/ttyS0 "$P/dosdevices/com1"
+    # A bottle made before the component's registry defaults changed (or restored from a backup) imports
+    # them once; the copy beside the prefix records which defaults it holds.
+    REG=$R/usr/local/share/winlab/prefix.reg
+    if [ -f "$REG" ] && ! cmp -s "$REG" "$P/.arca-prefix.reg"; then
+        chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 WINEDEBUG=-all \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            /bin/sh -c "wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' && wineserver -w" \
+            && cp "$REG" "$P/.arca-prefix.reg"
+    fi
 fi
 exec chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$*"
