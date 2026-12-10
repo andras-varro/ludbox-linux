@@ -154,7 +154,8 @@ Version-controlled in [`backend-files/`](backend-files/), synced to/from `../scu
 | `configure.patch` | ScummVM configure modifications |
 | `mm-engine-data.patch` | mm engine fix at the pin: the data-archive listing wraps only this game's folder of `mm.dat`; every other member hit an assert and aborted the engine |
 
-`restore` applies every `*.patch` here; `sync` rewrites `configure.patch` only.
+`restore` applies every `*.patch` here; `sync` rewrites `configure.patch` only. The deploy also copies
+the engine data files of the configured engines (ScummVM's `DIST_FILES_ENGINEDATA`) to `/opt/games`.
 
 Sync after editing:
 ```bash

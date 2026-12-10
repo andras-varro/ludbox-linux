@@ -224,6 +224,7 @@ release published from it is available**, because the offer is honoured for the 
 |---|---|---|
 | `scummvm` | **GPL-3.0-or-later** | Corresponding source: upstream ScummVM plus `scummvm-arca/backend-files/`. Written offer in `NOTICE`. |
 | `scummremastered.zip`, `gui-icons.dat` | **GPL-3.0-or-later** | ScummVM's own theme and GUI data, staged verbatim from the ScummVM tree. Same offer. |
+| engine data files (`dists/engine-data/*`, `dists/pred.dic`) | **GPL-3.0-or-later** | The set ScummVM's `make install` ships for the configured engines (`DIST_FILES_ENGINEDATA`), staged verbatim from the ScummVM tree. Same offer. `classicmacfonts.dat` holds Classic Mac OS fonts (`dists/engine-data/README`); its own licence is **[unchecked]**. |
 | `vkeybd_arca.zip` | **GPL-3.0-or-later** | Derivative of ScummVM's `vkeybd_small.zip` (see above). Same offer. |
 | `vnc_client` | **GPL-2.0-or-later** | Links LibVNCClient. Corresponding source: LibVNCServer 0.9.14, zlib, libjpeg-turbo, plus this repository. |
 | `xpad.ko`, `joydev.ko`, `ff-memless.ko`, `usb-storage.ko`, the USB audio modules | **GPL-2.0-only** | Kernel modules. ⚠️ **Written source offer required**, and it is in `NOTICE`: unmodified upstream Linux 7.3.4 from kernel.org, plus `kernel/patches/` and `kernel/config-7.3.4`. They are in-tree drivers built by `kernel/build-image.sh`. |

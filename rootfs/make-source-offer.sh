@@ -283,7 +283,7 @@ fi
 
 info "ScummVM $SCUMMVM_COMMIT (this is the largest member)"
 git -C "$SCUMMVM_SRC" archive --format=tar --prefix="scummvm-${SCUMMVM_COMMIT}/" "$SCUMMVM_COMMIT" | xz -T0 -6 >"$STAGE/scummvm/scummvm-${SCUMMVM_COMMIT}.tar.xz"
-add_made "scummvm" "$SCUMMVM_COMMIT" "GPL-3.0-or-later" "scummvm, scummremastered.zip, gui-icons.dat" \
+add_made "scummvm" "$SCUMMVM_COMMIT" "GPL-3.0-or-later" "scummvm, scummremastered.zip, gui-icons.dat, engine data files" \
     "scummvm/scummvm-${SCUMMVM_COMMIT}.tar.xz" "https://github.com/scummvm/scummvm.git" "none:"
 echo "$SCUMMVM_COMMIT" >"$STAGE/scummvm/scummvm.COMMIT"
 add_made "scummvm-commit" "$SCUMMVM_COMMIT" "-" "the git commit of the tree" "scummvm/scummvm.COMMIT" \

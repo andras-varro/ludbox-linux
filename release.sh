@@ -687,10 +687,10 @@ port in `scummvm-arca/backend-files/`; both are in the source file named under
 the repository this release was published from.  Written offers for the source are
 honoured for the lifetime of the release.
 
-Three data files travel with it and are ALSO GPLv3+, not this project's own:
-`scummremastered.zip` and `gui-icons.dat` are staged verbatim out of the ScummVM
-tree, and `vkeybd_arca.zip` is a 2x scaled derivative of ScummVM's
-`vkeybd_small.zip`.  Same corresponding-source offer.
+Data files travel with it and are ALSO GPLv3+, not this project's own:
+`scummremastered.zip`, `gui-icons.dat` and the engine data files are staged
+verbatim out of the ScummVM tree, and `vkeybd_arca.zip` is a 2x scaled derivative
+of ScummVM's `vkeybd_small.zip`.  Same corresponding-source offer.
 
 vnc_client
 ----------
