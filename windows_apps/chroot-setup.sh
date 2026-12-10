@@ -1,9 +1,10 @@
 #!/bin/bash
 # chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
 # (with local patches) and VirtualGL (with a local patch) built from pinned commits, the native preloads,
-# i386 Wine from WineHQ checked against pinned hashes with its ddraw.dll rebuilt from the same version's
-# source and a local patch, the wrappers, the X config, and a Wine prefix with the lab defaults. A second
-# run skips the builds, the Wine download and the prefix creation when they are already in place.
+# i386 Wine from WineHQ checked against pinned hashes with its ddraw.dll and d2d1.dll rebuilt from the
+# same version's source and local patches, the wrappers, the X config, and a Wine prefix with the lab
+# defaults. A second run skips the builds, the Wine download and the prefix creation when they are already
+# in place.
 set -euo pipefail
 
 SRC=/root/winlab-src
@@ -61,9 +62,9 @@ if [ ! -x /root/wine/bin/wine ]; then
     get-wine "$WINE_VER" /root/wine "${WINE_SHA[@]}"
 fi
 
-# Only the PE ddraw.dll is built; the tools it needs come from the same configure.
-DDRAW_ID="$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
-if [ "$(cat /root/wine/ddraw.id 2>/dev/null)" != "$DDRAW_ID" ]; then
+# Only the patched PE DLLs are built; the tools they need come from the same configure.
+PE_ID="$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
+if [ "$(cat /root/wine/pe-dlls.id 2>/dev/null)" != "$PE_ID" ]; then
     WINE_SRC=/root/dl/winehq/wine-$WINE_VER.tar.xz
     mkdir -p /root/dl/winehq
     if [ ! -f "$WINE_SRC" ]; then
@@ -75,12 +76,18 @@ if [ "$(cat /root/wine/ddraw.id 2>/dev/null)" != "$DDRAW_ID" ]; then
     mkdir -p /root/src/wine/build
     tar -xJf "$WINE_SRC" -C /root/src/wine --strip-components=1
     git -C /root/src/wine apply "${WINE_PATCHES[@]}"
+    PE_PATHS=()
+    for dll in "${PE_DLLS[@]}"; do
+        PE_PATHS+=("dlls/$dll/i386-windows/$dll.dll")
+    done
     (cd /root/src/wine/build \
         && ../configure -q --enable-archs=i386 --without-x --without-freetype --disable-tests \
-        && make -j"$(nproc)" dlls/ddraw/i386-windows/ddraw.dll)
-    i686-w64-mingw32-strip -o /root/wine/lib/wine/i386-windows/ddraw.dll \
-        /root/src/wine/build/dlls/ddraw/i386-windows/ddraw.dll
-    echo "$DDRAW_ID" > /root/wine/ddraw.id
+        && make -j"$(nproc)" "${PE_PATHS[@]}")
+    for dll in "${PE_DLLS[@]}"; do
+        i686-w64-mingw32-strip -o "/root/wine/lib/wine/i386-windows/$dll.dll" \
+            "/root/src/wine/build/dlls/$dll/i386-windows/$dll.dll"
+    done
+    echo "$PE_ID" > /root/wine/pe-dlls.id
     rm -rf /root/src/wine
 fi
 wine --version

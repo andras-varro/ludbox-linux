@@ -2,7 +2,7 @@
 # build-component.sh - build the Windows-programs lab as a ready-made component tarball, on the build host
 # in Docker, so the unit never compiles anything and carries no build tools. Run from WSL or Git Bash with
 # Docker running. Two container stages, both driven by this one file:
-#   1. an amd64 container builds the two Windows (PE) programs, ddraw.dll and wincd-define.exe; a PE file
+#   1. an amd64 container builds the Windows (PE) files, the patched Wine DLLs and wincd-define.exe; a PE file
 #      does not depend on the machine that compiled it, so native speed is free here;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
 #      directory with DESTDIR, so everything their install steps write is captured, then debootstraps a
@@ -36,11 +36,17 @@ inside_x86() {
     mkdir -p /build/wine/build
     tar -xJf "/x86/wine-$WINE_VER.tar.xz" -C /build/wine --strip-components=1
     git -C /build/wine apply "${WINE_PATCHES[@]}"
-    # Only the PE ddraw.dll is built; the tools it needs come from the same configure.
+    # Only the patched PE DLLs (PE_DLLS) are built; the tools they need come from the same configure.
+    local dll paths=()
+    for dll in "${PE_DLLS[@]}"; do
+        paths+=("dlls/$dll/i386-windows/$dll.dll")
+    done
     (cd /build/wine/build \
         && ../configure -q --enable-archs=i386 --without-x --without-freetype --disable-tests \
-        && make -j"$(nproc)" dlls/ddraw/i386-windows/ddraw.dll)
-    i686-w64-mingw32-strip -o /x86/ddraw.dll /build/wine/build/dlls/ddraw/i386-windows/ddraw.dll
+        && make -j"$(nproc)" "${paths[@]}")
+    for dll in "${PE_DLLS[@]}"; do
+        i686-w64-mingw32-strip -o "/x86/$dll.dll" "/build/wine/build/dlls/$dll/i386-windows/$dll.dll"
+    done
 }
 
 # ---------------------------------------------------------------------------------------------------------
@@ -107,19 +113,22 @@ LIST
     chroot "$RT" apt-get dist-upgrade -y -q
     chroot "$RT" apt-get install -y -q --no-install-recommends "${RUNTIME_PACKAGES[@]}"
 
-    # Staged build outputs, then Wine with the rebuilt ddraw.dll, the wrappers and the X config. get-wine
+    # Staged build outputs, then Wine with the rebuilt PE DLLs, the wrappers and the X config. get-wine
     # fetches into /root/dl of this container, which is not part of the tree.
     cp -a "$STAGE"/. "$RT"/
     sh "$SRC/get-wine.sh" "$WINE_VER" /build/wine "${WINE_SHA[@]}"
     rm -rf "${RT:?}/root/wine"
     mv /build/wine "$RT/root/wine"
-    local DDRAW=$RT/root/wine/lib/wine/i386-windows/ddraw.dll STOCK_SUM
-    STOCK_SUM=$(sha256sum "$DDRAW" | cut -d' ' -f1)
-    cp /x86/ddraw.dll "$DDRAW"
-    if [ "$STOCK_SUM" = "$(sha256sum "$DDRAW" | cut -d' ' -f1)" ]; then
-        echo "build-component.sh: the rebuilt ddraw.dll equals the WineHQ one" >&2
-        exit 1
-    fi
+    local dll pe stock_sum
+    for dll in "${PE_DLLS[@]}"; do
+        pe=$RT/root/wine/lib/wine/i386-windows/$dll.dll
+        stock_sum=$(sha256sum "$pe" | cut -d' ' -f1)
+        cp "/x86/$dll.dll" "$pe"
+        if [ "$stock_sum" = "$(sha256sum "$pe" | cut -d' ' -f1)" ]; then
+            echo "build-component.sh: the rebuilt $dll.dll equals the WineHQ one" >&2
+            exit 1
+        fi
+    done
     install -m 755 /x86/wincd-define.exe "$RT/usr/local/lib/wincd-define.exe"
     install -m 755 "$SRC/wine.sh" "$RT/usr/local/bin/wine"
     install -m 755 "$SRC/wineserver.sh" "$RT/usr/local/bin/wineserver"
@@ -145,7 +154,7 @@ LIST
     echo "$VGL_COMMIT $(sha256sum "${VGL_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')" \
         > "$RT/opt/VirtualGL/.id"
     echo "$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')" \
-        > "$RT/root/wine/ddraw.id"
+        > "$RT/root/wine/pe-dlls.id"
 
     # Checks: every library resolves, and nothing used only for building is in the tree.
     local bad=0 f out forbidden
@@ -276,7 +285,7 @@ if [ -n "$SOURCES" ]; then
     MOUNT_SRC=(-v "$(hostpath "$SOURCES"):/sources")
 fi
 
-echo "build-component.sh: stage 1 (amd64: ddraw.dll, wincd-define.exe)"
+echo "build-component.sh: stage 1 (amd64: patched Wine DLLs, wincd-define.exe)"
 docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm bash /src/build-component.sh --inside-x86
 echo "build-component.sh: stage 2 (armhf: box86, VirtualGL, runtime tree)"

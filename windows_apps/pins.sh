@@ -38,13 +38,24 @@ WINE_PATCHES=(
     # draws the primary into each of the program's windows above that window instead of the screen DC, which
     # a virtual desktop clips by every top-level window, and skips the read-back from the screen.
     "$SRC/wine-ddraw-popup-windows.patch"
+    # d2d1 rasterizes only the part of a glyph run on the render target, so a zoomed run stays within the
+    # 4096-pixel texture limit of V3D's GL driver.
+    "$SRC/wine-d2d1-glyph-clip.patch"
+    # d2d1 Tessellate and Widen (without dashes) for every geometry, GetWidenedBounds, GetBounds and
+    # Simplify of ellipses and rounded rectangles, Simplify of groups, and ellipse CombineWithGeometry for
+    # union and xor.
+    "$SRC/wine-d2d1-geometry.patch"
+    # d2d1 ID2D1Mesh with its tessellation sink, and FillMesh.
+    "$SRC/wine-d2d1-mesh.patch"
 )
+# The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
+PE_DLLS=(ddraw d2d1)
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
     # building box86 and the preload
     git cmake build-essential python3
-    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw
+    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw and d2d1
     gcc-mingw-w64-i686-win32 flex bison
     # building VirtualGL
     libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libgl-dev libglu1-mesa-dev libegl-dev

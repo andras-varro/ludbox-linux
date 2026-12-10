@@ -1,0 +1,208 @@
+--- a/dlls/d2d1/d2d1_private.h
++++ b/dlls/d2d1/d2d1_private.h
+@@ -400,12 +400,22 @@
+ struct d2d_mesh
+ {
+     ID2D1Mesh ID2D1Mesh_iface;
++    ID2D1TessellationSink ID2D1TessellationSink_iface;
+     LONG refcount;
+ 
+     ID2D1Factory *factory;
++
++    BOOL opened;
++    D2D1_POINT_2F *vertices;
++    size_t vertices_size;
++    size_t vertex_count;
++    struct d2d_face *faces;
++    size_t faces_size;
++    size_t face_count;
+ };
+ 
+ HRESULT d2d_mesh_create(ID2D1Factory *factory, struct d2d_mesh **mesh);
++struct d2d_mesh *unsafe_impl_from_ID2D1Mesh(ID2D1Mesh *iface);
+ 
+ struct d2d_bitmap
+ {
+--- a/dlls/d2d1/mesh.c
++++ b/dlls/d2d1/mesh.c
+@@ -64,6 +64,8 @@
+     if (!refcount)
+     {
+         ID2D1Factory_Release(mesh->factory);
++        free(mesh->vertices);
++        free(mesh->faces);
+         free(mesh);
+     }
+ 
+@@ -81,9 +83,18 @@
+ 
+ static HRESULT STDMETHODCALLTYPE d2d_mesh_Open(ID2D1Mesh *iface, ID2D1TessellationSink **sink)
+ {
+-    FIXME("iface %p, sink %p stub!\n", iface, sink);
++    struct d2d_mesh *mesh = impl_from_ID2D1Mesh(iface);
++
++    TRACE("iface %p, sink %p.\n", iface, sink);
++
++    if (mesh->opened)
++        return D2DERR_WRONG_STATE;
+ 
+-    return E_NOTIMPL;
++    mesh->opened = TRUE;
++    ID2D1Mesh_AddRef(iface);
++    *sink = &mesh->ID2D1TessellationSink_iface;
++
++    return S_OK;
+ }
+ 
+ static const struct ID2D1MeshVtbl d2d_mesh_vtbl =
+@@ -95,12 +106,114 @@
+     d2d_mesh_Open,
+ };
+ 
++static inline struct d2d_mesh *impl_from_ID2D1TessellationSink(ID2D1TessellationSink *iface)
++{
++    return CONTAINING_RECORD(iface, struct d2d_mesh, ID2D1TessellationSink_iface);
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_tessellation_sink_QueryInterface(ID2D1TessellationSink *iface,
++        REFIID iid, void **out)
++{
++    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
++
++    if (IsEqualGUID(iid, &IID_ID2D1TessellationSink)
++            || IsEqualGUID(iid, &IID_IUnknown))
++    {
++        ID2D1TessellationSink_AddRef(iface);
++        *out = iface;
++        return S_OK;
++    }
++
++    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
++
++    *out = NULL;
++    return E_NOINTERFACE;
++}
++
++static ULONG STDMETHODCALLTYPE d2d_tessellation_sink_AddRef(ID2D1TessellationSink *iface)
++{
++    struct d2d_mesh *mesh = impl_from_ID2D1TessellationSink(iface);
++
++    return ID2D1Mesh_AddRef(&mesh->ID2D1Mesh_iface);
++}
++
++static ULONG STDMETHODCALLTYPE d2d_tessellation_sink_Release(ID2D1TessellationSink *iface)
++{
++    struct d2d_mesh *mesh = impl_from_ID2D1TessellationSink(iface);
++
++    return ID2D1Mesh_Release(&mesh->ID2D1Mesh_iface);
++}
++
++/* Faces index the vertices with 16 bits, and every triangle keeps its own three vertices. */
++static void STDMETHODCALLTYPE d2d_tessellation_sink_AddTriangles(ID2D1TessellationSink *iface,
++        const D2D1_TRIANGLE *triangles, UINT32 count)
++{
++    struct d2d_mesh *mesh = impl_from_ID2D1TessellationSink(iface);
++    struct d2d_face *face;
++    D2D1_POINT_2F *v;
++    UINT32 i;
++
++    TRACE("iface %p, triangles %p, count %u.\n", iface, triangles, count);
++
++    if (mesh->vertex_count + 3 * (size_t)count > 0x10000)
++    {
++        ERR("Mesh %p exceeds the vertex limit, dropping %u triangles.\n", mesh, count);
++        return;
++    }
++    if (!d2d_array_reserve((void **)&mesh->vertices, &mesh->vertices_size,
++            mesh->vertex_count + 3 * count, sizeof(*mesh->vertices))
++            || !d2d_array_reserve((void **)&mesh->faces, &mesh->faces_size,
++            mesh->face_count + count, sizeof(*mesh->faces)))
++    {
++        ERR("Failed to grow mesh %p.\n", mesh);
++        return;
++    }
++
++    for (i = 0; i < count; ++i)
++    {
++        v = &mesh->vertices[mesh->vertex_count];
++        v[0] = triangles[i].point1;
++        v[1] = triangles[i].point2;
++        v[2] = triangles[i].point3;
++        face = &mesh->faces[mesh->face_count++];
++        face->v[0] = mesh->vertex_count;
++        face->v[1] = mesh->vertex_count + 1;
++        face->v[2] = mesh->vertex_count + 2;
++        mesh->vertex_count += 3;
++    }
++}
++
++static HRESULT STDMETHODCALLTYPE d2d_tessellation_sink_Close(ID2D1TessellationSink *iface)
++{
++    TRACE("iface %p.\n", iface);
++
++    return S_OK;
++}
++
++static const struct ID2D1TessellationSinkVtbl d2d_tessellation_sink_vtbl =
++{
++    d2d_tessellation_sink_QueryInterface,
++    d2d_tessellation_sink_AddRef,
++    d2d_tessellation_sink_Release,
++    d2d_tessellation_sink_AddTriangles,
++    d2d_tessellation_sink_Close,
++};
++
++struct d2d_mesh *unsafe_impl_from_ID2D1Mesh(ID2D1Mesh *iface)
++{
++    if (!iface)
++        return NULL;
++    assert(iface->lpVtbl == &d2d_mesh_vtbl);
++    return CONTAINING_RECORD(iface, struct d2d_mesh, ID2D1Mesh_iface);
++}
++
+ HRESULT d2d_mesh_create(ID2D1Factory *factory, struct d2d_mesh **mesh)
+ {
+     if (!(*mesh = calloc(1, sizeof(**mesh))))
+         return E_OUTOFMEMORY;
+ 
+     (*mesh)->ID2D1Mesh_iface.lpVtbl = &d2d_mesh_vtbl;
++    (*mesh)->ID2D1TessellationSink_iface.lpVtbl = &d2d_tessellation_sink_vtbl;
+     (*mesh)->refcount = 1;
+     ID2D1Factory_AddRef((*mesh)->factory = factory);
+ 
+--- a/dlls/d2d1/device.c
++++ b/dlls/d2d1/device.c
+@@ -1096,11 +1096,32 @@
+         ID2D1Mesh *mesh, ID2D1Brush *brush)
+ {
+     struct d2d_device_context *context = impl_from_ID2D1DeviceContext(iface);
++    struct d2d_brush *brush_impl = unsafe_impl_from_ID2D1Brush(brush);
++    struct d2d_mesh *mesh_impl = unsafe_impl_from_ID2D1Mesh(mesh);
++    struct d2d_geometry geometry;
+ 
+-    FIXME("iface %p, mesh %p, brush %p stub!\n", iface, mesh, brush);
++    TRACE("iface %p, mesh %p, brush %p.\n", iface, mesh, brush);
++
++    if (FAILED(context->error.code))
++        return;
+ 
+     if (context->target.type == D2D_TARGET_COMMAND_LIST)
++    {
+         d2d_command_list_fill_mesh(context->target.command_list, context, mesh, brush);
++        return;
++    }
++
++    if (!mesh_impl->face_count)
++        return;
++
++    /* A mesh fills like a geometry without curves; the render target transform still applies. */
++    memset(&geometry, 0, sizeof(geometry));
++    geometry.transform = identity;
++    geometry.fill.vertices = mesh_impl->vertices;
++    geometry.fill.vertex_count = mesh_impl->vertex_count;
++    geometry.fill.faces = mesh_impl->faces;
++    geometry.fill.face_count = mesh_impl->face_count;
++    d2d_device_context_fill_geometry(context, &geometry, brush_impl, NULL);
+ }
+ 
+ static void STDMETHODCALLTYPE d2d_device_context_FillOpacityMask(ID2D1DeviceContext1 *iface,
