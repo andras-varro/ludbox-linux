@@ -40,6 +40,32 @@
 static int fails;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+/* The test's own mark table: the three production shapes (top_marks.c) over the exported drawers,
+ * with shown() reading the same TopBar state, and a dummy 4th left mark (group L). */
+static bool s_net(const TopBar *t) { return t->net != TB_NET_NONE; }
+static bool s_bt(const TopBar *t)  { return t->bt != TB_BT_NONE; }
+static bool s_cpu(const TopBar *t) { return t->cpu_on; }
+static bool s_dummy(const TopBar *t) { (void)t; return true; }
+static int  w_net(void) { return TOP_BAR_NET_W; }
+static int  w_bt(void)  { return TOP_BAR_BT_W; }
+static int  w_dummy(void) { return 30; }
+static const char *p_any(const TopBar *t) { (void)t; return "page"; }
+static void d_dummy(Framebuffer *fb, const TopBar *t, TbSpan s, int top, int h) {
+    (void)t; fb_fill_rect(fb, s.x, top, s.w, h, COLOR_WHITE);
+}
+static const TbMark TMARKS[4] = {
+    { false, w_net, s_net, top_bar_draw_net, "topbar_net", true,  NULL, NULL, NULL, p_any },
+    { false, w_bt,  s_bt,  top_bar_draw_bt,  "topbar_bt",  true,  NULL, NULL, NULL, p_any },
+    { true,  top_bar_cpu_chip_w, s_cpu, top_bar_draw_cpu, "topbar_cpu", false, NULL, NULL, NULL, NULL },
+    { false, w_dummy, s_dummy, d_dummy, "dummy", true, NULL, NULL, NULL, p_any },
+};
+/* tinit() plus the first three entries: what the launcher and the CP get. */
+static void tinit(TopBar *t, bool back, bool exit_) {
+    top_bar_init(t, back, exit_);
+    t->marks = TMARKS;
+    t->n_marks = 3;
+}
+
 static TbExtents ext(int w, int vtop, int inset_top, int inset_x) {
     TbExtents e;
     e.vis_left = 0;           e.vis_right = w;
@@ -71,7 +97,7 @@ int main(void) {
 
     /* B — landscape launcher: msg + title + info + exit */
     TopBar t;
-    top_bar_init(&t, false, true);
+    tinit(&t, false, true);
     t.title = "Arca Launcher"; t.title_scale = 3;
     t.message = "NOT CALIBRATED";
     t.right = "CPU 7%  14:05";
@@ -107,7 +133,7 @@ int main(void) {
 
     /* B/C — control panel page: back + title + info, no exit */
     TopBar pg;
-    top_bar_init(&pg, true, false);
+    tinit(&pg, true, false);
     pg.title = "BLUETOOTH"; pg.title_scale = 3; pg.right = "CPU 100%  14:05";
     top_bar_compute(&L, &pg, &e);
     CHECK(L.back.w == TOP_BAR_BTN_W && L.back.x == e.safe_left, "B: back flush with the pressable left edge: x %d", L.back.x);
@@ -174,7 +200,7 @@ int main(void) {
     screen_touch_inset_top = 17; screen_touch_inset_bottom = 17;
     screen_touch_inset_left = 3; screen_touch_inset_right = 3;
     TopBar live;
-    top_bar_init(&live, true, true);
+    tinit(&live, true, true);
     live.title = "X";
     top_bar_layout(&live);
     CHECK(live.L.bottom == 57 && live.L.back.x == 3 && live.L.exit.x == 800 - 3 - TOP_BAR_BTN_W,
@@ -208,14 +234,14 @@ int main(void) {
 
     /* F — the once-a-second clock */
     TopBar c;
-    top_bar_init(&c, false, false);
+    tinit(&c, false, false);
     CHECK(top_bar_info_due(&c, 5000), "F: first call is due");
     CHECK(!top_bar_info_due(&c, 5999), "F: 999 ms later is not");
     CHECK(top_bar_info_due(&c, 6000), "F: 1000 ms later is");
     top_bar_info_invalidate(&c);
     CHECK(top_bar_info_due(&c, 6001), "F: invalidated: due at once");
     TopBar w;
-    top_bar_init(&w, false, false);
+    tinit(&w, false, false);
     CHECK(top_bar_info_due(&w, 0xFFFFFF00u), "F: wrap: first");
     CHECK(!top_bar_info_due(&w, 0xFFFFFF10u), "F: wrap: before the deadline");
     CHECK(top_bar_info_due(&w, 0x00000300u), "F: wrap: past the deadline across 2^32");
@@ -227,7 +253,7 @@ int main(void) {
      * on a changed value (on the device TZ is unset and tzset() stats the file). */
     {
         TopBar z;
-        top_bar_init(&z, false, false);
+        tinit(&z, false, false);
         setenv("TZ", "UTC0", 1);
         top_bar_info_sample(&z);
         int h0 = -1, m0 = -1;
@@ -257,7 +283,7 @@ int main(void) {
             fbs[i]->double_buffering = true;
         }
         TopBar a, b;
-        top_bar_init(&a, true, true);  top_bar_init(&b, true, true);
+        tinit(&a, true, true);  tinit(&b, true, true);
         a.title = b.title = "ALBUMS"; a.title_scale = b.title_scale = 3;
         strcpy(a.right_buf, seq[0]);
         top_bar_draw(&fa, &a);                               /* the full frame the repaint patches */
@@ -292,7 +318,7 @@ int main(void) {
     /* I — press and release on the same target act (top_bar_press_step / top_bar_touch) */
     {
         TopBar bt;
-        top_bar_init(&bt, true, true);
+        tinit(&bt, true, true);
         bt.title = "Files"; bt.message = "NOT CALIBRATED";
         TopBarLayout BL;
         top_bar_compute(&BL, &bt, &e);
@@ -318,7 +344,7 @@ int main(void) {
 
         /* a bar without back or message: those spots hit nothing, so nothing fires */
         TopBar nb;
-        top_bar_init(&nb, false, true);
+        tinit(&nb, false, true);
         TopBarLayout NL;
         top_bar_compute(&NL, &nb, &e);
         nb.L = NL;
@@ -346,26 +372,26 @@ int main(void) {
      * none for TB_BT_NONE; hit, ring, zone and grid target follow it */
     {
         TopBar bt;
-        top_bar_init(&bt, true, true);
+        tinit(&bt, true, true);
         bt.title = "Files"; bt.message = "NOT CALIBRATED";
         TopBarLayout BL2;
         top_bar_compute(&BL2, &bt, &e);
-        CHECK(BL2.bt.w == 0 && top_bar_hit(&BL2, 100, 20) != TB_BT, "K: no mark, no span");
+        CHECK(BL2.mark[1].w == 0 && top_bar_hit(&BL2, 100, 20) != TB_BT, "K: no mark, no span");
         bt.net = TB_NET_WIFI_ON; bt.net_lit = 3; bt.bt = TB_BT_ON;
         top_bar_compute(&BL2, &bt, &e);
-        CHECK(BL2.bt.w == TOP_BAR_BT_W && BL2.bt.x == BL2.net.x + BL2.net.w &&
-              BL2.msg.x >= BL2.bt.x + BL2.bt.w, "K: bt span %d+%d right of net %d+%d, left of msg %d",
-              BL2.bt.x, BL2.bt.w, BL2.net.x, BL2.net.w, BL2.msg.x);
-        int bx2 = BL2.bt.x + BL2.bt.w / 2, y = 20;
+        CHECK(BL2.mark[1].w == TOP_BAR_BT_W && BL2.mark[1].x == BL2.mark[0].x + BL2.mark[0].w &&
+              BL2.msg.x >= BL2.mark[1].x + BL2.mark[1].w, "K: bt span %d+%d right of net %d+%d, left of msg %d",
+              BL2.mark[1].x, BL2.mark[1].w, BL2.mark[0].x, BL2.mark[0].w, BL2.msg.x);
+        int bx2 = BL2.mark[1].x + BL2.mark[1].w / 2, y = 20;
         CHECK(top_bar_hit(&BL2, bx2, y) == TB_BT, "K: hit on the mark");
-        CHECK(top_bar_hit(&BL2, BL2.net.x + 2, y) == TB_NET, "K: the network mark still hits");
+        CHECK(top_bar_hit(&BL2, BL2.mark[0].x + 2, y) == TB_NET, "K: the network mark still hits");
         CHECK(top_bar_grid_target(&BL2, bx2, y) == ICON_GRID_NAV_BT, "K: grid target over the mark");
         UiRect rr = top_bar_ring_rect(&BL2, TB_BT);
-        CHECK(rr.w > 0 && rr.x >= BL2.bt.x && rr.x + rr.w <= BL2.bt.x + BL2.bt.w, "K: ring inside the span");
+        CHECK(rr.w > 0 && rr.x >= BL2.mark[1].x && rr.x + rr.w <= BL2.mark[1].x + BL2.mark[1].w, "K: ring inside the span");
         UiZone z; memset(&z, 0, sizeof z);
         CHECK(top_bar_zone_add(&z, &bt, TB_BT, 7) && z.n == 1 && z.id[0] == 7, "K: zone_add adds the mark");
         TopBar nb;
-        top_bar_init(&nb, true, true);
+        tinit(&nb, true, true);
         CHECK(!top_bar_zone_add(&z, &nb, TB_BT, 7) && z.n == 1, "K: zone_add refuses a missing mark");
     }
 
@@ -374,23 +400,23 @@ int main(void) {
      * mark appears or goes */
     {
         TopBar nt;
-        top_bar_init(&nt, true, true);
+        tinit(&nt, true, true);
         nt.title = "Files"; nt.message = "NOT CALIBRATED";
         TopBarLayout NL;
         top_bar_compute(&NL, &nt, &e);
-        CHECK(NL.net.w == 0, "J: no mark, no span");
+        CHECK(NL.mark[0].w == 0, "J: no mark, no span");
         nt.net = TB_NET_WIFI_ON; nt.net_lit = 3;
         top_bar_compute(&NL, &nt, &e);
-        CHECK(NL.net.w == TOP_BAR_NET_W && NL.net.x == NL.back.x + NL.back.w &&
-              NL.msg.x >= NL.net.x + NL.net.w, "J: net span %d+%d after back, before msg %d",
-              NL.net.x, NL.net.w, NL.msg.x);
-        int nx = NL.net.x + NL.net.w / 2, y = 20;
+        CHECK(NL.mark[0].w == TOP_BAR_NET_W && NL.mark[0].x == NL.back.x + NL.back.w &&
+              NL.msg.x >= NL.mark[0].x + NL.mark[0].w, "J: net span %d+%d after back, before msg %d",
+              NL.mark[0].x, NL.mark[0].w, NL.msg.x);
+        int nx = NL.mark[0].x + NL.mark[0].w / 2, y = 20;
         CHECK(top_bar_hit(&NL, nx, y) == TB_NET, "J: hit on the mark");
         CHECK(top_bar_grid_target(&NL, nx, y) == ICON_GRID_NAV_NET, "J: grid target over the mark");
         UiZone z; memset(&z, 0, sizeof z);
         CHECK(top_bar_zone_add(&z, &nt, TB_NET, 5) && z.n == 1 && z.id[0] == 5, "J: zone_add adds the mark");
         TopBar nn;
-        top_bar_init(&nn, true, true);
+        tinit(&nn, true, true);
         CHECK(!top_bar_zone_add(&z, &nn, TB_NET, 5) && z.n == 1, "J: zone_add refuses a missing mark");
 
         static uint32_t px_a[800 * 480], px_b[800 * 480], front[800 * 480];
@@ -404,7 +430,7 @@ int main(void) {
         }
         fa.phys_width = 800; fa.phys_height = 480; fa.line_length = 800 * 4;
         TopBar a, b;
-        top_bar_init(&a, false, true);  top_bar_init(&b, false, true);
+        tinit(&a, false, true);  tinit(&b, false, true);
         a.title = b.title = "Arca"; a.title_scale = b.title_scale = 3;
         strcpy(a.right_buf, "CPU 5%  14:05"); strcpy(b.right_buf, a.right_buf);
         a.net = TB_NET_WIFI_SEARCH; a.net_lit = 1;
@@ -415,7 +441,7 @@ int main(void) {
         };
         for (size_t s = 0; s < sizeof steps / sizeof steps[0]; s++) {
             a.net = b.net = steps[s].k; a.net_lit = b.net_lit = steps[s].lit;
-            bool ok = top_bar_net_present(&fa, &a, false);
+            bool ok = top_bar_mark_present(&fa, &a, 0, false);
             top_bar_draw(&fb2, &b);
             int bad = 0, fbad = 0;
             for (int yy = 0; yy < b.L.h; yy++) {
@@ -424,7 +450,7 @@ int main(void) {
                 }
             }
             for (int yy = a.L.top; yy < a.L.top + a.L.h; yy++) {
-                for (int x = a.L.net.x; x < a.L.net.x + a.L.net.w; x++) {
+                for (int x = a.L.mark[0].x; x < a.L.mark[0].x + a.L.mark[0].w; x++) {
                     fbad += front[yy * 800 + x] != px_a[yy * 800 + x];
                 }
             }
@@ -433,26 +459,26 @@ int main(void) {
             CHECK(fbad == 0, "J: step %zu: %d presented pixels differ from the back buffer", s, fbad);
         }
         a.net = TB_NET_NONE;
-        CHECK(!top_bar_net_present(&fa, &a, false), "J: a mark that went needs the full frame");
+        CHECK(!top_bar_mark_present(&fa, &a, 0, false), "J: a mark that went needs the full frame");
         top_bar_draw(&fa, &a);
         a.net = TB_NET_WIFI_ON; a.net_lit = 4;
-        CHECK(!top_bar_net_present(&fa, &a, false), "J: a mark that came needs the full frame");
+        CHECK(!top_bar_mark_present(&fa, &a, 0, false), "J: a mark that came needs the full frame");
     }
 
     /* K — the CPU chip: a fixed-width span left of the clock, absent when hidden, and
      * the info repaint leaves the same pixels as a full draw as the number and colour change */
     {
         TopBar off, on;
-        top_bar_init(&off, true, true);  top_bar_init(&on, true, true);
+        tinit(&off, true, true);  tinit(&on, true, true);
         off.title = on.title = "Files"; on.cpu_on = true;
         off.right = on.right = "14:05";
         TopBarLayout Lo, Ln;
         top_bar_compute(&Lo, &off, &e);
         top_bar_compute(&Ln, &on, &e);
-        CHECK(Lo.cpu.w == 0, "K: a hidden chip takes no room");
-        CHECK(Ln.cpu.w > 0 && Ln.cpu.x + Ln.cpu.w <= Ln.info.x, "K: chip x %d w %d ends before the clock at %d", Ln.cpu.x, Ln.cpu.w, Ln.info.x);
+        CHECK(Lo.mark[2].w == 0, "K: a hidden chip takes no room");
+        CHECK(Ln.mark[2].w > 0 && Ln.mark[2].x + Ln.mark[2].w <= Ln.info.x, "K: chip x %d w %d ends before the clock at %d", Ln.mark[2].x, Ln.mark[2].w, Ln.info.x);
         CHECK(Ln.info.x == Lo.info.x && Ln.exit.x == Lo.exit.x, "K: the chip does not move the clock or the exit X");
-        CHECK(top_bar_hit(&Ln, Ln.cpu.x + 2, 20) == TB_NONE, "K: the chip is display only");
+        CHECK(top_bar_hit(&Ln, Ln.mark[2].x + 2, 20) == TB_NONE, "K: the chip is display only");
         top_bar_info_sample(&off);
         CHECK(off.cpu_pct == -1 && !off.cpu_seeded && off.cpu_prev.valid == 0, "K: a hidden chip reads no /proc: pct %d seeded %d", off.cpu_pct, off.cpu_seeded);
         on.right = on.right_buf;
@@ -474,7 +500,7 @@ int main(void) {
             { "9:59 AM", 99, 90 * 256 }, { "10:00 AM", 0, 90 * 256 }, { "10:00 AM", -1, 10 * 256 },
         };
         TopBar a, b;
-        top_bar_init(&a, true, true);  top_bar_init(&b, true, true);
+        tinit(&a, true, true);  tinit(&b, true, true);
         a.title = b.title = "ALBUMS"; a.title_scale = b.title_scale = 3;
         a.cpu_on = b.cpu_on = true; a.cpu_seeded = b.cpu_seeded = true;
         strcpy(a.right_buf, "14:05"); a.cpu_pct = 50; a.cpu_s256 = 50 * 256;
@@ -492,6 +518,45 @@ int main(void) {
             CHECK(ok, "K: step %zu: the repaint declined", s);
             CHECK(bad == 0, "K: step %zu: %d bar pixels differ from a full draw", s, bad);
         }
+    }
+
+    /* L: the table drives everything.  A dummy 4th LEFT mark (width 30, a solid rect) added to the
+     * table gets a span right after Bluetooth, a hit id, a grid target, a focus stop in order and a
+     * zone entry, with no other code naming it. */
+    {
+        TopBar t;
+        tinit(&t, true, true);
+        t.n_marks = 4;
+        t.net = TB_NET_WIFI_ON; t.net_lit = 3; t.bt = TB_BT_ON;
+        TbExtents e = ext(800, 0, 17, 3);
+        TopBarLayout LL;
+        top_bar_compute(&LL, &t, &e);
+        CHECK(LL.mark[3].w == 30 && LL.mark[3].x == LL.mark[1].x + LL.mark[1].w, "L: mark[3] %d+%d should follow bt %d+%d",
+              LL.mark[3].x, LL.mark[3].w, LL.mark[1].x, LL.mark[1].w);
+        int y = 20, mx = LL.mark[3].x + 5;
+        CHECK(top_bar_hit(&LL, mx, y) == TB_MARK(3), "L: hit inside mark 3 is TB_MARK(3), got %d", (int)top_bar_hit(&LL, mx, y));
+        CHECK(top_bar_hit(&LL, LL.mark[1].x + 2, y) == TB_BT, "L: bt still hits");
+        CHECK(top_bar_grid_target(&LL, mx, y) == ICON_GRID_NAV_MARK(3), "L: grid target of mark 3");
+        UiZone z; memset(&z, 0, sizeof(z));
+        CHECK(top_bar_zone_add(&z, &t, TB_MARK(3), 9) && z.n == 1 && z.id[0] == 9, "L: zone_add adds mark 3");
+        IconGrid g; memset(&g, 0, sizeof(g)); g.cols = 3; g.rows = 2; g.per_page = 6;
+        int from = 0;
+        unsigned bar = ICON_GRID_BAR_MARK(3) | ICON_GRID_BAR_MARK(1) | ICON_GRID_BAR_MSG;
+        int cur = ICON_GRID_NAV_EXIT;
+        int s1 = icon_grid_nav_exit(&g, 6, 0, cur, &from, UI_DIR_LEFT, bar, true);
+        int s2 = icon_grid_nav_exit(&g, 6, 0, s1, &from, UI_DIR_LEFT, bar, true);
+        int s3 = icon_grid_nav_exit(&g, 6, 0, s2, &from, UI_DIR_LEFT, bar, true);
+        int s4 = icon_grid_nav_exit(&g, 6, 0, s3, &from, UI_DIR_LEFT, bar, true);
+        CHECK(s1 == ICON_GRID_NAV_MSG && s2 == ICON_GRID_NAV_MARK(3) && s3 == ICON_GRID_NAV_MARK(1) && s4 == s3,
+              "L: stops right to left X, msg, mark3, mark1: %d %d %d %d", s1, s2, s3, s4);
+        /* it draws: its rectangle is white in a full draw */
+        static uint32_t px_l[800 * 480], front_l[800 * 480];
+        static Framebuffer fl;
+        fl.back_buffer = px_l; fl.buffer = front_l;
+        fl.width = 800; fl.height = 480; fl.bytes_per_pixel = 4; fl.double_buffering = true;
+        fl.phys_width = 800; fl.phys_height = 480; fl.line_length = 800 * 4;
+        top_bar_draw(&fl, &t);
+        CHECK(px_l[(t.drawn.top + t.drawn.h / 2) * 800 + t.drawn.mark[3].x + 3] == COLOR_WHITE, "L: mark 3 drew its rectangle");
     }
 
     if (fails) { printf("top_bar_test: %d FAILED\n", fails); return 1; }

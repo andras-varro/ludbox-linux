@@ -140,19 +140,25 @@ int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, u
 int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 
 /* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own.  Its stops,
- * left to right: the network mark (ICON_GRID_BAR_NET in `bar`), the Bluetooth mark
- * (ICON_GRID_BAR_BT), the message
- * (ICON_GRID_BAR_MSG), the X.  Arrows on a tile never reach the bar (Up from the
+ * left to right: each top-bar mark i whose ICON_GRID_BAR_MARK(i) is in `bar`, the
+ * message (ICON_GRID_BAR_MSG), the X.  Arrows on a tile never reach the bar (Up from the
  * top row stays); the pane switch is icon_grid_focus_frame's.  In the bar
  * Left/Right step between stops (stay at the ends), Down returns to *from when it
  * is on `page`, else the page's first tile.  A stop not in `bar` falls to the X. */
 #define ICON_GRID_NAV_EXIT (-2)
 #define ICON_GRID_NAV_MSG  (-3)
-#define ICON_GRID_NAV_NET  (-4)
+/* Top-bar mark i (TopBar.marks, top_bar.h): its stop and its bit in `bar`.  Marks come
+ * first, in index order, then the message, then the X. */
+#define ICON_GRID_MARKS_MAX      6                 /* = TB_MARKS_MAX */
+#define ICON_GRID_NAV_MARK(i)    (-4 - (i))
+#define ICON_GRID_BAR_MARK(i)    (2u << (i))
+#define ICON_GRID_IS_NAV_MARK(s) ((s) <= ICON_GRID_NAV_MARK(0) && (s) > ICON_GRID_NAV_MARK(ICON_GRID_MARKS_MAX))
+#define ICON_GRID_MARK_OF(s)     (-4 - (s))        /* the inverse: the mark index of a NAV_MARK stop */
+#define ICON_GRID_NAV_NET  ICON_GRID_NAV_MARK(0)
+#define ICON_GRID_NAV_BT   ICON_GRID_NAV_MARK(1)
 #define ICON_GRID_BAR_MSG  1u
-#define ICON_GRID_BAR_NET  2u
-#define ICON_GRID_NAV_BT   (-5)
-#define ICON_GRID_BAR_BT   4u
+#define ICON_GRID_BAR_NET  ICON_GRID_BAR_MARK(0)
+#define ICON_GRID_BAR_BT   ICON_GRID_BAR_MARK(1)
 int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
                         int *from, UiDir d, unsigned bar, bool fresh);
 
