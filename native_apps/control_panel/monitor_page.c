@@ -6,7 +6,7 @@
  * system figures.  Exposed only as
  * cp_monitor_page (cp_page.h); its state lives in this file.
  *
- * Display only: nothing is saved, so there is no reset_defaults.  The figures
+ * Display only but for the CPU chip switch, whose reset_defaults() re-reads it.  The figures
  * are sampled on entry and then once a second from input(), which the main
  * loop calls every iteration; draw() paints the last sample and reads nothing,
  * so a repaint for any other reason costs no /proc reads.
@@ -712,6 +712,12 @@ static CpPageResult monitor_page_input(Config *cfg, int tx, int ty,
     return CP_PAGE_REDRAW;
 }
 
+/* RESET DEFAULTS: the switch shows the cleared value at once, not the one read at startup. */
+static void monitor_page_reset_defaults(Config *cfg) {
+    mark_on = topbar_cpu_enabled(cfg);
+    mark_tg.state = mark_on;
+}
+
 static int monitor_page_focusables(UiRect *out, int max) {
     return focus_add_toggle(out, 0, max, &mark_tg);
 }
@@ -725,4 +731,5 @@ const CpPage cp_monitor_page = {
     .draw   = monitor_page_draw,
     .input  = monitor_page_input,
     .focusables = monitor_page_focusables,
+    .reset_defaults = monitor_page_reset_defaults,
 };

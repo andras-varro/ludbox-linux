@@ -316,6 +316,11 @@ static void bt_page_load(const Config *cfg) {
     mark_on = topbar_bt_enabled(cfg);
     mark_tg.state = mark_on;
 }
+/* RESET DEFAULTS: the switch shows the cleared value at once, not the one read at startup. */
+static void bt_page_reset_defaults(Config *cfg) {
+    mark_on = topbar_bt_enabled(cfg);
+    mark_tg.state = mark_on;
+}
 static void bt_page_enter(void) { bt_page_start(); }
 static void bt_page_leave(void) { bt_ctl_stop(&bt); }
 
@@ -772,4 +777,5 @@ const CpPage cp_bluetooth_page = {
     .input  = bt_page_input,
     .busy   = bt_page_busy,
     .focusables = bt_page_focusables,
+    .reset_defaults = bt_page_reset_defaults,
 };

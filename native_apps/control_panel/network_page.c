@@ -333,6 +333,12 @@ static CpPageResult network_page_input(Config *cfg, int tx, int ty,
 }
 
 /* Keyboard/pad focus: the one switch, as network_page_input() hit-tests it. */
+/* RESET DEFAULTS: the switch shows the cleared value at once, not the one read at startup. */
+static void network_page_reset_defaults(Config *cfg) {
+    mark_on = topbar_net_enabled(cfg);
+    mark_tg.state = mark_on;
+}
+
 static int network_page_focusables(UiRect *out, int max) {
     return focus_add_toggle(out, 0, max, &mark_tg);
 }
@@ -346,4 +352,5 @@ const CpPage cp_network_page = {
     .draw   = network_page_draw,
     .input  = network_page_input,
     .focusables = network_page_focusables,
+    .reset_defaults = network_page_reset_defaults,
 };
