@@ -5,6 +5,7 @@
 #include "icon_grid.h"
 #include "focus_ring.h"
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,6 +30,7 @@ void top_bar_init(TopBar *t, bool has_back, bool has_exit) {
     t->title_color = COLOR_WHITE;
     t->message_color = COLOR_ORANGE;
     t->right = t->right_buf;           /* empty until the first sample */
+    t->cpu_pct = -1;
     button_init_full(&t->back, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "<",
                      TB_BACK_BG, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, fb_ui_text(3));
     button_init_full(&t->exit, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "X",
@@ -38,6 +40,17 @@ void top_bar_init(TopBar *t, bool has_back, bool has_exit) {
 static int clamp_i(int v, int lo, int hi) {
     return v < lo ? lo : v > hi ? hi : v;
 }
+
+/* The CPU chip: a square body with the number in it and two pin ticks on each side.
+ * Fixed size, from the widest text ("99"), so the bar never shifts. */
+#define TB_CPU_GREEN   RGB(70, 190, 90)
+#define TB_CPU_YELLOW  RGB(235, 195, 50)
+#define TB_CPU_RED     RGB(215, 60, 55)
+#define TB_CPU_DARK    RGB(15, 15, 25)     /* the number on green and yellow */
+static int cpu_chip_pin(void) { return fb_ui_pc(3); }
+static int cpu_chip_bw(void) { return text_measure_width("99", TB_TEXT_SCALE) + 2 * fb_ui_pc(4); }
+static int cpu_chip_bh(void) { return text_measure_height(TB_TEXT_SCALE) + 2 * fb_ui_pc(3); }
+static int cpu_chip_w(void) { return cpu_chip_bw() + 2 * cpu_chip_pin(); }
 
 void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
     memset(L, 0, sizeof(*L));
@@ -78,6 +91,12 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
         L->info.x = hi - TOP_BAR_PAD - w;
         if (L->info.x < lo) L->info.x = lo;
         hi = L->info.x;
+    }
+    if (t->cpu_on) {                   /* the chip, left of the clock; fixed width */
+        L->cpu.w = cpu_chip_w();
+        L->cpu.x = hi - TOP_BAR_PAD - L->cpu.w;
+        if (L->cpu.x < lo) L->cpu.x = lo;
+        hi = L->cpu.x;
     }
     if (t->message && t->message[0]) {
         int w = text_measure_width(t->message, TB_TEXT_SCALE) + 2 * TOP_BAR_PAD;
@@ -307,6 +326,30 @@ static void draw_bt(Framebuffer *fb, const TopBar *t, const TopBarLayout *L) {
     fb_draw_thick_line(fb, cx + w, cy + H / 2, cx - w, cy - H / 2, th, c);
 }
 
+/* The chip, in the colour of the smoothed load, with the live number in it. */
+static void draw_cpu(Framebuffer *fb, const TopBar *t, const TopBarLayout *L) {
+    if (L->cpu.w <= 0) {
+        return;
+    }
+    CpuBand band = t->cpu_seeded ? cpu_mark_band(t->cpu_s256) : CPU_BAND_GREEN;
+    uint32_t fill = band == CPU_BAND_RED ? TB_CPU_RED : band == CPU_BAND_YELLOW ? TB_CPU_YELLOW : TB_CPU_GREEN;
+    uint32_t ink = band == CPU_BAND_RED ? COLOR_WHITE : TB_CPU_DARK;
+    int pin = cpu_chip_pin(), bw = cpu_chip_bw(), bh = cpu_chip_bh();
+    int pt = fb_ui_pc(2) < 2 ? 2 : fb_ui_pc(2);                 /* pin thickness */
+    int x0 = L->cpu.x + pin, y0 = L->top + (L->h - bh) / 2;
+    fb_fill_rect(fb, x0, y0, bw, bh, fill);
+    for (int k = 1; k <= 2; k++) {
+        int py = y0 + bh * k / 3 - pt / 2, px = x0 + bw * k / 3 - pt / 2;
+        fb_fill_rect(fb, x0 - pin, py, pin, pt, fill);          /* left and right */
+        fb_fill_rect(fb, x0 + bw, py, pin, pt, fill);
+        fb_fill_rect(fb, px, y0 - pin, pt, pin, fill);          /* top and bottom */
+        fb_fill_rect(fb, px, y0 + bh, pt, pin, fill);
+    }
+    char s[8];
+    cpu_mark_text(s, sizeof s, t->cpu_pct);
+    text_draw_centered(fb, x0 + bw / 2, y0 + bh / 2, s, ink, TB_TEXT_SCALE);
+}
+
 void top_bar_draw(Framebuffer *fb, TopBar *t) {
     top_bar_layout(t);
     const TopBarLayout *L = &t->L;
@@ -339,6 +382,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t) {
                      t->right, TB_INFO_FG, TB_TEXT_SCALE);
     draw_net(fb, t, L);
     draw_bt(fb, t, L);
+    draw_cpu(fb, t, L);
 
     if (t->has_back) draw_inset_button(fb, &t->back, top_bar_button_draw_rect(L, TB_BACK), false);
     if (t->has_exit) draw_inset_button(fb, &t->exit, top_bar_button_draw_rect(L, TB_EXIT), true);
@@ -365,7 +409,16 @@ void top_bar_info_invalidate(TopBar *t) {
     t->info_next_ms = 0;
 }
 
-bool top_bar_info_sample(TopBar *t) {
+/* The chip's load: /proc is read only while the switch is on.  True when the number
+ * or the colour band changed. */
+static bool cpu_sample(TopBar *t) {
+    if (!t->cpu_on) {
+        memset(&t->cpu_prev, 0, sizeof(t->cpu_prev));
+        t->cpu_seeded = false;
+        t->cpu_pct = -1;
+        t->cpu_s256 = 0;
+        return false;
+    }
     char stat_buf[2048] = "", up_buf[64] = "";
     FILE *f = fopen("/proc/stat", "r");
     if (f) { size_t n = fread(stat_buf, 1, sizeof(stat_buf) - 1, f); stat_buf[n] = '\0'; fclose(f); }
@@ -374,6 +427,20 @@ bool top_bar_info_sample(TopBar *t) {
     CpuSnap cur = status_cpu_snap(stat_buf, up_buf);
     int pct = status_cpu_percent(&t->cpu_prev, &cur, (unsigned)sysconf(_SC_CLK_TCK));
     if (cur.valid) t->cpu_prev = cur;
+
+    int before_pct = t->cpu_pct;
+    CpuBand before = t->cpu_seeded ? cpu_mark_band(t->cpu_s256) : CPU_BAND_GREEN;
+    if (pct >= 0) {
+        t->cpu_s256 = cpu_mark_smooth(t->cpu_s256, pct, t->cpu_seeded);
+        t->cpu_seeded = true;
+    }
+    t->cpu_pct = pct > CPU_MARK_CAP ? CPU_MARK_CAP : pct;
+    CpuBand after = t->cpu_seeded ? cpu_mark_band(t->cpu_s256) : CPU_BAND_GREEN;
+    return t->cpu_pct != before_pct || after != before;
+}
+
+bool top_bar_info_sample(TopBar *t) {
+    bool chip_changed = cpu_sample(t);
 
     time_t now = time(NULL);
     struct tm tm;
@@ -391,9 +458,9 @@ bool top_bar_info_sample(TopBar *t) {
     config_load(&cfg);
     bool h24 = config_clock_24h(&cfg);
     char right[sizeof(t->right_buf)];
-    status_line_format(right, sizeof(right), pct, hour, min, h24);
+    status_clock_text(right, sizeof(right), hour, min, h24);
 
-    bool changed = strcmp(right, t->right_buf) != 0;
+    bool changed = chip_changed || strcmp(right, t->right_buf) != 0;
     memcpy(t->right_buf, right, sizeof(right));
     t->right = t->right_buf;
     return changed;
@@ -418,15 +485,14 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     const TopBarLayout *L = &t->L;
     if (!layout_same(&old, L))
         return false;                               /* the new width moved another section */
-
-    /* old and new text span, so a shorter text leaves none of the longer one behind */
-    int x0 = L->info.w > 0 ? L->info.x : old.info.x;
-    int x1 = L->info.w > 0 ? L->info.x + L->info.w : old.info.x + old.info.w;
-    if (old.info.w > 0) {
-        if (old.info.x < x0) x0 = old.info.x;
-        if (old.info.x + old.info.w > x1) x1 = old.info.x + old.info.w;
+    /* the info text and the chip, old and new, so a shorter text or a moved chip leaves none behind */
+    int x0 = INT_MAX, x1 = 0;
+    const TbSpan *spans[4] = { &L->info, &L->cpu, &old.info, &old.cpu };
+    for (int i = 0; i < 4; i++) {
+        if (spans[i]->w <= 0) continue;
+        if (spans[i]->x < x0) x0 = spans[i]->x;
+        if (spans[i]->x + spans[i]->w > x1) x1 = spans[i]->x + spans[i]->w;
     }
-    if (x1 > L->right) x1 = L->right;
     if (x1 <= x0) return false;
     if (L->title_scale && x0 < L->title_x + L->title_w + t->title_extra) return false;
     if (L->msg.w > 0 && x0 < L->msg.x + L->msg.w) return false;
@@ -437,6 +503,7 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     if (L->info.w > 0)
         fb_draw_text(fb, L->info.x, L->top + L->h / 2 - text_measure_height(TB_TEXT_SCALE) / 2,
                      t->right, TB_INFO_FG, TB_TEXT_SCALE);
+    draw_cpu(fb, t, L);
     r->x = x0; r->y = L->top; r->w = x1 - x0; r->h = L->h;
     t->drawn = *L;
     return true;

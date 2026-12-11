@@ -2,9 +2,9 @@
  * top_bar — the one bar across the top of the launcher and the Control Panel.
  *
  * Six sections, left to right, each optional but the info:
- *   [back]  [net]  [message]  [      title      ]  [CPU % / clock]  [exit X]
+ *   [back]  [net]  [bt]  [message]  [      title      ]  [CPU chip]  [clock]  [exit X]
  * The message is a tap target (the launcher's NOT CALIBRATED, which opens the
- * page that fixes it), and so is the network mark; the right-hand info is
+ * page that fixes it), and so are the network and Bluetooth marks; the CPU chip and the clock are
  * display only.  Games do not carry it: they are immersive.
  *
  * ⚠️ The bar starts at SCREEN_VISIBLE_TOP and DELIBERATELY reaches into the band
@@ -82,7 +82,8 @@ typedef struct {
     TbSpan bt;                /* the Bluetooth mark, right of it */
     TbSpan msg;               /* hit target; its text starts at x + TOP_BAR_PAD */
     int    msg_chars;         /* characters of the message drawn; -1 = all */
-    TbSpan info;              /* the right-hand text; display only */
+    TbSpan info;              /* the right-hand text (the clock); display only */
+    TbSpan cpu;               /* the CPU chip, left of the clock; display only; w 0 = hidden */
     int    title_x, title_w;  /* the drawn text; title_scale 0 = not drawn */
     int    title_scale;
     int    title_chars;       /* characters kept before "..", -1 = all */
@@ -109,6 +110,10 @@ typedef struct {
     TbNet       net;              /* TB_NET_NONE = no mark */
     int         net_lit;          /* Wi-Fi parts lit, 1..4 */
     TbBt        bt;               /* TB_BT_NONE = no mark */
+    bool        cpu_on;           /* the topbar_cpu switch: draw the chip and read /proc/stat; off by default */
+    int         cpu_pct;          /* the chip's number: live percent, -1 = no sample (set by top_bar_info_sample) */
+    int         cpu_s256;         /* the smoothed percent x 256, which picks the chip's colour */
+    bool        cpu_seeded;
 
     /* derived */
     TopBarLayout L;
@@ -154,9 +159,9 @@ UiRect top_bar_button_draw_rect(const TopBarLayout *L, TbHit which);
 /* Print one receipt line saying how much of the bar is pressable. */
 void top_bar_receipt(const TopBar *t, const char *tag);
 
-/* The right-hand text, "CPU 7%  14:05" (or "2:05 PM", per config_clock_24h(), re-read each sample).  top_bar_info_due() is true once a
- * second (and on the first call); top_bar_info_sample() then reads /proc and
- * the clock, and says whether the text changed — redraw only on true. */
+/* The right-hand text, the clock "14:05" (or "2:05 PM", per config_clock_24h(), re-read each sample), and the CPU chip beside it.  top_bar_info_due() is true once a
+ * second (and on the first call); top_bar_info_sample() then reads the clock (and /proc, only with cpu_on) and
+ * says whether the text or the chip changed — redraw only on true. */
 bool top_bar_info_due(TopBar *t, uint32_t now_ms);
 bool top_bar_info_sample(TopBar *t);
 /* After top_bar_info_sample() said the text changed, on a bar that is already drawn:

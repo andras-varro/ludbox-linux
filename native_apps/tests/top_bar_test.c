@@ -231,12 +231,12 @@ int main(void) {
         setenv("TZ", "UTC0", 1);
         top_bar_info_sample(&z);
         int h0 = -1, m0 = -1;
-        const char *clk = strrchr(z.right_buf, ' ');
+        const char *clk = z.right_buf - 1;
         CHECK(clk && sscanf(clk + 1, "%d:%d", &h0, &m0) == 2, "G: parse clock from '%s'", z.right_buf);
         setenv("TZ", "XXX-5", 1);                 /* five hours east of UTC0 */
         top_bar_info_sample(&z);
         int h1 = -1, m1 = -1;
-        clk = strrchr(z.right_buf, ' ');
+        clk = z.right_buf - 1;
         CHECK(clk && sscanf(clk + 1, "%d:%d", &h1, &m1) == 2, "G: parse clock from '%s'", z.right_buf);
         CHECK(h1 == (h0 + 5) % 24, "G: zone change UTC0 -> UTC+5 must move the clock 5 h (%02d:%02d -> %02d:%02d)",
               h0, m0, h1, m1);
@@ -437,6 +437,61 @@ int main(void) {
         top_bar_draw(&fa, &a);
         a.net = TB_NET_WIFI_ON; a.net_lit = 4;
         CHECK(!top_bar_net_present(&fa, &a, false), "J: a mark that came needs the full frame");
+    }
+
+    /* K — the CPU chip: a fixed-width span left of the clock, absent when hidden, and
+     * the info repaint leaves the same pixels as a full draw as the number and colour change */
+    {
+        TopBar off, on;
+        top_bar_init(&off, true, true);  top_bar_init(&on, true, true);
+        off.title = on.title = "Files"; on.cpu_on = true;
+        off.right = on.right = "14:05";
+        TopBarLayout Lo, Ln;
+        top_bar_compute(&Lo, &off, &e);
+        top_bar_compute(&Ln, &on, &e);
+        CHECK(Lo.cpu.w == 0, "K: a hidden chip takes no room");
+        CHECK(Ln.cpu.w > 0 && Ln.cpu.x + Ln.cpu.w <= Ln.info.x, "K: chip x %d w %d ends before the clock at %d", Ln.cpu.x, Ln.cpu.w, Ln.info.x);
+        CHECK(Ln.info.x == Lo.info.x && Ln.exit.x == Lo.exit.x, "K: the chip does not move the clock or the exit X");
+        CHECK(top_bar_hit(&Ln, Ln.cpu.x + 2, 20) == TB_NONE, "K: the chip is display only");
+        top_bar_info_sample(&off);
+        CHECK(off.cpu_pct == -1 && !off.cpu_seeded && off.cpu_prev.valid == 0, "K: a hidden chip reads no /proc: pct %d seeded %d", off.cpu_pct, off.cpu_seeded);
+        on.right = on.right_buf;
+        top_bar_info_sample(&on);
+        top_bar_info_sample(&on);
+        CHECK(on.cpu_prev.valid, "K: a shown chip samples /proc");
+
+        static uint32_t px_a[800 * 480], px_b[800 * 480];
+        static Framebuffer fa, fb2;
+        Framebuffer *fbs[2] = { &fa, &fb2 };
+        uint32_t *pxs[2] = { px_a, px_b };
+        for (int i = 0; i < 2; i++) {
+            fbs[i]->back_buffer = pxs[i]; fbs[i]->buffer = NULL;
+            fbs[i]->width = 800; fbs[i]->height = 480; fbs[i]->bytes_per_pixel = 4;
+            fbs[i]->double_buffering = true;
+        }
+        static const struct { const char *clk; int pct, s; } seq[] = {
+            { "14:05", 3, 3 * 256 }, { "14:05", 99, 3 * 256 }, { "14:05", 99, 70 * 256 },
+            { "9:59 AM", 99, 90 * 256 }, { "10:00 AM", 0, 90 * 256 }, { "10:00 AM", -1, 10 * 256 },
+        };
+        TopBar a, b;
+        top_bar_init(&a, true, true);  top_bar_init(&b, true, true);
+        a.title = b.title = "ALBUMS"; a.title_scale = b.title_scale = 3;
+        a.cpu_on = b.cpu_on = true; a.cpu_seeded = b.cpu_seeded = true;
+        strcpy(a.right_buf, "14:05"); a.cpu_pct = 50; a.cpu_s256 = 50 * 256;
+        top_bar_draw(&fa, &a);
+        for (size_t s = 0; s < sizeof(seq) / sizeof(seq[0]); s++) {
+            strcpy(a.right_buf, seq[s].clk); a.cpu_pct = seq[s].pct; a.cpu_s256 = seq[s].s;
+            UiRect r = { 0, 0, 0, 0 };
+            bool ok = top_bar_info_redraw(&fa, &a, &r);
+            strcpy(b.right_buf, seq[s].clk); b.cpu_pct = seq[s].pct; b.cpu_s256 = seq[s].s;
+            top_bar_draw(&fb2, &b);
+            int bad = 0;
+            for (int y = 0; y < b.L.h; y++)
+                for (int x = 0; x < 800; x++)
+                    if (px_a[y * 800 + x] != px_b[y * 800 + x]) bad++;
+            CHECK(ok, "K: step %zu: the repaint declined", s);
+            CHECK(bad == 0, "K: step %zu: %d bar pixels differ from a full draw", s, bad);
+        }
     }
 
     if (fails) { printf("top_bar_test: %d FAILED\n", fails); return 1; }

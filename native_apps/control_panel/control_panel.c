@@ -197,7 +197,7 @@ CpCaps cp_caps(void) {
 static TopBar bar;              /* the shared top bar: BACK on a page, the exit X on home */
 static NetMark net;             /* the bar's network mark */
 static BtMark  btm;             /* the bar's Bluetooth mark */
-static bool    net_on, bt_on;   /* the topbar_net / topbar_bt switches (topbar_cfg.h) */
+static bool    net_on, bt_on;   /* the topbar_net / topbar_bt switches (topbar_cfg.h); the CPU chip's is bar.cpu_on */
 
 /* A hidden mark has no sockets and no polling: apply the switches in cfg to this
  * panel's own bar at once (the launcher re-reads them when it restarts). */
@@ -214,6 +214,11 @@ void cp_topbar_sync(const Config *cfg) {
     } else if (!want_bt && bt_on) {
         bt_mark_close(&btm);
         bar.bt = TB_BT_NONE;
+    }
+    bool want_cpu = topbar_cpu_enabled(cfg);
+    if (want_cpu != bar.cpu_on) {
+        bar.cpu_on = want_cpu;
+        top_bar_info_invalidate(&bar);   /* sample at once: the chip has no reading yet */
     }
     net_on = want_net;
     bt_on = want_bt;
@@ -968,6 +973,7 @@ int cp_reset_all_defaults(Config *cfg, char *msg, size_t len) {
     for (int i = 0; i < HOME_PAGE_COUNT; i++)
         if (home_pages[i]->reset_defaults)
             home_pages[i]->reset_defaults(cfg);
+    cp_topbar_sync(cfg);               /* the bar follows the cleared switches at once */
     /* RESET writes the cleared file: the button is nowhere near a SAVE, and
      * the backup above is what makes the write safe.  Games then resolve every
      * key through config.c's defaults, the same values shown here. */
@@ -1291,7 +1297,7 @@ int main(int argc, char *argv[]) {
             needs_redraw = true;
         }
 
-        /* The bar's CPU and clock: re-read once a second.  The text alone is
+        /* The bar's CPU chip and clock: re-read once a second.  The text alone is
          * patched in and its rectangle presented (top_bar_info_present); a pending
          * frame, the confirm dialog or an open drop-down over the bar draw it all. */
         if (top_bar_tick(&bar, now)) {

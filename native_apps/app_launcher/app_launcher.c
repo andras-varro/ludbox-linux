@@ -173,7 +173,7 @@ typedef struct {
     uint32_t    last_launch_return_ms;  /* Timestamp of last child-exit for cooldown */
     Logger      logger;
     bool        needs_redraw;       /* Dirty flag — skip rendering when false */
-    /* The top bar (top_bar.h): the message on the left, CPU and clock on the
+    /* The top bar (top_bar.h): the message on the left, the CPU chip and clock on the
      * right, re-read once a second by status_refresh(). */
     TopBar      bar;
     StatusCtx   status_ctx;
@@ -207,7 +207,7 @@ static bool status_refresh(Launcher *l, uint32_t now_ms, bool *info_only) {
     const StatusMsg *msg = status_msg_pick(&l->status_ctx);
 
     bool changed = text_changed || msg != l->msg;
-    if (info_only) *info_only = text_changed && msg == l->msg;   /* the CPU / clock text alone: a rectangle repaint will do */
+    if (info_only) *info_only = text_changed && msg == l->msg;   /* the CPU chip / clock alone: a rectangle repaint will do */
     l->msg = msg;
     l->bar.message = msg ? msg->text : NULL;
     top_bar_layout(&l->bar);       /* the message moves the title's room */
@@ -1087,6 +1087,7 @@ int main(int argc, char *argv[]) {
         config_load(&cfg);
         launcher.net_on = topbar_net_enabled(&cfg);
         launcher.bt_on = topbar_bt_enabled(&cfg);
+        launcher.bar.cpu_on = topbar_cpu_enabled(&cfg);   /* hidden: the bar never reads /proc/stat */
     }
     if (launcher.net_on) {
         net_mark_init(&launcher.net);
@@ -1251,7 +1252,7 @@ int main(int argc, char *argv[]) {
             }
         }
 
-        /* The bar: once a second.  The CPU / clock text alone is patched into
+        /* The bar: once a second.  The CPU chip / clock alone is patched into
          * the drawing buffer and its rectangle presented (top_bar_info_present);
          * a changed message, a pending frame or the power dialog over the bar
          * draw the whole frame.  The pointer is put back over the rectangle below. */
