@@ -47,8 +47,10 @@ extern "C" {
 /* Most keyboard nodes, and most mouse nodes, held open at once.  Every node of
    those two kinds is read, because one physical device commonly exposes more
    than one (a keyboard with a built-in touchpad has a keyboard node AND a mouse
-   node) and a 2.4 GHz receiver plugged in beside it adds more. */
-#define GAMEPAD_MAX_PER_KIND 4
+   node) and a 2.4 GHz receiver plugged in beside it adds more: a Unifying
+   receiver behind a KVM brought five nodes and the screen mirror adds three, and a
+   cap of 4 left the K850 keyboard unread on a Pi 400 (measured 2026-12-11). */
+#define GAMEPAD_MAX_PER_KIND 12
 
 /* Axis dead zone (for analog sticks) — legacy default, now configurable */
 #define GAMEPAD_DEADZONE 200
