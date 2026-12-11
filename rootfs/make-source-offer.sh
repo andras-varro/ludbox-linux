@@ -7,7 +7,7 @@
 # local cache (the Buildroot build tree, the dependency tarballs the component scripts
 # fetch - one that is missing is downloaded here instead, to the same place - the U-Boot
 # clone, the ScummVM tree), plus downloads (the Ubuntu glibc source the static vnc_client
-# embeds, ScummVM's zlib and libpng). Every third-party member is checked
+# embeds, ScummVM's zlib, libpng, libogg, Tremor, libmad and libFLAC). Every third-party member is checked
 # against the sha256 or commit that the component's own build script pins, and the
 # result is graded by rootfs/check-source-offer.sh before the tar is written.
 #
@@ -333,6 +333,24 @@ add "zlib-scummvm" "1.3.1" "Zlib" "scummvm (static)" "scummvm-deps/zlib-1.3.1.ta
 add "libpng" "1.6.43" "libpng-2.0" "scummvm (static)" "scummvm-deps/libpng-1.6.43.tar.gz" \
     "https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.43.tar.gz" "$CACHE/libpng-1.6.43.tar.gz" \
     "grep:scummvm-arca/build-and-deploy.sh:libpng-1.6.43.tar.gz"
+# ScummVM's audio codecs (libogg, Tremor, libmad, libFLAC) come the same way, from
+# build_arm_audio_deps; the pins there are the *_SHA256 variables.
+fetch "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.xz" libogg-1.3.5.tar.xz
+fetch "https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz
+fetch "http://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz" libmad-0.15.1b.tar.gz
+fetch "https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz" flac-1.4.3.tar.xz
+add "libogg" "1.3.5" "BSD-3-Clause" "scummvm (static)" "scummvm-deps/libogg-1.3.5.tar.xz" \
+    "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.xz" "$CACHE/libogg-1.3.5.tar.xz" \
+    "grep:scummvm-arca/build-and-deploy.sh:OGG_SHA256="
+add "tremor" "git 820fb3237ea81af44c9cc468c8b4e20128e3e5ad" "BSD-3-Clause" "scummvm (static)" "scummvm-deps/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" \
+    "https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" "$CACHE/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" \
+    "grep:scummvm-arca/build-and-deploy.sh:TREMOR_SHA256="
+add "libmad" "0.15.1b" "GPL-2.0-or-later" "scummvm (static)" "scummvm-deps/libmad-0.15.1b.tar.gz" \
+    "http://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz" "$CACHE/libmad-0.15.1b.tar.gz" \
+    "grep:scummvm-arca/build-and-deploy.sh:MAD_SHA256="
+add "flac" "1.4.3" "BSD-3-Clause" "scummvm (static; libFLAC only)" "scummvm-deps/flac-1.4.3.tar.xz" \
+    "https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz" "$CACHE/flac-1.4.3.tar.xz" \
+    "grep:scummvm-arca/build-and-deploy.sh:FLAC_SHA256="
 
 info "Ubuntu glibc ${UBUNTU_GLIBC_VERSION}"
 fetch "${UBUNTU_GLIBC_BASE}/glibc_${UBUNTU_GLIBC_VERSION}.dsc" "glibc_${UBUNTU_GLIBC_VERSION}.dsc"
@@ -425,6 +443,10 @@ lic "$STAGE/bluetooth/bluez-alsa-4.3.1.tar.gz" bluez-alsa-4.3.1/LICENSE bluez-al
 lic "$STAGE/native_apps/libvterm-0.3.3.tar.gz" libvterm-0.3.3/LICENSE libvterm-LICENSE
 lic "$STAGE/native_apps/ffmpeg-6.1.2.tar.xz" ffmpeg-6.1.2/COPYING.LGPLv2.1 ffmpeg-LICENSE
 lic "$STAGE/scummvm-deps/libpng-1.6.43.tar.gz" libpng-1.6.43/LICENSE libpng-LICENSE
+lic "$STAGE/scummvm-deps/libogg-1.3.5.tar.xz" libogg-1.3.5/COPYING libogg-LICENSE
+lic "$STAGE/scummvm-deps/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad/COPYING tremor-LICENSE
+lic "$STAGE/scummvm-deps/libmad-0.15.1b.tar.gz" libmad-0.15.1b/COPYING libmad-LICENSE
+lic "$STAGE/scummvm-deps/flac-1.4.3.tar.xz" flac-1.4.3/COPYING.Xiph flac-LICENSE
 cp "$LEGAL/README" "$STAGE/buildroot/legal-info/README" 2>/dev/null || true
 
 info "image-md5.txt, BUILD-ENV.txt, README-SOURCE.txt"

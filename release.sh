@@ -704,6 +704,11 @@ Data files travel with it and are ALSO GPLv3+, not this project's own:
 verbatim out of the ScummVM tree, and `vkeybd_arca.zip` is a 2x scaled derivative
 of ScummVM's `vkeybd_small.zip`.  Same corresponding-source offer.
 
+The binary also links, statically, zlib (zlib licence), libpng (PNG Reference
+Library License), libogg, Tremor and libFLAC (BSD-3-Clause) and libmad (GPLv2+,
+compatible with the GPLv3+ whole).  Their sources are in the same source file,
+under scummvm-deps/.
+
 vnc_client
 ----------
 Links LibVNCClient (GPLv2+), zlib (zlib licence) and libjpeg-turbo

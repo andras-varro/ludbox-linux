@@ -102,14 +102,15 @@ ARMFLAGS="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp"
 TC_CC="$TC-gcc $ARMFLAGS"
 TC_CXX="$TC-g++ $ARMFLAGS"
 
-# Engine batch level (0-5). Each level includes all engines from previous levels.
+# Engine batch level (0-5), DEFAULT 2 (releases and plain deploys). Each level includes all engines from previous levels.
+# Sub-engines are NOT turned on by --enable-engine=<parent> (e.g. sci without SCI32); they are named per level below.
 # 0 = base (8 original engines only)
-# 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction)
-# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions)
+# 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction; subengines sci32, agos2)
+# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen)
 # 3 = + highres/16bit engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, bladerunner, pegasus, freescape, mtropolis, trecision, adl, vcruise)
 # 4 = + built-in feature engines (hdb, mohawk, ultima, twine, grim)
 # 5 = + cross-compiled lib engines (requires building additional libs)
-ENGINE_BATCH="${ENGINE_BATCH:-0}"
+ENGINE_BATCH="${ENGINE_BATCH:-2}"
 
 # Optional: add a single extra engine for testing
 # Usage: EXTRA_ENGINE=kyra ./build-and-deploy.sh build
@@ -139,12 +140,129 @@ log_error() {
     echo -e "[$(date '+%H:%M:%S')] ${RED}[ERROR]${NC} $1"
 }
 
+# Cross-compile the audio codecs ScummVM links statically: libogg, Tremor (integer
+# Vorbis; the A8 has no use for a float decoder), libmad (fixed-point MP3) and libFLAC.
+# Each is skipped on its OWN .a, so a prefix that already holds zlib/libpng still gets
+# the missing ones.  Sources are pinned by sha256 like zlib above.
+# fetch_pinned <build dir> <file name> <url> <sha256>: download + verify into the cwd.
+fetch_pinned() {
+    wget -O "$2" "$3" || { log_error "Failed to download $2"; return 1; }
+    echo "$4  $2" | sha256sum -c - || { log_error "$2 does not match its pinned sha256"; return 1; }
+}
+
+build_arm_audio_deps() {
+    local ORIG_DIR BD L
+    local OGG_SHA256=c4d91be36fc8e54deae7575241e03f4211eb102afb3fc0775fbbc1b740016705
+    local TREMOR_SHA256=3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583
+    local MAD_SHA256=bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690
+    local FLAC_SHA256=6c58e69cd22348f441b861092b825e591d0b822e106de6eb0ee4d05d27205b70
+    ORIG_DIR="$(pwd)"
+    mkdir -p "$ARM_DEPS_PREFIX/lib" "$ARM_DEPS_PREFIX/include" || {
+        log_error "Failed to create ARM deps prefix: $ARM_DEPS_PREFIX"; exit 1
+    }
+    if [ -f "$ARM_DEPS_PREFIX/lib/libogg.a" ] && [ -f "$ARM_DEPS_PREFIX/lib/libvorbisidec.a" ] \
+       && [ -f "$ARM_DEPS_PREFIX/lib/libmad.a" ] && [ -f "$ARM_DEPS_PREFIX/lib/libFLAC.a" ]; then
+        log_success "ARM audio codecs already built (libogg, Tremor, libmad, libFLAC)"
+        return 0
+    fi
+    BD=$(mktemp -d "${TMPDIR:-/tmp}/arm-audio-build.XXXXXX") || {
+        log_error "Failed to create temp build directory"; exit 1
+    }
+    L="$BD/audio-build.log"
+    (
+        set -e
+        cd "$BD"
+        # ── libogg 1.3.5 (BSD-3-Clause) ─────────────────────────────────────
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libogg.a" ]; then
+            log_info "Building libogg 1.3.5..."
+            fetch_pinned "$BD" libogg-1.3.5.tar.xz \
+                "https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.xz" \
+                "$OGG_SHA256"
+            tar xf libogg-1.3.5.tar.xz
+            (cd libogg-1.3.5 &&
+                CC="$TC_CC" ./configure --host="$TC" --prefix="$ARM_DEPS_PREFIX" \
+                    --disable-shared --enable-static &&
+                make -j"$(nproc)" && make install) >> "$L" 2>&1
+        fi
+        # ── Tremor (libvorbisidec), xiph.org master at the pinned commit (BSD-3-Clause) ──
+        # No release tarballs exist and the git archive carries no configure script, so
+        # compile the sources by hand (the list is libvorbisidec_la_SOURCES in Makefile.am).
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libvorbisidec.a" ]; then
+            log_info "Building Tremor 820fb32..."
+            TREMOR_REV=820fb3237ea81af44c9cc468c8b4e20128e3e5ad
+            fetch_pinned "$BD" "tremor-$TREMOR_REV.tar.gz" \
+                "https://gitlab.xiph.org/xiph/tremor/-/archive/$TREMOR_REV/tremor-$TREMOR_REV.tar.gz" \
+                "$TREMOR_SHA256"
+            tar xzf "tremor-$TREMOR_REV.tar.gz"
+            (cd "tremor-$TREMOR_REV" &&
+                for s in mdct block window synthesis info floor1 floor0 vorbisfile res012 \
+                         mapping0 registry codebook sharedbook; do
+                    $TC_CC -c -O2 -I. -I"$ARM_DEPS_PREFIX/include" "$s.c" -o "$s.o"
+                done &&
+                "$TC-ar" rcs libvorbisidec.a ./*.o &&
+                cp libvorbisidec.a "$ARM_DEPS_PREFIX/lib/" &&
+                mkdir -p "$ARM_DEPS_PREFIX/include/tremor" &&
+                cp ivorbiscodec.h ivorbisfile.h config_types.h "$ARM_DEPS_PREFIX/include/tremor/") >> "$L" 2>&1
+        fi
+        # ── libmad 0.15.1b (GPL-2.0-or-later) ───────────────────────────────
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libmad.a" ]; then
+            log_info "Building libmad 0.15.1b..."
+            fetch_pinned "$BD" libmad-0.15.1b.tar.gz \
+                "http://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz" \
+                "$MAD_SHA256"
+            tar xzf libmad-0.15.1b.tar.gz
+            # The 2004 configure adds -fforce-mem (removed from gcc 4.3) and a few more
+            # flags that current gcc rejects; strip them.  Its config.sub predates
+            # "gnueabi", so name the host arm-linux-gnu; CC is the real cross compiler.
+            (cd libmad-0.15.1b &&
+                sed -i -e 's/-fforce-mem//g' -e 's/-fthread-jumps//g' \
+                       -e 's/-fcse-follow-jumps//g' -e 's/-fcse-skip-blocks//g' \
+                       -e 's/-fregmove//g' -e 's/-fexpensive-optimizations//g' \
+                       -e 's/-fschedule-insns2//g' configure &&
+                CC="$TC_CC" ./configure --host=arm-linux-gnu --build="$(sh ./config.guess)" \
+                    --prefix="$ARM_DEPS_PREFIX" --disable-shared --enable-static \
+                    --disable-debugging --enable-fpm=arm &&
+                make -j"$(nproc)" && make install) >> "$L" 2>&1
+        fi
+        # ── FLAC 1.4.3, libFLAC only (BSD-3-Clause) ─────────────────────────
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libFLAC.a" ]; then
+            log_info "Building FLAC 1.4.3 (libFLAC only)..."
+            fetch_pinned "$BD" flac-1.4.3.tar.xz \
+                "https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz" \
+                "$FLAC_SHA256"
+            tar xf flac-1.4.3.tar.xz
+            (cd flac-1.4.3 &&
+                # gcc 9 ICEs on libFLAC window.c (V4SF multiply, softfp + neon) once the
+                # vectorizer is on, so it is off for this library.
+                CC="$TC_CC" CXX="$TC_CXX" CFLAGS="-O2 -fno-tree-vectorize" ./configure --host="$TC" --prefix="$ARM_DEPS_PREFIX" \
+                    --disable-shared --enable-static --disable-ogg --disable-cpplibs \
+                    --disable-programs --disable-examples --disable-doxygen-docs \
+                    --disable-xmms-plugin --with-ogg="$ARM_DEPS_PREFIX" &&
+                make -C src/libFLAC -j"$(nproc)" && make -C src/libFLAC install &&
+                make -C include install) >> "$L" 2>&1
+        fi
+    ) || {
+        log_error "ARM audio codec build failed. Log: $L"
+        tail -20 "$L" 2>/dev/null
+        cd "$ORIG_DIR"; exit 1
+    }
+    cd "$ORIG_DIR"
+    for a in libogg libvorbisidec libmad libFLAC; do
+        [ -f "$ARM_DEPS_PREFIX/lib/$a.a" ] || { log_error "$a.a missing after build (log: $L)"; exit 1; }
+    done
+    rm -rf "$BD"
+    log_success "ARM audio codecs ready at $ARM_DEPS_PREFIX"
+}
+
 # Cross-compile zlib and libpng for ARM.
 # These are needed for PNG thumbnail support in ScummVM.  Ubuntu Focal WSL
 # doesn't support armhf multiarch packages (standard mirrors don't carry
 # armhf — it lives on ports.ubuntu.com), so we build from source instead.
-# Idempotent: skips if $ARM_DEPS_PREFIX/lib/libpng.a already exists.
+# Idempotent: skips if $ARM_DEPS_PREFIX/lib/libpng.a already exists (the codecs: see build_arm_audio_deps).
 build_arm_deps() {
+    # The audio codecs have their own per-library skips, so they run before the libpng early return.
+    build_arm_audio_deps
+
     if [ -f "$ARM_DEPS_PREFIX/lib/libpng.a" ]; then
         log_success "ARM dependencies already built (${ARM_DEPS_PREFIX}/lib/libpng.a exists)"
         return 0
@@ -399,6 +517,7 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=efh --enable-engine=cge --enable-engine=cge2"
         ENGINES="$ENGINES --enable-engine=dreamweb --enable-engine=bbvs --enable-engine=cine"
         ENGINES="$ENGINES --enable-engine=cruise --enable-engine=lab --enable-engine=parallaction"
+        ENGINES="$ENGINES --enable-engine=sci32 --enable-engine=agos2"
     fi
 
     if [ "$ENGINE_BATCH" -ge 2 ]; then
@@ -410,6 +529,8 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=kingdom --enable-engine=mm --enable-engine=voyeur"
         ENGINES="$ENGINES --enable-engine=hypno --enable-engine=chewy --enable-engine=gnap"
         ENGINES="$ENGINES --enable-engine=illusions"
+        ENGINES="$ENGINES --enable-engine=lol --enable-engine=eob --enable-engine=ihnm"
+        ENGINES="$ENGINES --enable-engine=mm1 --enable-engine=xeen"
     fi
 
     if [ "$ENGINE_BATCH" -ge 3 ]; then
@@ -463,8 +584,13 @@ configure_build() {
         --disable-all-engines \
         $ENGINES \
         --disable-mt32emu \
-        --disable-flac \
-        --disable-mad \
+        --with-ogg-prefix="$ARM_DEPS_PREFIX" \
+        --with-tremor-prefix="$ARM_DEPS_PREFIX" \
+        --with-mad-prefix="$ARM_DEPS_PREFIX" \
+        --with-flac-prefix="$ARM_DEPS_PREFIX" \
+        --enable-tremor \
+        --enable-mad \
+        --enable-flac \
         --disable-vorbis \
         --enable-release \
         --enable-optimizations \

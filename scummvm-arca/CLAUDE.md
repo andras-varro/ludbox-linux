@@ -33,7 +33,7 @@ Consequences you must respect:
 ./build-and-deploy.sh <ip>            # the supported path (all|clean|configure|build|strip|deploy|set-default|info)
 ```
 
-`build_arm_deps()` cross-compiles zlib and libpng into `arm-deps-softfp/` and is idempotent. It runs on
+`build_arm_deps()` cross-compiles zlib, libpng and (via `build_arm_audio_deps`, one skip per library) libogg, Tremor, libmad and libFLAC into `arm-deps-softfp/` and is idempotent. It runs on
 every code path — do not add a shortcut that skips it.
 
 **Warning baseline** (full build, 2026-12-07): in `backend-files/` only `arca-events.cpp:92` `-Wclass-memaccess`,
