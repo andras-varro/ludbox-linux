@@ -26,6 +26,14 @@
 static int fails;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+/* A snap from /proc/stat and /proc/uptime text, the way the callers build one. */
+static CpuSnap snap_of(const char *stat, const char *up) {
+    CpuSnap s = { 0, 0, 0, 0 };
+    s.valid = cpu_parse_stat(stat, &s.busy) == 0 && cpu_parse_uptime(up, &s.wall_cs) == 0;
+    s.ncpu = cpu_count_cores(stat);
+    return s;
+}
+
 int main(void) {
     unsigned long long b = 0, s = 0, cs = 0;
     int o = -1, me = -1;
@@ -87,6 +95,31 @@ int main(void) {
           "F: after wrap oldest %d newest %d", cpu_hist_get(&h, 0), cpu_hist_get(&h, CPU_HIST_N - 1));
     cpu_hist_push(&h, 5000);
     CHECK(cpu_hist_get(&h, CPU_HIST_N - 1) == 1000, "F: push clamps to 1000");
+
+    /* G — the aggregate "cpu " line sums every core, so the share divides by
+     * the online count.  Fixture: 4 busy ticks in a 1.00 s window at USER_HZ
+     * 100 is 4 % of one core and 1 % of four (10 permille). */
+    {
+        const char *s4 = "cpu  1000 0 500 40000 10 0 5 0 0 0\n"
+                         "cpu0 250 0 125 10000 2 0 1 0 0 0\ncpu1 250 0 125 10000 2 0 1 0 0 0\n"
+                         "cpu2 250 0 125 10000 2 0 1 0 0 0\ncpu3 250 0 125 10000 2 0 1 0 0 0\n";
+        const char *s4b = "cpu  1004 0 500 40000 10 0 5 0 0 0\n"
+                          "cpu0 251 0 125 10000 2 0 1 0 0 0\ncpu1 251 0 125 10000 2 0 1 0 0 0\n"
+                          "cpu2 251 0 125 10000 2 0 1 0 0 0\ncpu3 251 0 125 10000 2 0 1 0 0 0\n";
+        const char *s1 = "cpu  1000 0 500 40000 10 0 5 0 0 0\n";
+        const char *s1b = "cpu  1004 0 500 40000 10 0 5 0 0 0\n";
+        const char *s1c = "cpu  1000 0 500 40000 10 0 5 0 0 0\ncpu0 1000 0 500 40000 10 0 5 0 0 0\n";
+        const char *s1cb = "cpu  1004 0 500 40000 10 0 5 0 0 0\ncpu0 1004 0 500 40000 10 0 5 0 0 0\n";
+        CpuSnap a = snap_of(s4, "581.75 487.42\n"), z = snap_of(s4b, "582.75 487.60\n");
+        CHECK(cpu_share(&a, &z, 100, &o, &me) == 0 && o == 10 && me == 0,
+              "G: 4 cores, 4 busy ticks in 1 s must be 10 permille, got %d", o);
+        a = snap_of(s1, "581.75 487.42\n"); z = snap_of(s1b, "582.75 487.60\n");
+        CHECK(cpu_share(&a, &z, 100, &o, &me) == 0 && o == 40,
+              "G: no cpuN lines is one core, 40 permille, got %d", o);
+        a = snap_of(s1c, "581.75 487.42\n"); z = snap_of(s1cb, "582.75 487.60\n");
+        CHECK(cpu_share(&a, &z, 100, &o, &me) == 0 && o == 40,
+              "G: one cpu0 line is one core, 40 permille, got %d", o);
+    }
 
     printf("cpu_load_test: %s (%d failure(s))\n", fails ? "FAIL" : "PASS", fails);
     return fails ? 1 : 0;

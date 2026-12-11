@@ -6,7 +6,7 @@
  * system figures.  Exposed only as
  * cp_monitor_page (cp_page.h); its state lives in this file.
  *
- * Display only: nothing is saved, so there is no reset_defaults.  The figures
+ * Display only but for the CPU chip switch, whose reset_defaults() re-reads it.  The figures
  * are sampled on entry and then once a second from input(), which the main
  * loop calls every iteration; draw() paints the last sample and reads nothing,
  * so a repaint for any other reason costs no /proc reads.
@@ -208,13 +208,19 @@ static int     cpu_others_pm = -1, cpu_self_pm = -1;
 static long    mem_used_kb = -1;    /* the memory graph's newest, -1 = none */
 
 static void cpu_snap(CpuSnap *s) {
-    char stat[256], self[512], up[64];
-    s->valid = read_file_line("/proc/stat", stat, sizeof(stat)) == 0
+    char stat[2048] = "", self[512], up[64];
+    /* The whole of /proc/stat, not its first line: the cpuN lines below the total give the core count. */
+    FILE *sf = fopen("/proc/stat", "r");
+    size_t sn = sf ? fread(stat, 1, sizeof(stat) - 1, sf) : 0;
+    if (sf) fclose(sf);
+    stat[sn] = '\0';
+    s->valid = sn > 0
             && read_file_line("/proc/self/stat", self, sizeof(self)) == 0
             && read_file_line("/proc/uptime", up, sizeof(up)) == 0
             && cpu_parse_stat(stat, &s->busy) == 0
             && cpu_parse_self(self, &s->self) == 0
             && cpu_parse_uptime(up, &s->wall_cs) == 0;
+    s->ncpu = cpu_count_cores(stat);
 }
 
 /* One point per call: the share since the previous call. */
@@ -712,6 +718,12 @@ static CpPageResult monitor_page_input(Config *cfg, int tx, int ty,
     return CP_PAGE_REDRAW;
 }
 
+/* RESET DEFAULTS: the switch shows the cleared value at once, not the one read at startup. */
+static void monitor_page_reset_defaults(Config *cfg) {
+    mark_on = topbar_cpu_enabled(cfg);
+    mark_tg.state = mark_on;
+}
+
 static int monitor_page_focusables(UiRect *out, int max) {
     return focus_add_toggle(out, 0, max, &mark_tg);
 }
@@ -725,4 +737,5 @@ const CpPage cp_monitor_page = {
     .draw   = monitor_page_draw,
     .input  = monitor_page_input,
     .focusables = monitor_page_focusables,
+    .reset_defaults = monitor_page_reset_defaults,
 };

@@ -143,8 +143,16 @@ static void bt_page_layout(void) {
     btn(&next_btn, CONTENT_RIGHT - 44, BT_TOP_Y, 44, 32, ">", BTN_COLOR_SECONDARY, 2);
     btn(&prev_btn, CONTENT_RIGHT - 44 - BT_GAP - 44, BT_TOP_Y, 44, 32, "<",
         BTN_COLOR_SECONDARY, 2);
-    toggle_init(&mark_tg, CONTENT_LEFT + 5, BT_TOP_Y + 42, BT_TRACK_W, BT_TRACK_H,
-                "SHOW BLUETOOTH MARK", mark_on);
+    /* ICON: the Bluetooth-mark switch, inline after SCAN.  When the page-arrows
+     * (shown only on a long list) would collide with it, as in portrait, it goes
+     * on the line under the power row instead. */
+    int mark_x = scan_btn.x + scan_btn.width + 25;
+    int mark_y = BT_TOP_Y + 2;
+    toggle_init(&mark_tg, mark_x, mark_y, BT_TRACK_W, BT_TRACK_H, "ICON", mark_on);
+    if (toggle_right(&mark_tg) > prev_btn.x - 4) {
+        mark_tg.x = CONTENT_LEFT + 5;
+        mark_tg.y = BT_TOP_Y + 42;
+    }
     btn(&retry_btn, CONTENT_LEFT + 5, BT_TOP_Y + 40, label_box("RETRY", NULL, 2),
         BT_BTN_H, "RETRY", BTN_COLOR_INFO, 2);
 
@@ -313,6 +321,11 @@ static void bt_page_start(void) {
 
 static void bt_page_load(const Config *cfg) {
     bt_state_init(&bt);
+    mark_on = topbar_bt_enabled(cfg);
+    mark_tg.state = mark_on;
+}
+/* RESET DEFAULTS: the switch shows the cleared value at once, not the one read at startup. */
+static void bt_page_reset_defaults(Config *cfg) {
     mark_on = topbar_bt_enabled(cfg);
     mark_tg.state = mark_on;
 }
@@ -735,8 +748,8 @@ static int bt_page_focusables(UiRect *out, int max) {
         return focus_add_button(out, n, max, &ov_no_btn);
     }
     int n = focus_add_toggle(out, 0, max, &power_tg);
-    n = focus_add_toggle(out, n, max, &mark_tg);
     n = focus_add_button(out, n, max, &scan_btn);
+    n = focus_add_toggle(out, n, max, &mark_tg);
     int rows[BT_MAX_ROWS];
     int nrows = build_rows(rows);
     if (page_count(nrows) > 1) {
@@ -772,4 +785,5 @@ const CpPage cp_bluetooth_page = {
     .input  = bt_page_input,
     .busy   = bt_page_busy,
     .focusables = bt_page_focusables,
+    .reset_defaults = bt_page_reset_defaults,
 };

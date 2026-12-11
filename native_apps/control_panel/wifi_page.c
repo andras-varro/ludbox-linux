@@ -21,6 +21,7 @@
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/keyboard.h"
+#include "../common/topbar_cfg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,6 +73,8 @@ static bool       prev_touch;
 static bool       dirty;
 
 static ToggleSwitch sw_tg;
+static ToggleSwitch mark_tg;   /* ICON: show the network mark in the top bar (topbar_net); live when Wi-Fi is off */
+static bool mark_on = true;
 static Button scan_btn, conn_btn, disc_btn, forget_btn;
 static UiRect list_rect;
 static ListView lv;
@@ -138,6 +141,8 @@ static void wifi_layout(void) {
     btn(&scan_btn, tr.x + tr.w + 20, top_y, label_box("SCAN", "SCANNING", 2), 32, "SCAN",
         BTN_COLOR_INFO, 2);
 
+    toggle_init(&mark_tg, scan_btn.x + scan_btn.width + 25, top_y + 2, TRACK_W, TRACK_H, "ICON", mark_on);
+
     status_y = top_y + 44;
     list_y   = status_y + 38;
     int btn_y = CONTENT_Y + CONTENT_H - BTN_H - 4;
@@ -159,10 +164,11 @@ static void wifi_layout(void) {
     /* ⚠️ THE RECEIPT: everything hangs off CONTENT_Y, which comes from a per-unit
      * touch inset; the widest row is the three bottom buttons. */
     int bottom = btn_y + BTN_H - CONTENT_Y;
-    bool top_clash = scan_btn.x + scan_btn.width > CONTENT_RIGHT;
+    UiRect mr = toggle_hit_rect(&mark_tg);
+    bool top_clash = mr.x + mr.w > CONTENT_RIGHT;
     const char *verdict = bottom > CONTENT_H            ? "⚠ PAST CONTENT BOTTOM"
                         : right > CONTENT_RIGHT         ? "⚠ PAST CONTENT RIGHT"
-                        : top_clash                     ? "⚠ SCAN PAST CONTENT RIGHT"
+                        : top_clash                     ? "⚠ ICON SWITCH PAST CONTENT RIGHT"
                         : lv_visible_rows(&lv) < 3      ? "⚠ LIST UNDER 3 ROWS"
                         : "fits";
     printf("control_panel: wifi stack %s — list %dx%d = %d rows of %d px, bottom +%d of "
@@ -356,6 +362,8 @@ static void on_forget_ok(Config *cfg) {
 
 static void wifi_load(const Config *cfg) {
     wifi_on = !strcmp(config_get(cfg, "wifi", "off"), "on");
+    mark_on = topbar_net_enabled(cfg);
+    mark_tg.state = mark_on;
 }
 
 static void wifi_enter(void) {
@@ -374,7 +382,9 @@ static void wifi_enter(void) {
 static void wifi_leave(void) { close_ctl(); }
 
 static void wifi_reset_defaults(Config *cfg) {
-    (void)cfg;                                /* config_clear() has dropped the key; saved networks stay */
+    /* config_clear() has dropped the keys; saved networks stay. */
+    mark_on = topbar_net_enabled(cfg);
+    mark_tg.state = mark_on;
     if (wifi_on) {
         char *const argv[] = { WIFI_INIT, "stop", NULL };
         cp_exec(argv, NULL, NULL, 0, NULL, 0);
@@ -429,6 +439,7 @@ static void wifi_draw(Framebuffer *fb) {
     sync_widgets();
     toggle_draw(fb, &sw_tg);
     button_draw(fb, &scan_btn);
+    toggle_draw(fb, &mark_tg);
 
     char l1[96], l2[40], cut[96];
     uint32_t col;
@@ -507,6 +518,18 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
         return CP_PAGE_REDRAW;
     }
 
+    if (toggle_check_press(&mark_tg, tx, ty, touching, now)) {
+        Config disk;
+        mark_on = mark_tg.state;
+        config_set_bool(cfg, TOPBAR_KEY_NET, mark_on);
+        config_init(&disk);
+        config_load(&disk);                 /* a missing file just starts empty */
+        config_set_bool(&disk, TOPBAR_KEY_NET, mark_on);
+        if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        cp_topbar_sync(cfg);
+        return CP_PAGE_REDRAW;
+    }
+
     if (button_update(&scan_btn, tx, ty, touching, now)) {
         if (wifi_ctl_scan(&ctl) == 0) { scanning = true; scan_t0 = now; }
         else cp_status("SCAN REFUSED", false);
@@ -570,6 +593,7 @@ static void wifi_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
 static int wifi_focusables(UiRect *out, int max) {
     int n = focus_add_toggle(out, 0, max, &sw_tg);
     n = focus_add_button(out, n, max, &scan_btn);
+    n = focus_add_toggle(out, n, max, &mark_tg);
     if (lv_ready && lv.count > 0 && n < max) out[n++] = list_rect;   /* ONE target: the list owns its cursor */
     n = focus_add_button(out, n, max, &conn_btn);
     n = focus_add_button(out, n, max, &disc_btn);
@@ -581,9 +605,10 @@ static int wifi_focusables(UiRect *out, int max) {
  * wrote this frame (cp_page.h CpPage.list). */
 static ListView *wifi_list(int *idx) {
     if (!lv_ready || lv.count <= 0) return NULL;
-    UiRect scratch[2];
-    int n = focus_add_toggle(scratch, 0, 2, &sw_tg);
-    n = focus_add_button(scratch, n, 2, &scan_btn);
+    UiRect scratch[3];
+    int n = focus_add_toggle(scratch, 0, 3, &sw_tg);
+    n = focus_add_button(scratch, n, 3, &scan_btn);
+    n = focus_add_toggle(scratch, n, 3, &mark_tg);
     *idx = n;
     return &lv;
 }

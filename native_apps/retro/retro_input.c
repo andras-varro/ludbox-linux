@@ -18,7 +18,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-#define MAXN 8
+#define MAXN 32   /* every /dev/input node input_scan visits (INPUT_SCAN_MAX_NODES) */
 static InputNode nodes[MAXN]; static int nn;
 static int pad_of[MAXN];                 /* node -> pad port; keyboards -1, mice -3, a pad past the served ports -2 */
 static int kport[MAXN];                  /* keyboard node -> the port its keys-as-pad bits go to, -1 none */
@@ -108,7 +108,9 @@ static void scan(void)
 {
     /* A BT keyboard with a pointer interface (the 5.1 combos) is one node classified MOUSE and is read
      * as a keyboard; its pointer events reach the mouse like a plain mouse's (pad_of -3). */
-    int cap[INPUT_KIND_COUNT] = { 0, 4, 2, 2 };
+    /* No cap on keyboards or mice: a Unifying receiver behind a KVM brings five nodes, the screen mirror three,
+     * and a cap of 4 mice skipped the mouse in use (measured on a Pi 400, 2026-12-11).  Pads: one per port. */
+    int cap[INPUT_KIND_COUNT] = { 0, MAXN, MAXN, 2 };
     int old = nn;
     nn = input_scan(nodes, nn, MAXN, cap);
     for (int i = old; i < nn; i++) {

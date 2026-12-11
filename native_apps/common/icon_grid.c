@@ -281,16 +281,15 @@ static int grid_return(const IconGrid *g, int count, int page, int from) {
 
 /* The bar is a pane of its own (icon_grid_focus_frame switches to it): arrows
  * inside the grid never leave it, Up from the top row stays.  The bar stops,
- * left to right: network mark, Bluetooth mark, message, X. */
+ * left to right: the marks in index order, message, X. */
 int icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
                        int *from, UiDir d, unsigned bar, bool fresh) {
     if (cur < -1) {
-        int stops[4], n = 0, at = 0;
-        if (bar & ICON_GRID_BAR_NET) {
-            stops[n++] = ICON_GRID_NAV_NET;
-        }
-        if (bar & ICON_GRID_BAR_BT) {
-            stops[n++] = ICON_GRID_NAV_BT;
+        int stops[ICON_GRID_MARKS_MAX + 2], n = 0, at = 0;
+        for (int i = 0; i < ICON_GRID_MARKS_MAX; i++) {
+            if (bar & ICON_GRID_BAR_MARK(i)) {
+                stops[n++] = ICON_GRID_NAV_MARK(i);
+            }
         }
         if (bar & ICON_GRID_BAR_MSG) {
             stops[n++] = ICON_GRID_NAV_MSG;
@@ -347,8 +346,7 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
 
     /* A bar stop went while selected: the X, ring state kept. */
     if ((f->sel == ICON_GRID_NAV_MSG && !(bar & ICON_GRID_BAR_MSG)) ||
-        (f->sel == ICON_GRID_NAV_NET && !(bar & ICON_GRID_BAR_NET)) ||
-        (f->sel == ICON_GRID_NAV_BT && !(bar & ICON_GRID_BAR_BT))) {
+        (ICON_GRID_IS_NAV_MARK(f->sel) && !(bar & ICON_GRID_BAR_MARK(ICON_GRID_NAV_MARK(0) - f->sel)))) {
         f->sel = ICON_GRID_NAV_EXIT;
     }
 

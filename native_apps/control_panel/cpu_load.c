@@ -46,10 +46,22 @@ int cpu_parse_uptime(const char *text, unsigned long long *cs) {
     return 0;
 }
 
+int cpu_count_cores(const char *text) {
+    int n = 0;
+    if (!text) return 0;
+    for (const char *p = text; (p = strstr(p, "cpu")) != NULL; p += 3) {
+        if (p != text && p[-1] != '\n') continue;     /* must start a line */
+        if (p[3] >= '0' && p[3] <= '9') n++;
+    }
+    return n;
+}
+
 static int permille(unsigned long long ticks, unsigned long long wall_cs,
-                    unsigned clk_tck) {
-    /* ticks / clk_tck seconds over wall_cs / 100 seconds, x 1000. */
-    unsigned long long pm = ticks * 100000ULL / (wall_cs * clk_tck);
+                    unsigned clk_tck, int ncpu) {
+    /* ticks / clk_tck seconds over wall_cs / 100 seconds per core, x 1000,
+     * divided by the core count: capacity is wall time times every core. */
+    unsigned long long cap = wall_cs * clk_tck * (unsigned long long)ncpu;
+    unsigned long long pm = ticks * 100000ULL / cap;
     return pm > 1000 ? 1000 : (int)pm;
 }
 
@@ -65,8 +77,9 @@ int cpu_share(const CpuSnap *prev, const CpuSnap *cur, unsigned clk_tck,
     /* The two counters are read microseconds apart and tick independently, so
      * the panel can show one tick more than the system; others floors at 0. */
     unsigned long long others = busy > self ? busy - self : 0;
-    *others_pm = permille(others, wall, clk_tck);
-    *self_pm   = permille(self, wall, clk_tck);
+    int ncpu = cur->ncpu < 1 ? 1 : cur->ncpu;
+    *others_pm = permille(others, wall, clk_tck, ncpu);
+    *self_pm   = permille(self, wall, clk_tck, ncpu);
     return 0;
 }
 

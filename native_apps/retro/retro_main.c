@@ -440,6 +440,13 @@ int main(int argc, char **argv)
             next = now_s(); st_t = next;               /* no catch-up burst after the pause */
             continue;
         }
+        if (av.fps > 1 && av.fps != fps) {
+            /* SET_SYSTEM_AV_INFO can change the frame rate mid-game (dosbox-pure on a video mode switch:
+             * Dyna Blaster 70.087 -> ~60 Hz).  Kept at the old period, the core made ~16 % more audio than the
+             * device played, and the ring filled to 1.5 s of delay (measured on a Pi 400, 2026-12-11). */
+            fprintf(stderr, "retro: core timing %.3f -> %.3f fps\n", fps, av.fps);
+            fps = av.fps; period = 1.0 / fps;
+        }
         double t = now_s();
         if (t < next && !ff_on) {
             aud_service();

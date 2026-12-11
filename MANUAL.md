@@ -54,7 +54,7 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 
 ## Launcher
 
-The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds) and an exit X. The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
+The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and an exit X. The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
 
 ![Launcher home](docs/manual/launcher-home.png)
 
@@ -186,6 +186,7 @@ Needs `bluetoothctl`; otherwise the page shows BLUETOOTHCTL NOT RUNNING and RETR
 | TRUST / UNTRUST | A trusted device may reconnect by itself (keyboards and pads need it) | |
 | REMOVE | Forget the device after confirmation | |
 | USE FOR AUDIO | For a connected audio device: sets Audio OUT to BLUETOOTH pinned to it | |
+| ICON (beside POWER and SCAN, or under POWER in portrait) | Switch (default on): shows or hides the Bluetooth mark in the top bar. Takes effect in the launcher at its next start | |
 
 Pairing: turn POWER on, SCAN, put the device in pairing mode, tap it under FOUND, tap PAIR. A device may ask for a code (full-screen prompt: type the 6-digit code on the device itself, then Enter; CANCEL aborts), show a number (YES/NO), or ask "ALLOW THIS DEVICE?" (YES/NO).
 
@@ -199,6 +200,7 @@ Screenshots are from a Raspberry Pi (the RW20 has no Wi-Fi). Status lines: WI-FI
 |---|---|---|
 | WI-FI | Switch (default off): starts or stops the Wi-Fi service and saves the choice for next boot | |
 | SCAN | Scan for networks (Wi-Fi must be on) | |
+| ICON | Switch (default on): shows or hides the network mark in the top bar (it shows Wi-Fi and wired state); works with Wi-Fi off. Takes effect in the launcher at its next start | |
 | Network list | Found networks, lock mark for secured ones. Enter on the list = CONNECT | |
 | UP / DN | Scroll the list when longer than the screen | touch |
 | CONNECT | Joins the selected network. A new secured network opens the PASSWORD keyboard | |
@@ -644,6 +646,8 @@ Every option of every emulator, and a settings file for all games of one emulato
 The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
 
 **Amiga on a pad.** A is joystick fire and B the second fire button. X, Y or LT is the left mouse button and RT the right one, so a title screen that asks for a mouse click takes a face button. The right stick moves the mouse arrow; Start switches the d-pad to the arrow (B left click, A right click) and back; Select opens the Amiga on-screen keyboard.
+
+**DOS on a pad.** Press the left stick (L3) to open the DOSBox Pure menu. It has an on-screen keyboard, for the keys a setup program asks for (a function key, Y, a number), and the controller mapper, which puts any key or mouse button on a pad button. The mapper is saved for that game only. Its presets include Mouse on Left Analog, Gravis Gamepad, Basic Joystick and Thrustmaster. A game sees a DOS joystick only after one of those presets is chosen, so pick one before a setup program looks for a joystick. A USB keyboard and mouse work without any mapping. Each DOS game keeps its mapping, the program it starts and the files it wrote (its saved games too) in `saves/<game>.pure.zip`, beside the `roms` folder. Deleting that file starts the game afresh, for example after a setup choice that cannot be undone, and also deletes its saved games.
 
 ### ScummVM
 

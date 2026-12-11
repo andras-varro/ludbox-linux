@@ -60,7 +60,11 @@ int top_bar_bottom(int visible_top, int safe_top);
 #define TOP_BAR_GRID_GAP     fb_ui_pc(8)
 #define TOP_BAR_GRID_RESERVE (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP + TOP_BAR_GRID_GAP)
 
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_NET, TB_BT } TbHit;
+/* A mark is TB_MARK(i), i its index in TopBar.marks; the launcher and CP table (top_marks.h)
+ * keeps the old names on its first three. */
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_MARK0, TB_NET = TB_MARK0, TB_BT, TB_CPU } TbHit;
+#define TB_MARKS_MAX 6
+#define TB_MARK(i)   ((TbHit)(TB_MARK0 + (i)))
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
 
 /* The network mark: a wired glyph or the Wi-Fi fan (TopBar.net_lit of its four
@@ -78,12 +82,11 @@ typedef struct {
     int    left, right;       /* what the bar fills: the visible width */
     int    top, bottom, h;    /* h = bottom - top; the rule is row `bottom` */
     TbSpan back, exit;        /* hit targets, flush with the touchable edges */
-    TbSpan net;               /* the network mark */
-    TbSpan bt;                /* the Bluetooth mark, right of it */
+    TbSpan mark[TB_MARKS_MAX];  /* TopBar.marks[i]: where it is drawn; w 0 = hidden or none */
+    unsigned tap;             /* bit i: mark i is a hit target (its table entry has a page) */
     TbSpan msg;               /* hit target; its text starts at x + TOP_BAR_PAD */
     int    msg_chars;         /* characters of the message drawn; -1 = all */
     TbSpan info;              /* the right-hand text (the clock); display only */
-    TbSpan cpu;               /* the CPU chip, left of the clock; display only; w 0 = hidden */
     int    title_x, title_w;  /* the drawn text; title_scale 0 = not drawn */
     int    title_scale;
     int    title_chars;       /* characters kept before "..", -1 = all */
@@ -96,8 +99,32 @@ typedef struct {
     int top, bottom;
 } TbExtents;
 
-typedef struct {
+/* One mark of the bar.  top_bar.c reads the first four (lays out, hit-tests, draws, gives
+ * a focus stop to every mark whose shown() is true); the rest are top_marks.c's.
+ * Left marks follow back, in table order; right marks sit left of the clock, the first
+ * nearest it, and are repainted with it (top_bar_info_redraw). */
+struct TopBar;
+typedef struct TbMark {
+    bool  right;
+    int  (*width)(void);                           /* the hit target's width */
+    bool (*shown)(const struct TopBar *t);
+    void (*draw)(Framebuffer *fb, const struct TopBar *t, TbSpan s, int top, int h);
+    const char *key;  bool def;                    /* its show/hide switch (config) and default */
+    void (*open)(struct TopBar *t);                /* switch on: start sampling */
+    bool (*tick)(struct TopBar *t, uint32_t now);  /* true: its TopBar state changed; NULL = rides the info */
+    void (*close)(struct TopBar *t);               /* switch off: stop, hide */
+    const char *(*page)(const struct TopBar *t);   /* Control Panel page a tap or Enter opens; the function NULL = display only: no hit target, no focus stop */
+} TbMark;
+/* The glyph drawers the table uses (pixels as before the table). */
+void top_bar_draw_net(Framebuffer *fb, const struct TopBar *t, TbSpan s, int top, int h);
+void top_bar_draw_bt(Framebuffer *fb, const struct TopBar *t, TbSpan s, int top, int h);
+void top_bar_draw_cpu(Framebuffer *fb, const struct TopBar *t, TbSpan s, int top, int h);
+int  top_bar_cpu_chip_w(void);
+
+typedef struct TopBar {
     /* content: the caller sets these whenever they change */
+    const TbMark *marks;          /* NULL = no marks (every app but the launcher and CP) */
+    int           n_marks;
     const char *title;            /* centred; NULL = none */
     uint32_t    title_color;
     int         title_scale;      /* largest scale tried (3, 2 or 1); 0 = 3 */
@@ -176,11 +203,9 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r);
  * pointer_invalidate + pointer_paint afterwards).  False = nothing was drawn: draw the full frame.
  * The caller decides first that nothing covers the bar (a dialog, a popup, a drop-down). */
 bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r);
-/* top_bar_info_present() for the network mark, after TopBar.net or net_lit changed;
+/* top_bar_info_present() for mark i (TopBar.marks), after its state changed;
  * `ring`: its focus ring is up.  False, nothing drawn: draw the full frame. */
-bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring);
-/* The same for the Bluetooth mark (TopBar.bt). */
-bool top_bar_bt_present(Framebuffer *fb, TopBar *t, bool ring);
+bool top_bar_mark_present(Framebuffer *fb, TopBar *t, int i, bool ring);
 
 /* ── What every app with this bar repeats ────────────────────────────────────
  * Touch: a press and its release on the SAME target act.  top_bar_press_step()
@@ -199,7 +224,7 @@ bool top_bar_tick(TopBar *t, uint32_t now_ms);
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id);
 /* The bar's back (id 0) and exit X (id 1), as the screens with both use them. */
 void top_bar_zone_add_bar(UiZone *z, const TopBar *t);
-/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, _MSG, _NET, or -1 (icon_grid_touch). */
+/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, _MSG, ICON_GRID_NAV_MARK(i), or -1 (icon_grid_touch). */
 int  top_bar_grid_target(const TopBarLayout *L, int x, int y);
 /* Make the next top_bar_info_due() true (after a child process returned). */
 void top_bar_info_invalidate(TopBar *t);
