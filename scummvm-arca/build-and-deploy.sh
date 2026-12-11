@@ -573,11 +573,10 @@ build_scummvm() {
     rm -f "$NATIVE_APPS_DIR/common/"*.o
     
     # Build, linked dynamically against the device's soft-float userspace (see TC above)
-    # Use -j4 for parallel compilation (adjust based on CPU cores)
     # Pass CC explicitly to ensure .c files use the ARM cross-compiler
     # LDFLAGS stays overridden to empty: it was the -static slot, and the dynamic link was
     # verified on the device built exactly this way.
-    make -j4 CC="$TC_CC" LDFLAGS=""
+    make -j"$(nproc)" CC="$TC_CC" LDFLAGS=""
     
     # Check if binary was created
     if [ -f "scummvm" ]; then
@@ -721,7 +720,14 @@ fi' || log_warning "stop reported a failure - a surviving process may hold the b
     else
         log_warning "gui/themes/gui-icons.dat not found — GUI icons will not be available"
     fi
-    
+    local data files
+    data=$(engine_data_files) || { log_error "could not list the engine data files"; exit 1; }
+    read -ra files <<< "$data"
+    if [ "${#files[@]}" -gt 0 ]; then
+        scp "${files[@]}" "$DEVICE:$DEVICE_PATH/" || { log_error "engine data copy failed"; exit 1; }
+        log_success "Deployed ${#files[@]} engine data files"
+    fi
+
     # Deploy virtual keyboard pack (custom scaled layout for 800x480 display)
     local VKEYBD_ZIP="$SCRIPT_DIR/vkeybd_arca.zip"
     if [ -f "$VKEYBD_ZIP" ]; then
@@ -771,6 +777,18 @@ fi' || log_warning "stop reported a failure - a surviving process may hold the b
         ssh "$DEVICE" '/etc/init.d/arca-app start' 2>&1 | grep -v '^$'
         log_success "Launcher running"
     fi
+}
+
+# ── engine data files ───────────────────────────────────────────────────────
+# The data files the configured engines open from extrapath (/opt/games); without one,
+# its engine stops at a "missing file" dialog.  The list is ScummVM's own
+# DIST_FILES_ENGINEDATA (Makefile.common, keyed on config.mk's ENABLE_* lines, the set
+# its `make install` ships), printed as absolute paths.
+engine_data_files() {
+    # The $(...) below is make syntax, expanded by make.
+    # shellcheck disable=SC2016
+    printf 'arca-engine-data:\n\t@echo $(abspath $(DIST_FILES_ENGINEDATA))\n' \
+        | make -s --no-print-directory -C "$SCUMMVM_DIR" -f Makefile -f - arca-engine-data
 }
 
 # ── the .app manifest, written once ─────────────────────────────────────────
@@ -828,6 +846,14 @@ stage_bundle() {
         else
             log_warning "not staged (absent): $src"
         fi
+    done
+
+    local data files f
+    data=$(engine_data_files) || { log_error "could not list the engine data files"; exit 1; }
+    read -ra files <<< "$data"
+    for f in "${files[@]}"; do
+        arca_bundle_add "$dir" scummvm 0644 "$f" "$DEVICE_PATH/$(basename "$f")" \
+            || { log_error "staging failed: $f"; exit 1; }
     done
 
     local MANIFEST_DIR

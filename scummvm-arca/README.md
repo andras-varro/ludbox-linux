@@ -152,6 +152,10 @@ Version-controlled in [`backend-files/`](backend-files/), synced to/from `../scu
 | `oss-mixer.cpp/h` | Audio adapter: mixes ScummVM into `../native_apps/common/audio_out.c`, which plays through ALSA (`plughw:N,0`) |
 | `module.mk` | Build configuration |
 | `configure.patch` | ScummVM configure modifications |
+| `mm-engine-data.patch` | mm engine fix at the pin: the data-archive listing wraps only this game's folder of `mm.dat`; every other member hit an assert and aborted the engine |
+
+`restore` applies every `*.patch` here; `sync` rewrites `configure.patch` only. The deploy also copies
+the engine data files of the configured engines (ScummVM's `DIST_FILES_ENGINEDATA`) to `/opt/games`.
 
 Sync after editing:
 ```bash

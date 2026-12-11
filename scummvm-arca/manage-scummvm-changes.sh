@@ -120,7 +120,28 @@ restore_from_vcs() {
     else
         echo -e "${YELLOW}⚠ configure.patch not found${NC}"
     fi
-    
+
+    # Every other *.patch fixes an upstream source file at the pin.  Same rule as above:
+    # applied means it reverses cleanly; otherwise its files go back to the pin first.
+    for p in "$ABS_BACKEND_FILES"/*.patch; do
+        name=$(basename "$p")
+        if [ "$name" = configure.patch ] || [ ! -f "$p" ]; then
+            continue
+        fi
+        if git apply -R --check "$p" 2>/dev/null; then
+            echo -e "${YELLOW}⚠ $name already applied (skipped)${NC}"
+            continue
+        fi
+        mapfile -t touched < <(git apply --numstat "$p" | cut -f3)
+        git checkout -q HEAD -- "${touched[@]}" || exit 1
+        if git apply "$p"; then
+            echo -e "${GREEN}✓ Applied $name${NC}"
+        else
+            echo -e "${RED}✗ $name does not apply to the pinned tree${NC}"
+            exit 1
+        fi
+    done
+
     # Create backend directory if it doesn't exist
     mkdir -p "$BACKEND_SRC_DIR"
 
