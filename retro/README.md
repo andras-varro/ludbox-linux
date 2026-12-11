@@ -35,6 +35,24 @@ Games are entries independent of what runs them; the runner is configuration.
 - Pinning one game to the launcher is not implemented; `app_launcher.c` passes a fixed argv to a manifest's binary (read in source).
 - Content lives in `/home/root/data/retro/roms/<system>/` (on p3) or on a USB stick at `/media/usb0`
   ([storage](../SYSTEM_ANALYSIS.md#31-soc-memory-and-storage), [USB](../SYSTEM_ANALYSIS.md#36-usb)).
+- The `<system>` folder is the name of its file in `retro/systems/` (installed to the unit's retro data folder), and
+  the extensions are that file's `exts=`; a game in a subfolder of its system folder is one game. Today's list:
+
+  | System | Folder under `roms/` | Extensions |
+  |---|---|---|
+  | Amiga | `amiga` | `adf dms zip hdf lha uae` |
+  | Arcade | `arcade` | `zip` (MAME 0.78 sets, the `mame2003-plus` core) |
+  | Atari 5200 | `atari5200` | `a52 bin` |
+  | Commodore 64 | `c64` | `m3u d64 t64 prg crt zip` |
+  | DOS | `dos` | `zip dosz exe com bat iso chd cue ins img ima vhd jrc m3u m3u8 conf` |
+  | Enterprise 128 | `ep128` | `tap dsk img vhd com prg bas` |
+  | Game Boy Advance | `gba` | `gba agb` |
+  | Mega Drive (also 32X, Master System, Game Gear, SG-1000) | `megadrive` | `md gen smd bin 32x sms gg sg zip` |
+  | Nintendo 64 | `n64` | `z64 n64 v64` |
+  | NES | `nes` | `nes fds unf zip` |
+  | PlayStation | `psx` | `m3u cue chd pbp iso mdf exe` (no `bin`: put the `.cue` beside it) |
+  | SNES | `snes` | `sfc smc swc fig bs st zip` |
+  | ZX Spectrum | `zx` | `tzx tap z80 sna szx zip` |
 - Saves (the `.srm` files, and anything a core writes to the save folder it is handed) go to `/home/root/data/retro/saves`,
   which `retro` creates at start with any missing parent (`retro_ensure_dir`, `native_apps/retro/retro_dir.c`); `RETRO_SAVES` overrides it.
 
