@@ -473,7 +473,7 @@ static void draw_launcher(Launcher *l) {
  *            -1     nothing (a page flip included)
  *            -2     the exit X, released over it
  *            TOUCH_MESSAGE  the bar's message, released over it
- *            ICON_GRID_NAV_NET  the network mark, released over it */
+ *            ICON_GRID_NAV_MARK(i)  a top-bar mark, released over it */
 static IconGridTouch home_touch;
 static int handle_touch(Launcher *l, const TouchState *ts) {
     return icon_grid_touch(&home_touch, &grid, l->app_count, &l->current_page, ts,
@@ -569,7 +569,7 @@ static bool open_hide_dialog(Launcher *l, int idx) {
  * Control Panel home uses too; touch_press is this frame's real press.
  *  Returns:  >= 0  app index to launch
  *            -1    nothing (navigation only, or no input)
- *            TOUCH_MESSAGE, ICON_GRID_NAV_NET  as a tap on that bar stop
+ *            TOUCH_MESSAGE, ICON_GRID_NAV_MARK(i)  as a tap on that bar stop
  */
 static bool     key_armed;   /* in a folder: a launch key is down, toward LONG_PRESS_MS */
 static uint32_t key_ms;

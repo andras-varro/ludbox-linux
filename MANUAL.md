@@ -186,6 +186,7 @@ Needs `bluetoothctl`; otherwise the page shows BLUETOOTHCTL NOT RUNNING and RETR
 | TRUST / UNTRUST | A trusted device may reconnect by itself (keyboards and pads need it) | |
 | REMOVE | Forget the device after confirmation | |
 | USE FOR AUDIO | For a connected audio device: sets Audio OUT to BLUETOOTH pinned to it | |
+| ICON (beside POWER and SCAN, or under POWER in portrait) | Switch (default on): shows or hides the Bluetooth mark in the top bar. Takes effect in the launcher at its next start | |
 
 Pairing: turn POWER on, SCAN, put the device in pairing mode, tap it under FOUND, tap PAIR. A device may ask for a code (full-screen prompt: type the 6-digit code on the device itself, then Enter; CANCEL aborts), show a number (YES/NO), or ask "ALLOW THIS DEVICE?" (YES/NO).
 
@@ -199,6 +200,7 @@ Screenshots are from a Raspberry Pi (the RW20 has no Wi-Fi). Status lines: WI-FI
 |---|---|---|
 | WI-FI | Switch (default off): starts or stops the Wi-Fi service and saves the choice for next boot | |
 | SCAN | Scan for networks (Wi-Fi must be on) | |
+| ICON | Switch (default on): shows or hides the network mark in the top bar (it shows Wi-Fi and wired state); works with Wi-Fi off. Takes effect in the launcher at its next start | |
 | Network list | Found networks, lock mark for secured ones. Enter on the list = CONNECT | |
 | UP / DN | Scroll the list when longer than the screen | touch |
 | CONNECT | Joins the selected network. A new secured network opens the PASSWORD keyboard | |
