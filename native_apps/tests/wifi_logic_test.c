@@ -260,11 +260,29 @@ static void test_page_helpers(void)
     CHECK(wifi_event_kind("WPS-AP-AVAILABLE") == WIFI_EV_OTHER);
 }
 
+static void test_proc_wireless(void)
+{
+    const char *proc =
+        "Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n"
+        " face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22\n"
+        "  wlan10: 0000   30.  -80.  -256        0      0      0      0      0        0\n"
+        "  wlan1: 0000   40.  -70.  -256        0      0      0      0      0        0\n"
+        "  wlan0: 0000   58.  -52.  -256        0      0      0      0      0        0\n";
+    int dbm = 0;
+    CHECK(wifi_parse_proc_wireless(proc, "wlan0", &dbm) == 0 && dbm == -52);
+    CHECK(wifi_parse_proc_wireless(proc, "wlan1", &dbm) == 0 && dbm == -70);
+    CHECK(wifi_parse_proc_wireless(proc, "wlan", &dbm) == -1);
+    CHECK(wifi_parse_proc_wireless(proc, "wlan2", &dbm) == -1);
+    CHECK(wifi_parse_proc_wireless("  wlan0: 0000    0.    0.  -256\n", "wlan0", &dbm) == -1);
+    CHECK(wifi_parse_proc_wireless("", "wlan0", &dbm) == -1);
+}
+
 int main(void)
 {
     test_page_helpers();
     test_scan();
     test_bars();
+    test_proc_wireless();
     test_status();
     test_ssid();
     test_psk();

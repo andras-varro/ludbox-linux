@@ -74,7 +74,7 @@ the monitor's native mode ([`boards/rpi4/README.md`](boards/rpi4/README.md)).
    timings are unmeasured. [unverified: times on RW20 cards other than 128 GB]
    What the LEDs mean on an RW20: [`boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view`](boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view).
 6. The launcher appears: a grid of tiles. Tap one to start it. Leaving an app returns to
-   the launcher.
+   the launcher. The mark at the top left shows the network: a cable when wired, Wi-Fi arcs by signal (moving while it connects), dim with a red cross when offline. Tap it for the Wi-Fi or Network page.
 7. If the status line says **NOT CALIBRATED**, open Control Panel, **Input**,
    **CALIBRATE**, and tap the targets as shown. Touch calibration is fitted per unit and
    is not part of the image.

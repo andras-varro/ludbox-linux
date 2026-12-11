@@ -57,6 +57,11 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
         L->back.w = TOP_BAR_BTN_W;
         lo += TOP_BAR_BTN_W;
     }
+    if (t->net != TB_NET_NONE) {
+        L->net.x = lo;
+        L->net.w = TOP_BAR_NET_W;
+        lo += TOP_BAR_NET_W;
+    }
     if (t->has_exit) {
         hi -= TOP_BAR_BTN_W;
         L->exit.x = hi;
@@ -115,6 +120,7 @@ TbHit top_bar_hit(const TopBarLayout *L, int x, int y) {
     if (span_has(L->exit, x)) return TB_EXIT;
     if (span_has(L->back, x)) return TB_BACK;
     if (span_has(L->msg, x))  return TB_MSG;
+    if (span_has(L->net, x))  return TB_NET;
     return TB_NONE;
 }
 
@@ -123,6 +129,7 @@ UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which) {
     if (which == TB_BACK) s = L->back;
     else if (which == TB_EXIT) s = L->exit;
     else if (which == TB_MSG) s = L->msg;
+    else if (which == TB_NET) s = L->net;
     UiRect r = { s.x + TOP_BAR_RING_INSET, L->top + TOP_BAR_RING_INSET,
                  s.w - 2 * TOP_BAR_RING_INSET, L->h - 2 * TOP_BAR_RING_INSET };
     if (s.w <= 0) { r.x = r.y = r.w = r.h = 0; }
@@ -183,6 +190,98 @@ static const char *cut_text(char *out, size_t n, const char *src, int chars) {
     return out;
 }
 
+#define TB_NET_ON     COLOR_WHITE
+#define TB_NET_SEEK   RGB(150, 180, 230)
+#define TB_NET_DIM    RGB(80, 80, 105)
+#define TB_NET_CROSS  RGB(230, 60, 60)
+
+/* The Wi-Fi fan: a 90-degree wedge, apex (ax, ay) at the bottom, in four bands
+ * (dot, three arcs), 2x2 supersampled in quarter pixels. */
+static void draw_fan(Framebuffer *fb, int ax, int ay, int R, int lit, uint32_t on) {
+    static const uint8_t alpha[5] = { 0, 64, 128, 191, 255 };
+    int q = 4 * R, lo[4], hi[4];
+    lo[0] = 0;
+    hi[0] = q / 4;
+    for (int k = 1; k < 4; k++) {
+        lo[k] = k * q / 4 + q / 10;
+        hi[k] = (k + 1) * q / 4;
+    }
+    int half = R * 3 / 4 + 1;
+    for (int y = ay - R; y < ay; y++) {
+        for (int x = ax - half; x < ax + half; x++) {
+            int cover = 0, band = -1;
+            for (int s = 0; s < 4; s++) {
+                int dx = 4 * (x - ax) + (s & 1 ? 3 : 1);
+                int dy = 4 * ay - (4 * y + (s & 2 ? 3 : 1));
+                if (dy <= 0 || dx > dy || -dx > dy) {
+                    continue;
+                }
+                int r2 = dx * dx + dy * dy;
+                for (int k = 0; k < 4; k++) {
+                    if (r2 >= lo[k] * lo[k] && r2 <= hi[k] * hi[k]) {
+                        cover++;
+                        band = k;
+                        break;
+                    }
+                }
+            }
+            if (cover) {
+                fb_draw_pixel_alpha(fb, x, y, band < lit ? on : TB_NET_DIM, alpha[cover]);
+            }
+        }
+    }
+}
+
+/* The wired glyph, a network tree on a 24-unit grid at (ox, oy). */
+static void draw_wired(Framebuffer *fb, int ox, int oy, uint32_t c) {
+    static const int8_t box[][4] = {
+        { 8, 2, 16, 9 }, { 11, 9, 13, 12 }, { 5, 12, 19, 14 }, { 5, 14, 7, 16 },
+        { 17, 14, 19, 16 }, { 2, 16, 10, 22 }, { 14, 16, 22, 22 },
+    };
+    for (size_t i = 0; i < sizeof(box) / sizeof(box[0]); i++) {
+        int x0 = ox + fb_ui_pc(box[i][0]), y0 = oy + fb_ui_pc(box[i][1]);
+        fb_fill_rect(fb, x0, y0, ox + fb_ui_pc(box[i][2]) - x0, oy + fb_ui_pc(box[i][3]) - y0, c);
+    }
+}
+
+/* A red cross centred on (cx, cy), kept clear of the glyph under it by a bar-coloured rim. */
+static void draw_cross(Framebuffer *fb, int cx, int cy, int h) {
+    int th = fb_ui_pc(2);
+    fb_draw_thick_line(fb, cx - h, cy - h, cx + h, cy + h, th + 2, TB_BG);
+    fb_draw_thick_line(fb, cx - h, cy + h, cx + h, cy - h, th + 2, TB_BG);
+    fb_draw_thick_line(fb, cx - h, cy - h, cx + h, cy + h, th, TB_NET_CROSS);
+    fb_draw_thick_line(fb, cx - h, cy + h, cx + h, cy - h, th, TB_NET_CROSS);
+}
+
+static void draw_net(Framebuffer *fb, const TopBar *t, const TopBarLayout *L) {
+    if (L->net.w <= 0) {
+        return;
+    }
+    int cx = L->net.x + L->net.w / 2, R = fb_ui_pc(24);
+    int cross_x = cx + R * 5 / 8, cross_y = L->top + (L->h + R) / 2 - R / 4, cross_h = R / 5;
+    switch (t->net) {
+    case TB_NET_WIRED_ON:
+    case TB_NET_WIRED_OFF:
+        draw_wired(fb, cx - fb_ui_pc(12), L->top + (L->h - R) / 2,
+                   t->net == TB_NET_WIRED_ON ? TB_NET_ON : TB_NET_DIM);
+        break;
+    case TB_NET_WIFI_ON:
+        draw_fan(fb, cx, L->top + (L->h + R) / 2, R, t->net_lit, TB_NET_ON);
+        break;
+    case TB_NET_WIFI_SEARCH:
+        draw_fan(fb, cx, L->top + (L->h + R) / 2, R, t->net_lit, TB_NET_SEEK);
+        break;
+    case TB_NET_WIFI_OFF:
+        draw_fan(fb, cx, L->top + (L->h + R) / 2, R, 0, TB_NET_DIM);
+        break;
+    case TB_NET_NONE:
+        break;
+    }
+    if (t->net == TB_NET_WIRED_OFF || t->net == TB_NET_WIFI_OFF) {
+        draw_cross(fb, cross_x, cross_y, cross_h);
+    }
+}
+
 void top_bar_draw(Framebuffer *fb, TopBar *t) {
     top_bar_layout(t);
     const TopBarLayout *L = &t->L;
@@ -213,6 +312,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t) {
     if (L->info.w > 0)
         fb_draw_text(fb, L->info.x, cy - text_measure_height(TB_TEXT_SCALE) / 2,
                      t->right, TB_INFO_FG, TB_TEXT_SCALE);
+    draw_net(fb, t, L);
 
     if (t->has_back) draw_inset_button(fb, &t->back, top_bar_button_draw_rect(L, TB_BACK), false);
     if (t->has_exit) draw_inset_button(fb, &t->exit, top_bar_button_draw_rect(L, TB_EXIT), true);
@@ -275,6 +375,14 @@ bool top_bar_info_sample(TopBar *t) {
 
 static bool span_same(TbSpan a, TbSpan b) { return a.x == b.x && a.w == b.w; }
 
+/* Every section but the info sits where it was drawn. */
+static bool layout_same(const TopBarLayout *a, const TopBarLayout *b) {
+    return a->left == b->left && a->right == b->right && a->top == b->top && a->bottom == b->bottom &&
+           span_same(a->back, b->back) && span_same(a->exit, b->exit) && span_same(a->net, b->net) &&
+           span_same(a->msg, b->msg) && a->msg_chars == b->msg_chars && a->title_scale == b->title_scale &&
+           a->title_x == b->title_x && a->title_w == b->title_w && a->title_chars == b->title_chars;
+}
+
 bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     /* what is on the panel, not t->L: a hit-test top_bar_layout() between the sample and here
      * has already laid the new text out, and the old span would be lost */
@@ -282,10 +390,7 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     if (old.h <= 0) return false;                   /* never drawn: nothing to patch */
     top_bar_layout(t);
     const TopBarLayout *L = &t->L;
-    if (old.left != L->left || old.right != L->right || old.top != L->top || old.bottom != L->bottom ||
-        !span_same(old.back, L->back) || !span_same(old.exit, L->exit) || !span_same(old.msg, L->msg) ||
-        old.msg_chars != L->msg_chars || old.title_scale != L->title_scale || old.title_x != L->title_x ||
-        old.title_w != L->title_w || old.title_chars != L->title_chars)
+    if (!layout_same(&old, L))
         return false;                               /* the new width moved another section */
 
     /* old and new text span, so a shorter text leaves none of the longer one behind */
@@ -299,6 +404,7 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     if (x1 <= x0) return false;
     if (L->title_scale && x0 < L->title_x + L->title_w + t->title_extra) return false;
     if (L->msg.w > 0 && x0 < L->msg.x + L->msg.w) return false;
+    if (L->net.w > 0 && x0 < L->net.x + L->net.w) return false;
 
     fb_fill_rect(fb, x0, L->top, x1 - x0, L->h, TB_BG);
     if (L->info.w > 0)
@@ -314,6 +420,26 @@ bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r) {
     if (!r) r = &local;
     if (!top_bar_info_redraw(fb, t, r)) return false;
     fb_swap_rect(fb, r->x, r->y, r->w, r->h);
+    return true;
+}
+
+/* t->drawn stays: the info on the panel may be older than t->L's. */
+bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring) {
+    const TopBarLayout old = t->drawn;
+    if (old.h <= 0) {
+        return false;
+    }
+    top_bar_layout(t);
+    const TopBarLayout *L = &t->L;
+    if (!layout_same(&old, L) || L->net.w <= 0) {
+        return false;
+    }
+    fb_fill_rect(fb, L->net.x, L->top, L->net.w, L->h, TB_BG);
+    draw_net(fb, t, L);
+    if (ring) {
+        top_bar_draw_focus(fb, L, TB_NET);
+    }
+    fb_swap_rect(fb, L->net.x, L->top, L->net.w, L->h);
     return true;
 }
 
@@ -346,7 +472,7 @@ bool top_bar_tick(TopBar *t, uint32_t now_ms) {
 
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id) {
     bool has = which == TB_BACK ? t->has_back : which == TB_EXIT ? t->has_exit
-             : which == TB_MSG ? t->message != NULL : false;
+             : which == TB_MSG ? t->message != NULL : which == TB_NET ? t->net != TB_NET_NONE : false;
     if (!has || z->n >= UZ_BUTTONS) return false;
     z->r[z->n] = top_bar_ring_rect(&t->L, which);
     z->id[z->n] = id;
@@ -361,5 +487,6 @@ void top_bar_zone_add_bar(UiZone *z, const TopBar *t) {
 
 int top_bar_grid_target(const TopBarLayout *L, int x, int y) {
     TbHit h = top_bar_hit(L, x, y);
-    return h == TB_EXIT ? ICON_GRID_NAV_EXIT : h == TB_MSG ? ICON_GRID_NAV_MSG : -1;
+    return h == TB_EXIT ? ICON_GRID_NAV_EXIT : h == TB_MSG ? ICON_GRID_NAV_MSG
+         : h == TB_NET ? ICON_GRID_NAV_NET : -1;
 }

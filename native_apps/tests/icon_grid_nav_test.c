@@ -168,6 +168,31 @@ int main(void) {
                icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_DOWN, false, true), 0);
     }
 
+    printf("group 4b the network mark, left of the message\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        int from = 0;
+        const unsigned all = ICON_GRID_BAR_NET | ICON_GRID_BAR_MSG, net = ICON_GRID_BAR_NET;
+        expect("Left on the message -> mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_LEFT, all, true), ICON_GRID_NAV_NET);
+        expect("Left on the mark stays",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_LEFT, all, true), ICON_GRID_NAV_NET);
+        expect("Right on the mark -> message",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_RIGHT, all, true), ICON_GRID_NAV_MSG);
+        expect("no message: Left from the X -> mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, net, true), ICON_GRID_NAV_NET);
+        expect("no message: Right on the mark -> X",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_RIGHT, net, true), ICON_GRID_NAV_EXIT);
+        expect("Down on the mark -> the grid",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_DOWN, all, true), 0);
+        expect("a held Down on the mark stays",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_DOWN, all, false), ICON_GRID_NAV_NET);
+        expect("a mark that went acts as the X: Left -> message",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_LEFT, ICON_GRID_BAR_MSG, true), ICON_GRID_NAV_MSG);
+        expect("a mark that went, no message: Up stays on the X",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_UP, 0u, true), ICON_GRID_NAV_EXIT);
+    }
+
     printf("group 5  touch gesture: a swipe never activates, a tap keeps the old rule\n");
     {
         IconGrid g = grid_of(3, 2);

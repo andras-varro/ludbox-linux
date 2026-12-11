@@ -37,6 +37,7 @@
 #include "common/status_line.h"
 #include "common/update_trial.h"
 #include "common/top_bar.h"
+#include "common/net_mark.h"
 #include "common/product.h"
 #include "common/customization.h"
 #include "common/board.h"
@@ -148,6 +149,7 @@ typedef struct {
     TopBar      bar;
     StatusCtx   status_ctx;
     const StatusMsg *msg;           /* the message shown, NULL = none */
+    NetMark     net;                /* the bar's network mark */
     char        title[CUSTOM_TITLE_MAX + 1];  /* the title bar text: a copy, re-read after each app returns */
 } Launcher;
 
@@ -389,9 +391,10 @@ static void draw_launcher(Launcher *l) {
     /* Page arrows and dots */
     icon_grid_draw_paging(&l->fb, &grid, l->current_page, l->total_pages);
 
-    /* Focus on the bar: the message or the X; the bar draws its own ring. */
+    /* Focus on the bar: the network mark, the message or the X; the bar draws its own ring. */
     if (l->focus.shown) {
-        if (l->focus.sel == ICON_GRID_NAV_MSG)       top_bar_draw_focus(&l->fb, &l->bar.L, TB_MSG);
+        if (l->focus.sel == ICON_GRID_NAV_NET)       top_bar_draw_focus(&l->fb, &l->bar.L, TB_NET);
+        else if (l->focus.sel == ICON_GRID_NAV_MSG)  top_bar_draw_focus(&l->fb, &l->bar.L, TB_MSG);
         else if (l->focus.sel == ICON_GRID_NAV_EXIT) top_bar_draw_focus(&l->fb, &l->bar.L, TB_EXIT);
     }
 
@@ -411,7 +414,8 @@ static void draw_launcher(Launcher *l) {
  *  Returns:  >= 0   app index to launch
  *            -1     nothing (a page flip included)
  *            -2     the exit X, released over it
- *            TOUCH_MESSAGE  the bar's message, released over it */
+ *            TOUCH_MESSAGE  the bar's message, released over it
+ *            ICON_GRID_NAV_NET  the network mark, released over it */
 static IconGridTouch home_touch;
 static int handle_touch(Launcher *l, const TouchState *ts) {
     return icon_grid_touch(&home_touch, &grid, l->app_count, &l->current_page, ts,
@@ -459,6 +463,7 @@ static void open_power_dialog(void) {
  * Control Panel home uses too; touch_press is this frame's real press.
  *  Returns:  >= 0  app index to launch
  *            -1    nothing (navigation only, or no input)
+ *            TOUCH_MESSAGE, ICON_GRID_NAV_NET  as a tap on that bar stop
  */
 static int handle_gamepad_input(Launcher *l, bool touch_press) {
     InputState *inp = &l->input;
@@ -484,12 +489,15 @@ static int handle_gamepad_input(Launcher *l, bool touch_press) {
     bool enter = b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed;
     int pane = b[BTN_ID_NEXT].pressed ? 1 : b[BTN_ID_PREV].pressed ? -1 : 0;
 
-    /* The bar's message is a stop in the focus model beside the X (left of it);
-     * whether it is showing is passed in each frame. */
+    /* The bar stops that are showing are passed in each frame. */
+    unsigned bar = (l->msg ? ICON_GRID_BAR_MSG : 0u) |
+                   (l->bar.net != TB_NET_NONE ? ICON_GRID_BAR_NET : 0u);
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
                                     &l->focus, touch_press, dir, enter,
-                                    l->msg != NULL, pane, bar_back, fresh);
-    if (act == ICON_GRID_NAV_MSG) return TOUCH_MESSAGE;   /* as a tap on it */
+                                    bar, pane, bar_back, fresh);
+    if (act == ICON_GRID_NAV_MSG || act == ICON_GRID_NAV_NET) {   /* as a tap on it */
+        return act;
+    }
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
         open_power_dialog();
         return -1;
@@ -647,6 +655,22 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
         return;
     }
     launch_app(l, &app, l->msg->page, fb_dev, touch_dev);
+    l->needs_redraw = true;
+}
+
+/* The network mark's tap: the Control Panel page of the link it shows. */
+static void launch_net(Launcher *l, const char *fb_dev, const char *touch_dev) {
+    AppEntry app;
+    memset(&app, 0, sizeof(app));
+    snprintf(app.name, sizeof(app.name), "%s", "Network");
+    snprintf(app.exec_path, sizeof(app.exec_path), "%s", "/opt/games/control_panel");
+    app.args = ARG_FB_TOUCH;
+    struct stat st;
+    if (stat(app.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) {
+        LOG_WARN(&l->logger, "Network mark action not runnable: %s", app.exec_path);
+        return;
+    }
+    launch_app(l, &app, net_mark_is_wifi(l->net.kind) ? "wi-fi" : "network", fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -829,6 +853,10 @@ int main(int argc, char *argv[]) {
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
     top_bar_init(&launcher.bar, false, true);   /* no back: the exit X opens the power dialog */
+    net_mark_init(&launcher.net);
+    net_mark_tick(&launcher.net, get_time_ms());
+    launcher.bar.net = launcher.net.kind;
+    launcher.bar.net_lit = launcher.net.lit;
     refresh_title(&launcher);
     launcher.needs_redraw = true;  /* Force initial frame draw */
 
@@ -948,6 +976,8 @@ int main(int argc, char *argv[]) {
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
+            } else if (result == ICON_GRID_NAV_NET) {
+                launch_net(&launcher, fb_dev, touch_dev);
             }
 
             /* Handle gamepad / keyboard navigation */
@@ -957,6 +987,8 @@ int main(int argc, char *argv[]) {
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (gp_result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
+            } else if (gp_result == ICON_GRID_NAV_NET) {
+                launch_net(&launcher, fb_dev, touch_dev);
             }
         }
 
@@ -971,6 +1003,20 @@ int main(int argc, char *argv[]) {
                 pointer_repaint(&launcher.pointer);
             else
                 launcher.needs_redraw = true;
+        }
+
+        /* The network mark: its own rectangle, as the info above. */
+        if (net_mark_tick(&launcher.net, get_time_ms())) {
+            launcher.bar.net = launcher.net.kind;
+            launcher.bar.net_lit = launcher.net.lit;
+            bool ring = launcher.focus.shown && launcher.focus.sel == ICON_GRID_NAV_NET;
+            if (!launcher.needs_redraw && !modal_dialog_is_active(&power_dialog) &&
+                !modal_dialog_is_active(&notice_dialog) &&
+                top_bar_net_present(&launcher.fb, &launcher.bar, ring)) {
+                pointer_repaint(&launcher.pointer);
+            } else {
+                launcher.needs_redraw = true;
+            }
         }
 
         /* Detect any visual state changes from input handling */
@@ -1012,6 +1058,7 @@ int main(int argc, char *argv[]) {
     LOG_INFO(&launcher.logger, "Shutting down launcher");
     logger_close(&launcher.logger);
     free_icons(&launcher);
+    net_mark_close(&launcher.net);
     fb_clear(&launcher.fb, COLOR_BLACK);
     fb_swap(&launcher.fb);
     gamepad_close(&launcher.gamepad);

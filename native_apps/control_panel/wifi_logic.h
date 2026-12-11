@@ -100,6 +100,10 @@ void wifi_country_for_files(const char *tzfile, const char *zonetab, char out[3]
  * returns 1, or returns 0 when there is none. */
 int wifi_find_iface(const char *sysdir, char *out, size_t cap);
 
+/* /proc/net/wireless -> iface's signal level in dBm.  0, or -1 when the row is
+ * missing or the level is not negative. */
+int wifi_parse_proc_wireless(const char *text, const char *iface, int *dbm);
+
 
 /* ── Page helpers ───────────────────────────────────────────────────────── */
 
