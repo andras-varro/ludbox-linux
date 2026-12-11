@@ -10,7 +10,9 @@
  */
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <time.h>
 #include <string.h>
@@ -146,14 +148,20 @@ static void test_nb(void)
     int srv, i, sent_ok = 0;
     long t0;
 
-    mkdir("nmfake", 0700);
+    char dir[64], sock[96];
+    struct timeval tv = { 2, 0 };
+    /* /tmp, not the cwd: an AF_UNIX socket cannot be bound on a DrvFs checkout */
+    strcpy(dir, "/tmp/nmfake-XXXXXX");
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(sock, sizeof(sock), "%s/wlan9", dir);
     memset(&sa, 0, sizeof(sa));
     sa.sun_family = AF_UNIX;
-    strcpy(sa.sun_path, "nmfake/wlan9");
+    strcpy(sa.sun_path, sock);
     unlink(sa.sun_path);
     srv = socket(AF_UNIX, SOCK_DGRAM, 0);
+    setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));   /* a failure must not hang the gate */
     CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&sa, sizeof(sa)) == 0);
-    CHECK(wifi_ctl_open(&c, "nmfake", "wlan9", "nmfake") == 0);
+    CHECK(wifi_ctl_open(&c, dir, "wlan9", dir) == 0);
 
     /* nothing pending: -1 / EAGAIN at once, not after a timeout */
     t0 = mono_ms();
@@ -194,8 +202,8 @@ static void test_nb(void)
     CHECK(wifi_ctl_send_nb(&c, "STATUS") == -1 && errno == EBADF);
 
     close(srv);
-    unlink("nmfake/wlan9");
-    rmdir("nmfake");
+    unlink(sock);
+    rmdir(dir);
 }
 
 static void test_events(void)
