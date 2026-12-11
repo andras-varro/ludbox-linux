@@ -289,6 +289,32 @@ int wifi_find_iface(const char *sysdir, char *out, size_t cap)
     return 1;
 }
 
+/* A row: " wlan0: 0000   58.  -52.  -256 ..." (status, link, level, noise). */
+int wifi_parse_proc_wireless(const char *text, const char *iface, int *dbm)
+{
+    size_t n = strlen(iface);
+    for (const char *p = text; p && *p; ) {
+        const char *nl = strchr(p, '\n');
+        while (*p == ' ') p++;
+        if (strncmp(p, iface, n) == 0 && p[n] == ':') {
+            char *e;
+            p += n + 1;
+            strtol(p, &e, 16);
+            if (e == p) return -1;
+            p = e;
+            strtol(p, &e, 10);
+            if (e == p) return -1;
+            p = *e == '.' ? e + 1 : e;
+            long lv = strtol(p, &e, 10);
+            if (e == p || lv >= 0) return -1;
+            *dbm = (int)lv;
+            return 0;
+        }
+        p = nl ? nl + 1 : NULL;
+    }
+    return -1;
+}
+
 /* ── Page helpers ───────────────────────────────────────────────────────── */
 
 int wifi_parse_networks(const char *text, WifiSaved *out, int max)

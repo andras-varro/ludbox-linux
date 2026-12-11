@@ -280,16 +280,29 @@ static int grid_return(const IconGrid *g, int count, int page, int from) {
 }
 
 /* The bar is a pane of its own (icon_grid_focus_frame switches to it): arrows
- * inside the grid never leave it, Up from the top row stays. */
+ * inside the grid never leave it, Up from the top row stays.  The bar stops,
+ * left to right: network mark, message, X. */
 int icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
-                       int *from, UiDir d, bool has_msg, bool fresh) {
-    if (cur == ICON_GRID_NAV_MSG && !has_msg) cur = ICON_GRID_NAV_EXIT;
-    if (cur == ICON_GRID_NAV_MSG) {
-        if (d == UI_DIR_RIGHT) return ICON_GRID_NAV_EXIT;
-        return d == UI_DIR_DOWN && fresh ? grid_return(g, count, page, *from) : cur;
-    }
-    if (cur == ICON_GRID_NAV_EXIT) {
-        if (has_msg && d == UI_DIR_LEFT) return ICON_GRID_NAV_MSG;
+                       int *from, UiDir d, unsigned bar, bool fresh) {
+    if (cur < -1) {
+        int stops[3], n = 0, at = 0;
+        if (bar & ICON_GRID_BAR_NET) {
+            stops[n++] = ICON_GRID_NAV_NET;
+        }
+        if (bar & ICON_GRID_BAR_MSG) {
+            stops[n++] = ICON_GRID_NAV_MSG;
+        }
+        stops[n++] = ICON_GRID_NAV_EXIT;
+        while (at < n - 1 && stops[at] != cur) {    /* a stop that went: the X */
+            at++;
+        }
+        cur = stops[at];
+        if (d == UI_DIR_LEFT) {
+            return at > 0 ? stops[at - 1] : cur;
+        }
+        if (d == UI_DIR_RIGHT) {
+            return at < n - 1 ? stops[at + 1] : cur;
+        }
         return d == UI_DIR_DOWN && fresh ? grid_return(g, count, page, *from) : cur;
     }
     int base = page * g->per_page;
@@ -321,7 +334,7 @@ static int focus_anchor(const IconGrid *g, int count, int page, int slot) {
 
 int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
                           IconGridFocus *f, bool touch_press, int dir,
-                          bool enter, bool has_msg, int pane, bool back,
+                          bool enter, unsigned bar, int pane, bool back,
                           bool fresh) {
     int pages = icon_grid_pages(g, count);
     if (*page >= pages) *page = pages - 1;
@@ -329,8 +342,11 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
 
     if (touch_press) f->shown = false;
 
-    /* The message went while selected: the X, ring state kept. */
-    if (f->sel == ICON_GRID_NAV_MSG && !has_msg) f->sel = ICON_GRID_NAV_EXIT;
+    /* A bar stop went while selected: the X, ring state kept. */
+    if ((f->sel == ICON_GRID_NAV_MSG && !(bar & ICON_GRID_BAR_MSG)) ||
+        (f->sel == ICON_GRID_NAV_NET && !(bar & ICON_GRID_BAR_NET))) {
+        f->sel = ICON_GRID_NAV_EXIT;
+    }
 
     /* The page invariant: a list that shrank, then a page flipped under the
      * selection. */
@@ -362,7 +378,7 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
         } else if (dir >= 0) {
             if (f->sel == -1) f->sel = focus_anchor(g, count, *page, 0);
             int next = icon_grid_nav_exit(g, count, *page, f->sel,
-                                          &f->exit_from, (UiDir)dir, has_msg, fresh);
+                                          &f->exit_from, (UiDir)dir, bar, fresh);
             if (next < count) {           /* Down from the X with no tiles stays */
                 f->sel = next;
                 if (next >= 0) *page = next / g->per_page;

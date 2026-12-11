@@ -113,10 +113,10 @@ int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_n
  * frame's TouchState, instead of each wiring the press/swipe/release rules.
  * `count` = items, `*page` = the page shown (moved by an edge-band press or a
  * swipe), `bar_target` = what the point is on in the top bar: top_bar_grid_target()
- * (ICON_GRID_NAV_EXIT, ICON_GRID_NAV_MSG, or -1).  A press on the bar arms that
+ * (an ICON_GRID_NAV_* bar target, or -1).  A press on the bar arms that
  * target alone; the release acts only over it.  Zero-initialise the state.
- * Returns the ABSOLUTE tile to open (>= 0), ICON_GRID_NAV_EXIT or ICON_GRID_NAV_MSG
- * for a bar target released over, else -1 (nothing, or the page flipped). */
+ * Returns the ABSOLUTE tile to open (>= 0), the bar target (ICON_GRID_NAV_EXIT,
+ * _MSG, _NET) released over, else -1 (nothing, or the page flipped). */
 typedef struct {
     IconGridGesture gest;
     int             bar;    /* the bar target pressed (ICON_GRID_NAV_*), 0 = none */
@@ -139,18 +139,19 @@ int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, u
  * where the first key lands is the caller's choice. */
 int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 
-/* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own: ICON_GRID_NAV_EXIT
- * (the X) and, with has_msg, ICON_GRID_NAV_MSG (the bar's message, LEFT of the X).
- * Arrows on a tile never reach the bar (Up from the top row stays); the pane
- * switch is icon_grid_focus_frame's.  Inside the bar Left/Right move between the
- * message and the X (and stay at the ends), Down returns to *from when it is on
- * `page`, else the page's first tile, any other key stays.  has_msg is a parameter,
- * not a field, so a caller cannot leave it stale; a selection still on the MSG
- * with it false falls to the X. */
+/* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own.  Its stops,
+ * left to right: the network mark (ICON_GRID_BAR_NET in `bar`), the message
+ * (ICON_GRID_BAR_MSG), the X.  Arrows on a tile never reach the bar (Up from the
+ * top row stays); the pane switch is icon_grid_focus_frame's.  In the bar
+ * Left/Right step between stops (stay at the ends), Down returns to *from when it
+ * is on `page`, else the page's first tile.  A stop not in `bar` falls to the X. */
 #define ICON_GRID_NAV_EXIT (-2)
 #define ICON_GRID_NAV_MSG  (-3)
+#define ICON_GRID_NAV_NET  (-4)
+#define ICON_GRID_BAR_MSG  1u
+#define ICON_GRID_BAR_NET  2u
 int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
-                        int *from, UiDir d, bool has_msg, bool fresh);
+                        int *from, UiDir d, unsigned bar, bool fresh);
 
 /* ── The home-grid focus model ───────────────────────────────────────────────
  * The keyboard/pad selection on a paged grid, ONE model for the launcher and
@@ -166,7 +167,7 @@ int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
  *   - one direction per frame — pick it with icon_grid_focus_dir().
  * Returning to home after a tile was used: icon_grid_focus_land(). */
 typedef struct {
-    int  sel;        /* absolute item index, ICON_GRID_NAV_EXIT/_MSG, or -1 = none yet */
+    int  sel;        /* absolute item index, ICON_GRID_NAV_EXIT/_MSG/_NET, or -1 = none yet */
     bool shown;      /* the ring is drawn */
     int  exit_from;  /* the tile Up left for the X (icon_grid_nav_exit) */
 } IconGridFocus;
@@ -180,10 +181,10 @@ int  icon_grid_focus_dir(bool up, bool down, bool left, bool right);
 /* One frame.  *page is the page shown (already flipped by this frame's touch,
  * if any) and is moved when the selection leaves it or the list shrank under
  * it.  touch_press is a REAL finger's press edge — never a synthetic tap.
- * dir is icon_grid_focus_dir()'s.  has_msg: the bar's message is showing this
- * frame (see icon_grid_nav_exit); a selection on a message that has gone falls
- * back to the X, ring state kept.  Returns what Enter activates — an absolute
- * index, ICON_GRID_NAV_EXIT or ICON_GRID_NAV_MSG — and -1 for nothing; Enter
+ * dir is icon_grid_focus_dir()'s.  bar: the bar stops showing this frame (see
+ * icon_grid_nav_exit); a selection on a stop that has gone falls back to the X,
+ * ring state kept.  Returns what Enter activates — an absolute index,
+ * ICON_GRID_NAV_EXIT, _MSG or _NET — and -1 for nothing; Enter
  * acts only on a ring that was already showing at the start of the frame.
  * pane: non-zero (LB/RB or Tab/Shift+Tab pressed) switches grid <-> bar, the
  * ring shown at once and nothing else done that frame; back: Back pressed, which
@@ -191,7 +192,7 @@ int  icon_grid_focus_dir(bool up, bool down, bool left, bool right);
  * its own meaning for it on the grid, so ask whether sel < -1 first). */
 int  icon_grid_focus_frame(const IconGrid *g, int count, int *page,
                            IconGridFocus *f, bool touch_press, int dir,
-                           bool enter, bool has_msg, int pane, bool back,
+                           bool enter, unsigned bar, int pane, bool back,
                            bool fresh);
 
 /* Item idx was used (tapped or Entered): select it and show its page.  The

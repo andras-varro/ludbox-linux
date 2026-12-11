@@ -11,7 +11,8 @@
 #
 # /etc/wpa_supplicant/wpa_supplicant.conf (0600) is a fixed header plus the network blocks
 # wpa_supplicant itself writes (update_config=1 + SAVE_CONFIG over the control socket), so
-# no other code writes a PSK. start (and the country verb, after a time zone change) rewrites only the country= line, from
+# no other code writes a PSK. start (and the country verb, after a time zone change) rewrites only the
+# scan_res_valid_for_connect= line (see write_conf) and the country= line, the latter from
 # /opt/games/wifi_country (timezone to ISO code; 00, the world domain, when it is absent or
 # prints anything but two capitals).
 #
@@ -84,7 +85,11 @@ country() {
   esac
 }
 
-# Create the header if the file is missing; otherwise replace only the country= line. Temp + rename.
+# Create the header if the file is missing; otherwise replace only the scan_res_valid_for_connect=
+# and country= lines. Temp + rename.
+# scan_res_valid_for_connect=0: otherwise wpa_supplicant 2.12 retries a failed connect by fast
+# associate to the same AP, with no rescan, and stays off the network. The Pi 4 firmware rejects
+# the first connects after boot (status 16).
 write_conf() {
   cc=$(country)
   dir=${WPA_CONF%/*}
@@ -92,10 +97,10 @@ write_conf() {
   tmp=$WPA_CONF.new
   ( umask 077
     if [ -f "$WPA_CONF" ]; then
-      grep -v '^country=' "$WPA_CONF" > "$tmp"
-      echo "country=$cc" >> "$tmp"
+      grep -v -e '^country=' -e '^scan_res_valid_for_connect=' "$WPA_CONF" > "$tmp"
+      printf 'scan_res_valid_for_connect=0\ncountry=%s\n' "$cc" >> "$tmp"
     else
-      printf 'ctrl_interface=/var/run/wpa_supplicant\nctrl_interface_group=0\nupdate_config=1\ncountry=%s\n' "$cc" > "$tmp"
+      printf 'ctrl_interface=/var/run/wpa_supplicant\nctrl_interface_group=0\nupdate_config=1\nscan_res_valid_for_connect=0\ncountry=%s\n' "$cc" > "$tmp"
     fi ) || return 1
   chmod 600 "$tmp" && mv -f "$tmp" "$WPA_CONF"
 }

@@ -342,6 +342,76 @@ int main(void) {
         CHECK(top_bar_grid_target(&BL, off, y) == -1 && top_bar_grid_target(&BL, ex, 200) == -1, "I: grid target elsewhere is -1");
     }
 
+    /* J — the network mark: a span after back and before the message, none for
+     * TB_NET_NONE; its partial repaint equals a full draw, and declines when the
+     * mark appears or goes */
+    {
+        TopBar nt;
+        top_bar_init(&nt, true, true);
+        nt.title = "Files"; nt.message = "NOT CALIBRATED";
+        TopBarLayout NL;
+        top_bar_compute(&NL, &nt, &e);
+        CHECK(NL.net.w == 0, "J: no mark, no span");
+        nt.net = TB_NET_WIFI_ON; nt.net_lit = 3;
+        top_bar_compute(&NL, &nt, &e);
+        CHECK(NL.net.w == TOP_BAR_NET_W && NL.net.x == NL.back.x + NL.back.w &&
+              NL.msg.x >= NL.net.x + NL.net.w, "J: net span %d+%d after back, before msg %d",
+              NL.net.x, NL.net.w, NL.msg.x);
+        int nx = NL.net.x + NL.net.w / 2, y = 20;
+        CHECK(top_bar_hit(&NL, nx, y) == TB_NET, "J: hit on the mark");
+        CHECK(top_bar_grid_target(&NL, nx, y) == ICON_GRID_NAV_NET, "J: grid target over the mark");
+        UiZone z; memset(&z, 0, sizeof z);
+        CHECK(top_bar_zone_add(&z, &nt, TB_NET, 5) && z.n == 1 && z.id[0] == 5, "J: zone_add adds the mark");
+        TopBar nn;
+        top_bar_init(&nn, true, true);
+        CHECK(!top_bar_zone_add(&z, &nn, TB_NET, 5) && z.n == 1, "J: zone_add refuses a missing mark");
+
+        static uint32_t px_a[800 * 480], px_b[800 * 480], front[800 * 480];
+        static Framebuffer fa, fb2;
+        fa.back_buffer = px_a; fb2.back_buffer = px_b;
+        fa.buffer = front; fb2.buffer = NULL;
+        Framebuffer *fbs[2] = { &fa, &fb2 };
+        for (int i = 0; i < 2; i++) {
+            fbs[i]->width = 800; fbs[i]->height = 480; fbs[i]->bytes_per_pixel = 4;
+            fbs[i]->double_buffering = true;
+        }
+        fa.phys_width = 800; fa.phys_height = 480; fa.line_length = 800 * 4;
+        TopBar a, b;
+        top_bar_init(&a, false, true);  top_bar_init(&b, false, true);
+        a.title = b.title = "Arca"; a.title_scale = b.title_scale = 3;
+        strcpy(a.right_buf, "CPU 5%  14:05"); strcpy(b.right_buf, a.right_buf);
+        a.net = TB_NET_WIFI_SEARCH; a.net_lit = 1;
+        top_bar_draw(&fa, &a);
+        static const struct { TbNet k; int lit; } steps[] = {
+            { TB_NET_WIFI_SEARCH, 2 }, { TB_NET_WIFI_ON, 4 }, { TB_NET_WIFI_ON, 1 },
+            { TB_NET_WIFI_OFF, 0 }, { TB_NET_WIRED_ON, 0 }, { TB_NET_WIRED_OFF, 0 },
+        };
+        for (size_t s = 0; s < sizeof steps / sizeof steps[0]; s++) {
+            a.net = b.net = steps[s].k; a.net_lit = b.net_lit = steps[s].lit;
+            bool ok = top_bar_net_present(&fa, &a, false);
+            top_bar_draw(&fb2, &b);
+            int bad = 0, fbad = 0;
+            for (int yy = 0; yy < b.L.h; yy++) {
+                for (int x = 0; x < 800; x++) {
+                    bad += px_a[yy * 800 + x] != px_b[yy * 800 + x];
+                }
+            }
+            for (int yy = a.L.top; yy < a.L.top + a.L.h; yy++) {
+                for (int x = a.L.net.x; x < a.L.net.x + a.L.net.w; x++) {
+                    fbad += front[yy * 800 + x] != px_a[yy * 800 + x];
+                }
+            }
+            CHECK(ok, "J: step %zu: net_present declined", s);
+            CHECK(bad == 0, "J: step %zu: %d bar pixels differ from a full draw", s, bad);
+            CHECK(fbad == 0, "J: step %zu: %d presented pixels differ from the back buffer", s, fbad);
+        }
+        a.net = TB_NET_NONE;
+        CHECK(!top_bar_net_present(&fa, &a, false), "J: a mark that went needs the full frame");
+        top_bar_draw(&fa, &a);
+        a.net = TB_NET_WIFI_ON; a.net_lit = 4;
+        CHECK(!top_bar_net_present(&fa, &a, false), "J: a mark that came needs the full frame");
+    }
+
     if (fails) { printf("top_bar_test: %d FAILED\n", fails); return 1; }
     printf("top_bar_test: all passed\n");
     return 0;

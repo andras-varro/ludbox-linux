@@ -207,6 +207,22 @@ int main(void) {
         expect("no items: the pane key cannot leave the bar", f.sel, ICON_GRID_NAV_EXIT);
     }
 
+    printf("group 6b the network mark in the bar pane\n");
+    {
+        const unsigned all = ICON_GRID_BAR_NET | ICON_GRID_BAR_MSG;
+        icon_grid_focus_init(&f);
+        page = 0;
+        icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, all, 1, false, true);
+        icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_LEFT, false, all, 0, false, true);
+        icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_LEFT, false, all, 0, false, true);
+        expect("X, Left, Left reaches the mark", f.sel, ICON_GRID_NAV_NET);
+        act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, all, 0, false, true);
+        expect("Enter on the mark reports it", act, ICON_GRID_NAV_NET);
+        act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, ICON_GRID_BAR_MSG, 0, false, true);
+        expect("mark gone while selected: falls back to the X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("  and nothing activated", act, -1);
+    }
+
     printf("group 7  ModalDialog button focus\n");
     {
         ModalDialog d;
