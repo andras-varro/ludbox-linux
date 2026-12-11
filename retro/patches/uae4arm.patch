@@ -94,7 +94,7 @@ index 3e34a7f..b1db49f 100644
 diff --git a/libretro/core/core-mapper.cpp b/libretro/core/core-mapper.cpp
 --- a/libretro/core/core-mapper.cpp
 +++ b/libretro/core/core-mapper.cpp
-@@ -658,6 +658,15 @@ int Retro_PollEvent()
+@@ -658,9 +658,27 @@ int Retro_PollEvent()
     if (abs(analog_right[1]) > analog_deadzone)
        rmouse_y += analog_right[1] * 10 *  0.7 / (32768 );
  
@@ -110,3 +110,15 @@ diff --git a/libretro/core/core-mapper.cpp b/libretro/core/core-mapper.cpp
     // L2 & R2 as mouse button...
     mouse_l    |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2);
     mouse_r    |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2);
++
++   /* Arca: Y and X, unused unless CD32, both press the left mouse button, so a screen that asks
++    * for a click takes a face button. Both, because which of them sits left differs between pad
++    * drivers (xpad reports its left button as BTN_X, a DualShock as BTN_WEST). */
++   if (!isCD32)
++   {
++      mouse_l |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y);
++      mouse_l |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X);
++   }
+ 
+    if ((mouse_l || mouse_r) && (second_joystick_enable))
+    {

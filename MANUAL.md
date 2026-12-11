@@ -643,6 +643,8 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
 
+**Amiga on a pad.** A is joystick fire and B the second fire button. X, Y or LT is the left mouse button and RT the right one, so a title screen that asks for a mouse click takes a face button. The right stick moves the mouse arrow; Start switches the d-pad to the arrow (B left click, A right click) and back; Select opens the Amiga on-screen keyboard.
+
 ### ScummVM
 
 Classic point-and-click adventures. It opens ScummVM's own launcher (Start, Load..., Add Game..., Game Options..., Remove Game, Global Options..., About, Quit); add a game with Add Game... from `/home/root/data/games/<game>/`. Saves go to `/home/root/data/scummvm-saves`. Runs in 16-bit colour.
