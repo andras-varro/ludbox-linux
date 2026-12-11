@@ -50,6 +50,20 @@ int  wifi_ctl_open(WifiCtl *c, const char *ctrl_dir, const char *iface,
 void wifi_ctl_close(WifiCtl *c);
 bool wifi_ctl_is_open(const WifiCtl *c);
 
+/* Never-waiting variants, for a caller that runs inside a frame loop.
+ *
+ * wifi_ctl_send_nb(): one datagram out with MSG_DONTWAIT.  0, or -1 with errno
+ * (EAGAIN when the daemon's queue is full, ECONNREFUSED / ENOENT when it is gone).
+ * wifi_ctl_reply_nb(): reads every datagram pending right now; events go to the
+ * queue (as in wifi_ctl_request) and the first datagram that is not one is the
+ * reply.  Returns its length (NUL-terminated, truncated to cap-1), or -1 with
+ * errno EAGAIN when no reply has arrived yet, anything else when the socket is
+ * dead.  The caller keeps track of which command is outstanding.
+ * wifi_ctl_close_nb(): wifi_ctl_close() without waiting for DETACH's reply. */
+int  wifi_ctl_send_nb(WifiCtl *c, const char *cmd);
+int  wifi_ctl_reply_nb(WifiCtl *c, char *reply, size_t cap);
+void wifi_ctl_close_nb(WifiCtl *c);
+
 /* One request/reply.  cmd must be at most WIFI_CTL_CMD_MAX-1 bytes with no
  * newline.  Returns the reply length (reply is NUL-terminated, truncated to
  * cap-1), or -1 with errno ETIMEDOUT / ECONNREFUSED / EINVAL / EBADF.

@@ -8,7 +8,11 @@
  * The fake /sys/class/net is created in the current directory and removed at the
  * end.  Its names exist on no host, so no fixture link has an address.
  */
+#include <errno.h>
 #include <stdio.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -125,10 +129,94 @@ static void test_scan(void)
     CHECK(!s.wired && !s.wired_up && !s.wifi && !s.wifi_addr && wif[0] == '\0');
 }
 
+/* ── the never-waiting wifi_ctl calls, against a fake daemon socket ───────── */
+static long mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+static void test_nb(void)
+{
+    struct sockaddr_un sa, from;
+    socklen_t fl = sizeof(from);
+    char buf[64], r[64], ev[WIFI_CTL_EVENT_LEN];
+    WifiCtl c;
+    int srv, i, sent_ok = 0;
+    long t0;
+
+    mkdir("nmfake", 0700);
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    strcpy(sa.sun_path, "nmfake/wlan9");
+    unlink(sa.sun_path);
+    srv = socket(AF_UNIX, SOCK_DGRAM, 0);
+    CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&sa, sizeof(sa)) == 0);
+    CHECK(wifi_ctl_open(&c, "nmfake", "wlan9", "nmfake") == 0);
+
+    /* nothing pending: -1 / EAGAIN at once, not after a timeout */
+    t0 = mono_ms();
+    CHECK(wifi_ctl_reply_nb(&c, r, sizeof(r)) == -1 && errno == EAGAIN);
+    CHECK(wifi_ctl_send_nb(&c, "STATUS") == 0);
+    CHECK(wifi_ctl_reply_nb(&c, r, sizeof(r)) == -1 && errno == EAGAIN);
+    CHECK(mono_ms() - t0 < 100);
+    CHECK(wifi_ctl_send_nb(&c, "") == -1 && wifi_ctl_send_nb(&c, "A\nB") == -1);
+
+    /* the daemon answers with an event first, then the reply */
+    memset(buf, 0, sizeof(buf));
+    CHECK(recvfrom(srv, buf, sizeof(buf) - 1, 0, (struct sockaddr *)&from, &fl) == 6);
+    CHECK(strcmp(buf, "STATUS") == 0);
+    CHECK(sendto(srv, "<3>CTRL-EVENT-CONNECTED x", 25, 0, (struct sockaddr *)&from, fl) == 25);
+    CHECK(sendto(srv, "wpa_state=COMPLETED\n", 20, 0, (struct sockaddr *)&from, fl) == 20);
+    CHECK(wifi_ctl_reply_nb(&c, r, sizeof(r)) == 20 && strncmp(r, "wpa_state=COMPLETED", 19) == 0);
+    CHECK(wifi_ctl_poll_event(&c, ev, sizeof(ev)) == 1 && strcmp(ev, "CTRL-EVENT-CONNECTED x") == 0);
+    CHECK(wifi_ctl_poll_event(&c, ev, sizeof(ev)) == 0);
+
+    /* a daemon that never reads: sends fill its queue, then fail with EAGAIN, never block */
+    t0 = mono_ms();
+    for (i = 0; i < 3000; i++) {
+        if (wifi_ctl_send_nb(&c, "STATUS") == 0) {
+            sent_ok++;
+        } else {
+            CHECK(errno == EAGAIN);
+        }
+    }
+    CHECK(mono_ms() - t0 < 1000);
+    CHECK(sent_ok > 0 && sent_ok < 3000);
+
+    /* close without waiting for DETACH's reply; the client's socket file goes */
+    c.attached = true;
+    t0 = mono_ms();
+    wifi_ctl_close_nb(&c);
+    CHECK(mono_ms() - t0 < 100);
+    CHECK(!wifi_ctl_is_open(&c) && c.local[0] == '\0');
+    CHECK(wifi_ctl_send_nb(&c, "STATUS") == -1 && errno == EBADF);
+
+    close(srv);
+    unlink("nmfake/wlan9");
+    rmdir("nmfake");
+}
+
+static void test_events(void)
+{
+    CHECK(net_mark_event_wants_status("CTRL-EVENT-CONNECTED - Connection to aa completed"));
+    CHECK(net_mark_event_wants_status("CTRL-EVENT-DISCONNECTED bssid=aa reason=3"));
+    CHECK(net_mark_event_wants_status("CTRL-EVENT-SCAN-STARTED"));
+    CHECK(net_mark_event_wants_status("CTRL-EVENT-SCAN-RESULTS"));
+    CHECK(net_mark_event_wants_status("CTRL-EVENT-TERMINATING"));
+    CHECK(!net_mark_event_wants_status("CTRL-EVENT-BSS-ADDED 1 aa"));
+    CHECK(!net_mark_event_wants_status("CTRL-EVENT-SIGNAL-CHANGE above=1"));
+    CHECK(!net_mark_event_wants_status("WPS-AP-AVAILABLE"));
+    CHECK(!net_mark_event_wants_status(""));
+}
+
 int main(void)
 {
     test_kind();
     test_scan();
+    test_events();
+    test_nb();
     printf("net_mark_test: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

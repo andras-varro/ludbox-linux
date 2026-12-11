@@ -272,3 +272,36 @@ int wifi_ctl_select_network(WifiCtl *c, int id) { return req_id(c, "SELECT_NETWO
 int wifi_ctl_remove_network(WifiCtl *c, int id) { return req_id(c, "REMOVE_NETWORK", id); }
 int wifi_ctl_disconnect(WifiCtl *c)             { return req_ok(c, "DISCONNECT"); }
 int wifi_ctl_save_config(WifiCtl *c)            { return req_ok(c, "SAVE_CONFIG"); }
+
+int wifi_ctl_send_nb(WifiCtl *c, const char *cmd)
+{
+    size_t len;
+    if (!c || c->fd < 0) { errno = EBADF; return -1; }
+    len = cmd ? strlen(cmd) : 0;
+    if (len == 0 || len >= WIFI_CTL_CMD_MAX || strchr(cmd, '\n')) { errno = EINVAL; return -1; }
+    return send(c->fd, cmd, len, MSG_DONTWAIT) < 0 ? -1 : 0;
+}
+
+int wifi_ctl_reply_nb(WifiCtl *c, char *reply, size_t cap)
+{
+    char rbuf[WIFI_CTL_REPLY_MAX];
+    int n;
+    if (!c || c->fd < 0) { errno = EBADF; return -1; }
+    if (!reply || cap == 0) { errno = EINVAL; return -1; }
+    while ((n = recv_one(c, rbuf, sizeof rbuf)) >= 0) {
+        if (is_event(rbuf, (size_t)n)) { queue_event(c, rbuf, (size_t)n); continue; }
+        if ((size_t)n > cap - 1) n = (int)(cap - 1);
+        memcpy(reply, rbuf, (size_t)n);
+        reply[n] = '\0';
+        return n;
+    }
+    return -1;                                   /* errno from recv: EAGAIN = nothing yet */
+}
+
+void wifi_ctl_close_nb(WifiCtl *c)
+{
+    if (c->fd >= 0 && c->attached)
+        send(c->fd, "DETACH", 6, MSG_DONTWAIT);  /* the daemon drops a dead client anyway */
+    c->attached = false;
+    wifi_ctl_close(c);
+}
