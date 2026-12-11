@@ -304,7 +304,8 @@ int in_menu_ev(void)
 
 int16_t in_state(unsigned port, unsigned dev, unsigned idx, unsigned id)
 {
-    if (dev == RDEV_KEYBOARD) { in_computer = true; return port == 0 && id < 512 ? key[id] : 0; }
+    /* One keyboard for every port: Fuse reads it on port 2, the port it gives its Sinclair keyboard */
+    if (dev == RDEV_KEYBOARD) { in_computer = true; return id < 512 ? key[id] : 0; }
     if (dev == RDEV_MOUSE) {                 /* ids: X, Y, LEFT, RIGHT, WHEELUP, WHEELDOWN, MIDDLE */
         if (port != 0) return 0;
         switch (id) {
