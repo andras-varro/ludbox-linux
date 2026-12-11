@@ -208,8 +208,13 @@ static int     cpu_others_pm = -1, cpu_self_pm = -1;
 static long    mem_used_kb = -1;    /* the memory graph's newest, -1 = none */
 
 static void cpu_snap(CpuSnap *s) {
-    char stat[256] = "", self[512], up[64];
-    s->valid = read_file_line("/proc/stat", stat, sizeof(stat)) == 0
+    char stat[2048] = "", self[512], up[64];
+    /* The whole of /proc/stat, not its first line: the cpuN lines below the total give the core count. */
+    FILE *sf = fopen("/proc/stat", "r");
+    size_t sn = sf ? fread(stat, 1, sizeof(stat) - 1, sf) : 0;
+    if (sf) fclose(sf);
+    stat[sn] = '\0';
+    s->valid = sn > 0
             && read_file_line("/proc/self/stat", self, sizeof(self)) == 0
             && read_file_line("/proc/uptime", up, sizeof(up)) == 0
             && cpu_parse_stat(stat, &s->busy) == 0

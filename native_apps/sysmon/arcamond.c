@@ -69,7 +69,7 @@ static int read_text(const char *path, char *buf, size_t len) {
 }
 
 static void snap(CpuSnap *s) {
-    char stat[256] = "", self[512], up[64];
+    char stat[2048] = "", self[512], up[64];   /* whole file: the cpuN lines give the core count */
     s->valid = read_text("/proc/stat", stat, sizeof(stat)) > 0
             && read_text("/proc/self/stat", self, sizeof(self)) > 0
             && read_text("/proc/uptime", up, sizeof(up)) > 0
