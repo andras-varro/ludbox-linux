@@ -647,6 +647,8 @@ The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state
 
 **Amiga on a pad.** A is joystick fire and B the second fire button. X, Y or LT is the left mouse button and RT the right one, so a title screen that asks for a mouse click takes a face button. The right stick moves the mouse arrow; Start switches the d-pad to the arrow (B left click, A right click) and back; Select opens the Amiga on-screen keyboard.
 
+**DOS on a pad.** Press the left stick (L3) to open the DOSBox Pure menu. It has an on-screen keyboard, for the keys a setup program asks for (a function key, Y, a number), and the controller mapper, which puts any key or mouse button on a pad button. The mapper is saved for that game only. Its presets include Mouse on Left Analog, Gravis Gamepad, Basic Joystick and Thrustmaster. A game sees a DOS joystick only after one of those presets is chosen, so pick one before a setup program looks for a joystick. A USB keyboard and mouse work without any mapping. Each DOS game keeps its mapping, the program it starts and the files it wrote (its saved games too) in `saves/<game>.pure.zip`, beside the `roms` folder. Deleting that file starts the game afresh, for example after a setup choice that cannot be undone, and also deletes its saved games.
+
 ### ScummVM
 
 Classic point-and-click adventures. It opens ScummVM's own launcher (Start, Load..., Add Game..., Game Options..., Remove Game, Global Options..., About, Quit); add a game with Add Game... from `/home/root/data/games/<game>/`. Saves go to `/home/root/data/scummvm-saves`. Runs in 16-bit colour.
