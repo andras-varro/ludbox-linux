@@ -309,30 +309,30 @@ int main(void)
               config_get(&re, "dup", "DEF"), "second");
 
     /* ── F: the CONFIG_MAX_KEYS ceiling — a pinned DEFECT ─────────────────── */
-    /* Past 32 keys config_load() stops storing and still returns 0, and
+    /* Past 64 keys config_load() stops storing and still returns 0, and
      * config_set() returns without a word, so a load-then-save cycle rewrites
      * the file with the overflow DELETED.  Nothing reports it: the return code
      * is success and no counter exists.  Pinned as measured behaviour. */
-    printf("\nF  past 32 keys the rest are dropped in silence (pinned defect)\n");
+    printf("\nF  past 64 keys the rest are dropped in silence (pinned defect)\n");
     {
-        char body[4096];
+        char body[8192];
         size_t used = 0;
         int i;
-        for (i = 0; i < 40; i++)
+        for (i = 0; i < 70; i++)
             used += (size_t)snprintf(body + used, sizeof(body) - used, "k%d=v%d\n", i, i);
         rc = load_body(&cfg, body);
     }
     check_int("F an over-full file still loads 0", rc, 0);
-    check_int("F exactly 32 keys are kept", cfg.count, 32);
-    check_str("F the last kept key",     config_get(&cfg, "k31", "DEF"), "v31");
-    check_str("F key 33 is simply gone", config_get(&cfg, "k32", "DEF"), "DEF");
-    check_str("F key 40 is simply gone", config_get(&cfg, "k39", "DEF"), "DEF");
+    check_int("F exactly 64 keys are kept", cfg.count, 64);
+    check_str("F the last kept key",     config_get(&cfg, "k63", "DEF"), "v63");
+    check_str("F key 65 is simply gone", config_get(&cfg, "k64", "DEF"), "DEF");
+    check_str("F key 70 is simply gone", config_get(&cfg, "k69", "DEF"), "DEF");
     config_set(&cfg, "one_too_many", "x");
-    check_int("F a set on a full store is a no-op", cfg.count, 32);
+    check_int("F a set on a full store is a no-op", cfg.count, 64);
     check_str("F and stores nothing", config_get(&cfg, "one_too_many", "DEF"), "DEF");
     strncpy(cfg.filepath, FIX2, sizeof(cfg.filepath) - 1);
     check_int("F the truncated store saves", config_save(&cfg), 0);
-    check_int("F a load-save cycle DELETES 8 keys", payload_lines(FIX2), 32);
+    check_int("F a load-save cycle DELETES 6 keys", payload_lines(FIX2), 64);
 
     /* ── G: the 144-byte line buffer — a pinned DEFECT ────────────────────── */
     /* line[] is CONFIG_KEY_LEN + CONFIG_VAL_LEN + 16 == 144 bytes, so fgets()
