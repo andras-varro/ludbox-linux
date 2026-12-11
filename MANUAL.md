@@ -54,7 +54,7 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 
 ## Launcher
 
-The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds) and an exit X. The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
+The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and an exit X. The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
 
 ![Launcher home](docs/manual/launcher-home.png)
 

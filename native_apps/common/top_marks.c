@@ -39,12 +39,13 @@ static int bt_w(void) { return TOP_BAR_BT_W; }
 static bool cpu_shown(const TopBar *t) { return t->cpu_on; }
 static void cpu_open(TopBar *t) { t->cpu_on = true; top_bar_info_invalidate(t); /* sample at once */ }
 static void cpu_close(TopBar *t) { t->cpu_on = false; }
+static const char *cpu_page(const TopBar *t) { (void)t; return "monitor"; }
 
-/* Order fixes the hit ids TB_NET, TB_BT, TB_CPU.  The chip has no page yet: display only. */
+/* Order fixes the hit ids TB_NET, TB_BT, TB_CPU.  A NULL page makes a mark display-only. */
 const TbMark top_marks[] = {
     { false, net_w, net_shown, top_bar_draw_net, "topbar_net", true,  net_open, net_tick, net_close, net_page },
     { false, bt_w,  bt_shown,  top_bar_draw_bt,  "topbar_bt",  true,  bt_open,  bt_tick,  bt_close,  bt_page },
-    { true,  top_bar_cpu_chip_w, cpu_shown, top_bar_draw_cpu, "topbar_cpu", false, cpu_open, NULL, cpu_close, NULL },
+    { true,  top_bar_cpu_chip_w, cpu_shown, top_bar_draw_cpu, "topbar_cpu", false, cpu_open, NULL, cpu_close, cpu_page },
 };
 const int top_marks_n = (int)(sizeof(top_marks) / sizeof(top_marks[0]));
 
