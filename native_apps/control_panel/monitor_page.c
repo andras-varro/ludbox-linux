@@ -25,6 +25,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cpu_load.h"
+#include "../common/topbar_cfg.h"
 #include "mon_graph.h"
 #include "soc_temp.h"
 #include "../sysmon/mon_ring.h"
@@ -360,10 +361,14 @@ static void graphs_restart(void) {
     if (cpu_prev.valid) graphs_seed_from_daemon(cpu_prev.wall_cs);
 }
 
-/* Nothing to read from the Config; sampling here only means no frame can ever
+static ToggleSwitch mark_tg;
+static bool mark_on;                 /* topbar_cpu: show the CPU chip in the top bar */
+
+/* The switch is the only setting; sampling here also means no frame can ever
  * show the zeroed struct. */
 static void monitor_page_load(const Config *cfg) {
-    (void)cfg;
+    mark_on = topbar_cpu_enabled(cfg);
+    mark_tg.state = mark_on;
     monitor_sample();
     graphs_restart();
     sampled_ms = get_time_ms();
@@ -394,6 +399,9 @@ static void monitor_page_enter(void) {
 #define MON_COL_GAP    20   /* text column to graph column */
 #define MON_SIDE_MIN_W 240  /* graphs beside the text only if this wide */
 #define MON_FIT_SLACK   4   /* left under the lowest thing when sizing graphs */
+#define MON_SW_TRACK_W  60  /* the SHOW CPU MARK switch, as on the Network and Bluetooth pages */
+#define MON_SW_TRACK_H  28
+#define MON_SWITCH_H    44  /* the switch row, above the text and the graphs */
 #define MON_TEXT_SLACK 12   /* left under the last storage bar when tightening the text */
 
 static int  uptime_y, load_y, temp_y, rtc_y, value_x;
@@ -442,7 +450,7 @@ static int meter_bottom(int y, int lines) {
 /* The text column from the top: UPTIME, LOAD, SOC TEMP and RTC CELL (if present), then
  * MEMORY and STORAGE.  Returns the y under the last storage bar. */
 static int place_text(int row_h, int gap) {
-    int y = CONTENT_Y + CONTENT_TOP_GAP;
+    int y = CONTENT_Y + CONTENT_TOP_GAP + MON_SWITCH_H;
     uptime_y = y;
     load_y   = y + row_h;
     temp_y   = y + 2 * row_h;   /* each drawn only when its row is present */
@@ -510,6 +518,8 @@ static int place_graphs(int x, int w, int y0) {
  * graphs under the text, full width, which is portrait.  The temperature
  * graph exists only with a thermal zone, like its row: absent is removed. */
 static void monitor_page_layout(void) {
+    toggle_init(&mark_tg, CONTENT_LEFT + 10, CONTENT_Y + 6, MON_SW_TRACK_W, MON_SW_TRACK_H,
+                "SHOW CPU MARK", mark_on);
     temp_row = temp_present();
     rtc_row  = rtc_present();
     mon_rows = 2 + temp_row + rtc_row;
@@ -532,7 +542,7 @@ static void monitor_page_layout(void) {
         bar_w = text_right - bar_x;
         header_right = text_right;
         text_bottom   = place_text_fit();
-        graphs_bottom = place_graphs(col_x, (CONTENT_RIGHT - 10) - col_x, CONTENT_Y + CONTENT_TOP_GAP);
+        graphs_bottom = place_graphs(col_x, (CONTENT_RIGHT - 10) - col_x, CONTENT_Y + CONTENT_TOP_GAP + MON_SWITCH_H);
     } else {
         bar_w = CONTENT_WIDTH - 20;
         header_right = CONTENT_RIGHT;
@@ -617,6 +627,7 @@ static void monitor_page_draw(Framebuffer *fb) {
     const MemInfo *mi = &sample.mem;
     char s[160];
 
+    toggle_draw(fb, &mark_tg);
     draw_row(fb, uptime_y, "UPTIME:", sample.uptime);
     draw_row(fb, load_y, MON_LOAD_LABEL, sample.load);
     if (temp_row) {
@@ -677,18 +688,32 @@ static void monitor_page_draw(Framebuffer *fb) {
     }
 }
 
-/* No widgets: the only thing that changes the screen is the clock.  The graph
- * points are taken on the same tick, so the graphs cost no repaint of their
- * own. */
+/* One widget, the SHOW CPU MARK switch; otherwise the only thing that changes
+ * the screen is the clock.  The graph points are taken on the same tick, so the
+ * graphs cost no repaint of their own. */
 static CpPageResult monitor_page_input(Config *cfg, int tx, int ty,
                                        bool touching, uint32_t now) {
-    (void)cfg; (void)tx; (void)ty; (void)touching;
+    if (toggle_check_press(&mark_tg, tx, ty, touching, now)) {
+        Config disk;
+        mark_on = mark_tg.state;
+        config_set_bool(cfg, TOPBAR_KEY_CPU, mark_on);
+        config_init(&disk);
+        config_load(&disk);                 /* a missing file just starts empty */
+        config_set_bool(&disk, TOPBAR_KEY_CPU, mark_on);
+        if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        cp_topbar_sync(cfg);
+        return CP_PAGE_REDRAW;
+    }
     if (now - sampled_ms < MON_REFRESH_MS) return CP_PAGE_IDLE;
     monitor_sample();
     cpu_sample();
     graphs_sample();
     sampled_ms = now;
     return CP_PAGE_REDRAW;
+}
+
+static int monitor_page_focusables(UiRect *out, int max) {
+    return focus_add_toggle(out, 0, max, &mark_tg);
 }
 
 const CpPage cp_monitor_page = {
@@ -699,4 +724,5 @@ const CpPage cp_monitor_page = {
     .enter  = monitor_page_enter,
     .draw   = monitor_page_draw,
     .input  = monitor_page_input,
+    .focusables = monitor_page_focusables,
 };

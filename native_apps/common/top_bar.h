@@ -1,11 +1,11 @@
 /*
  * top_bar — the one bar across the top of the launcher and the Control Panel.
  *
- * Five sections, left to right, each optional but the info:
- *   [back]  [message]  [      title      ]  [CPU % / clock]  [exit X]
+ * Six sections, left to right, each optional but the info:
+ *   [back]  [net]  [bt]  [message]  [      title      ]  [CPU chip]  [clock]  [exit X]
  * The message is a tap target (the launcher's NOT CALIBRATED, which opens the
- * page that fixes it); the right-hand info is display only.  Games do not
- * carry it: they are immersive.
+ * page that fixes it), and so are the network and Bluetooth marks; the CPU chip and the clock are
+ * display only.  Games do not carry it: they are immersive.
  *
  * ⚠️ The bar starts at SCREEN_VISIBLE_TOP and DELIBERATELY reaches into the band
  * the digitizer cannot press.  Its buttons are full-bar-height hit targets, so
@@ -47,6 +47,8 @@
  * filling it edge to edge.  The hit target and the Button's geometry are unchanged;
  * larger than TOP_BAR_RING_INSET so the focus ring still encloses the drawn button. */
 #define TOP_BAR_BTN_INSET    fb_ui_pc(6)
+#define TOP_BAR_NET_W        fb_ui_pc(48)     /* the network mark's hit target */
+#define TOP_BAR_BT_W         fb_ui_pc(40)     /* the Bluetooth mark's hit target */
 
 /* The row the bar ends on (exclusive: the 1 px rule is drawn ON it).  The larger
  * of "44 px tall" and "TOP_BAR_MIN_TOUCH_H rows below the touchable edge". */
@@ -58,17 +60,30 @@ int top_bar_bottom(int visible_top, int safe_top);
 #define TOP_BAR_GRID_GAP     fb_ui_pc(8)
 #define TOP_BAR_GRID_RESERVE (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP + TOP_BAR_GRID_GAP)
 
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT } TbHit;
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_NET, TB_BT } TbHit;
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
+
+/* The network mark: a wired glyph or the Wi-Fi fan (TopBar.net_lit of its four
+ * parts lit); _OFF draws it dim with a cross.  NONE: no mark. */
+typedef enum {
+    TB_NET_NONE = 0, TB_NET_WIRED_OFF, TB_NET_WIRED_ON,
+    TB_NET_WIFI_OFF, TB_NET_WIFI_SEARCH, TB_NET_WIFI_ON
+} TbNet;
+
+/* The Bluetooth mark: the rune dim (adapter off), plain (on) or lit (a link up).  NONE: no mark. */
+typedef enum { TB_BT_NONE = 0, TB_BT_OFF, TB_BT_ON, TB_BT_CONNECTED } TbBt;
 
 /* Where each section sits.  Rows are common: top .. bottom for every target. */
 typedef struct {
     int    left, right;       /* what the bar fills: the visible width */
     int    top, bottom, h;    /* h = bottom - top; the rule is row `bottom` */
     TbSpan back, exit;        /* hit targets, flush with the touchable edges */
+    TbSpan net;               /* the network mark */
+    TbSpan bt;                /* the Bluetooth mark, right of it */
     TbSpan msg;               /* hit target; its text starts at x + TOP_BAR_PAD */
     int    msg_chars;         /* characters of the message drawn; -1 = all */
-    TbSpan info;              /* the right-hand text; display only */
+    TbSpan info;              /* the right-hand text (the clock); display only */
+    TbSpan cpu;               /* the CPU chip, left of the clock; display only; w 0 = hidden */
     int    title_x, title_w;  /* the drawn text; title_scale 0 = not drawn */
     int    title_scale;
     int    title_chars;       /* characters kept before "..", -1 = all */
@@ -92,6 +107,13 @@ typedef struct {
     uint32_t    message_color;
     const char *right;            /* display only; set by top_bar_info_sample */
     bool        has_back, has_exit;
+    TbNet       net;              /* TB_NET_NONE = no mark */
+    int         net_lit;          /* Wi-Fi parts lit, 1..4 */
+    TbBt        bt;               /* TB_BT_NONE = no mark */
+    bool        cpu_on;           /* the topbar_cpu switch: draw the chip and read /proc/stat; off by default */
+    int         cpu_pct;          /* the chip's number: live percent, -1 = no sample (set by top_bar_info_sample) */
+    int         cpu_s256;         /* the smoothed percent x 256, which picks the chip's colour */
+    bool        cpu_seeded;
 
     /* derived */
     TopBarLayout L;
@@ -124,7 +146,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t);
 /* The ring rect for a target, inset so the ring stays inside the screen. */
 UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which);
 
-/* The keyboard-focus ring on one target (TB_BACK, TB_MSG or TB_EXIT) in the
+/* The keyboard-focus ring on one target (TB_BACK, TB_NET, TB_BT, TB_MSG or TB_EXIT) in the
  * bar's own corner radius; nothing for TB_NONE or a target the bar lacks.
  * The one drawer: callers pick the target, never the look. */
 void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which);
@@ -137,9 +159,9 @@ UiRect top_bar_button_draw_rect(const TopBarLayout *L, TbHit which);
 /* Print one receipt line saying how much of the bar is pressable. */
 void top_bar_receipt(const TopBar *t, const char *tag);
 
-/* The right-hand text, "CPU 7%  14:05" (or "2:05 PM", per config_clock_24h(), re-read each sample).  top_bar_info_due() is true once a
- * second (and on the first call); top_bar_info_sample() then reads /proc and
- * the clock, and says whether the text changed — redraw only on true. */
+/* The right-hand text, the clock "14:05" (or "2:05 PM", per config_clock_24h(), re-read each sample), and the CPU chip beside it.  top_bar_info_due() is true once a
+ * second (and on the first call); top_bar_info_sample() then reads the clock (and /proc, only with cpu_on) and
+ * says whether the text or the chip changed — redraw only on true. */
 bool top_bar_info_due(TopBar *t, uint32_t now_ms);
 bool top_bar_info_sample(TopBar *t);
 /* After top_bar_info_sample() said the text changed, on a bar that is already drawn:
@@ -154,12 +176,17 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r);
  * pointer_invalidate + pointer_paint afterwards).  False = nothing was drawn: draw the full frame.
  * The caller decides first that nothing covers the bar (a dialog, a popup, a drop-down). */
 bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r);
+/* top_bar_info_present() for the network mark, after TopBar.net or net_lit changed;
+ * `ring`: its focus ring is up.  False, nothing drawn: draw the full frame. */
+bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring);
+/* The same for the Bluetooth mark (TopBar.bt). */
+bool top_bar_bt_present(Framebuffer *fb, TopBar *t, bool ring);
 
 /* ── What every app with this bar repeats ────────────────────────────────────
  * Touch: a press and its release on the SAME target act.  top_bar_press_step()
  * is the pure rule (press = where the finger went down, kept in *press); it
  * returns the target to act on at a release over the one pressed (TB_BACK,
- * TB_MSG or TB_EXIT), else TB_NONE, and clears.  A quick tap delivers press and
+ * TB_NET, TB_MSG or TB_EXIT), else TB_NONE, and clears.  A quick tap delivers press and
  * release in one call and works.  top_bar_touch() keeps *press in TopBar.press
  * and uses the live layout; call it once per frame with that frame's TouchState. */
 TbHit top_bar_press_step(TbHit *press, const TopBarLayout *L, bool pressed, bool released, int x, int y);
@@ -168,11 +195,11 @@ TbHit top_bar_touch(TopBar *t, const TouchState *ts);
  * true when the right-hand text changed (redraw, or top_bar_info_present). */
 bool top_bar_tick(TopBar *t, uint32_t now_ms);
 /* Add a target as a button of a ui_zone, by its ring rect, under the caller's `id`.
- * False, nothing added, for a target the bar lacks (no back/exit/message) or a full zone. */
+ * False, nothing added, for a target the bar lacks (no back/exit/message/mark) or a full zone. */
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id);
 /* The bar's back (id 0) and exit X (id 1), as the screens with both use them. */
 void top_bar_zone_add_bar(UiZone *z, const TopBar *t);
-/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, ICON_GRID_NAV_MSG, or -1 (icon_grid_touch). */
+/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, _MSG, _NET, or -1 (icon_grid_touch). */
 int  top_bar_grid_target(const TopBarLayout *L, int x, int y);
 /* Make the next top_bar_info_due() true (after a child process returned). */
 void top_bar_info_invalidate(TopBar *t);

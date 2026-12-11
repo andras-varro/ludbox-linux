@@ -19,6 +19,7 @@
 #include "bt_ctl.h"
 #include "../common/common.h"
 #include "../common/audio_out.h"
+#include "../common/topbar_cfg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,13 +73,14 @@ enum { OV_NONE, OV_CODE, OV_CONFIRM, OV_AUTHORIZE };
 
 /* ── Layout ─────────────────────────────────────────────────────────────── */
 
-static ToggleSwitch power_tg;
+static ToggleSwitch power_tg, mark_tg;
+static bool mark_on = true;               /* topbar_bt: show the mark in the top bar */
 static Button scan_btn, prev_btn, next_btn, retry_btn;
 static Button pair_btn, conn_btn, trust_btn, remove_btn, audio_btn;
 static Button ov_yes_btn, ov_no_btn, ov_cancel_btn;
 
 #define BT_TOP_Y     (CONTENT_Y + 8)
-#define BT_HDR_Y     (BT_TOP_Y + 44)
+#define BT_HDR_Y     (BT_TOP_Y + 84)     /* under the power row and the mark-switch row */
 #define BT_LIST_Y    (BT_HDR_Y + 22)
 #define BT_ROW_H     40                  /* 36 px of row + 4 px gap */
 #define BT_BTN_H     36
@@ -141,6 +143,8 @@ static void bt_page_layout(void) {
     btn(&next_btn, CONTENT_RIGHT - 44, BT_TOP_Y, 44, 32, ">", BTN_COLOR_SECONDARY, 2);
     btn(&prev_btn, CONTENT_RIGHT - 44 - BT_GAP - 44, BT_TOP_Y, 44, 32, "<",
         BTN_COLOR_SECONDARY, 2);
+    toggle_init(&mark_tg, CONTENT_LEFT + 5, BT_TOP_Y + 42, BT_TRACK_W, BT_TRACK_H,
+                "SHOW BLUETOOTH MARK", mark_on);
     btn(&retry_btn, CONTENT_LEFT + 5, BT_TOP_Y + 40, label_box("RETRY", NULL, 2),
         BT_BTN_H, "RETRY", BTN_COLOR_INFO, 2);
 
@@ -307,7 +311,11 @@ static void bt_page_start(void) {
     shown_running = bt_ctl_running(&bt);
 }
 
-static void bt_page_load(const Config *cfg) { bt_state_init(&bt); }
+static void bt_page_load(const Config *cfg) {
+    bt_state_init(&bt);
+    mark_on = topbar_bt_enabled(cfg);
+    mark_tg.state = mark_on;
+}
 static void bt_page_enter(void) { bt_page_start(); }
 static void bt_page_leave(void) { bt_ctl_stop(&bt); }
 
@@ -403,6 +411,7 @@ static void bt_page_draw(Framebuffer *fb) {
     BtDevice *d = selected();
     sync_widgets(d);
     toggle_draw(fb, &power_tg);
+    toggle_draw(fb, &mark_tg);
     button_draw(fb, &scan_btn);
 
     int rows[BT_MAX_ROWS];
@@ -620,6 +629,17 @@ static CpPageResult bt_page_input(Config *cfg, int tx, int ty,
         power_tg.state = bt.powered;     /* the parser reports the outcome */
         redraw = true;
     }
+    if (toggle_check_press(&mark_tg, tx, ty, touching, now)) {
+        Config disk;
+        mark_on = mark_tg.state;
+        config_set_bool(cfg, TOPBAR_KEY_BT, mark_on);
+        config_init(&disk);
+        config_load(&disk);                 /* a missing file just starts empty */
+        config_set_bool(&disk, TOPBAR_KEY_BT, mark_on);
+        if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        cp_topbar_sync(cfg);
+        redraw = true;
+    }
     if (button_update(&scan_btn, tx, ty, touching, now)) {
         bt_ctl_send(&bt, "scan %s", bt.discovering ? "off" : "on");
         redraw = true;
@@ -715,6 +735,7 @@ static int bt_page_focusables(UiRect *out, int max) {
         return focus_add_button(out, n, max, &ov_no_btn);
     }
     int n = focus_add_toggle(out, 0, max, &power_tg);
+    n = focus_add_toggle(out, n, max, &mark_tg);
     n = focus_add_button(out, n, max, &scan_btn);
     int rows[BT_MAX_ROWS];
     int nrows = build_rows(rows);

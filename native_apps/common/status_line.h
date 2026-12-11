@@ -40,13 +40,24 @@ CpuSnap status_cpu_snap(const char *stat_text, const char *uptime_text);
  * there is no honest sample. */
 int status_cpu_percent(const CpuSnap *prev, const CpuSnap *cur, unsigned clk_tck);
 
-/* The right-hand text, "CPU 7%  14:05" ("CPU 7%  2:05 PM" with h24 false).  cpu_percent < 0 prints "CPU --%".
- * hour/min out of range yield "--:--". Always NUL-terminated within n;
- * returns the length written. */
-/* h24 false: "1:05 PM" (hour 0 is 12 AM, hour 12 is 12 PM).  The one 12/24 h
+/* The bar's clock text: "14:05", or with h24 false "1:05 PM" (hour 0 is 12 AM, hour 12 is 12 PM).  The one 12/24 h
  * text of the status line; out-of-range values print "--:--" either way. */
 int status_clock_text(char *buf, size_t n, int hour, int min, bool h24);
 
-int status_line_format(char *buf, size_t n, int cpu_percent, int hour, int min, bool h24);
+
+/* The CPU chip in the top bar: the number is the live percent, the colour a
+ * smoothed one.  All integer, one step per second (the bar's sample rate). */
+#define CPU_MARK_CAP        99    /* the number never has a third digit: the chip is fixed width */
+#define CPU_MARK_TAU_S      4     /* smoothing time constant, seconds */
+#define CPU_MARK_YELLOW_AT  60    /* smoothed percent at which green turns yellow */
+#define CPU_MARK_RED_ABOVE  85    /* smoothed percent above which yellow turns red */
+typedef enum { CPU_BAND_GREEN = 0, CPU_BAND_YELLOW, CPU_BAND_RED } CpuBand;
+
+/* One EMA step, in percent x 256.  !seeded: start at pct.  pct < 0 (no sample) holds prev. */
+int cpu_mark_smooth(int prev_x256, int pct, bool seeded);
+/* The colour band of a smoothed value (rounded to a whole percent). */
+CpuBand cpu_mark_band(int smooth_x256);
+/* The number inside the chip: "--" for no sample, else 0..99 (capped), no "%". Returns the length. */
+int cpu_mark_text(char *buf, size_t n, int pct);
 
 #endif

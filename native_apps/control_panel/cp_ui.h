@@ -101,6 +101,9 @@ bool check_touch(TouchInput *touch, int *x, int *y);
  * For full-screen loops that wait on something other than check_touch(). */
 bool cp_key_back(void);
 
+/* Apply the topbar_net / topbar_bt / topbar_cpu switches in cfg to the panel's own top bar at once (a page calls it after changing one). */
+void cp_topbar_sync(const Config *cfg);
+
 /* One pad-layer poll, for full-screen loops that page through screens.
  * gamepad_poll() consumes edges: call this OR cp_key_back() once per pass,
  * never both.  NEXT = Right, Enter, Space / pad A; PREV = Left; BACK as

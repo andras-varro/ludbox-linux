@@ -14,6 +14,7 @@
 #include "cp_ui.h"
 #include "../common/common.h"
 #include "network_fmt.h"
+#include "../common/topbar_cfg.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -156,9 +157,13 @@ static void net_read(NetReading *r) {
     read_ifaces(r);
 }
 
+static ToggleSwitch mark_tg;  /* SHOW NETWORK MARK (topbar_net) */
+static bool mark_on = true;
+
 /* Read here as well as in enter() so the receipt measures this unit's strings. */
 static void network_page_load(const Config *cfg) {
-    (void)cfg;
+    mark_on = topbar_net_enabled(cfg);
+    mark_tg.state = mark_on;
     net_read(&net);
 }
 
@@ -179,6 +184,9 @@ static bool stacked;          /* portrait: value on the line under its label */
 static int  value_x, row_step, block_h;
 static int  sec_route_y, gw_y, dns_y, sec_if_y, if_y0;
 static int  if_slots;         /* interface blocks that fit */
+#define NET_TRACK_W  60
+#define NET_TRACK_H  28
+#define NET_SWITCH_H 38   /* the switch row and the space under it */
 
 /* A label/value row's height: portrait puts the value on its own line. */
 static int row_height(void) { return stacked ? 2 * NET_ROW_H : NET_ROW_H; }
@@ -194,6 +202,9 @@ static void network_page_layout(void) {
     block_h  = NET_IFACE_ROWS * row_step + NET_GAP;
 
     int y = CONTENT_Y + CONTENT_TOP_GAP;
+    toggle_init(&mark_tg, CONTENT_LEFT + 5, y + 2, NET_TRACK_W, NET_TRACK_H,
+                "SHOW NETWORK MARK", mark_on);
+    y += NET_SWITCH_H;
     sec_route_y = y;  y += NET_HEADER_H;
     gw_y  = y;        y += row_step;
     dns_y = y;        y += row_step;
@@ -271,6 +282,7 @@ static uint32_t state_color(const char *state) {
 static void network_page_draw(Framebuffer *fb) {
     char s[64];
 
+    toggle_draw(fb, &mark_tg);
     draw_section_header(fb, sec_route_y, "ROUTING");
     draw_row(fb, gw_y,  "GATEWAY:", net.gateway, COLOR_WHITE);
     draw_row(fb, dns_y, "DNS:",     net.dns,     COLOR_WHITE);
@@ -296,11 +308,21 @@ static void network_page_draw(Framebuffer *fb) {
     }
 }
 
-/* No widgets.  Re-reads every NET_REFRESH_MS and asks for a repaint only when
+/* One switch.  Re-reads every NET_REFRESH_MS and asks for a repaint only when
  * the reading changed, so an idle page on a static network paints nothing. */
 static CpPageResult network_page_input(Config *cfg, int tx, int ty,
                                        bool touching, uint32_t now) {
-    (void)cfg; (void)tx; (void)ty; (void)touching;
+    if (toggle_check_press(&mark_tg, tx, ty, touching, now)) {
+        Config disk;
+        mark_on = mark_tg.state;
+        config_set_bool(cfg, TOPBAR_KEY_NET, mark_on);
+        config_init(&disk);
+        config_load(&disk);                 /* a missing file just starts empty */
+        config_set_bool(&disk, TOPBAR_KEY_NET, mark_on);
+        if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        cp_topbar_sync(cfg);
+        return CP_PAGE_REDRAW;
+    }
     if (now - sampled_ms < NET_REFRESH_MS) return CP_PAGE_IDLE;
     sampled_ms = now;
     static NetReading fresh;   /* ~1 KB: off the stack */
@@ -308,6 +330,11 @@ static CpPageResult network_page_input(Config *cfg, int tx, int ty,
     if (memcmp(&fresh, &net, sizeof(net)) == 0) return CP_PAGE_IDLE;
     net = fresh;
     return CP_PAGE_REDRAW;
+}
+
+/* Keyboard/pad focus: the one switch, as network_page_input() hit-tests it. */
+static int network_page_focusables(UiRect *out, int max) {
+    return focus_add_toggle(out, 0, max, &mark_tg);
 }
 
 const CpPage cp_network_page = {
@@ -318,4 +345,5 @@ const CpPage cp_network_page = {
     .enter  = network_page_enter,
     .draw   = network_page_draw,
     .input  = network_page_input,
+    .focusables = network_page_focusables,
 };

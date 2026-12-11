@@ -46,13 +46,24 @@ int status_clock_text(char *buf, size_t n, int hour, int min, bool h24) {
     return (size_t)w >= n ? (int)n - 1 : w;
 }
 
-int status_line_format(char *buf, size_t n, int cpu_percent, int hour, int min, bool h24) {
+int cpu_mark_smooth(int prev_x256, int pct, bool seeded) {
+    if (pct < 0) return prev_x256;                 /* no honest sample: hold */
+    if (pct > 100) pct = 100;
+    int target = pct * 256;
+    if (!seeded) return target;
+    return prev_x256 + (target - prev_x256) / CPU_MARK_TAU_S;   /* one step per second */
+}
+
+CpuBand cpu_mark_band(int smooth_x256) {
+    int p = (smooth_x256 + 128) / 256;
+    return p < CPU_MARK_YELLOW_AT ? CPU_BAND_GREEN : p <= CPU_MARK_RED_ABOVE ? CPU_BAND_YELLOW : CPU_BAND_RED;
+}
+
+int cpu_mark_text(char *buf, size_t n, int pct) {
     if (n == 0) return 0;
-    char cpu[8], clk[12];
-    if (cpu_percent < 0) snprintf(cpu, sizeof cpu, "--");
-    else snprintf(cpu, sizeof cpu, "%d", cpu_percent > 100 ? 100 : cpu_percent);
-    status_clock_text(clk, sizeof clk, hour, min, h24);
-    int w = snprintf(buf, n, "CPU %s%%  %s", cpu, clk);
+    int w;
+    if (pct < 0) w = snprintf(buf, n, "--");
+    else w = snprintf(buf, n, "%d", pct > CPU_MARK_CAP ? CPU_MARK_CAP : pct);
     if (w < 0) { buf[0] = '\0'; return 0; }
     return (size_t)w >= n ? (int)n - 1 : w;
 }

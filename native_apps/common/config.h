@@ -22,14 +22,16 @@
  *
  * ⚠️ Why a game's MUSIC is here and not in CONFIG_FILE_PATH: the seven games'
  * playlists are 24 keys between them, and with the 6 system keys that is 30 of
- * CONFIG_MAX_KEYS' 32 before a single effect — while config_load(), config_set()
+ * CONFIG_MAX_KEYS' 64 before a single effect — while config_load(), config_set()
  * AND config_save() all drop past the ceiling in SILENCE, so control_panel's SAVE
  * would rewrite the file with the overflow deleted.  A per-game file removes the
  * risk by construction: a set holds at most AUDIO_BED_MAX_TRACKS music keys.
  *
  * ⚠️ The fx_* paths deliberately stay GLOBAL, and this is the rule that permits
  * it: with music moved out, a fully-populated global file (the system keys plus
- * the fx_* names in audio.c) stays under the 32-key cap.  Do not move them here.
+ * the fx_* names in audio.c) stays under the 64-key cap (33 keys counted at the
+ * time of the raise: 11 system, 2 topbar_*, 2 mirror, 7 other, 11 fx_*).  Do not
+ * move them here.
  *
  * ⚠️ These two must agree with ARCA_SOUND_SET_DIR / ARCA_SOUND_SET_EXT in
  * native_apps/sound-sets.sh — ./check-bed-files.sh is the gate, because a
@@ -37,7 +39,7 @@
  * seven games with no music. */
 #define CONFIG_SOUND_SET_DIR  "/opt/arca/soundsets"
 #define CONFIG_SOUND_SET_EXT  ".sound"
-#define CONFIG_MAX_KEYS   32
+#define CONFIG_MAX_KEYS   64
 #define CONFIG_KEY_LEN    64
 #define CONFIG_VAL_LEN    64
 
