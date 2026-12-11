@@ -22,11 +22,12 @@ const StatusMsg *status_msg_pick(const StatusCtx *ctx) {
 }
 
 CpuSnap status_cpu_snap(const char *stat_text, const char *uptime_text) {
-    CpuSnap s = { 0, 0, 0, 0 };
+    CpuSnap s = { 0, 0, 0, 0, 0 };
     if (stat_text && uptime_text &&
         cpu_parse_stat(stat_text, &s.busy) == 0 &&
         cpu_parse_uptime(uptime_text, &s.wall_cs) == 0)
         s.valid = 1;
+    s.ncpu = stat_text ? cpu_count_cores(stat_text) : 0;
     return s;
 }
 

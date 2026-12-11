@@ -208,13 +208,14 @@ static int     cpu_others_pm = -1, cpu_self_pm = -1;
 static long    mem_used_kb = -1;    /* the memory graph's newest, -1 = none */
 
 static void cpu_snap(CpuSnap *s) {
-    char stat[256], self[512], up[64];
+    char stat[256] = "", self[512], up[64];
     s->valid = read_file_line("/proc/stat", stat, sizeof(stat)) == 0
             && read_file_line("/proc/self/stat", self, sizeof(self)) == 0
             && read_file_line("/proc/uptime", up, sizeof(up)) == 0
             && cpu_parse_stat(stat, &s->busy) == 0
             && cpu_parse_self(self, &s->self) == 0
             && cpu_parse_uptime(up, &s->wall_cs) == 0;
+    s->ncpu = cpu_count_cores(stat);
 }
 
 /* One point per call: the share since the previous call. */
