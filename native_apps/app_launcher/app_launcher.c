@@ -38,6 +38,8 @@
 #include "common/update_trial.h"
 #include "common/top_bar.h"
 #include "common/net_mark.h"
+#include "common/bt_mark.h"
+#include "common/topbar_cfg.h"
 #include "common/product.h"
 #include "common/customization.h"
 #include "common/board.h"
@@ -177,6 +179,8 @@ typedef struct {
     StatusCtx   status_ctx;
     const StatusMsg *msg;           /* the message shown, NULL = none */
     NetMark     net;                /* the bar's network mark */
+    BtMark      bt;                 /* the bar's Bluetooth mark */
+    bool        net_on, bt_on;      /* the topbar_net / topbar_bt switches, read once at start */
     char        title[CUSTOM_TITLE_MAX + 1];  /* the title bar text: a copy, re-read after each app returns */
 } Launcher;
 
@@ -452,6 +456,7 @@ static void draw_launcher(Launcher *l) {
     /* Focus on the bar: the network mark, the message or the X; the bar draws its own ring. */
     if (l->focus.shown) {
         if (l->focus.sel == ICON_GRID_NAV_NET)       top_bar_draw_focus(&l->fb, &l->bar.L, TB_NET);
+        else if (l->focus.sel == ICON_GRID_NAV_BT)   top_bar_draw_focus(&l->fb, &l->bar.L, TB_BT);
         else if (l->focus.sel == ICON_GRID_NAV_MSG)  top_bar_draw_focus(&l->fb, &l->bar.L, TB_MSG);
         else if (l->focus.sel == ICON_GRID_NAV_EXIT) top_bar_draw_focus(&l->fb, &l->bar.L, TB_EXIT);
     }
@@ -622,11 +627,12 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 
     /* The bar stops that are showing are passed in each frame. */
     unsigned bar = (l->msg ? ICON_GRID_BAR_MSG : 0u) |
-                   (l->bar.net != TB_NET_NONE ? ICON_GRID_BAR_NET : 0u);
+                   (l->bar.net != TB_NET_NONE ? ICON_GRID_BAR_NET : 0u) |
+                   (l->bar.bt != TB_BT_NONE ? ICON_GRID_BAR_BT : 0u);
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
                                     &l->focus, touch_press, dir, enter,
                                     bar, pane, bar_back, fresh);
-    if (act == ICON_GRID_NAV_MSG || act == ICON_GRID_NAV_NET) {   /* as a tap on it */
+    if (act == ICON_GRID_NAV_MSG || act == ICON_GRID_NAV_NET || act == ICON_GRID_NAV_BT) {   /* as a tap on it */
         return act;
     }
     if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
@@ -805,6 +811,22 @@ static void launch_net(Launcher *l, const char *fb_dev, const char *touch_dev) {
         return;
     }
     launch_app(l, &app, net_mark_is_wifi(l->net.kind) ? "wi-fi" : "network", fb_dev, touch_dev);
+    l->needs_redraw = true;
+}
+
+/* The Bluetooth mark's tap: the Control Panel's Bluetooth page. */
+static void launch_bt(Launcher *l, const char *fb_dev, const char *touch_dev) {
+    AppEntry app;
+    memset(&app, 0, sizeof(app));
+    snprintf(app.name, sizeof(app.name), "%s", "Bluetooth");
+    snprintf(app.exec_path, sizeof(app.exec_path), "%s", "/opt/games/control_panel");
+    app.args = ARG_FB_TOUCH;
+    struct stat st;
+    if (stat(app.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) {
+        LOG_WARN(&l->logger, "Bluetooth mark action not runnable: %s", app.exec_path);
+        return;
+    }
+    launch_app(l, &app, "bluetooth", fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -1059,10 +1081,24 @@ int main(int argc, char *argv[]) {
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
     top_bar_init(&launcher.bar, false, true);   /* no back: the exit X is leave_home() */
-    net_mark_init(&launcher.net);
-    net_mark_tick(&launcher.net, get_time_ms());
-    launcher.bar.net = launcher.net.kind;
-    launcher.bar.net_lit = launcher.net.lit;
+    {
+        Config cfg;                       /* the marks' switches, read once; a change restarts us via the CP */
+        config_init(&cfg);
+        config_load(&cfg);
+        launcher.net_on = topbar_net_enabled(&cfg);
+        launcher.bt_on = topbar_bt_enabled(&cfg);
+    }
+    if (launcher.net_on) {
+        net_mark_init(&launcher.net);
+        net_mark_tick(&launcher.net, get_time_ms());
+        launcher.bar.net = launcher.net.kind;
+        launcher.bar.net_lit = launcher.net.lit;
+    }
+    if (launcher.bt_on) {
+        bt_mark_init(&launcher.bt);
+        bt_mark_tick(&launcher.bt, get_time_ms());
+        launcher.bar.bt = launcher.bt.kind;
+    }
     refresh_title(&launcher);
     launcher.needs_redraw = true;  /* Force initial frame draw */
 
@@ -1194,6 +1230,8 @@ int main(int argc, char *argv[]) {
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
+            } else if (result == ICON_GRID_NAV_BT) {
+                launch_bt(&launcher, fb_dev, touch_dev);
             } else if (result == ICON_GRID_NAV_NET) {
                 launch_net(&launcher, fb_dev, touch_dev);
             }
@@ -1206,6 +1244,8 @@ int main(int argc, char *argv[]) {
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (gp_result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
+            } else if (gp_result == ICON_GRID_NAV_BT) {
+                launch_bt(&launcher, fb_dev, touch_dev);
             } else if (gp_result == ICON_GRID_NAV_NET) {
                 launch_net(&launcher, fb_dev, touch_dev);
             }
@@ -1226,13 +1266,26 @@ int main(int argc, char *argv[]) {
         }
 
         /* The network mark: its own rectangle, as the info above. */
-        if (net_mark_tick(&launcher.net, get_time_ms())) {
+        if (launcher.net_on && net_mark_tick(&launcher.net, get_time_ms())) {
             launcher.bar.net = launcher.net.kind;
             launcher.bar.net_lit = launcher.net.lit;
             bool ring = launcher.focus.shown && launcher.focus.sel == ICON_GRID_NAV_NET;
             if (!launcher.needs_redraw && !modal_dialog_is_active(&power_dialog) &&
                 !modal_dialog_is_active(&notice_dialog) &&
                 top_bar_net_present(&launcher.fb, &launcher.bar, ring)) {
+                pointer_repaint(&launcher.pointer);
+            } else {
+                launcher.needs_redraw = true;
+            }
+        }
+
+        /* The Bluetooth mark, the same way. */
+        if (launcher.bt_on && bt_mark_tick(&launcher.bt, get_time_ms())) {
+            launcher.bar.bt = launcher.bt.kind;
+            bool ring = launcher.focus.shown && launcher.focus.sel == ICON_GRID_NAV_BT;
+            if (!launcher.needs_redraw && !modal_dialog_is_active(&power_dialog) &&
+                !modal_dialog_is_active(&notice_dialog) &&
+                top_bar_bt_present(&launcher.fb, &launcher.bar, ring)) {
                 pointer_repaint(&launcher.pointer);
             } else {
                 launcher.needs_redraw = true;
@@ -1280,7 +1333,8 @@ int main(int argc, char *argv[]) {
     LOG_INFO(&launcher.logger, "Shutting down launcher");
     logger_close(&launcher.logger);
     free_icons(&launcher);
-    net_mark_close(&launcher.net);
+    if (launcher.net_on) net_mark_close(&launcher.net);
+    if (launcher.bt_on) bt_mark_close(&launcher.bt);
     fb_clear(&launcher.fb, COLOR_BLACK);
     fb_swap(&launcher.fb);
     gamepad_close(&launcher.gamepad);

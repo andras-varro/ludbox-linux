@@ -48,6 +48,7 @@
  * larger than TOP_BAR_RING_INSET so the focus ring still encloses the drawn button. */
 #define TOP_BAR_BTN_INSET    fb_ui_pc(6)
 #define TOP_BAR_NET_W        fb_ui_pc(48)     /* the network mark's hit target */
+#define TOP_BAR_BT_W         fb_ui_pc(40)     /* the Bluetooth mark's hit target */
 
 /* The row the bar ends on (exclusive: the 1 px rule is drawn ON it).  The larger
  * of "44 px tall" and "TOP_BAR_MIN_TOUCH_H rows below the touchable edge". */
@@ -59,7 +60,7 @@ int top_bar_bottom(int visible_top, int safe_top);
 #define TOP_BAR_GRID_GAP     fb_ui_pc(8)
 #define TOP_BAR_GRID_RESERVE (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP + TOP_BAR_GRID_GAP)
 
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_NET } TbHit;
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_NET, TB_BT } TbHit;
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
 
 /* The network mark: a wired glyph or the Wi-Fi fan (TopBar.net_lit of its four
@@ -69,12 +70,16 @@ typedef enum {
     TB_NET_WIFI_OFF, TB_NET_WIFI_SEARCH, TB_NET_WIFI_ON
 } TbNet;
 
+/* The Bluetooth mark: the rune dim (adapter off), plain (on) or lit (a link up).  NONE: no mark. */
+typedef enum { TB_BT_NONE = 0, TB_BT_OFF, TB_BT_ON, TB_BT_CONNECTED } TbBt;
+
 /* Where each section sits.  Rows are common: top .. bottom for every target. */
 typedef struct {
     int    left, right;       /* what the bar fills: the visible width */
     int    top, bottom, h;    /* h = bottom - top; the rule is row `bottom` */
     TbSpan back, exit;        /* hit targets, flush with the touchable edges */
     TbSpan net;               /* the network mark */
+    TbSpan bt;                /* the Bluetooth mark, right of it */
     TbSpan msg;               /* hit target; its text starts at x + TOP_BAR_PAD */
     int    msg_chars;         /* characters of the message drawn; -1 = all */
     TbSpan info;              /* the right-hand text; display only */
@@ -103,6 +108,7 @@ typedef struct {
     bool        has_back, has_exit;
     TbNet       net;              /* TB_NET_NONE = no mark */
     int         net_lit;          /* Wi-Fi parts lit, 1..4 */
+    TbBt        bt;               /* TB_BT_NONE = no mark */
 
     /* derived */
     TopBarLayout L;
@@ -135,7 +141,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t);
 /* The ring rect for a target, inset so the ring stays inside the screen. */
 UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which);
 
-/* The keyboard-focus ring on one target (TB_BACK, TB_NET, TB_MSG or TB_EXIT) in the
+/* The keyboard-focus ring on one target (TB_BACK, TB_NET, TB_BT, TB_MSG or TB_EXIT) in the
  * bar's own corner radius; nothing for TB_NONE or a target the bar lacks.
  * The one drawer: callers pick the target, never the look. */
 void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which);
@@ -168,6 +174,8 @@ bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r);
 /* top_bar_info_present() for the network mark, after TopBar.net or net_lit changed;
  * `ring`: its focus ring is up.  False, nothing drawn: draw the full frame. */
 bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring);
+/* The same for the Bluetooth mark (TopBar.bt). */
+bool top_bar_bt_present(Framebuffer *fb, TopBar *t, bool ring);
 
 /* ── What every app with this bar repeats ────────────────────────────────────
  * Touch: a press and its release on the SAME target act.  top_bar_press_step()

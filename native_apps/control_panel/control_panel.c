@@ -35,6 +35,8 @@
 #include "../common/pointer.h"
 #include "../common/ui_focus.h"
 #include "../common/net_mark.h"
+#include "../common/bt_mark.h"
+#include "../common/topbar_cfg.h"
 #include "cp_ui.h"
 #include "cp_page.h"
 #include "cp_list_nav.h"
@@ -194,6 +196,33 @@ CpCaps cp_caps(void) {
 
 static TopBar bar;              /* the shared top bar: BACK on a page, the exit X on home */
 static NetMark net;             /* the bar's network mark */
+static BtMark  btm;             /* the bar's Bluetooth mark */
+static bool    net_on, bt_on;   /* the topbar_net / topbar_bt switches (topbar_cfg.h) */
+
+/* A hidden mark has no sockets and no polling: apply the switches in cfg to this
+ * panel's own bar at once (the launcher re-reads them when it restarts). */
+void cp_topbar_sync(const Config *cfg) {
+    bool want_net = topbar_net_enabled(cfg), want_bt = topbar_bt_enabled(cfg);
+    if (want_net && !net_on) {
+        net_mark_init(&net);
+    } else if (!want_net && net_on) {
+        net_mark_close(&net);
+        bar.net = TB_NET_NONE;
+    }
+    if (want_bt && !bt_on) {
+        bt_mark_init(&btm);
+    } else if (!want_bt && bt_on) {
+        bt_mark_close(&btm);
+        bar.bt = TB_BT_NONE;
+    }
+    net_on = want_net;
+    bt_on = want_bt;
+}
+
+/* The Bluetooth page opens from the mark, unless it is already open. */
+static bool bt_live(const CpPage *page) {
+    return bar.bt != TB_BT_NONE && page != &cp_bluetooth_page;
+}
 
 /* The page the network mark opens: Wi-Fi for the fan, Network for the wired glyph. */
 static const CpPage *net_target(void) {
@@ -416,9 +445,13 @@ static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching
         state->status_hold_ms = 0;
         return false;
     }
-    if (top_bar_press_step(&bar.press, &bar.L, pressed, released, tx, ty) == TB_NET &&
-        net_live(state->page)) {
+    TbHit pressed_on = top_bar_press_step(&bar.press, &bar.L, pressed, released, tx, ty);
+    if (pressed_on == TB_NET && net_live(state->page)) {
         set_view(state, net_target());
+        return true;
+    }
+    if (pressed_on == TB_BT && bt_live(state->page)) {
+        set_view(state, &cp_bluetooth_page);
         return true;
     }
     if (button_update(&bar.back, tx, ty, touching, now)) {
@@ -481,6 +514,10 @@ static void handle_home_input(AppState *state, const TouchState *ts) {
     int r = icon_grid_touch(&home_touch, &home_grid, HOME_PAGE_COUNT, &state->home_page, ts,
                             top_bar_grid_target(&bar.L, ts->x, ts->y));
     if (r == ICON_GRID_NAV_EXIT) { running = false; return; }
+    if (r == ICON_GRID_NAV_BT) {
+        set_view(state, &cp_bluetooth_page);
+        return;
+    }
     if (r == ICON_GRID_NAV_NET) {
         set_view(state, net_target());
         return;
@@ -616,12 +653,18 @@ static int focus_collect(AppState *state, UiRect *out, const void **ctx,
         if (bar.net != TB_NET_NONE) {
             out[n++] = top_bar_ring_rect(&bar.L, TB_NET);
         }
+        if (bar.bt != TB_BT_NONE) {
+            out[n++] = top_bar_ring_rect(&bar.L, TB_BT);
+        }
     } else {
         *ctx = state->page;
         out[0] = top_bar_ring_rect(&bar.L, TB_BACK);
         n = 1;
         if (net_live(state->page)) {
             out[n++] = top_bar_ring_rect(&bar.L, TB_NET);
+        }
+        if (bt_live(state->page)) {
+            out[n++] = top_bar_ring_rect(&bar.L, TB_BT);
         }
         UiRect head;
         if (page_header(state, &head)) out[n++] = head;   /* the title drop-down, after BACK */
@@ -663,7 +706,8 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
          * page (handle_home_input lands it on the tile used), re-anchors it
          * to a page flipped by touch, and says what Enter activates. */
         home_focus.shown = focus_shown;
-        unsigned bar_stops = bar.net != TB_NET_NONE ? ICON_GRID_BAR_NET : 0u;
+        unsigned bar_stops = (bar.net != TB_NET_NONE ? ICON_GRID_BAR_NET : 0u) |
+                             (bar.bt != TB_BT_NONE ? ICON_GRID_BAR_BT : 0u);
         int act = icon_grid_focus_frame(&home_grid, HOME_PAGE_COUNT,
                                         &state->home_page, &home_focus,
                                         real_press, dir, activate, bar_stops, pane, bar_back, fresh);
@@ -672,6 +716,7 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
         int sel = home_focus.sel;
         focus_idx = sel == ICON_GRID_NAV_EXIT ? n_tiles       /* the X, then the mark */
                   : sel == ICON_GRID_NAV_NET ? n_tiles + 1
+                  : sel == ICON_GRID_NAV_BT ? n_tiles + 1 + (bar.net != TB_NET_NONE ? 1 : 0)
                   : sel >= 0 ? sel - state->home_page * home_grid.per_page : -1;
         fire = act != -1;
     } else if (ctx == &confirm_dialog) {
@@ -741,9 +786,11 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
          * follow the tiles, a page's BACK and mark lead. */
         bool on_page = state->page && ctx == state->page;
         focus_bar = (ctx == &home_grid && focus_idx == n_tiles) ? TB_EXIT
-                  : (ctx == &home_grid && focus_idx == n_tiles + 1) ? TB_NET
+                  : (ctx == &home_grid && bar.net != TB_NET_NONE && focus_idx == n_tiles + 1) ? TB_NET
+                  : (ctx == &home_grid && focus_idx == n_tiles + 1 + (bar.net != TB_NET_NONE ? 1 : 0)) ? TB_BT
                   : (on_page && focus_idx == 0) ? TB_BACK
                   : (on_page && focus_idx == 1 && net_live(state->page)) ? TB_NET
+                  : (on_page && bt_live(state->page) && focus_idx == 1 + (net_live(state->page) ? 1 : 0)) ? TB_BT
                   : TB_NONE;
         if (fire)
             ui_tap_begin(&focus_tap, &focus_rect);
@@ -1209,10 +1256,16 @@ int main(int argc, char *argv[]) {
 
     uint32_t t_load = get_time_ms();
     top_bar_init(&bar, false, true);   /* home first; set_view() follows the view */
-    net_mark_init(&net);
-    net_mark_tick(&net, get_time_ms());
-    bar.net = net.kind;
-    bar.net_lit = net.lit;
+    cp_topbar_sync(&state.cfg);
+    if (net_on) {
+        net_mark_tick(&net, get_time_ms());
+        bar.net = net.kind;
+        bar.net_lit = net.lit;
+    }
+    if (bt_on) {
+        bt_mark_tick(&btm, get_time_ms());
+        bar.bt = btm.kind;
+    }
     rebuild_ui(&state);
     home_load_icons();   /* the home grid is the startup view */
     if (start_page) set_view(&state, start_page);   /* BACK then reaches the home grid */
@@ -1253,12 +1306,25 @@ int main(int argc, char *argv[]) {
         }
 
         /* The network mark, as the info above. */
-        if (net_mark_tick(&net, now)) {
+        if (net_on && net_mark_tick(&net, now)) {
             bar.net = net.kind;
             bar.net_lit = net.lit;
             if (!needs_redraw && !pick_up && state.confirm_action == CONFIRM_NONE &&
                 !(state.page && state.page_fullscreen) &&
                 top_bar_net_present(&fb, &bar, focus_shown && focus_bar == TB_NET)) {
+                pointer_repaint(&g_pointer);
+                pointer_paint(&g_pointer, &fb);
+            } else {
+                needs_redraw = true;
+            }
+        }
+
+        /* The Bluetooth mark, the same way. */
+        if (bt_on && bt_mark_tick(&btm, now)) {
+            bar.bt = btm.kind;
+            if (!needs_redraw && !pick_up && state.confirm_action == CONFIRM_NONE &&
+                !(state.page && state.page_fullscreen) &&
+                top_bar_bt_present(&fb, &bar, focus_shown && focus_bar == TB_BT)) {
                 pointer_repaint(&g_pointer);
                 pointer_paint(&g_pointer, &fb);
             } else {
@@ -1500,7 +1566,8 @@ int main(int argc, char *argv[]) {
     hw_set_backlight(100);
     fb_clear(&fb, COLOR_BLACK);
     fb_swap(&fb);
-    net_mark_close(&net);
+    if (net_on) net_mark_close(&net);
+    if (bt_on) bt_mark_close(&btm);
     gamepad_close(&g_pad);
     touch_close(&touch);
     fb_close(&fb);

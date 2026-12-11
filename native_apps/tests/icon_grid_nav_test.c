@@ -193,6 +193,32 @@ int main(void) {
                icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_UP, 0u, true), ICON_GRID_NAV_EXIT);
     }
 
+    printf("group 4c the Bluetooth mark, between the network mark and the message\n");
+    {
+        IconGrid g = grid_of(3, 2);
+        int from = 0;
+        const unsigned all = ICON_GRID_BAR_NET | ICON_GRID_BAR_BT | ICON_GRID_BAR_MSG;
+        const unsigned nobt = ICON_GRID_BAR_NET | ICON_GRID_BAR_MSG, btonly = ICON_GRID_BAR_BT;
+        expect("Right on the network mark -> Bluetooth mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_RIGHT, all, true), ICON_GRID_NAV_BT);
+        expect("Right on the Bluetooth mark -> message",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_BT, &from, UI_DIR_RIGHT, all, true), ICON_GRID_NAV_MSG);
+        expect("Left on the message -> Bluetooth mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_MSG, &from, UI_DIR_LEFT, all, true), ICON_GRID_NAV_BT);
+        expect("Left on the Bluetooth mark -> network mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_BT, &from, UI_DIR_LEFT, all, true), ICON_GRID_NAV_NET);
+        expect("Left from the X with no message -> Bluetooth mark",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_EXIT, &from, UI_DIR_LEFT, ICON_GRID_BAR_NET | ICON_GRID_BAR_BT, true), ICON_GRID_NAV_BT);
+        expect("Down on the Bluetooth mark -> the grid",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_BT, &from, UI_DIR_DOWN, all, true), 0);
+        expect("no Bluetooth mark: Right on the network mark -> message",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_NET, &from, UI_DIR_RIGHT, nobt, true), ICON_GRID_NAV_MSG);
+        expect("a Bluetooth mark that went, alone: Right -> the X",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_BT, &from, UI_DIR_RIGHT, 0u, true), ICON_GRID_NAV_EXIT);
+        expect("Bluetooth mark alone: Right -> the X",
+               icon_grid_nav_exit(&g, 9, 0, ICON_GRID_NAV_BT, &from, UI_DIR_RIGHT, btonly, true), ICON_GRID_NAV_EXIT);
+    }
+
     printf("group 5  touch gesture: a swipe never activates, a tap keeps the old rule\n");
     {
         IconGrid g = grid_of(3, 2);

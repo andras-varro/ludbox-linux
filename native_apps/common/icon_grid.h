@@ -140,7 +140,8 @@ int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, u
 int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 
 /* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own.  Its stops,
- * left to right: the network mark (ICON_GRID_BAR_NET in `bar`), the message
+ * left to right: the network mark (ICON_GRID_BAR_NET in `bar`), the Bluetooth mark
+ * (ICON_GRID_BAR_BT), the message
  * (ICON_GRID_BAR_MSG), the X.  Arrows on a tile never reach the bar (Up from the
  * top row stays); the pane switch is icon_grid_focus_frame's.  In the bar
  * Left/Right step between stops (stay at the ends), Down returns to *from when it
@@ -150,6 +151,8 @@ int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 #define ICON_GRID_NAV_NET  (-4)
 #define ICON_GRID_BAR_MSG  1u
 #define ICON_GRID_BAR_NET  2u
+#define ICON_GRID_NAV_BT   (-5)
+#define ICON_GRID_BAR_BT   4u
 int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
                         int *from, UiDir d, unsigned bar, bool fresh);
 

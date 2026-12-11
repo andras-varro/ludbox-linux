@@ -342,6 +342,33 @@ int main(void) {
         CHECK(top_bar_grid_target(&BL, off, y) == -1 && top_bar_grid_target(&BL, ex, 200) == -1, "I: grid target elsewhere is -1");
     }
 
+    /* K — the Bluetooth mark: a span right of the network mark, left of the message,
+     * none for TB_BT_NONE; hit, ring, zone and grid target follow it */
+    {
+        TopBar bt;
+        top_bar_init(&bt, true, true);
+        bt.title = "Files"; bt.message = "NOT CALIBRATED";
+        TopBarLayout BL2;
+        top_bar_compute(&BL2, &bt, &e);
+        CHECK(BL2.bt.w == 0 && top_bar_hit(&BL2, 100, 20) != TB_BT, "K: no mark, no span");
+        bt.net = TB_NET_WIFI_ON; bt.net_lit = 3; bt.bt = TB_BT_ON;
+        top_bar_compute(&BL2, &bt, &e);
+        CHECK(BL2.bt.w == TOP_BAR_BT_W && BL2.bt.x == BL2.net.x + BL2.net.w &&
+              BL2.msg.x >= BL2.bt.x + BL2.bt.w, "K: bt span %d+%d right of net %d+%d, left of msg %d",
+              BL2.bt.x, BL2.bt.w, BL2.net.x, BL2.net.w, BL2.msg.x);
+        int bx2 = BL2.bt.x + BL2.bt.w / 2, y = 20;
+        CHECK(top_bar_hit(&BL2, bx2, y) == TB_BT, "K: hit on the mark");
+        CHECK(top_bar_hit(&BL2, BL2.net.x + 2, y) == TB_NET, "K: the network mark still hits");
+        CHECK(top_bar_grid_target(&BL2, bx2, y) == ICON_GRID_NAV_BT, "K: grid target over the mark");
+        UiRect rr = top_bar_ring_rect(&BL2, TB_BT);
+        CHECK(rr.w > 0 && rr.x >= BL2.bt.x && rr.x + rr.w <= BL2.bt.x + BL2.bt.w, "K: ring inside the span");
+        UiZone z; memset(&z, 0, sizeof z);
+        CHECK(top_bar_zone_add(&z, &bt, TB_BT, 7) && z.n == 1 && z.id[0] == 7, "K: zone_add adds the mark");
+        TopBar nb;
+        top_bar_init(&nb, true, true);
+        CHECK(!top_bar_zone_add(&z, &nb, TB_BT, 7) && z.n == 1, "K: zone_add refuses a missing mark");
+    }
+
     /* J — the network mark: a span after back and before the message, none for
      * TB_NET_NONE; its partial repaint equals a full draw, and declines when the
      * mark appears or goes */

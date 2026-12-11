@@ -57,10 +57,15 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
         L->back.w = TOP_BAR_BTN_W;
         lo += TOP_BAR_BTN_W;
     }
-    if (t->net != TB_NET_NONE) {
+    if (t->net != TB_NET_NONE) {   /* net, then bt, left to right */
         L->net.x = lo;
         L->net.w = TOP_BAR_NET_W;
         lo += TOP_BAR_NET_W;
+    }
+    if (t->bt != TB_BT_NONE) {
+        L->bt.x = lo;
+        L->bt.w = TOP_BAR_BT_W;
+        lo += TOP_BAR_BT_W;
     }
     if (t->has_exit) {
         hi -= TOP_BAR_BTN_W;
@@ -121,6 +126,7 @@ TbHit top_bar_hit(const TopBarLayout *L, int x, int y) {
     if (span_has(L->back, x)) return TB_BACK;
     if (span_has(L->msg, x))  return TB_MSG;
     if (span_has(L->net, x))  return TB_NET;
+    if (span_has(L->bt, x))   return TB_BT;
     return TB_NONE;
 }
 
@@ -130,6 +136,7 @@ UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which) {
     else if (which == TB_EXIT) s = L->exit;
     else if (which == TB_MSG) s = L->msg;
     else if (which == TB_NET) s = L->net;
+    else if (which == TB_BT) s = L->bt;
     UiRect r = { s.x + TOP_BAR_RING_INSET, L->top + TOP_BAR_RING_INSET,
                  s.w - 2 * TOP_BAR_RING_INSET, L->h - 2 * TOP_BAR_RING_INSET };
     if (s.w <= 0) { r.x = r.y = r.w = r.h = 0; }
@@ -282,6 +289,24 @@ static void draw_net(Framebuffer *fb, const TopBar *t, const TopBarLayout *L) {
     }
 }
 
+#define TB_BT_LIT  RGB(90, 150, 255)
+
+/* The Bluetooth rune: a vertical stem with a bowtie of two chevrons.  Dim when the
+ * adapter is off, white when on, blue while a link is up. */
+static void draw_bt(Framebuffer *fb, const TopBar *t, const TopBarLayout *L) {
+    if (L->bt.w <= 0) {
+        return;
+    }
+    uint32_t c = t->bt == TB_BT_CONNECTED ? TB_BT_LIT : t->bt == TB_BT_ON ? TB_NET_ON : TB_NET_DIM;
+    int cx = L->bt.x + L->bt.w / 2, cy = L->top + L->h / 2;
+    int H = fb_ui_pc(11), w = H / 2, th = fb_ui_pc(2);
+    fb_draw_thick_line(fb, cx, cy - H, cx, cy + H, th, c);
+    fb_draw_thick_line(fb, cx, cy - H, cx + w, cy - H / 2, th, c);
+    fb_draw_thick_line(fb, cx + w, cy - H / 2, cx - w, cy + H / 2, th, c);
+    fb_draw_thick_line(fb, cx, cy + H, cx + w, cy + H / 2, th, c);
+    fb_draw_thick_line(fb, cx + w, cy + H / 2, cx - w, cy - H / 2, th, c);
+}
+
 void top_bar_draw(Framebuffer *fb, TopBar *t) {
     top_bar_layout(t);
     const TopBarLayout *L = &t->L;
@@ -313,6 +338,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t) {
         fb_draw_text(fb, L->info.x, cy - text_measure_height(TB_TEXT_SCALE) / 2,
                      t->right, TB_INFO_FG, TB_TEXT_SCALE);
     draw_net(fb, t, L);
+    draw_bt(fb, t, L);
 
     if (t->has_back) draw_inset_button(fb, &t->back, top_bar_button_draw_rect(L, TB_BACK), false);
     if (t->has_exit) draw_inset_button(fb, &t->exit, top_bar_button_draw_rect(L, TB_EXIT), true);
@@ -378,7 +404,7 @@ static bool span_same(TbSpan a, TbSpan b) { return a.x == b.x && a.w == b.w; }
 /* Every section but the info sits where it was drawn. */
 static bool layout_same(const TopBarLayout *a, const TopBarLayout *b) {
     return a->left == b->left && a->right == b->right && a->top == b->top && a->bottom == b->bottom &&
-           span_same(a->back, b->back) && span_same(a->exit, b->exit) && span_same(a->net, b->net) &&
+           span_same(a->back, b->back) && span_same(a->exit, b->exit) && span_same(a->net, b->net) && span_same(a->bt, b->bt) &&
            span_same(a->msg, b->msg) && a->msg_chars == b->msg_chars && a->title_scale == b->title_scale &&
            a->title_x == b->title_x && a->title_w == b->title_w && a->title_chars == b->title_chars;
 }
@@ -405,6 +431,7 @@ bool top_bar_info_redraw(Framebuffer *fb, TopBar *t, UiRect *r) {
     if (L->title_scale && x0 < L->title_x + L->title_w + t->title_extra) return false;
     if (L->msg.w > 0 && x0 < L->msg.x + L->msg.w) return false;
     if (L->net.w > 0 && x0 < L->net.x + L->net.w) return false;
+    if (L->bt.w > 0 && x0 < L->bt.x + L->bt.w) return false;
 
     fb_fill_rect(fb, x0, L->top, x1 - x0, L->h, TB_BG);
     if (L->info.w > 0)
@@ -424,23 +451,36 @@ bool top_bar_info_present(Framebuffer *fb, TopBar *t, UiRect *r) {
 }
 
 /* t->drawn stays: the info on the panel may be older than t->L's. */
-bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring) {
+static bool mark_present(Framebuffer *fb, TopBar *t, bool ring, TbHit which) {
     const TopBarLayout old = t->drawn;
     if (old.h <= 0) {
         return false;
     }
     top_bar_layout(t);
     const TopBarLayout *L = &t->L;
-    if (!layout_same(&old, L) || L->net.w <= 0) {
+    TbSpan s = which == TB_BT ? L->bt : L->net;
+    if (!layout_same(&old, L) || s.w <= 0) {
         return false;
     }
-    fb_fill_rect(fb, L->net.x, L->top, L->net.w, L->h, TB_BG);
-    draw_net(fb, t, L);
-    if (ring) {
-        top_bar_draw_focus(fb, L, TB_NET);
+    fb_fill_rect(fb, s.x, L->top, s.w, L->h, TB_BG);
+    if (which == TB_BT) {
+        draw_bt(fb, t, L);
+    } else {
+        draw_net(fb, t, L);
     }
-    fb_swap_rect(fb, L->net.x, L->top, L->net.w, L->h);
+    if (ring) {
+        top_bar_draw_focus(fb, L, which);
+    }
+    fb_swap_rect(fb, s.x, L->top, s.w, L->h);
     return true;
+}
+
+bool top_bar_net_present(Framebuffer *fb, TopBar *t, bool ring) {
+    return mark_present(fb, t, ring, TB_NET);
+}
+
+bool top_bar_bt_present(Framebuffer *fb, TopBar *t, bool ring) {
+    return mark_present(fb, t, ring, TB_BT);
 }
 
 void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which) {
@@ -472,7 +512,8 @@ bool top_bar_tick(TopBar *t, uint32_t now_ms) {
 
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id) {
     bool has = which == TB_BACK ? t->has_back : which == TB_EXIT ? t->has_exit
-             : which == TB_MSG ? t->message != NULL : which == TB_NET ? t->net != TB_NET_NONE : false;
+             : which == TB_MSG ? t->message != NULL : which == TB_NET ? t->net != TB_NET_NONE
+             : which == TB_BT ? t->bt != TB_BT_NONE : false;
     if (!has || z->n >= UZ_BUTTONS) return false;
     z->r[z->n] = top_bar_ring_rect(&t->L, which);
     z->id[z->n] = id;
@@ -488,5 +529,5 @@ void top_bar_zone_add_bar(UiZone *z, const TopBar *t) {
 int top_bar_grid_target(const TopBarLayout *L, int x, int y) {
     TbHit h = top_bar_hit(L, x, y);
     return h == TB_EXIT ? ICON_GRID_NAV_EXIT : h == TB_MSG ? ICON_GRID_NAV_MSG
-         : h == TB_NET ? ICON_GRID_NAV_NET : -1;
+         : h == TB_NET ? ICON_GRID_NAV_NET : h == TB_BT ? ICON_GRID_NAV_BT : -1;
 }
