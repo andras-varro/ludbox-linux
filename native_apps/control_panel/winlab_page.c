@@ -473,6 +473,14 @@ static void confirmed_reset(Config *cfg)  { (void)cfg; start_action("reset"); }
 static void confirmed_remove(Config *cfg) { (void)cfg; start_action("remove"); }
 static void confirmed_delete(Config *cfg) { (void)cfg; run_sync("delete", target); }
 
+/* BACK (cp_page.h CpPage.back): the bottle picker closes as its CANCEL does. */
+static bool winlab_back(void) {
+    if (view != V_IMPORT) return false;
+    view = V_MAIN;
+    list_reload();
+    return true;
+}
+
 static CpPageResult winlab_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     (void)cfg;
     CpPageResult act = CP_PAGE_IDLE;
@@ -584,4 +592,5 @@ const CpPage cp_winlab_page = {
     .busy           = winlab_busy,
     .focusables     = winlab_focusables,
     .list           = winlab_list,
+    .back           = winlab_back,
 };

@@ -434,6 +434,17 @@ static void set_view(AppState *state, const CpPage *page) {
     }
 }
 
+/* BACK from a page, however asked (the bar, Esc, the pad's B): one level up.
+ * A page with a sub-view open closes it and stays (cp_page.h CpPage.back);
+ * only a page at its own top goes home.  The one place that decides. */
+static void page_back(AppState *state) {
+    if (state->page && state->page->back && state->page->back()) {
+        state->page_dirty = true;
+        return;
+    }
+    set_view(state, NULL);
+}
+
 /* True when it changed the view. */
 static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching,
                                   bool pressed, bool released, uint32_t now) {
@@ -452,7 +463,7 @@ static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching
         return true;
     }
     if (button_update(&bar.back, tx, ty, touching, now)) {
-        set_view(state, NULL);
+        page_back(state);
         return true;
     }
     return false;
@@ -533,7 +544,7 @@ static void handle_home_input(AppState *state, const TouchState *ts) {
  * Home's ring and selection are the launcher's model (icon_grid_focus_frame);
  * the dialog's focus is the ModalDialog's own, highlighted from the moment it
  * opens.  Esc/Backspace: CANCEL on the dialog, BACK on a page, and on home
- * leave — what BACK does on home. */
+ * leave — what BACK does on home.  A page with a sub-view open closes it first (page_back). */
 
 #define FOCUS_MAX 48
 
@@ -1417,7 +1428,7 @@ int main(int argc, char *argv[]) {
             confirm_on_ok = NULL;
             state.confirm_action = CONFIRM_NONE;
         } else if (key_back && state.page) {
-            set_view(&state, NULL);
+            page_back(&state);
         } else if (key_back) {
             running = false;
             continue;
