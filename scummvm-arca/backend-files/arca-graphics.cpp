@@ -199,9 +199,14 @@ Graphics::PixelFormat ArcaGraphicsManager::getScreenFormat() const {
 
 Common::List<Graphics::PixelFormat> ArcaGraphicsManager::getSupportedFormats() const {
 	Common::List<Graphics::PixelFormat> list;
-	// Arca framebuffer is 32-bit ARGB
-	list.push_back(Graphics::PixelFormat(4, 8, 8, 8, 8, 16, 8, 0, 24)); // ARGB8888
+	// The framebuffer is driven at 16bpp RGB565, so RGB565 goes first: an engine that takes
+	// the front of the list (or the first format with 2 bytes) gets the one that is
+	// copied through without conversion.  The others are converted per row in
+	// blitGameSurfaceToFramebuffer().
 	list.push_back(Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0));  // RGB565
+	list.push_back(Graphics::PixelFormat(2, 5, 5, 5, 0, 10, 5, 0, 0));  // RGB555
+	list.push_back(Graphics::PixelFormat(4, 8, 8, 8, 8, 16, 8, 0, 24)); // ARGB8888
+	list.push_back(Graphics::PixelFormat(4, 8, 8, 8, 8, 24, 16, 8, 0)); // RGBA8888
 	list.push_back(Graphics::PixelFormat::createFormatCLUT8());          // CLUT8
 	return list;
 }
@@ -391,7 +396,8 @@ void ArcaGraphicsManager::fillScreen(uint32 col) {
 	if (!_gameSurface.getPixels())
 		return;
 
-	uint32 color = convertColor(col, _screenFormat);
+	// col is already a pixel of the screen format (a palette index for CLUT8): fill with it as is.
+	const uint32 color = col;
 
 	if (_gameSurface.format.bytesPerPixel == 4) {
 		uint32 *pixels = (uint32 *)_gameSurface.getPixels();
@@ -418,7 +424,8 @@ void ArcaGraphicsManager::fillScreen(const Common::Rect &r, uint32 col) {
 	if (!_gameSurface.getPixels())
 		return;
 
-	uint32 color = convertColor(col, _screenFormat);
+	// col is already a pixel of the screen format (a palette index for CLUT8): fill with it as is.
+	const uint32 color = col;
 
 	for (int y = r.top; y < r.bottom; y++) {
 		if (_gameSurface.format.bytesPerPixel == 4) {
@@ -492,6 +499,11 @@ void ArcaGraphicsManager::blitGameSurfaceToFramebuffer() {
 
 	const int bpp = _screenFormat.bytesPerPixel;
 
+	// RGB game screens only (never read for CLUT8): which per-row converter applies.
+	const bool rgb565 = (bpp == 2) && (_screenFormat == Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0));
+	const bool chan8 = (bpp == 4) && _screenFormat.rLoss == 0 && _screenFormat.gLoss == 0 && _screenFormat.bLoss == 0;
+	const int rSh = _screenFormat.rShift, gSh = _screenFormat.gShift, bSh = _screenFormat.bShift;
+
 	// (O11) Row deduplication via cached temp row.
 	// When scaling 200→~460 rows (nearest-neighbour), ~57% of consecutive
 	// dest rows map to the same source row.  We render unique rows into a
@@ -552,28 +564,48 @@ void ArcaGraphicsManager::blitGameSurfaceToFramebuffer() {
 			// Copy cached row to framebuffer (write-only, no fb read)
 			if (cpyBytes > 0)
 				memcpy(fbRow + cpySrc, tempRow + cpySrc, cpyBytes);
-		} else if (bpp == 2) {
-			// Source is already 16-bit — convert via colorToARGB then to RGB565
-			const uint16 *srcRow = (const uint16 *)_gameSurface.getBasePtr(0, srcY);
-			for (int dx = 0; dx < scaledW; dx++) {
-				int fbX = offsetX + dx;
-				if (fbX < 0 || fbX >= fbW) continue;
-				uint16 pixel = srcRow[srcXtab[dx]];
-				byte r, g, b, a;
-				_screenFormat.colorToARGB(pixel, a, r, g, b);
-				fbRow[fbX] = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-			}
 		} else {
-			// 32bpp source → RGB565
-			const uint32 *srcRow = (const uint32 *)_gameSurface.getBasePtr(0, srcY);
-			for (int dx = 0; dx < scaledW; dx++) {
-				int fbX = offsetX + dx;
-				if (fbX < 0 || fbX >= fbW) continue;
-				uint32 pixel = srcRow[srcXtab[dx]];
-				byte r, g, b, a;
-				_screenFormat.colorToARGB(pixel, a, r, g, b);
-				fbRow[fbX] = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+			// RGB game screen (16bit color).  Same shape as the CLUT8 path: render each
+			// UNIQUE source row into the cached tempRow, then memcpy it, so a repeated
+			// row costs one memcpy and never reads the write-combined framebuffer.
+			// CLUT8 games never reach here.
+			if (srcY != prevSrcY) {
+				prevSrcY = srcY;
+				const int dxStart = (offsetX < 0) ? -offsetX : 0;
+				const int dxEnd   = (offsetX + scaledW > fbW) ? (fbW - offsetX) : scaledW;
+				uint16 *dst = tempRow + offsetX + dxStart;
+				if (bpp == 2) {
+					const uint16 *srcRow = (const uint16 *)_gameSurface.getBasePtr(0, srcY);
+					if (rgb565) {
+						// Already the framebuffer's format: a straight gather.
+						for (int dx = dxStart; dx < dxEnd; dx++)
+							*dst++ = srcRow[srcXtab[dx]];
+					} else {
+						for (int dx = dxStart; dx < dxEnd; dx++) {
+							byte r, g, b, a;
+							_screenFormat.colorToARGB(srcRow[srcXtab[dx]], a, r, g, b);
+							*dst++ = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+						}
+					}
+				} else {
+					const uint32 *srcRow = (const uint32 *)_gameSurface.getBasePtr(0, srcY);
+					if (chan8) {
+						// 8 bits per channel: shifts only, no per-pixel format calls.
+						for (int dx = dxStart; dx < dxEnd; dx++) {
+							const uint32 p = srcRow[srcXtab[dx]];
+							*dst++ = (((p >> rSh) & 0xF8) << 8) | (((p >> gSh) & 0xFC) << 3) | (((p >> bSh) & 0xFF) >> 3);
+						}
+					} else {
+						for (int dx = dxStart; dx < dxEnd; dx++) {
+							byte r, g, b, a;
+							_screenFormat.colorToARGB(srcRow[srcXtab[dx]], a, r, g, b);
+							*dst++ = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+						}
+					}
+				}
 			}
+			if (cpyBytes > 0)
+				memcpy(fbRow + cpySrc, tempRow + cpySrc, cpyBytes);
 		}
 	}
 }
@@ -615,6 +647,7 @@ void ArcaGraphicsManager::drawCursor() {
 				continue;
 
 			byte r, g, b;
+			byte alpha = 255; // RGB cursors with an alpha channel (ARGB, RGBA) blend
 			if (_cursorSurface.format.bytesPerPixel == 1) {
 				byte index = *(const byte *)_cursorSurface.getBasePtr(x, y);
 				if (index == _cursorKeyColor)
@@ -631,17 +664,26 @@ void ArcaGraphicsManager::drawCursor() {
 				if ((uint32)pixel == _cursorKeyColor)
 					continue;
 
-				byte a;
+				byte &a = alpha;
 				_cursorSurface.format.colorToARGB(pixel, a, r, g, b);
 			} else {
 				uint32 pixel = *(const uint32 *)_cursorSurface.getBasePtr(x, y);
 				if (pixel == _cursorKeyColor)
 					continue;
 
-				byte a;
+				byte &a = alpha;
 				_cursorSurface.format.colorToARGB(pixel, a, r, g, b);
 			}
 
+			if (alpha == 0)
+				continue;
+			if (alpha < 255) {
+				const uint16 d = buf16[fbY * fbW + fbX];
+				const int dr = (d >> 11) << 3, dg = ((d >> 5) & 0x3F) << 2, db = (d & 0x1F) << 3;
+				r = (r * alpha + dr * (255 - alpha)) / 255;
+				g = (g * alpha + dg * (255 - alpha)) / 255;
+				b = (b * alpha + db * (255 - alpha)) / 255;
+			}
 			buf16[fbY * fbW + fbX] = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 		}
 	}
