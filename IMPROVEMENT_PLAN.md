@@ -178,8 +178,8 @@ with no CLI entry is still script-checkable; a CLI switch only makes the deep st
 ### C20. Shared controls: check the widget changes on a panel — open, code done 2026-12-05
 
 The code is in the widgets (`list_view`, `top_bar`, `icon_grid`); what is left is checking it on a panel. Unverified: Backup SELECT ALL and its
-arrows (needs a USB stick holding a backup); whether Down moves the focus on the Control Panel Apps page; the Up arrow; the X and back in
-Retro, Jellyfin and Ludkino; a first tap on a Control Panel home tile that once did nothing (a second tap opened Display) [n=1].
+arrows (needs a USB stick holding a backup); whether Down moves the focus on the Control Panel Apps page; the Up arrow; the back arrow in
+Retro, Jellyfin and Ludkino (no exit X since 2026-12-12; the launcher home's right button is power); a first tap on a Control Panel home tile that once did nothing (a second tap opened Display) [n=1].
 **Done when** each is seen working, or a defect is filed.
 
 ---
