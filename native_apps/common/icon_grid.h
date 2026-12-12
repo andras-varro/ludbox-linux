@@ -115,7 +115,7 @@ int  icon_grid_gesture_release(IconGridGesture *s, const IconGrid *g, int tile_n
  * swipe), `bar_target` = what the point is on in the top bar: top_bar_grid_target()
  * (an ICON_GRID_NAV_* bar target, or -1).  A press on the bar arms that
  * target alone; the release acts only over it.  Zero-initialise the state.
- * Returns the ABSOLUTE tile to open (>= 0), the bar target (ICON_GRID_NAV_EXIT,
+ * Returns the ABSOLUTE tile to open (>= 0), the bar target (ICON_GRID_NAV_BACK, _POWER,
  * _MSG, _MARK(i)) released over, else -1 (nothing, or the page flipped). */
 typedef struct {
     IconGridGesture gest;
@@ -140,15 +140,16 @@ int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, u
 int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 
 /* As icon_grid_nav, plus the top bar (top_bar.h) as a pane of its own.  Its stops,
- * left to right: each top-bar mark i whose ICON_GRID_BAR_MARK(i) is in `bar`, the
- * message (ICON_GRID_BAR_MSG), the X.  Arrows on a tile never reach the bar (Up from the
+ * left to right: the back arrow (ICON_GRID_BAR_BACK in `bar`), each top-bar mark i whose
+ * ICON_GRID_BAR_MARK(i) is in `bar`, the
+ * message (ICON_GRID_BAR_MSG), the power button (always, unless ICON_GRID_BAR_NOPOWER).  Arrows on a tile never reach the bar (Up from the
  * top row stays); the pane switch is icon_grid_focus_frame's.  In the bar
  * Left/Right step between stops (stay at the ends), Down returns to *from when it
- * is on `page`, else the page's first tile.  A stop not in `bar` falls to the X. */
-#define ICON_GRID_NAV_EXIT (-2)
+ * is on `page`, else the page's first tile.  A stop not in `bar` falls to the nearest one left. */
+#define ICON_GRID_NAV_POWER (-2)
 #define ICON_GRID_NAV_MSG  (-3)
 /* Top-bar mark i (TopBar.marks, top_bar.h): its stop and its bit in `bar`.  Marks come
- * first, in index order, then the message, then the X. */
+ * first, in index order, then the message, then the power button. */
 #define ICON_GRID_MARKS_MAX      6                 /* = TB_MARKS_MAX */
 #define ICON_GRID_NAV_MARK(i)    (-4 - (i))
 #define ICON_GRID_BAR_MARK(i)    (2u << (i))
@@ -157,9 +158,14 @@ int  icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh);
 #define ICON_GRID_NAV_NET  ICON_GRID_NAV_MARK(0)
 #define ICON_GRID_NAV_BT   ICON_GRID_NAV_MARK(1)
 #define ICON_GRID_BAR_MSG  1u
+#define ICON_GRID_NAV_BACK  (-4 - ICON_GRID_MARKS_MAX)   /* the bar's back arrow: its leftmost stop */
+#define ICON_GRID_BAR_BACK  (2u << ICON_GRID_MARKS_MAX)  /* back arrow present */
+#define ICON_GRID_BAR_NOPOWER (4u << ICON_GRID_MARKS_MAX) /* no power button (the bar has back instead) */
 #define ICON_GRID_BAR_NET  ICON_GRID_BAR_MARK(0)
 #define ICON_GRID_BAR_BT   ICON_GRID_BAR_MARK(1)
-int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
+/* The stop a selection on `stop` moves to when `bar` lacks it: the nearest stop left, a tie going right; `stop` itself when it is there. */
+int  icon_grid_bar_resolve(int stop, unsigned bar);
+int  icon_grid_nav_bar(const IconGrid *g, int count, int page, int cur,
                         int *from, UiDir d, unsigned bar, bool fresh);
 
 /* ── The home-grid focus model ───────────────────────────────────────────────
@@ -171,14 +177,14 @@ int  icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
  *     a list that shrank) re-anchors it there, same slot clamped, so Enter can
  *     never act on a tile that is not on screen;
  *   - with the ring hidden, the first arrow (or Enter) reveals it and does
- *     nothing else; later arrows move it with icon_grid_nav_exit(), the page
+ *     nothing else; later arrows move it with icon_grid_nav_bar(), the page
  *     following the selection;
  *   - one direction per frame — pick it with icon_grid_focus_dir().
  * Returning to home after a tile was used: icon_grid_focus_land(). */
 typedef struct {
-    int  sel;        /* absolute item index, ICON_GRID_NAV_EXIT/_MSG/_MARK(i), or -1 = none yet */
+    int  sel;        /* absolute item index, ICON_GRID_NAV_POWER/_MSG/_MARK(i), or -1 = none yet */
     bool shown;      /* the ring is drawn */
-    int  exit_from;  /* the tile Up left for the X (icon_grid_nav_exit) */
+    int  bar_from;  /* the tile Up left for the bar (icon_grid_nav_bar) */
 } IconGridFocus;
 
 void icon_grid_focus_init(IconGridFocus *f);
@@ -191,9 +197,9 @@ int  icon_grid_focus_dir(bool up, bool down, bool left, bool right);
  * if any) and is moved when the selection leaves it or the list shrank under
  * it.  touch_press is a REAL finger's press edge — never a synthetic tap.
  * dir is icon_grid_focus_dir()'s.  bar: the bar stops showing this frame (see
- * icon_grid_nav_exit); a selection on a stop that has gone falls back to the X,
+ * icon_grid_nav_bar); a selection on a stop that has gone falls to the nearest stop (icon_grid_bar_resolve),
  * ring state kept.  Returns what Enter activates — an absolute index,
- * ICON_GRID_NAV_EXIT, _MSG or _MARK(i) — and -1 for nothing; Enter
+ * ICON_GRID_NAV_BACK, _POWER, _MSG or _MARK(i) — and -1 for nothing; Enter
  * acts only on a ring that was already showing at the start of the frame.
  * pane: non-zero (LB/RB or Tab/Shift+Tab pressed) switches grid <-> bar, the
  * ring shown at once and nothing else done that frame; back: Back pressed, which

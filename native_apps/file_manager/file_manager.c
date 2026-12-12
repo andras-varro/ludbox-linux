@@ -510,9 +510,9 @@ static bool panes_revalidate(void) {
 
 typedef enum {
     B_REN, B_EDIT, B_COPY, B_MOVE, B_MKDIR, B_DEL, B_MARK,
-    B_ALL, B_SORT, B_EJECT, B_SCAN, B_MODE, B_EXIT, B_COUNT
+    B_ALL, B_SORT, B_EJECT, B_SCAN, B_MODE, B_COUNT
 } BarBtn;
-#define BAR_ROW1 7      /* buttons on the first bar row; the rest are on the second */
+#define BAR_ROW1 6      /* buttons on the first bar row; the rest are on the second */
 
 typedef enum {
     A_NONE, A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT,
@@ -521,10 +521,10 @@ typedef enum {
 
 static const char *const btn_label[B_COUNT] = {
     "RENAME", "EDIT", "COPY", "MOVE", "MKDIR", "DELETE", "MARK",
-    "ALL", "SORT", "EJECT", "RESCAN", "EXPERT", "EXIT"
+    "ALL", "SORT", "EJECT", "RESCAN", "EXPERT"
 };
 static const Act btn_act[B_COUNT] = {
-    A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT, A_EJECT, A_SCAN, A_MODE, A_EXIT
+    A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT, A_EJECT, A_SCAN, A_MODE
 };
 
 static Button  btn[B_COUNT];
@@ -554,7 +554,7 @@ static void set_active(int k) {
 /* The focus zones of this frame, rebuilt from what is present: the top bar's X, the two lists, the enabled action buttons. */
 static void build_zones(UiZone z[UZ_ZONES]) {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add(&z[Z_BAR], &bar, TB_EXIT, 0);
+    top_bar_zone_add(&z[Z_BAR], &bar, TB_BACK, 0);
     z[Z_LEFT].lv = &P[0].lv;
     z[Z_RIGHT].lv = &P[1].lv;
     for (int i = 0; i < B_COUNT; i++) {
@@ -601,7 +601,7 @@ static void layout(Framebuffer *fb) {
             if (!ui_label_fits(btn_label[first + i], 2, bw)) scale = 1;
         for (int i = 0; i < n; i++) {
             int b = first + i;
-            uint32_t bg = b == B_DEL ? BTN_COLOR_DANGER : b == B_EXIT ? BTN_EXIT_COLOR : COLOR_BTN;
+            uint32_t bg = b == B_DEL ? BTN_COLOR_DANGER : COLOR_BTN;
             button_init_full(&btn[b], left + i * (bw + GAP), y, bw, BTN_H, b == B_MODE ? mode_label() : btn_label[b],
                              bg, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, scale);
         }
@@ -881,14 +881,14 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
         const char *hint = in && in->keyboard_connected
             ? "TAB PANE  ENTER OPEN  BKSP UP  INS MARK  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  F9 RESCAN  F10 EXIT"
             : in && in->gamepad_connected
-            ? "PAD: DPAD MOVE   A OR X OPEN   LB RB PANE   B OR SELECT UP   MARK AND EXIT ARE BUTTONS"
+            ? "PAD: DPAD MOVE   A OR X OPEN   LB RB PANE   B OR SELECT UP   MARK IS A BUTTON"
             : "TAP A ROW, TAP AGAIN TO OPEN   TAP A HEADER FOR THE FOLDER LIST   DRAG TO SCROLL";
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y + 3, hint, RGB(130, 130, 150), 1);
     }
 
     for (int i = 0; i < B_COUNT; i++) button_draw(fb, &btn[i]);
     if (zf.shown && !dlg.active) {
-        if (zf.zone == Z_BAR) top_bar_draw_focus(fb, &bar.L, TB_EXIT);
+        if (zf.zone == Z_BAR) top_bar_draw_focus(fb, &bar.L, TB_BACK);
         else if (zf.zone == Z_ACT && zf.id >= 0 && zf.id < B_COUNT) {
             const Button *b = &btn[zf.id];
             ui_focus_ring(fb, b->x, b->y, b->width, b->height, 0, true);
@@ -1223,7 +1223,7 @@ int main(int argc, char *argv[]) {
 
     Pointer ptr;
     pointer_init(&ptr);
-    top_bar_init(&bar, false, true);
+    top_bar_init(&bar, true, false);
     memset(P, 0, sizeof P);
     memset(&dlg, 0, sizeof dlg);
     layout(&fb);
@@ -1324,7 +1324,7 @@ int main(int argc, char *argv[]) {
                         ts.y >= P[k].hdr.y && ts.y < P[k].hdr.y + P[k].hdr.h) hdr_press = k;
             }
             if (ts.released) {
-                if (bar_hit == TB_EXIT) running = false;
+                if (bar_hit == TB_BACK) running = false;
                 if (hdr_press >= 0 && ts.x >= P[hdr_press].hdr.x && ts.x < P[hdr_press].hdr.x + P[hdr_press].hdr.w &&
                     ts.y >= P[hdr_press].hdr.y && ts.y < P[hdr_press].hdr.y + P[hdr_press].hdr.h) {
                     if (hdr_press == act) pane_open_roots(&P[act]);      /* the active header opens the folder list */

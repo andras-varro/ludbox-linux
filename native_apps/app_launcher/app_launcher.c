@@ -20,7 +20,7 @@
  *
  * Grid: dynamic layout — 3×2 in landscape, 2×3 in portrait, with pagination.
  *
- * The grid's exit X (top right) does not exit: the init script would only
+ * The grid's power button (top right) does not exit: the init script would only
  * respawn us.  It opens the Shutdown / Reboot / Cancel dialog, which is the
  * device's one home for powering down or restarting.
  */
@@ -61,7 +61,7 @@
 #define APPS_DIR        "/opt/arca/apps"
 
 /* Folder mode (`--folder DIR TITLE`): the same home over another manifest
- * directory, started as a child of the home.  Leaving it (the X, Back, Start)
+ * directory, started as a child of the home.  Leaving it (the power button, Back, Start)
  * exits back to the home instead of opening the power dialog.  A tile held
  * LONG_PRESS_MS (finger, mouse button, or the launch key, which in a folder acts
  * on release) opens the hide dialog: HIDE adds the tile's stem to the
@@ -85,7 +85,7 @@ static volatile sig_atomic_t quit_flag = 0;
 
 /* ── Grid geometry: common/icon_grid.c, shared with control_panel's home screen ──
  * The grid starts under the top bar (common/top_bar.h): the message on the left
- * (the tap target), the title, CPU and clock, and the exit X.  The bar is
+ * (the tap target), the title, CPU and clock, and the power button.  The bar is
  * flush with the top edge and reserves TOP_BAR_GRID_RESERVE under the touch
  * inset, so its buttons stay pressable on any unit. */
 /* The title is the product name (common/product.h), asked at draw time. */
@@ -107,7 +107,7 @@ static IconGrid grid;
  * stop/resume in the middle of a run, and seven writers of one key.
  */
 
-/* ── The power dialog behind the exit X ──────────────────────────────────────
+/* ── The power dialog behind the power button ──────────────────────────────────────
  * Three stacked ModalDialog buttons.  No message line: with three buttons the
  * stack starts at the height ModalDialog draws a message, so one would collide. */
 /* PWR_KEEP is the fourth button, present only while an update is on trial. */
@@ -123,7 +123,7 @@ static int  hide_action[MODAL_MAX_BUTTONS];
 static int  hide_tile = -1;    /* the tile it was opened on */
 static int  hide_press = -1;   /* dialog button the current touch went down on */
 /* Returned by handle_touch() and handle_gamepad_input() for "open the page that
- * fixes the shown message"; -2 is the exit X, so this is -3. */
+ * fixes the shown message"; -2 is the power button, so this is -3. */
 #define TOUCH_MESSAGE   (-3)
 
 /* ── Colours ────────────────────────────────────────────────────────────── */
@@ -413,8 +413,8 @@ static void draw_launcher(Launcher *l) {
     fb_clear(&l->fb, BG_COLOR);
 
     /* The top bar, flush with the top edge however large the touch inset is:
-     * message left (the tap target), the title, CPU and clock, and the exit X.
-     * The keyboard rings on the message and on the exit X are drawn inside
+     * message left (the tap target), the title, CPU and clock, and the power button.
+     * The keyboard rings on the message and on the power button are drawn inside
      * their targets, so the top edge of the screen does not clip them. */
     l->bar.title = l->title;
     top_bar_draw(&l->fb, &l->bar);
@@ -448,11 +448,11 @@ static void draw_launcher(Launcher *l) {
     /* Page arrows and dots */
     icon_grid_draw_paging(&l->fb, &grid, l->current_page, l->total_pages);
 
-    /* Focus on the bar: the network mark, the message or the X; the bar draws its own ring. */
+    /* Focus on the bar: the network mark, the message or the power button; the bar draws its own ring. */
     if (l->focus.shown) {
         if (ICON_GRID_IS_NAV_MARK(l->focus.sel)) top_bar_draw_focus(&l->fb, &l->bar.L, TB_MARK(ICON_GRID_MARK_OF(l->focus.sel)));
         else if (l->focus.sel == ICON_GRID_NAV_MSG)  top_bar_draw_focus(&l->fb, &l->bar.L, TB_MSG);
-        else if (l->focus.sel == ICON_GRID_NAV_EXIT) top_bar_draw_focus(&l->fb, &l->bar.L, TB_EXIT);
+        else if (l->focus.sel == ICON_GRID_NAV_POWER) top_bar_draw_focus(&l->fb, &l->bar.L, TB_POWER);
     }
 
     /* The dialog highlights its focused button itself, always. */
@@ -471,7 +471,7 @@ static void draw_launcher(Launcher *l) {
  * Control Panel home; the whole gesture is icon_grid_touch().
  *  Returns:  >= 0   app index to launch
  *            -1     nothing (a page flip included)
- *            -2     the exit X, released over it
+ *            -2     the power button, released over it
  *            TOUCH_MESSAGE  the bar's message, released over it
  *            ICON_GRID_NAV_MARK(i)  a top-bar mark, released over it */
 static IconGridTouch home_touch;
@@ -581,7 +581,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     /* The bar (message, X) is a pane: LB/RB/Tab/Shift+Tab switch to it and
      * back, and B/Esc/Select on it return to the grid.  On the grid BACK
      * (Select / Backspace) and PAUSE (Start / Escape) mean "leave" in every
-     * app; here leaving is leave_home(), as the X is. */
+     * app; here leaving is leave_home(), as the power button is. */
     bool leave = b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed;
     bool in_bar = l->focus.shown && l->focus.sel < -1;
     bool bar_back = in_bar && (leave || b[BTN_ID_CANCEL].pressed);
@@ -627,7 +627,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     if (act == ICON_GRID_NAV_MSG || ICON_GRID_IS_NAV_MARK(act)) {   /* as a tap on it */
         return act;
     }
-    if (act == ICON_GRID_NAV_EXIT) {             /* the X: as a tap on it */
+    if (act == ICON_GRID_NAV_POWER) {             /* the power button: as a tap on it */
         leave_home();
         return -1;
     }
@@ -1058,7 +1058,7 @@ int main(int argc, char *argv[]) {
     memset(&launcher.input, 0, sizeof(launcher.input));
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
-    top_bar_init(&launcher.bar, false, true);   /* no back: the exit X is leave_home() */
+    top_bar_init(&launcher.bar, false, true);   /* no back: the power button is leave_home() */
     top_marks_attach(&launcher.bar);
     {
         Config cfg;                       /* the marks' switches, read once; a change restarts us via the CP */

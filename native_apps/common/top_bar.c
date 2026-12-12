@@ -25,17 +25,17 @@ int top_bar_bottom(int visible_top, int safe_top) {
     return by_height > by_touch ? by_height : by_touch;
 }
 
-void top_bar_init(TopBar *t, bool has_back, bool has_exit) {
+void top_bar_init(TopBar *t, bool has_back, bool has_power) {
     memset(t, 0, sizeof(*t));
     t->has_back = has_back;
-    t->has_exit = has_exit;
+    t->has_power = has_power;
     t->title_color = COLOR_WHITE;
     t->message_color = COLOR_ORANGE;
     t->right = t->right_buf;           /* empty until the first sample */
     t->cpu_pct = -1;
     button_init_full(&t->back, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "<",
                      TB_BACK_BG, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, fb_ui_text(3));
-    button_init_full(&t->exit, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "X",
+    button_init_full(&t->power, 0, 0, TOP_BAR_BTN_W, TOP_BAR_MIN_H, "",
                      BTN_EXIT_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, fb_ui_text(2));
 }
 
@@ -69,7 +69,7 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
     L->title_chars = -1;
 
     /* The pressable extent is consumed from both ends: back and message from
-     * the left, exit and info from the right.  What is left is the title's. */
+     * the left, power and info from the right.  What is left is the title's. */
     int lo = e->safe_left, hi = e->safe_right;
     if (t->has_back) {
         L->back.x = lo;
@@ -85,10 +85,10 @@ void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
         lo += L->mark[i].w;
         if (m->page) L->tap |= 1u << i;
     }
-    if (t->has_exit) {
+    if (t->has_power) {
         hi -= TOP_BAR_BTN_W;
-        L->exit.x = hi;
-        L->exit.w = TOP_BAR_BTN_W;
+        L->power.x = hi;
+        L->power.w = TOP_BAR_BTN_W;
     }
     if (t->right && t->right[0]) {
         int w = text_measure_width(t->right, TB_TEXT_SCALE);
@@ -150,7 +150,7 @@ static bool span_has(TbSpan s, int x) {
 
 TbHit top_bar_hit(const TopBarLayout *L, int x, int y) {
     if (y < L->top || y >= L->bottom) return TB_NONE;
-    if (span_has(L->exit, x)) return TB_EXIT;
+    if (span_has(L->power, x)) return TB_POWER;
     if (span_has(L->back, x)) return TB_BACK;
     if (span_has(L->msg, x))  return TB_MSG;
     for (int i = 0; i < TB_MARKS_MAX; i++)
@@ -161,7 +161,7 @@ TbHit top_bar_hit(const TopBarLayout *L, int x, int y) {
 UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which) {
     TbSpan s = { 0, 0 };
     if (which == TB_BACK) s = L->back;
-    else if (which == TB_EXIT) s = L->exit;
+    else if (which == TB_POWER) s = L->power;
     else if (which == TB_MSG) s = L->msg;
     else if (which >= TB_MARK0 && which < TB_MARK(TB_MARKS_MAX)) s = L->mark[which - TB_MARK0];
     UiRect r = { s.x + TOP_BAR_RING_INSET, L->top + TOP_BAR_RING_INSET,
@@ -173,7 +173,7 @@ UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which) {
 UiRect top_bar_button_draw_rect(const TopBarLayout *L, TbHit which) {
     TbSpan s = { 0, 0 };
     if (which == TB_BACK) s = L->back;
-    else if (which == TB_EXIT) s = L->exit;
+    else if (which == TB_POWER) s = L->power;
     UiRect r = { 0, 0, 0, 0 };
     if (s.w > 2 * TOP_BAR_BTN_INSET && L->h > 2 * TOP_BAR_BTN_INSET) {
         r.x = s.x + TOP_BAR_BTN_INSET;
@@ -186,11 +186,11 @@ UiRect top_bar_button_draw_rect(const TopBarLayout *L, TbHit which) {
 
 /* Draw `b` (whose geometry is the full hit target) inside `r`: a copy, so the
  * Button the caller hit-tests keeps its whole rectangle. */
-static void draw_inset_button(Framebuffer *fb, const Button *b, UiRect r, bool exit_x) {
+static void draw_inset_button(Framebuffer *fb, const Button *b, UiRect r, bool power) {
     if (r.w <= 0) return;
     Button v = *b;
     v.x = r.x; v.y = r.y; v.width = r.w; v.height = r.h;
-    if (exit_x) button_draw_exit(fb, &v);
+    if (power) { v.draw_icon = icon_draw_power; button_draw(fb, &v); }
     else button_draw(fb, &v);
 }
 
@@ -209,7 +209,7 @@ void top_bar_layout(TopBar *t) {
     e.top = SCREEN_VISIBLE_TOP;         e.bottom = TOP_BAR_BOTTOM;
     top_bar_compute(&t->L, t, &e);
     place_button(&t->back, t->L.back, &t->L, t->has_back);
-    place_button(&t->exit, t->L.exit, &t->L, t->has_exit);
+    place_button(&t->power, t->L.power, &t->L, t->has_power);
 }
 
 /* src's first `chars` characters then "..", into out; chars < 0 = all of it. */
@@ -398,7 +398,7 @@ void top_bar_draw(Framebuffer *fb, TopBar *t) {
     draw_marks(fb, t, L, false);
 
     if (t->has_back) draw_inset_button(fb, &t->back, top_bar_button_draw_rect(L, TB_BACK), false);
-    if (t->has_exit) draw_inset_button(fb, &t->exit, top_bar_button_draw_rect(L, TB_EXIT), true);
+    if (t->has_power) draw_inset_button(fb, &t->power, top_bar_button_draw_rect(L, TB_POWER), true);
     t->drawn = *L;
 }
 
@@ -486,7 +486,7 @@ static bool layout_same(const TopBar *t, const TopBarLayout *a, const TopBarLayo
     for (int i = 0; i < marks_n(t); i++)
         if (!t->marks[i].right && !span_same(a->mark[i], b->mark[i])) return false;
     return a->left == b->left && a->right == b->right && a->top == b->top && a->bottom == b->bottom &&
-           span_same(a->back, b->back) && span_same(a->exit, b->exit) &&
+           span_same(a->back, b->back) && span_same(a->power, b->power) &&
            span_same(a->msg, b->msg) && a->msg_chars == b->msg_chars && a->title_scale == b->title_scale &&
            a->title_x == b->title_x && a->title_w == b->title_w && a->title_chars == b->title_chars;
 }
@@ -587,7 +587,7 @@ bool top_bar_tick(TopBar *t, uint32_t now_ms) {
 
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id) {
     int mi = (int)which - TB_MARK0;
-    bool has = which == TB_BACK ? t->has_back : which == TB_EXIT ? t->has_exit
+    bool has = which == TB_BACK ? t->has_back : which == TB_POWER ? t->has_power
              : which == TB_MSG ? t->message != NULL
              : mi >= 0 && mi < marks_n(t) ? t->marks[mi].shown(t) : false;
     if (!has || z->n >= UZ_BUTTONS) return false;
@@ -599,11 +599,11 @@ bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id) {
 
 void top_bar_zone_add_bar(UiZone *z, const TopBar *t) {
     top_bar_zone_add(z, t, TB_BACK, 0);
-    top_bar_zone_add(z, t, TB_EXIT, 1);
+    top_bar_zone_add(z, t, TB_POWER, 1);
 }
 
 int top_bar_grid_target(const TopBarLayout *L, int x, int y) {
     TbHit h = top_bar_hit(L, x, y);
-    return h == TB_EXIT ? ICON_GRID_NAV_EXIT : h == TB_MSG ? ICON_GRID_NAV_MSG
+    return h == TB_POWER ? ICON_GRID_NAV_POWER : h == TB_BACK ? ICON_GRID_NAV_BACK : h == TB_MSG ? ICON_GRID_NAV_MSG
          : h >= TB_MARK0 ? ICON_GRID_NAV_MARK((int)h - (int)TB_MARK0) : -1;
 }

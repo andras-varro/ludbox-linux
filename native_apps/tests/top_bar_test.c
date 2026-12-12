@@ -19,7 +19,7 @@
  *      Control Panel relies on: its content never starts lower than under the
  *      old 44 px page bar, so no page lost a pixel;
  *   B  the sections run left to right in order, inside the pressable extents,
- *      without overlapping; the exit X is flush with the pressable right edge;
+ *      without overlapping; the power button is flush with the pressable right edge;
  *   C  hits are full bar height - the row at the very top counts, the rule row
  *      under the bar does not - and a section that is absent hits nothing;
  *   D  the title: "Arca Launcher" mixed-case is centred on the screen when it
@@ -60,8 +60,8 @@ static const TbMark TMARKS[4] = {
     { false, w_dummy, s_dummy, d_dummy, "dummy", true, NULL, NULL, NULL, p_any },
 };
 /* tinit() plus the first three entries: what the launcher and the CP get. */
-static void tinit(TopBar *t, bool back, bool exit_) {
-    top_bar_init(t, back, exit_);
+static void tinit(TopBar *t, bool back, bool power_) {
+    top_bar_init(t, back, power_);
     t->marks = TMARKS;
     t->n_marks = 3;
 }
@@ -95,7 +95,7 @@ int main(void) {
     /* a visible top that is not 0 shifts the 44 rule with it */
     CHECK(top_bar_bottom(10, 0) == 54, "A: visible top 10, inset 0: 54, got %d", top_bar_bottom(10, 0));
 
-    /* B — landscape launcher: msg + title + info + exit */
+    /* B — landscape launcher: msg + title + info + power */
     TopBar t;
     tinit(&t, false, true);
     t.title = "Arca Launcher"; t.title_scale = 3;
@@ -106,11 +106,11 @@ int main(void) {
     top_bar_compute(&L, &t, &e);
     CHECK(L.top == 0 && L.bottom == 57 && L.h == 57, "B: rows %d..%d h %d", L.top, L.bottom, L.h);
     CHECK(L.back.w == 0, "B: no back button when has_back is false");
-    CHECK(L.exit.w == TOP_BAR_BTN_W && L.exit.x + L.exit.w == 800 - 3,
-          "B: exit X flush with the pressable right edge: x %d w %d", L.exit.x, L.exit.w);
+    CHECK(L.power.w == TOP_BAR_BTN_W && L.power.x + L.power.w == 800 - 3,
+          "B: power button flush with the pressable right edge: x %d w %d", L.power.x, L.power.w);
     CHECK(L.msg.w > 0 && L.msg.x >= e.safe_left, "B: message at x %d w %d", L.msg.x, L.msg.w);
     CHECK(L.info.w == text_measure_width("CPU 7%  14:05", 2), "B: info width %d", L.info.w);
-    CHECK(L.info.x + L.info.w <= L.exit.x, "B: info ends %d, exit starts %d", L.info.x + L.info.w, L.exit.x);
+    CHECK(L.info.x + L.info.w <= L.power.x, "B: info ends %d, power starts %d", L.info.x + L.info.w, L.power.x);
     CHECK(L.title_scale == 3 && L.title_chars == -1, "B: title drawn whole at 3, scale %d chars %d", L.title_scale, L.title_chars);
     CHECK(L.title_w == text_measure_width("Arca Launcher", 3), "B: title width %d", L.title_w);
     CHECK(L.title_x == 400 - L.title_w / 2, "B: title centred on the screen: x %d (want %d)", L.title_x, 400 - L.title_w / 2);
@@ -118,30 +118,63 @@ int main(void) {
     CHECK(L.title_x + L.title_w <= L.info.x, "B: title ends %d, info starts %d", L.title_x + L.title_w, L.info.x);
 
     /* C — hits */
-    CHECK(top_bar_hit(&L, L.exit.x + 5, 0)  == TB_EXIT, "C: the very top row of the X counts");
-    CHECK(top_bar_hit(&L, L.exit.x + 5, 56) == TB_EXIT, "C: the last row of the X counts");
-    CHECK(top_bar_hit(&L, L.exit.x + 5, 57) == TB_NONE, "C: the rule row under the bar is not the bar");
-    CHECK(top_bar_hit(&L, L.exit.x + L.exit.w, 20) == TB_NONE, "C: one past the X's right edge");
+    CHECK(top_bar_hit(&L, L.power.x + 5, 0)  == TB_POWER, "C: the very top row of the power button counts");
+    CHECK(top_bar_hit(&L, L.power.x + 5, 56) == TB_POWER, "C: the last row of the power button counts");
+    CHECK(top_bar_hit(&L, L.power.x + 5, 57) == TB_NONE, "C: the rule row under the bar is not the bar");
+    CHECK(top_bar_hit(&L, L.power.x + L.power.w, 20) == TB_NONE, "C: one past the power button's right edge");
     CHECK(top_bar_hit(&L, L.msg.x + 2, 30) == TB_MSG, "C: message target");
     CHECK(top_bar_hit(&L, L.msg.x + L.msg.w, 30) == TB_NONE, "C: one past the message target");
     CHECK(top_bar_hit(&L, L.info.x + 4, 30) == TB_NONE, "C: the info is display only");
     CHECK(top_bar_hit(&L, 10, 30) == TB_NONE || L.msg.x <= 10, "C: no back button means nothing at x 10 but the message");
-    CHECK(top_bar_hit(&L, L.exit.x + 5, -1) == TB_NONE, "C: above the bar");
+    CHECK(top_bar_hit(&L, L.power.x + 5, -1) == TB_NONE, "C: above the bar");
     TopBar nomsg = t; nomsg.message = NULL;
     top_bar_compute(&L, &nomsg, &e);
     CHECK(L.msg.w == 0 && top_bar_hit(&L, 100, 30) == TB_NONE, "C: absent message hits nothing");
 
-    /* B/C — control panel page: back + title + info, no exit */
+    /* B/C — control panel page: back + title + info, no power */
     TopBar pg;
     tinit(&pg, true, false);
     pg.title = "BLUETOOTH"; pg.title_scale = 3; pg.right = "CPU 100%  14:05";
     top_bar_compute(&L, &pg, &e);
     CHECK(L.back.w == TOP_BAR_BTN_W && L.back.x == e.safe_left, "B: back flush with the pressable left edge: x %d", L.back.x);
-    CHECK(L.exit.w == 0, "B: no exit on a page");
+    CHECK(L.power.w == 0, "B: no power on a page");
     CHECK(L.back.x + L.back.w <= L.title_x, "B: title clear of back");
     CHECK(top_bar_hit(&L, L.back.x + 1, 0) == TB_BACK, "C: back counts in the untouchable band too");
     CHECK(top_bar_hit(&L, L.back.x + L.back.w - 1, 56) == TB_BACK, "C: back, last pixel");
     CHECK(top_bar_hit(&L, L.back.x - 1, 30) == TB_NONE, "C: left of back");
+    /* A bar with back and no power button has no power target anywhere on it (back-only bar model). */
+    {
+        int power_hits = 0, back_hits = 0, grid_power = 0, grid_back = 0;
+        for (int x = e.vis_left - 5; x <= e.vis_right + 5; x++)
+            for (int y = -2; y <= 60; y++) {
+                TbHit h = top_bar_hit(&L, x, y);
+                if (h == TB_POWER) power_hits++;
+                if (h == TB_BACK) back_hits++;
+                int g = top_bar_grid_target(&L, x, y);
+                if (g == ICON_GRID_NAV_POWER) grid_power++;
+                if (g == ICON_GRID_NAV_BACK) grid_back++;
+            }
+        CHECK(power_hits == 0 && grid_power == 0, "B: back-only bar: no power hit anywhere (%d, grid %d)", power_hits, grid_power);
+        CHECK(back_hits > 0 && grid_back == back_hits, "B: back-only bar: a back tap is ICON_GRID_NAV_BACK (%d vs %d)", back_hits, grid_back);
+        CHECK(top_bar_grid_target(&L, L.back.x + 5, 20) == ICON_GRID_NAV_BACK, "B: grid target over back is NAV_BACK");
+    }
+    /* A launcher-style bar (power, no back) has no back target anywhere. */
+    {
+        TopBar lb; TopBarLayout LL;
+        tinit(&lb, false, true);
+        lb.title = "LAUNCHER"; lb.title_scale = 3; lb.right = "CPU 1%  14:05";
+        top_bar_compute(&LL, &lb, &e);
+        int back_hits = 0, grid_back = 0, grid_power = 0;
+        for (int x = e.vis_left - 5; x <= e.vis_right + 5; x++)
+            for (int y = -2; y <= 60; y++) {
+                if (top_bar_hit(&LL, x, y) == TB_BACK) back_hits++;
+                int g = top_bar_grid_target(&LL, x, y);
+                if (g == ICON_GRID_NAV_BACK) grid_back++;
+                if (g == ICON_GRID_NAV_POWER) grid_power++;
+            }
+        CHECK(back_hits == 0 && grid_back == 0, "B: launcher-style bar: no back target (%d, grid %d)", back_hits, grid_back);
+        CHECK(grid_power > 0, "B: launcher-style bar: the power button is a target");
+    }
 
     /* D — a status message in the title's place: long text steps down, then is
      * cut.  Portrait, where the room between back and info is 215 px. */
@@ -203,11 +236,11 @@ int main(void) {
     tinit(&live, true, true);
     live.title = "X";
     top_bar_layout(&live);
-    CHECK(live.L.bottom == 57 && live.L.back.x == 3 && live.L.exit.x == 800 - 3 - TOP_BAR_BTN_W,
-          "E: live layout: bottom %d back %d exit %d", live.L.bottom, live.L.back.x, live.L.exit.x);
+    CHECK(live.L.bottom == 57 && live.L.back.x == 3 && live.L.power.x == 800 - 3 - TOP_BAR_BTN_W,
+          "E: live layout: bottom %d back %d power %d", live.L.bottom, live.L.back.x, live.L.power.x);
     CHECK(live.back.x == live.L.back.x && live.back.y == 0 && live.back.height == 57 && live.back.width == TOP_BAR_BTN_W,
           "E: back Button follows the layout: %d,%d %dx%d", live.back.x, live.back.y, live.back.width, live.back.height);
-    CHECK(live.exit.x == live.L.exit.x && live.exit.height == 57, "E: exit Button follows the layout");
+    CHECK(live.power.x == live.L.power.x && live.power.height == 57, "E: power Button follows the layout");
     CHECK(TOP_BAR_BOTTOM == 57 && TOP_BAR_GRID_RESERVE == 57 - 17 + TOP_BAR_GRID_GAP,
           "E: TOP_BAR_BOTTOM %d reserve %d", TOP_BAR_BOTTOM, TOP_BAR_GRID_RESERVE);
     screen_touch_inset_top = 0;
@@ -218,16 +251,16 @@ int main(void) {
     screen_touch_inset_top = 17;
     top_bar_layout(&live);
     UiRect bd = top_bar_button_draw_rect(&live.L, TB_BACK);
-    UiRect xd = top_bar_button_draw_rect(&live.L, TB_EXIT);
+    UiRect xd = top_bar_button_draw_rect(&live.L, TB_POWER);
     CHECK(bd.x == live.L.back.x + TOP_BAR_BTN_INSET && bd.y == live.L.top + TOP_BAR_BTN_INSET &&
           bd.w == TOP_BAR_BTN_W - 2 * TOP_BAR_BTN_INSET && bd.h == live.L.h - 2 * TOP_BAR_BTN_INSET,
           "E2: back drawn rect %d,%d %dx%d", bd.x, bd.y, bd.w, bd.h);
-    CHECK(xd.x + xd.w == live.L.exit.x + live.L.exit.w - TOP_BAR_BTN_INSET && xd.h == live.L.h - 2 * TOP_BAR_BTN_INSET,
-          "E2: exit drawn rect %d,%d %dx%d", xd.x, xd.y, xd.w, xd.h);
+    CHECK(xd.x + xd.w == live.L.power.x + live.L.power.w - TOP_BAR_BTN_INSET && xd.h == live.L.h - 2 * TOP_BAR_BTN_INSET,
+          "E2: power drawn rect %d,%d %dx%d", xd.x, xd.y, xd.w, xd.h);
     CHECK(top_bar_hit(&live.L, live.L.back.x, live.L.top) == TB_BACK &&
-          top_bar_hit(&live.L, live.L.exit.x + live.L.exit.w - 1, live.L.bottom - 1) == TB_EXIT,
+          top_bar_hit(&live.L, live.L.power.x + live.L.power.w - 1, live.L.bottom - 1) == TB_POWER,
           "E2: the hit target still reaches the corners the drawing no longer covers");
-    CHECK(top_bar_button_draw_rect(&live.L, TB_MSG).w == 0, "E2: only back and exit have a drawn rect");
+    CHECK(top_bar_button_draw_rect(&live.L, TB_MSG).w == 0, "E2: only back and power have a drawn rect");
     CHECK(live.back.width == TOP_BAR_BTN_W && live.back.height == live.L.h, "E2: the Button keeps its full hit rectangle");
     screen_touch_inset_top = 0;
     top_bar_layout(&live);
@@ -323,24 +356,24 @@ int main(void) {
         TopBarLayout BL;
         top_bar_compute(&BL, &bt, &e);
         bt.L = BL;
-        int bx = BL.back.x + 5, ex = BL.exit.x + 5, mx = BL.msg.x + 2, y = 20, off = 400;
+        int bx = BL.back.x + 5, ex = BL.power.x + 5, mx = BL.msg.x + 2, y = 20, off = 400;
         TbHit pr = TB_NONE;
-        CHECK(BL.back.w > 0 && BL.exit.w > 0 && BL.msg.w > 0, "I: fixture lacks a section");
-        CHECK(top_bar_press_step(&pr, &BL, true, false, ex, y) == TB_NONE && pr == TB_EXIT, "I: a press alone acts on nothing and is remembered");
-        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_EXIT && pr == TB_NONE, "I: press and release on the X fires, and clears");
+        CHECK(BL.back.w > 0 && BL.power.w > 0 && BL.msg.w > 0, "I: fixture lacks a section");
+        CHECK(top_bar_press_step(&pr, &BL, true, false, ex, y) == TB_NONE && pr == TB_POWER, "I: a press alone acts on nothing and is remembered");
+        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_POWER && pr == TB_NONE, "I: press and release on the power button fires, and clears");
         CHECK(top_bar_press_step(&pr, &BL, true, true, bx, y) == TB_BACK, "I: a quick tap (press+release in one call) on back fires");
         CHECK(top_bar_press_step(&pr, &BL, true, true, mx, y) == TB_MSG, "I: a quick tap on the message fires");
         top_bar_press_step(&pr, &BL, true, false, ex, y);
-        CHECK(top_bar_press_step(&pr, &BL, false, true, bx, y) == TB_NONE && pr == TB_NONE, "I: pressed on the X, released on back: nothing");
+        CHECK(top_bar_press_step(&pr, &BL, false, true, bx, y) == TB_NONE && pr == TB_NONE, "I: pressed on the power button, released on back: nothing");
         top_bar_press_step(&pr, &BL, true, false, ex, y);
-        CHECK(top_bar_press_step(&pr, &BL, false, true, off, y) == TB_NONE, "I: pressed on the X, released off the bar: nothing");
+        CHECK(top_bar_press_step(&pr, &BL, false, true, off, y) == TB_NONE, "I: pressed on the power button, released off the bar: nothing");
         top_bar_press_step(&pr, &BL, true, false, off, y);
-        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_NONE, "I: pressed off the bar, released on the X: nothing");
+        CHECK(top_bar_press_step(&pr, &BL, false, true, ex, y) == TB_NONE, "I: pressed off the bar, released on the power button: nothing");
         CHECK(top_bar_press_step(&pr, &BL, false, false, ex, y) == TB_NONE, "I: held with no edge: nothing");
         TouchState ts = { ex, y, true, false, true };
-        CHECK(top_bar_touch(&bt, &ts) == TB_NONE && bt.press == TB_EXIT, "I: top_bar_touch keeps the press in the bar");
+        CHECK(top_bar_touch(&bt, &ts) == TB_NONE && bt.press == TB_POWER, "I: top_bar_touch keeps the press in the bar");
         ts.pressed = false; ts.held = false; ts.released = true;
-        CHECK(top_bar_touch(&bt, &ts) == TB_EXIT && bt.press == TB_NONE, "I: top_bar_touch releases over the same target");
+        CHECK(top_bar_touch(&bt, &ts) == TB_POWER && bt.press == TB_NONE, "I: top_bar_touch releases over the same target");
 
         /* a bar without back or message: those spots hit nothing, so nothing fires */
         TopBar nb;
@@ -351,19 +384,19 @@ int main(void) {
         CHECK(NL.back.w == 0 && NL.msg.w == 0, "I: fixture without back and message has spans");
         CHECK(top_bar_press_step(&pr, &NL, true, true, bx, y) == TB_NONE, "I: has_back false: the back spot fires nothing");
         CHECK(top_bar_press_step(&pr, &NL, true, true, mx, y) == TB_NONE, "I: no message: its spot fires nothing");
-        CHECK(top_bar_press_step(&pr, &NL, true, true, NL.exit.x + 5, y) == TB_EXIT, "I: the X still fires");
+        CHECK(top_bar_press_step(&pr, &NL, true, true, NL.power.x + 5, y) == TB_POWER, "I: the power button still fires");
 
         /* zones and the icon grid's view of the bar */
         UiZone z; memset(&z, 0, sizeof z);
         top_bar_zone_add_bar(&z, &bt);
-        CHECK(z.n == 2 && z.id[0] == 0 && z.id[1] == 1, "I: zone_add_bar adds back (0) then exit (1), n %d", z.n);
+        CHECK(z.n == 2 && z.id[0] == 0 && z.id[1] == 1, "I: zone_add_bar adds back (0) then power (1), n %d", z.n);
         memset(&z, 0, sizeof z);
         top_bar_zone_add_bar(&z, &nb);
-        CHECK(z.n == 1 && z.id[0] == 1, "I: zone_add_bar without back adds only exit, n %d", z.n);
+        CHECK(z.n == 1 && z.id[0] == 1, "I: zone_add_bar without back adds only power, n %d", z.n);
         memset(&z, 0, sizeof z);
         CHECK(!top_bar_zone_add(&z, &nb, TB_MSG, 7) && !top_bar_zone_add(&z, &nb, TB_BACK, 7) && z.n == 0, "I: zone_add refuses a target the bar lacks");
         CHECK(top_bar_zone_add(&z, &bt, TB_MSG, 7) && z.n == 1 && z.id[0] == 7, "I: zone_add adds the message under the caller's id");
-        CHECK(top_bar_grid_target(&BL, ex, y) == ICON_GRID_NAV_EXIT, "I: grid target over the X");
+        CHECK(top_bar_grid_target(&BL, ex, y) == ICON_GRID_NAV_POWER, "I: grid target over the power button");
         CHECK(top_bar_grid_target(&BL, mx, y) == ICON_GRID_NAV_MSG, "I: grid target over the message");
         CHECK(top_bar_grid_target(&BL, off, y) == -1 && top_bar_grid_target(&BL, ex, 200) == -1, "I: grid target elsewhere is -1");
     }
@@ -477,7 +510,7 @@ int main(void) {
         top_bar_compute(&Ln, &on, &e);
         CHECK(Lo.mark[2].w == 0, "K: a hidden chip takes no room");
         CHECK(Ln.mark[2].w > 0 && Ln.mark[2].x + Ln.mark[2].w <= Ln.info.x, "K: chip x %d w %d ends before the clock at %d", Ln.mark[2].x, Ln.mark[2].w, Ln.info.x);
-        CHECK(Ln.info.x == Lo.info.x && Ln.exit.x == Lo.exit.x, "K: the chip does not move the clock or the exit X");
+        CHECK(Ln.info.x == Lo.info.x && Ln.power.x == Lo.power.x, "K: the chip does not move the clock or the power button");
         CHECK(top_bar_hit(&Ln, Ln.mark[2].x + 2, 20) == TB_NONE, "K: the chip is display only");
         top_bar_info_sample(&off);
         CHECK(off.cpu_pct == -1 && !off.cpu_seeded && off.cpu_prev.valid == 0, "K: a hidden chip reads no /proc: pct %d seeded %d", off.cpu_pct, off.cpu_seeded);
@@ -542,11 +575,11 @@ int main(void) {
         IconGrid g; memset(&g, 0, sizeof(g)); g.cols = 3; g.rows = 2; g.per_page = 6;
         int from = 0;
         unsigned bar = ICON_GRID_BAR_MARK(3) | ICON_GRID_BAR_MARK(1) | ICON_GRID_BAR_MSG;
-        int cur = ICON_GRID_NAV_EXIT;
-        int s1 = icon_grid_nav_exit(&g, 6, 0, cur, &from, UI_DIR_LEFT, bar, true);
-        int s2 = icon_grid_nav_exit(&g, 6, 0, s1, &from, UI_DIR_LEFT, bar, true);
-        int s3 = icon_grid_nav_exit(&g, 6, 0, s2, &from, UI_DIR_LEFT, bar, true);
-        int s4 = icon_grid_nav_exit(&g, 6, 0, s3, &from, UI_DIR_LEFT, bar, true);
+        int cur = ICON_GRID_NAV_POWER;
+        int s1 = icon_grid_nav_bar(&g, 6, 0, cur, &from, UI_DIR_LEFT, bar, true);
+        int s2 = icon_grid_nav_bar(&g, 6, 0, s1, &from, UI_DIR_LEFT, bar, true);
+        int s3 = icon_grid_nav_bar(&g, 6, 0, s2, &from, UI_DIR_LEFT, bar, true);
+        int s4 = icon_grid_nav_bar(&g, 6, 0, s3, &from, UI_DIR_LEFT, bar, true);
         CHECK(s1 == ICON_GRID_NAV_MSG && s2 == ICON_GRID_NAV_MARK(3) && s3 == ICON_GRID_NAV_MARK(1) && s4 == s3,
               "L: stops right to left X, msg, mark3, mark1: %d %d %d %d", s1, s2, s3, s4);
         /* it draws: its rectangle is white in a full draw */

@@ -2,7 +2,7 @@
  * top_bar — the one bar across the top of the launcher and the Control Panel.
  *
  * Six sections, left to right, each optional but the info:
- *   [back]  [net]  [bt]  [message]  [      title      ]  [CPU chip]  [clock]  [exit X]
+ *   [back]  [net]  [bt]  [message]  [      title      ]  [CPU chip]  [clock]  [power button]
  * The message is a tap target (the launcher's NOT CALIBRATED, which opens the
  * page that fixes it), and so are the network and Bluetooth marks; the CPU chip and the clock are
  * display only.  Games do not carry it: they are immersive.
@@ -33,16 +33,16 @@
 
 /* The bar is at least this tall, and at least this much of it is below
  * SCREEN_SAFE_TOP.  40 is the height of the buttons it replaces (BACK and the
- * exit X were 40) and the repo's minimum comfortable touch target; 44 is the
+ * power button were 40) and the repo's minimum comfortable touch target; 44 is the
  * old page bar.  Together they mean the Control Panel's content never starts
  * lower than it did under that bar, at any inset. */
 #define TOP_BAR_MIN_H        fb_ui_pc(44)
 #define TOP_BAR_MIN_TOUCH_H  fb_ui_pc(40)
-#define TOP_BAR_BTN_W        fb_ui_pc(55)     /* back and exit X: the width they always had */
+#define TOP_BAR_BTN_W        fb_ui_pc(55)     /* back and power button: the width they always had */
 #define TOP_BAR_PAD          fb_ui_pc(8)      /* inside a text target, and between sections */
 #define TOP_BAR_RING_INSET   3      /* focus ring sits inside the target, clear of the screen edge */
 #define TOP_BAR_RING_RADIUS  4      /* the bar's targets are near-square-cornered; the tile radius makes an oval */
-/* back and exit X are DRAWN this far inside their (full-bar-height, bezel-reaching)
+/* back and power button are DRAWN this far inside their (full-bar-height, bezel-reaching)
  * hit target on every side, so they sit in the bar with a margin instead of
  * filling it edge to edge.  The hit target and the Button's geometry are unchanged;
  * larger than TOP_BAR_RING_INSET so the focus ring still encloses the drawn button. */
@@ -62,7 +62,7 @@ int top_bar_bottom(int visible_top, int safe_top);
 
 /* A mark is TB_MARK(i), i its index in TopBar.marks; the launcher and CP table (top_marks.h)
  * keeps the old names on its first three. */
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_EXIT, TB_MARK0, TB_NET = TB_MARK0, TB_BT, TB_CPU } TbHit;
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_POWER, TB_MARK0, TB_NET = TB_MARK0, TB_BT, TB_CPU } TbHit;
 #define TB_MARKS_MAX 6
 #define TB_MARK(i)   ((TbHit)(TB_MARK0 + (i)))
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
@@ -81,7 +81,7 @@ typedef enum { TB_BT_NONE = 0, TB_BT_OFF, TB_BT_ON, TB_BT_CONNECTED } TbBt;
 typedef struct {
     int    left, right;       /* what the bar fills: the visible width */
     int    top, bottom, h;    /* h = bottom - top; the rule is row `bottom` */
-    TbSpan back, exit;        /* hit targets, flush with the touchable edges */
+    TbSpan back, power;        /* hit targets, flush with the touchable edges */
     TbSpan mark[TB_MARKS_MAX];  /* TopBar.marks[i]: where it is drawn; w 0 = hidden or none */
     unsigned tap;             /* bit i: mark i is a hit target (its table entry has a page) */
     TbSpan msg;               /* hit target; its text starts at x + TOP_BAR_PAD */
@@ -133,7 +133,7 @@ typedef struct TopBar {
     const char *message;          /* tap target, left of the title; NULL = none */
     uint32_t    message_color;
     const char *right;            /* display only; set by top_bar_info_sample */
-    bool        has_back, has_exit;
+    bool        has_back, has_power;
     TbNet       net;              /* TB_NET_NONE = no mark */
     int         net_lit;          /* Wi-Fi parts lit, 1..4 */
     TbBt        bt;               /* TB_BT_NONE = no mark */
@@ -145,22 +145,22 @@ typedef struct TopBar {
     /* derived */
     TopBarLayout L;
     TopBarLayout drawn;           /* the layout of the last top_bar_draw / info repaint: what is on the panel, which a later top_bar_layout() (hit-testing) must not overwrite */
-    Button       back, exit;      /* geometry follows L; drive with button_update */
+    Button       back, power;      /* geometry follows L; drive with button_update */
     char         right_buf[24];
     CpuSnap      cpu_prev;
     uint32_t     info_next_ms;
     TbHit        press;           /* the target a finger went down on (top_bar_touch) */
 } TopBar;
 
-/* Zero the bar; back/exit as asked.  Buttons get their look here. */
-void top_bar_init(TopBar *t, bool has_back, bool has_exit);
+/* Zero the bar; back/power as asked.  Buttons get their look here. */
+void top_bar_init(TopBar *t, bool has_back, bool has_power);
 
 /* Pure: lay the sections out against `e`.  A title that cannot fit at its
  * largest scale tries smaller ones, then is cut with ".." and, with no room for
  * even three characters, is not drawn. */
 void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e);
 
-/* top_bar_compute() against the live screen; also moves back/exit. */
+/* top_bar_compute() against the live screen; also moves back/power. */
 void top_bar_layout(TopBar *t);
 
 /* What a point lands on.  Any row top..bottom-1, including the part above
@@ -173,13 +173,13 @@ void top_bar_draw(Framebuffer *fb, TopBar *t);
 /* The ring rect for a target, inset so the ring stays inside the screen. */
 UiRect top_bar_ring_rect(const TopBarLayout *L, TbHit which);
 
-/* The keyboard-focus ring on one target (TB_BACK, TB_NET, TB_BT, TB_MSG or TB_EXIT) in the
+/* The keyboard-focus ring on one target (TB_BACK, TB_NET, TB_BT, TB_MSG or TB_POWER) in the
  * bar's own corner radius; nothing for TB_NONE or a target the bar lacks.
  * The one drawer: callers pick the target, never the look. */
 void top_bar_draw_focus(Framebuffer *fb, const TopBarLayout *L, TbHit which);
 
-/* The rectangle a back/exit button is drawn in: its hit target inset by
- * TOP_BAR_BTN_INSET on every side (pure; `which` is TB_BACK or TB_EXIT, else
+/* The rectangle a back/power button is drawn in: its hit target inset by
+ * TOP_BAR_BTN_INSET on every side (pure; `which` is TB_BACK or TB_POWER, else
  * all zero).  top_bar_hit() still answers for the whole target. */
 UiRect top_bar_button_draw_rect(const TopBarLayout *L, TbHit which);
 
@@ -211,7 +211,7 @@ bool top_bar_mark_present(Framebuffer *fb, TopBar *t, int i, bool ring);
  * Touch: a press and its release on the SAME target act.  top_bar_press_step()
  * is the pure rule (press = where the finger went down, kept in *press); it
  * returns the target to act on at a release over the one pressed (TB_BACK,
- * TB_NET, TB_MSG or TB_EXIT), else TB_NONE, and clears.  A quick tap delivers press and
+ * TB_NET, TB_MSG or TB_POWER), else TB_NONE, and clears.  A quick tap delivers press and
  * release in one call and works.  top_bar_touch() keeps *press in TopBar.press
  * and uses the live layout; call it once per frame with that frame's TouchState. */
 TbHit top_bar_press_step(TbHit *press, const TopBarLayout *L, bool pressed, bool released, int x, int y);
@@ -220,11 +220,11 @@ TbHit top_bar_touch(TopBar *t, const TouchState *ts);
  * true when the right-hand text changed (redraw, or top_bar_info_present). */
 bool top_bar_tick(TopBar *t, uint32_t now_ms);
 /* Add a target as a button of a ui_zone, by its ring rect, under the caller's `id`.
- * False, nothing added, for a target the bar lacks (no back/exit/message/mark) or a full zone. */
+ * False, nothing added, for a target the bar lacks (no back/power/message/mark) or a full zone. */
 bool top_bar_zone_add(UiZone *z, const TopBar *t, TbHit which, int id);
-/* The bar's back (id 0) and exit X (id 1), as the screens with both use them. */
+/* The bar's back (id 0) and power button (id 1), as the screens with both use them. */
 void top_bar_zone_add_bar(UiZone *z, const TopBar *t);
-/* The point's target in the icon grid's terms: ICON_GRID_NAV_EXIT, _MSG, ICON_GRID_NAV_MARK(i), or -1 (icon_grid_touch). */
+/* The point's target in the icon grid's terms: ICON_GRID_NAV_BACK, _POWER, _MSG, ICON_GRID_NAV_MARK(i), or -1 (icon_grid_touch). */
 int  top_bar_grid_target(const TopBarLayout *L, int x, int y);
 /* Make the next top_bar_info_due() true (after a child process returned). */
 void top_bar_info_invalidate(TopBar *t);

@@ -269,6 +269,24 @@ void icon_draw_x(Framebuffer *fb, int x, int y, int size, uint32_t color) {
     }
 }
 
+/* The power glyph: a ring open at the top with a vertical bar through the gap. */
+void icon_draw_power(Framebuffer *fb, int x, int y, int size, uint32_t color) {
+    int r = size / 2;                       /* outer radius */
+    int th = size / 7;                      /* stroke */
+    if (th < 3) th = 3;
+    int ri = r - th;
+    int gap = th;                           /* half-width of the opening at the top */
+    for (int dy = -r; dy <= r; dy++) {
+        for (int dx = -r; dx <= r; dx++) {
+            int d2 = dx * dx + dy * dy;
+            if (d2 > r * r || d2 < ri * ri) continue;
+            if (dy < 0 && dx > -gap - 1 && dx < gap + 1) continue;
+            fb_draw_pixel(fb, x + dx, y + dy, color);
+        }
+    }
+    fb_fill_rect(fb, x - th / 2, y - r - th / 2, th, r + th / 2 + th, color);
+}
+
 // ============================================================================
 // BUTTON MANAGEMENT
 // ============================================================================

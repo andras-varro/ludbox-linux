@@ -270,42 +270,94 @@ int icon_grid_nav(const IconGrid *g, int count, int cur, UiDir d, bool fresh) {
     }
 }
 
+/* The bar's stops in `bar`, left to right: back, the marks in index order,
+ * message, power (unless NOPOWER).  Returns how many (stops[] holds MARKS_MAX + 3). */
+static int bar_stops(unsigned bar, int *stops) {
+    int n = 0;
+    if (bar & ICON_GRID_BAR_BACK) {
+        stops[n++] = ICON_GRID_NAV_BACK;
+    }
+    for (int i = 0; i < ICON_GRID_MARKS_MAX; i++) {
+        if (bar & ICON_GRID_BAR_MARK(i)) {
+            stops[n++] = ICON_GRID_NAV_MARK(i);
+        }
+    }
+    if (bar & ICON_GRID_BAR_MSG) {
+        stops[n++] = ICON_GRID_NAV_MSG;
+    }
+    if (!(bar & ICON_GRID_BAR_NOPOWER)) {
+        stops[n++] = ICON_GRID_NAV_POWER;
+    }
+    return n;
+}
+
+/* A stop's place in the bar, left to right (all stops, shown or not). */
+static int stop_rank(int stop) {
+    return stop == ICON_GRID_NAV_BACK ? 0
+         : stop == ICON_GRID_NAV_MSG  ? 1 + ICON_GRID_MARKS_MAX
+         : stop == ICON_GRID_NAV_POWER ? 2 + ICON_GRID_MARKS_MAX
+         : 1 + ICON_GRID_MARK_OF(stop);
+}
+
+int icon_grid_bar_resolve(int stop, unsigned bar) {
+    int stops[ICON_GRID_MARKS_MAX + 3];
+    int n = bar_stops(bar, stops);
+    if (n == 0) {
+        return stop;
+    }
+    int best = 0, bd = 1000, r = stop_rank(stop);
+    for (int i = 0; i < n; i++) {
+        int d = stop_rank(stops[i]) - r;
+        if (d == 0) {
+            return stop;
+        }
+        int ad = d < 0 ? -d : d;
+        if (ad < bd || (ad == bd && d > 0)) {       /* the nearer; a tie goes right */
+            bd = ad;
+            best = i;
+        }
+    }
+    return stops[best];
+}
+
+/* Where the bar is entered with no better idea: the power button, else its first stop (back). */
+static int bar_default(unsigned bar) {
+    int stops[ICON_GRID_MARKS_MAX + 3];
+    int n = bar_stops(bar, stops);
+    return n == 0 || stops[n - 1] == ICON_GRID_NAV_POWER ? ICON_GRID_NAV_POWER : stops[0];
+}
+
 /* The tile the bar hands back to: the one Up/pane-switch left from when it is on
- * `page`, else the page's first; ICON_GRID_NAV_EXIT when the grid is empty. */
-static int grid_return(const IconGrid *g, int count, int page, int from) {
+ * `page`, else the page's first; the bar's default stop when the grid is empty. */
+static int grid_return(const IconGrid *g, int count, int page, int from, unsigned bar) {
     int base = page * g->per_page;
-    if (count <= 0) return ICON_GRID_NAV_EXIT;
+    if (count <= 0) return bar_default(bar);
     if (from >= base && from < base + g->per_page && from < count) return from;
     return base < count ? base : count - 1;
 }
 
 /* The bar is a pane of its own (icon_grid_focus_frame switches to it): arrows
  * inside the grid never leave it, Up from the top row stays.  The bar stops,
- * left to right: the marks in index order, message, X. */
-int icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
-                       int *from, UiDir d, unsigned bar, bool fresh) {
+ * left to right: back, the marks in index order, message, power. */
+int icon_grid_nav_bar(const IconGrid *g, int count, int page, int cur,
+                      int *from, UiDir d, unsigned bar, bool fresh) {
     if (cur < -1) {
-        int stops[ICON_GRID_MARKS_MAX + 2], n = 0, at = 0;
-        for (int i = 0; i < ICON_GRID_MARKS_MAX; i++) {
-            if (bar & ICON_GRID_BAR_MARK(i)) {
-                stops[n++] = ICON_GRID_NAV_MARK(i);
-            }
+        int stops[ICON_GRID_MARKS_MAX + 3], at = 0;
+        int n = bar_stops(bar, stops);
+        if (n == 0) {
+            return cur;
         }
-        if (bar & ICON_GRID_BAR_MSG) {
-            stops[n++] = ICON_GRID_NAV_MSG;
-        }
-        stops[n++] = ICON_GRID_NAV_EXIT;
-        while (at < n - 1 && stops[at] != cur) {    /* a stop that went: the X */
+        cur = icon_grid_bar_resolve(cur, bar);       /* a stop that went: the nearest */
+        while (at < n - 1 && stops[at] != cur) {
             at++;
         }
-        cur = stops[at];
         if (d == UI_DIR_LEFT) {
             return at > 0 ? stops[at - 1] : cur;
         }
         if (d == UI_DIR_RIGHT) {
             return at < n - 1 ? stops[at + 1] : cur;
         }
-        return d == UI_DIR_DOWN && fresh ? grid_return(g, count, page, *from) : cur;
+        return d == UI_DIR_DOWN && fresh ? grid_return(g, count, page, *from, bar) : cur;
     }
     int base = page * g->per_page;
     if (d == UI_DIR_UP && cur >= base && cur < base + g->cols) return cur;
@@ -317,7 +369,7 @@ int icon_grid_nav_exit(const IconGrid *g, int count, int page, int cur,
 void icon_grid_focus_init(IconGridFocus *f) {
     f->sel = -1;
     f->shown = false;
-    f->exit_from = -1;
+    f->bar_from = -1;
 }
 
 int icon_grid_focus_dir(bool up, bool down, bool left, bool right) {
@@ -326,9 +378,9 @@ int icon_grid_focus_dir(bool up, bool down, bool left, bool right) {
 }
 
 /* The shown page's tile in the selection's slot, clamped to what the page
- * holds; the X when there are no tiles. */
-static int focus_anchor(const IconGrid *g, int count, int page, int slot) {
-    if (count <= 0) return ICON_GRID_NAV_EXIT;
+ * holds; the bar's default stop when there are no tiles. */
+static int focus_anchor(const IconGrid *g, int count, int page, int slot, unsigned bar) {
+    if (count <= 0) return bar_default(bar);
     int base = page * g->per_page;
     int idx = base + (slot > 0 ? slot : 0);
     return idx < count ? idx : count - 1;
@@ -344,17 +396,14 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
 
     if (touch_press) f->shown = false;
 
-    /* A bar stop went while selected: the X, ring state kept. */
-    if ((f->sel == ICON_GRID_NAV_MSG && !(bar & ICON_GRID_BAR_MSG)) ||
-        (ICON_GRID_IS_NAV_MARK(f->sel) && !(bar & ICON_GRID_BAR_MARK(ICON_GRID_NAV_MARK(0) - f->sel)))) {
-        f->sel = ICON_GRID_NAV_EXIT;
-    }
+    /* A bar stop went while selected: the nearest one left, ring state kept. */
+    if (f->sel < -1) f->sel = icon_grid_bar_resolve(f->sel, bar);
 
     /* The page invariant: a list that shrank, then a page flipped under the
      * selection. */
     if (f->sel >= count) f->sel = count > 0 ? count - 1 : -1;
     if (f->sel >= 0 && f->sel / g->per_page != *page)
-        f->sel = focus_anchor(g, count, *page, f->sel % g->per_page);
+        f->sel = focus_anchor(g, count, *page, f->sel % g->per_page, bar);
 
     bool seen = f->shown;
 
@@ -363,11 +412,11 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
     bool in_bar = f->sel < -1;
     if (pane != 0 || (back && in_bar && f->shown)) {
         if (in_bar) {
-            f->sel = grid_return(g, count, *page, f->exit_from);
+            f->sel = grid_return(g, count, *page, f->bar_from, bar);
             if (f->sel >= 0) *page = f->sel / g->per_page;
         } else if (pane != 0) {
-            if (f->sel >= 0) f->exit_from = f->sel;
-            f->sel = ICON_GRID_NAV_EXIT;
+            if (f->sel >= 0) f->bar_from = f->sel;
+            f->sel = bar_default(bar);
         }
         f->shown = true;
         return -1;
@@ -376,12 +425,12 @@ int icon_grid_focus_frame(const IconGrid *g, int count, int *page,
     if (dir >= 0 || enter) {
         if (!f->shown) {
             f->shown = true;
-            if (f->sel == -1) f->sel = focus_anchor(g, count, *page, 0);
+            if (f->sel == -1) f->sel = focus_anchor(g, count, *page, 0, bar);
         } else if (dir >= 0) {
-            if (f->sel == -1) f->sel = focus_anchor(g, count, *page, 0);
-            int next = icon_grid_nav_exit(g, count, *page, f->sel,
-                                          &f->exit_from, (UiDir)dir, bar, fresh);
-            if (next < count) {           /* Down from the X with no tiles stays */
+            if (f->sel == -1) f->sel = focus_anchor(g, count, *page, 0, bar);
+            int next = icon_grid_nav_bar(g, count, *page, f->sel,
+                                          &f->bar_from, (UiDir)dir, bar, fresh);
+            if (next < count) {           /* Down from the bar with no tiles stays */
                 f->sel = next;
                 if (next >= 0) *page = next / g->per_page;
             }

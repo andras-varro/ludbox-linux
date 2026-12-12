@@ -238,6 +238,7 @@ void icon_draw_hamburger(Framebuffer *fb, int x, int y, int size, uint32_t color
 
 // Draw X icon (two diagonal lines)
 void icon_draw_x(Framebuffer *fb, int x, int y, int size, uint32_t color);
+void icon_draw_power(Framebuffer *fb, int x, int y, int size, uint32_t color);
 
 // ============================================================================
 // TIME UTILITIES
