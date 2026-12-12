@@ -106,7 +106,8 @@ TC_CXX="$TC-g++ $ARMFLAGS"
 # Sub-engines are NOT turned on by --enable-engine=<parent> (e.g. sci without SCI32); they are named per level below.
 # 0 = base (8 original engines only)
 # 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction; subengines sci32, agos2)
-# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen)
+# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen, madsv2; startrek)
+# (glk is NOT here: it needs "16bit", and the arca backend is not on configure's 16bit list, so configure drops it with "unmet dependencies: 16bit color".)
 # 3 = + highres/16bit engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, bladerunner, pegasus, freescape, mtropolis, trecision, adl, vcruise)
 # 4 = + built-in feature engines (hdb, mohawk, ultima, twine, grim)
 # 5 = + cross-compiled lib engines (requires building additional libs)
@@ -531,6 +532,7 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=illusions"
         ENGINES="$ENGINES --enable-engine=lol --enable-engine=eob --enable-engine=ihnm"
         ENGINES="$ENGINES --enable-engine=mm1 --enable-engine=xeen"
+        ENGINES="$ENGINES --enable-engine=madsv2 --enable-engine=startrek"
     fi
 
     if [ "$ENGINE_BATCH" -ge 3 ]; then
