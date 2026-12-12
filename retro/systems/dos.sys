@@ -3,3 +3,4 @@ name=DOS
 core=dosbox_pure_libretro.so
 exts=zip,dosz,exe,com,bat,iso,chd,cue,ins,img,ima,vhd,jrc,m3u,m3u8,conf
 video=overlay
+opts=dosbox_pure_menu_time=0
