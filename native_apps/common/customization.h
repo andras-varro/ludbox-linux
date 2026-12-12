@@ -23,7 +23,7 @@
  * title at scale 3, then 2, then 1, and DROPS it when scale 1 does not fit
  * (common/top_bar.c); one glyph is 6 px at scale 1, so 24 characters are 144 px
  * at scale 1 and 288 px at scale 2, inside the room left on an 800 px bar after
- * the exit X (55 px), the CPU/clock block (about 220 px) and padding.  The bar
+ * the power button (55 px), the CPU/clock block (about 220 px) and padding.  The bar
  * shrinks the text rather than clipping it. */
 #define CUSTOM_TITLE_MAX   24
 

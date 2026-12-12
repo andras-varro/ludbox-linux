@@ -1078,7 +1078,7 @@ int main(int argc, char **argv)
     if (dev_open(&dev) < 0) { fprintf(stderr, "retro_picker: cannot open framebuffer %s\n", g_fb_dev); return 1; }
     loading_frame(&dev);
 
-    top_bar_init(&g_bar, false, true);
+    top_bar_init(&g_bar, true, false);
     g_bar.title_color = COLOR_WHITE;
     g_bar.title_cut = true;
     LvSource gs = { game_count, game_row, NULL };
@@ -1201,7 +1201,7 @@ int main(int argc, char **argv)
                 static int s_press;                 /* search_hit() at the press, acted on at the release */
                 if (ts.pressed) { s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
                 if (ts.released) {
-                    if (bar_hit == TB_EXIT) quit = true;
+                    if (bar_hit == TB_BACK) quit = true;
                     int sh = search_hit(ts.x, ts.y);
                     if (!quit && s_press && s_press == sh) {
                         if (sh == 2) { g_query[0] = 0; query_changed(); redraw = true; }

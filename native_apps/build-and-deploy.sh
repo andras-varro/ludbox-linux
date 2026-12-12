@@ -350,7 +350,7 @@ $CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEP
 step "28/40" "theremin"
 $CC "${WARN[@]}" -O2 -I. \
   theremin/theremin.c \
-  "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/logger.o build/ppm.o \
+  "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/logger.o build/ppm.o build/top_bar.o build/icon_grid.o build/ui_focus.o build/ui_zone.o control_panel/cpu_load.c common/status_line.c \
   -o build/theremin -lm "${AUDIO_LIBS[@]}"
 
 # Owns the calibration wizard (Touch tab), which is why it links CALIB_OBJ.

@@ -2114,9 +2114,14 @@ static void on_back(JfApp *app, JfCmds *out)
         return;
     }
     if (app->nav_n == 0) {
-        /* BACK on the home screen is B / Start / Esc: never a direct exit, so a repeated press cannot leave by accident.
-         * It always asks, playing or not; the dialog's own BACK cancels (the confirm is dropped before this runs). */
-        app->confirm = JF_CONFIRM_QUIT;
+        /* BACK on the home screen leaves the app, however it was pressed (the bar arrow, Esc, B, Start): leaving stops the
+         * music, so while it plays (or loads) ask first; anything else leaves at once.  The dialog's own BACK cancels. */
+        if (app->play_state == JF_PLAY_PLAYING || app->play_state == JF_PLAY_FETCHING) {
+            app->confirm = JF_CONFIRM_QUIT;
+            return;
+        }
+        emit(out, JF_CMD_STOP);
+        emit(out, JF_CMD_EXIT);
         return;
     }
     if (app->mix.phase == JF_MIX_INDEX || app->mix.phase == JF_MIX_POOL) {   /* BACK cancels the run, a second one leaves */
@@ -2212,15 +2217,6 @@ void jf_step(JfApp *app, const JfEvent *ev, JfCmds *out)
         goto done;
     case JF_EV_TRACK_ENDED:    on_track_ended(app, ev->played_ms, out); goto done;
     case JF_EV_START:          on_start(app, &ev->login, out); goto done;
-    case JF_EV_QUIT:
-        /* Leaving stops the music: while it plays (or loads) ask first; anything else leaves at once. */
-        if (app->play_state == JF_PLAY_PLAYING || app->play_state == JF_PLAY_FETCHING) {
-            app->confirm = JF_CONFIRM_QUIT;
-            goto done;
-        }
-        emit(out, JF_CMD_STOP);
-        emit(out, JF_CMD_EXIT);
-        goto done;
     default: break;
     }
 

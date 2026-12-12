@@ -27,7 +27,7 @@
 /* zone numbers: the bar is always 0, the screen's main widgets 1, then the button rows */
 enum { Z_BAR = 0, Z_MAIN, Z_B2, Z_B3, Z_N };
 /* action ids of the main zones */
-enum { A_SIGNIN = 3, A_EXIT = 4, A_REUSE = 5, A_SEARCH = 6, A_AUDIO = 0, A_SUB = 1, A_PLAY = 0, A_FROM = 1, A_CAST = 2, A_SIMILAR = 3 };
+enum { A_SIGNIN = 3, A_REUSE = 5, A_SEARCH = 6, A_AUDIO = 0, A_SUB = 1, A_PLAY = 0, A_FROM = 1, A_CAST = 2, A_SIMILAR = 3 };
 
 static bool in_rect(UiRect r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 static void zone_add(UiZone *z, UiRect r, int id) { if (z->n < UZ_BUTTONS) { z->r[z->n] = r; z->id[z->n] = id; z->n++; } }
@@ -208,7 +208,7 @@ void jv_ui_init(JvUi *ui, Framebuffer *fb, TouchInput *touch, GamepadManager *gm
     JvExtents e;
     jv_ui_extents_live(&e);
     jv_ui_layout(&ui->L, &e);
-    top_bar_init(&ui->bar, true, true);
+    top_bar_init(&ui->bar, true, false);
     ui->bar.title = JF_APP_TITLE;
     ui->bar.title_color = COLOR_WHITE;
     ui->bar.title_cut = true;
@@ -298,13 +298,12 @@ static int build_zones(JvUi *ui, UiZone z[UZ_ZONES])
     const JvCore *c = ui->core;
     const JvLayout *L = &ui->L;
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add_bar(&z[Z_BAR], &ui->bar);
+    top_bar_zone_add(&z[Z_BAR], &ui->bar, TB_BACK, 0);
     switch (c->screen) {
     case JV_SCR_SIGNIN:
         for (int i = 0; i < JV_UI_FIELDS; i++) zone_add(&z[Z_MAIN], L->field[i], i);
         if (signin_can(ui)) zone_add(&z[Z_B2], L->signin, A_SIGNIN);
         if (c->reuse_available) zone_add(&z[Z_B2], L->reuse, A_REUSE);
-        zone_add(&z[Z_B2], L->signexit, A_EXIT);
         break;
     case JV_SCR_HOME: {
         int ids[JV_UI_TILES], n = home_tiles(c, ids);
@@ -354,8 +353,7 @@ static void begin_screen(JvUi *ui)
     bool shown = ui->zf.shown;
     uz_begin_cycle(&ui->zf, Z_MAIN);
     ui->zf.shown = shown;
-    ui->bar.has_back = c->screen != JV_SCR_SIGNIN && c->screen != JV_SCR_HOME;
-    ui->bar.has_exit = true;
+    ui->bar.has_back = true;   /* every screen: back is up one level, and on the top page it leaves the app */
     top_bar_layout(&ui->bar);
     ui->press_zone = ui->press_id = -1;
     if (is_grid(c)) { grid_setup(ui); ui->tg.active = true; }
@@ -435,7 +433,7 @@ static void do_search(JvUi *ui, Pointer *ptr, JvEvent *out, int *n, int max)
 static void act(JvUi *ui, int zone, int id, Pointer *ptr, JvEvent *out, int *n, int max)
 {
     const JvCore *c = ui->core;
-    if (zone == Z_BAR) { emit(out, n, max, id == 0 ? JV_EV_BACK : JV_EV_QUIT); return; }
+    if (zone == Z_BAR) { emit(out, n, max, JV_EV_BACK); return; }
     switch (c->screen) {
     case JV_SCR_SIGNIN:
         if (zone == Z_MAIN) edit_field(ui, ptr, id);
@@ -448,7 +446,6 @@ static void act(JvUi *ui, int zone, int id, Pointer *ptr, JvEvent *out, int *n, 
                 jf_wipe(ui->fields[2], sizeof ui->fields[2]);
             }
         } else if (id == A_REUSE) emit(out, n, max, JV_EV_REUSE_LOGIN);
-        else if (id == A_EXIT) emit(out, n, max, JV_EV_QUIT);
         break;
     case JV_SCR_HOME:
         if (id == A_SEARCH) do_search(ui, ptr, out, n, max);
@@ -591,9 +588,9 @@ static void p_keys(JvUi *ui, const InputState *in, uint32_t now, JvEvent *out, i
             p_focus_set(ui, f);
         }
         ui->bands_dirty = true;
-    } else if (bp(in, BTN_ID_PAUSE) || bp(in, BTN_ID_CANCEL) || bp(in, BTN_ID_BACK)) {   /* Esc / pad B: hide, else stop */
+    } else if (bp(in, BTN_ID_PAUSE) || bp(in, BTN_ID_CANCEL) || bp(in, BTN_ID_BACK)) {   /* Esc / pad B: hide the overlay, else exactly the "<": save the resume position and go back */
         if (ui->ov_shown) ov_hide(ui);
-        else emit(out, n, max, JV_EV_STOP);
+        else emit(out, n, max, JV_EV_BACK);
     }
     if (ui->ov_shown && (seek_l || seek_r || upd || cyc || bp(in, BTN_ID_ACTION) || bp(in, BTN_ID_JUMP))) ui->ov_last = now;
 }
@@ -719,7 +716,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     if (ts->pressed) {
         ui->press_zone = ui->press_id = -1;
         TbHit bp = ui->bar.press;
-        if (bp == TB_BACK || bp == TB_EXIT) { ui->press_zone = Z_BAR; ui->press_id = bp == TB_BACK ? 0 : 1; }
+        if (bp == TB_BACK) { ui->press_zone = Z_BAR; ui->press_id = 0; }
         else for (int zi = Z_MAIN; zi < Z_N && ui->press_zone < 0; zi++) if (!(zi == Z_MAIN && is_grid(c)))   /* the TileGrid hit-tests its own touch */
             for (int b = 0; b < z[zi].n; b++) if (in_rect(z[zi].r[b], ts->x, ts->y)) { ui->press_zone = zi; ui->press_id = z[zi].id[b]; break; }
     }
@@ -727,7 +724,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         int pz = ui->press_zone, pid = ui->press_id;
         ui->press_zone = ui->press_id = -1;
         bool hit = false;
-        if (pz == Z_BAR) hit = bar_hit == (pid == 0 ? TB_BACK : TB_EXIT);
+        if (pz == Z_BAR) hit = bar_hit == TB_BACK;
         else if (pz >= Z_MAIN) for (int b = 0; b < z[pz].n; b++) if (z[pz].id[b] == pid && in_rect(z[pz].r[b], ts->x, ts->y)) hit = true;
         if (hit) { act(ui, pz, pid, ptr, out, &n, max); return n; }
     }
@@ -756,7 +753,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         if (ev == TG_EV_ACTIVATE && ui->tg.cursor >= 0) {
             int k = emit(out, &n, max, JV_EV_ACTIVATE);
             if (k >= 0) out[k].i = ui->tg.cursor;
-        } else if (ev == TG_EV_EDGE && ui->tg.edge == UI_DIR_UP && (ui->bar.has_back || ui->bar.has_exit)) {
+        } else if (ev == TG_EV_EDGE && ui->tg.edge == UI_DIR_UP && ui->bar.has_back) {
             build_zones(ui, z);
             uz_focus(&ui->zf, z, Z_N, Z_BAR, 0);
             ui->zf.shown = true;
@@ -767,7 +764,7 @@ int jv_ui_input(JvUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     UzOut zo;
     uz_input(&ui->zf, z, Z_N, zin, ts->pressed, &zo);
     if (zo.moved) ui->dirty = true;
-    if (zo.back && c->screen != JV_SCR_HOME && c->screen != JV_SCR_SIGNIN) emit(out, &n, max, JV_EV_BACK);
+    if (zo.back) emit(out, &n, max, JV_EV_BACK);
 
     if (lv_screen(c)) {
         lv_focus_look(&ui->lv, ui->zf.zone == Z_MAIN, ui->zf.shown);
@@ -971,7 +968,7 @@ void jv_ui_draw(JvUi *ui)
     if (c->screen == JV_SCR_PLAYER) title = "PLAYER";
     ui->bar.title = title;
     top_bar_draw(fb, &ui->bar);
-    if (ui->zf.shown && ui->zf.zone == Z_BAR && !c->overlay) top_bar_draw_focus(fb, &ui->bar.L, ui->zf.id == 0 ? TB_BACK : TB_EXIT);
+    if (ui->zf.shown && ui->zf.zone == Z_BAR && !c->overlay) top_bar_draw_focus(fb, &ui->bar.L, TB_BACK);
     draw_banner(ui);
     ui->rowtxt_i = 0;
     switch (c->screen) {
@@ -986,7 +983,6 @@ void jv_ui_draw(JvUi *ui)
         }
         if (signin_can(ui)) draw_btn(ui, L->signin, "SIGN IN", 3, BTN_BG);
         if (c->reuse_available) draw_btn(ui, L->reuse, "REUSE SAVED LOGIN", 2, BTN_BG);
-        draw_btn(ui, L->signexit, "EXIT", 3, RED_BG);
         break;
     }
     case JV_SCR_HOME: {

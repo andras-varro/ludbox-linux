@@ -298,8 +298,8 @@ With a game pad or keyboard, the D-pad, stick or arrow keys move the focus, **A*
 
 | Button | Action |
 |--------|--------|
-| **BACK** | Return to VNC session without changes |
-| **EXIT TO LAUNCHER** | Quit VNC client, return to app launcher |
+| **BACK** | Save any edits quietly, return to where Settings was opened from |
+| **LEAVE VNC** | Save any edits quietly, quit VNC client, return to app launcher |
 | **SAVE & RECONNECT** | Save settings to config file, reconnect to server |
 
 Changes saved via "Save & Reconnect" are written to the config file

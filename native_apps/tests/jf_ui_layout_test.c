@@ -77,7 +77,7 @@ static void run(int inset_t, int inset_b, int inset_l, int inset_r)
         for (int j = i + 1; j < JF_UI_ROW4; j++) CHECK(disjoint(L.row4[i], L.row4[j]), "C: row4 %d/%d overlap", i, j);
     }
     for (int i = 0; i < JF_UI_FIELDS; i++) press[n++] = L.field[i];
-    press[n++] = L.signin; press[n++] = L.signexit;
+    press[n++] = L.signin;
     for (int i = 0; i < JF_UI_ABAR; i++) press[n++] = L.abar[i];
     for (int i = 0; i < JF_UI_NP; i++) press[n++] = L.np[i];
     for (int i = 0; i < JF_UI_MINI; i++) press[n++] = L.mini_btn[i];
@@ -1475,7 +1475,7 @@ static void zone_stack_browse(void)
 
 /* Y  now playing and settings on ui_zone: now playing has three panes (bar / seek slider / ten buttons) and starts on the buttons;
  * Left / Right move focus inside the row and never send the volume, Tab goes on to the bar (ACTION there is BACK), a touch
- * hides the ring; settings: Up at row 0 stays in the list, Shift+Tab reaches the bar, Right BACK -> EXIT, Tab returns to the list
+ * hides the ring; settings: Up at row 0 stays in the list, Shift+Tab reaches the bar, Right stays on BACK, Tab returns to the list
  * with the cursor unmoved.  The portrait two-row walk is spatial inside ui_zone (ui_zone_test); the layout here is landscape. */
 static void zone_np_settings(void)
 {
@@ -1508,10 +1508,10 @@ static void zone_np_settings(void)
     k = feed_btn(&ui, BTN_ID_ACTION, t += 1000, ev, MINI_MAX);
     CHECK(has_event(ev, k, JF_EV_BACK), "Y: ACTION on the bar's BACK did not send BACK");
     k = feed_btn(&ui, BTN_ID_RIGHT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.zone == 0 && ui.zf.id == 1 && !has_event(ev, k, JF_EV_VOL_UP),
-          "Y: Right on the bar was not BACK -> EXIT (zone %d id %d, or it sent VOL+)", ui.zf.zone, ui.zf.id);
+    CHECK(ui.zf.zone == 0 && ui.zf.id == 0 && !has_event(ev, k, JF_EV_VOL_UP),
+          "Y: Right on the bar (BACK only) moved off it (zone %d id %d, or it sent VOL+)", ui.zf.zone, ui.zf.id);
     k = feed_btn(&ui, BTN_ID_LEFT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.id == 0 && !has_event(ev, k, JF_EV_VOL_DOWN), "Y: Left on the bar was not EXIT -> BACK (id %d)", ui.zf.id);
+    CHECK(ui.zf.id == 0 && !has_event(ev, k, JF_EV_VOL_DOWN), "Y: Left on the bar (BACK only) moved off it (id %d)", ui.zf.id);
     feed_btn(&ui, BTN_ID_DOWN, t += 1000, ev, MINI_MAX);
     CHECK(ui.zf.zone == 0 && ui.zf.id == 0, "Y: Down on the bar left the pane (zone %d id %d)", ui.zf.zone, ui.zf.id);
     feed_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
@@ -1531,15 +1531,15 @@ static void zone_np_settings(void)
     feed_shift_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
     CHECK(ui.zf.zone == 0 && ui.zf.id == 0, "Y: settings Shift+Tab gave zone %d id %d, want the bar's BACK", ui.zf.zone, ui.zf.id);
     feed_btn(&ui, BTN_ID_RIGHT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.zone == 0 && ui.zf.id == 1, "Y: settings Right on the bar gave id %d, want EXIT (1)", ui.zf.id);
+    CHECK(ui.zf.zone == 0 && ui.zf.id == 0, "Y: settings Right on the bar gave id %d, want BACK (0), the only button", ui.zf.id);
     feed_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
     CHECK(ui.zf.zone == 1 && ui.lv.cursor == cur, "Y: settings Tab from the bar gave zone %d, cursor %d -> %d", ui.zf.zone, cur, ui.lv.cursor);
     jf_ui_free(&ui);
 }
 
 /* Z  sign-in on ui_zone: three panes (bar / fields / buttons) cycled by Tab and Shift+Tab; with the server or user empty SIGN IN
- * (id 3) is absent, so the button pane holds EXIT (4) alone; filled, the pane starts on SIGN IN and ACTION sends SIGNIN; the
- * bar's ACTION quits; a touch hides the ring. */
+ * (id 3) is absent, so there is no button pane; filled, the pane starts on SIGN IN and ACTION sends SIGNIN; the
+ * bar's ACTION sends BACK, which leaves; a touch hides the ring. */
 static void zone_signin(void)
 {
     static Framebuffer fb;
@@ -1554,12 +1554,7 @@ static void zone_signin(void)
     uint32_t t = 2000;
     CHECK(ui.zf.zone == 1, "Z: sign-in did not start on the fields (zone %d)", ui.zf.zone);
     feed_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.zone == 2 && ui.zf.id == 4, "Z: with the user empty Tab from the fields gave zone %d id %d, want the buttons, EXIT (4)", ui.zf.zone, ui.zf.id);
-    feed_btn(&ui, BTN_ID_RIGHT, t += 1000, ev, MINI_MAX);
-    feed_btn(&ui, BTN_ID_LEFT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.zone == 2 && ui.zf.id == 4, "Z: with the user empty the button pane landed on id %d (the absent SIGN IN is 3)", ui.zf.id);
-    feed_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
-    CHECK(ui.zf.zone == 0, "Z: Tab from the buttons did not wrap to the bar (zone %d)", ui.zf.zone);
+    CHECK(ui.zf.zone == 0, "Z: with the user empty (no buttons) Tab from the fields gave zone %d, want the bar", ui.zf.zone);
     feed_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
     CHECK(ui.zf.zone == 1, "Z: Tab from the bar did not reach the fields (zone %d)", ui.zf.zone);
     feed_shift_btn(&ui, BTN_ID_NEXT, t += 1000, ev, MINI_MAX);
@@ -1584,7 +1579,7 @@ static void zone_signin(void)
     CHECK(ui.zf.zone == 0, "Z: Tab from SIGN IN did not reach the bar (zone %d)", ui.zf.zone);
     if (ui.zf.zone == 0) {
         k = feed_btn(&ui, BTN_ID_ACTION, t += 1000, ev, MINI_MAX);
-        CHECK(has_event(ev, k, JF_EV_QUIT), "Z: ACTION on the bar's EXIT did not quit");
+        CHECK(has_event(ev, k, JF_EV_BACK), "Z: ACTION on the bar's back did not send BACK (leave)");
     }
     CHECK(ui.zf.shown, "Z: a pad press did not show the ring");
     feed(&ui, 1, 240, true, true, false, t += 1000, ev, MINI_MAX);
@@ -1643,9 +1638,9 @@ static void pad_reach(void)
     jf_ui_init(&ui, &fb, &touch, NULL, &app);
     feed(&ui, 0, 0, false, false, false, 1000, ev, MINI_MAX);
     n = feed_btn(&ui, BTN_ID_BACK, t += 1000, ev, MINI_MAX);
-    CHECK(!has_event(ev, n, JF_EV_QUIT), "P: BACK on sign-in quit the app");
+    CHECK(has_event(ev, n, JF_EV_BACK), "P: BACK on sign-in did not ask to leave");
     n = feed_btn(&ui, BTN_ID_PAUSE, t += 1000, ev, MINI_MAX);
-    CHECK(!has_event(ev, n, JF_EV_QUIT), "P: Start on sign-in quit the app");
+    CHECK(has_event(ev, n, JF_EV_BACK), "P: Start on sign-in did not ask to leave");
     jf_ui_free(&ui);
 
     tk_setup(&app, JF_SCR_TRACKS, false);

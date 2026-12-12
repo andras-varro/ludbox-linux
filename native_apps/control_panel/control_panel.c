@@ -193,7 +193,7 @@ CpCaps cp_caps(void) {
 
 /* â”€â”€ UI Elements â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 
-static TopBar bar;              /* the shared top bar: BACK on a page, the exit X on home */
+static TopBar bar;              /* the shared top bar: BACK on every view */
 /* A hidden mark has no sockets and no polling: apply the switches in cfg to this
  * panel's own bar at once (the launcher re-reads them when it restarts). */
 void cp_topbar_sync(const Config *cfg) {
@@ -351,14 +351,12 @@ static TpExt pick_ext(void) {
     return te;
 }
 
-/* The bar's content follows the view: BACK on a page, the exit X on the home
- * grid.  BACK sits on the left, where the full-screen testers keep theirs: the
- * top-right corner is the home grid's exit X, and a double tap there must not
- * both leave the page and quit.  Both are full-bar-height targets
- * (common/top_bar.h).  Re-run after any fb_set_bezel(), by rebuild_ui(). */
+/* The bar is BACK on every view (a page goes home, home leaves); no power button.
+ * Re-run after any fb_set_bezel(), by rebuild_ui(). */
 static void bar_configure(const CpPage *page) {
-    bar.has_back = page != NULL;
-    bar.has_exit = page == NULL;
+    (void)page;                      /* back on every view: a page goes home, home leaves */
+    bar.has_back = true;
+    bar.has_power = false;
     bar.title_extra = 0;
     top_bar_layout(&bar);
 }
@@ -428,12 +426,23 @@ static void set_view(AppState *state, const CpPage *page) {
     }
     state->page = page;
     bar.press = TB_NONE;
-    bar_configure(page);       /* BACK on a page, the exit X on home */
+    bar_configure(page);
     state->page_fullscreen = false;
     if (page && page != prev_page) {
         if (page->enter) page->enter();
         state->page_dirty = true;
     }
+}
+
+/* BACK from a page, however asked (the bar, Esc, the pad's B): one level up.
+ * A page with a sub-view open closes it and stays (cp_page.h CpPage.back);
+ * only a page at its own top goes home.  The one place that decides. */
+static void page_back(AppState *state) {
+    if (state->page && state->page->back && state->page->back()) {
+        state->page_dirty = true;
+        return;
+    }
+    set_view(state, NULL);
 }
 
 /* True when it changed the view. */
@@ -454,7 +463,7 @@ static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching
         return true;
     }
     if (button_update(&bar.back, tx, ty, touching, now)) {
-        set_view(state, NULL);
+        page_back(state);
         return true;
     }
     return false;
@@ -512,7 +521,7 @@ static void draw_home(Framebuffer *fb, AppState *state) {
 static void handle_home_input(AppState *state, const TouchState *ts) {
     int r = icon_grid_touch(&home_touch, &home_grid, HOME_PAGE_COUNT, &state->home_page, ts,
                             top_bar_grid_target(&bar.L, ts->x, ts->y));
-    if (r == ICON_GRID_NAV_EXIT) { running = false; return; }
+    if (r == ICON_GRID_NAV_BACK) { running = false; return; }
     if (ICON_GRID_IS_NAV_MARK(r)) {
         const CpPage *mp = mark_page(ICON_GRID_MARK_OF(r));
         if (mp) set_view(state, mp);
@@ -535,7 +544,7 @@ static void handle_home_input(AppState *state, const TouchState *ts) {
  * Home's ring and selection are the launcher's model (icon_grid_focus_frame);
  * the dialog's focus is the ModalDialog's own, highlighted from the moment it
  * opens.  Esc/Backspace: CANCEL on the dialog, BACK on a page, and on home
- * leave — the exit X's meaning, as the launcher's Esc is its X's. */
+ * leave — what BACK does on home.  A page with a sub-view open closes it first (page_back). */
 
 #define FOCUS_MAX 48
 
@@ -625,7 +634,7 @@ static void list_prepare(AppState *state, int *key_dir, bool *key_act) {
 }
 
 /* The rects that take a tap in the current view, and the view's identity.
- * Home: the tiles of the shown page (n_tiles of them), the exit X, the network
+ * Home: the tiles of the shown page (n_tiles of them), BACK, the network
  * mark.  A page: BACK, the network mark (index 1, while net_live), the title
  * drop-down, the body. */
 static int focus_collect(AppState *state, UiRect *out, const void **ctx,
@@ -645,7 +654,7 @@ static int focus_collect(AppState *state, UiRect *out, const void **ctx,
             out[n++] = (UiRect){ x, y, home_grid.tile_w, home_grid.tile_h };
         }
         *n_tiles = n;
-        out[n++] = top_bar_ring_rect(&bar.L, TB_EXIT);
+        out[n++] = top_bar_ring_rect(&bar.L, TB_BACK);
         for (int mi = 0; mi < top_marks_n; mi++)
             if (mark_stop(mi)) out[n++] = top_bar_ring_rect(&bar.L, TB_MARK(mi));
     } else {
@@ -694,14 +703,14 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
          * page (handle_home_input lands it on the tile used), re-anchors it
          * to a page flipped by touch, and says what Enter activates. */
         home_focus.shown = focus_shown;
-        unsigned bar_stops = top_marks_stops(&bar);
+        unsigned bar_stops = top_marks_stops(&bar) | ICON_GRID_BAR_BACK | ICON_GRID_BAR_NOPOWER;
         int act = icon_grid_focus_frame(&home_grid, HOME_PAGE_COUNT,
                                         &state->home_page, &home_focus,
                                         real_press, dir, activate, bar_stops, pane, bar_back, fresh);
         focus_shown = home_focus.shown;
         n = focus_collect(state, r, &ctx, &n_tiles);   /* the page may move */
         int sel = home_focus.sel;
-        focus_idx = sel == ICON_GRID_NAV_EXIT ? n_tiles       /* the X, then the marks */
+        focus_idx = sel == ICON_GRID_NAV_BACK ? n_tiles        /* back, then the marks */
                   : ICON_GRID_IS_NAV_MARK(sel) ? n_tiles + 1 + marks_before(ICON_GRID_MARK_OF(sel), NULL)
                   : sel >= 0 ? sel - state->home_page * home_grid.per_page : -1;
         fire = act != -1;
@@ -771,7 +780,7 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
         /* Which of the bar's targets it is, for the ring: home's X and mark
          * follow the tiles, a page's BACK and mark lead. */
         bool on_page = state->page && ctx == state->page;
-        focus_bar = (ctx == &home_grid && focus_idx == n_tiles) ? TB_EXIT
+        focus_bar = (ctx == &home_grid && focus_idx == n_tiles) ? TB_BACK
                   : ctx == &home_grid ? mark_at(focus_idx, n_tiles + 1, NULL)
                   : (on_page && focus_idx == 0) ? TB_BACK
                   : on_page ? mark_at(focus_idx, 1, state->page)
@@ -1240,7 +1249,7 @@ int main(int argc, char *argv[]) {
         home_pages[i]->load(&state.cfg);
 
     uint32_t t_load = get_time_ms();
-    top_bar_init(&bar, false, true);   /* home first; set_view() follows the view */
+    top_bar_init(&bar, true, false);   /* back on every view; no power button */
     top_marks_attach(&bar);
     cp_topbar_sync(&state.cfg);
     top_marks_tick(&bar, get_time_ms());   /* the first reading */
@@ -1413,13 +1422,13 @@ int main(int argc, char *argv[]) {
         if (pick_swallow) { touching = false; tx = ty = 0; }
 
         /* Esc/Backspace: CANCEL on the dialog, BACK on a page, and on home
-         * leave, as the exit X does. */
+         * leave, as BACK does on home. */
         if (key_back && state.confirm_action != CONFIRM_NONE) {
             modal_dialog_hide(&confirm_dialog);
             confirm_on_ok = NULL;
             state.confirm_action = CONFIRM_NONE;
         } else if (key_back && state.page) {
-            set_view(&state, NULL);
+            page_back(&state);
         } else if (key_back) {
             running = false;
             continue;

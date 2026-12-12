@@ -43,11 +43,10 @@ void jv_ui_layout(JvLayout *L, const JvExtents *e)
 
     for (int i = 0; i < JV_UI_FIELDS; i++)
         L->field[i] = rect_of(sl, top + 4 + i * (FIELD_H + GAP), sw, FIELD_H);
-    int wb = (sw - 2 * GAP) / 3;
+    int wb = (sw - GAP) / 2;
     int by = top + 4 + JV_UI_FIELDS * (FIELD_H + GAP) + 8;
     L->signin = rect_of(sl, by, wb, FIELD_H);
     L->reuse = rect_of(sl + wb + GAP, by, wb, FIELD_H);
-    L->signexit = rect_of(sl + 2 * (wb + GAP), by, wb, FIELD_H);
 
     /* home: three columns, two rows over the list area */
     int tw = (sw - 2 * GAP) / 3, th = (e->safe_b - top - GAP) / 2;

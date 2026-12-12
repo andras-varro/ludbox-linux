@@ -84,7 +84,6 @@ static void run(const char *tag, const JvExtents *e)
     for (int i = 0; i < JV_UI_FIELDS; i++) add(&g, N_FIELD[i], L.field[i]);
     add(&g, "signin", L.signin);
     add(&g, "reuse", L.reuse);
-    add(&g, "signexit", L.signexit);
     group_flush(&g, e, tag);
 
     memset(&g, 0, sizeof g); g.screen = "home"; g.hit = true;

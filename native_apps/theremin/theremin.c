@@ -43,6 +43,7 @@
 #include "../common/hardware.h"
 #include "../common/common.h"
 #include "../common/logger.h"
+#include "../common/top_bar.h"
 
 static Logger logger;
 
@@ -50,7 +51,8 @@ static Logger logger;
 
 /* Play-area rectangle (all values adapt to portrait / landscape via runtime globals) */
 #define PAD_X      (SCREEN_SAFE_LEFT + 5)
-#define PAD_Y      (SCREEN_SAFE_TOP + 70)
+/* under the shared bar (back arrow + title) and the LOW / HIGH labels */
+#define PAD_Y      (SCREEN_SAFE_TOP + 70 > TOP_BAR_BOTTOM + 26 ? SCREEN_SAFE_TOP + 70 : TOP_BAR_BOTTOM + 26)
 #define PAD_W      (SCREEN_SAFE_WIDTH - 10)
 #define PAD_H      (SCREEN_SAFE_BOTTOM - PAD_Y - 100)
 
@@ -138,11 +140,6 @@ static void draw_stars(Framebuffer *fb, uint32_t t)
 
 static void draw_header(Framebuffer *fb)
 {
-    const char *title = "THEREMIN";
-    int tw = text_measure_width(title, 3);
-    fb_draw_text(fb, screen_base_width/2 - tw/2, SCREEN_SAFE_TOP + 8,
-                 title, RGB(255, 200, 80), 3);
-
     fb_draw_text(fb, PAD_X,                  PAD_Y - 18,
                  "< LOW",  RGB(100, 100, 255), 1);
     const char *rlab = "HIGH >";
@@ -270,13 +267,12 @@ int main(int argc, char *argv[])
     /* Audio.logger is gone: it was never read.  Streaming diagnostics go to
      * stderr from audio.c. */
 
-    /* Exit button — top-right */
-    Button exit_btn;
-    button_init_full(&exit_btn,
-                     SCREEN_SAFE_RIGHT - BTN_EXIT_WIDTH,
-                     SCREEN_SAFE_TOP + 5,
-                     BTN_EXIT_WIDTH, BTN_EXIT_HEIGHT,
-                     "", BTN_EXIT_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, 2);
+    /* The shared bar: a back arrow (leaves) and the title.  The app has no sub-state. */
+    TopBar bar;
+    top_bar_init(&bar, true, false);
+    bar.title = "THEREMIN";
+    bar.title_color = RGB(255, 200, 80);
+    bar.title_scale = 3;
 
     TapState tap      = { 0 };
     bool was_playing   = false;
@@ -289,12 +285,9 @@ int main(int argc, char *argv[])
         TouchState s   = touch_get_state(&touch);
         uint32_t   now = get_time_ms();
 
-        /* ── exit button (always checked) ── */
-        if (s.pressed) {
-            bool exit_touched = button_is_touched(&exit_btn, s.x, s.y);
-            if (button_check_press(&exit_btn, exit_touched, now))
-                running = false;
-        }
+        /* ── back arrow (a press and release on it leave) ── */
+        if (top_bar_touch(&bar, &s) == TB_BACK)
+            running = false;
 
         /* ── theremin logic ── */
         if (s.held && in_pad(s.x, s.y)) {
@@ -345,7 +338,7 @@ int main(int argc, char *argv[])
         draw_pad(&fb, &tap);
         draw_freq_bar(&fb, &tap);
         draw_info(&fb, &tap);
-        draw_exit_button(&fb, &exit_btn);
+        top_bar_draw(&fb, &bar);
         fb_swap(&fb);
 
         /* ⚠️ Service the continuous stream every frame, including after the finger

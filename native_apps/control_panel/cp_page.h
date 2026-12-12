@@ -119,6 +119,15 @@ typedef struct CpPage {
      * page and calls input() once with no touch when it closes, so the page reads the pick with tp_take().  The
      * panel closes nothing: the page does, in leave().  NULL = none. */
     TopPick *(*field)(void);
+
+    /* Optional.  The page holds a sub-view (a second screen or an overlay with
+     * its own CANCEL/DONE): the ONE hook the title bar's BACK, Esc and the
+     * pad's B ask before leaving the page.  If a sub-view is open, close it
+     * exactly as its own CANCEL (or DONE, when that only keeps what is already
+     * edited) would, one level up, and return true; the panel repaints and
+     * stays on the page.  Return false when the page is at its own top: the
+     * panel then goes home.  NULL = the page has no sub-view. */
+    bool (*back)(void);
 } CpPage;
 
 extern const CpPage cp_led_page;       /* led_page.c */

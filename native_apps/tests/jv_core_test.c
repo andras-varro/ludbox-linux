@@ -725,6 +725,27 @@ static void test_last_leaving(void)
           "quit saves, then exits");
 }
 
+/* Back on the top page (home, sign-in) leaves the app; one level down it does not. */
+static void test_back_leaves(void)
+{
+    in_player(0);
+    step(JV_EV_POS, 70000);
+    step(JV_EV_BACK, 0);
+    CHECK(core.screen == JV_SCR_DETAILS && count(JV_CMD_EXIT) == 0, "BACK from the player does not leave the app");
+    for (int i = 0; i < 6 && core.screen != JV_SCR_HOME; i++) {
+        step(JV_EV_BACK, 0);
+        CHECK(count(JV_CMD_EXIT) == 0, "BACK below the top page does not leave the app (screen %d)", core.screen);
+    }
+    CHECK(core.screen == JV_SCR_HOME, "walked back to home");
+    step(JV_EV_BACK, 0);
+    CHECK(count(JV_CMD_EXIT) == 1, "BACK on home leaves the app");
+
+    fresh();
+    core.screen = JV_SCR_SIGNIN; core.nav_n = 0; core.overlay = false;   /* the sign-in page, as a first start without a saved login lands on it */
+    step(JV_EV_BACK, 0);
+    CHECK(count(JV_CMD_EXIT) == 1, "BACK on sign-in leaves the app");
+}
+
 static void test_last_resume(void)
 {
     /* a guard left by a crashed resume: skipped once, record kept, guard cleared */
@@ -863,6 +884,7 @@ int main(void)
     test_paused_progress();
     test_last_saves();
     test_last_leaving();
+    test_back_leaves();
     test_last_resume();
     test_last_tracks_on_detail();
     test_keep_awake();

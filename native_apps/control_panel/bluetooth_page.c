@@ -569,6 +569,33 @@ static void service_result(void) {
     if (!strstr(bt.result, "Pairing successful")) op_pending = false;
 }
 
+/* The overlay's way out, one implementation for its buttons and for BACK.  A code
+ * overlay is CANCEL; a yes/no one is NO, which refuses the pairing and ends it. */
+static void dismiss_overlay(int kind) {
+    if (kind == OV_CODE) {
+        /* A bare `cancel-pairing` is refused ("Missing device address
+         * argument") unless a device is selected in bluetoothctl, so
+         * with no known address the overlay is only dismissed. */
+        const char *who = pair_addr[0] ? pair_addr
+                        : pin_hold    ? pin_addr : bt.prompt_addr;
+        if (who[0]) bt_ctl_send(&bt, "cancel-pairing %s", who);
+        pair_addr[0] = '\0';
+        pin_hold = false;
+        op_pending = false;
+    } else {
+        bt_ctl_send(&bt, "no");
+    }
+    ov_dismissed = true;
+}
+
+/* BACK (cp_page.h CpPage.back): an open pairing overlay closes as its CANCEL / NO does. */
+static bool bt_page_back(void) {
+    int ov = overlay_kind();
+    if (ov == OV_NONE) return false;
+    dismiss_overlay(ov);
+    return true;
+}
+
 static CpPageResult bt_page_input(Config *cfg, int tx, int ty,
                                   bool touching, uint32_t now) {
     bool redraw = false;
@@ -610,16 +637,7 @@ static CpPageResult bt_page_input(Config *cfg, int tx, int ty,
     if (ov != OV_NONE) {
         if (ov == OV_CODE) {
             if (button_update(&ov_cancel_btn, tx, ty, touching, now)) {
-                /* A bare `cancel-pairing` is refused ("Missing device address
-                 * argument") unless a device is selected in bluetoothctl, so
-                 * with no known address the overlay is only dismissed. */
-                const char *who = pair_addr[0] ? pair_addr
-                                : pin_hold    ? pin_addr : bt.prompt_addr;
-                if (who[0]) bt_ctl_send(&bt, "cancel-pairing %s", who);
-                pair_addr[0] = '\0';
-                pin_hold = false;
-                ov_dismissed = true;
-                op_pending = false;
+                dismiss_overlay(OV_CODE);
                 redraw = true;
             }
         } else {
@@ -785,5 +803,6 @@ const CpPage cp_bluetooth_page = {
     .input  = bt_page_input,
     .busy   = bt_page_busy,
     .focusables = bt_page_focusables,
+    .back   = bt_page_back,
     .reset_defaults = bt_page_reset_defaults,
 };

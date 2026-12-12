@@ -613,6 +613,16 @@ static CpPageResult row_tapped(int row) {
     return CP_PAGE_REDRAW;
 }
 
+/* BACK (cp_page.h CpPage.back): one level up, the way the sub-view's own button goes.
+ * IMPORT's CANCEL is back to the archive list, ARCHIVES' CANCEL and DONE are HOME;
+ * none starts anything (IMPORT SELECTED and REBOOT NOW stay buttons). */
+static bool backup_back(void) {
+    if (view == V_HOME) return false;
+    if (pending != OP_NONE) return true;     /* the slow step runs on the next frame; not interrupted */
+    go_view(view == V_IMPORT ? V_ARCHIVES : V_HOME);
+    return true;
+}
+
 static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     (void)cfg;
     if (pending != OP_NONE) {          /* the status line is on screen: do the slow part */
@@ -719,4 +729,5 @@ const CpPage cp_backup_page = {
     .input      = backup_input,
     .busy       = backup_busy,
     .focusables = backup_focusables,
+    .back       = backup_back,
 };

@@ -109,7 +109,7 @@ static void bar_at(int pct)
     TbExtents e = { 0, screen_base_width, 0, screen_base_width, 0, b };
     TopBarLayout L;
     top_bar_compute(&L, &t, &e);
-    CHECK(L.exit.w == TOP_BAR_BTN_W, "%d: exit button width macro", pct);
+    CHECK(L.power.w == TOP_BAR_BTN_W, "%d: power button width macro", pct);
     CHECK(TOP_BAR_BTN_W == 55 * pct / 100, "%d: button width %d, got %d", pct, 55 * pct / 100, TOP_BAR_BTN_W);
     if (pct != 100) CHECK(L.title_scale > 3, "%d: title text scale above 3, got %d", pct, L.title_scale);
     else CHECK(L.title_scale == 3, "100: title scale 3, got %d", L.title_scale);

@@ -7,9 +7,9 @@
 #include "../native_apps/common/ui_focus.h"
 
 /* Return values from vnc_settings_run() */
-#define SETTINGS_BACK   0   /* User pressed Back — resume VNC session */
+#define SETTINGS_BACK   0   /* User pressed Back — edits saved quietly, resume where Settings was opened from */
 #define SETTINGS_SAVE   1   /* User pressed Save & Reconnect — config updated, reconnect */
-#define SETTINGS_EXIT   2   /* User pressed Exit to Launcher */
+#define SETTINGS_EXIT   2   /* User pressed Leave VNC — edits saved quietly, exit to the launcher */
 
 /*
  * Run the settings GUI screen.

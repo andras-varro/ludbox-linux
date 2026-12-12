@@ -17,7 +17,7 @@
  * flipped the page, the selection is re-anchored onto it, so Enter can never
  * act on a tile that is not shown.  Group 3 is Enter, group 4 the return to
  * home, group 5 the one-direction-per-frame pick, group 6 the bar's message
- * as a stop beside the exit X, group 7 the dialog focus.
+ * as a stop beside the power button, group 7 the dialog focus.
  *
  * ⚠️ What it cannot see: whether each app feeds these functions the REAL
  * press (not the synthetic tap) and the page its touch handler just flipped,
@@ -119,18 +119,18 @@ int main(void) {
     act = icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_UP, true, false, 0, false, true);
     expect("key + Enter in the revealing frame activates nothing", act, -1);
     icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, false, 1, false, true);
-    expect("RB (pane key) from the top row reaches the X (was: Up)", f.sel, ICON_GRID_NAV_EXIT);
+    expect("RB (pane key) from the top row reaches the X (was: Up)", f.sel, ICON_GRID_NAV_POWER);
     act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, false, 0, false, true);
-    expect("Enter on the X reports the X", act, ICON_GRID_NAV_EXIT);
+    expect("Enter on the X reports the X", act, ICON_GRID_NAV_POWER);
     icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_DOWN, false, false, 0, false, true);
     expect("Down from the X returns to the tile", f.sel, 0);
     icon_grid_focus_init(&f);
     page = 0;
     icon_grid_focus_frame(&g, 0, &page, &f, false, UI_DIR_DOWN, false, false, 0, false, true);
-    expect("no items: the first key lands on the X", f.sel, ICON_GRID_NAV_EXIT);
+    expect("no items: the first key lands on the X", f.sel, ICON_GRID_NAV_POWER);
     icon_grid_focus_frame(&g, 0, &page, &f, false, UI_DIR_DOWN, false, false, 0, false, true);
     expect("  and Down cannot leave it for a tile that is not there",
-           f.sel, ICON_GRID_NAV_EXIT);
+           f.sel, ICON_GRID_NAV_POWER);
 
     printf("group 4  returning home lands on the tile that was used\n");
     icon_grid_focus_init(&f);
@@ -163,9 +163,9 @@ int main(void) {
         expect("Up from the top row stays on the grid (was: reached the X)", f.sel, 0);
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_RIGHT, false, true, 0, false, true);
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, true, 1, false, true);
-        expect("RB from the grid goes to the bar's X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("RB from the grid goes to the bar's X", f.sel, ICON_GRID_NAV_POWER);
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, true, 0, false, true);
-        expect("Enter on the X reports the X", act, ICON_GRID_NAV_EXIT);
+        expect("Enter on the X reports the X", act, ICON_GRID_NAV_POWER);
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_LEFT, false, true, 0, false, true);
         expect("Left from the X reaches the message", f.sel, ICON_GRID_NAV_MSG);
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, true, 0, false, true);
@@ -173,11 +173,11 @@ int main(void) {
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_UP, false, true, 0, false, true);
         expect("Up on the message stays", f.sel, ICON_GRID_NAV_MSG);
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_RIGHT, false, true, 0, false, true);
-        expect("Right on the message returns to the X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("Right on the message returns to the X", f.sel, ICON_GRID_NAV_POWER);
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, true, -1, false, true);
         expect("LB from the bar returns to the tile it left", f.sel, 1);
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, true, -1, false, true);
-        expect("LB again toggles back to the bar", f.sel, ICON_GRID_NAV_EXIT);
+        expect("LB again toggles back to the bar", f.sel, ICON_GRID_NAV_POWER);
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, true, 0, true, true);
         expect("Back on the bar returns to the grid", f.sel, 1);
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, true, 0, true, true);
@@ -190,21 +190,21 @@ int main(void) {
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_LEFT, false, true, 0, false, true);
         expect("(on the message)", f.sel, ICON_GRID_NAV_MSG);
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, false, 0, false, true);
-        expect("message gone while selected: falls back to the X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("message gone while selected: falls back to the X", f.sel, ICON_GRID_NAV_POWER);
         expect("  ring state kept", f.shown, 1);
         expect("  and nothing activated", act, -1);
 
         icon_grid_focus_init(&f);
         page = 0;
         icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, false, 1, false, true);
-        expect("pane key with the ring hidden: bar X, ring shown", f.sel, ICON_GRID_NAV_EXIT);
+        expect("pane key with the ring hidden: bar X, ring shown", f.sel, ICON_GRID_NAV_POWER);
         expect("  ring shown", f.shown, 1);
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_LEFT, false, false, 0, false, true);
-        expect("no message: Left on the X stays", f.sel, ICON_GRID_NAV_EXIT);
+        expect("no message: Left on the X stays", f.sel, ICON_GRID_NAV_POWER);
         icon_grid_focus_frame(&g, 9, &page, &f, false, UI_DIR_UP, false, false, 0, false, true);
-        expect("no message: Up on the X stays", f.sel, ICON_GRID_NAV_EXIT);
+        expect("no message: Up on the X stays", f.sel, ICON_GRID_NAV_POWER);
         icon_grid_focus_frame(&g, 0, &page, &f, false, NONE, false, false, 1, false, true);
-        expect("no items: the pane key cannot leave the bar", f.sel, ICON_GRID_NAV_EXIT);
+        expect("no items: the pane key cannot leave the bar", f.sel, ICON_GRID_NAV_POWER);
     }
 
     printf("group 6b the network mark in the bar pane\n");
@@ -219,7 +219,7 @@ int main(void) {
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, all, 0, false, true);
         expect("Enter on the mark reports it", act, ICON_GRID_NAV_NET);
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, ICON_GRID_BAR_MSG, 0, false, true);
-        expect("mark gone while selected: falls back to the X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("mark gone while selected: falls to the nearest stop, the message", f.sel, ICON_GRID_NAV_MSG);
         expect("  and nothing activated", act, -1);
     }
 
@@ -235,7 +235,7 @@ int main(void) {
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, true, all, 0, false, true);
         expect("Enter on the Bluetooth mark reports it", act, ICON_GRID_NAV_BT);
         act = icon_grid_focus_frame(&g, 9, &page, &f, false, NONE, false, ICON_GRID_BAR_NET | ICON_GRID_BAR_MSG, 0, false, true);
-        expect("mark gone while selected: falls back to the X", f.sel, ICON_GRID_NAV_EXIT);
+        expect("mark gone while selected: falls to the nearest stop, the network mark", f.sel, ICON_GRID_NAV_NET);
         expect("  and nothing activated", act, -1);
     }
 

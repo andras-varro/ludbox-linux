@@ -65,7 +65,7 @@ typedef struct {
     UiRect row3[JF_UI_ROW3];        /* pressable */
     UiRect row4[JF_UI_ROW4];        /* the four-button row of an album's or playlist's tracks; pressable */
     UiRect field[JF_UI_FIELDS];     /* sign-in rows, pressable */
-    UiRect signin, signexit;        /* sign-in buttons, pressable */
+    UiRect signin;                  /* the sign-in button, full width; pressable */
     UiRect progress;                /* now playing bar, drawn only */
     UiRect info;                    /* now playing text block, drawn only */
     UiRect tags;                    /* now playing: the file-tag band, between the time row and the transport row, drawn only */
@@ -129,7 +129,7 @@ typedef struct {
     UiZoneFocus zf;                      /* every list-over-buttons screen: focus over its zones (STACK_* for PLPICK, MIX and SETTINGS, BZ_* for browse and queue, NPZ_* for now playing, SIZ_* for sign-in); zf.shown is the one "pad used since the last touch" flag */
     bool abar_up;                        /* the core's action_bar as of the last frame: a rising edge moves focus onto it */
     int  abar_tz;                        /* the zone the action bar occupied when it rose (the strip for the playlist menu, else the button row) */
-    Button field[JF_UI_FIELDS], signin, signexit;
+    Button field[JF_UI_FIELDS], signin;
     ModalDialog dlg;
     bool dlg_up;
     unsigned dlg_buttons;
