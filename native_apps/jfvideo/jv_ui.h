@@ -56,7 +56,7 @@ typedef struct {
     UiRect sbtn;                    /* NEW SEARCH under the search hits; pressable */
     UiRect grid;                    /* poster grid area (one TileGrid: cells, drag, scroll bar); pressable */
     UiRect field[JV_UI_FIELDS];     /* sign-in rows; pressable */
-    UiRect signin, reuse, signexit; /* sign-in buttons; pressable */
+    UiRect signin, reuse;          /* sign-in buttons; pressable */
     UiRect tile[JV_UI_TILES];       /* home tiles; pressable */
     UiRect poster;                  /* details: the poster, drawn only */
     UiRect text;                    /* details: title, facts and overview as scrolling lines; pressable (it scrolls) */

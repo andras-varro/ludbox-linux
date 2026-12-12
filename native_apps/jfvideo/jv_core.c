@@ -802,6 +802,11 @@ void jv_step(JvCore *c, const JvEvent *ev, long long now_ms, JvCmds *out)
     case JV_EV_BACK:
         if (c->screen == JV_SCR_PLAYER) { keep_last(c, out); stop_play(c, out, false); pop(c, out); }
         else if (c->overlay) c->overlay = false;
+        else if (c->nav_n == 0 && (c->screen == JV_SCR_HOME || c->screen == JV_SCR_SIGNIN)) {   /* the top page: back leaves the app */
+            keep_last(c, out);
+            stop_play(c, out, false);
+            emit(out, JV_CMD_EXIT);
+        }
         else { if (c->auto_resume) { c->auto_resume = false; unguard(c, out); } pop(c, out); }
         break;
     case JV_EV_NEED_MORE: {

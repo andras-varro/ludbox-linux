@@ -74,7 +74,7 @@ typedef enum {
     JV_EV_SIGNIN,         /* .server .user .password */
     JV_EV_HOME,           /* .i: a JvTile */
     JV_EV_ACTIVATE,       /* .i: row of `list` (movie / episode -> details, series -> seasons, season -> episodes, person / genre -> results) */
-    JV_EV_BACK,           /* pops; in the player it is STOP */
+    JV_EV_BACK,           /* pops; on the top page (home, sign-in) it leaves; in the player it saves the resume position and goes back (what the "<" and Esc / B send) */
     JV_EV_NEED_MORE,      /* the cursor is near the end of the loaded rows: next page of a paged list */
     JV_EV_SEARCH,         /* .term; empty cancels */
     JV_EV_SIMILAR,        /* details: similar items */

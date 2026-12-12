@@ -115,10 +115,8 @@ void jf_ui_layout(JfLayout *L, const JfExtents *e)
 
     for (int i = 0; i < JF_UI_FIELDS; i++)
         L->field[i] = rect_of(sl, top + 4 + i * (FIELD_H + GAP), sw, FIELD_H);
-    int wb = (sw - GAP) / 2;
     int by = top + 4 + JF_UI_FIELDS * (FIELD_H + GAP) + 8;
-    L->signin = rect_of(sl, by, wb, FIELD_H);
-    L->signexit = rect_of(sl + wb + GAP, by, wb, FIELD_H);
+    L->signin = rect_of(sl, by, sw, FIELD_H);
 
     L->info = rect_of(sl, top + 6, sw, 120);
     L->progress = rect_of(sl + 20, top + 6 + 120 + 10, sw - 40, 14);
@@ -292,7 +290,7 @@ void jf_ui_init(JfUi *ui, Framebuffer *fb, TouchInput *touch, GamepadManager *gm
     jf_ui_extents_live(&e);
     jf_ui_layout(&ui->L, &e);
 
-    top_bar_init(&ui->bar, true, true);
+    top_bar_init(&ui->bar, true, false);
     ui->bar.title = JF_APP_TITLE;
     ui->bar.title_color = COLOR_WHITE;
     ui->bar.title_cut = true;
@@ -327,7 +325,6 @@ void jf_ui_init(JfUi *ui, Framebuffer *fb, TouchInput *touch, GamepadManager *gm
     style(&ui->plb[1], ui->L.mixb[1], "CLOSE", 2);
     for (int i = 0; i < JF_UI_FIELDS; i++) style(&ui->field[i], ui->L.field[i], "", 2);
     style(&ui->signin, ui->L.signin, "SIGN IN", 3);
-    style(&ui->signexit, ui->L.signexit, "EXIT", 3);
     TpSource ps = { pick_count, pick_name, ui };
     tp_init(&ui->pick, ps);
 
@@ -454,7 +451,7 @@ static void zone_add(UiZone *z, UiRect r, int id)
 static void stack_zones(JfUi *ui, UiZone z[UZ_ZONES], bool first_on)
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add_bar(&z[STACK_BAR], &ui->bar);
+    top_bar_zone_add(&z[STACK_BAR], &ui->bar, TB_BACK, 0);
     z[STACK_LIST].lv = &ui->lv;
     for (int i = first_on ? 0 : 1; i < JF_UI_MIXBTN; i++) zone_add(&z[STACK_ROW], ui->L.mixb[i], i);
 }
@@ -463,7 +460,7 @@ static void stack_zones(JfUi *ui, UiZone z[UZ_ZONES], bool first_on)
 static void settings_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add_bar(&z[STACK_BAR], &ui->bar);
+    top_bar_zone_add(&z[STACK_BAR], &ui->bar, TB_BACK, 0);
     z[STACK_LIST].lv = &ui->lv;
 }
 
@@ -473,7 +470,7 @@ enum { NPZ_BAR = 0, NPZ_SEEK, NPZ_ROW, NPZ_N };
 static void np_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add_bar(&z[NPZ_BAR], &ui->bar);
+    top_bar_zone_add(&z[NPZ_BAR], &ui->bar, TB_BACK, 0);
     zone_add(&z[NPZ_SEEK], ui->L.seek, 0);
     z[NPZ_SEEK].flags = UZ_SLIDER;
     for (int i = 0; i < JF_UI_NP; i++) zone_add(&z[NPZ_ROW], ui->L.np[i], i);
@@ -482,16 +479,15 @@ static void np_zones(JfUi *ui, UiZone z[UZ_ZONES])
 /* SIGN IN is absent (not greyed) until the server and the user are filled. */
 static bool signin_can(const JfUi *ui) { return ui->fields[0][0] && ui->fields[1][0]; }
 
-/* Sign-in: three panes - the bar (EXIT only), the three fields (ids 0..2) and the buttons: SIGN IN (3, when present), EXIT (4). */
+/* Sign-in: three panes - the bar (back only, which leaves the app), the three fields (ids 0..2) and the button: SIGN IN (3, when present). */
 enum { SIZ_BAR = 0, SIZ_FIELDS, SIZ_BTN, SIZ_N };
 
 static void signin_zones(JfUi *ui, UiZone z[UZ_ZONES])
 {
     memset(z, 0, UZ_ZONES * sizeof z[0]);
-    top_bar_zone_add_bar(&z[SIZ_BAR], &ui->bar);
+    top_bar_zone_add(&z[SIZ_BAR], &ui->bar, TB_BACK, 0);
     for (int i = 0; i < JF_UI_FIELDS; i++) zone_add(&z[SIZ_FIELDS], ui->L.field[i], i);
     if (signin_can(ui)) zone_add(&z[SIZ_BTN], ui->L.signin, 3);
-    zone_add(&z[SIZ_BTN], ui->L.signexit, 4);
 }
 
 /* How the stack's list looks: active only while it holds focus, the yellow pad edge only after a key (a touch hides it). */
@@ -628,8 +624,7 @@ static void begin_screen(JfUi *ui)
     uz_begin_cycle(&ui->zf, app->screen == JF_SCR_NOWPLAYING ? NPZ_ROW : STACK_LIST);
     ui->zf.shown = shown;
     ui->dirty = true;
-    ui->bar.has_back = app->screen != JF_SCR_ARTISTS && app->screen != JF_SCR_SIGNIN;
-    ui->bar.has_exit = true;
+    ui->bar.has_back = true;   /* every screen: back is up one level, and on the top page it leaves the app */
     top_bar_layout(&ui->bar);
     if (app->screen == JF_SCR_SIGNIN) {
         if (!ui->fields[0][0]) snprintf(ui->fields[0], sizeof ui->fields[0], "%s", app->login.server);
@@ -928,7 +923,6 @@ static void browse_zones(JfUi *ui, UiZone z[UZ_ZONES])
     memset(z, 0, UZ_ZONES * sizeof z[0]);
     top_bar_zone_add(&z[BZ_BAR], &ui->bar, TB_BACK, 0);
     if (app->screen == JF_SCR_ARTISTS) zone_add(&z[BZ_BAR], head_rect(ui), 2);   /* the header opens the category picker */
-    top_bar_zone_add(&z[BZ_BAR], &ui->bar, TB_EXIT, 1);
     z[BZ_LIST].lv = &ui->lv;
     if (pmenu_up(app)) {
         for (int j = 0; j < pmenu_n(app); j++) zone_add(&z[BZ_MINI], ui->L.mini_btn[pmenu_slot(app, j)], j);
@@ -1078,7 +1072,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
                 modal_dialog_set_button(&ui->cdlg, 0, "SIGN OUT", BTN_BG, COLOR_WHITE);
                 modal_dialog_set_button(&ui->cdlg, 1, "CANCEL", RGB(90, 40, 40), COLOR_WHITE);
             } else if (app->confirm == JF_CONFIRM_QUIT) {
-                /* B / Start on home ask even when idle (an extra press must not leave), so the line only warns while music plays or loads. */
+                /* Only asked while music plays or loads (the core leaves at once otherwise); the test keeps the line honest. */
                 bool playing = app->play_state == JF_PLAY_PLAYING || app->play_state == JF_PLAY_FETCHING;
                 modal_dialog_init(&ui->cdlg, "EXIT?", playing ? "THE MUSIC STOPS" : "", 2);
                 modal_dialog_set_button(&ui->cdlg, 0, "EXIT", BTN_BG, COLOR_WHITE);
@@ -1133,8 +1127,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
     if (pad_nav) ui->zf.shown = true;
     if (ts->pressed || ts->released || pad_nav) ui->dirty = true;
     TbHit bar_hit = top_bar_touch(&ui->bar, ts);
-    if (bar_hit == TB_EXIT) emit(out, &n, max, JF_EV_QUIT);
-    else if (bar_hit == TB_BACK) emit(out, &n, max, JF_EV_BACK);
+    if (bar_hit == TB_BACK) emit(out, &n, max, JF_EV_BACK);
     if (n && bar_hit != TB_NONE) return n;
 
     JfScreen sc = app->screen;
@@ -1167,8 +1160,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         int pick = -1;
         for (int i = 0; i < JF_UI_FIELDS; i++) if (button_check_tap(&ui->field[i], ts, now)) pick = i;
         if (can_sign && button_check_tap(&ui->signin, ts, now)) pick = 3;
-        if (button_check_tap(&ui->signexit, ts, now)) pick = 4;
-        if (pick < 0 && zo.activate >= 0) pick = ui->zf.zone == SIZ_BAR ? 4 : zo.activate;   /* the bar's only button is EXIT */
+        if (pick < 0 && zo.activate >= 0) pick = ui->zf.zone == SIZ_BAR ? 4 : zo.activate;   /* the bar's only button is back, which leaves */
         if (pick >= 0 && pick < JF_UI_FIELDS) edit_field(ui, ptr, pick);
         else if (pick == 3 && can_sign) {
             int k = emit(out, &n, max, JF_EV_SIGNIN);
@@ -1178,7 +1170,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
                 snprintf(out[k].password, sizeof out[k].password, "%s", ui->fields[2]);
                 jf_wipe(ui->fields[2], sizeof ui->fields[2]);
             }
-        } else if (pick == 4) emit(out, &n, max, JF_EV_QUIT);
+        } else if (pick == 4 || zo.back) emit(out, &n, max, JF_EV_BACK);   /* back on the top page leaves; the keyboard dialog is modal, so Esc here is never a field edit */
         return n;
     }
 
@@ -1197,7 +1189,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
             if (k >= 0) out[k].i = target < 0 ? 0 : target;
             ui->dirty = true;
         }
-        if (zo.activate >= 0 && ui->zf.zone == NPZ_BAR) emit(out, &n, max, zo.activate == 0 ? JF_EV_BACK : JF_EV_QUIT);
+        if (zo.activate >= 0 && ui->zf.zone == NPZ_BAR) emit(out, &n, max, JF_EV_BACK);
         else if (zo.activate >= 0 && ui->zf.zone == NPZ_ROW) np_press(ui, zo.activate, now, out, &n, max);
         for (int i = 0; i < JF_UI_NP; i++)
             if (button_check_tap(&ui->np[i], ts, now)) np_press(ui, i, now, out, &n, max);
@@ -1256,7 +1248,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         }
         JfEventType first_ev = pl ? JF_EV_PICK_ADD : JF_EV_MIX_START;
         JfEventType close_ev = pl ? JF_EV_PICK_CLOSE : JF_EV_BACK;
-        if (zo.activate >= 0 && ui->zf.zone == STACK_BAR) emit(out, &n, max, zo.activate == 0 ? close_ev : JF_EV_QUIT);
+        if (zo.activate >= 0 && ui->zf.zone == STACK_BAR) emit(out, &n, max, close_ev);
         else if (zo.activate >= 0) emit(out, &n, max, zo.activate == 0 ? first_ev : close_ev);
         Button *b = pl ? ui->plb : ui->mixb;
         if (first_on && button_check_tap(&b[0], ts, now)) emit(out, &n, max, first_ev);
@@ -1296,7 +1288,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
                 if (k >= 0) out[k].i = ids[prow];
             }
         } else if (zo.activate >= 0 && ui->zf.zone == STACK_BAR) {
-            emit(out, &n, max, zo.activate == 0 ? JF_EV_BACK : JF_EV_QUIT);
+            emit(out, &n, max, JF_EV_BACK);
         }
         return n;
     }
@@ -1385,7 +1377,7 @@ int jf_ui_input(JfUi *ui, const TouchState *ts, const InputState *in, Pointer *p
         int a = zo.activate;
         if (ui->zf.zone == BZ_BAR) {
             if (a == 2) { pick_open(ui); return n; }
-            emit(out, &n, max, a == 0 ? JF_EV_BACK : JF_EV_QUIT);
+            emit(out, &n, max, JF_EV_BACK);
         } else if (ui->zf.zone == BZ_MINI) {
             if (pmenu_up(app)) pmenu_act(app, a, app->action_row, out, &n, max);
             else emit(out, &n, max, mini_ev[a]);
@@ -1496,7 +1488,6 @@ static void draw_signin(JfUi *ui)
         button_draw(ui->fb, &ui->field[i]);
     }
     if (signin_can(ui)) button_draw(ui->fb, &ui->signin);
-    button_draw(ui->fb, &ui->signexit);
 }
 
 static void draw_row3(JfUi *ui)
@@ -1846,7 +1837,7 @@ void jf_ui_draw(JfUi *ui)
     if (ui->zf.shown && ui->zf.zone == STACK_BAR && !app->overlay) {
         int bf = ui->zf.id;
         if (app->screen == JF_SCR_ARTISTS && bf == 2) ring(ui, head_rect(ui));
-        else top_bar_draw_focus(fb, &ui->bar.L, bf == 0 ? TB_BACK : TB_EXIT);
+        else top_bar_draw_focus(fb, &ui->bar.L, TB_BACK);
     }
 
     draw_banner(ui);

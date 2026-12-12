@@ -117,7 +117,7 @@ typedef enum { JF_PLAY_IDLE = 0, JF_PLAY_FETCHING, JF_PLAY_PLAYING, JF_PLAY_END,
 
 typedef enum { JF_CONFIRM_NONE = 0, JF_CONFIRM_INSTANT_MIX, JF_CONFIRM_CLEAR_QUEUE, JF_CONFIRM_SIGN_OUT,
                JF_CONFIRM_DELETE_PLAYLIST,  /* confirm_seed = the playlist row; CONFIRM sends the DELETE */
-               JF_CONFIRM_QUIT,          /* QUIT while music plays: CONFIRM stops and leaves */
+               JF_CONFIRM_QUIT,          /* BACK on the home screen while music plays: CONFIRM stops and leaves */
                JF_CONFIRM_ADD_DUP           /* the add would duplicate (dup_hits of pick_n already in add_name) or could not be checked (dup_unknown); CONFIRM adds all */ } JfConfirm;
 
 /* The settings view is a table of rows (the extension point: a new setting is one JfSettingId and one line in
@@ -187,7 +187,6 @@ typedef enum {
     JF_EV_SETTINGS_OPEN, /* root only (ARTISTS, nav empty): opens JF_SCR_SETTINGS, page MAIN, and fetches the libraries; BACK leaves (from page LIBRARY it returns to MAIN) */
     JF_EV_SETTING_ACTIVATE, /* .i: a JfSettingId present in jf_settings_rows(); SETTINGS screen, page MAIN.  LIBRARY opens page LIBRARY, SIGNOUT raises confirm = JF_CONFIRM_SIGN_OUT (CONFIRM signs out) */
     JF_EV_LIBRARY_SET,   /* .i: -1 = ALL LIBRARIES, else an index into lists[JF_LIST_LIBS].items; SETTINGS page LIBRARY with lib_n >= 2.  Saves, returns to the root and reloads it; the queue keeps playing */
-    JF_EV_QUIT,          /* the X / EXIT button */
     /* results and audio facts */
     JF_EV_RESULT,        /* .res: a copy of the JfResult from jf_api_poll */
     JF_EV_STREAM_STARTED,/* audio_music_start_fd succeeded */
