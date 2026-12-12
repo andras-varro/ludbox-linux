@@ -615,7 +615,9 @@ Plays games of older consoles and computers through emulators. No games or BIOS 
 | Option | What it does |
 |---|---|
 | `picodrive_renderer=fast` | Mega Drive: faster, less exact drawing (`accurate` default, `good`, `fast`) |
-| `dosbox_pure_cycles=<number>` | DOS: the speed of the emulated PC; lower for old games that run too fast or stutter (for example 315, 1320, 2750, 4720) |
+| `dosbox_pure_cycles=<number>` | DOS: the speed of the emulated PC. Without it the emulator guesses, and it can leave a 1990s game at the speed of a 286, which plays like a slide show: Alone in the Dark 3 drew 14 pictures a second instead of 60. Raise it for a game that is sluggish (13400 is a 486 at 33 MHz, 26800 a 486 at 66 MHz, 77000 a Pentium 100), lower it for an old game that runs too fast (315, 1320, 2750, 4720) |
+| `dosbox_pure_cpu_core=dynamic` | DOS: the fast way of emulating the processor; set it together with a raised `dosbox_pure_cycles` |
+| `dosbox_pure_perfstats=detailed` | DOS: shows the emulated speed on the screen, to see what the emulator chose; remove it again afterwards |
 | `retro_start=GAME.EXE` | DOS: start that program directly instead of a DOS prompt; a program in a subfolder works too, as `retro_start=DIR\GAME.EXE` |
 | `uae4arm_resolution=320x240` | Amiga: the cheapest picture size (already the default) |
 
