@@ -14,7 +14,7 @@
  *   - a USB / Bluetooth keyboard, read here from its evdev nodes (gamepad.c
  *     reduces a keyboard to nine buttons and has no letters); common/term_keymap.h turns
  *     a key code into the character or special key, libvterm into its bytes;
- *   - the toolbar along the bottom edge (touch): EXIT, KBD (the on-screen
+ *   - the back arrow at the top left (the shared top bar: leaves) and the toolbar along the bottom edge (touch): KBD (the on-screen
  *     keyboard, one line at a time), CTRL and ALT (sticky, each applies to the next key; ALT sends ESC first, which
  *     nano reads as M-key),
  *     ESC, TAB, ENT, ^C, the four arrows and FONT (6 x 9 or 12 x 18 cells);
@@ -56,6 +56,7 @@
 #include "../common/keyboard.h"
 #include "../common/pointer.h"
 #include "../common/touch_input.h"
+#include "../common/top_bar.h"
 #include "control_panel/sys_settings.h"
 #include "../common/term_keymap.h"
 #include "../common/term_args.h"
@@ -106,6 +107,7 @@ typedef struct {
 } Term;
 
 static Term T;
+static TopBar bar;              /* the shared bar: a back arrow only; back leaves */
 
 static void mark(int row, int c0, int c1) {
     if (row < 0 || row >= T.rows) return;
@@ -204,7 +206,8 @@ static void layout(void) {
     T.tb_h = BTN_MENU_HEIGHT;
     T.tb_y = SCREEN_SAFE_BOTTOM - T.tb_h;
     T.ox = SCREEN_VISIBLE_LEFT;
-    T.oy = SCREEN_VISIBLE_TOP;
+    top_bar_layout(&bar);
+    T.oy = TOP_BAR_BOTTOM + 1;          /* the grid starts under the bar and its rule */
     int rows = (T.tb_y - 2 - T.oy) / T.ch;
     int cols = SCREEN_VISIBLE_WIDTH / T.cw;
     if (rows < 2) rows = 2;
@@ -378,9 +381,9 @@ static void reap_child(uint32_t now) {
     if (clean && !quick) { running = false; return; }
     char msg[128];
     if (r > 0 && WIFEXITED(st))
-        snprintf(msg, sizeof msg, "\r\n[login exited, status %d -- press a key or EXIT]\r\n", WEXITSTATUS(st));
+        snprintf(msg, sizeof msg, "\r\n[login exited, status %d -- press a key or BACK]\r\n", WEXITSTATUS(st));
     else
-        snprintf(msg, sizeof msg, "\r\n[session ended -- press a key or EXIT]\r\n");
+        snprintf(msg, sizeof msg, "\r\n[session ended -- press a key or BACK]\r\n");
     say(msg);
     T.waiting_exit = true;
 }
@@ -641,9 +644,9 @@ static void draw_cell(Framebuffer *fb, int row, int col) {
 
 /* ── toolbar ─────────────────────────────────────────────────────────────── */
 
-enum { B_EXIT, B_KBD, B_CTRL, B_ALT, B_ESC, B_TAB, B_ENT, B_INT, B_LEFT, B_UP, B_DOWN, B_RIGHT, B_FONT, B_COUNT };
+enum { B_KBD, B_CTRL, B_ALT, B_ESC, B_TAB, B_ENT, B_INT, B_LEFT, B_UP, B_DOWN, B_RIGHT, B_FONT, B_COUNT };
 static const char *const btn_label[B_COUNT] = {
-    "EXIT", "KBD", "CTRL", "ALT", "ESC", "TAB", "ENT", "^C", "<", "^", "v", ">", "FONT"
+    "KBD", "CTRL", "ALT", "ESC", "TAB", "ENT", "^C", "<", "^", "v", ">", "FONT"
 };
 static Button btns[B_COUNT];
 
@@ -651,7 +654,7 @@ static void tb_build(void) {
     int gap = 3;
     int w = (SCREEN_SAFE_WIDTH - gap * (B_COUNT - 1)) / B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
-        uint32_t bg = (i == B_EXIT) ? BTN_EXIT_COLOR : BTN_COLOR_SECONDARY;
+        uint32_t bg = BTN_COLOR_SECONDARY;
         button_init_full(&btns[i], SCREEN_SAFE_LEFT + i * (w + gap), T.tb_y, w, T.tb_h,
                          btn_label[i], bg, COLOR_WHITE, BTN_HIGHLIGHT_COLOR, 2);
     }
@@ -693,6 +696,8 @@ static int draw_frame(Framebuffer *fb) {
         T.dmin[r] = 1; T.dmax[r] = 0;
     }
     if (full || T.tb_dirty) {
+        top_bar_draw(fb, &bar);
+        px_add(&dirty, 0, SCREEN_VISIBLE_TOP, fb->width, TOP_BAR_BOTTOM + 1 - SCREEN_VISIBLE_TOP);
         tb_draw(fb);
         px_add(&dirty, 0, T.tb_y - 2, fb->width, fb->height - (T.tb_y - 2));
     }
@@ -818,6 +823,7 @@ int main(int argc, char *argv[]) {
     T.master = -1;
     T.child = -1;
     T.scale = 1;
+    top_bar_init(&bar, true, false);
     layout();
     tb_build();
     mark_all();
@@ -839,6 +845,7 @@ int main(int argc, char *argv[]) {
     memset(rep, 0, sizeof rep);
     uint32_t last_draw = 0, select_since = 0, ignore_until = 0;
     bool select_down = false;
+    TbHit bar_press = TB_NONE;
 
     while (running) {
         uint32_t now = get_time_ms();
@@ -849,7 +856,7 @@ int main(int argc, char *argv[]) {
         memset(&in, 0, sizeof in);
         gamepad_poll(&gp, &in, ts.x, ts.y, ts.held);
         /* The right stick and R3 (or a real mouse) move an arrow and click as a touch,
-         * which is what makes the toolbar's EXIT and KBD reachable from a pad.  Any
+         * which is what makes the top bar's back arrow and the toolbar's KBD reachable from a pad.  Any
          * pad or keyboard button hides the arrow. */
         bool nav = false;
         for (int b = 0; b < BTN_ID_COUNT; b++)
@@ -867,7 +874,10 @@ int main(int argc, char *argv[]) {
             for (int i = 0; i < B_COUNT; i++) tap[i] = button_check_tap(&btns[i], &ts, now);
             if (button_take_dirty()) T.tb_dirty = true;
 
-            if (tap[B_EXIT]) running = false;
+            /* the bar's back arrow: a press and release on it leave (Esc is the shell's, so it is not the key) */
+            TbHit bar_hit = top_bar_touch(&bar, &ts);
+            if (bar.press != bar_press) { bar_press = bar.press; T.tb_dirty = true; }
+            if (bar_hit == TB_BACK) running = false;
             else if (T.waiting_exit) {
                 for (int i = 0; i < B_COUNT; i++) if (tap[i]) running = false;
             } else {
