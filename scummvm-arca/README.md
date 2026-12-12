@@ -71,7 +71,7 @@ then add it from ScummVM's launcher with **Add Game…**.
 
 Free, legally downloadable games — Beneath a Steel Sky, Flight of the Amazon Queen, Lure of the
 Temptress, Drascula, DreamWeb, Soltys and others — are listed on **<https://www.scummvm.org/games/>**.
-The default build (engine batches 1 and 2, plus the SCI32, AGOS 2, Lands of Lore, Eye of the Beholder, IHNM,
+The default build (engine batches 1, 2 and 3 — the 3 includes the 16-bit-colour engines and Glk interactive fiction; Blade Runner and Freescape (3D) are left out — plus the SCI32, AGOS 2, Lands of Lore, Eye of the Beholder, IHNM,
 Might and Magic 1, Xeen and MADS V2 (Return of the Phantom, Dragonsphere) subengines, plus Star Trek 25th Anniversary / Judgment Rites; the lists are in `build-and-deploy.sh`) includes `sky` and `queen`, so the first two run as-is. Ogg Vorbis (Tremor), MP3 and FLAC audio are
 built in. Prefer the floppy versions: a few MiB
 each, against 66–230 MiB for the CD ones.

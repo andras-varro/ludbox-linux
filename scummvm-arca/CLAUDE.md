@@ -33,7 +33,7 @@ Consequences you must respect:
 ./build-and-deploy.sh <ip>            # the supported path (all|clean|configure|build|strip|deploy|set-default|info)
 ```
 
-`build_arm_deps()` cross-compiles zlib, libpng and (via `build_arm_audio_deps`, one skip per library) libogg, Tremor, libmad and libFLAC into `arm-deps-softfp/` and is idempotent. It runs on
+`build_arm_deps()` cross-compiles zlib, libpng and (via `build_arm_audio_deps`, one skip per library) libogg, Tremor, libmad and libFLAC, and (via `build_arm_glk_deps`) FreeType and libjpeg-turbo for the Glk engines, into `arm-deps-softfp/` and is idempotent. It runs on
 every code path — do not add a shortcut that skips it.
 
 **Warning baseline** (full build, 2026-12-07): in `backend-files/` only `arca-events.cpp:92` `-Wclass-memaccess`,
@@ -221,7 +221,7 @@ walking.
 Software only. The optimisation log (O1–O12, CPU 80 % -> 32 %) is in
 [`SCUMMVM_DEV.md`](SCUMMVM_DEV.md#optimization-backlog). The reusable techniques — palette LUTs,
 precomputed source-column tables, row deduplication, skipping `fb_swap` on unchanged frames — are
-summarised in [`../CLAUDE.md`](../CLAUDE.md).
+summarised in [`../CLAUDE.md`](../CLAUDE.md). **16bit colour is on (`USE_RGB_COLOR`; `arca` is in configure's 16bit backend list via `configure.patch`).** `getSupportedFormats()` offers RGB565 first, then RGB555, ARGB8888, RGBA8888, CLUT8. CLUT8 games keep the palette-LUT/NEON path in `blitGameSurfaceToFramebuffer()` untouched; an RGB game screen takes the other branch, which renders each unique source row once into `tempRow` (RGB565 is a straight gather, 8-bit-channel 32bpp is shifts, anything else `colorToARGB`). `fillScreen()` takes `col` as a native pixel of the screen format. `drawCursor()` blends cursors that carry alpha. The framebuffer stays 16bpp whatever the game format.
 
 **On the RW20 the DSS hardware scaler is reachable from sysfs and was measured and rejected on image quality** —
 software nearest-neighbour is the shipped path, with no config key, no settings row and no backend branch

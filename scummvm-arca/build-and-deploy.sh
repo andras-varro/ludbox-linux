@@ -102,16 +102,15 @@ ARMFLAGS="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp"
 TC_CC="$TC-gcc $ARMFLAGS"
 TC_CXX="$TC-g++ $ARMFLAGS"
 
-# Engine batch level (0-5), DEFAULT 2 (releases and plain deploys). Each level includes all engines from previous levels.
+# Engine batch level (0-5), DEFAULT 3 (releases and plain deploys). Each level includes all engines from previous levels.
 # Sub-engines are NOT turned on by --enable-engine=<parent> (e.g. sci without SCI32); they are named per level below.
 # 0 = base (8 original engines only)
 # 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction; subengines sci32, agos2)
 # 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen, madsv2; startrek)
-# (glk is NOT here: it needs "16bit", and the arca backend is not on configure's 16bit list, so configure drops it with "unmet dependencies: 16bit color".)
-# 3 = + highres/16bit engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, bladerunner, pegasus, freescape, mtropolis, trecision, adl, vcruise)
+# 3 = + highres and 16bit-colour engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, pegasus, mtropolis, trecision, adl, vcruise; glk, which needs the static FreeType and libjpeg of build_arm_glk_deps). Not in any batch, only via EXTRA_ENGINE: freescape and bladerunner (3D, too slow in software on the RW20). gnap (batch 2) also needs 16bit.
 # 4 = + built-in feature engines (hdb, mohawk, ultima, twine, grim)
 # 5 = + cross-compiled lib engines (requires building additional libs)
-ENGINE_BATCH="${ENGINE_BATCH:-2}"
+ENGINE_BATCH="${ENGINE_BATCH:-3}"
 
 # Optional: add a single extra engine for testing
 # Usage: EXTRA_ENGINE=kyra ./build-and-deploy.sh build
@@ -255,6 +254,73 @@ build_arm_audio_deps() {
     log_success "ARM audio codecs ready at $ARM_DEPS_PREFIX"
 }
 
+# Cross-compile FreeType 2 and libjpeg-turbo for ARM: the Glk engines need both
+# (scummvm/engines/glk/configure.engine: "16bit freetype2 jpeg png").  Each is skipped
+# on its OWN .a, like the audio codecs above; sources are pinned by sha256.
+build_arm_glk_deps() {
+    local ORIG_DIR BD L
+    local FT_SHA256=686ec73cbf6783b245dd068a09ce807b729ac0f8a46dd70f7867923c32fdf4de
+    local JPEG_SHA256=2fdc3feb6e9deb17adec9bafa3321419aa19f8f4e5dea7bf8486844ca22207bf
+    ORIG_DIR="$(pwd)"
+    mkdir -p "$ARM_DEPS_PREFIX/lib" "$ARM_DEPS_PREFIX/include" || {
+        log_error "Failed to create ARM deps prefix: $ARM_DEPS_PREFIX"; exit 1
+    }
+    if [ -f "$ARM_DEPS_PREFIX/lib/libfreetype.a" ] && [ -f "$ARM_DEPS_PREFIX/lib/libjpeg.a" ]; then
+        log_success "ARM FreeType and libjpeg already built"
+        return 0
+    fi
+    BD=$(mktemp -d "${TMPDIR:-/tmp}/arm-glk-build.XXXXXX") || {
+        log_error "Failed to create temp build directory"; exit 1
+    }
+    L="$BD/glk-build.log"
+    (
+        set -e
+        cd "$BD"
+        # ── FreeType 2.13.3 (FTL OR GPL-2.0-or-later) ───────────────────────
+        # The Debian "+dfsg" orig tarball: the upstream release minus files Debian
+        # does not ship; the build tree is unchanged.  savannah and sourceforge are
+        # not reachable from every network this script runs on.
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libfreetype.a" ]; then
+            log_info "Building FreeType 2.13.3..."
+            fetch_pinned "$BD" freetype-2.13.3.tar.xz \
+                "http://deb.debian.org/debian/pool/main/f/freetype/freetype_2.13.3+dfsg.orig.tar.xz" \
+                "$FT_SHA256"
+            tar xf freetype-2.13.3.tar.xz
+            (cd freetype-2.13.3 &&
+                CC="$TC_CC" ./configure --host="$TC" --prefix="$ARM_DEPS_PREFIX" \
+                    --disable-shared --enable-static \
+                    --with-harfbuzz=no --with-brotli=no --with-bzip2=no --with-png=no --with-zlib=no
+                make -j"$(nproc)" && make install) >> "$L" 2>&1
+        fi
+        # ── libjpeg-turbo 2.1.5.1 (IJG; BSD-3-Clause; Zlib), the tarball vnc_client pins ──
+        if [ ! -f "$ARM_DEPS_PREFIX/lib/libjpeg.a" ]; then
+            log_info "Building libjpeg-turbo 2.1.5.1..."
+            fetch_pinned "$BD" libjpeg-turbo-2.1.5.1.tar.gz \
+                "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/2.1.5.1/libjpeg-turbo-2.1.5.1.tar.gz" \
+                "$JPEG_SHA256"
+            tar xzf libjpeg-turbo-2.1.5.1.tar.gz
+            mkdir jpeg-build
+            (cd jpeg-build &&
+                cmake ../libjpeg-turbo-2.1.5.1 \
+                    -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
+                    -DCMAKE_C_COMPILER="$TC-gcc" -DCMAKE_C_FLAGS="$ARMFLAGS -O2" \
+                    -DCMAKE_INSTALL_PREFIX="$ARM_DEPS_PREFIX" \
+                    -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_TURBOJPEG=OFF &&
+                make -j"$(nproc)" && make install) >> "$L" 2>&1
+        fi
+    ) || {
+        log_error "ARM FreeType/libjpeg build failed. Log: $L"
+        tail -20 "$L" 2>/dev/null
+        cd "$ORIG_DIR"; exit 1
+    }
+    cd "$ORIG_DIR"
+    for a in libfreetype libjpeg; do
+        [ -f "$ARM_DEPS_PREFIX/lib/$a.a" ] || { log_error "$a.a missing after build (log: $L)"; exit 1; }
+    done
+    rm -rf "$BD"
+    log_success "ARM FreeType and libjpeg ready at $ARM_DEPS_PREFIX"
+}
+
 # Cross-compile zlib and libpng for ARM.
 # These are needed for PNG thumbnail support in ScummVM.  Ubuntu Focal WSL
 # doesn't support armhf multiarch packages (standard mirrors don't carry
@@ -263,6 +329,7 @@ build_arm_audio_deps() {
 build_arm_deps() {
     # The audio codecs have their own per-library skips, so they run before the libpng early return.
     build_arm_audio_deps
+    build_arm_glk_deps
 
     if [ -f "$ARM_DEPS_PREFIX/lib/libpng.a" ]; then
         log_success "ARM dependencies already built (${ARM_DEPS_PREFIX}/lib/libpng.a exists)"
@@ -536,15 +603,15 @@ configure_build() {
     fi
 
     if [ "$ENGINE_BATCH" -ge 3 ]; then
-        echo ">>> Including Batch 3 engines (highres/16bit)..."
+        echo ">>> Including Batch 3 engines (highres/16bit, Glk)..."
         ENGINES="$ENGINES --enable-engine=griffon --enable-engine=neverhood --enable-engine=composer"
         ENGINES="$ENGINES --enable-engine=mortevielle --enable-engine=toltecs --enable-engine=prince"
         ENGINES="$ENGINES --enable-engine=hadesch --enable-engine=pink --enable-engine=private"
         ENGINES="$ENGINES --enable-engine=asylum --enable-engine=cryomni3d --enable-engine=dragons"
         ENGINES="$ENGINES --enable-engine=hopkins --enable-engine=tony --enable-engine=ngi"
-        ENGINES="$ENGINES --enable-engine=bladerunner --enable-engine=pegasus --enable-engine=freescape"
+        ENGINES="$ENGINES --enable-engine=pegasus"
         ENGINES="$ENGINES --enable-engine=mtropolis --enable-engine=trecision --enable-engine=adl"
-        ENGINES="$ENGINES --enable-engine=vcruise"
+        ENGINES="$ENGINES --enable-engine=vcruise --enable-engine=glk"
     fi
 
     if [ "$ENGINE_BATCH" -ge 4 ]; then
@@ -576,6 +643,7 @@ configure_build() {
     # cross-compiled ARM libraries (needed for PNG thumbnail support;
     # without it configure silently disables PNG and ScummVM crashes on
     # "No PNG support compiled!").
+    PKG_CONFIG_LIBDIR="$ARM_DEPS_PREFIX/lib/pkgconfig" \
     CC="$TC_CC" \
     CXX="$TC_CXX" \
     ./configure \
@@ -583,6 +651,8 @@ configure_build() {
         --backend=arca \
         --with-zlib-prefix="$ARM_DEPS_PREFIX" \
         --with-png-prefix="$ARM_DEPS_PREFIX" \
+        --with-freetype2-prefix="$ARM_DEPS_PREFIX" \
+        --with-jpeg-prefix="$ARM_DEPS_PREFIX" \
         --disable-all-engines \
         $ENGINES \
         --disable-mt32emu \

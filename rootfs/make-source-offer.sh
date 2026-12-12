@@ -7,7 +7,7 @@
 # local cache (the Buildroot build tree, the dependency tarballs the component scripts
 # fetch - one that is missing is downloaded here instead, to the same place - the U-Boot
 # clone, the ScummVM tree), plus downloads (the Ubuntu glibc source the static vnc_client
-# embeds, ScummVM's zlib, libpng, libogg, Tremor, libmad and libFLAC). Every third-party member is checked
+# embeds, ScummVM's zlib, libpng, libogg, Tremor, libmad, libFLAC and FreeType). Every third-party member is checked
 # against the sha256 or commit that the component's own build script pins, and the
 # result is graded by rootfs/check-source-offer.sh before the tar is written.
 #
@@ -295,7 +295,7 @@ V="$REPO/vnc_client/deps/src"
 add "libvncserver" "0.9.14" "GPL-2.0-or-later" "vnc_client" "vnc_client/LibVNCServer-0.9.14.tar.gz" \
     "https://github.com/LibVNC/libvncserver/archive/refs/tags/LibVNCServer-0.9.14.tar.gz" "$V/LibVNCServer-0.9.14.tar.gz" \
     "grep:vnc_client/build-deps.sh:LibVNCServer-0.9.14.tar.gz)"
-add "libjpeg-turbo" "2.1.5.1" "IJG;BSD-3-Clause;Zlib" "vnc_client" "vnc_client/libjpeg-turbo-2.1.5.1.tar.gz" \
+add "libjpeg-turbo" "2.1.5.1" "IJG;BSD-3-Clause;Zlib" "vnc_client; scummvm (static, same tarball)" "vnc_client/libjpeg-turbo-2.1.5.1.tar.gz" \
     "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/2.1.5.1/libjpeg-turbo-2.1.5.1.tar.gz" "$V/libjpeg-turbo-2.1.5.1.tar.gz" \
     "grep:vnc_client/build-deps.sh:libjpeg-turbo-2.1.5.1.tar.gz)"
 add "zlib-vnc" "1.2.13" "Zlib" "vnc_client" "vnc_client/zlib-1.2.13.tar.gz" \
@@ -351,6 +351,12 @@ add "libmad" "0.15.1b" "GPL-2.0-or-later" "scummvm (static)" "scummvm-deps/libma
 add "flac" "1.4.3" "BSD-3-Clause" "scummvm (static; libFLAC only)" "scummvm-deps/flac-1.4.3.tar.xz" \
     "https://downloads.xiph.org/releases/flac/flac-1.4.3.tar.xz" "$CACHE/flac-1.4.3.tar.xz" \
     "grep:scummvm-arca/build-and-deploy.sh:FLAC_SHA256="
+# The Glk engines' FreeType comes the same way, from build_arm_glk_deps (libjpeg-turbo
+# there is the vnc_client tarball above, one member for both consumers).
+fetch "http://deb.debian.org/debian/pool/main/f/freetype/freetype_2.13.3+dfsg.orig.tar.xz" freetype-2.13.3.tar.xz
+add "freetype" "2.13.3" "FTL OR GPL-2.0-or-later" "scummvm (static)" "scummvm-deps/freetype-2.13.3.tar.xz" \
+    "http://deb.debian.org/debian/pool/main/f/freetype/freetype_2.13.3+dfsg.orig.tar.xz" "$CACHE/freetype-2.13.3.tar.xz" \
+    "grep:scummvm-arca/build-and-deploy.sh:FT_SHA256="
 
 info "Ubuntu glibc ${UBUNTU_GLIBC_VERSION}"
 fetch "${UBUNTU_GLIBC_BASE}/glibc_${UBUNTU_GLIBC_VERSION}.dsc" "glibc_${UBUNTU_GLIBC_VERSION}.dsc"
@@ -447,6 +453,7 @@ lic "$STAGE/scummvm-deps/libogg-1.3.5.tar.xz" libogg-1.3.5/COPYING libogg-LICENS
 lic "$STAGE/scummvm-deps/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz" tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad/COPYING tremor-LICENSE
 lic "$STAGE/scummvm-deps/libmad-0.15.1b.tar.gz" libmad-0.15.1b/COPYING libmad-LICENSE
 lic "$STAGE/scummvm-deps/flac-1.4.3.tar.xz" flac-1.4.3/COPYING.Xiph flac-LICENSE
+lic "$STAGE/scummvm-deps/freetype-2.13.3.tar.xz" freetype-2.13.3/docs/FTL.TXT freetype-FTL.TXT
 cp "$LEGAL/README" "$STAGE/buildroot/legal-info/README" 2>/dev/null || true
 
 info "image-md5.txt, BUILD-ENV.txt, README-SOURCE.txt"
