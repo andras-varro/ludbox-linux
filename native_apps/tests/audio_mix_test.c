@@ -162,7 +162,7 @@
 #include "../common/focus_ring.h"
 #include "../common/top_bar.h"
 
-/* The common top bar (title "MIX BUS", the X exits).  Its periodic CPU/clock
+/* The common top bar (title "MIX BUS", the back arrow exits).  Its periodic CPU/clock
  * sampling is never started: top_bar_info_due() is not called, so the right-hand
  * text stays empty and the worst-frame timing is not disturbed by a /proc read. */
 static TopBar   g_bar;
@@ -656,7 +656,7 @@ static void draw_screen(Framebuffer *fb, const View *v, int rate)
         if (g_focus == 1 + i) focus_ring_item(fb, &pads[i].btn);
     }
     top_bar_draw(fb, &g_bar);
-    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_POWER);
+    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_BACK);
 }
 
 /* The bar alone: repainted after a focus move onto or off the X, and the only
@@ -664,7 +664,7 @@ static void draw_screen(Framebuffer *fb, const View *v, int rate)
 static void bar_present(Framebuffer *fb)
 {
     top_bar_draw(fb, &g_bar);
-    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_POWER);
+    if (g_focus == 0) top_bar_draw_focus(fb, &g_bar.L, TB_BACK);
     present_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
                  SCREEN_VISIBLE_WIDTH, g_bar.L.bottom + 1 - SCREEN_VISIBLE_TOP);
 }
@@ -753,9 +753,9 @@ int main(int argc, char *argv[])
     UiTap tap;
     memset(&tap, 0, sizeof tap);
 
-    /* The top bar: MIX BUS, and the X exits (no back).  Laid out after
+    /* The top bar: MIX BUS, and the back arrow exits (no power).  Laid out after
      * touch_init(), which the bar's geometry needs. */
-    top_bar_init(&g_bar, false, true);
+    top_bar_init(&g_bar, true, false);
     g_bar.title = "MIX BUS";
     g_bar.title_color = COLOR_WHITE;
     g_bar.title_scale = 3;
@@ -876,7 +876,7 @@ int main(int argc, char *argv[])
      * once from the very Button rectangles the hit-test and the painters use. */
     UiRect frects[MAX_PADS + 1];
     int    fcount = 0;
-    frects[fcount++] = top_bar_ring_rect(&g_bar.L, TB_POWER);
+    frects[fcount++] = top_bar_ring_rect(&g_bar.L, TB_BACK);
     for (int i = 0; i < pad_count; i++)
         frects[fcount++] = (UiRect){ pads[i].btn.x, pads[i].btn.y,
                                      pads[i].btn.width, pads[i].btn.height };
@@ -974,7 +974,7 @@ int main(int argc, char *argv[])
         if (prev_now != 0 && (now - prev_now) > v.max_gap) v.max_gap = now - prev_now;
         prev_now = now;
 
-        if (button_check_tap(&g_bar.power, &ts, now)) running = false;
+        if (button_check_tap(&g_bar.back, &ts, now)) running = false;
 
         for (int i = 0; i < pad_count && running; i++) {
             if (!button_check_tap(&pads[i].btn, &ts, now)) continue;

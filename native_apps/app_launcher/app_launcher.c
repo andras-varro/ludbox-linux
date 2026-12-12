@@ -453,6 +453,7 @@ static void draw_launcher(Launcher *l) {
         if (ICON_GRID_IS_NAV_MARK(l->focus.sel)) top_bar_draw_focus(&l->fb, &l->bar.L, TB_MARK(ICON_GRID_MARK_OF(l->focus.sel)));
         else if (l->focus.sel == ICON_GRID_NAV_MSG)  top_bar_draw_focus(&l->fb, &l->bar.L, TB_MSG);
         else if (l->focus.sel == ICON_GRID_NAV_POWER) top_bar_draw_focus(&l->fb, &l->bar.L, TB_POWER);
+        else if (l->focus.sel == ICON_GRID_NAV_BACK)  top_bar_draw_focus(&l->fb, &l->bar.L, TB_BACK);
     }
 
     /* The dialog highlights its focused button itself, always. */
@@ -620,14 +621,15 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     }
 
     /* The bar stops that are showing are passed in each frame. */
-    unsigned bar = (l->msg ? ICON_GRID_BAR_MSG : 0u) | top_marks_stops(&l->bar);
+    unsigned bar = (l->msg ? ICON_GRID_BAR_MSG : 0u) | top_marks_stops(&l->bar) |
+                   (folder_title ? ICON_GRID_BAR_BACK | ICON_GRID_BAR_NOPOWER : 0u);
     int act = icon_grid_focus_frame(&grid, l->app_count, &l->current_page,
                                     &l->focus, touch_press, dir, enter,
                                     bar, pane, bar_back, fresh);
     if (act == ICON_GRID_NAV_MSG || ICON_GRID_IS_NAV_MARK(act)) {   /* as a tap on it */
         return act;
     }
-    if (act == ICON_GRID_NAV_POWER) {             /* the power button: as a tap on it */
+    if (act == ICON_GRID_NAV_POWER || act == ICON_GRID_NAV_BACK) {   /* as a tap on it: power at home, back in a folder */
         leave_home();
         return -1;
     }
@@ -1058,7 +1060,9 @@ int main(int argc, char *argv[]) {
     memset(&launcher.input, 0, sizeof(launcher.input));
     launcher.last_launch_return_ms = 0;
     icon_grid_focus_init(&launcher.focus);  /* no ring until a key is pressed */
-    top_bar_init(&launcher.bar, false, true);   /* no back: the power button is leave_home() */
+    /* The home has the power button; a folder is one level down, so it has a back arrow instead.
+     * Both leave through leave_home(). */
+    top_bar_init(&launcher.bar, folder_title != NULL, folder_title == NULL);
     top_marks_attach(&launcher.bar);
     {
         Config cfg;                       /* the marks' switches, read once; a change restarts us via the CP */
@@ -1188,7 +1192,7 @@ int main(int argc, char *argv[]) {
                     open_hide_dialog(&launcher, held);
                 }
             }
-            if (result == -2) {
+            if (result == ICON_GRID_NAV_POWER || result == ICON_GRID_NAV_BACK) {
                 leave_home();                    /* with no finger on the panel */
             } else if (result >= 0) {
                 /* Back from the child, the selection is the tile that was used. */
