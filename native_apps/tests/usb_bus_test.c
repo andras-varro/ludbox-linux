@@ -101,8 +101,12 @@ int main(void) {
     CHECK(usb_bus_scan("build/no_such_usb_root", d, USB_BUS_MAX) == 0, "F: missing root");
 
     /* G: a port that dropped out of host mode keeps every device in sysfs —
-     * musb's mode file is the only thing that says b_idle.  d[] still holds the
-     * four-device reading from E, three of them peripherals. */
+     * musb's mode file is the only thing that says b_idle.  F's max-1 scan left
+     * whichever entry readdir returned first in d[0] (the hub on DrvFs, a
+     * peripheral on ext4), so rescan: the four-device reading, hub first, three
+     * of them peripherals. */
+    n = usb_bus_scan(R, d, USB_BUS_MAX);
+    CHECK(n == 4 && d[0].hub, "G: rescan %d devices, d[0] hub %d", n, n > 0 && d[0].hub);
     char mode[300];
     snprintf(mode, sizeof(mode), "%s_mode", R);
     FILE *mf = fopen(mode, "w");
