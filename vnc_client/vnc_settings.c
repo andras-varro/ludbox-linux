@@ -418,7 +418,7 @@ static void draw_main_screen(SettingsState *st) {
                 "BACK", RGB565(60, 60, 60), RGB565_WHITE, 2);
 
     vnc_draw_button(fb, ACT_BTN_EXIT_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
-                "EXIT", RGB565(160, 0, 0), RGB565_RED, 2);
+                "LEAVE VNC", RGB565(60, 60, 60), RGB565_WHITE, 2);
 
     vnc_draw_button(fb, ACT_BTN_SAVE_X, act_btn_y, ACT_BTN_W, ACT_BTN_H,
                 "SAVE & RECONNECT", RGB565(0, 100, 0), RGB565_GREEN, 2);
@@ -433,7 +433,7 @@ static void draw_main_screen(SettingsState *st) {
  * Returns:
  *   -1              no action (continue loop)
  *   SETTINGS_BACK   user pressed Back
- *   SETTINGS_EXIT   user pressed Exit
+ *   SETTINGS_EXIT   user pressed Leave VNC
  *   SETTINGS_SAVE   user pressed Save & Reconnect
  *   99              switch to keypad screen
  */
@@ -1299,8 +1299,19 @@ int vnc_settings_run(VNCConfig *config, Framebuffer *fb, TouchInput *touch,
                 st.focus_main = st.focus;
                 int result = handle_main_touch(&st, tx, ty);
 
-                if (result == SETTINGS_BACK || result == SETTINGS_EXIT)
-                    ret = result;
+                if (result == SETTINGS_BACK || result == SETTINGS_EXIT) {
+                    /* Back and Leave save what was edited, quietly: nothing is
+                     * discarded.  A file that cannot be written keeps the screen
+                     * up with the error, as SAVE does. */
+                    if (memcmp(&st.working, config, sizeof(VNCConfig)) == 0) {
+                        ret = result;
+                    } else if (save_config_file(&st.working, config_path) < 0) {
+                        st.save_error = 60;
+                    } else {
+                        memcpy(config, &st.working, sizeof(VNCConfig));
+                        ret = result;
+                    }
+                }
 
                 if (result == SETTINGS_SAVE) {
                     /* Attempt to save config file */

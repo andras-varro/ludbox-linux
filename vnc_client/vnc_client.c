@@ -914,7 +914,8 @@ static int run_vnc_client(const char *host, int port) {
                 continue;    /* Go back to top of reconnect loop */
             }
 
-            /* SETTINGS_BACK — resume VNC session */
+            /* SETTINGS_BACK — resume VNC session; its quiet save may have changed the content choice (see the SAVE case) */
+            vnc_content_set_full(g_config.content_full != 0);
             LOG_INFO(&g_logger, "Settings: back to VNC session");
             attempt = 0;
             continue;
@@ -1002,6 +1003,8 @@ static int run_vnc_client(const char *host, int port) {
                 vnc_content_set_full(g_config.content_full != 0);
                 attempt = 0;
             }
+            if (settings_result == SETTINGS_BACK)
+                vnc_content_set_full(g_config.content_full != 0);   /* a quiet save in Back */
             /* For BACK or SAVE, continue the reconnect loop (will try connecting) */
             continue;
         }
