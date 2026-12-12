@@ -215,7 +215,7 @@ The `app_launcher` provides a visual grid interface for launching apps:
 - Displays apps as coloured icon tiles in a 3×2 grid
 - Supports PPM icons or auto-generated letter tiles
 - Touch tile to launch, edge touch for pagination
-- The red X top right (or Back / Escape) opens Shut down / Reboot / Cancel — the only shutdown and reboot control on the device
+- The power button top right of the home screen (or Back / Escape) opens Shut down / Reboot / Cancel — the only shutdown and reboot control on the device
 - Re-scans manifests after each app exits (picks up new deployments)
 - Respawns automatically via the init script if it crashes
 

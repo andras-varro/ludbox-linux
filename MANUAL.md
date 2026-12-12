@@ -54,7 +54,7 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 
 ## Launcher
 
-The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and an exit X. The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
+The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and the power button (top right). The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots.
 
 ![Launcher home](docs/manual/launcher-home.png)
 
@@ -66,7 +66,7 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 | Enter, Space, A, X | Start the selected tile | keyboard, pad |
 | LB/RB, Tab/Shift+Tab | Switch focus between grid and top bar | keyboard, pad |
 | "NOT CALIBRATED" (top bar) | Shown while a touch unit has no calibration; tap it to open the Control Panel Input page | touch |
-| Exit X | Does not quit: opens the power dialog | |
+| Power button (top right) | Opens the power dialog (shut down, reboot, cancel). A folder shows a back arrow here instead | |
 | Esc, Backspace, Start, Select | Open the power dialog | keyboard, pad |
 
 ![Power dialog](docs/manual/launcher-power.png)
@@ -98,7 +98,7 @@ Every native game (the ones under [Games](#games); not the emulated games in Ret
 
 ## Control Panel
 
-The settings app: a grid of page tiles under a "Control Panel" bar with an exit X. Tap a tile (or focus it and press Enter, Space or A). Every page has BACK at top left (Esc, Backspace, B do the same); on the grid they close the panel. The grid has three pages (side arrows). Settings save as you change them; there is no Save button. Changes that reach into the system ask for confirmation first.
+The settings app: a grid of page tiles under a "Control Panel" bar with a back arrow at top left. Tap a tile (or focus it and press Enter, Space or A). Back (Esc, Backspace, B do the same) closes a sub-view first (the Backup file picker, archive list and done screen, the Wine Cellar bottle picker, the Bluetooth pairing overlay), then returns to the grid; on the grid it leaves the panel. The grid has three pages (side arrows). Settings save as you change them; there is no Save button. Changes that reach into the system ask for confirmation first.
 
 ![Control Panel home](docs/manual/cp-home.png)
 
@@ -369,7 +369,7 @@ A music client for a Jellyfin server: browse the library, stream, queue, visuali
 | + PLAYLIST | Adds the list to a playlist (picker with "+ NEW PLAYLIST", ADD, CLOSE) | |
 | Mini player strip | Tap opens NOW PLAYING; PAUSE/PLAY, VOL-, VOL+ | |
 | Scrolling | Drag (flick), mouse wheel, Up/Down/PgUp/PgDn/Home/End | |
-| B or Esc on home | Asks "EXIT?" | keyboard, pad |
+| B or Esc on home | Leaves; asks "EXIT?" first only while music plays | keyboard, pad |
 
 ![Ludfin now playing](docs/manual/ludfin-nowplaying.png)
 
@@ -434,7 +434,7 @@ A Jellyfin video client: movies and shows streamed over the network (nothing is 
 | CONTINUE / NEXT UP | Items to resume / next episodes (tiles shown only with content) | |
 | MOVIES / SHOWS | Poster grid of the library | |
 | SEARCH | Keyboard, then a result list | |
-| Top bar back, exit | Back one level (Esc, Backspace, B too) / quit | |
+| Top bar back arrow | Back one level (Esc, Backspace, B too); on the top page, leave the app | |
 
 ![Ludkino movies grid](docs/manual/ludkino-movies.png)
 
@@ -563,7 +563,7 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 | MARK, ALL, SORT | Mark the row; mark all; cycle NAME, SIZE, DATE | |
 | EJECT, RESCAN | Safely unmount the stick in the pane; look for sticks again | |
 | EXPERT / SIMPLE | Switch mode (saved). Expert adds SYSTEM and permissions; `/`, top-level folders and `/proc`, `/sys`, `/dev` are protected | |
-| EXIT / X | Leave | |
+| Back arrow (top left), Esc, Backspace | Up one folder; at the top level, leave | |
 
 ![Files delete dialog](docs/manual/files-delete.png)
 
@@ -577,7 +577,7 @@ A text terminal running the normal login prompt (xterm-style, 256 colours). If r
 
 | Control | What it does | Only with |
 |---|---|---|
-| EXIT | Close | touch, mouse |
+| Back arrow (top left) | Close | touch, mouse |
 | KBD | On-screen keyboard; text is sent as one line | touch, mouse |
 | CTRL, ALT | Sticky: apply to the next key, then clear | touch, mouse |
 | ESC, TAB, ENT, ^C, `<` `^` `v` `>` | Send those keys | touch, mouse |
@@ -587,7 +587,7 @@ A text terminal running the normal login prompt (xterm-style, 256 colours). If r
 
 ### Tap-a-Theremin
 
-A touch instrument; needs a touchscreen and is hidden without one. Touch and slide on the coloured pad: pitch glides from 200 Hz (left) to 2000 Hz (right); vertical position changes nothing; lifting fades the tone out. "FREQ: n HZ" shows the pitch. The exit button is top right. No keyboard or pad control.
+A touch instrument; needs a touchscreen and is hidden without one. Touch and slide on the coloured pad: pitch glides from 200 Hz (left) to 2000 Hz (right); vertical position changes nothing; lifting fades the tone out. "FREQ: n HZ" shows the pitch. Leave with the back arrow (top left). No keyboard or pad control.
 
 ![Theremin idle](docs/manual/theremin-idle.png)
 ![Theremin playing](docs/manual/theremin-play.png)
@@ -680,7 +680,7 @@ Shows and controls a remote desktop from a standard VNC server (16-bit colour). 
 | Keyboard, mouse | Forwarded (mouse acceleration 1x/2x/4x) | keyboard, mouse |
 | Left stick or d-pad, A / B, LB / RB | Pointer; left / right button; wheel | pad |
 
-Settings screen: HOST, PORT (default 5900), PASSWORD (max 8), ENCODINGS, COMPRESS 1-9 (default 6), QUALITY 1-9 (default 5), CONTENT (SAFE fits the pressable area, FULL uses the whole screen), SAVE & RECONNECT, BACK, EXIT. A reconnect screen with a countdown offers CANCEL, SETTINGS and CONNECT NOW.
+Settings screen: HOST, PORT (default 5900), PASSWORD (max 8), ENCODINGS, COMPRESS 1-9 (default 6), QUALITY 1-9 (default 5), CONTENT (SAFE fits the pressable area, FULL uses the whole screen), SAVE & RECONNECT, BACK (saves quietly and returns), LEAVE VNC (saves quietly and quits the client). A reconnect screen with a countdown offers CANCEL, SETTINGS and CONNECT NOW.
 
 ## Games
 
