@@ -252,9 +252,9 @@ echo ""
 echo "C2. make-card-image.sh refuses an image without the in-tree module tree"
 # drive_raw: like drive, but WITHOUT the --no-modules that drive prepends.
 drive_raw() { rm -f "$NEVER"; bash "$MCI" "$@" > "$TMP/out" 2> "$TMP/err" < /dev/null; DRC=$?; }
-MT="$TMP/mt"; mkdir -p "$MT/empty" "$MT/partial/lib/modules/7.3.4/kernel/drivers" "$MT/full/lib/modules/7.3.4/kernel/drivers"
-for m in btusb xpad usb-storage snd-usb-audio; do : > "$MT/full/lib/modules/7.3.4/kernel/drivers/$m.ko"; done
-: > "$MT/partial/lib/modules/7.3.4/kernel/drivers/btusb.ko"
+MT="$TMP/mt"; mkdir -p "$MT/empty" "$MT/partial/lib/modules/7.3.4-arca5/kernel/drivers" "$MT/full/lib/modules/7.3.4-arca5/kernel/drivers"
+for m in btusb xpad usb-storage snd-usb-audio; do : > "$MT/full/lib/modules/7.3.4-arca5/kernel/drivers/$m.ko"; done
+: > "$MT/partial/lib/modules/7.3.4-arca5/kernel/drivers/btusb.ko"
 COMMON="--mlo m --uboot $UB/p3.bin --kernel k"
 # shellcheck disable=SC2086
 drive_raw $COMMON a.tar "$NEVER"
@@ -264,7 +264,7 @@ drive_raw $COMMON --no-modules --modules-tree "$MT/full" a.tar "$NEVER"
 if [ "$DRC" -eq 2 ] && grep -q 'exclude each other' "$TMP/err"; then ok "--modules-tree with --no-modules: refused"; else bad "both flags: rc $DRC: $(cat "$TMP/err")"; fi
 # shellcheck disable=SC2086
 drive_raw $COMMON --modules-tree "$MT/empty" a.tar "$NEVER"
-if [ "$DRC" -eq 1 ] && grep -q 'holds no 7.3.4 module tree' "$TMP/err"; then ok "an empty --modules-tree is refused"; else bad "empty tree: rc $DRC: $(cat "$TMP/err")"; fi
+if [ "$DRC" -eq 1 ] && grep -q 'holds no module tree' "$TMP/err"; then ok "an empty --modules-tree is refused"; else bad "empty tree: rc $DRC: $(cat "$TMP/err")"; fi
 # shellcheck disable=SC2086
 drive_raw $COMMON --modules-tree "$MT/partial" a.tar "$NEVER"
 if [ "$DRC" -eq 1 ] && grep -q 'has no xpad.ko' "$TMP/err"; then ok "a tree missing xpad.ko is refused"; else bad "partial tree: rc $DRC: $(cat "$TMP/err")"; fi
@@ -274,7 +274,7 @@ if passes_refusal; then ok "--no-modules gets past the module checks (control)";
 if command -v depmod > /dev/null 2>&1 || command -v /sbin/depmod > /dev/null 2>&1; then
     # shellcheck disable=SC2086
     drive_raw $COMMON --modules-tree "$MT/full" a.tar "$NEVER"
-    if passes_refusal; then ok "a complete --modules-tree (lib/modules/7.3.4 under it) passes (control)"; else bad "full tree: rc $DRC: $(cat "$TMP/err")"; fi
+    if passes_refusal; then ok "a complete --modules-tree (lib/modules/7.3.4-arca5 under it) passes (control)"; else bad "full tree: rc $DRC: $(cat "$TMP/err")"; fi
 else
     skipped "complete --modules-tree control" "depmod not installed"
 fi

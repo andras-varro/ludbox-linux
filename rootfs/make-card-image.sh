@@ -105,11 +105,11 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
                    as a second copy, p1/uImage-fallback
   --uenv <file>    p1/uEnv.txt (default: uboot/uEnv.txt, the all-commented template)
   --modules <dir>  directory of kernel modules (*.ko) copied to p3
-                   /lib/modules/7.3.4/extra/ (default: ~/rw-kmods of the
+                   /lib/modules/<release>/extra/ (default: ~/rw-kmods of the
                    invoking user, $SUDO_USER under sudo). cy8ctmg120_ts.ko is required.
   --modules-tree <d>  the in-tree module tree of kernel/build-image.sh: <out>/modules (or its
-                   lib/modules/7.3.4, or the 7.3.4 directory itself). Installed into p3
-                   /lib/modules/7.3.4 (the build/source symlinks are dropped) and depmod -b runs on the
+                   lib/modules/<release>, or the <release> directory itself). Installed into p3
+                   /lib/modules/<release> (the build/source symlinks are dropped) and depmod -b runs on the
                    result, so modprobe works (btusb, xpad, snd-usb-audio, usb-storage ...). Needs depmod
                    on this host. REQUIRED unless --no-modules: a card without it has none of those.
   --no-modules     build the image without the in-tree module tree: no Bluetooth, Xbox pad, USB audio or
@@ -135,7 +135,8 @@ The image is the same for every unit: no vendor file, no SSH key, no host name (
 one and generates its host key on first boot). It is 3293184 sectors (1.57 GiB) and fits a 2 GB card.
 USAGE
 }
-KVER="7.3.4"   # kernel release of kernel/build-image.sh (its LOCALVERSION is empty); names /lib/modules/<release>
+# rw20: the release of kernel/build-image.sh, 7.3.4-arca<N> (N from kernel/ARCA_KERNEL_N); replaced by the --modules-tree directory name when a tree is given. rpi4: kernel.release
+KVER="7.3.4-arca$(tr -d " \r\n" < "$(dirname "$0")/../kernel/ARCA_KERNEL_N" 2>/dev/null || echo 0)"
 MODDIR=""
 MODTREE=""
 NO_MODULES=0
@@ -385,12 +386,11 @@ if [ "$BOARD" = rpi4 ]; then
     for n in $PAYLOADS; do pe=$(arca_payload_check "$n" "${PTAR[$n]}" 2>&1) || die "--payload $n: $pe"; done
 fi
 if [ "$BOARD" = rw20 ] && [ "$NO_MODULES" -eq 0 ]; then
-    # build-image.sh leaves <out>/modules/lib/modules/<release>; accept that, lib/modules/<release>
-    # under it, or the release directory itself. Checked ahead of the root check (no root needed).
-    for c in "$MODTREE" "$MODTREE/$KVER" "$MODTREE/lib/modules/$KVER"; do
-        if [ -d "$c/kernel" ]; then MODSRC="$c"; break; fi
+    # The release is the directory name: a tree from build-image.sh is <out>/modules/lib/modules/<release>.
+    for c in "$MODTREE" "$MODTREE"/* "$MODTREE"/lib/modules/*; do
+        if [ -d "$c/kernel" ]; then MODSRC="$c"; KVER="$(basename "$c")"; break; fi
     done
-    [ -n "$MODSRC" ] || die "--modules-tree $MODTREE holds no $KVER module tree (no kernel/ directory in it, in $KVER/ or in lib/modules/$KVER/); pass <out>/modules from kernel/build-image.sh"
+    [ -n "$MODSRC" ] || die "--modules-tree $MODTREE holds no module tree (no kernel/ directory in it, in <release>/ or in lib/modules/<release>/); pass <out>/modules from kernel/build-image.sh"
     for m in btusb.ko xpad.ko usb-storage.ko snd-usb-audio.ko; do
         [ -n "$(find "$MODSRC/kernel" -name "$m" -print -quit)" ] || die "--modules-tree $MODSRC has no $m: not a complete build-image.sh module tree"
     done
