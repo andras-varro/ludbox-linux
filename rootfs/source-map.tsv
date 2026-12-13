@@ -53,3 +53,4 @@ usr/local/bin/*	arca
 */mame2003_plus_libretro.so	retro-mame2003-plus
 */dosbox_pure_libretro.so	retro-dosbox-pure
 */mupen64plus_next_libretro.so	retro-mupen64plus-next
+*/flycast_libretro.so	retro-flycast

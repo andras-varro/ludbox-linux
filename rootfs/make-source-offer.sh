@@ -395,7 +395,7 @@ retro_licence() {
         picodrive) echo "PicoDrive-non-commercial" ;;
         a5200) echo "GPL-2.0-or-later;Altirra-OS-permissive (built-in 5200 OS ROM)" ;;
         gpsp) echo "GPL-2.0-or-later;GPL-2.0 (built-in open GBA BIOS)" ;;
-        mupen64plus-next) echo "GPL-2.0" ;;
+        mupen64plus-next|flycast) echo "GPL-2.0" ;;
         *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
     esac
 }
@@ -418,9 +418,15 @@ while IFS=$'\t' read -r rid rso rcommit rurl; do
         git -C "$rsrc" clean -fdxq
         [ "$(git -C "$rsrc" rev-parse HEAD)" = "$rcommit" ] || die "$rid: HEAD is not $rcommit"
         # The offer ships the tree the build compiled, so submodules are initialised exactly where
-        # retro/build-cores.sh initialises them: picodrive (Cyclone, libchdr, emu2413, dr_libs, libpicofe).
+        # retro/build-cores.sh initialises them: picodrive (Cyclone, libchdr, emu2413, dr_libs, libpicofe), flycast (the ones its libretro build compiles; the list is the same).
         # No other core's build fetches any, and mupen64plus-next carries a gitlink with no .gitmodules
         # entry, so a blanket 'submodule update' fails there.
+        if [ "$rid" = flycast ]; then
+            git -C "$rsrc" submodule update --init -q -- core/deps/DreamPicoPort-API core/deps/SDL core/deps/Vulkan-Headers \
+                core/deps/VulkanMemoryAllocator core/deps/asio core/deps/glslang core/deps/libchdr core/deps/libjuice \
+                core/deps/luabridge core/deps/rcheevos core/deps/websocketpp core/deps/xbyak || die "$rid: submodule update failed"
+            git -C "$rsrc" submodule update --init --recursive -q -- core/deps/tinygettext || die "$rid: submodule update failed"
+        fi
         if [ "$rid" = picodrive ]; then
             git -C "$rsrc" submodule update --init --recursive -q || die "$rid: submodule update failed"
             git -C "$rsrc" submodule foreach --recursive -q 'git clean -ffdxq'
