@@ -901,20 +901,9 @@ static int run_vnc_client(const char *host, int port) {
                 break;
             }
 
-            if (settings_result == SETTINGS_SAVE) {
-                /* Config was modified, reconnect with new settings */
-                LOG_INFO(&g_logger, "Settings saved, reconnecting with new config: %s:%d",
-                         g_config.host, g_config.port);
-                /* Re-publish the content-area choice: the renderer keeps it in a
-                 * static that only vnc_renderer_set_remote_size() reads, and that
-                 * runs once per session.  Without this the CONTENT row would take
-                 * effect only after a restart. */
-                vnc_content_set_full(g_config.content_full != 0);
-                attempt = 0; /* Reset attempt counter for fresh connect */
-                continue;    /* Go back to top of reconnect loop */
-            }
-
-            /* SETTINGS_BACK — resume VNC session; its quiet save may have changed the content choice (see the SAVE case) */
+            /* SETTINGS_BACK — resume VNC session; its quiet save may have changed the content choice.
+             * The content choice is re-published here because the renderer keeps it in a static
+             * that only vnc_renderer_set_remote_size() reads, once per session. */
             vnc_content_set_full(g_config.content_full != 0);
             LOG_INFO(&g_logger, "Settings: back to VNC session");
             attempt = 0;
@@ -996,16 +985,12 @@ static int run_vnc_client(const char *host, int port) {
                 break;
             }
 
-            if (settings_result == SETTINGS_SAVE) {
-                LOG_INFO(&g_logger, "Settings saved from reconnect, trying new config: %s:%d",
-                         g_config.host, g_config.port);
-                /* Same reason as the in-session SAVE above. */
+            if (settings_result == SETTINGS_BACK) {
+                /* A quiet save in Back may have changed the content choice; a fresh connect follows. */
                 vnc_content_set_full(g_config.content_full != 0);
                 attempt = 0;
             }
-            if (settings_result == SETTINGS_BACK)
-                vnc_content_set_full(g_config.content_full != 0);   /* a quiet save in Back */
-            /* For BACK or SAVE, continue the reconnect loop (will try connecting) */
+            /* For BACK, continue the reconnect loop (will try connecting) */
             continue;
         }
         if (ui_result < 0) {

@@ -180,9 +180,9 @@ misparses. When in doubt, over-deploy — the failure mode is silent.
 
 | Changed | Redeploy |
 |---|---|
-| an app's own source, `common/common.c`, `common/gamepad.c`, `common/pointer.c` | `native_apps` |
+| an app's own source, `common/gamepad.c`, `common/pointer.c` | `native_apps` |
 | `common/audio.c`, `common/audio_wav.c`, `common/audio_bed.c`, `common/audio.h` | `native_apps` only — **measured**: neither `vnc_client` (`Makefile` `SRCS`) nor ScummVM links `audio.o`; ScummVM reaches the device half through `audio_out.o` and never the mix-bus client layer |
-| `common/logger.c`, `common/ui_focus.c` | `native_apps` + `vnc_client` — **measured** for `ui_focus.c`: `vnc_client/Makefile` `SRCS` links them, `configure.patch` does not name them |
+| `common/logger.c`, `common/ui_focus.c`, `common/common.c`, `common/top_bar.c`, `common/icon_grid.c`, `common/ppm.c`, `common/ui_zone.c`, `common/status_line.c`, `control_panel/cpu_load.c` | `native_apps` + `vnc_client` — **measured** 2026-12-13: `vnc_client/Makefile` `SRCS` links them, `configure.patch` names none of them |
 | `common/product.c` | `native_apps` + `vnc_client` + `screen_mirror` — `vnc_client/Makefile` `SRCS` and `screen_mirror/Makefile` link it, `configure.patch` does not name it |
 | `common/framebuffer.c`, `common/fb_native.c`, `common/touch_input.c`, `common/hardware.c`, `common/board.c`, `common/config.c`, `common/input_scan.c`, `common/overtemp.h`, `common/blank_decide.h` (read by `hardware.c`), `native_apps/sysmon/mon_ring.h` (both read by `framebuffer.c`) | **all three** — `./deploy-all.sh <ip>`; ScummVM is the slow one. ⚠️ **Measured from `scummvm-arca/backend-files/configure.patch`, which is the list** — it appends each of these `.o` to ScummVM's `OBJS`, so a header in that chain counts too |
 | `common/audio_out.c`, `common/audio_gen.c` (+ `audio_out.h`, `audio_gen.h`) | `native_apps` + **ScummVM** (it also reads `/etc/audio_pcm.conf`) — ⚠️ **two, not three: measured 2026-09-09**, `vnc_client/Makefile`'s `SRCS` names neither, and no `audio_out` symbol appears anywhere in that tree. They are on ScummVM's `OBJS` via `configure.patch`, which is why the row above cannot speak for them |

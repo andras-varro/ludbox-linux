@@ -7,19 +7,18 @@
 #include "../native_apps/common/ui_focus.h"
 
 /* Return values from vnc_settings_run() */
-#define SETTINGS_BACK   0   /* User pressed Back — edits saved quietly, resume where Settings was opened from */
-#define SETTINGS_SAVE   1   /* User pressed Save & Reconnect — config updated, reconnect */
+#define SETTINGS_BACK   0   /* User pressed the top bar back arrow (or Esc / pad B) — edits saved quietly, resume where Settings was opened from */
 #define SETTINGS_EXIT   2   /* User pressed Leave VNC — edits saved quietly, exit to the launcher */
 
 /*
  * Run the settings GUI screen.
  * Blocks until the user makes a choice.
  *
- * @param config      Pointer to the live VNCConfig (modified in-place on SAVE)
+ * @param config      Pointer to the live VNCConfig (modified in-place on BACK and LEAVE)
  * @param fb          Framebuffer for drawing
  * @param touch       Touch input device (may be NULL if touch unavailable)
  * @param config_path Path to the config file to save to
- * @return            SETTINGS_BACK, SETTINGS_SAVE, or SETTINGS_EXIT
+ * @return            SETTINGS_BACK or SETTINGS_EXIT
  */
 int vnc_settings_run(VNCConfig *config, Framebuffer *fb, TouchInput *touch,
                      const char *config_path);

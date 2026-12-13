@@ -119,8 +119,8 @@ Input → `CALIBRATE`, the `REACH` step. Before that, `safe` and `visible` are t
 rectangle.
 
 On the settings GUI it is the **CONTENT** row: `TOGGLE` flips between `SAFE (ALL TAPPABLE)` and
-`FULL (EDGES UNTAPPABLE)`, and the change takes effect when you press **SAVE & RECONNECT** — the
-picture is letterboxed once per session, so BACK alone leaves the current session as it was.
+`FULL (EDGES UNTAPPABLE)`, and the change takes effect on the reconnect that the back arrow starts — the
+picture is letterboxed once per session, so a session already running keeps its letterbox until then.
 
 ### Command-Line
 
@@ -294,16 +294,15 @@ settings screen (or hold **Select** on a pad, or **Esc** on a keyboard, for 1.5 
 
 With a game pad or keyboard, the D-pad, stick or arrow keys move the focus, **A** (or Enter / Space) activates and **B** (or Esc) is Back / Cancel.
 
-### Action Buttons
+### Leaving Settings
 
-| Button | Action |
+| Control | Action |
 |--------|--------|
-| **BACK** | Save any edits quietly, return to where Settings was opened from |
+| **Back arrow** (top left) | Save any edits quietly, return to VNC and reconnect with them |
 | **LEAVE VNC** | Save any edits quietly, quit VNC client, return to app launcher |
-| **SAVE & RECONNECT** | Save settings to config file, reconnect to server |
 
-Changes saved via "Save & Reconnect" are written to the config file
-(`/opt/vnc_client/vnc_client.conf`) and take effect immediately.
+Edits are written to the config file (`/opt/vnc_client/vnc_client.conf`) when you leave by the back
+arrow or LEAVE VNC.
 
 No touch events are sent to the VNC server while holding the exit zone.
 A progress bar appears in the top-left corner during the 3-second hold.

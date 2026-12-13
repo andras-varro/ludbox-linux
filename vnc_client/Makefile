@@ -32,23 +32,33 @@ SRCS = vnc_client.c \
        $(COMMON_DIR)/input_scan.c \
        $(COMMON_DIR)/ui_focus.c \
        $(COMMON_DIR)/product.c \
-       $(COMMON_DIR)/logger.c
+       $(COMMON_DIR)/logger.c \
+       $(COMMON_DIR)/top_bar.c \
+       $(COMMON_DIR)/icon_grid.c \
+       $(COMMON_DIR)/ppm.c \
+       $(COMMON_DIR)/ui_zone.c \
+       $(COMMON_DIR)/common.c \
+       $(COMMON_DIR)/status_line.c \
+       $(COMMON_DIR)/../control_panel/cpu_load.c
 
 # Object files
 OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
 # Compiler flags
 CFLAGS = -O2 \
+         -ffunction-sections \
          -march=armv7-a \
          -mfpu=neon \
          -Wall \
          -Wextra \
          -I. \
          -I$(COMMON_DIR) \
+         -I$(COMMON_DIR)/.. \
          -I$(DEPS_DIR)/include
 
 # Linker flags - static linking
 LDFLAGS = -static \
+          -Wl,--gc-sections \
           $(DEPS_DIR)/lib/libvncclient.a \
           $(DEPS_DIR)/lib/libz.a \
           $(DEPS_DIR)/lib/libjpeg.a \
