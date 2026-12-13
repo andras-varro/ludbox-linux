@@ -4,6 +4,7 @@
  * pad / keyboard (ui_zone pane cycle) reach one dispatch function, act().
  */
 #include "jv_ui.h"
+#include "jv_player_back.h"
 #include "focus_ring.h"
 
 #include <stdio.h>
@@ -588,8 +589,8 @@ static void p_keys(JvUi *ui, const InputState *in, uint32_t now, JvEvent *out, i
             p_focus_set(ui, f);
         }
         ui->bands_dirty = true;
-    } else if (bp(in, BTN_ID_PAUSE) || bp(in, BTN_ID_CANCEL) || bp(in, BTN_ID_BACK)) {   /* Esc / pad B: hide the overlay, else exactly the "<": save the resume position and go back */
-        if (ui->ov_shown) ov_hide(ui);
+    } else if (jv_player_back_action(in, ui->ov_shown) != JV_PBACK_NONE) {   /* Esc / pad B: hide the overlay, else exactly the "<": save the resume position and go back */
+        if (jv_player_back_action(in, ui->ov_shown) == JV_PBACK_HIDE_OVERLAY) ov_hide(ui);
         else emit(out, n, max, JV_EV_BACK);
     }
     if (ui->ov_shown && (seek_l || seek_r || upd || cyc || bp(in, BTN_ID_ACTION) || bp(in, BTN_ID_JUMP))) ui->ov_last = now;
