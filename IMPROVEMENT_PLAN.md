@@ -175,13 +175,6 @@ its level-5 problem is open on the level number, not on the mechanism. A pause-d
 Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
 with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
 
-### C20. Shared controls: check the widget changes on a panel — open, code done 2026-12-05
-
-The code is in the widgets (`list_view`, `top_bar`, `icon_grid`); what is left is checking it on a panel. Unverified: Backup SELECT ALL and its
-arrows (needs a USB stick holding a backup); whether Down moves the focus on the Control Panel Apps page; the Up arrow; the back arrow in
-Retro, Jellyfin and Ludkino (no exit X since 2026-12-12; the launcher home's right button is power); a first tap on a Control Panel home tile that once did nothing (a second tap opened Display) [n=1].
-**Done when** each is seen working, or a defect is filed.
-
 ---
 
 ## Out of Scope
