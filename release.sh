@@ -12,6 +12,7 @@
 #                                    (passed to rootfs/make-source-offer.sh; each is refused
 #                                    without --source-offer, and given only when set)
 #   ./release.sh ... --update-kernel-rpi3 <v7 out> --update-kernel-rpi4 <v7l out>
+#   ./release.sh ... --update-uboot-rw20 <u-boot.img>
 #                                    (the kernel parts of the shared Pi (rpi4) update asset: each is the --out of
 #                                    kernel/rpi4/build-image.sh --board rpi3 / rpi4; opt-in, both or neither)
 #   ./release.sh --help
@@ -152,6 +153,9 @@ usage() {
     echo "                    as ludbox-update-winlab-rpi4.tar.gz and .id, each with .sig and .sig2 (arca-update component ... winlab). Without it the release has none."
     echo "  --winlab-sources <d> the build-component.sh --sources directory that matches --winlab: tarred as ludbox-update-winlab-rpi4-sources.tar and published beside"
     echo "                    the asset (with .sha256). Needs --winlab; --tag refuses --winlab without it (Wine, box86 and the Debian packages carry a source duty)."
+    echo "  --update-uboot-rw20 <u-boot.img>"
+    echo "                    Put the boot-loader part into the rw20 update asset: the u-boot.img uboot/build.sh wrote (it must carry arca_uboot=<id>; the id is the"
+    echo "                    part's BOOTLOADER). The unit writes it only when its user says yes at keep (arca-update keep --bootloader=yes)."
     echo "  --update-kernel-rpi3 <d> --update-kernel-rpi4 <d>"
     echo "                    Put both kernel parts into the Pi (rpi4) update asset: <d> is the --out of"
     echo "                    kernel/rpi4/build-image.sh --board rpi3 (release *-v7) and --board rpi4 (*-v7l)."
@@ -182,6 +186,7 @@ COMPONENTS=()
 SOURCE_OFFER=0
 UNSIGNED_UPDATE=0
 UPDATE_KERNEL_OUT3=""; UPDATE_KERNEL_OUT4=""
+UPDATE_UBOOT_IMG=""
 WINLAB_DIR=""; WINLAB_SRC=""
 SOURCE_OUT="${HOME}/${PRODUCT_STEM}-source-out"
 IMAGES=()
@@ -195,6 +200,7 @@ while [[ $# -gt 0 ]]; do
         --stage-only) STAGE_ONLY=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
         --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
+        --update-uboot-rw20) UPDATE_UBOOT_IMG="${2:-}"; [[ -s "$UPDATE_UBOOT_IMG" ]] || { echo "--update-uboot-rw20 needs the u-boot.img uboot/build.sh wrote: ${2:-}"; usage; }; UPDATE_UBOOT_IMG="$(cd "$(dirname "$UPDATE_UBOOT_IMG")" && pwd)/$(basename "$UPDATE_UBOOT_IMG")"; shift 2 ;;
         --winlab)     WINLAB_DIR="${2:-}"; [[ -f "$WINLAB_DIR/winlab-rpi4.tar" && -s "$WINLAB_DIR/winlab.id" ]] || { echo "--winlab needs a build-component.sh output directory (winlab-rpi4.tar and winlab.id): ${2:-}"; usage; }; WINLAB_DIR="$(cd "$WINLAB_DIR" && pwd)"; shift 2 ;;
         --winlab-sources) WINLAB_SRC="${2:-}"; [[ -d "$WINLAB_SRC" ]] || { echo "--winlab-sources needs the build-component.sh --sources directory: ${2:-}"; usage; }; WINLAB_SRC="$(cd "$WINLAB_SRC" && pwd)"; shift 2 ;;
         --payload)    [[ "${2:-}" == ?*=?* ]] || { echo "--payload needs NAME=TAR"; usage; }; PAYLOAD_GIVEN["${2%%=*}"]="${2#*=}"; shift 2 ;;
@@ -993,6 +999,19 @@ if [[ "$UPDATE_KERNEL_ANY" -eq 1 ]]; then
     export ARCA_UPDATE_KERNEL_DIR="$UPDATE_WORK/kernel"
 fi
 
+# --update-uboot-rw20: the boot-loader part of the rw20 asset: $ARCA_UPDATE_BOOTLOADER_DIR/rw20/rw20/{BOOTLOADER,u-boot.img}. BOOTLOADER is the
+# marker id read out of the image itself (arca_uboot=<id>), so a stale or wrong image cannot be labelled with another id.
+if [[ -n "$UPDATE_UBOOT_IMG" ]]; then
+    case " $ARCA_BOARDS " in *" rw20 "*) ;; *) err "--update-uboot-rw20: no rw20 asset is built (ARCA_BOARDS=$ARCA_BOARDS). Nothing was built." ;; esac
+    [[ -z "${ARCA_UPDATE_BOOTLOADER_DIR:-}" ]] || err "--update-uboot-rw20 and ARCA_UPDATE_BOOTLOADER_DIR are both given: choose one. Nothing was built."
+    ubid="$(grep -ao 'arca_uboot=[0-9][0-9]*' "$UPDATE_UBOOT_IMG" | head -n 1 | cut -d= -f2)"
+    [[ -n "$ubid" ]] || err "--update-uboot-rw20: $UPDATE_UBOOT_IMG carries no arca_uboot=<id> marker. Nothing was built."
+    if ! { mkdir -p "$UPDATE_WORK/bootloader/rw20/rw20" && cp "$UPDATE_UBOOT_IMG" "$UPDATE_WORK/bootloader/rw20/rw20/u-boot.img" \
+        && echo "$ubid" > "$UPDATE_WORK/bootloader/rw20/rw20/BOOTLOADER"; }; then err "update boot loader: cannot stage $UPDATE_UBOOT_IMG"; fi
+    export ARCA_UPDATE_BOOTLOADER_DIR="$UPDATE_WORK/bootloader"
+    ok "Update boot-loader part (rw20): arca_uboot=$ubid"
+fi
+
 # the host signer: the same source the device verifies with, plus the signing half
 if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
     UPDATE_SIGTOOL="$UPDATE_WORK/arca_sigtool"
@@ -1086,6 +1105,16 @@ build_update_asset() {
             [[ ! -f "$kp/config.txt" ]] || cp "$kp/config.txt" "$uw/a/update/kernel-$km/config.txt" || err "update asset: cannot stage the $km config.txt"
             # the rootfs carries a copy of the part too: a unit whose installed updater drops the part (an older rule) gets it from here at `keep` (arca-update, kernel_pending_trial)
             if ! { mkdir -p "$uw/a/root/usr/lib/arca/kernel-$km" && cp -a "$uw/a/update/kernel-$km/." "$uw/a/root/usr/lib/arca/kernel-$km/"; }; then err "update asset: cannot stage the $km part copy for the rootfs"; fi
+        done
+    fi
+    # optional boot-loader parts: $ARCA_UPDATE_BOOTLOADER_DIR/<board>/<model>/{BOOTLOADER, files...}. Only the rootfs copy exists: the unit's updater reads it at
+    # `keep` (arca-update, "boot-loader part"), and an updater that does not know the part could not act on an update/ copy anyway.
+    local bd="${ARCA_UPDATE_BOOTLOADER_DIR:-}/$ub" bp bm
+    if [[ -n "${ARCA_UPDATE_BOOTLOADER_DIR:-}" && -d "$bd" ]]; then
+        for bp in "$bd"/*/; do
+            [[ -s "${bp}BOOTLOADER" ]] || continue
+            bp="${bp%/}"; bm="$(basename "$bp")"
+            if ! { mkdir -p "$uw/a/root/usr/lib/arca/bootloader-$bm" && cp -a "$bp/." "$uw/a/root/usr/lib/arca/bootloader-$bm/"; }; then err "update asset: cannot stage the $bm boot-loader part"; fi
         done
     fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777

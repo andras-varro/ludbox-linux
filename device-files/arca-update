@@ -32,6 +32,7 @@
 #             boot (starts `trialtest` detached); any later boot while not kept = rollback + reboot
 #   trialtest runs update/selftest.sh (no SSH): pass -> trial-passed, fail -> rollback + reboot
 #   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
+#             keep [--bootloader=yes|no]: see "boot-loader part" (status shows bootloader=pending while that question is open; exit 12 = kept, loader not written)
 # /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
 # HANDOFF: the installed script verifies (both signatures, md5, board); when the asset's own root/usr/sbin/arca-update differs and carries
@@ -41,6 +42,7 @@
 # FIELD PATH: every asset also installs each kernel part under root/usr/lib/arca/kernel-<model>/. A unit whose old updater dropped the
 # part gets it at `keep`: when the committed boot files differ, keep arms a kernel-only trial (kernel_pending_trial; keep, then a second
 # keep after the trial boot). A revert of it records the part's fingerprint in $TRIAL/bad-kernel and it is not armed again.
+# BOOT LOADER: a driver that can write its boot loader defines kdrv_<drv>_bl_pending/_bl_write (rw20 does, rpi never); the part rides in root/usr/lib/arca/bootloader-<model>/ and is written only by `keep --bootloader=yes`, see the "boot-loader part" block.
 # KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4, the rw20 driver the RW20 under a trial-capable U-Boot; unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
 # Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
@@ -426,6 +428,47 @@ kdrv_rpi_same() {
     kclose; return $rc
 }
 
+# ---- boot-loader part (a capability of the boot driver) ----------------------------------------------------------------------------------
+# The rootfs may carry a boot-loader part, root/usr/lib/arca/bootloader-<model>/: BOOTLOADER (one line, the id of the loader the part holds) and the files
+# the driver writes. Writing a boot loader has no undo short of re-flashing the card, so it happens only at `keep`, only on `--bootloader=yes`
+# (the Update page asks the user first), and only on a driver that declares the capability by defining both functions:
+#   kdrv_<drv>_bl_pending PART   0 when this unit can take the part and does not already run it
+#   kdrv_<drv>_bl_write PART     writes it so that an interruption leaves the old loader bootable; 0 only when it is written and verified
+# A driver without them (rpi, none) has no capability: nothing is ever pending or written. `--bootloader=no` records the part's fingerprint in
+# $TRIAL/bootloader.declined (not removed by trial_clear), so the same part is not offered again.
+blpart() { echo "$ROOT/usr/lib/arca/bootloader-$(kmodel)"; }
+blfp() { (cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do md5sum "$f"; done | md5sum | cut -c1-32); }
+bl_capable() { command -v "kdrv_$(kdriver)_bl_pending" >/dev/null 2>&1 && command -v "kdrv_$(kdriver)_bl_write" >/dev/null 2>&1; }
+# bootloader_pending: 0 when a part applies, was not declined, and the driver can take it
+bootloader_pending() {
+    bl_capable || return 1
+    pd=$(blpart); [ -s "$pd/BOOTLOADER" ] || return 1
+    if [ -f "$TRIAL/bootloader.declined" ] && [ "$(cat "$TRIAL/bootloader.declined")" = "$(blfp "$pd")" ]; then return 1; fi
+    "kdrv_$(kdriver)_bl_pending" "$pd"
+}
+# kdrv_rw20_bl_pending PART: u-boot.img carries arca_uboot=<id>, the unit runs an older loader (marker lower or absent), p1 has a u-boot.img and room for a second copy
+kdrv_rw20_bl_pending() {
+    pd="$1"; id=$(head -n 1 "$pd/BOOTLOADER" 2>/dev/null)
+    case "$id" in ""|*[!0-9]*) return 1 ;; esac
+    [ -s "$pd/u-boot.img" ] && grep -aq "arca_uboot=$id" "$pd/u-boot.img" || return 1
+    uv=$(kubootver); if [ -n "$uv" ] && [ "$uv" -ge "$id" ]; then return 1; fi
+    kopen || return 1; rc=1
+    if [ -s "$BD/u-boot.img" ]; then
+        need=$(( ($(wc -c < "$pd/u-boot.img") + 1023) / 1024 + 64 ))
+        free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
+        if [ -z "$free" ] || [ "$free" -ge "$need" ]; then rc=0; fi
+    fi
+    kclose; return $rc
+}
+# kdrv_rw20_bl_write PART: u-boot.img.new, compared, synced, renamed over u-boot.img (MLO is never touched), compared again
+kdrv_rw20_bl_write() {
+    kopen || return 1; rc=1
+    if cp "$1/u-boot.img" "$BD/u-boot.img.new" && cmp -s "$1/u-boot.img" "$BD/u-boot.img.new"; then
+        sync
+        if mv -f "$BD/u-boot.img.new" "$BD/u-boot.img"; then sync; cmp -s "$1/u-boot.img" "$BD/u-boot.img" && rc=0; fi
+    fi
+    rm -f "$BD/u-boot.img.new"; kclose; return $rc
+}
 # kernel_revert / kernel_commit / kernel_cleanup_old: no-ops when this trial has no kernel part.
 kernel_revert() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
@@ -522,6 +565,7 @@ trial_revert() {
 cmd_status() {
     if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
     if [ -r "$TRIAL/state" ]; then echo "trial=$(trial_state)"; echo "trial_message=$(cat "$TRIAL/message" 2>/dev/null)"; fi
+    if [ "$(trial_state)" = trial-passed ] && bootloader_pending; then echo "bootloader=pending"; fi
 }
 
 cmd_boot() {
@@ -555,8 +599,19 @@ cmd_trialtest() {
     fi
 }
 
+# cmd_keep [--bootloader=yes|no]: keep never writes the boot loader on its own. After a successful keep, `yes` writes the pending part
+# (bl_write), `no` records the decline. Prints `bootloader=written|declined|none|failed` after `kept` (none: nothing was pending, so nothing was done).
+# Exit 12 = kept, but the boot-loader write failed (the old loader is intact; see the message).
 cmd_keep() {
+    blopt=""
+    for a in "$@"; do
+        case "$a" in
+            --bootloader=yes) blopt=yes ;; --bootloader=no) blopt=no ;;
+            *) echo "usage: arca-update keep [--bootloader=yes|no]" >&2; exit 2 ;;
+        esac
+    done
     if [ "$(trial_state)" != trial-passed ]; then echo "arca-update: nothing to keep (the self-test has not passed)" >&2; exit 1; fi
+    blwant=""; if [ -n "$blopt" ] && bootloader_pending; then blwant=$blopt; fi
     # order matters: the slot switch, then the state, then the old kernel's files; a crash between the first two is
     # undone by the next boot's revert (it points the slot back at the old kernel, whose files still exist)
     kernel_commit || { echo "arca-update: cannot commit the kernel slot, nothing kept" >&2; exit 1; }
@@ -565,6 +620,16 @@ cmd_keep() {
     [ ! -f "$TRIAL/selftest.sh" ] || mv "$TRIAL/selftest.sh" "$TRIAL/selftest.keep"
     trial_clear
     echo kept
+    case "$blwant" in
+        yes)
+            if "kdrv_$(kdriver)_bl_write" "$(blpart)"; then echo bootloader=written
+            else
+                echo bootloader=failed; echo "arca-update: the boot loader was not written (the old one is intact); the update itself is kept" >&2
+                rm -f "$TRIAL/selftest.keep"; exit 12
+            fi ;;
+        no) mkdir -p "$TRIAL"; blfp "$(blpart)" > "$TRIAL/bootloader.declined"; echo bootloader=declined ;;
+        *) if [ -n "$blopt" ]; then echo bootloader=none; fi ;;
+    esac
     if kernel_pending_trial; then sync; kernel_reboot; else rm -f "$TRIAL/selftest.keep"; fi
 }
 
@@ -953,8 +1018,8 @@ case "$CMD" in
     apply) cmd_apply ;;
     boot) mkdir -p "$STATE_DIR"; cmd_boot ;;
     trialtest) cmd_trialtest ;;
-    keep) cmd_keep ;;
+    keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep | revert | component ..." >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component ..." >&2; exit 2 ;;
 esac
