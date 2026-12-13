@@ -1247,7 +1247,7 @@ RK="$TMP/rk"; RREL="7.3.4-arca3"
 mk_rwk() {   # mk_rwk DIR RELEASE [magic hex]: what kernel/build-image.sh leaves in --out
     local d="$1" r="$2" mg="${3:-27051956}"
     rm -rf "${d:?}"; mkdir -p "$d/modules/lib/modules/$r/kernel/drivers" "$d/modules-extra"
-    { printf "$(printf '\\x%s\\x%s\\x%s\\x%s' "${mg:0:2}" "${mg:2:2}" "${mg:4:2}" "${mg:6:2}")"; echo "uimage-$r"; } > "$d/uImage-test"
+    { printf '%b' "$(printf '\\x%s\\x%s\\x%s\\x%s' "${mg:0:2}" "${mg:2:2}" "${mg:4:2}" "${mg:6:2}")"; echo "uimage-$r"; } > "$d/uImage-test"
     echo ko > "$d/modules/lib/modules/$r/kernel/drivers/x.ko"; echo ko > "$d/modules-extra/cy8ctmg120_ts.ko"
     ln -s /nonexistent/build-host-tree "$d/modules/lib/modules/$r/build"
 }
@@ -1257,8 +1257,8 @@ gclean; run_g h8 --update-kernel-rw20 "$RK/out"
 assert_eq "0" "$ST" "H8 --update-kernel-rw20 stages (exit)"
 RX="$TMP/rx"; rm -rf "$RX"; mkdir -p "$RX"; tar -xzf "$GASSET" -C "$RX" 2>/dev/null
 assert_eq "$RREL" "$(cat "$RX/root/usr/lib/arca/kernel-rw20/KERNEL" 2>/dev/null)" "H8a root/usr/lib/arca/kernel-rw20/KERNEL is the release read from the module tree"
-cmp -s "$RK/out/uImage-test" "$RX/root/usr/lib/arca/kernel-rw20/uImage" && ok "H8b kernel-rw20/uImage is the build's uImage-test byte for byte" || bad "H8b uImage missing or different"
-cmp -s "$RK/out/uImage-test" "$RX/update/kernel-rw20/uImage" && [ "$(cat "$RX/update/kernel-rw20/KERNEL" 2>/dev/null)" = "$RREL" ] && ok "H8c update/kernel-rw20 carries the same part" || bad "H8c update/kernel-rw20 part missing"
+if cmp -s "$RK/out/uImage-test" "$RX/root/usr/lib/arca/kernel-rw20/uImage"; then ok "H8b kernel-rw20/uImage is the build's uImage-test byte for byte"; else bad "H8b uImage missing or different"; fi
+if cmp -s "$RK/out/uImage-test" "$RX/update/kernel-rw20/uImage" && [ "$(cat "$RX/update/kernel-rw20/KERNEL" 2>/dev/null)" = "$RREL" ]; then ok "H8c update/kernel-rw20 carries the same part"; else bad "H8c update/kernel-rw20 part missing"; fi
 exists "$RX/root/lib/modules/$RREL/modules.dep" "H8d the modules ride under root/lib/modules/<release> with a modules.dep"
 exists "$RX/root/lib/modules/$RREL/extra/cy8ctmg120_ts.ko" "H8e modules-extra lands in extra/"
 if [ ! -e "$RX/root/lib/modules/$RREL/build" ] && [ ! -L "$RX/root/lib/modules/$RREL/build" ]; then ok "H8f the build-host symlink is not in the asset"; else bad "H8f build/ symlink shipped"; fi
@@ -1280,7 +1280,7 @@ gclean; run_g h10 --update-uboot-rw20 "$RK/u-boot.img"
 assert_eq "0" "$ST" "H10 --update-uboot-rw20 stages (exit)"
 UX="$TMP/ux"; rm -rf "$UX"; mkdir -p "$UX"; tar -xzf "$GASSET" -C "$UX" 2>/dev/null
 assert_eq "7" "$(cat "$UX/root/usr/lib/arca/bootloader-rw20/BOOTLOADER" 2>/dev/null)" "H10a BOOTLOADER is the arca_uboot id read out of the image"
-cmp -s "$RK/u-boot.img" "$UX/root/usr/lib/arca/bootloader-rw20/u-boot.img" && ok "H10b u-boot.img is the given file byte for byte" || bad "H10b u-boot.img missing or different"
+if cmp -s "$RK/u-boot.img" "$UX/root/usr/lib/arca/bootloader-rw20/u-boot.img"; then ok "H10b u-boot.img is the given file byte for byte"; else bad "H10b u-boot.img missing or different"; fi
 assert_eq "1" "$(grep -c ' root/usr/lib/arca/bootloader-rw20/BOOTLOADER$' "$UX/update/MANIFEST.md5")" "H10c MANIFEST.md5 covers the boot-loader part"
 H_REFUSED "H10d an image without an arca_uboot marker is refused" "no arca_uboot=<id> marker" --update-uboot-rw20 "$RK/u-boot-nomark.img"
 unset ARCA_DEPMOD
