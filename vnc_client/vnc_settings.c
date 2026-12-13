@@ -16,6 +16,7 @@
 
 #include "vnc_settings.h"
 #include "vnc_settings_back.h"
+#include "top_bar.h"
 #include "vnc_renderer.h"
 #include "vnc_input.h"
 #include "vnc_ui.h"
@@ -66,16 +67,18 @@ static int ui_text_w(const char *text, int scale) {
  * the layout then matches what it always was.
  */
 
-#define TITLE_BAR_H      VNC_U(40)
+/* The page header is the shared top bar (common/top_bar.c): back arrow and title, laid out from
+ * SCREEN_VISIBLE_* / SCREEN_SAFE_*.  Kept out of SettingsState: top_bar_draw rewrites its own
+ * layout fields and the redraw test is a memcmp of the whole state. */
+static TopBar g_bar;
 #define ROW_COUNT         7
 #define ROW_GAP           VNC_U(4)        /* vertical gap between rows */
 #define ROW_H_MAX        VNC_U(48)        /* row height where there is room to spare */
 #define ROW_H_MIN        VNC_U(30)        /* floor — below this a row stops being a target */
-#define FIRST_ROW_Y      VNC_U(44)
 #define ROW_BLOCK_GAP     VNC_U(6)        /* clearance between the last row and the status line */
 /*
  * ROW HEIGHT IS RUNTIME, for the same reason the button row is.  The block has to
- * fit between FIRST_ROW_Y and the status line, and the status line is anchored to
+ * fit between the first row and the status line, and the status line is anchored to
  * SCREEN_SAFE_BOTTOM, which is per-unit.  A seventh row at the old fixed 52 px
  * pitch would run to y=408 and land on top of the status line (366 on RW09) —
  * which is exactly why the content-area control was config-file-only until now.
@@ -155,6 +158,12 @@ static int settings_act_btn_y(const Framebuffer *fb) {
     return SCREEN_SAFE_BOTTOM - ACT_BTN_BOTTOM_GAP - ACT_BTN_H;
 }
 
+/* The first row sits a row gap under the top bar's rule (the bar's bottom row). */
+static int settings_first_row_y(const Framebuffer *fb) {
+    (void)fb;
+    return TOP_BAR_BOTTOM + ROW_GAP;
+}
+
 static int settings_status_y(const Framebuffer *fb) {
     return settings_act_btn_y(fb) - 20;
 }
@@ -163,7 +172,7 @@ static int settings_status_y(const Framebuffer *fb) {
  * and the status line rather than fixed, so seven rows fit on the shortest safe
  * rectangle a swept panel can produce. */
 static int settings_row_pitch(const Framebuffer *fb) {
-    int avail = settings_status_y(fb) - ROW_BLOCK_GAP - FIRST_ROW_Y;
+    int avail = settings_status_y(fb) - ROW_BLOCK_GAP - settings_first_row_y(fb);
     int pitch = avail / ROW_COUNT;
     if (pitch > ROW_H_MAX + ROW_GAP) pitch = ROW_H_MAX + ROW_GAP;
     if (pitch < ROW_H_MIN + ROW_GAP) pitch = ROW_H_MIN + ROW_GAP;
@@ -175,7 +184,7 @@ static int settings_row_h(const Framebuffer *fb) {
 }
 
 static int settings_row_y(const Framebuffer *fb, int row) {
-    return FIRST_ROW_Y + row * settings_row_pitch(fb);
+    return settings_first_row_y(fb) + row * settings_row_pitch(fb);
 }
 
 /* Height of the in-row controls (+/- and TOGGLE), inset inside the row. */
@@ -308,13 +317,12 @@ static void draw_main_screen(SettingsState *st) {
 
     vnc_renderer_clear_screen(fb);
 
-    /* ── Title bar ──────────────────────────────────────────── */
-    vnc_renderer_fill_rect(fb, 0, 0, sw, TITLE_BAR_H, RGB565(0, 0, 100));
-    {
-        const char *title = "VNC SETTINGS";
-        int tw = ui_text_w(title, 3);
-        ui_text(fb, (sw - tw) / 2, VNC_U(8), title, RGB565_WHITE, 3);
-    }
+    /* ── Top bar: back arrow + title ────────────────────────── */
+    g_bar.title = "VNC SETTINGS";
+    g_bar.title_color = COLOR_WHITE;
+    g_bar.title_scale = 3;
+    g_bar.title_cut = false;
+    top_bar_draw(fb, &g_bar);
 
     /* ── Settings rows ──────────────────────────────────────── */
     const char *labels[] = { "HOST", "PORT", "PASSWORD", "ENCODINGS", "COMPRESS",
@@ -442,6 +450,10 @@ static int handle_main_touch(SettingsState *st, int tx, int ty) {
     const int act_btn_y = settings_act_btn_y(st->fb);
     const int rh        = settings_row_h(st->fb);
     const int pm_h      = settings_pm_h(st->fb);
+
+    /* ── Top bar's back arrow: the same as BACK below ──────── */
+    if (top_bar_hit(&g_bar.L, tx, ty) == TB_BACK)
+        return SETTINGS_BACK;
 
     /* ── Action buttons ────────────────────────────────────── */
     if (vnc_hit_rect(tx, ty, ACT_BTN_BACK_X, act_btn_y, ACT_BTN_W, ACT_BTN_H))
@@ -805,6 +817,7 @@ static int focus_rects(const SettingsState *st, UiRect *r, int *back) {
         r[n++] = (UiRect){ ACT_BTN_BACK_X, ay, ACT_BTN_W, ACT_BTN_H };
         r[n++] = (UiRect){ ACT_BTN_EXIT_X, ay, ACT_BTN_W, ACT_BTN_H };
         r[n++] = (UiRect){ ACT_BTN_SAVE_X, ay, ACT_BTN_W, ACT_BTN_H };
+        r[n++] = top_bar_ring_rect(&g_bar.L, TB_BACK);   /* last: the rows keep their indices; Up from the first row reaches it */
     } else if (st->keypad_mode == KEYPAD_NUMERIC) {
         *back = 0;
         for (int i = 0; i < (int)KP_NUM_BUTTONS; i++) {
@@ -1147,11 +1160,14 @@ int vnc_settings_run(VNCConfig *config, Framebuffer *fb, TouchInput *touch,
     st.keypad_mode = KEYPAD_NUMERIC;
     st.shift_active = false;
 
-    /* Pad / keyboard focus.  The ring starts hidden, on the top-left target. */
+    top_bar_init(&g_bar, true, false);   /* back arrow; no power button */
+    top_bar_layout(&g_bar);
+
+    /* Pad / keyboard focus.  The ring starts hidden, on the HOST row. */
     UiRect rects[FOCUS_MAX];
     int back_idx = 0;
     int nrects = focus_rects(&st, rects, &back_idx);
-    st.focus = st.focus_main = ui_focus_first(rects, nrects);
+    st.focus = st.focus_main = 0;   /* the HOST row, as before the bar joined the targets */
     st.focus_on = false;
     int screen_key = -1;            /* -1 main, else the keypad mode */
     UiTap tap = { 0, 0, 0 };        /* A / B as a tap: outside st, it is not drawn */
