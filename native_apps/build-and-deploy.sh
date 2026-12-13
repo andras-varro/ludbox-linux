@@ -333,7 +333,7 @@ CALIB_OBJ="build/touch_calib.o"
 # vnc_client and ScummVM link that list's sources and need none of them.
 SAVE_OBJ=(build/round_save.o build/game_pause.o build/save_slots.o)
 
-step "20/40" "snake";        $CC "${WARN[@]}" -O2 snake/snake.c             "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/snake         -lm "${AUDIO_LIBS[@]}"
+step "20/40" "snake";        $CC "${WARN[@]}" -O2 snake/snake.c snake/snake_save.c           "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/snake         -lm "${AUDIO_LIBS[@]}"
 step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c tetris/tetris_save.c         "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/tetris        -lm "${AUDIO_LIBS[@]}"
 step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c               "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/pong          -lm "${AUDIO_LIBS[@]}"
 

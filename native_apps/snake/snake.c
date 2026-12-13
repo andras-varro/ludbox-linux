@@ -22,6 +22,10 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
+#include "snake_save.h"
 
 #define GRID_SIZE 20
 #define MAX_SNAKE_LENGTH 400
@@ -40,7 +44,9 @@ typedef enum {
     SCREEN_MENU,
     SCREEN_PLAYING,
     SCREEN_PAUSED,
-    SCREEN_GAME_OVER
+    SCREEN_GAME_OVER,
+    SCREEN_PROMPT,     /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS       /* the save / load slot picker */
 } GameScreen;
 
 typedef enum {
@@ -103,7 +109,7 @@ Audio audio;
 
 // Start menu (../common/start_menu.h): START, DIFFICULTY, EXIT
 StartMenu menu;
-int menu_start_idx, menu_diff_idx, menu_exit_idx;
+int menu_start_idx, menu_diff_idx, menu_load_idx, menu_exit_idx;
 int difficulty = DIFF_NORMAL;
 
 /* Attract-cycle DEMO: the snake steers itself on the menu screen, silent and
@@ -115,7 +121,11 @@ static uint32_t demo_next_ms = 0;
 static bool demo_on(void) { return demo_running; }
 
 // UI Buttons
-ModalDialog pause_dialog;
+GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 static uint32_t play_start_ms = 0;      /* new game began: drives the two-finger hint */
 
 // Function prototypes
@@ -132,6 +142,13 @@ void update_led_effects();
 
 void signal_handler(int sig) {
     running = false;
+}
+
+/* LOAD is absent, not greyed, until some slot holds a loadable round.  Called
+ * whenever the menu is (re)opened, since a pause SAVE can add the first one. */
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(SNAKE_SAVE_GAME, SNAKE_SAVE_VERSION, SNAKE_SAVE_LAYOUT));
 }
 
 void start_led_effect(int type) {
@@ -210,12 +227,14 @@ void init_game() {
                     "EAT FOOD TO GROW", get_time_ms());
     menu_start_idx = start_menu_add_action(&menu, "START");
     menu_diff_idx  = start_menu_add_choice(&menu, "DIFFICULTY", DIFF_NAMES, DIFF_COUNT, DIFF_NORMAL);
+    menu_load_idx  = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx  = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
     start_menu_set_attract(&menu, true);
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 2);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
+    refresh_load_entry();
     
     // Initialize LED effect state
     led_effect.active = false;
@@ -245,7 +264,24 @@ static void return_to_menu(void) {
     reset_game();
     game.high_score = hs_table.count > 0 ? hs_table.entries[0].score : 0;
     start_menu_reopen(&menu, get_time_ms());
+    refresh_load_entry();
     current_screen = SCREEN_MENU;
+}
+
+/* A real round ends (a collision, or RETIRE from the pause dialog): the
+ * last-game save goes with it, so launch does not offer a finished round.
+ * ⚠️ gameover, not fail: snake has no LIVES, so a collision ends the RUN
+ * and audio_fail() is the lost-a-life sound (../common/audio.h's enum).
+ * It fires INSTEAD of fail, never after — fx_gameover is 1.19 s against
+ * fail's 350 ms and the two would sum on the bus. */
+static void begin_game_over(void) {
+    round_save_clear(SNAKE_SAVE_GAME, RS_SLOT_LAST);
+    game.game_over = true;
+    game.paused = false;
+    current_screen = SCREEN_GAME_OVER;
+    gameover_init(&gos, &fb, game.score, NULL, NULL, "SNAKE", &hs_table, &touch, &gamepad);
+    audio_gameover(&audio);
+    start_led_effect(3);  // Start death effect
 }
 
 void reset_game() {
@@ -313,15 +349,7 @@ void update_snake() {
             start_menu_demo_over(&menu);
             return;
         }
-        game.game_over = true;
-        current_screen = SCREEN_GAME_OVER;
-        gameover_init(&gos, &fb, game.score, NULL, NULL, "SNAKE", &hs_table, &touch, &gamepad);
-        /* ⚠️ gameover, not fail: snake has no LIVES, so a collision ends the RUN
-         * and audio_fail() is the lost-a-life sound (../common/audio.h's enum).
-         * It fires INSTEAD of fail, never after — fx_gameover is 1.19 s against
-         * fail's 350 ms and the two would sum on the bus. */
-        audio_gameover(&audio);
-        start_led_effect(3);  // Start death effect
+        begin_game_over();
         return;
     }
 
@@ -333,11 +361,7 @@ void update_snake() {
                 start_menu_demo_over(&menu);
                 return;
             }
-            game.game_over = true;
-            current_screen = SCREEN_GAME_OVER;
-            gameover_init(&gos, &fb, game.score, NULL, NULL, "SNAKE", &hs_table, &touch, &gamepad);
-            audio_gameover(&audio);   /* the RUN, not a life — see wall collision */
-            start_led_effect(3);  // Start death effect
+            begin_game_over();
             return;
         }
     }
@@ -445,11 +469,97 @@ static void demo_sync(void) {
     demo_running = want;
 }
 
-static void enter_pause(void) {
+/* Copy the round to and from the save form.  A live round is one in play or
+ * paused, never the attract demo and never after game over. */
+static bool round_is_live(void) {
+    return !demo_running && !game.game_over &&
+           (current_screen == SCREEN_PLAYING || current_screen == SCREEN_PAUSED);
+}
+
+static int save_round(int slot) {
+    static SnakeSnap s;
+    for (int i = 0; i < snake.length; i++)
+        s.body[i] = (SnakeSnapPoint){ snake.body[i].x, snake.body[i].y };
+    s.length = snake.length;
+    s.direction = snake.direction;
+    s.next_direction = snake.next_direction;
+    s.difficulty = difficulty;
+    s.food = (SnakeSnapPoint){ food.position.x, food.position.y };
+    s.score = game.score;
+    s.speed = game.speed;
+    uint8_t buf[SNAKE_SAVE_MAX_BYTES];
+    int n = snake_save_pack(&s, buf, sizeof(buf));
+    if (n < 0) return -1;
+    char summary[RS_SUMMARY_MAX];
+    snake_save_summary(&s, summary, sizeof(summary));
+    return round_save_write(SNAKE_SAVE_GAME, slot, SNAKE_SAVE_VERSION, SNAKE_SAVE_LAYOUT,
+                            summary, buf, (size_t)n);
+}
+
+static bool load_round(int slot) {
+    uint8_t buf[SNAKE_SAVE_MAX_BYTES + 16];
+    int n = round_save_read(SNAKE_SAVE_GAME, slot, SNAKE_SAVE_VERSION, SNAKE_SAVE_LAYOUT,
+                            buf, sizeof(buf));
+    static SnakeSnap s;
+    if (n < 0 || !snake_save_unpack(&s, buf, (size_t)n)) return false;
+    for (int i = 0; i < s.length; i++)
+        snake.body[i] = (Point){ s.body[i].x, s.body[i].y };
+    snake.length = s.length;
+    snake.direction = (Direction)s.direction;
+    snake.next_direction = (Direction)s.next_direction;
+    difficulty = s.difficulty;       /* the saved difficulty wins over the menu choice */
+    food.position = (Point){ s.food.x, s.food.y };
+    food.active = true;
+    game.score = s.score;
+    game.speed = s.speed;
+    game.game_over = false;
+    led_effect.active = false;
+    hw_leds_off();
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
     current_screen = SCREEN_PAUSED;
     game.paused = true;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    if (round_is_live()) save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(uint32_t now) {
+    demo_running = false;
+    reset_game();
+    current_screen = SCREEN_PLAYING;
+    play_start_ms = now;
+    /* Non-blocking: the hw_set_led() + usleep(100000) + hw_leds_off()
+     * that was here froze the panel for 100 ms from inside
+     * handle_input() — no touch poll, no redraw, and no audio_pump()
+     * either, which is a starved stream as well as a dropped frame.
+     * Effect 1 is this file's own 100 ms green flash, serviced by
+     * update_led_effects() once per frame, so it is the same flash
+     * without the freeze. */
+    start_led_effect(1);
+}
+
+static void open_prompt(bool from_start) {
+    demo_running = false;
+    prompt_for_start = from_start;
+    current_screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, SNAKE_SAVE_GAME, SNAKE_SAVE_VERSION, SNAKE_SAVE_LAYOUT);
+    current_screen = SCREEN_SLOTS;
 }
 
 void handle_input() {
@@ -481,19 +591,64 @@ void handle_input() {
             difficulty = start_menu_value(&menu, menu_diff_idx);
             if (difficulty < 0 || difficulty >= DIFF_COUNT) difficulty = DIFF_NORMAL;
             demo_running = false;
-            reset_game();
-            current_screen = SCREEN_PLAYING;
-            play_start_ms = get_time_ms();
-            /* Non-blocking: the hw_set_led() + usleep(100000) + hw_leds_off()
-             * that was here froze the panel for 100 ms from inside
-             * handle_input() — no touch poll, no redraw, and no audio_pump()
-             * either, which is a starved stream as well as a dropped frame.
-             * Effect 1 is this file's own 100 ms green flash, serviced by
-             * update_led_effects() once per frame, so it is the same flash
-             * without the freeze. */
-            start_led_effect(1);
+            if (round_save_probe(SNAKE_SAVE_GAME, RS_SLOT_LAST, SNAKE_SAVE_VERSION,
+                                 SNAKE_SAVE_LAYOUT, NULL) == RS_OK)
+                open_prompt(true);        /* START never drops a round silently */
+            else
+                start_new_game(current_time);
+        } else if (r == menu_load_idx) {
+            demo_running = false;
+            open_slots(SAVE_SLOTS_LOAD, false);
         } else {
             demo_sync();
+        }
+        return;
+    }
+
+    /* "Continue your last game?" — at launch, and on START after a pause EXIT.
+     * Ahead of every other handler so the game never also acts on the keys. */
+    if (current_screen == SCREEN_PROMPT) {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, state.x, state.y, state.pressed, current_time);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(SNAKE_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game(current_time);
+                else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(SNAKE_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game(current_time);
+            else return_to_menu();
+        }
+        return;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    if (current_screen == SCREEN_SLOTS) {
+        int r = save_slots_update(&slots, &input, state.x, state.y, state.pressed, current_time);
+        if (r == SAVE_SLOTS_NONE) return;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            current_screen = SCREEN_MENU;
         }
         return;
     }
@@ -513,18 +668,27 @@ void handle_input() {
     // Handle pause screen
     if (current_screen == SCREEN_PAUSED) {
         // Pad / keyboard: focus frame, A presses it, Start / Esc = RESUME
-        ModalDialogAction action = modal_dialog_input(&pause_dialog, &input, 0);
+        ModalDialogAction action = modal_dialog_input(&pause_dialog.dlg, &input, GAME_PAUSE_CANCEL_BTN);
         if (action == MODAL_ACTION_NONE)
-            action = modal_dialog_update(&pause_dialog,
+            action = modal_dialog_update(&pause_dialog.dlg,
                 state.x, state.y, state.pressed, current_time);
-        if (action == MODAL_ACTION_BTN0) {
+        switch (game_pause_result(action)) {
+        case GAME_PAUSE_RESUME:
+            round_save_clear(SNAKE_SAVE_GAME, RS_SLOT_LAST);
             current_screen = SCREEN_PLAYING;
             game.paused = false;
-            return;
-        }
-        if (action == MODAL_ACTION_BTN1) {
-            return_to_menu();
-            return;
+            break;
+        case GAME_PAUSE_SAVE:
+            open_slots(SAVE_SLOTS_SAVE, true);
+            break;
+        case GAME_PAUSE_RETIRE:
+            begin_game_over();
+            break;
+        case GAME_PAUSE_EXIT:
+            return_to_menu();   /* slot 0 was written on entering the pause */
+            break;
+        default:
+            break;
         }
         return;
     }
@@ -633,14 +797,29 @@ void draw_game() {
 
     // Clear screen
     fb_clear(&fb, COLOR_BLACK);
+
+    /* The prompt, and the LOAD picker from the menu, sit on black: no round is on screen. */
+    if (current_screen == SCREEN_PROMPT) {
+        modal_dialog_draw(&prompt_dialog, &fb);
+        return;
+    }
+    if (current_screen == SCREEN_SLOTS && !slots_from_pause) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
     
     // Draw the playing field as background (used by PLAYING, PAUSED, GAME_OVER)
     draw_playing_field();
     if (demo_on()) return;
 
+    if (current_screen == SCREEN_SLOTS) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
+
     // Handle pause screen overlay
     if (current_screen == SCREEN_PAUSED) {
-        modal_dialog_draw(&pause_dialog, &fb);
+        modal_dialog_draw(&pause_dialog.dlg, &fb);
         return;
     }
     
@@ -724,6 +903,11 @@ int main(int argc, char *argv[]) {
     
     // Initialize game
     init_game();
+
+    /* A last game exists: offer it before the menu. */
+    if (round_save_probe(SNAKE_SAVE_GAME, RS_SLOT_LAST, SNAKE_SAVE_VERSION,
+                         SNAKE_SAVE_LAYOUT, NULL) == RS_OK)
+        open_prompt(false);
     
     printf("Snake game started! Touch screen to play.\n");
     printf("Press Ctrl+C to exit.\n");
@@ -773,7 +957,9 @@ int main(int argc, char *argv[]) {
          * block stays PLAYING for the whole keyboard session.  Before the pump
          * so a voice started on this iteration is fed on the same one, and so
          * the release fade is rendered.  Full reason: brick_breaker.c's copy. */
-        audio_bed_service(&bed, current_screen == SCREEN_PLAYING, current_screen == SCREEN_PAUSED);
+        audio_bed_service(&bed, current_screen == SCREEN_PLAYING,
+                           current_screen == SCREEN_PAUSED ||
+                           (current_screen == SCREEN_SLOTS && slots_from_pause));
 
         if (needs_redraw) {
             draw_game();
@@ -825,6 +1011,11 @@ int main(int argc, char *argv[]) {
         needs_redraw = false;
     }
     
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it. */
+    if (current_screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
+
     // Cleanup
     hw_leds_off();
     audio_close(&audio);
