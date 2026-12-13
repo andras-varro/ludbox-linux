@@ -76,6 +76,7 @@ typedef struct {
     int  value;                     /* CHOICE: current value index */
     unsigned value_off;             /* CHOICE: bit v set = value v not selectable now */
     bool disabled;                  /* skipped by navigation, refuses touch, drawn grey */
+    bool hidden;                    /* absent: not drawn, no touch, skipped, the rest re-centre */
 } StartMenuEntry;
 
 typedef struct {
@@ -123,6 +124,10 @@ int  start_menu_add_choice(StartMenu *m, const char *label,
  * warning becomes SM_WARN_NEED_P2. */
 int  start_menu_players(StartMenu *m);
 void start_menu_set_disabled(StartMenu *m, int idx, bool disabled);
+/* An absent option is removed, not greyed: a hidden entry is not drawn, takes
+ * no touch, is skipped by navigation, and the visible ones re-centre.  Indices
+ * (and the value start_menu_update() returns) stay those of add order. */
+void start_menu_set_hidden(StartMenu *m, int idx, bool hidden);
 void start_menu_select(StartMenu *m, int idx, uint32_t now);      /* e.g. START by default */
 /* A game returning to its menu: MENU page, attract / idle / blink clocks
  * restarted at now, brackets shown, edges re-seeded as at init (a button

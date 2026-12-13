@@ -1,0 +1,5 @@
+name=Saved games
+paths=home/root/data/*.sav home/root/data/*.s[1-3]
+unit=no
+secret=no
+reboot=no

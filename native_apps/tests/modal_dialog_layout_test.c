@@ -115,6 +115,58 @@ int main(void) {
         }
     }
 
+    /* button_width: 0 is today's column (200 wide in a 420 dialog); a wider one
+     * widens the buttons and the dialog and both stay on screen. */
+    screen_touch_inset_top = screen_touch_inset_left =
+    screen_touch_inset_right = screen_touch_inset_bottom = 0;
+    for (int n = 3; n <= 4; n++) {
+        ModalDialog d;
+        modal_dialog_init(&d, "SAVE GAME", "PICK A SLOT", n);
+        for (int i = 0; i < n; i++) modal_dialog_set_button(&d, i, "OK", 0, 0);
+        ModalDialogLayout lay;
+        modal_dialog_layout(&d, 800, 480, &lay);
+        check(lay.dialog.w == 420 && lay.button[0].w == 200 && lay.button[0].x == 300,
+              "button_width 0: column and dialog width unchanged", n, 0);
+        int dflt_dialog_w = lay.dialog.w;
+
+        d.button_width = 480;
+        modal_dialog_layout(&d, 800, 480, &lay);
+        ModalRect safe = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP,
+                           SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT };
+        check(lay.button[0].w == 480 && lay.dialog.w > dflt_dialog_w,
+              "button_width 480: buttons and dialog widen", n, 0);
+        check(inside(lay.dialog, safe), "wide dialog inside SCREEN_SAFE", n, 0);
+        for (int i = 0; i < n; i++) {
+            check(inside(lay.button[i], lay.dialog), "wide button inside dialog", n, 0);
+            check(!overlaps(lay.button[i], lay.message), "wide button clear of message", n, 0);
+        }
+    }
+
+    /* A narrow (480 wide, portrait) screen with a wide button: the dialog is
+     * clamped to the SAFE width (not just the screen) and the button narrows
+     * with it, so nothing is wider than the room it has. */
+    {
+        int save_w = screen_base_width, save_h = screen_base_height;
+        screen_base_width = 480; screen_base_height = 800;
+        screen_touch_inset_left = screen_touch_inset_right = 12;
+        screen_touch_inset_top = screen_touch_inset_bottom = 0;
+        for (int n = 3; n <= 4; n++) {
+            ModalDialog d;
+            modal_dialog_init(&d, "SAVE GAME", "PICK A SLOT", n);
+            for (int i = 0; i < n; i++) modal_dialog_set_button(&d, i, "OK", 0, 0);
+            d.button_width = 560;
+            ModalDialogLayout lay;
+            modal_dialog_layout(&d, 480, 800, &lay);
+            ModalRect safe = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP, SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT };
+            check(safe.w == 456, "narrow: safe width is 456", n, 12);
+            check(inside(lay.dialog, safe), "narrow: dialog inside SCREEN_SAFE (not merely fb_w)", n, 12);
+            check(lay.button[0].w < 560 && lay.button[0].w > 0, "narrow: button narrowed below button_width", n, 12);
+            for (int i = 0; i < n; i++)
+                check(inside(lay.button[i], lay.dialog), "narrow: button inside dialog", n, 12);
+        }
+        screen_base_width = save_w; screen_base_height = save_h;
+    }
+
     if (fails) {
         printf("modal_dialog_layout_test: %d FAILED\n", fails);
         return 1;

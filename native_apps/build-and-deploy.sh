@@ -274,6 +274,9 @@ step "18/40" "config";       $CC "${WARN[@]}" -O2 -c common/config.c          -o
 step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o build/gamepad.o
                               $CC "${WARN[@]}" -O2 -c common/input_scan.c      -o build/input_scan.o
                               $CC "${WARN[@]}" -O2 -c common/input_slots.c     -o build/input_slots.o
+                              $CC "${WARN[@]}" -O2 -c common/round_save.c      -o build/round_save.o
+                              $CC "${WARN[@]}" -O2 -c common/game_pause.c      -o build/game_pause.o
+                              $CC "${WARN[@]}" -O2 -c common/save_slots.c      -o build/save_slots.o
 
 # gamepad.c finds its devices through input_scan.c (classifier + event* walk),
 # so every binary that links gamepad.o links it too, and input_slots.o (which
@@ -325,24 +328,29 @@ COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/font.o build/touch_input
 # games.  Both of them must link it, though — it is the one place the fit lives.
 CALIB_OBJ="build/touch_calib.o"
 
-step "20/40" "snake";        $CC "${WARN[@]}" -O2 snake/snake.c             "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/snake         -lm "${AUDIO_LIBS[@]}"
-step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c           "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/tetris        -lm "${AUDIO_LIBS[@]}"
-step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c               "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/pong          -lm "${AUDIO_LIBS[@]}"
+# Save and resume a round: the eight games with a round to keep link these
+# three (shared pause dialog, slot picker, the save file).  Not in COMMON_OBJ:
+# vnc_client and ScummVM link that list's sources and need none of them.
+SAVE_OBJ=(build/round_save.o build/game_pause.o build/save_slots.o)
+
+step "20/40" "snake";        $CC "${WARN[@]}" -O2 snake/snake.c             "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/snake         -lm "${AUDIO_LIBS[@]}"
+step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c           "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/tetris        -lm "${AUDIO_LIBS[@]}"
+step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c               "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/pong          -lm "${AUDIO_LIBS[@]}"
 
 step "23/40" "brick_breaker"
-$CC "${WARN[@]}" -O2 brick_breaker/brick_breaker.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/brick_breaker -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 brick_breaker/brick_breaker.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/brick_breaker -lm "${AUDIO_LIBS[@]}"
 
 step "23b/40" "coffee_run"
-$CC "${WARN[@]}" -O2 coffee_run/coffee_run.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/coffee_run -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 coffee_run/coffee_run.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/coffee_run -lm "${AUDIO_LIBS[@]}"
 
 step "24/40" "samegame"
-$CC "${WARN[@]}" -O2 samegame/samegame.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 samegame/samegame.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
 
 step "25/40" "frogger"
-$CC "${WARN[@]}" -O2 frogger/frogger.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 frogger/frogger.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
 
 step "26/40" "platformer"
-$CC "${WARN[@]}" -O2 platformer/platformer.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 platformer/platformer.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
 
 step "27/40" "app_launcher"
 $CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"

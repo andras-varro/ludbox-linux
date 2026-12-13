@@ -118,7 +118,7 @@ static void sm_restart_blink(StartMenu *m, uint32_t now)
 
 static bool sm_selectable(const StartMenu *m, int i)
 {
-    return i >= 0 && i < m->count && !m->entries[i].disabled;
+    return i >= 0 && i < m->count && !m->entries[i].disabled && !m->entries[i].hidden;
 }
 
 /* Next selectable entry from `from` in dir (+1/-1), wrapping; `from` itself
@@ -225,8 +225,10 @@ static void sm_layout(StartMenu *m)
      * warning that appears (P2 left) never moves a target under a finger. */
     int bottom = SCREEN_SAFE_BOTTOM - (th2 + WELCOME_BLOCK_GAP);
     int pitch  = SM_PITCH_MAX;
-    while (pitch > SM_PITCH_MIN && y + m->count * pitch > bottom) pitch -= 2;
-    int list_h = m->count * pitch;
+    int nvis = 0;
+    for (int i = 0; i < m->count; i++) if (!m->entries[i].hidden) nvis++;
+    while (pitch > SM_PITCH_MIN && y + nvis * pitch > bottom) pitch -= 2;
+    int list_h = nvis * pitch;
     int top = y + (bottom - y - list_h) / 2;
     if (top < y) top = bottom - list_h;         /* crowded: the targets win over text */
     if (top < SCREEN_SAFE_TOP) top = SCREEN_SAFE_TOP;
@@ -234,6 +236,7 @@ static void sm_layout(StartMenu *m)
     /* One width for every row, from the widest string any of them can show. */
     int w = 0;
     for (int i = 0; i < m->count; i++) {
+        if (m->entries[i].hidden) continue;
         StartMenuEntry tmp = m->entries[i];
         int nv = tmp.kind == SM_CHOICE ? tmp.nvalues : 1;
         for (int v = 0; v < nv; v++) {
@@ -248,9 +251,14 @@ static void sm_layout(StartMenu *m)
     if (w < SM_ROW_MIN_W) w = SM_ROW_MIN_W;
     if (w > SCREEN_SAFE_WIDTH) w = SCREEN_SAFE_WIDTH;
 
+    int row = 0;
     for (int i = 0; i < m->count; i++) {
+        if (m->entries[i].hidden) {         /* no row: an empty rect nothing can hit */
+            m->rect[i].x = m->rect[i].y = m->rect[i].w = m->rect[i].h = 0;
+            continue;
+        }
         m->rect[i].x = LAYOUT_CENTER_X(w);
-        m->rect[i].y = top + i * pitch;
+        m->rect[i].y = top + row++ * pitch;
         m->rect[i].w = w;
         m->rect[i].h = pitch;
     }
@@ -387,6 +395,16 @@ void start_menu_set_disabled(StartMenu *m, int idx, bool disabled)
     m->entries[idx].disabled = disabled;
     if (disabled && idx == m->sel) m->sel = sm_walk(m, idx, 1);
     if (m->pressed == idx) m->pressed = -1;
+    m->dirty = true;
+}
+
+void start_menu_set_hidden(StartMenu *m, int idx, bool hidden)
+{
+    if (idx < 0 || idx >= m->count || m->entries[idx].hidden == hidden) return;
+    m->entries[idx].hidden = hidden;
+    if (hidden && idx == m->sel) m->sel = sm_walk(m, idx, 1);
+    if (m->pressed == idx) m->pressed = -1;
+    m->laid_out = false;                /* the rows re-centre */
     m->dirty = true;
 }
 
@@ -584,6 +602,7 @@ void start_menu_draw(StartMenu *m, Framebuffer *fb)
         sm_draw_block(fb, cx, m->inst_y, m->instructions, COLOR_WHITE, WELCOME_INST_SCALE);
 
     for (int i = 0; i < m->count; i++) {
+        if (m->entries[i].hidden) continue;
         const UiRect *r = &m->rect[i];
         char s[96];
         sm_entry_text(&m->entries[i], s, sizeof(s));

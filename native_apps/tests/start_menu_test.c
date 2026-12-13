@@ -513,6 +513,45 @@ static void group_reopen(void)
     check(r == SM_NONE && m.pressed == -1, "finger already down at reopen does not press START");
 }
 
+static void group_hidden(void)
+{
+    printf("14. a hidden entry is removed, not greyed: no row, no touch, skipped, rest re-centre\n");
+    StartMenu m;
+    menu3(&m);
+    bool ping;
+    quiet(&m, 1, T0 + 1, &ping);                 /* lays the menu out */
+    int old1x = cx(&m, 1), old1y = cy(&m, 1);
+    int centre_before = (m.rect[0].y + m.rect[2].y + m.rect[2].h) / 2;
+    int pitch = m.rect[0].h;
+
+    start_menu_set_hidden(&m, 1, true);
+    quiet(&m, 1, T0 + 2, &ping);
+    check(m.rect[1].w == 0 && m.rect[1].h == 0, "the hidden entry has no row");
+    check(m.rect[2].y - m.rect[0].y == pitch, "the visible entries close up (one pitch apart)");
+    int centre_after = (m.rect[0].y + m.rect[2].y + m.rect[2].h) / 2;
+    check(centre_after - centre_before <= 1 && centre_before - centre_after <= 1,
+          "... and the block stays centred");
+    check(touch(&m, old1x, old1y, old1x, old1y, T0 + 10) != 1, "a tap where it was never activates the hidden entry");
+    start_menu_select(&m, 0, T0 + 15);            /* known start: the first entry */
+    check(m.sel == 0, "precondition: selection is on entry 0 before DOWN");
+    press(&m, BTN_ID_DOWN, 1, T0 + 20);          /* brackets hidden after the tap: this key only reveals them */
+    check(m.sel == 0 && m.shown, "the first key reveals the brackets and does not move");
+    press(&m, BTN_ID_DOWN, 1, T0 + 25);
+    check(m.sel == 2, "DOWN from the first lands exactly on entry 2 (skips hidden 1)");
+    start_menu_select(&m, 0, T0 + 30);
+    press(&m, BTN_ID_DOWN, 1, T0 + 40);
+    check(m.sel == 2, "DOWN from the first skips the hidden entry");
+    check(touch(&m, cx(&m, 2), cy(&m, 2), cx(&m, 2), cy(&m, 2), T0 + 50) == 2,
+          "a tap on the last row still returns its add-order index");
+
+    start_menu_set_hidden(&m, 2, true);
+    check(m.sel == 0, "hiding the selected entry moves the selection");
+    start_menu_set_hidden(&m, 1, false);
+    start_menu_set_hidden(&m, 2, false);
+    quiet(&m, 1, T0 + 60, &ping);
+    check(m.rect[1].h == pitch && m.rect[2].y - m.rect[0].y == 2 * pitch, "unhiding restores the rows");
+}
+
 int main(void)
 {
     group_phase();
@@ -528,6 +567,7 @@ int main(void)
     group_demo_over_and_sound();
     group_reopen();
     group_overflow();
+    group_hidden();
     printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
