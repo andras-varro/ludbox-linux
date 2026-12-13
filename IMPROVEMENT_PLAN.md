@@ -182,12 +182,6 @@ the start menu offers **RESUME** next time; the menu is the shared `common/start
 are not designed yet: a design note, approved by the operator, comes first. **Done when** the design note is approved and at least
 one game resumes a saved round on the device.
 
-### C24. Host test for Control Panel sub-view back — open, operator-approved 2026-12-13
-
-A sub-view inside a Control Panel page (an overlay or nested screen) must return to its page on Esc, pad B and Select, and on the
-top-bar back arrow. No host test pins this today. **Done when** a test fails against a sabotaged back mapping, passes on the real
-one, and is registered in `tests/run-all.sh`.
-
 ---
 
 ## Out of Scope
