@@ -906,7 +906,7 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
     int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
                                   btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
     if (dir >= 0) modal_dialog_focus_step(&power_dialog, (UiDir)dir);
-    if (b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed)
+    if (b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed || b[BTN_ID_CANCEL].pressed)
         choose_power(l, PWR_CANCEL);
     else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed)
         choose_power(l, power_dialog.focus);
