@@ -20,6 +20,10 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
+#include "pong_save.h"
 
 #define PADDLE_WIDTH 15
 #define PADDLE_HEIGHT 80
@@ -47,7 +51,9 @@ typedef enum {
     SCREEN_MENU,
     SCREEN_PLAYING,
     SCREEN_PAUSED,
-    SCREEN_GAME_OVER
+    SCREEN_GAME_OVER,
+    SCREEN_PROMPT,     /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS       /* the save / load slot picker */
 } GameScreen;
 
 typedef struct {
@@ -82,13 +88,17 @@ int play_area_width;
 int play_area_height;
 int offset_x;
 int offset_y;
-ModalDialog pause_dialog;
+GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 static uint32_t play_start_ms = 0;      /* new game began: drives the two-finger hint */
 GameScreen current_screen = SCREEN_MENU;
 
 // Start menu (../common/start_menu.h): START, PLAYERS, DIFFICULTY, EXIT
 static StartMenu menu;
-static int menu_start_idx, menu_players_idx, menu_diff_idx, menu_exit_idx;
+static int menu_start_idx, menu_players_idx, menu_diff_idx, menu_load_idx, menu_exit_idx;
 static const char *const DIFF_NAMES[3] = { "EASY", "NORMAL", "HARD" };
 static bool two_player = false;     // P2 drives the right paddle instead of the AI
 static bool demo_running = false;   // attract-cycle DEMO: both paddles AI, silent, no score kept
@@ -115,6 +125,16 @@ static float ai_jitter_ms[2];   /* time since it was last re-rolled */
 static void play_clock_restart(void) {
     last_ms = get_time_ms();
     frame_dt = 0.0f;
+}
+
+/* LOAD is absent, not greyed, until some slot holds a loadable round.  Called
+ * whenever the menu is (re)opened, since a pause SAVE can add the first one.
+ * The layout key is this unit's play area and orientation, so a slot saved on
+ * another screen does not count. */
+static uint32_t save_layout(void) { return pong_save_layout(play_area_width, play_area_height, portrait_mode); }
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(PONG_SAVE_GAME, PONG_SAVE_VERSION, save_layout()));
 }
 
 // Function prototypes
@@ -155,12 +175,14 @@ void init_game() {
     menu_start_idx   = start_menu_add_action(&menu, "START");
     menu_players_idx = start_menu_players(&menu);
     menu_diff_idx    = start_menu_add_choice(&menu, "DIFFICULTY", DIFF_NAMES, 3, 1);
+    menu_load_idx    = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx    = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
     start_menu_set_attract(&menu, true);
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 2);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
+    refresh_load_entry();
     
     reset_game();
 }
@@ -215,6 +237,9 @@ void reset_ball() {
 // so taps made during it were discarded — and the
 // LED colour and the sound both follow game.winner, which is decided here.
 static void enter_game_over(void) {
+    /* A decided (or retired) match: the last-game save goes with it, so launch
+     * does not offer a finished round. */
+    round_save_clear(PONG_SAVE_GAME, RS_SLOT_LAST);
     char info[64];
     bool player_won = (game.winner == 1);
     if (two_player) {
@@ -549,11 +574,105 @@ static void demo_sync(void) {
     demo_running = want;
 }
 
-static void enter_pause(void) {
+/* A live round is one in play or paused, never the attract demo and never one
+ * already decided. */
+static bool round_is_live(void) {
+    return !demo_running && !game.game_over &&
+           (current_screen == SCREEN_PLAYING || current_screen == SCREEN_PAUSED);
+}
+
+/* Pack the round as it stands.  ⚠️ Call BEFORE return_to_menu(), which clears
+ * two_player.  Paddles and ball are stored exactly (floats as IEEE bits, see
+ * pong_save.h), so a resumed rally continues from the same position and speed.
+ * Returns 0 on success; a refused pack (a finished game) removes the last-game
+ * file instead of leaving a stale one. */
+static int save_round(int slot) {
+    PongSnap s;
+    s.two_player = two_player;
+    s.difficulty = game.difficulty;
+    s.player_score = game.player.score;
+    s.ai_score = game.ai.score;
+    s.player_y = game.player.y;
+    s.ai_y = game.ai.y;
+    s.ball_x = game.ball.x;
+    s.ball_y = game.ball.y;
+    s.ball_vx = game.ball.vx;
+    s.ball_vy = game.ball.vy;
+    uint8_t buf[PONG_SAVE_MAX_BYTES];
+    int n = pong_save_pack(&s, buf, sizeof(buf));
+    if (n < 0) {
+        if (slot == RS_SLOT_LAST) round_save_clear(PONG_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    char summary[RS_SUMMARY_MAX];
+    pong_save_summary(&s, summary, sizeof(summary));
+    return round_save_write(PONG_SAVE_GAME, slot, PONG_SAVE_VERSION, save_layout(),
+                            summary, buf, (size_t)n);
+}
+
+static bool load_round(int slot) {
+    uint8_t buf[PONG_SAVE_MAX_BYTES + 16];
+    int n = round_save_read(PONG_SAVE_GAME, slot, PONG_SAVE_VERSION, save_layout(), buf, sizeof(buf));
+    PongSnap s;
+    if (n < 0 || !pong_save_unpack(&s, buf, (size_t)n, play_area_width, play_area_height, portrait_mode))
+        return false;
+    demo_running = false;
+    two_player = s.two_player;
+    game.difficulty = s.difficulty;        /* the saved difficulty wins over the menu choice */
+    reset_game();                          /* clears flags, pulse, serves a ball: overwritten below */
+    game.player.score = s.player_score;
+    game.ai.score = s.ai_score;
+    game.player.y = s.player_y;
+    game.ai.y = s.ai_y;
+    game.ball.x = s.ball_x;
+    game.ball.y = s.ball_y;
+    game.ball.vx = s.ball_vx;
+    game.ball.vy = s.ball_vy;
+    ai_jitter[0] = ai_jitter[1] = 0.0f;
+    ai_jitter_ms[0] = ai_jitter_ms[1] = 0.0f;
+    hw_leds_off();
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
     current_screen = SCREEN_PAUSED;
     game.paused = true;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    if (round_is_live()) save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(uint32_t now) {
+    demo_running = false;
+    reset_game();
+    current_screen = SCREEN_PLAYING;
+    play_clock_restart();
+    play_start_ms = now;
+    /* Non-blocking: a usleep() here delayed the first frame of play
+     * by 100 ms from inside handle_input().
+     * After reset_game(), which cancels any pending pulse. */
+    hw_led_pulse_start(&led_pulse, LED_GREEN, 1, 100, now);
+}
+
+static void open_prompt(bool from_start) {
+    demo_running = false;
+    prompt_for_start = from_start;
+    current_screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, PONG_SAVE_GAME, PONG_SAVE_VERSION, save_layout());
+    current_screen = SCREEN_SLOTS;
 }
 
 /* Back to the start menu from play, pause or game over: undo what START set up
@@ -564,9 +683,22 @@ static void return_to_menu(void) {
     game.paused = false;
     hw_led_pulse_stop(&led_pulse);
     hw_leds_off();
+    refresh_load_entry();
     start_menu_reopen(&menu, get_time_ms());
     current_screen = SCREEN_MENU;
     play_clock_restart();
+}
+
+/* RETIRE: end the round as a decided match does (same game-over screen, and in
+ * 1P the same high-score check; 2P has no table).  The retiring side forfeits:
+ * in 1P the AI wins; in 2P the leader wins, P2 on a tie. */
+static void retire_round(void) {
+    game.game_over = true;
+    game.paused = false;
+    if (two_player) game.winner = game.player.score > game.ai.score ? 1 : 2;
+    else            game.winner = 2;
+    current_screen = SCREEN_GAME_OVER;
+    enter_game_over();
 }
 
 void handle_input() {
@@ -606,16 +738,64 @@ void handle_input() {
             game.difficulty = DIFF_LEVEL[d];
             two_player = (start_menu_player_count(&menu) == 2);
             demo_running = false;
-            reset_game();
-            current_screen = SCREEN_PLAYING;
-            play_clock_restart();
-            play_start_ms = get_time_ms();
-            /* Non-blocking: a usleep() here delayed the first frame of play
-             * by 100 ms from inside handle_input().
-             * After reset_game(), which cancels any pending pulse. */
-            hw_led_pulse_start(&led_pulse, LED_GREEN, 1, 100, current_time);
+            if (round_save_probe(PONG_SAVE_GAME, RS_SLOT_LAST, PONG_SAVE_VERSION,
+                                 save_layout(), NULL) == RS_OK)
+                open_prompt(true);        /* START never drops a round silently */
+            else
+                start_new_game(current_time);
+        } else if (r == menu_load_idx) {
+            demo_running = false;
+            open_slots(SAVE_SLOTS_LOAD, false);
         } else {
             demo_sync();
+        }
+        return;
+    }
+
+    /* "Continue your last game?" - at launch, and on START after a pause EXIT.
+     * Ahead of every other handler so the game never also acts on the keys. */
+    if (current_screen == SCREEN_PROMPT) {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, state.x, state.y, state.pressed, current_time);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(PONG_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game(current_time);
+                else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(PONG_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game(current_time);
+            else return_to_menu();
+        }
+        return;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    if (current_screen == SCREEN_SLOTS) {
+        int r = save_slots_update(&slots, &input, state.x, state.y, state.pressed, current_time);
+        if (r == SAVE_SLOTS_NONE) return;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            current_screen = SCREEN_MENU;
         }
         return;
     }
@@ -633,19 +813,28 @@ void handle_input() {
     // Handle pause screen
     if (current_screen == SCREEN_PAUSED) {
         // Pad / keyboard: focus frame, A presses it, Start / Esc = RESUME
-        ModalDialogAction action = modal_dialog_input(&pause_dialog, &input, 0);
+        ModalDialogAction action = modal_dialog_input(&pause_dialog.dlg, &input, GAME_PAUSE_CANCEL_BTN);
         if (action == MODAL_ACTION_NONE)
-            action = modal_dialog_update(&pause_dialog,
+            action = modal_dialog_update(&pause_dialog.dlg,
                 state.x, state.y, state.pressed, current_time);
-        if (action == MODAL_ACTION_BTN0) {
+        switch (game_pause_result(action)) {
+        case GAME_PAUSE_RESUME:
+            round_save_clear(PONG_SAVE_GAME, RS_SLOT_LAST);
             current_screen = SCREEN_PLAYING;
             play_clock_restart();
             game.paused = false;
-            return;
-        }
-        if (action == MODAL_ACTION_BTN1) {
-            return_to_menu();
-            return;
+            break;
+        case GAME_PAUSE_SAVE:
+            open_slots(SAVE_SLOTS_SAVE, true);
+            break;
+        case GAME_PAUSE_RETIRE:
+            retire_round();
+            break;
+        case GAME_PAUSE_EXIT:
+            return_to_menu();   /* slot 0 was written on entering the pause */
+            break;
+        default:
+            break;
         }
         return;
     }
@@ -766,6 +955,16 @@ static void draw_playing_field(void) {
 
 void draw_game() {
     fb_clear(&fb, COLOR_BLACK);
+
+    /* The prompt, and the LOAD picker from the menu, sit on black: no round is on screen. */
+    if (current_screen == SCREEN_PROMPT) {
+        modal_dialog_draw(&prompt_dialog, &fb);
+        return;
+    }
+    if (current_screen == SCREEN_SLOTS && !slots_from_pause) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
     
     // Start menu, or the attract cycle's DEMO (the field, silent) and SCORES pages
     if (current_screen == SCREEN_MENU) {
@@ -789,9 +988,14 @@ void draw_game() {
         return;
     }
 
+    if (current_screen == SCREEN_SLOTS) {      /* the SAVE picker, over the field */
+        save_slots_draw(&slots, &fb);
+        return;
+    }
+
     // Handle pause screen overlay
     if (current_screen == SCREEN_PAUSED) {
-        modal_dialog_draw(&pause_dialog, &fb);
+        modal_dialog_draw(&pause_dialog.dlg, &fb);
         return;
     }
     
@@ -870,6 +1074,11 @@ int main(int argc, char *argv[]) {
     gamepad_init(&gamepad);
     gamepad_set_mouse_bounds(&gamepad, fb.width, fb.height);
 
+    /* A last game exists: offer it before the menu. */
+    if (round_save_probe(PONG_SAVE_GAME, RS_SLOT_LAST, PONG_SAVE_VERSION,
+                         save_layout(), NULL) == RS_OK)
+        open_prompt(false);
+
     printf("Pong game started!\n");
     
     /* ── main loop ───────────────────────────────────────────────────── */
@@ -914,7 +1123,9 @@ int main(int argc, char *argv[]) {
          * block stays PLAYING for the whole keyboard session.  Before the pump
          * so a voice started on this iteration is fed on the same one, and so
          * the release fade is rendered.  Full reason: brick_breaker.c's copy. */
-        audio_bed_service(&bed, current_screen == SCREEN_PLAYING, current_screen == SCREEN_PAUSED);
+        audio_bed_service(&bed, current_screen == SCREEN_PLAYING,
+                           current_screen == SCREEN_PAUSED ||
+                           (current_screen == SCREEN_SLOTS && slots_from_pause));
 
         if (needs_redraw) {
             draw_game();
@@ -933,6 +1144,11 @@ int main(int argc, char *argv[]) {
         needs_redraw = false;  /* reset for next frame */
     }
     
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it. */
+    if (current_screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
+
     gamepad_close(&gamepad);
     touch_close(&touch);
     hw_leds_off();
