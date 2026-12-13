@@ -632,7 +632,10 @@ static void draw_cell(Framebuffer *fb, int row, int col) {
             fb_fill_rect(fb, x, y, T.cw, T.ch, mix4(fg, bg, (int)(cp - 0x2590)));
         } else {
             char s[2] = { ascii_for(cp), 0 };
-            if (s[0] != ' ') fb_draw_text(fb, x, y + T.scale, s, fg, T.scale);
+            /* At the cell's top: the 6x9 glyph fills the 9-row cell exactly, and
+             * any offset pushes descender row 8 into the next row, whose
+             * background fill then erases it ("g" read as "q"). */
+            if (s[0] != ' ') fb_draw_text(fb, x, y, s, fg, T.scale);
         }
     }
     if (cell.attrs.underline)
