@@ -55,25 +55,15 @@ static void test_backlight_run(Framebuffer *fb, TouchInput *touch) {
     while (!check_touch(touch, &x, &y)) usleep(10000);
 }
 
-/* The one footer text of every pattern page: the touch hint when there is a
- * touch device, the key hint always (keys and pads may be plugged in any time).
- * first = page 0 (the back arrow in the bar exits on every page), last = the final page. */
-static const char *pattern_footer(const TouchInput *touch, bool first, bool last) {
-    static char buf[96];
-    bool t = touch_present(touch);
-    const char *tap = last ? "tap -> exit" : "tap -> next";
-    (void)first;
-    const char *key = last ? "ENTER/ESC -> exit" : "RIGHT/ENTER -> next | LEFT -> back | ESC -> exit";
-    snprintf(buf, sizeof(buf), "%s%s%s", t ? tap : "", t ? " | " : "", key);
-    return buf;
-}
-
 static const char *pat_title;   /* the page's name: drawn in the test bar over the pattern */
+static int pat_footer_y;        /* row of the shared footer; the safe-area page lifts it clear of its lines */
+static bool pat_edge;           /* a pattern that tests the panel edges: no bar over them, a centre BACK button instead */
+static Button pat_back;         /* that button; its box is also the tap hit-test */
 
-static void draw_pattern_frame(Framebuffer *fb, const char *title,
-                               const char *footer) {
+static void draw_pattern_frame(Framebuffer *fb, const char *title) {
     pat_title = title;
-    fb_draw_text(fb, fb->width / 3, fb->height - 20, footer, RGB(140,140,140), 1);
+    pat_footer_y = fb->height - 20;
+    pat_edge = false;
 }
 
 static void test_display(Framebuffer *fb, TouchInput *touch) {
@@ -87,7 +77,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
         fb_clear(fb, COLOR_BLACK);
         switch (page) {
         case 0: {
-            draw_pattern_frame(fb, "DISPLAY INFO", pattern_footer(touch, true, false));
+            draw_pattern_frame(fb, "DISPLAY INFO");
             char buf[96]; int row = 60;
             #define INFO_LINE(fmt, ...) \
                 snprintf(buf, sizeof(buf), fmt, __VA_ARGS__); \
@@ -108,7 +98,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 1: {
-            draw_pattern_frame(fb, "COLOR BARS", pattern_footer(touch, false, false));
+            draw_pattern_frame(fb, "COLOR BARS");
             int bw = fb->width / 4;
             fb_fill_rect(fb, 0*bw, 40, bw, fb->height - 80, RGB(255,0,0));
             fb_fill_rect(fb, 1*bw, 40, bw, fb->height - 80, RGB(0,255,0));
@@ -117,7 +107,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 2: {
-            draw_pattern_frame(fb, "GRADIENT", pattern_footer(touch, false, false));
+            draw_pattern_frame(fb, "GRADIENT");
             for (int col = 0; col < (int)fb->width; col++) {
                 uint8_t v = (col * 255) / (fb->width - 1);
                 fb_fill_rect(fb, col, 50, 1, fb->height - 100, RGB(v,v,v));
@@ -125,7 +115,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         case 3: {
-            draw_pattern_frame(fb, "PIXEL GRID", pattern_footer(touch, false, false));
+            draw_pattern_frame(fb, "PIXEL GRID");
             for (int gx = 0; gx < (int)fb->width; gx += 2)
                 fb_fill_rect(fb, gx, 40, 1, fb->height - 80, RGB(200,200,200));
             for (int gy = 40; gy < (int)fb->height - 40; gy += 2)
@@ -137,7 +127,9 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
              * green = SCREEN_SAFE_* (visible AND touchable). The gap between
              * them is the digitizer's dead band — good screen area, just not
              * somewhere to put a button. */
-            draw_pattern_frame(fb, "SAFE AREA", pattern_footer(touch, false, false));
+            draw_pattern_frame(fb, "SAFE AREA");
+            /* Footer above the green bottom line and its B= label (which sit at SAFE_BOTTOM-16), not at the panel bottom. */
+            pat_footer_y = SCREEN_SAFE_BOTTOM - 40;
             fb_draw_rect(fb, SCREEN_VISIBLE_LEFT, SCREEN_VISIBLE_TOP,
                          SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT, COLOR_RED);
             fb_draw_rect(fb, SCREEN_VISIBLE_LEFT+1, SCREEN_VISIBLE_TOP+1,
@@ -158,14 +150,26 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             snprintf(buf, sizeof(buf), "RED %dx%d VISIBLE  GREEN %dx%d TOUCHABLE",
                      SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT,
                      SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT);
-            text_draw_centered(fb, fb->width/2, 200, buf, COLOR_WHITE, 1);
-            text_draw_centered(fb, fb->width/2, 280,
+            text_draw_centered(fb, fb->width/2, 170, buf, COLOR_WHITE, 1);
+            text_draw_centered(fb, fb->width/2, 310,
                                "THE GAP IS DRAWABLE BUT NOT PRESSABLE",
                                COLOR_YELLOW, 1); }
+            /* This page shows the panel edges, so no bar over them: a BACK button in the centre of the
+             * touchable area leaves instead, and the page name sits small above it. */
+            pat_edge = true;
+            {
+                int bw = 150, bh = 44;
+                int cx = (SCREEN_SAFE_LEFT + SCREEN_SAFE_RIGHT) / 2;
+                int cy = (SCREEN_SAFE_TOP + SCREEN_SAFE_BOTTOM) / 2;
+                button_init_full(&pat_back, cx - bw / 2, cy - bh / 2, bw, bh, "BACK",
+                                 BTN_COLOR_WARNING, COLOR_WHITE, RGB(255,200,0), 3);
+                button_draw(fb, &pat_back);
+                text_draw_centered(fb, cx, pat_back.y - 22, pat_title, COLOR_GRAY, 1);
+            }
             break;
         }
         case 5: {
-            draw_pattern_frame(fb, "ALPHA BLEND", pattern_footer(touch, false, true));
+            draw_pattern_frame(fb, "ALPHA BLEND");
             fb_fill_rect(fb, 100, 80, 300, 300, COLOR_RED);
             fb_fill_rect(fb, 400, 80, 300, 300, COLOR_BLUE);
             fb_fill_rect_alpha(fb, 200, 150, 400, 200, RGB(0,255,0), 128);
@@ -173,17 +177,33 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         }
-        test_bar_draw(fb, pat_title);   /* over the pattern: the back arrow and the page's name */
+        if (pat_edge) {
+            const char *f = cp_caps().touch ? "TAP: NEXT   BACK BUTTON, ESC OR B: RETURN   LEFT: PREVIOUS"
+                                            : "RIGHT: NEXT   LEFT: PREVIOUS   ESC OR B: RETURN";
+            text_draw_centered(fb, fb->width / 2, pat_footer_y, f, RGB(140,140,140), 1);
+        } else {
+            test_footer_draw(fb, pat_footer_y, true);
+            test_bar_draw(fb, pat_title);   /* over the pattern: the back arrow and the page's name */
+        }
         fb_swap(fb);
+        bool back_down = false;   /* a press landed on the centre BACK button (edge pattern only) */
         while (disp_running) {
             bool advanced = false;
             if (touch_present(touch) && touch_poll(touch) > 0) {
                 TouchState ts = touch_get_state(touch);
-                bool on_bar = test_bar_contains(ts.x, ts.y);
-                if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) { disp_running = false; break; }
-                if (ts.pressed && !on_bar) {   /* a tap elsewhere still advances */
+                bool on_bar = !pat_edge && test_bar_contains(ts.x, ts.y);
+                bool on_back = pat_edge && ts.x >= pat_back.x && ts.x < pat_back.x + pat_back.width &&
+                               ts.y >= pat_back.y && ts.y < pat_back.y + pat_back.height;
+                if (pat_edge) {
+                    if (ts.pressed && on_back) back_down = true;
+                    if (ts.released && back_down) {
+                        back_down = false;
+                        if (on_back) { disp_running = false; break; }
+                    }
+                } else if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) { disp_running = false; break; }
+                if (ts.pressed && !on_bar && !on_back) {   /* a tap elsewhere advances (wraps after the last) */
                     page++;
-                    if (page >= pages) disp_running = false;
+                    if (page >= pages) page = 0;   /* past the last pattern: wrap, only the arrow or a back key leaves */
                     break;
                 }
             }
@@ -191,7 +211,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             if (k == CP_KEY_BACK) { disp_running = false; break; }   /* Esc leaves */
             if (k == CP_KEY_NEXT) {
                 page++;
-                if (page >= pages) disp_running = false;
+                if (page >= pages) page = 0;   /* past the last pattern: wrap, only the arrow or a back key leaves */
                 advanced = true;
             } else if (k == CP_KEY_PREV && page > 0) {
                 page--;
