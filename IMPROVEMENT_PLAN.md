@@ -190,11 +190,6 @@ the start menu offers **RESUME** next time; the menu is the shared `common/start
 are not designed yet: a design note, approved by the operator, comes first. **Done when** the design note is approved and at least
 one game resumes a saved round on the device.
 
-### C23. VNC client settings page: shared top bar with back arrow — open, operator-approved 2026-12-13
-
-`vnc_settings.c` draws its own header, unlike every other screen. **Agreed:** the page uses the shared top bar
-(`common/top_bar.c`) with the back arrow. **Back saves edits quietly**, and a host test pins that (on branch `test/back-keys`, not merged yet). **Done when** a device screenshot is approved by the operator and that host test still passes.
-
 ### C24. Host test for Control Panel sub-view back — open, operator-approved 2026-12-13
 
 A sub-view inside a Control Panel page (an overlay or nested screen) must return to its page on Esc, pad B and Select, and on the
