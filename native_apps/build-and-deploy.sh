@@ -338,7 +338,7 @@ step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c tetris/tetris_
 step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c pong/pong_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/pong          -lm "${AUDIO_LIBS[@]}"
 
 step "23/40" "brick_breaker"
-$CC "${WARN[@]}" -O2 brick_breaker/brick_breaker.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/brick_breaker -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 brick_breaker/brick_breaker.c brick_breaker/brick_breaker_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/brick_breaker -lm "${AUDIO_LIBS[@]}"
 
 step "23b/40" "coffee_run"
 $CC "${WARN[@]}" -O2 coffee_run/coffee_run.c coffee_run/coffee_run_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/coffee_run -lm "${AUDIO_LIBS[@]}"

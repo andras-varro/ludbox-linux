@@ -30,8 +30,12 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
 #include "bb_levelgen.h"
 #include "bb_ball.h"
+#include "brick_breaker_save.h"
 
 /* ══════════════════════════════════════════════════════════════════════════
  *  Constants
@@ -127,7 +131,9 @@ typedef enum {
     SCREEN_PLAYING,
     SCREEN_PAUSED,
     SCREEN_LEVEL_COMPLETE,
-    SCREEN_GAME_OVER
+    SCREEN_GAME_OVER,
+    SCREEN_PROMPT,         /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS           /* the save / load slot picker */
 } GameScreen;
 
 typedef enum {
@@ -262,7 +268,7 @@ static int  start_level = 1;       /* new games start here: test-only --level N 
 enum { DIFF_EASY, DIFF_NORMAL, DIFF_COUNT };
 static const char *const DIFF_NAMES[DIFF_COUNT] = { "EASY", "NORMAL" };
 static StartMenu menu;
-static int menu_start_idx, menu_diff_idx, menu_exit_idx;
+static int menu_start_idx, menu_load_idx, menu_diff_idx, menu_exit_idx;
 /* Attract-cycle DEMO: runs while game.screen is SCREEN_MENU and the menu is on
  * its DEMO page.  Paddle AI, silent and LED-dark, no score kept, never a game
  * over: the demo ends (start_menu_demo_over) when the first ball is lost.  The
@@ -296,7 +302,11 @@ static LedPulse     fx_pulse;
 static uint32_t play_start_ms = 0;   /* new game began: drives the two-finger hint */
 static Button btn_restart;
 static Button btn_next_level;
-static ModalDialog pause_dialog;
+static GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 
 /* ── colour palette ──────────────────────────────────────────────────── */
 #define BG_COLOR        RGB(8, 12, 30)
@@ -1385,6 +1395,7 @@ static void game_tick(void) {
              * hear which had happened.  It fires INSTEAD of fail, not after it:
              * fx_gameover is 1.19 s against fail's 350 ms and the two would sum
              * on the bus. */
+            round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);   /* a finished run is not offered at launch */
             audio_gameover(&audio);
             game.screen = SCREEN_GAME_OVER;
             {
@@ -1743,7 +1754,7 @@ static void menu_refresh_subtitle(void) {
 
 static void draw_paused(void) {
     draw_game_screen();  /* game as background */
-    modal_dialog_draw(&pause_dialog, &fb);
+    modal_dialog_draw(&pause_dialog.dlg, &fb);
 }
 
 static void draw_level_complete(void) {
@@ -1766,8 +1777,10 @@ static void draw_level_complete(void) {
 /* Leave a run (or the finished game-over flow) for the start menu, undoing what
  * START and play set up so the menu looks as on first launch.  test_mode needs
  * no reset: START re-reads it from the DIFFICULTY choice, which reopen keeps. */
+static void refresh_load_entry(void);
 static void return_to_menu(void) {
-    modal_dialog_hide(&pause_dialog);
+    modal_dialog_hide(&pause_dialog.dlg);
+    refresh_load_entry();
     hw_led_pulse_stop(&fx_pulse);
     hw_leds_off();
     reset_effects();
@@ -1803,10 +1816,213 @@ static void demo_sync(void) {
  *  Input handling
  * ══════════════════════════════════════════════════════════════════════════ */
 
-static void enter_pause(void) {
+/* ══════════════════════════════════════════════════════════════════════════
+ *  Save and resume
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+static BbField bb_field(void) {
+    BbField f = { AREA_X, AREA_Y, AREA_W, AREA_H, PADDLE_Y, brick_cols, brick_rows };
+    return f;
+}
+
+static uint32_t save_layout(void) {
+    BbField f = bb_field();
+    return bb_save_layout(&f);
+}
+
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(BB_SAVE_GAME, BB_SAVE_VERSION, save_layout()));
+}
+
+/* A live round is one in play, paused or between levels with a life to come
+ * back to.  A lost last ball is game over at once, which has nothing to keep. */
+static bool round_is_live(void) {
+    if (demo_on()) return false;
+    if (game.screen != SCREEN_PLAYING && game.screen != SCREEN_PAUSED &&
+        game.screen != SCREEN_LEVEL_COMPLETE) return false;
+    return game.lives > 0;
+}
+
+/* Colours are not saved: the game derives them from type and health. */
+static void brick_set_colors(Brick *b) {
+    switch (b->type) {
+    case BRICK_INDESTRUCTIBLE: b->color_top = BRICK_INDESTRUCTIBLE_TOP; b->color_bot = BRICK_INDESTRUCTIBLE_BOT; break;
+    case BRICK_BONUS:          b->color_top = BRICK_BONUS_TOP;          b->color_bot = BRICK_BONUS_BOT; break;
+    case BRICK_EXPLOSIVE:      b->color_top = BRICK_EXPLOSIVE_TOP;      b->color_bot = BRICK_EXPLOSIVE_BOT; break;
+    default: {
+        int ci = clampi(b->health - 1, 0, 5);
+        b->color_top = brick_colors[ci][0];
+        b->color_bot = brick_colors[ci][1];
+    }
+    }
+}
+
+/* Pack the round as it stands, bit for bit: every brick, ball, falling
+ * power-up and queued explosion.  A level-clear in progress (the 3 s countdown,
+ * or the LEVEL COMPLETE screen) is saved as what it leads to, a FRESH next
+ * level with the clear bonus already in the score: the player taps NEXT LEVEL
+ * either way, and the next level's bricks are random so there is nothing to
+ * keep.  Losing the last ball is never in a save (game over is immediate).
+ * A refused pack removes the last-game file instead of leaving a stale one.
+ * Returns 0 on success. */
+static int save_round(int slot) {
+    if (!round_is_live()) {
+        if (slot == RS_SLOT_LAST) round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    static BbSnap s;
+    memset(&s, 0, sizeof s);
+    s.easy = test_mode;
+    s.lives = game.lives;
+    if (game.clear_cooldown > 0 || game.screen == SCREEN_LEVEL_COMPLETE) {
+        s.fresh = true;
+        s.level = game.level + 1;
+        s.score = game.score + (game.clear_cooldown > 0 ? game.lives * 50 : 0);   /* the bonus the countdown ends with */
+    } else {
+        s.level = game.level; s.score = game.score;
+        s.paddle_level = game.fx.paddle_level; s.speed_level = game.fx.speed_level;
+        s.fireball = game.fx.fireball;
+        s.paddle_x = game.paddle_x;
+        s.launched = game.ball_launched;
+        s.brick_count = game.brick_count;
+        for (int i = 0; i < game.brick_count; i++) {
+            const Brick *b = &game.bricks[i];
+            s.bricks[i] = (BbSaveBrick){ b->x, b->y, b->w, b->h, b->health, b->max_health, (int)b->type, b->color_index };
+        }
+        s.ball_count = game.ball_count;
+        for (int i = 0; i < game.ball_count; i++) {
+            const Ball *b = &game.balls[i];
+            s.balls[i] = (BbSaveBall){ b->x, b->y, b->dx, b->dy, b->base_speed, b->speed, b->stuck, b->fireball };
+        }
+        for (int i = 0; i < MAX_POWERUPS; i++) {
+            const PowerUp *p = &game.powerups[i];
+            s.powerups[i] = (BbSavePowerup){ p->x, p->y, (int)p->type, p->active };
+        }
+        s.pending_count = game.pending_exp_count;
+        for (int i = 0; i < game.pending_exp_count; i++) {
+            s.pending_idx[i] = game.pending_exp[i];
+            s.pending_ticks[i] = game.pending_exp_timer[i];
+        }
+    }
+    BbField f = bb_field();
+    static uint8_t buf[BB_SAVE_BYTES_MAX];
+    int n = bb_save_pack(&s, &f, buf, sizeof buf);
+    if (n < 0) {
+        if (slot == RS_SLOT_LAST) round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    char summary[RS_SUMMARY_MAX];
+    bb_save_summary(&s, summary, sizeof summary);
+    return round_save_write(BB_SAVE_GAME, slot, BB_SAVE_VERSION, save_layout(), summary, buf, (size_t)n);
+}
+
+/* Put a saved round into play state; the caller opens the pause dialog.  The
+ * clocks are re-baselined (play_clock_live false, no tick banked, the stuck-ball
+ * watch reset); the RNG keeps its fresh seed. */
+static bool load_round(int slot) {
+    static uint8_t buf[BB_SAVE_BYTES_MAX];
+    int n = round_save_read(BB_SAVE_GAME, slot, BB_SAVE_VERSION, save_layout(), buf, sizeof buf);
+    if (n < 0) return false;
+    static BbSnap s;
+    BbField f = bb_field();
+    if (!bb_save_unpack(&s, &f, buf, (size_t)n)) return false;
+    demo_running = false;
+    test_mode = s.easy;
+    game.score = s.score; game.lives = s.lives; game.level = s.level;
+    if (s.fresh) {
+        init_level();             /* the next level as NEXT LEVEL would have built it */
+    } else {
+        memset(game.powerups, 0, sizeof(game.powerups));
+        memset(game.particles, 0, sizeof(game.particles));
+        hw_led_pulse_stop(&fx_pulse);
+        game.shake_x = 0; game.shake_y = 0; game.shake_frames = 0; game.shake_intensity = 0;
+        game.clear_cooldown = 0;
+        game.fx.paddle_level = s.paddle_level; game.fx.speed_level = s.speed_level;
+        game.fx.fireball = s.fireball;
+        apply_paddle_width();
+        game.paddle_x = s.paddle_x;
+        game.brick_count = s.brick_count;
+        game.bricks_left = 0;
+        for (int i = 0; i < s.brick_count; i++) {
+            const BbSaveBrick *sb = &s.bricks[i];
+            Brick *b = &game.bricks[i];
+            memset(b, 0, sizeof *b);
+            b->x = sb->x; b->y = sb->y; b->w = sb->w; b->h = sb->h;
+            b->health = sb->health; b->max_health = sb->max_health;
+            b->type = (BrickType)sb->type; b->color_index = sb->row;
+            brick_set_colors(b);
+            if (b->type != BRICK_INDESTRUCTIBLE && !brick_is_destroyed(b)) game.bricks_left++;
+        }
+        game.ball_count = s.ball_count;
+        for (int i = 0; i < s.ball_count; i++) {
+            Ball *b = &game.balls[i];
+            memset(b, 0, sizeof *b);
+            b->x = s.balls[i].x; b->y = s.balls[i].y;
+            b->dx = s.balls[i].dx; b->dy = s.balls[i].dy;
+            b->base_speed = s.balls[i].base_speed; b->speed = s.balls[i].speed;
+            b->active = true; b->stuck = s.balls[i].stuck; b->fireball = s.balls[i].fireball;
+            for (int t = 0; t < TRAIL_LEN; t++) { b->trail_x[t] = b->x; b->trail_y[t] = b->y; }
+        }
+        game.ball_launched = s.launched;
+        for (int i = 0; i < MAX_POWERUPS; i++)
+            game.powerups[i] = (PowerUp){ s.powerups[i].x, s.powerups[i].y,
+                                          (PowerUpType)s.powerups[i].type, s.powerups[i].active };
+        game.pending_exp_count = s.pending_count;
+        for (int i = 0; i < s.pending_count; i++) {
+            game.pending_exp[i] = s.pending_idx[i];
+            game.pending_exp_timer[i] = s.pending_ticks[i];
+        }
+        bb_stuck_reset(&ball_stuck, get_time_ms());
+    }
+    play_clock_live = false;
+    tick_acc = 0.0f;
+    paddle_vel = 0.0f;
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
     game.screen = SCREEN_PAUSED;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(void) {
+    reset_game();
+    play_start_ms = get_time_ms();
+    audio_beep(&audio);
+}
+
+static void open_prompt(bool from_start) {
+    prompt_for_start = from_start;
+    game.screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, BB_SAVE_GAME, BB_SAVE_VERSION, save_layout());
+    game.screen = SCREEN_SLOTS;
+}
+
+/* RETIRE: end the run as losing the last ball does (same game-over screen and
+ * the same high-score check). */
+static void retire_round(void) {
+    round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
+    game.screen = SCREEN_GAME_OVER;
+    char info[64];
+    snprintf(info, sizeof(info), "LEVEL %d", game.level);
+    gameover_init(&gos, &fb, game.score, NULL, info, "BRICK BREAKER", &hs, &touch, &gamepad_mgr);
+    audio_gameover(&audio);   /* retiring ends the RUN: see the lost-ball site */
 }
 
 static void handle_input(void) {
@@ -1834,9 +2050,13 @@ static void handle_input(void) {
         } else if (r == menu_start_idx) {
             test_mode = (start_menu_value(&menu, menu_diff_idx) == DIFF_EASY);
             demo_running = false;
-            reset_game();
-            play_start_ms = get_time_ms();
-            audio_beep(&audio);
+            if (round_save_probe(BB_SAVE_GAME, RS_SLOT_LAST, BB_SAVE_VERSION, save_layout(), NULL) == RS_OK)
+                open_prompt(true);        /* START never drops a round silently */
+            else
+                start_new_game();
+        } else if (r == menu_load_idx) {
+            demo_running = false;
+            open_slots(SAVE_SLOTS_LOAD, false);
         } else {
             demo_sync();
         }
@@ -1931,32 +2151,74 @@ static void handle_input(void) {
 
     case SCREEN_PAUSED: {
         /* Pad / keyboard: focus frame, A presses it, Start / Esc = RESUME */
-        ModalDialogAction action = modal_dialog_input(&pause_dialog, &gp_input, 0);
+        ModalDialogAction action = modal_dialog_input(&pause_dialog.dlg, &gp_input, GAME_PAUSE_CANCEL_BTN);
         if (action == MODAL_ACTION_NONE)
-            action = modal_dialog_update(&pause_dialog, st.x, st.y, st.pressed, now);
-        if (action == MODAL_ACTION_BTN0) {
-            /* Resume */
+            action = modal_dialog_update(&pause_dialog.dlg, st.x, st.y, st.pressed, now);
+        switch (game_pause_result(action)) {
+        case GAME_PAUSE_RESUME:
+            round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
             game.screen = SCREEN_PLAYING;
             audio_beep(&audio);
-        }
-        if (action == MODAL_ACTION_BTN1) {
-            /* Retire — trigger game over */
-            game.screen = SCREEN_GAME_OVER;
-            {
-                char info[64];
-                snprintf(info, sizeof(info), "LEVEL %d", game.level);
-                gameover_init(&gos, &fb, game.score, NULL, info,
-                              "BRICK BREAKER", &hs, &touch, &gamepad_mgr);
-            }
-            audio_gameover(&audio);   /* retiring ends the RUN — see the lost-ball site */
-        }
-        if (action == MODAL_ACTION_BTN2) {
-            /* Exit: back to the start menu */
-            return_to_menu();
+            break;
+        case GAME_PAUSE_SAVE:
+            open_slots(SAVE_SLOTS_SAVE, true);
+            break;
+        case GAME_PAUSE_RETIRE:
+            retire_round();
+            break;
+        case GAME_PAUSE_EXIT:
+            return_to_menu();   /* slot 0 was written on entering the pause */
+            break;
+        default:
+            break;
         }
         break;
     }
 
+    /* "Continue your last game?" - at launch, and on START after a pause EXIT. */
+    case SCREEN_PROMPT: {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &gp_input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, st.x, st.y, st.pressed, now);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game(); else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game(); else return_to_menu();
+        }
+        break;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    case SCREEN_SLOTS: {
+        int r = save_slots_update(&slots, &gp_input, st.x, st.y, st.pressed, now);
+        if (r == SAVE_SLOTS_NONE) break;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            return_to_menu();
+        }
+        break;
+    }
     case SCREEN_LEVEL_COMPLETE:
         if (st.pressed) {
             if (button_check_press(&btn_next_level, button_is_touched(&btn_next_level, st.x, st.y), now)) {
@@ -2088,11 +2350,10 @@ int main(int argc, char *argv[]) {
                 fb.height / 2 + 60, BTN_LARGE_WIDTH, BTN_LARGE_HEIGHT, "NEXT LEVEL",
                 BTN_START_COLOR, COLOR_WHITE, BTN_HIGHLIGHT_COLOR);
 
-    /* Pause dialog — 3-button modal */
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 3);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "RETIRE", BTN_COLOR_WARNING, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 2, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    /* Pause dialog: RESUME / SAVE / RETIRE / EXIT (common/game_pause.h) */
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
 
     /* Start menu: no DEMO yet, so the attract cycle is MENU -> SCORES.
      * --test preselects EASY. */
@@ -2104,12 +2365,18 @@ int main(int argc, char *argv[]) {
     menu_start_idx = start_menu_add_action(&menu, "START");
     menu_diff_idx  = start_menu_add_choice(&menu, "DIFFICULTY", DIFF_NAMES, DIFF_COUNT,
                                            test_mode ? DIFF_EASY : DIFF_NORMAL);
+    menu_load_idx  = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx  = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
     start_menu_set_attract(&menu, true);
 
     game.screen = SCREEN_MENU;
     frame_time_ms = get_time_ms();
+
+    refresh_load_entry();
+    /* A last game exists: offer it before the menu. */
+    if (round_save_probe(BB_SAVE_GAME, RS_SLOT_LAST, BB_SAVE_VERSION, save_layout(), NULL) == RS_OK)
+        open_prompt(false);
 
     printf("Brick Breaker started!\n");
 
@@ -2186,6 +2453,11 @@ int main(int argc, char *argv[]) {
             case SCREEN_PLAYING:        draw_game_screen();    break;
             case SCREEN_PAUSED:         draw_paused();         break;
             case SCREEN_LEVEL_COMPLETE: draw_level_complete(); break;
+            case SCREEN_PROMPT:         fb_clear(&fb, COLOR_BLACK); modal_dialog_draw(&prompt_dialog, &fb); break;
+            case SCREEN_SLOTS:
+                if (slots_from_pause) draw_game_screen(); else fb_clear(&fb, COLOR_BLACK);
+                save_slots_draw(&slots, &fb);
+                break;
             case SCREEN_GAME_OVER: {
                 /* Draw game field as background (visible through semi-transparent overlay) */
                 draw_game_screen();
@@ -2216,6 +2488,11 @@ int main(int argc, char *argv[]) {
                ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
         needs_redraw = false;  /* reset for next frame */
     }
+
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it. */
+    if (game.screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
 
     /* Clean up */
     gamepad_close(&gamepad_mgr);
