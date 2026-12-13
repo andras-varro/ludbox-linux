@@ -108,6 +108,7 @@ SUITE_ROWS=(
     "arca_update_test.sh|deploy"
     "arca_update_trial_test.sh|deploy"
     "arca_update_kernel_test.sh|deploy"
+    "arca_update_kernel_rw20_test.sh|deploy"
     "arca_update_component_test.sh|deploy"
     "arca_sigtool_test.sh|deploy"
     "arca_kernel_tarball_test.sh|deploy"
