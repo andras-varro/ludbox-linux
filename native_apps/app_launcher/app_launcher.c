@@ -114,6 +114,11 @@ static IconGrid grid;
 enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
+/* The boot-loader question at Keep: only while `arca-update status` says
+ * bootloader=pending.  CANCEL (or Back) aborts the whole Keep. */
+enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
+static ModalDialog bl_dialog;
+static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when it is answered */
 static int  power_press = -1;    /* dialog button the current touch went down on */
 /* The folder's hide dialog: HIDE, SHOW ALL and CANCEL, each present
  * only when it applies, so the action of a button is looked up. */
@@ -459,6 +464,7 @@ static void draw_launcher(Launcher *l) {
     /* The dialog highlights its focused button itself, always. */
     modal_dialog_draw(&power_dialog, &l->fb);
     modal_dialog_draw(&hide_dialog, &l->fb);
+    modal_dialog_draw(&bl_dialog, &l->fb);
     modal_dialog_draw(&notice_dialog, &l->fb);
 
     fb_swap(&l->fb);
@@ -865,19 +871,59 @@ static void execute_power_action(Launcher *l, int action) {
     l->last_launch_return_ms = get_time_ms();   /* the post-launch input cooldown */
 }
 
+/* Run Keep with the dialog's answer; see update_keep_outcome() for the exit codes. */
+static void run_keep(Launcher *l, bool pending, UpdateBlChoice choice) {
+    const char *cmd = update_keep_command(pending, choice);
+    if (!cmd) return;   /* cancelled: nothing kept */
+    int rc = system(cmd);
+    int code = (rc != -1 && WIFEXITED(rc)) ? WEXITSTATUS(rc) : -1;
+    UpdateKeepAction act = update_keep_outcome(code);
+    if (act == KEEP_REBOOT) {
+        execute_power_action(l, PWR_REBOOT);
+    } else if (act == KEEP_REBOOT_WARN) {
+        LOG_WARN(&l->logger, "update kept, boot loader write failed (rc=%d)", rc);
+        reboot_after_notice = true;
+        show_notice("The update is kept, but the boot loader could not be written. The unit will restart with the old boot loader.");
+    } else {
+        LOG_ERROR(&l->logger, "arca-update keep failed (rc=%d)", rc);
+        show_notice("Could not keep the update.");
+    }
+}
+
+/* KEEP UPDATE: ask about the boot loader first when the update carries one. */
+static void start_keep(Launcher *l) {
+    char st[512];
+    size_t n = 0;
+    st[0] = '\0';
+    FILE *f = popen("/usr/sbin/arca-update status 2>/dev/null", "r");
+    if (f) {
+        n = fread(st, 1, sizeof st - 1, f);
+        st[n] = '\0';
+        pclose(f);
+    }
+    if (!update_keep_bootloader_pending(st)) {
+        run_keep(l, false, BLC_NO);
+        return;
+    }
+    modal_dialog_init(&bl_dialog, "BOOT LOADER",
+                      "This update also replaces the boot loader. Enables kernel updates with automatic fallback. If it fails, re-flash the SD card.",
+                      3);
+    update_trial_wrap(bl_dialog.message, 32);
+    bl_dialog.button_width = 270;
+    modal_dialog_set_button(&bl_dialog, BL_REPLACE, "REPLACE BOOT LOADER", BTN_COLOR_DANGER, COLOR_WHITE);
+    modal_dialog_set_button(&bl_dialog, BL_NOT_NOW, "NOT NOW", BTN_COLOR_PRIMARY, COLOR_WHITE);
+    modal_dialog_set_button(&bl_dialog, BL_CANCEL, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
+    modal_dialog_set_focus(&bl_dialog, BL_NOT_NOW);   /* the safe default */
+    modal_dialog_show(&bl_dialog);
+}
+
 static void choose_power(Launcher *l, int idx) {
     modal_dialog_hide(&power_dialog);
     power_press = -1;
     if (idx == PWR_SHUTDOWN || idx == PWR_REBOOT)
         execute_power_action(l, idx);
     else if (idx == PWR_KEEP) {
-        int rc = system("/usr/sbin/arca-update keep");
-        if (rc != -1 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0) {
-            execute_power_action(l, PWR_REBOOT);
-        } else {
-            LOG_ERROR(&l->logger, "arca-update keep failed (rc=%d)", rc);
-            show_notice("Could not keep the update.");
-        }
+        start_keep(l);
     }
 }
 
@@ -1111,6 +1157,8 @@ int main(int argc, char *argv[]) {
         bool old_dialog  = modal_dialog_is_active(&power_dialog);
         int  old_focus   = power_dialog.focus;
         bool old_notice  = modal_dialog_is_active(&notice_dialog);
+        bool old_bl      = modal_dialog_is_active(&bl_dialog);
+        int  old_bl_focus = bl_dialog.focus;
         bool old_hide  = modal_dialog_is_active(&hide_dialog);
         int  old_hd_focus = hide_dialog.focus;
 
@@ -1171,7 +1219,18 @@ int main(int argc, char *argv[]) {
                 notice_is_revert = false;
                 if (!update_trial_remove_notice())
                     LOG_WARN(&launcher.logger, "could not delete the revert notice");
+            if (!modal_dialog_is_active(&notice_dialog) && reboot_after_notice) {
+                reboot_after_notice = false;
+                execute_power_action(&launcher, PWR_REBOOT);
             }
+            }
+        } else if (modal_dialog_is_active(&bl_dialog)) {
+            /* Takes all input; Back / CANCEL aborts the Keep. */
+            ModalDialogAction ba = modal_dialog_input(&bl_dialog, &launcher.input, BL_CANCEL);
+            if (ba == MODAL_ACTION_NONE)
+                ba = modal_dialog_update(&bl_dialog, ts.x, ts.y, ts.pressed, now);
+            if (ba != MODAL_ACTION_NONE)
+                run_keep(&launcher, true, (int)ba == BL_REPLACE ? BLC_YES : (int)ba == BL_NOT_NOW ? BLC_NO : BLC_CANCEL);
         } else if (modal_dialog_is_active(&power_dialog)) {
             /* Closing it (or a failed command's screen) repaints via old_dialog. */
             handle_power_dialog(&launcher, &ts);
@@ -1248,7 +1307,8 @@ int main(int argc, char *argv[]) {
         }
 
         /* Detect any visual state changes from input handling */
-        if (modal_dialog_is_active(&notice_dialog) != old_notice ||
+        if (modal_dialog_is_active(&bl_dialog) != old_bl || bl_dialog.focus != old_bl_focus ||
+            modal_dialog_is_active(&notice_dialog) != old_notice ||
             modal_dialog_is_active(&power_dialog) != old_dialog ||
             power_dialog.focus != old_focus ||
             modal_dialog_is_active(&hide_dialog) != old_hide ||
