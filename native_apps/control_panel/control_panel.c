@@ -38,6 +38,7 @@
 #include "cp_ui.h"
 #include "cp_page.h"
 #include "cp_list_nav.h"
+#include "cp_back.h"
 #include "touch_wizard.h"
 
 #include <stdio.h>
@@ -438,7 +439,7 @@ static void set_view(AppState *state, const CpPage *page) {
  * A page with a sub-view open closes it and stays (cp_page.h CpPage.back);
  * only a page at its own top goes home.  The one place that decides. */
 static void page_back(AppState *state) {
-    if (state->page && state->page->back && state->page->back()) {
+    if (state->page && cp_subview_closed(state->page->back)) {
         state->page_dirty = true;
         return;
     }
@@ -801,10 +802,7 @@ CpKey cp_key_step(void) {
      * keyboard or pad plugged in during a test is otherwise never opened. */
     gamepad_tick(&g_pad, get_time_ms());
     gamepad_poll(&g_pad, &g_pad_in, 0, 0, false);
-    if (g_pad_in.buttons[BTN_ID_BACK].pressed ||
-        g_pad_in.buttons[BTN_ID_PAUSE].pressed ||
-        g_pad_in.buttons[BTN_ID_CANCEL].pressed)   /* pad B */
-        return CP_KEY_BACK;
+    if (cp_back_pressed(g_pad_in.buttons)) return CP_KEY_BACK;   /* Esc, Start, Select, pad B */
     if (g_pad_in.buttons[BTN_ID_RIGHT].pressed ||
         g_pad_in.buttons[BTN_ID_ACTION].pressed ||
         g_pad_in.buttons[BTN_ID_JUMP].pressed)
@@ -1011,7 +1009,7 @@ bool test_bar_contains(int x, int y) {
 
 bool test_bar_back_step(bool pressed, bool released, int x, int y) {
     if (!test_bar_ready) return false;
-    return top_bar_press_step(&test_bar.press, &test_bar.L, pressed, released, x, y) == TB_BACK;
+    return cp_back_arrow(&test_bar.press, &test_bar.L, pressed, released, x, y);
 }
 
 /* The one-line footer of a full-screen tester, centred at row y (small text, grey; no swap).  paged
@@ -1408,8 +1406,7 @@ int main(int argc, char *argv[]) {
         bool key_fresh = icon_grid_focus_dir(kb[BTN_ID_UP].pressed, kb[BTN_ID_DOWN].pressed,
                                              kb[BTN_ID_LEFT].pressed, kb[BTN_ID_RIGHT].pressed) == key_dir;
         bool key_act  = kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
-        bool key_back = kb[BTN_ID_BACK].pressed   || kb[BTN_ID_PAUSE].pressed
-                        || kb[BTN_ID_CANCEL].pressed;          /* pad B */
+        bool key_back = cp_back_pressed(kb);   /* Esc, Start, Select, pad B */
         int  key_pane = kb[BTN_ID_NEXT].pressed ? 1 : kb[BTN_ID_PREV].pressed ? -1 : 0;
         /* The bar is a pane (LB/RB/Tab) on home and on a page; Back with the
          * ring in it returns to the grid / the page body instead of leaving. */
