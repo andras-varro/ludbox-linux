@@ -22,6 +22,10 @@
 #include "../common/audio_bed.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
+#include "tetris_save.h"
 
 #define BOARD_WIDTH 10
 #define BOARD_HEIGHT 20
@@ -46,6 +50,8 @@ typedef enum {
     SCREEN_MENU,
     SCREEN_PLAYING,
     SCREEN_PAUSED,
+    SCREEN_PROMPT,     /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS,      /* the save / load slot picker */
     SCREEN_GAME_OVER
 } GameScreen;
 
@@ -160,12 +166,16 @@ bool running = true;
 bool portrait_mode = false;
 int last_touch_x = -1;
 int last_touch_y = -1;
-ModalDialog pause_dialog;
+GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 static uint32_t play_start_ms = 0;      /* new game began: drives the two-finger hint */
 GameScreen current_screen = SCREEN_MENU;
 // Start menu (../common/start_menu.h): START, EXIT (tetris has no difficulty setting)
 StartMenu menu;
-int menu_start_idx, menu_exit_idx;
+int menu_start_idx, menu_load_idx, menu_exit_idx;
 HighScoreTable hs_table;
 static GameOverScreen gos;
 Audio audio;
@@ -203,6 +213,20 @@ void signal_handler(int sig);
 
 void signal_handler(int sig) {
     running = false;
+}
+
+/* LOAD is absent, not greyed, until some slot holds a loadable round.  Called
+ * whenever the menu is (re)opened, since a pause SAVE can add the first one. */
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(TETRIS_SAVE_GAME, TETRIS_SAVE_VERSION, TETRIS_SAVE_LAYOUT));
+}
+
+/* Level and gravity follow from the lines cleared; saves keep only the lines. */
+static void apply_level(void) {
+    game.level = 1 + game.lines_cleared / 10;
+    game.drop_interval_ms = DROP_BASE_MS - (game.level - 1) * DROP_LEVEL_STEP_MS;
+    if (game.drop_interval_ms < DROP_MIN_MS) game.drop_interval_ms = DROP_MIN_MS;
 }
 
 void init_game() {
@@ -245,12 +269,14 @@ void init_game() {
                     "DOWN: SOFT DROP   X: HARD DROP\n"
                     "TAP LEFT/RIGHT/CENTER/BOTTOM", get_time_ms());
     menu_start_idx = start_menu_add_action(&menu, "START");
+    menu_load_idx  = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx  = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
     start_menu_set_attract(&menu, true);
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 2);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
+    refresh_load_entry();
     
     reset_game();
 }
@@ -329,6 +355,31 @@ static bool try_rotate(int new_rotation) {
     return false;
 }
 
+/* A real round ends (a blocked spawn, or RETIRE from the pause dialog): the
+ * last-game save goes with it, so launch does not offer a finished round. */
+static void begin_game_over(void) {
+    round_save_clear(TETRIS_SAVE_GAME, RS_SLOT_LAST);
+    game.game_over = true;
+    game.paused = false;
+    current_screen = SCREEN_GAME_OVER;
+    // Initialize unified game over screen with level info
+    char info_line[64];
+    snprintf(info_line, sizeof(info_line), "LEVEL %d", game.level);
+    gameover_init(&gos, &fb, game.score, NULL, info_line,
+                  "TETRIS", &hs_table, &touch, &gamepad);
+    /* Red pulse + fail sound.  Non-blocking: this runs inside update_game(),
+     * so the 3 x 200 ms on/off loop that used to be here froze the panel for
+     * 1.2 s with no touch poll and no redraw — and it ran *before* the
+     * game-over screen was ever drawn, so the player stared at the old
+     * playfield and any tap made during it was discarded. */
+    hw_led_pulse_start(&led_pulse, LED_RED, 3, 200, get_time_ms());
+    /* ⚠️ gameover, not fail: tetris has no LIVES, so a blocked spawn ends the
+     * RUN and audio_fail() is the lost-a-life sound (common/audio.h's enum).
+     * It fires INSTEAD of fail, never after — fx_gameover is 1.19 s against
+     * fail's 350 ms and the two would sum on the bus. */
+    audio_gameover(&audio);
+}
+
 void lock_piece() {
     for (int y = 0; y < 4; y++) {
         for (int x = 0; x < 4; x++) {
@@ -355,24 +406,7 @@ void lock_piece() {
             start_menu_demo_over(&menu);
             return;
         }
-        game.game_over = true;
-        current_screen = SCREEN_GAME_OVER;
-        // Initialize unified game over screen with level info
-        char info_line[64];
-        snprintf(info_line, sizeof(info_line), "LEVEL %d", game.level);
-        gameover_init(&gos, &fb, game.score, NULL, info_line,
-                      "TETRIS", &hs_table, &touch, &gamepad);
-        /* Red pulse + fail sound.  Non-blocking: this runs inside update_game(),
-         * so the 3 x 200 ms on/off loop that used to be here froze the panel for
-         * 1.2 s with no touch poll and no redraw — and it ran *before* the
-         * game-over screen was ever drawn, so the player stared at the old
-         * playfield and any tap made during it was discarded. */
-        hw_led_pulse_start(&led_pulse, LED_RED, 3, 200, get_time_ms());
-        /* ⚠️ gameover, not fail: tetris has no LIVES, so a blocked spawn ends the
-         * RUN and audio_fail() is the lost-a-life sound (common/audio.h's enum).
-         * It fires INSTEAD of fail, never after — fx_gameover is 1.19 s against
-         * fail's 350 ms and the two would sum on the bus. */
-        audio_gameover(&audio);
+        begin_game_over();
     }
 }
 
@@ -407,10 +441,8 @@ void clear_lines() {
     if (lines > 0) {
         game.lines_cleared += lines;
         game.score += (lines * lines * 100);  // Bonus for multiple lines
-        game.level = 1 + game.lines_cleared / 10;
-        game.drop_interval_ms = DROP_BASE_MS - (game.level - 1) * DROP_LEVEL_STEP_MS;
-        if (game.drop_interval_ms < DROP_MIN_MS) game.drop_interval_ms = DROP_MIN_MS;
-        
+        apply_level();
+
         // LED + audio effects for line clears (the demo is silent and dark)
         if (demo_running) {
             /* no effects */
@@ -611,14 +643,92 @@ static void return_to_menu(void) {
     game.paused = false;
     drop_clock_stale = true;
     start_menu_reopen(&menu, get_time_ms());
+    refresh_load_entry();
     current_screen = SCREEN_MENU;
 }
 
-static void enter_pause(void) {
+/* Copy the round to and from the save form.  A live round is one in play or
+ * paused, never the attract demo and never after game over. */
+static bool round_is_live(void) {
+    return !demo_running && !game.game_over &&
+           (current_screen == SCREEN_PLAYING || current_screen == SCREEN_PAUSED);
+}
+
+static int save_round(int slot) {
+    TetrisSnap s;
+    memcpy(s.board, game.board, sizeof(s.board));
+    s.current = (TetrisSnapPiece){ game.current.type, game.current.rotation, game.current.x, game.current.y };
+    s.next    = (TetrisSnapPiece){ game.next.type, game.next.rotation, game.next.x, game.next.y };
+    s.score = game.score;
+    s.lines = game.lines_cleared;
+    uint8_t buf[TETRIS_SAVE_BYTES];
+    int n = tetris_save_pack(&s, buf, sizeof(buf));
+    if (n < 0) return -1;
+    char summary[RS_SUMMARY_MAX];
+    tetris_save_summary(&s, summary, sizeof(summary));
+    return round_save_write(TETRIS_SAVE_GAME, slot, TETRIS_SAVE_VERSION, TETRIS_SAVE_LAYOUT,
+                            summary, buf, (size_t)n);
+}
+
+static bool load_round(int slot) {
+    uint8_t buf[TETRIS_SAVE_BYTES + 16];
+    int n = round_save_read(TETRIS_SAVE_GAME, slot, TETRIS_SAVE_VERSION, TETRIS_SAVE_LAYOUT,
+                            buf, sizeof(buf));
+    TetrisSnap s;
+    if (n < 0 || !tetris_save_unpack(&s, buf, (size_t)n)) return false;
+    memcpy(game.board, s.board, sizeof(game.board));
+    game.current = (Piece){ s.current.x, s.current.y, (PieceType)s.current.type, s.current.rotation };
+    game.next    = (Piece){ s.next.x, s.next.y, (PieceType)s.next.type, s.next.rotation };
+    game.score = s.score;
+    game.lines_cleared = s.lines;
+    apply_level();
+    game.game_over = false;
+    /* The saved clock is not restored: gravity restarts on the way back in. */
+    drop_clock_stale = true;
+    soft_drop_active = false;
+    das_left.active = das_right.active = false;
+    hw_led_pulse_stop(&led_pulse);
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
     current_screen = SCREEN_PAUSED;
     game.paused = true;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    if (round_is_live()) save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(uint32_t now) {
+    demo_running = false;
+    reset_game();
+    game.high_score = hs_table.count > 0 ? hs_table.entries[0].score : 0;
+    current_screen = SCREEN_PLAYING;
+    play_start_ms = now;
+    /* Non-blocking: a usleep() here delayed the first frame of play
+     * by 100 ms from inside handle_input(). */
+    hw_led_pulse_start(&led_pulse, LED_GREEN, 1, 100, now);
+}
+
+static void open_prompt(bool from_start) {
+    demo_running = false;
+    prompt_for_start = from_start;
+    current_screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, TETRIS_SAVE_GAME, TETRIS_SAVE_VERSION, TETRIS_SAVE_LAYOUT);
+    current_screen = SCREEN_SLOTS;
 }
 
 void handle_input() {
@@ -646,15 +756,64 @@ void handle_input() {
             running = false;
         } else if (r == menu_start_idx) {
             demo_running = false;
-            reset_game();
-            game.high_score = hs_table.count > 0 ? hs_table.entries[0].score : 0;
-            current_screen = SCREEN_PLAYING;
-            play_start_ms = current_time;
-            /* Non-blocking: a usleep() here delayed the first frame of play
-             * by 100 ms from inside handle_input(). */
-            hw_led_pulse_start(&led_pulse, LED_GREEN, 1, 100, current_time);
+            if (round_save_probe(TETRIS_SAVE_GAME, RS_SLOT_LAST, TETRIS_SAVE_VERSION,
+                                 TETRIS_SAVE_LAYOUT, NULL) == RS_OK)
+                open_prompt(true);        /* START never drops a round silently */
+            else
+                start_new_game(current_time);
+        } else if (r == menu_load_idx) {
+            demo_running = false;
+            open_slots(SAVE_SLOTS_LOAD, false);
         } else {
             demo_sync();
+        }
+        return;
+    }
+
+    /* "Continue your last game?" — at launch, and on START after a pause EXIT.
+     * Ahead of every other handler so the game never also acts on the keys. */
+    if (current_screen == SCREEN_PROMPT) {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, state.x, state.y, state.pressed, current_time);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(TETRIS_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game(current_time);
+                else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(TETRIS_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game(current_time);
+            else return_to_menu();
+        }
+        return;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    if (current_screen == SCREEN_SLOTS) {
+        int r = save_slots_update(&slots, &input, state.x, state.y, state.pressed, current_time);
+        if (r == SAVE_SLOTS_NONE) return;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            current_screen = SCREEN_MENU;
         }
         return;
     }
@@ -672,18 +831,27 @@ void handle_input() {
     // Handle pause screen
     if (current_screen == SCREEN_PAUSED) {
         // Pad / keyboard: focus frame, A presses it, Start / Esc = RESUME
-        ModalDialogAction action = modal_dialog_input(&pause_dialog, &input, 0);
+        ModalDialogAction action = modal_dialog_input(&pause_dialog.dlg, &input, GAME_PAUSE_CANCEL_BTN);
         if (action == MODAL_ACTION_NONE)
-            action = modal_dialog_update(&pause_dialog,
+            action = modal_dialog_update(&pause_dialog.dlg,
                 state.x, state.y, state.pressed, current_time);
-        if (action == MODAL_ACTION_BTN0) {
+        switch (game_pause_result(action)) {
+        case GAME_PAUSE_RESUME:
+            round_save_clear(TETRIS_SAVE_GAME, RS_SLOT_LAST);
             current_screen = SCREEN_PLAYING;
             game.paused = false;
-            return;
-        }
-        if (action == MODAL_ACTION_BTN1) {
-            return_to_menu();
-            return;
+            break;
+        case GAME_PAUSE_SAVE:
+            open_slots(SAVE_SLOTS_SAVE, true);
+            break;
+        case GAME_PAUSE_RETIRE:
+            begin_game_over();
+            break;
+        case GAME_PAUSE_EXIT:
+            return_to_menu();   /* slot 0 was written on entering the pause */
+            break;
+        default:
+            break;
         }
         return;
     }
@@ -951,13 +1119,28 @@ void draw_game() {
     }
 
     fb_clear(&fb, COLOR_BLACK);
-    
+
+    /* The prompt, and the LOAD picker from the menu, sit on black: no round is on screen. */
+    if (current_screen == SCREEN_PROMPT) {
+        modal_dialog_draw(&prompt_dialog, &fb);
+        return;
+    }
+    if (current_screen == SCREEN_SLOTS && !slots_from_pause) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
+
     // Draw the playing field as background (used by PLAYING, PAUSED, GAME_OVER)
     draw_playing_field();
-    
+
+    if (current_screen == SCREEN_SLOTS) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
+
     // Handle pause screen overlay (Issue #11: semi-transparent overlay)
     if (current_screen == SCREEN_PAUSED) {
-        modal_dialog_draw(&pause_dialog, &fb);
+        modal_dialog_draw(&pause_dialog.dlg, &fb);
         return;
     }
     
@@ -1033,6 +1216,11 @@ int main(int argc, char *argv[]) {
     
     srand(time(NULL));
     init_game();
+
+    /* A last game exists: offer it before the menu. */
+    if (round_save_probe(TETRIS_SAVE_GAME, RS_SLOT_LAST, TETRIS_SAVE_VERSION,
+                         TETRIS_SAVE_LAYOUT, NULL) == RS_OK)
+        open_prompt(false);
     
     printf("Tetris game started!\n");
     
@@ -1098,7 +1286,9 @@ int main(int argc, char *argv[]) {
          * block stays PLAYING for the whole keyboard session.  Before the pump
          * so a voice started on this iteration is fed on the same one, and so
          * the release fade is rendered.  Full reason: brick_breaker.c's copy. */
-        audio_bed_service(&bed, current_screen == SCREEN_PLAYING, current_screen == SCREEN_PAUSED);
+        audio_bed_service(&bed, current_screen == SCREEN_PLAYING,
+                           current_screen == SCREEN_PAUSED ||
+                           (current_screen == SCREEN_SLOTS && slots_from_pause));
 
         if (needs_redraw) {
             draw_game();
@@ -1116,7 +1306,12 @@ int main(int argc, char *argv[]) {
                ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
         needs_redraw = false;  /* reset for next frame */
     }
-    
+
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it. */
+    if (current_screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
+
     gamepad_close(&gamepad);
     touch_close(&touch);
     hw_leds_off();

@@ -334,7 +334,7 @@ CALIB_OBJ="build/touch_calib.o"
 SAVE_OBJ=(build/round_save.o build/game_pause.o build/save_slots.o)
 
 step "20/40" "snake";        $CC "${WARN[@]}" -O2 snake/snake.c             "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/snake         -lm "${AUDIO_LIBS[@]}"
-step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c           "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/tetris        -lm "${AUDIO_LIBS[@]}"
+step "21/40" "tetris";       $CC "${WARN[@]}" -O2 tetris/tetris.c tetris/tetris_save.c         "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/tetris        -lm "${AUDIO_LIBS[@]}"
 step "22/40" "pong";         $CC "${WARN[@]}" -O2 pong/pong.c               "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/pong          -lm "${AUDIO_LIBS[@]}"
 
 step "23/40" "brick_breaker"
