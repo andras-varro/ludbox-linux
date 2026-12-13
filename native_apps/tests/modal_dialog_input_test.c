@@ -108,6 +108,42 @@ int main(void) {
           "out-of-range cancel answers nothing and keeps the dialog");
     CHECK(modal_dialog_input(&d, NULL, 0) == MODAL_ACTION_NONE, "NULL input is refused");
 
+    /* A disabled button never answers: not by Enter on a stale focus, not as
+     * the cancel index, and focus stepping survives all of them being disabled. */
+    open_dialog(&d, 3);
+    d.buttons[1].disabled = true;
+    modal_dialog_set_focus(&d, 1);                       /* stale: focus on a disabled button */
+    in = press(BTN_ID_JUMP);
+    CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_NONE && d.active,
+          "Enter on a disabled focused button answers nothing and keeps the dialog");
+    in = press(BTN_ID_ACTION);
+    CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_NONE && d.active,
+          "ACTION on a disabled focused button answers nothing");
+    in = press(BTN_ID_PAUSE);
+    CHECK(modal_dialog_input(&d, &in, 1) == MODAL_ACTION_NONE && d.active,
+          "a disabled cancel index does not fire");
+    in = press(BTN_ID_BACK);
+    CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_BTN0 && !d.active,
+          "an enabled cancel index still fires");
+
+    open_dialog(&d, 3);
+    for (int i = 0; i < 3; i++) d.buttons[i].disabled = true;
+    modal_dialog_set_focus(&d, 1);
+    modal_dialog_focus_step(&d, UI_DIR_DOWN);            /* must return, not spin */
+    CHECK(d.focus == 1, "focus_step with every button disabled leaves focus unchanged (DOWN)");
+    modal_dialog_focus_step(&d, UI_DIR_UP);
+    CHECK(d.focus == 1, "focus_step with every button disabled leaves focus unchanged (UP)");
+    in = press(BTN_ID_DOWN);
+    CHECK(modal_dialog_input(&d, &in, 5) == MODAL_ACTION_NONE && d.focus >= 0 && d.focus < 3 && d.active,
+          "pad DOWN with everything disabled answers nothing, focus stays in range");
+    in = press(BTN_ID_JUMP);
+    CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_NONE && d.active,
+          "Enter with everything disabled answers nothing");
+    open_dialog(&d, 3);
+    d.buttons[0].disabled = d.buttons[1].disabled = true;
+    modal_dialog_focus_step(&d, UI_DIR_DOWN);
+    CHECK(d.focus == 2, "focus_step skips disabled buttons to the one enabled");
+
     printf("modal_dialog_input_test: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

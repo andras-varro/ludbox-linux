@@ -664,10 +664,12 @@ void modal_dialog_set_focus(ModalDialog *dlg, int index) {
 void modal_dialog_focus_step(ModalDialog *dlg, UiDir d) {
     int n = dlg->button_count;
     if (dlg->focus < 0 || n <= 0) return;
-    if (d == UI_DIR_UP || d == UI_DIR_LEFT)
-        dlg->focus = dlg->focus > 0 ? dlg->focus - 1 : n - 1;
-    else
-        dlg->focus = dlg->focus + 1 < n ? dlg->focus + 1 : 0;
+    int step = (d == UI_DIR_UP || d == UI_DIR_LEFT) ? n - 1 : 1;
+    int i = dlg->focus;
+    for (int k = 0; k < n; k++) {      /* a disabled button takes no focus */
+        i = (i + step) % n;
+        if (!dlg->buttons[i].disabled) { dlg->focus = i; return; }
+    }
 }
 
 /* Scale a message line is drawn at: 2, or 1 when it would overrun the box.
@@ -705,9 +707,18 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
         block_h = btn_h;
         bottom_pad = fb_ui_pc(25);
     } else {
-        btn_w = fb_ui_pc(200); btn_h = fb_ui_pc(44); btn_gap = fb_ui_pc(8);
+        btn_w = fb_ui_pc(dlg->button_width > 0 ? dlg->button_width : 200);
+        btn_h = fb_ui_pc(44); btn_gap = fb_ui_pc(8);
         block_h = n * btn_h + (n - 1) * btn_gap;
         bottom_pad = fb_ui_pc(20);
+    }
+
+    /* A wide column button widens the dialog to keep its 10 px frame, on screen. */
+    if (n != 2 && btn_w + 2 * fb_ui_pc(10) > dw) {
+        dw = btn_w + 2 * fb_ui_pc(10);
+        int max_dw = SCREEN_SAFE_WIDTH < fb_w ? SCREEN_SAFE_WIDTH : fb_w;
+        if (max_dw > 0 && dw > max_dw) dw = max_dw;
+        if (btn_w + 2 * fb_ui_pc(10) > dw) btn_w = dw - 2 * fb_ui_pc(10);
     }
 
     /* The dialog keeps its base height unless the message and the buttons
@@ -822,7 +833,22 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
 
     /* The focused button — the one Enter presses — is drawn like the others
      * plus the shared focus ring, inset because the buttons sit close. */
-    for (int i = 0; i < n; i++) button_draw(fb, &dlg->buttons[i]);
+    for (int i = 0; i < n; i++) {
+        if (dlg->button_width > 0) {
+            /* A wide-button dialog may have been narrowed to the screen: draw a
+             * copy whose text is cut to the button as laid out, 8 px a side. */
+            Button shown = dlg->buttons[i];
+            int cap = shown.width - 2 * fb_ui_pc(8);
+            if (cap > 0 && text_measure_width(shown.text, shown.text_scale) > cap) {
+                char cut[sizeof(shown.text)];
+                text_truncate(cut, sizeof(cut), shown.text, cap, shown.text_scale);
+                memcpy(shown.text, cut, sizeof(shown.text));
+            }
+            button_draw(fb, &shown);
+        } else {
+            button_draw(fb, &dlg->buttons[i]);
+        }
+    }
     if (dlg->focus >= 0 && dlg->focus < n) {
         const Button *fb_btn = &dlg->buttons[dlg->focus];
         ui_focus_ring(fb, fb_btn->x, fb_btn->y, fb_btn->width, fb_btn->height, 0, false);
@@ -860,7 +886,8 @@ ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
     else if (btn_step(&b[BTN_ID_LEFT]))  modal_dialog_focus_step(dlg, UI_DIR_LEFT);
     else if (btn_step(&b[BTN_ID_RIGHT])) modal_dialog_focus_step(dlg, UI_DIR_RIGHT);
 
-    if (pick < 0 || pick >= dlg->button_count) return MODAL_ACTION_NONE;
+    if (pick < 0 || pick >= dlg->button_count || dlg->buttons[pick].disabled)
+        return MODAL_ACTION_NONE;
     dlg->active = false;
     return (ModalDialogAction)pick;
 }

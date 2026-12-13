@@ -613,6 +613,7 @@ typedef struct {
     int button_count;         /* 1–4 */
     Button buttons[MODAL_MAX_BUTTONS];
     int focus;                /* keyboard focus, -1 none: modal_dialog_set_focus() */
+    int button_width;         /* column layout (1, 3, 4 buttons) only: 0 = fb_ui_pc(200); the dialog widens to fit it */
 } ModalDialog;
 
 // Initialize modal dialog with title, message, and button count (1–4).
@@ -641,6 +642,7 @@ bool modal_dialog_is_active(ModalDialog *dlg);
 // before any key is pressed.  Out-of-range indices are refused.
 void modal_dialog_set_focus(ModalDialog *dlg, int index);
 // Move the focus: Up/Left = previous button, Down/Right = next, wrapping.
+// A disabled button is skipped, and Enter on one (a stale focus) presses nothing.
 // Does nothing while no focus is set.
 void modal_dialog_focus_step(ModalDialog *dlg, UiDir d);
 

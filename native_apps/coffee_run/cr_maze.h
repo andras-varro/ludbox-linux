@@ -259,6 +259,23 @@ static inline int cr_maze_bean_count(const CrMaze *m) {
     return n;
 }
 
+/* The beans a fresh floor starts with: 1 on every open tile but the courier's
+ * start, 2 (espresso) on the four corner cells that hold a bean.  Returns the
+ * count.  One home for the game's level setup and the save's validation. */
+static inline int cr_fresh_beans(const CrMaze *m, uint8_t beans[CR_H][CR_W]) {
+    int n = 0;
+    for (int y = 0; y < CR_H; y++)
+        for (int x = 0; x < CR_W; x++) {
+            beans[y][x] = 0;
+            if (cr_open(m, x, y) && !(x == CR_START_X && y == CR_START_Y)) { beans[y][x] = 1; n++; }
+        }
+    static const int px[4] = { 1, CR_W - 2, 1, CR_W - 2 };
+    static const int py[4] = { 1, 1, CR_H - 2, CR_H - 2 };
+    for (int i = 0; i < 4; i++)
+        if (beans[py[i]][px[i]] == 1) beans[py[i]][px[i]] = 2;
+    return n;
+}
+
 /* ---- chaser decisions ----------------------------------------------------- */
 
 enum { CR_CH_DIRECT, CR_CH_AHEAD, CR_CH_PATROL, CR_CH_WANDER, CR_CH_COUNT };
