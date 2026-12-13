@@ -347,7 +347,7 @@ step "24/40" "samegame"
 $CC "${WARN[@]}" -O2 samegame/samegame.c samegame/samegame_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
 
 step "25/40" "frogger"
-$CC "${WARN[@]}" -O2 frogger/frogger.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 frogger/frogger.c frogger/frogger_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
 
 step "26/40" "platformer"
 $CC "${WARN[@]}" -O2 platformer/platformer.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
