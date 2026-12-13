@@ -6,7 +6,7 @@
  *
  * Pins the three decisions every way out of a sub-view goes through: which pad-layer buttons are back
  * (Esc/Start = BTN_ID_PAUSE, Select/Backspace = BTN_ID_BACK, pad B = BTN_ID_CANCEL; Enter, A, Space and
- * the arrows are not), when a top bar press is the back arrow (press AND release on it; a tap elsewhere
+ * the arrows are not), when a top bar press is the back arrow (press AND release on it; a tap on another target (message, power) or elsewhere
  * on the bar, a press never released, or a release elsewhere is not), and that a page's CpPage.back hook
  * which closes a sub-view keeps the page open while a page at its top (or with no hook) goes home.
  * The three pages with a sub-view are modelled: Backup (list/import levels), Bluetooth (pairing overlay),
@@ -76,6 +76,32 @@ int main(void) {
     CHECK(!cp_back_arrow(&press, &L, false, true, ax, ay),  "a release with no press is not back");
     press = TB_NONE;
     CHECK(!cp_back_arrow(&press, &L, false, false, ax, ay), "no touch is not back");
+
+    /* B2  another top-bar target is not back: the message and the power button are targets too */
+    TopBar t2;
+    top_bar_init(&t2, true, true);
+    t2.title = "TEST"; t2.title_scale = 3; t2.message = "MSG";
+    TopBarLayout L2;
+    top_bar_compute(&L2, &t2, &e);
+    CHECK(L2.back.w > 0 && L2.power.w > 0 && L2.msg.w > 0, "B2: fixture lacks a section");
+    int mx = L2.msg.x + 2, px = L2.power.x + 5, a2x = L2.back.x + L2.back.w / 2, y2 = (L2.top + L2.bottom) / 2;
+    CHECK(top_bar_hit(&L2, mx, y2) == TB_MSG && top_bar_hit(&L2, px, y2) == TB_POWER, "B2: probes land on message and power");
+    const int other_x[2] = { mx, px };
+    for (int i = 0; i < 2; i++) {
+        press = TB_NONE;
+        CHECK(!cp_back_arrow(&press, &L2, true, true, other_x[i], y2), "B2: a quick tap on target %d is not back", i);
+        press = TB_NONE;
+        CHECK(!cp_back_arrow(&press, &L2, true, false, other_x[i], y2) &&
+              !cp_back_arrow(&press, &L2, false, true, other_x[i], y2), "B2: press and release on target %d is not back", i);
+        press = TB_NONE;
+        cp_back_arrow(&press, &L2, true, false, other_x[i], y2);
+        CHECK(!cp_back_arrow(&press, &L2, false, true, a2x, y2), "B2: pressed on target %d, released on the arrow: not back", i);
+        press = TB_NONE;
+        cp_back_arrow(&press, &L2, true, false, a2x, y2);
+        CHECK(!cp_back_arrow(&press, &L2, false, true, other_x[i], y2), "B2: pressed on the arrow, released on target %d: not back", i);
+    }
+    press = TB_NONE;
+    CHECK(cp_back_arrow(&press, &L2, true, true, a2x, y2), "B2: a quick tap on the arrow is back");
 
     /* C  sub-view hook: close it and stay, then leave */
     open_levels = 2;
