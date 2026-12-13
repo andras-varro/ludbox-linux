@@ -2,7 +2,7 @@ diff --git a/configure b/configure
 index 480916a2..0e9b9005 100755
 --- a/configure
 +++ b/configure
-@@ -4117,6 +4117,23 @@ case $_backend in
+@@ -4369,6 +4369,23 @@ case $_backend in
  		append_var DEFINES "-DUSE_NULL_DRIVER"
  		_text_console=yes
  		;;
@@ -23,15 +23,15 @@ index 480916a2..0e9b9005 100755
 +		append_var OBJS "../native_apps/common/audio_enh.o"
 +		append_var OBJS "../native_apps/common/input_scan.o"
 +		;;
- 	opendingux | miyoo | miyoomini)
+ 	opendingux | miyoo | miyoomini | sailfish)
  		_sdlconfig=sdl-config
  		_sdl=auto
-@@ -4528,7 +4545,7 @@ fi
+@@ -4864,7 +4881,7 @@ fi
  # Enable 16bit support only for backends which support it
  #
  case $_backend in
--	3ds | android | dingux | dc | ds | gph | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | samsungtv | sdl | switch | wii)
-+	3ds | android | arca | dingux | dc | ds | gph | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | samsungtv | sdl | switch | wii)
+-	3ds | android | dc | ds | emscripten | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | switch | wii)
++	3ds | android | arca | dc | ds | emscripten | ios7 | kolibrios | maemo | null | opendingux | miyoomini | miyoo | openpandora | psp | psp2 | sailfish | samsungtv | sdl | switch | wii)
  		if test "$_16bit" = auto ; then
  			_16bit=yes
  		else

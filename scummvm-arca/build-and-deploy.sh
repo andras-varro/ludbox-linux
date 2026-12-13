@@ -105,8 +105,8 @@ TC_CXX="$TC-g++ $ARMFLAGS"
 # Engine batch level (0-5), DEFAULT 3 (releases and plain deploys). Each level includes all engines from previous levels.
 # Sub-engines are NOT turned on by --enable-engine=<parent> (e.g. sci without SCI32); they are named per level below.
 # 0 = base (8 original engines only)
-# 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction; subengines sci32, agos2)
-# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen, madsv2; startrek, chamber)
+# 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction, dgds, waynesworld, tot; subengines sci32, agos2)
+# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen; startrek, chamber)
 # 3 = + highres and 16bit-colour engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, pegasus, mtropolis, trecision, adl, vcruise; glk, which needs the static FreeType and libjpeg of build_arm_glk_deps; ultima with subengines ultima4, ultima6, ultima8, without which ultima detects no game). Not in any batch, only via EXTRA_ENGINE: freescape and bladerunner (3D, too slow in software on the RW20). gnap (batch 2) also needs 16bit.
 # 4 = + built-in feature engines (hdb, mohawk, twine, grim)
 # 5 = + cross-compiled lib engines (requires building additional libs)
@@ -499,8 +499,8 @@ check_prerequisites() {
         exit 1
     fi
     
-    # The tree must be the commit the source offer names. branch-2-8 moves, and a binary
-    # built from a later tip could not be matched to any source we ship.
+    # The tree must be the commit the source offer names; a binary built from any other
+    # commit could not be matched to any source we ship.
     PIN_FILE="$SCRIPT_DIR/upstream-commit"
     PIN="$(sed -n 's/^\([0-9a-f]\{40\}\)$/\1/p' "$PIN_FILE" 2>/dev/null | head -n 1)"
     if [ -z "$PIN" ]; then
@@ -586,6 +586,7 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=dreamweb --enable-engine=bbvs --enable-engine=cine"
         ENGINES="$ENGINES --enable-engine=cruise --enable-engine=lab --enable-engine=parallaction"
         ENGINES="$ENGINES --enable-engine=sci32 --enable-engine=agos2"
+        ENGINES="$ENGINES --enable-engine=dgds --enable-engine=waynesworld --enable-engine=tot"
     fi
 
     if [ "$ENGINE_BATCH" -ge 2 ]; then
@@ -599,7 +600,7 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=illusions"
         ENGINES="$ENGINES --enable-engine=lol --enable-engine=eob --enable-engine=ihnm"
         ENGINES="$ENGINES --enable-engine=mm1 --enable-engine=xeen"
-        ENGINES="$ENGINES --enable-engine=madsv2 --enable-engine=startrek --enable-engine=chamber"
+        ENGINES="$ENGINES --enable-engine=startrek --enable-engine=chamber"
     fi
 
     if [ "$ENGINE_BATCH" -ge 3 ]; then

@@ -206,18 +206,18 @@ void OSystem_Arca::initBackend() {
 	// files are discoverable via loadKeyboardPack (which checks extrapath
 	// before SearchMan). Also add to SearchMan as a fallback.
 	if (!ConfMan.hasKey("extrapath"))
-		ConfMan.set("extrapath", "/opt/games");
+		ConfMan.setPath("extrapath", "/opt/games");
 	{
 		Common::FSNode dataDir("/opt/games");
 		if (dataDir.isDirectory())
-			SearchMan.addDirectory(dataDir.getPath(), dataDir);
+			SearchMan.addDirectory(dataDir.getPath().toString(), dataDir);
 	}
 
 	// Register /opt/games as iconspath so ScummVM can scan for game icon
 	// pack files (gui-icons*.dat).  generateZipSet() in gui/ThemeEngine
 	// scans iconspath for matching .dat files.
 	if (!ConfMan.hasKey("iconspath"))
-		ConfMan.set("iconspath", "/opt/games");
+		ConfMan.setPath("iconspath", "/opt/games");
 
 	// Backend defaults written into the config file on first run.  ConfMan only
 	// persists keys that were actually set — registerDefault() is not written
@@ -338,7 +338,7 @@ void OSystem_Arca::quit() {
 // /opt/games is the natural home: it is next to the binary, the icons and the
 // game data, it is writable, and it does not depend on $HOME — which the init
 // script's environment does not set.
-Common::String OSystem_Arca::getDefaultConfigFileName() {
+Common::Path OSystem_Arca::getDefaultConfigFileName() {
 	return "/opt/games/scummvm.ini";
 }
 

@@ -62,7 +62,6 @@ ArcaGraphicsManager::ArcaGraphicsManager()
 	  _cursorHotspotY(0),
 	  _cursorKeyColor(0),
 	  _cursorVisible(false),
-	  _cursorDontScale(false),
 	  _cursorPaletteEnabled(false),
 	  _prevDrawnCursorX(-1),
 	  _prevDrawnCursorY(-1),
@@ -884,13 +883,12 @@ void ArcaGraphicsManager::warpMouse(int x, int y) {
 
 void ArcaGraphicsManager::setMouseCursor(const void *buf, uint w, uint h,
                                                 int hotspotX, int hotspotY,
-                                                uint32 keycolor, bool dontScale,
+                                                uint32 keycolor,
                                                 const Graphics::PixelFormat *format,
-                                                const byte *mask) {
+                                                const byte *mask, frac_t scaleX, frac_t scaleY) {
 	_cursorHotspotX = hotspotX;
 	_cursorHotspotY = hotspotY;
 	_cursorKeyColor = keycolor;
-	_cursorDontScale = dontScale;
 
 	Graphics::PixelFormat cursorFormat = format ? *format : Graphics::PixelFormat::createFormatCLUT8();
 
