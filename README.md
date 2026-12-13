@@ -141,7 +141,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 **VNC Client** shows another computer's desktop, for example a Raspberry Pi running a VNC
 server such as x11vnc. No server is configured out of the box, so the first launch cannot
 connect: on the reconnect screen tap **SETTINGS**, enter host, port and password, then
-**SAVE & RECONNECT**. Inside a session, hold the top-left corner for 3 seconds to reopen
+tap the back arrow at the top left, which saves and reconnects. Inside a session, hold the top-left corner for 3 seconds to reopen
 the settings. VNC passwords are cut to 8 characters, so use a throwaway LAN password.
 [unverified: connecting to a server that has no password]
 

@@ -84,15 +84,16 @@ pressable, and the whole component works in `SCREEN_SAFE_*`:
 `content_area = safe | visible` in the config (default `safe`) opts the **picture** out and hands it
 the whole visible surface, trading reachability for ~11 % more pixels on a 1080p desktop. It
 deliberately does **not** move anything in the table's "always" rows: an option that could strand
-the SAVE button is a footgun, not a feature. Read it once in `load_config_file()` and publish it with
+the back arrow's quiet save is a footgun, not a feature. Read it once in `load_config_file()` and publish it with
 `vnc_content_set_full()`; `vnc_settings.c`'s config writer rewrites the whole file, so it must emit
-the key or SAVE silently resets the user's choice.
+the key or the quiet save on Back silently resets the user's choice.
 
 It is also the settings screen's **CONTENT** row (seventh, `TOGGLE` button). Two things that row
 depends on:
 
 - The renderer keeps the flag in a **static** that only `vnc_renderer_set_remote_size()` reads, and
-  that runs once per session — so both `SETTINGS_SAVE` sites in `vnc_client.c` must re-publish with
+  that runs once per session — so every `vnc_settings_run()` return that resumes VNC (`SETTINGS_BACK`,
+  in the session branch and in the reconnect-screen branch of `vnc_client.c`) must re-publish with
   `vnc_content_set_full()` before reconnecting, or the row appears to do nothing until a restart.
 - A seventh row does not fit a fixed 52 px pitch (that is why the control was config-only until
   2026-08-03). `settings_row_pitch()` divides the space between `FIRST_ROW_Y` and the status line,
