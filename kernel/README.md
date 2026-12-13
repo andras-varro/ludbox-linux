@@ -37,8 +37,9 @@ A full build was not run by this repo's gate; the patch set applying in order to
 (a fresh extraction, `patch -p1` per patch in sorted order, 2026-11-15).
 
 - ⚠️ **`-C none`, never `-C gzip`**: `-C` describes the blob handed to `mkimage`, and a `zImage` decompresses itself.
-- **The release string is `7.3.4`** (no `-dirty`, no git hash): `LOCALVERSION_AUTO` is off, and it is the vermagic every
-  `.ko` is stamped with. ⚠️ **Modules load only on an image built by this script from the same config**; a rebuilt
+- **The release string is `7.3.4-arca<N>`** (no `-dirty`, no git hash): `LOCALVERSION_AUTO` is off, `N` comes from `kernel/ARCA_KERNEL_N`
+  (default 1) or `build-image.sh --arca-n N`, and it is the vermagic every `.ko` is stamped with. **Raise `N` for every kernel meant to
+  reach units**: `arca-update` installs a kernel only when its release differs from the running one. ⚠️ **Modules load only on an image built by this script from the same config**; a rebuilt
   `vmlinux` with other options changes `struct module` or CRCs and the `.ko` is refused (`struct module size`,
   `disagrees about version of symbol`). The 4.14 `.ko` files are refused the same way on 7.3.4 [measured].
 - **Timestamps and identity are pinned** (`SOURCE_DATE_EPOCH` = last commit), so equal inputs give an equal `uImage`.
@@ -50,7 +51,9 @@ A full build was not run by this repo's gate; the patch set applying in order to
   `build-image.sh` generates the list in `<work>/initramfs/` and sets `CONFIG_INITRAMFS_SOURCE` to it (the config keeps it empty);
   busybox (stripped) and the glibc runtime are copied from the Buildroot target tree (`--initrd-root`, default `~/br-rw/target`),
   so no binary is committed. ⚠️ **Never put `root=/dev/mmcblk0p3` on the cmdline**: `growroot` would resize p3.
-- **Installing is a manual operator step** and no script installs `uImage-system` yet (costs: [`lib/CLAUDE.md`](../lib/CLAUDE.md)). Stage the
+- **Installing on a unit:** the supported route is `arca-update` with a kernel part (`release.sh --update-kernel-rw20 <out dir>`): one-shot
+  trial boot, then Keep or an automatic revert ([`uboot/BUILD.md`](../uboot/BUILD.md#trial-boot-kernel-update-protocol-u-boot-half)).
+  By hand (costs: [`lib/CLAUDE.md`](../lib/CLAUDE.md)): stage the
   image on p1 under a **new** name; a kernel that loads and hangs does not fall back, so with `uEnv.txt` `kernel=`
   recovery is a card reader. The serial-prompt route is one-shot and undone by a power cycle. `build-image.sh` itself
   writes only `uImage-test`.
