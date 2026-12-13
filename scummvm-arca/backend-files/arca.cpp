@@ -259,6 +259,15 @@ void OSystem_Arca::initBackend() {
 		configDirty = true;
 	}
 
+	// The event manager's own keyboard (the global "Display keyboard" action, Ctrl+F7
+	// and the pad's Back button) loads this pack in DefaultEventManager::init(), which
+	// base/main.cpp runs after initBackend(); without the key it loads vkeybd_default,
+	// which is not deployed.
+	if (!ConfMan.hasKey("vkeybd_pack_name")) {
+		ConfMan.set("vkeybd_pack_name", "vkeybd_arca");
+		configDirty = true;
+	}
+
 	if (configDirty)
 		ConfMan.flushToDisk();
 
