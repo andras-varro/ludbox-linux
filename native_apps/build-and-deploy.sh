@@ -350,7 +350,7 @@ step "25/40" "frogger"
 $CC "${WARN[@]}" -O2 frogger/frogger.c frogger/frogger_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
 
 step "26/40" "platformer"
-$CC "${WARN[@]}" -O2 platformer/platformer.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 platformer/platformer.c platformer/platformer_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
 
 step "27/40" "app_launcher"
 $CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"

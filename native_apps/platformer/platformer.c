@@ -32,6 +32,10 @@
 #include "../common/config.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
+#include "platformer_save.h"
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Tile System Constants
@@ -211,7 +215,9 @@ typedef enum {
     SCREEN_PLAYING,
     SCREEN_PAUSED,
     SCREEN_LEVEL_COMPLETE,
-    SCREEN_GAME_OVER
+    SCREEN_GAME_OVER,
+    SCREEN_PROMPT,     /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS       /* the save / load slot picker */
 } GameScreen;
 
 typedef enum {
@@ -283,7 +289,7 @@ static GameScreen current_screen = SCREEN_MENU;
 enum { DIFF_EASY, DIFF_NORMAL, DIFF_COUNT };
 static const char *const DIFF_NAMES[DIFF_COUNT] = { "EASY", "NORMAL" };
 static StartMenu menu;
-static int menu_start_idx, menu_diff_idx, menu_exit_idx;
+static int menu_start_idx, menu_diff_idx, menu_load_idx, menu_exit_idx;
 static int difficulty = DIFF_NORMAL;
 
 /* The attract cycle's DEMO: an AI runs the level 1 field on SCREEN_MENU while
@@ -331,7 +337,11 @@ static bool     jump_press_pending;
 static bool     jump_release_pending;
 static LEDEffect led_effect;
 
-static ModalDialog pause_dialog;
+static GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 static uint32_t play_start_ms;      /* new game began: drives the two-finger hint */
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -339,6 +349,7 @@ static uint32_t play_start_ms;      /* new game began: drives the two-finger hin
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 static void player_die(void);
+static void refresh_load_entry(void);
 static void draw_coin(int sx, int sy);
 static void draw_goal(int sx, int sy);
 
@@ -1150,9 +1161,9 @@ static void load_level(int level_num) {
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 static void init_buttons(void) {
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 2);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
 }
 
 static void reset_game(void) {
@@ -1179,6 +1190,7 @@ static void init_game(void) {
                     "COLLECT COINS   REACH THE FLAG", get_time_ms());
     menu_start_idx = start_menu_add_action(&menu, "START");
     menu_diff_idx  = start_menu_add_choice(&menu, "DIFFICULTY", DIFF_NAMES, DIFF_COUNT, DIFF_NORMAL);
+    menu_load_idx  = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx  = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
     start_menu_set_attract(&menu, true);
@@ -1479,6 +1491,7 @@ static void update_player(void) {
         player.y += player.vy;
         if (player.death_timer <= 0) {
             if (game_lives <= 0) {
+                round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);   /* a finished run is not offered at launch */
                 current_screen = SCREEN_GAME_OVER;
                 play_game_over_sound();
                 gameover_init(&gos, &fb, score, NULL, NULL, "OFFICE RUNNER",
@@ -2278,8 +2291,9 @@ static void demo_sync(void) {
 static void return_to_menu(void) {
     demo_running = false;
     hw_leds_off();
-    modal_dialog_hide(&pause_dialog);
+    modal_dialog_hide(&pause_dialog.dlg);
     reset_game();
+    refresh_load_entry();
     start_menu_reopen(&menu, get_time_ms());
     current_screen = SCREEN_MENU;
 }
@@ -2305,6 +2319,18 @@ static void draw_all(void) {
         /* DEMO: the level below, drawn with the real draw code */
     }
 
+    /* The prompt, and the LOAD picker from the menu, sit on black: no round is on screen. */
+    if (current_screen == SCREEN_PROMPT) {
+        fb_clear(&fb, COLOR_BLACK);
+        modal_dialog_draw(&prompt_dialog, &fb);
+        return;
+    }
+    if (current_screen == SCREEN_SLOTS && !slots_from_pause) {
+        fb_clear(&fb, COLOR_BLACK);
+        save_slots_draw(&slots, &fb);
+        return;
+    }
+
     /* Sky background */
     fb_fill_rect_gradient(&fb, 0, 0, (int)fb.width, (int)fb.height,
                           th->sky_top, th->sky_bottom);
@@ -2323,8 +2349,13 @@ static void draw_all(void) {
     /* No touch-controls overlay — see init_game(). */
 
     /* Pause overlay */
+    /* Slot picker (SAVE over the field), pause overlay */
+    if (current_screen == SCREEN_SLOTS) {
+        save_slots_draw(&slots, &fb);
+        return;
+    }
     if (current_screen == SCREEN_PAUSED) {
-        modal_dialog_draw(&pause_dialog, &fb);
+        modal_dialog_draw(&pause_dialog.dlg, &fb);
         return;
     }
 
@@ -2369,11 +2400,180 @@ static void draw_all(void) {
  * Input Handling
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-static void enter_pause(void) {
-    current_screen = SCREEN_PAUSED;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+/* ---- save and resume -------------------------------------------------------- */
+
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(PF_SAVE_GAME, PF_SAVE_VERSION, PF_SAVE_LAYOUT));
 }
+
+/* A live round is one in play or paused with a life to come back to.  A death
+ * on the last life leads to game over, which has nothing to keep (the life is
+ * already taken off when the dying animation starts). */
+static bool round_is_live(void) {
+    if (demo_on()) return false;
+    if (current_screen != SCREEN_PLAYING && current_screen != SCREEN_PAUSED) return false;
+    return game_lives > 0;
+}
+
+/* Pack the round as it stands.  A round paused in its death animation is saved
+ * as the respawn will leave it (lives already decremented, the runner back on
+ * the spawn point with the post-respawn invincibility; coins stay collected and
+ * enemies stay as they are, exactly as reset_player_to_spawn() leaves them).
+ * Every clock is dropped: ticks are counts and the play clock re-baselines on
+ * resume.  A refused pack removes the last-game file instead of leaving a stale
+ * one.  Returns 0 on success. */
+static int save_round(int slot) {
+    if (!round_is_live()) {
+        if (slot == RS_SLOT_LAST) round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    static PfSnap s;
+    memset(&s, 0, sizeof s);
+    s.level = current_level; s.difficulty = difficulty; s.lives = game_lives;
+    s.score = score; s.credit = training_coin_credit;
+    if (player.state == PSTATE_DYING) {
+        s.p.x = player.spawn_x; s.p.y = player.spawn_y;
+        s.p.facing_right = true; s.p.state = PF_ST_IDLE; s.p.invincible = INVINCIBLE_TIME;
+    } else {
+        s.p.x = player.x; s.p.y = player.y; s.p.vx = player.vx; s.p.vy = player.vy;
+        s.p.on_ground = player.on_ground; s.p.facing_right = player.facing_right;
+        s.p.jump_held = player.jump_held; s.p.state = (int)player.state;
+        s.p.coyote = player.coyote_frames; s.p.jump_buffer = player.jump_buffer;
+        s.p.invincible = player.invincible_timer;
+    }
+    s.enemy_count = enemy_count;
+    for (int i = 0; i < enemy_count && i < MAX_ENEMIES; i++) {
+        s.en[i].alive = enemies[i].alive; s.en[i].x = enemies[i].x;
+        s.en[i].y = enemies[i].y; s.en[i].vx = enemies[i].vx;
+    }
+    for (int y = 0; y < level_height; y++)
+        for (int x = 0; x < level_width; x++)
+            s.coin[y][x] = coins_collected[y][x] ? 1 : 0;
+    uint8_t buf[PF_SAVE_BYTES + 16];
+    int n = pf_save_pack(&s, buf, sizeof buf);
+    if (n < 0) {
+        if (slot == RS_SLOT_LAST) round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    char summary[RS_SUMMARY_MAX];
+    pf_save_summary(&s, summary, sizeof summary);
+    return round_save_write(PF_SAVE_GAME, slot, PF_SAVE_VERSION, PF_SAVE_LAYOUT,
+                            summary, buf, (size_t)n);
+}
+
+/* Restore through load_level(n), then overwrite the dynamic state.  On refusal
+ * the level may already be rebuilt, so the caller goes to a state that calls
+ * reset_game() (the menu or a new game).  Returns true when the round is live. */
+static bool load_round(int slot) {
+    uint8_t buf[PF_SAVE_BYTES + 16];
+    int n = round_save_read(PF_SAVE_GAME, slot, PF_SAVE_VERSION, PF_SAVE_LAYOUT, buf, sizeof buf);
+    if (n < 0) return false;
+    static PfSnap s;
+    if (!pf_save_unpack(&s, buf, (size_t)n)) return false;
+    demo_running = false;
+    current_level = s.level;
+    load_level(current_level);
+    static PfLevelView v;
+    memset(&v, 0, sizeof v);
+    v.width = level_width; v.height = level_height; v.enemy_count = enemy_count;
+    for (int i = 0; i < enemy_count && i < MAX_ENEMIES; i++) v.enemy_y[i] = enemies[i].y;
+    for (int y = 0; y < level_height; y++)
+        for (int x = 0; x < level_width; x++)
+            v.coin_tile[y][x] = level_tiles[y][x] == TILE_COIN ? 1 : 0;
+    if (!pf_save_fits_level(&s, &v)) return false;
+
+    difficulty = s.difficulty;
+    training_mode = (difficulty == DIFF_EASY);
+    game_lives = s.lives; score = s.score; training_coin_credit = s.credit;
+    collected_coins = 0;
+    for (int y = 0; y < level_height; y++)
+        for (int x = 0; x < level_width; x++) {
+            coins_collected[y][x] = s.coin[y][x] != 0;
+            if (coins_collected[y][x]) collected_coins++;
+        }
+    player.x = s.p.x; player.y = s.p.y; player.vx = s.p.vx; player.vy = s.p.vy;
+    player.on_ground = s.p.on_ground; player.facing_right = s.p.facing_right;
+    player.jump_held = s.p.jump_held; player.state = (PlayerState)s.p.state;
+    player.coyote_frames = s.p.coyote; player.jump_buffer = s.p.jump_buffer;
+    player.invincible_timer = s.p.invincible;
+    player.lives = game_lives; player.death_timer = 0;
+    player.anim_frame = 0; player.anim_timer = 0;
+    for (int i = 0; i < enemy_count; i++) {
+        enemies[i].alive = s.en[i].alive; enemies[i].x = s.en[i].x;
+        enemies[i].y = s.en[i].y; enemies[i].vx = s.en[i].vx;
+        enemies[i].facing_right = s.en[i].vx > 0;
+    }
+    /* The camera on the runner, as load_level() frames a level start. */
+    camera.x = camera.target_x = player.x - (float)fb.width / 2.0f;
+    camera.y = camera.target_y = player.y - (float)fb.height / 2.0f;
+    float max_cx = (float)(camera.level_width_px - (int)fb.width);
+    float max_cy = (float)(camera.level_height_px - (int)fb.height);
+    if (max_cx < 0) max_cx = 0;
+    if (max_cy < 0) max_cy = 0;
+    if (camera.x < 0) camera.x = 0;
+    if (camera.y < 0) camera.y = 0;
+    if (camera.x > max_cx) camera.x = max_cx;
+    if (camera.y > max_cy) camera.y = max_cy;
+    play_clock_live = false; tick_acc = 0.0f;
+    jump_press_pending = false; jump_release_pending = false;
+    led_effect.active = false;
+    play_start_ms = get_time_ms() - 3600000u;    /* a resumed round needs no new-game hint */
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
+    current_screen = SCREEN_PAUSED;
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(uint32_t now) {
+    difficulty = start_menu_value(&menu, menu_diff_idx);
+    if (difficulty < 0 || difficulty >= DIFF_COUNT) difficulty = DIFF_NORMAL;
+    training_mode = (difficulty == DIFF_EASY);
+    demo_running = false;
+    play_clock_live = false;
+    jump_press_pending = false;
+    jump_release_pending = false;
+    led_effect.active = false;
+    reset_game();
+    current_screen = SCREEN_PLAYING;
+    play_start_ms = now;
+}
+
+static void open_prompt(bool from_start) {
+    prompt_for_start = from_start;
+    current_screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, PF_SAVE_GAME, PF_SAVE_VERSION, PF_SAVE_LAYOUT);
+    current_screen = SCREEN_SLOTS;
+}
+
+/* RETIRE: end the run as losing the last life does (same game-over screen and
+ * the same high-score check). */
+static void retire_round(void) {
+    round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
+    game_lives = 0;
+    player.lives = 0;
+    current_screen = SCREEN_GAME_OVER;
+    play_game_over_sound();
+    gameover_init(&gos, &fb, score, NULL, NULL, "OFFICE RUNNER", &hs_table, &touch, &gamepad);
+}
+
 
 static void handle_input(void) {
     touch_poll(&touch);
@@ -2406,19 +2606,68 @@ static void handle_input(void) {
             fb_fade_out(&fb);
             running = false;
         } else if (r == menu_start_idx) {
-            difficulty = start_menu_value(&menu, menu_diff_idx);
-            if (difficulty < 0 || difficulty >= DIFF_COUNT) difficulty = DIFF_NORMAL;
-            training_mode = (difficulty == DIFF_EASY);
+            if (round_save_probe(PF_SAVE_GAME, RS_SLOT_LAST, PF_SAVE_VERSION,
+                                 PF_SAVE_LAYOUT, NULL) == RS_OK) {
+                demo_running = false;     /* START never drops a round silently */
+                play_clock_live = false;
+                open_prompt(true);
+            } else {
+                start_new_game(now);
+            }
+        } else if (r == menu_load_idx) {
             demo_running = false;
             play_clock_live = false;
-            jump_press_pending = false;
-            jump_release_pending = false;
-            led_effect.active = false;
-            reset_game();
-            current_screen = SCREEN_PLAYING;
-            play_start_ms = now;
+            open_slots(SAVE_SLOTS_LOAD, false);
         } else {
             demo_sync();
+        }
+        return;
+    }
+
+    /* "Continue your last game?" - at launch, and on START after a pause EXIT.
+     * Ahead of every other handler so the game never also acts on the keys. */
+    if (current_screen == SCREEN_PROMPT) {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, ts.x, ts.y, ts.pressed, now);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game(now);
+                else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game(now);
+            else return_to_menu();
+        }
+        return;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    if (current_screen == SCREEN_SLOTS) {
+        int r = save_slots_update(&slots, &input, ts.x, ts.y, ts.pressed, now);
+        if (r == SAVE_SLOTS_NONE) return;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            current_screen = SCREEN_MENU;
         }
         return;
     }
@@ -2432,6 +2681,9 @@ static void handle_input(void) {
     switch (current_screen) {
     case SCREEN_MENU:
         break;   /* handled above; listed so -Wswitch stays quiet */
+    case SCREEN_PROMPT:
+    case SCREEN_SLOTS:
+        break;   /* handled above */
 
     case SCREEN_PLAYING:
         if (input.buttons[BTN_ID_PAUSE].pressed || two_finger_menu) {
@@ -2443,16 +2695,25 @@ static void handle_input(void) {
     case SCREEN_PAUSED:
         {
             /* Pad / keyboard: focus frame, A presses it, Start / Esc = RESUME */
-            ModalDialogAction act = modal_dialog_input(&pause_dialog, &input, 0);
+            ModalDialogAction act = modal_dialog_input(&pause_dialog.dlg, &input, GAME_PAUSE_CANCEL_BTN);
             if (act == MODAL_ACTION_NONE)
-                act = modal_dialog_update(&pause_dialog,
+                act = modal_dialog_update(&pause_dialog.dlg,
                     ts.x, ts.y, ts.pressed, now);
-            if (act == MODAL_ACTION_BTN0) {
+            switch (game_pause_result(act)) {
+            case GAME_PAUSE_RESUME:
+                round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);
                 current_screen = SCREEN_PLAYING;
                 break;
-            }
-            if (act == MODAL_ACTION_BTN1) {
-                return_to_menu();
+            case GAME_PAUSE_SAVE:
+                open_slots(SAVE_SLOTS_SAVE, true);
+                break;
+            case GAME_PAUSE_RETIRE:
+                retire_round();
+                break;
+            case GAME_PAUSE_EXIT:
+                return_to_menu();   /* slot 0 was written on entering the pause */
+                break;
+            default:
                 break;
             }
         }
@@ -2467,6 +2728,7 @@ static void handle_input(void) {
                 load_level(current_level);
                 current_screen = SCREEN_PLAYING;
             } else {
+                round_save_clear(PF_SAVE_GAME, RS_SLOT_LAST);   /* a finished run is not offered at launch */
                 current_screen = SCREEN_GAME_OVER;
                 gameover_init(&gos, &fb, score, "YOU WIN!", NULL, "OFFICE RUNNER",
                               &hs_table, &touch, &gamepad);
@@ -2561,6 +2823,11 @@ int main(int argc, char *argv[]) {
         current_screen = SCREEN_PLAYING;
         play_start_ms = get_time_ms();
     }
+    refresh_load_entry();
+    /* A last game exists: offer it before the menu (not for a --level start). */
+    if (start_level == 0 &&
+        round_save_probe(PF_SAVE_GAME, RS_SLOT_LAST, PF_SAVE_VERSION, PF_SAVE_LAYOUT, NULL) == RS_OK)
+        open_prompt(false);
 
     printf("Office Runner started! Press Ctrl+C to exit.\n");
 
@@ -2625,6 +2892,18 @@ int main(int argc, char *argv[]) {
                ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
         needs_redraw = false;
     }
+
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it.  A stop
+     * during "level complete" keeps the next level (the bonus is already in the
+     * score); after the last level there is nothing to keep. */
+    if (current_screen == SCREEN_LEVEL_COMPLETE && current_level < MAX_LEVELS - 1) {
+        current_level++;
+        load_level(current_level);
+        current_screen = SCREEN_PLAYING;
+    }
+    if (current_screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
 
     /* Cleanup */
     hw_leds_off();
