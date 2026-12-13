@@ -26,9 +26,17 @@
 #include "../common/audio.h"
 #include "../common/gamepad.h"
 #include "../common/start_menu.h"
+#include "../common/round_save.h"
+#include "../common/game_pause.h"
+#include "../common/save_slots.h"
 #include "cr_maze.h"
+#include "coffee_run_save.h"
 
-typedef enum { SCREEN_MENU, SCREEN_PLAYING, SCREEN_PAUSED, SCREEN_GAME_OVER } GameScreen;
+typedef enum {
+    SCREEN_MENU, SCREEN_PLAYING, SCREEN_PAUSED, SCREEN_GAME_OVER,
+    SCREEN_PROMPT,     /* "Continue your last game?" before the menu or a new game */
+    SCREEN_SLOTS       /* the save / load slot picker */
+} GameScreen;
 typedef enum { PH_READY, PH_RUN, PH_DYING, PH_CLEARED } Phase;
 enum { M_PEN, M_OUT, M_RUN, M_EYES };
 
@@ -48,8 +56,12 @@ static GamepadManager gamepad;
 static InputState input;
 static Audio audio;
 static StartMenu menu;
-static int menu_start_idx, menu_exit_idx;
-static ModalDialog pause_dialog;
+static int menu_start_idx, menu_load_idx, menu_exit_idx;
+static GamePause pause_dialog;
+static ModalDialog prompt_dialog;
+static SaveSlots slots;
+static bool slots_from_pause = false;   /* SAVE picker (back to PAUSED) or LOAD picker (back to the menu) */
+static bool prompt_for_start = false;   /* the prompt came from START, not from launch */
 static HighScoreTable hs_table;
 static GameOverScreen gos;
 static volatile bool running = true;
@@ -162,8 +174,8 @@ static int chaser_tps(void) {
 }
 
 /* pen release delay scale in percent */
-static uint32_t release_scale(void) {
-    return level == 1 ? 200 : level == 2 ? 150 : 100;
+static uint32_t release_scale(int lv) {
+    return lv == 1 ? 200 : lv == 2 ? 150 : 100;
 }
 
 static int speed_pct(void) {
@@ -171,21 +183,27 @@ static int speed_pct(void) {
     return 100 + (l - 1) * 5;
 }
 
-static void reset_positions(void) {
-    player.x = CR_START_X; player.y = CR_START_Y; player.dir = -1; player.prog = 0;
-    want = -1; facing = 1;
+/* The courier and chasers as a floor of level lv starts them (the save uses it
+ * too, to store the respawn a death animation leads to). */
+static void actors_start(Ent *pl, Chaser ch[CR_CH_COUNT], int lv) {
+    pl->x = CR_START_X; pl->y = CR_START_Y; pl->dir = -1; pl->prog = 0;
     static const int sx[CR_CH_COUNT] = { 10, 9, 10, 11 };
     static const int sy[CR_CH_COUNT] = { 7, 10, 10, 10 };
     static const uint32_t rel[CR_CH_COUNT] = { 0, 2500, 5000, 8000 };
     for (int i = 0; i < CR_CH_COUNT; i++) {
-        chaser[i].kind = i;
-        chaser[i].e.x = sx[i]; chaser[i].e.y = sy[i];
-        chaser[i].e.dir = i == 0 ? 3 : 0;
-        chaser[i].e.prog = 0;
-        chaser[i].mode = i == 0 ? M_RUN : M_PEN;
-        chaser[i].fright = false;
-        chaser[i].release_ms = rel[i] * release_scale() / 100;
+        ch[i].kind = i;
+        ch[i].e.x = sx[i]; ch[i].e.y = sy[i];
+        ch[i].e.dir = i == 0 ? 3 : 0;
+        ch[i].e.prog = 0;
+        ch[i].mode = i == 0 ? M_RUN : M_PEN;
+        ch[i].fright = false;
+        ch[i].release_ms = rel[i] * release_scale(lv) / 100;
     }
+}
+
+static void reset_positions(void) {
+    actors_start(&player, chaser, level);
+    want = -1; facing = 1;
     game_ms = 0;
     fright_until = 0;
     eat_chain = 0;
@@ -193,25 +211,19 @@ static void reset_positions(void) {
     phase_ms = 0;
 }
 
-static void start_level_setup(int lv) {
+/* The floor of level lv: maze, beans (espresso in the four corner cells),
+ * distance fields and the pixel cache.  Actors are the caller's. */
+static void setup_floor(int lv) {
     level = lv;
     cr_maze_build(&maze, lv);
-    memset(beans, 0, sizeof beans);
-    beans_left = 0;
-    for (int y = 0; y < CR_H; y++)
-        for (int x = 0; x < CR_W; x++)
-            if (cr_open(&maze, x, y) && !(x == CR_START_X && y == CR_START_Y)) {
-                beans[y][x] = 1;
-                beans_left++;
-            }
-    /* espresso in the four corner cells (always open) */
-    static const int px[4] = { 1, CR_W - 2, 1, CR_W - 2 };
-    static const int py[4] = { 1, 1, CR_H - 2, CR_H - 2 };
-    for (int i = 0; i < 4; i++)
-        if (beans[py[i]][px[i]] == 1) beans[py[i]][px[i]] = 2;
+    beans_left = cr_fresh_beans(&maze, beans);
     bfs_field(dist_pen, CR_PEN_X, CR_PEN_Y);
     bfs_field(dist_out, CR_DOOR_X, CR_DOOR_Y - 1);
     build_cache();
+}
+
+static void start_level_setup(int lv) {
+    setup_floor(lv);
     reset_positions();
 }
 
@@ -325,6 +337,7 @@ static void begin_death(void) {
 static void finish_death(void) {
     lives--;
     if (lives <= 0) {
+        round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);   /* a finished run is not offered at launch */
         current_screen = SCREEN_GAME_OVER;
         gameover_init(&gos, &fb, score, NULL, NULL, "COFFEE RUN", &hs_table, &touch, &gamepad);
         audio_gameover(&audio);
@@ -497,8 +510,12 @@ static void draw_play_field(void) {
 static void draw_game(void) {
     if (current_screen == SCREEN_MENU) { start_menu_draw(&menu, &fb); return; }
     fb_clear(&fb, COLOR_BLACK);
+    /* The prompt, and the LOAD picker from the menu, sit on black: no round is on screen. */
+    if (current_screen == SCREEN_PROMPT) { modal_dialog_draw(&prompt_dialog, &fb); return; }
+    if (current_screen == SCREEN_SLOTS && !slots_from_pause) { save_slots_draw(&slots, &fb); return; }
     draw_play_field();
-    if (current_screen == SCREEN_PAUSED) { modal_dialog_draw(&pause_dialog, &fb); return; }
+    if (current_screen == SCREEN_SLOTS) { save_slots_draw(&slots, &fb); return; }   /* the SAVE picker, over the field */
+    if (current_screen == SCREEN_PAUSED) { modal_dialog_draw(&pause_dialog.dlg, &fb); return; }
     if (current_screen == SCREEN_GAME_OVER) {
         TouchState st = touch_get_state(&touch);
         if (gameover_update(&gos, &fb, st.x, st.y, st.pressed, &input) == GAMEOVER_ACTION_MENU) {
@@ -513,10 +530,166 @@ static void draw_game(void) {
 
 /* ---- input ---------------------------------------------------------------------- */
 
-static void enter_pause(void) {
+/* ---- save and resume -------------------------------------------------------- */
+
+static void refresh_load_entry(void) {
+    start_menu_set_hidden(&menu, menu_load_idx,
+        !save_slots_any_loadable(COFFEE_SAVE_GAME, COFFEE_SAVE_VERSION, COFFEE_SAVE_LAYOUT));
+}
+
+/* A live round is one in play or paused with a life to come back to.  A death
+ * animation on the last life leads to game over, which has nothing to keep. */
+static bool round_is_live(void) {
+    if (current_screen != SCREEN_PLAYING && current_screen != SCREEN_PAUSED) return false;
+    if (lives <= 0) return false;
+    if (phase == PH_DYING && lives - 1 <= 0) return false;
+    return true;
+}
+
+static void snap_ent(CoffeeEnt *d, const Ent *e) { d->x = e->x; d->y = e->y; d->dir = e->dir; d->prog = e->prog; }
+static void ent_snap(Ent *d, const CoffeeEnt *e) { d->x = e->x; d->y = e->y; d->dir = e->dir; d->prog = e->prog; }
+
+/* Pack the round as it stands.  Times are the time REMAINING (espresso, pen
+ * release) or the level's own clock, never a monotonic-clock value.  A round
+ * paused in its death animation is saved as the respawn will leave it (lives
+ * already decremented, courier and chasers back at the start, the same floor and
+ * beans), and one paused in the floor-cleared animation as the next floor
+ * (level + 1, fresh beans): each is what the animation was about to do anyway.
+ * A refused pack removes the last-game file instead of leaving a stale one.
+ * Returns 0 on success. */
+static int save_round(int slot) {
+    if (!round_is_live()) {
+        if (slot == RS_SLOT_LAST) round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    static CoffeeSnap s;
+    memset(&s, 0, sizeof s);
+    s.lives = lives; s.score = score; s.next_life_score = next_life_score;
+    if (phase == PH_DYING || phase == PH_CLEARED) {
+        Ent p; Chaser c[CR_CH_COUNT];
+        if (phase == PH_CLEARED) {
+            static CrMaze next;
+            s.level = level + 1;
+            cr_maze_build(&next, s.level);
+            cr_fresh_beans(&next, s.beans);
+        } else {
+            s.level = level; s.lives = lives - 1;
+            memcpy(s.beans, beans, sizeof s.beans);
+        }
+        actors_start(&p, c, s.level);
+        s.phase = COFFEE_PH_READY; s.facing = 1; s.want = -1;
+        snap_ent(&s.player, &p);
+        for (int i = 0; i < CR_CH_COUNT; i++) {
+            snap_ent(&s.chaser[i].e, &c[i].e);
+            s.chaser[i].mode = c[i].mode;
+            s.chaser[i].release_rem = c[i].mode == M_PEN ? c[i].release_ms : 0;
+        }
+    } else {
+        s.level = level;
+        s.phase = phase == PH_READY ? COFFEE_PH_READY : COFFEE_PH_RUN;
+        s.phase_ms = phase == PH_READY ? phase_ms : 0;
+        s.eat_chain = eat_chain; s.facing = facing; s.want = want;
+        snap_ent(&s.player, &player);
+        s.game_ms = game_ms;
+        s.fright_rem = fright_until > game_ms ? fright_until - game_ms : 0;
+        for (int i = 0; i < CR_CH_COUNT; i++) {
+            snap_ent(&s.chaser[i].e, &chaser[i].e);
+            s.chaser[i].mode = chaser[i].mode;
+            s.chaser[i].fright = chaser[i].fright;
+            s.chaser[i].release_rem = chaser[i].mode == M_PEN && chaser[i].release_ms > game_ms
+                                      ? chaser[i].release_ms - game_ms : 0;
+        }
+        memcpy(s.beans, beans, sizeof s.beans);
+    }
+    uint8_t buf[COFFEE_SAVE_BYTES + 16];
+    int n = coffee_save_pack(&s, buf, sizeof buf);
+    if (n < 0) {
+        if (slot == RS_SLOT_LAST) round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+        return -1;
+    }
+    char summary[RS_SUMMARY_MAX];
+    coffee_save_summary(&s, summary, sizeof summary);
+    return round_save_write(COFFEE_SAVE_GAME, slot, COFFEE_SAVE_VERSION, COFFEE_SAVE_LAYOUT,
+                            summary, buf, (size_t)n);
+}
+
+static bool load_round(int slot) {
+    uint8_t buf[COFFEE_SAVE_BYTES + 16];
+    int n = round_save_read(COFFEE_SAVE_GAME, slot, COFFEE_SAVE_VERSION, COFFEE_SAVE_LAYOUT, buf, sizeof buf);
+    if (n < 0) return false;
+    static CoffeeSnap s;
+    if (!coffee_save_unpack(&s, buf, (size_t)n)) return false;
+    setup_floor(s.level);                       /* maze, distance fields, cache: from the level number */
+    memcpy(beans, s.beans, sizeof beans);
+    beans_left = 0;
+    for (int y = 0; y < CR_H; y++)
+        for (int x = 0; x < CR_W; x++) beans_left += beans[y][x] ? 1 : 0;
+    build_cache();                              /* the eaten beans are gone from the pixels too */
+    lives = s.lives; score = s.score; next_life_score = s.next_life_score;
+    eat_chain = s.eat_chain; facing = s.facing; want = s.want; bean_toggle = 0;
+    ent_snap(&player, &s.player);
+    game_ms = s.game_ms;
+    phase = s.phase == COFFEE_PH_READY ? PH_READY : PH_RUN;
+    phase_ms = s.phase_ms;
+    fright_until = s.fright_rem ? game_ms + s.fright_rem : 0;   /* remaining time back onto the level clock */
+    for (int i = 0; i < CR_CH_COUNT; i++) {
+        chaser[i].kind = i;
+        ent_snap(&chaser[i].e, &s.chaser[i].e);
+        chaser[i].mode = s.chaser[i].mode;
+        chaser[i].fright = s.chaser[i].fright;
+        chaser[i].release_ms = game_ms + s.chaser[i].release_rem;
+    }
+    swipe_on = false;
+    play_start_ms = get_time_ms();
+    last_ms = play_start_ms;
+    return true;
+}
+
+/* The pause dialog; message is a status line such as "Saved to slot 1". */
+static void open_pause_dialog(const char *message) {
     current_screen = SCREEN_PAUSED;
-    modal_dialog_set_focus(&pause_dialog, 0);
-    modal_dialog_show(&pause_dialog);
+    game_pause_init(&pause_dialog, message);
+    modal_dialog_show(&pause_dialog.dlg);
+}
+
+static void enter_pause(void) {
+    /* Paused is the moment a round can be lost to a power cut or an app stop,
+     * so the last-game file is written here; RESUME deletes it again. */
+    save_round(RS_SLOT_LAST);
+    open_pause_dialog(NULL);
+}
+
+static void start_new_game(void) {
+    new_game();
+    current_screen = SCREEN_PLAYING;
+}
+
+static void open_prompt(bool from_start) {
+    prompt_for_start = from_start;
+    current_screen = SCREEN_PROMPT;
+    modal_dialog_set_focus(&prompt_dialog, 0);
+    modal_dialog_show(&prompt_dialog);
+}
+
+static void open_slots(SaveSlotsMode mode, bool from_pause) {
+    slots_from_pause = from_pause;
+    save_slots_init(&slots, mode, COFFEE_SAVE_GAME, COFFEE_SAVE_VERSION, COFFEE_SAVE_LAYOUT);
+    current_screen = SCREEN_SLOTS;
+}
+
+static void return_to_menu(void) {
+    refresh_load_entry();
+    start_menu_reopen(&menu, get_time_ms());
+    current_screen = SCREEN_MENU;
+}
+
+/* RETIRE: end the run as losing the last life does (same game-over screen and
+ * the same high-score check). */
+static void retire_round(void) {
+    round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+    lives = 0;
+    current_screen = SCREEN_GAME_OVER;
+    gameover_init(&gos, &fb, score, NULL, NULL, "COFFEE RUN", &hs_table, &touch, &gamepad);
 }
 
 static void handle_input(void) {
@@ -532,21 +705,87 @@ static void handle_input(void) {
                                   &gamepad, &audio, now);
         if (r == SM_EXIT || r == menu_exit_idx) { fb_fade_out(&fb); running = false; }
         else if (r == menu_start_idx) {
-            new_game();
-            current_screen = SCREEN_PLAYING;
+            if (round_save_probe(COFFEE_SAVE_GAME, RS_SLOT_LAST, COFFEE_SAVE_VERSION,
+                                 COFFEE_SAVE_LAYOUT, NULL) == RS_OK)
+                open_prompt(true);        /* START never drops a round silently */
+            else
+                start_new_game();
+        } else if (r == menu_load_idx) {
+            open_slots(SAVE_SLOTS_LOAD, false);
+        }
+        return;
+    }
+
+    /* "Continue your last game?" - at launch, and on START after a pause EXIT.
+     * Ahead of every other handler so the game never also acts on the keys. */
+    if (current_screen == SCREEN_PROMPT) {
+        ModalDialogAction a = modal_dialog_input(&prompt_dialog, &input, 0);
+        if (a == MODAL_ACTION_NONE)
+            a = modal_dialog_update(&prompt_dialog, st.x, st.y, st.pressed, now);
+        if (a == MODAL_ACTION_BTN0) {
+            /* Slot 0 stays: the loaded round is paused, which is when it is kept. */
+            if (load_round(RS_SLOT_LAST)) {
+                open_pause_dialog(NULL);
+            } else {
+                round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+                if (prompt_for_start) start_new_game();
+                else return_to_menu();
+            }
+        } else if (a == MODAL_ACTION_BTN1) {
+            round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+            if (prompt_for_start) start_new_game();
+            else return_to_menu();
+        }
+        return;
+    }
+
+    /* Slot picker: SAVE from the pause dialog, LOAD from the menu. */
+    if (current_screen == SCREEN_SLOTS) {
+        int r = save_slots_update(&slots, &input, st.x, st.y, st.pressed, now);
+        if (r == SAVE_SLOTS_NONE) return;
+        if (slots.mode == SAVE_SLOTS_SAVE) {
+            char msg[40];
+            if (r >= 1) {
+                snprintf(msg, sizeof(msg), save_round(r) == 0 ? "Saved to slot %d" : "Could not save slot %d", r);
+                open_pause_dialog(msg);
+            } else {
+                open_pause_dialog(NULL);
+            }
+        } else if (r >= 1) {
+            if (load_round(r)) {
+                save_round(RS_SLOT_LAST);     /* paused now, so slot 0 is written */
+                open_pause_dialog(NULL);
+            } else {
+                return_to_menu();
+            }
+        } else {
+            current_screen = SCREEN_MENU;
         }
         return;
     }
     if (current_screen == SCREEN_GAME_OVER) return;
     if (input.buttons[BTN_ID_BACK].pressed && current_screen == SCREEN_PLAYING) { enter_pause(); return; }
     if (current_screen == SCREEN_PAUSED) {
-        ModalDialogAction a = modal_dialog_input(&pause_dialog, &input, 0);
+        ModalDialogAction a = modal_dialog_input(&pause_dialog.dlg, &input, GAME_PAUSE_CANCEL_BTN);
         if (a == MODAL_ACTION_NONE)
-            a = modal_dialog_update(&pause_dialog, st.x, st.y, st.pressed, now);
-        if (a == MODAL_ACTION_BTN0) { current_screen = SCREEN_PLAYING; last_ms = now; }
-        else if (a == MODAL_ACTION_BTN1) {
-            start_menu_reopen(&menu, now);
-            current_screen = SCREEN_MENU;
+            a = modal_dialog_update(&pause_dialog.dlg, st.x, st.y, st.pressed, now);
+        switch (game_pause_result(a)) {
+        case GAME_PAUSE_RESUME:
+            round_save_clear(COFFEE_SAVE_GAME, RS_SLOT_LAST);
+            current_screen = SCREEN_PLAYING;
+            last_ms = now;
+            break;
+        case GAME_PAUSE_SAVE:
+            open_slots(SAVE_SLOTS_SAVE, true);
+            break;
+        case GAME_PAUSE_RETIRE:
+            retire_round();
+            break;
+        case GAME_PAUSE_EXIT:
+            return_to_menu();   /* slot 0 was written on entering the pause */
+            break;
+        default:
+            break;
         }
         return;
     }
@@ -616,11 +855,13 @@ int main(int argc, char *argv[]) {
                     "D-PAD/ARROWS/SWIPE: MOVE\n"
                     "COLLECT BEANS, DODGE INVITES", get_time_ms());
     menu_start_idx = start_menu_add_action(&menu, "START");
+    menu_load_idx  = start_menu_add_action(&menu, "LOAD");
     menu_exit_idx  = start_menu_add_action(&menu, "EXIT");
     start_menu_select(&menu, menu_start_idx, get_time_ms());
-    modal_dialog_init(&pause_dialog, "PAUSED", NULL, 2);
-    modal_dialog_set_button(&pause_dialog, 0, "RESUME", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    modal_dialog_set_button(&pause_dialog, 1, "EXIT", BTN_COLOR_DANGER, COLOR_WHITE);
+    refresh_load_entry();
+    game_pause_init(&pause_dialog, NULL);
+    modal_dialog_init_confirm(&prompt_dialog, "LAST GAME", "Continue your last game?",
+                              "CONTINUE", BTN_COLOR_PRIMARY, "DISCARD", BTN_COLOR_DANGER);
     hs_init(&hs_table, "coffee_run");
     hs_load(&hs_table);
     high_score = hs_table.count > 0 ? hs_table.entries[0].score : 0;
@@ -628,6 +869,11 @@ int main(int argc, char *argv[]) {
     last_ms = get_time_ms();
 
     bool needs_redraw = true;
+    /* A last game exists: offer it before the menu. */
+    if (round_save_probe(COFFEE_SAVE_GAME, RS_SLOT_LAST, COFFEE_SAVE_VERSION,
+                         COFFEE_SAVE_LAYOUT, NULL) == RS_OK)
+        open_prompt(false);
+
     while (running) {
         GameScreen prev = current_screen;
         uint32_t now = get_time_ms();
@@ -653,6 +899,11 @@ int main(int argc, char *argv[]) {
         usleep((needs_redraw || audio_pump_active(&audio)) ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
         needs_redraw = false;
     }
+
+    /* SIGTERM / SIGINT (arca-app stop) mid-round: keep it.  Here, never in the
+     * handler: the write uses stdio and fsync.  A pause already wrote it. */
+    if (current_screen == SCREEN_PLAYING && round_is_live())
+        save_round(RS_SLOT_LAST);
 
     hw_leds_off();
     hw_set_backlight(100);
