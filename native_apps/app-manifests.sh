@@ -48,7 +48,7 @@ coffee_run|Coffee Run|/opt/games/coffee_run|/opt/arca/icons/coffee_run.ppm|fb,to
 samegame|SameGame|/opt/games/samegame|/opt/arca/icons/samegame.ppm|fb,touch
 frogger|Frogger|/opt/games/frogger|/opt/arca/icons/frogger.ppm|fb,touch
 platformer|Office Runner|/opt/games/platformer|/opt/arca/icons/platformer.ppm|fb,touch
-theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch|touch
+theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch
 terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch
 file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch
 ludfin|Ludfin|/opt/games/ludfin|/opt/arca/icons/ludfin.ppm|fb,touch

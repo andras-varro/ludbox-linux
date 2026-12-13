@@ -10,7 +10,15 @@
  *
  *   Touch down  → sound begins with fade-in
  *   Touch held  → pitch follows finger X position smoothly
- *   Touch up    → sound fades out and stops
+ *   Touch up    → the note releases over the SUSTAIN time (20 ms to 3 s, exponential)
+ *
+ *   Two sliders below: SUSTAIN (release time) and REVERB (wet mix 0-60 %, off at 0).
+ *   Drag to set; Tab / pad LB RB pick one, Left/Right change it.  Saved in
+ *   arca_config.conf (theremin_sustain, theremin_reverb).  A left mouse button
+ *   plays like a finger.
+ *
+ *   The app installs its own fill on the continuous stream (voice_fill) and runs
+ *   the release and reverb in theremin_dsp.h; common/audio.c is not involved.
  *
  *   A frequency bar below the pad shows the current pitch.
  *   Static stars in the margins.  Back arrow top-left (Select / Start / B also leave).
@@ -45,6 +53,10 @@
 #include "../common/logger.h"
 #include "../common/top_bar.h"
 #include "../common/gamepad.h"
+#include "../common/pointer.h"
+#include "../common/config.h"
+#include "../common/focus_ring.h"
+#include "theremin_dsp.h"
 
 static Logger logger;
 
@@ -55,7 +67,8 @@ static Logger logger;
 /* under the shared bar (back arrow + title) and the LOW / HIGH labels */
 #define PAD_Y      (SCREEN_SAFE_TOP + 70 > TOP_BAR_BOTTOM + 26 ? SCREEN_SAFE_TOP + 70 : TOP_BAR_BOTTOM + 26)
 #define PAD_W      (SCREEN_SAFE_WIDTH - 10)
-#define PAD_H      (SCREEN_SAFE_BOTTOM - PAD_Y - 100)
+/* 130 below the pad: frequency bar, readout, then the SUSTAIN / REVERB sliders (never in the pad) */
+#define PAD_H      (SCREEN_SAFE_BOTTOM - PAD_Y - 130)
 
 /* Frequency mapping */
 #define FREQ_MIN   200
@@ -233,6 +246,119 @@ static void draw_info(Framebuffer *fb, const TapState *tap)
     }
 }
 
+
+/* ── sliders: SUSTAIN (release time) and REVERB (wet mix) ────────────────── */
+
+#define SL_N       2
+#define FOCUS_BACK SL_N            /* keyboard/pad focus stop after the sliders: the bar's back arrow */
+#define FOCUS_STOPS (SL_N + 1)     /* SUSTAIN -> REVERB -> BACK -> SUSTAIN */
+#define SL_GAP     30
+#define SL_TRACK_H 30
+#define SL_PAD     8     /* the touch hit box reaches this far above and below the track */
+
+typedef struct { const char *label; int val, max, step; } Slider;
+
+static void sl_rect(int i, int *x, int *y, int *w, int *h)
+{
+    int sw = (PAD_W - SL_GAP) / SL_N;
+    *x = PAD_X + i * (sw + SL_GAP);
+    *y = PAD_Y + PAD_H + 84;
+    *w = sw;
+    *h = SL_TRACK_H;
+}
+
+static int sl_hit(int px, int py)
+{
+    for (int i = 0; i < SL_N; i++) {
+        int x, y, w, h;
+        sl_rect(i, &x, &y, &w, &h);
+        if (px >= x && px < x + w && py >= y - SL_PAD && py < y + h + SL_PAD) return i;
+    }
+    return -1;
+}
+
+static int sl_from_x(const Slider *s, int i, int px)
+{
+    int x, y, w, h;
+    sl_rect(i, &x, &y, &w, &h);
+    int rel = px - x;
+    if (rel < 0) rel = 0;
+    if (rel > w) rel = w;
+    return (rel * s->max + w / 2) / w;
+}
+
+static void draw_sliders(Framebuffer *fb, const Slider *sl, int focus, bool ring)
+{
+    for (int i = 0; i < SL_N; i++) {
+        int x, y, w, h;
+        sl_rect(i, &x, &y, &w, &h);
+        const Slider *s = &sl[i];
+        char val[24];
+        if (i == 0) {
+            int cs = (int)(th_sustain_seconds(s->val) * 100.0f + 0.5f);
+            snprintf(val, sizeof(val), "%d.%02d S", cs / 100, cs % 100);
+        } else {
+            snprintf(val, sizeof(val), "%d %%", s->val);
+        }
+        fb_draw_text(fb, x, y - 16, s->label, RGB(160, 160, 160), 1);
+        fb_draw_text(fb, x + w - text_measure_width(val, 1), y - 16, val, COLOR_YELLOW, 1);
+
+        fb_fill_rect(fb, x, y, w, h, RGB(20, 20, 20));
+        fb_draw_rect(fb, x - 1, y - 1, w + 2, h + 2, RGB(60, 60, 60));
+        int fill = s->val * w / s->max;
+        fb_fill_rect(fb, x, y, fill, h, col_color(i == 0 ? 3 : 11));
+        int tx = x + fill - 4;
+        if (tx < x) tx = x;
+        if (tx > x + w - 8) tx = x + w - 8;
+        fb_fill_rect(fb, tx, y - 3, 8, h + 6, COLOR_WHITE);
+        if (ring && i == focus) ui_focus_ring(fb, x - 1, y - 1, w + 2, h + 2, 3, true);
+    }
+}
+
+/* ── the voice: our own fill on the continuous stream ────────────────────── */
+
+typedef struct {
+    ThDsp    dsp;
+    AudioOsc osc;
+    Audio   *audio;
+} Voice;
+
+static Voice voice;
+static const char FILL_OWNER[] = "theremin";
+
+#define FILL_BLOCK 1024
+
+static long voice_fill(void *ctx, int16_t *buf, long frames, int channels)
+{
+    Voice *v = (Voice *)ctx;
+    if (!th_active(&v->dsp)) return 0;          /* the stream zeroed buf: silence costs nothing */
+    int16_t mono[FILL_BLOCK];
+    for (long done = 0; done < frames; ) {
+        long n = frames - done < FILL_BLOCK ? frames - done : FILL_BLOCK;
+        if (th_voice(&v->dsp)) audio_osc_render(&v->osc, AUDIO_OSC_GLIDE, mono, n);
+        else                   memset(mono, 0, (size_t)n * sizeof(int16_t));
+        th_process(&v->dsp, mono, n);
+        audio_interleave(mono, n, channels, buf + done * channels);
+        done += n;
+    }
+    return frames;
+}
+
+static void voice_install(void)
+{
+    if (audio_out_fill_owner(&voice.audio->out) != FILL_OWNER)
+        audio_out_set_fill(&voice.audio->out, voice_fill, &voice, FILL_OWNER);
+}
+
+static void save_settings(const Slider *sl)
+{
+    Config cfg;
+    config_init(&cfg);
+    config_load(&cfg);
+    config_set_int(&cfg, "theremin_sustain", sl[0].val);
+    config_set_int(&cfg, "theremin_reverb", sl[1].val);
+    config_save(&cfg);
+}
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(int argc, char *argv[])
@@ -253,15 +379,17 @@ int main(int argc, char *argv[])
         LOG_ERROR(&logger, "Cannot open framebuffer: %s", fb_dev); return 1;
     }
 
+    /* Touch is optional: a unit without a screen touch plays with a mouse (touch_init
+     * returns -1 with an inert struct, touch_present() is false). */
     TouchInput touch;
-    if (touch_init(&touch, touch_dev) < 0) {
-        LOG_ERROR(&logger, "Tap-a-Theremin needs a touchscreen (cannot open %s)", touch_dev);
-        fb_close(&fb); return 1;
-    }
+    touch_init(&touch, touch_dev);
     touch_set_screen_size(&touch, screen_base_width, screen_base_height);
 
     GamepadManager gp;
     gamepad_init(&gp);
+
+    Pointer ptr;
+    pointer_init(&ptr);                     /* after touch_init: SCREEN_SAFE_* */
 
     Audio audio;
     if (audio_init(&audio) != 0) {
@@ -270,6 +398,25 @@ int main(int argc, char *argv[])
     }
     /* Audio.logger is gone: it was never read.  Streaming diagnostics go to
      * stderr from audio.c. */
+
+    /* The voice: our own fill on the continuous stream, so the release and the
+     * reverb live here and common/audio.c stays as every other app uses it. */
+    Config cfg;
+    config_init(&cfg);
+    config_load(&cfg);
+    Slider sl[SL_N] = {
+        { "SUSTAIN", config_get_int(&cfg, "theremin_sustain", 0), 100, 5 },
+        { "REVERB",  config_get_int(&cfg, "theremin_reverb",  0),  60, 3 },
+    };
+    for (int i = 0; i < SL_N; i++) {
+        if (sl[i].val < 0) sl[i].val = 0;
+        if (sl[i].val > sl[i].max) sl[i].val = sl[i].max;
+    }
+    voice.audio = &audio;
+    th_init(&voice.dsp, audio.sample_rate);
+    th_set_sustain(&voice.dsp, sl[0].val);
+    th_set_reverb(&voice.dsp, sl[1].val);
+    voice_install();
 
     /* The shared bar: a back arrow (leaves) and the title.  The app has no sub-state. */
     TopBar bar;
@@ -282,6 +429,14 @@ int main(int argc, char *argv[])
     int  drawn_press   = TB_NONE;
     bool was_playing   = false;
     int  last_log_freq = 0;         /* for throttled debug output */
+    int  drag          = -1;        /* slider under the finger */
+    int  focus         = 0;         /* focused slider (keyboard / pad) */
+    bool ring          = false;     /* the focus ring shows only after a key */
+    bool drawn_ring    = false;
+    int  drawn_focus   = 0, drawn_val[SL_N] = { -1, -1 };
+    bool hint          = false, drawn_hint = false;
+    uint32_t save_at   = 0;         /* a change is saved once it has been still this long */
+    bool save_due      = false;
 
     LOG_INFO(&logger, "THEREMIN  fb=%s  touch=%s", fb_dev, touch_dev);
 
@@ -298,25 +453,84 @@ int main(int argc, char *argv[])
             in.buttons[BTN_ID_CANCEL].pressed)
             running = false;
 
+        /* The mouse: motion moves the arrow, the held left button becomes this
+         * frame's touch at it, so it plays exactly like a finger. */
+        {
+            const ButtonState *kb = in.buttons;
+            bool nav = kb[BTN_ID_UP].pressed   || kb[BTN_ID_DOWN].pressed  ||
+                       kb[BTN_ID_LEFT].pressed || kb[BTN_ID_RIGHT].pressed ||
+                       kb[BTN_ID_NEXT].pressed || kb[BTN_ID_PREV].pressed;
+            pointer_update(&ptr, &in, s.pressed, nav, &s);
+        }
         /* ── back arrow (a press and release on it leave) ── */
         if (top_bar_touch(&bar, &s) == TB_BACK)
             running = false;
         if ((int)bar.press != drawn_press) dirty = true;
 
+        /* ── sliders: touch drags, Tab / LB / RB pick, Left / Right change ── */
+        if (s.pressed) {
+            if (ring) { ring = false; dirty = true; }       /* a touch hides the ring */
+            int h = sl_hit(s.x, s.y);
+            if (h >= 0) { drag = h; focus = h; }
+        }
+        if (drag >= 0 && !s.held) drag = -1;
+        {
+            int before[SL_N] = { sl[0].val, sl[1].val };
+            if (drag >= 0) sl[drag].val = sl_from_x(&sl[drag], drag, s.x);
+            bool key = false;
+            if (in.buttons[BTN_ID_NEXT].pressed || in.buttons[BTN_ID_PREV].pressed) {
+                int step = in.buttons[BTN_ID_NEXT].pressed ? 1 : FOCUS_STOPS - 1;
+                if (ring) focus = (focus + step) % FOCUS_STOPS;
+                key = true;
+            }
+            /* ACTION / JUMP: on the back stop they leave (as the arrow does); anywhere else they only show the ring */
+            bool act = in.buttons[BTN_ID_ACTION].pressed || in.buttons[BTN_ID_JUMP].pressed;
+            if (act) {
+                if (ring && focus == FOCUS_BACK) running = false;
+                key = true;
+            }
+            int dir = (btn_step(&in.buttons[BTN_ID_RIGHT]) ? 1 : 0) -
+                      (btn_step(&in.buttons[BTN_ID_LEFT])  ? 1 : 0);
+            if (dir) {
+                if (ring && focus < SL_N) {
+                    int v = sl[focus].val + dir * sl[focus].step;
+                    sl[focus].val = v < 0 ? 0 : v > sl[focus].max ? sl[focus].max : v;
+                }
+                key = true;
+            }
+            if (key && !ring) { ring = true; dirty = true; }
+            if (sl[0].val != before[0]) th_set_sustain(&voice.dsp, sl[0].val);
+            if (sl[1].val != before[1]) th_set_reverb(&voice.dsp, sl[1].val);
+            if (sl[0].val != before[0] || sl[1].val != before[1]) {
+                save_due = true; save_at = now + 600;
+            }
+        }
+        if (save_due && drag < 0 && (int32_t)(now - save_at) >= 0) {
+            save_settings(sl);
+            save_due = false;
+        }
+
         /* ── theremin logic ── */
-        if (s.held && in_pad(s.x, s.y)) {
+        if (s.held && drag < 0 && in_pad(s.x, s.y)) {
             int freq = freq_from_x(s.x);
 
             if (!was_playing) {
-                /* Touch just started */
-                audio_stream_start(&audio, freq);
+                /* Touch just started: a fresh oscillator from silence, or the one
+                 * still releasing (its phase carries on and the pitch glides). */
+                if (!th_voice(&voice.dsp)) {
+                    audio_osc_init(&voice.osc, audio.sample_rate, (double)freq,
+                                   audio_voice_peak(audio.vol));
+                    voice.osc.amp = 1.0;        /* the envelope owns the level */
+                }
+                voice.osc.target_freq = (double)freq;
+                th_gate(&voice.dsp, true);
                 was_playing = true;
 
                 LOG_INFO(&logger, "PLAY freq=%dHz", freq);
                 last_log_freq = freq;
             } else {
                 /* Finger moved or held — update frequency */
-                audio_stream_set_freq(&audio, freq);
+                voice.osc.target_freq = (double)freq;
 
                 /* Throttled debug: only log when frequency changes >50 Hz */
                 if (abs(freq - last_log_freq) > 50) {
@@ -325,9 +539,6 @@ int main(int argc, char *argv[])
                 }
             }
 
-            /* Feed audio chunk every frame */
-            audio_stream_chunk(&audio);
-
             /* Update visual state */
             tap.x      = s.x;
             tap.y      = s.y;
@@ -335,9 +546,8 @@ int main(int argc, char *argv[])
             tap.active = true;
         } else {
             if (was_playing) {
-                /* Touch released or moved outside pad */
-                LOG_DEBUG(&logger, "stopping stream...");
-                audio_stream_stop(&audio);
+                /* Touch released or moved outside pad: the release runs in the fill */
+                th_gate(&voice.dsp, false);
                 was_playing = false;
 
                 LOG_INFO(&logger, "STOP");
@@ -345,12 +555,20 @@ int main(int argc, char *argv[])
             tap.active = false;
         }
 
+        /* A unit with no touch and no mouse cannot play: say so (re-evaluated every
+         * pass; gamepad_tick() rescans /dev/input about once a second). */
+        hint = !touch_present(&touch) && !in.mouse_connected;
+
         /* ── render: only when something visible changed ── */
         if (tap.active != drawn.active ||
             (tap.active && (tap.x != drawn.x || tap.y != drawn.y || tap.freq != drawn.freq)))
             dirty = true;
+        if (hint != drawn_hint || ring != drawn_ring || focus != drawn_focus ||
+            sl[0].val != drawn_val[0] || sl[1].val != drawn_val[1])
+            dirty = true;
 
         bool tick = top_bar_tick(&bar, now);    /* 1 Hz: clock / CPU text changed */
+        bool presented = false;
         if (dirty) {
             fb_clear(&fb, RGB(8, 8, 18));
             draw_stars(&fb);
@@ -358,24 +576,38 @@ int main(int argc, char *argv[])
             draw_pad(&fb, &tap);
             draw_freq_bar(&fb, &tap);
             draw_info(&fb, &tap);
+            draw_sliders(&fb, sl, focus, ring);
+            if (hint) {
+                const char *m = "CONNECT A MOUSE TO PLAY";
+                int mw = text_measure_width(m, 2);
+                fb_fill_rect(&fb, PAD_X + PAD_W/2 - mw/2 - 12, PAD_Y + PAD_H/2 - 18, mw + 24, 36, RGB(8, 8, 18));
+                fb_draw_text(&fb, PAD_X + PAD_W/2 - mw/2, PAD_Y + PAD_H/2 - 7, m, COLOR_YELLOW, 2);
+            }
             top_bar_draw(&fb, &bar);
+            if (ring && focus == FOCUS_BACK) top_bar_draw_focus(&fb, &bar.L, TB_BACK);
             fb_swap(&fb);
+            pointer_invalidate(&ptr);               /* the frame lacks the arrow */
             drawn = tap;
             drawn_press = (int)bar.press;
+            drawn_hint = hint; drawn_ring = ring; drawn_focus = focus;
+            drawn_val[0] = sl[0].val; drawn_val[1] = sl[1].val;
             dirty = false;
+            presented = true;
         } else if (tick && !top_bar_info_present(&fb, &bar, NULL)) {
             dirty = true;                       /* a full frame is needed: next pass */
+        } else if (tick) {
+            pointer_repaint(&ptr);              /* the partial present may have covered it */
         }
+        /* The arrow alone (its own rects); a still mouse paints nothing. */
+        if (pointer_paint(&ptr, &fb)) presented = true;
+        (void)presented;
 
-        /* ⚠️ Service the continuous stream every frame, including after the finger
-         * lifts.  audio_stream_stop() appends its 20 ms fade and leaves the stream
-         * OPEN, so audio->cont stays true and this loop still owes it a service; with
-         * none the ring drains and the device underruns, which is what a lift crack
-         * sounds like.  All seven games call audio_pump() unconditionally for exactly
-         * this reason.  Gated on !was_playing only to avoid servicing twice: while the
-         * finger is down audio_stream_chunk() above has already done it. */
-        if (!was_playing)
-            audio_pump(&audio);
+        /* ⚠️ Service the continuous stream every pass: voice_fill() renders the
+         * note, its release and the reverb tail, and returns 0 (silence) when
+         * there is nothing left.  Re-install the fill if the stream was reopened
+         * (a lost USB card puts the mix bus back). */
+        voice_install();
+        audio_pump(&audio);
 
         /* Frame pacing.  Every path MUST sleep, to yield CPU and to keep the hardware
          * watchdog fed.  The open stream must be serviced at least every
@@ -391,9 +623,17 @@ int main(int argc, char *argv[])
         usleep(was_playing ? 4000 : idle_us);
     }
 
-    /* Clean shutdown */
-    if (was_playing)
-        audio_stream_stop(&audio);
+    /* Clean shutdown: let the note fall at the fastest release and drop the reverb
+     * so the stream ends on silence, then hand the stream back to the mix bus. */
+    if (save_due) save_settings(sl);
+    th_gate(&voice.dsp, false);
+    th_set_sustain(&voice.dsp, 0);
+    th_set_reverb(&voice.dsp, 0);
+    for (int i = 0; i < 100 && th_active(&voice.dsp); i++) {
+        audio_pump(&audio);
+        usleep(5000);
+    }
+    audio_out_set_fill(&audio.out, audio_cont_fill_mix, &audio, "mix bus");
 
     fb_fade_out(&fb);
     audio_close(&audio);
