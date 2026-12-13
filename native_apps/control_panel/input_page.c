@@ -258,12 +258,19 @@ static int input_open_kind(InputPageState *s, DevType t) {
     return s->fd_cnt;
 }
 
-/* The mouse tester's exit keys: every keyboard and pad node, alongside the
- * mice input_open_kind() opened.  A keyboard+touchpad combo is skipped — it is
- * a mouse node, already open, and input_proc_mouse() reads its Esc. */
+/* The exit keys of every tester: each keyboard, pad and mouse node the screen
+ * does not already read in its own loop, so no node is opened twice (two
+ * readers would split its events).  Called after input_open_kind(). */
+static bool input_fd_has_dev(const InputPageState *s, int dev) {
+    for (int k=0; k<s->fd_cnt; k++) if (s->fd_dev[k]==dev) return true;
+    return false;
+}
+
 static void input_open_exit_keys(InputPageState *s) {
     for (int i=0; i<s->dev_cnt && s->xfd_cnt<MAX_INPUT_DEV; i++) {
-        if (s->devs[i].type!=DEV_KEYBOARD && s->devs[i].type!=DEV_GAMEPAD) continue;
+        if (s->devs[i].type!=DEV_KEYBOARD && s->devs[i].type!=DEV_GAMEPAD
+            && s->devs[i].type!=DEV_MOUSE) continue;
+        if (input_fd_has_dev(s, i)) continue;
         int fd=open(s->devs[i].path, O_RDONLY|O_NONBLOCK);
         if (fd<0) continue;
         s->xfds[s->xfd_cnt]=fd;
@@ -353,6 +360,23 @@ static void input_add_log(KbdState *k, const char *m) {
  * that can change what the screen shows (EV_SYN, EV_MSC and the like are read
  * and dropped uncounted).  Zero means the frame would repaint identically, so
  * input_page_run_fullscreen() skips it. */
+/* Every exit-key event of every tester goes through here once: Esc (a
+ * keyboard, or a combo's Esc), a pad's Select/Start in native codes, and a
+ * mouse's LEFT or RIGHT for the chord.  Each event reaches it from exactly one
+ * reader (the tester's own loop for a node it opened, input_proc_exit_keys()
+ * for the rest), so no hold is fed twice.  Nothing is shown. */
+static void input_exit_feed(InputPageState *s, const InputDev *d, int code, int value) {
+    uint32_t now = get_time_ms();
+    if (d->type==DEV_GAMEPAD) {
+        int c = input_pad_key(d->pad_layout, code);
+        if (c==BTN_SELECT || c==BTN_START) ui_hold_key(&s->hold, value, now);
+    } else if (code==KEY_ESC) {
+        ui_hold_key(&s->hold, value, now);
+    } else if (d->type==DEV_MOUSE && (code==BTN_LEFT || code==BTN_RIGHT)) {
+        ui_chord_button(&s->chord, code==BTN_RIGHT, value, now);
+    }
+}
+
 static int input_proc_kbd(InputPageState *s) {
   int n=0;
   for (int k=0; k<s->fd_cnt; k++) {
@@ -364,7 +388,7 @@ static int input_proc_kbd(InputPageState *s) {
          * bar.  Its autorepeat during a hold is logged but not counted, so
          * the frame stays a bar-only repaint — the log shows on release. */
         bool hold_repeat = (e.code==KEY_ESC && e.value==2 && s->hold.down);
-        if (e.code==KEY_ESC) ui_hold_key(&s->hold, e.value, get_time_ms());
+        input_exit_feed(s, &s->devs[s->fd_dev[k]], e.code, e.value);
         if (!hold_repeat) n++;
         s->last_dev=s->fd_dev[k];
         const char *nm=input_key_name(e.code);
@@ -393,11 +417,8 @@ static int input_proc_mouse(const Framebuffer *fb, InputPageState *s) {
   for (int k=0; k<s->fd_cnt; k++) {
     struct input_event e;
     while (read(s->fds[k],&e,sizeof(e))==(ssize_t)sizeof(e)) {
-        if (e.type==EV_KEY && e.code==KEY_ESC) {
-            /* A keyboard+touchpad combo's Esc: the exit key, not shown. */
-            ui_hold_key(&s->hold, e.value, get_time_ms());
-            continue;
-        }
+        if (e.type==EV_KEY) input_exit_feed(s, &s->devs[s->fd_dev[k]], e.code, e.value);
+        if (e.type==EV_KEY && e.code==KEY_ESC) continue;   /* a combo's Esc: the exit key, not shown */
         if (e.type==EV_REL || e.type==EV_KEY) { s->last_dev=s->fd_dev[k]; n++; }
         if (e.type==EV_REL) {
             if (e.code==REL_X) {
@@ -416,27 +437,22 @@ static int input_proc_mouse(const Framebuffer *fb, InputPageState *s) {
             if (e.code==BTN_LEFT) s->mou.bl=p;
             else if (e.code==BTN_MIDDLE) s->mou.bm=p;
             else if (e.code==BTN_RIGHT) s->mou.br=p;
-            /* Each button is still shown alone; held TOGETHER they exit. */
-            if (e.code==BTN_LEFT || e.code==BTN_RIGHT)
-                ui_chord_button(&s->chord, e.code==BTN_RIGHT, e.value, get_time_ms());
         }
     }
   }
   return n;
 }
 
-/* The mouse tester's exit keys (input_open_exit_keys()): Esc, and a pad's
- * Select/Start in native codes, feed the hold; nothing else is looked at and
- * nothing is shown, so this never asks for a repaint. */
+/* The exit keys of the device kinds this screen does not read itself: the
+ * keyboard and mouse testers read pads' and mice' keys in their own loops
+ * (input_open_kind()), so this reads only what input_open_exit_keys() opened,
+ * drains it, and never asks for a repaint. */
 static void input_proc_exit_keys(InputPageState *s) {
   for (int k=0; k<s->xfd_cnt; k++) {
     const InputDev *d=&s->devs[s->xfd_dev[k]];
     struct input_event e;
     while (read(s->xfds[k],&e,sizeof(e))==(ssize_t)sizeof(e)) {
-        if (e.type!=EV_KEY) continue;
-        int c = d->type==DEV_GAMEPAD ? input_pad_key(d->pad_layout, e.code) : e.code;
-        if (d->type==DEV_KEYBOARD ? c==KEY_ESC : (c==BTN_SELECT || c==BTN_START))
-            ui_hold_key(&s->hold, e.value, get_time_ms());
+        if (e.type==EV_KEY) input_exit_feed(s, d, e.code, e.value);
     }
   }
 }
@@ -472,8 +488,7 @@ static int input_proc_pad(InputPageState *s) {
             /* Select and Start, held: cp_key_back()'s BACK and PAUSE under the
              * default input_config.conf map (a remapped pad still exits by
              * these, and by touch). */
-            if (c==BTN_SELECT || c==BTN_START)
-                ui_hold_key(&s->hold, e.value, get_time_ms());
+            if (e.type==EV_KEY) input_exit_feed(s, &s->devs[dev], e.code, e.value);
         } else continue;
         int now_dev=pp_follow(s->last_dev, dev, pp_event_active(e.type==EV_KEY, norm));
         if (now_dev!=s->last_dev) { input_pad_reset(&s->pad); s->last_dev=now_dev; }
@@ -900,7 +915,8 @@ static void input_page_draw(Framebuffer *fb) {
 
 /* ── Draw: hold to exit ─────────────────────────────────────────────── */
 /* The keyboard and pad testers show every key, so a key leaves them only when
- * HELD (ui_hold_*, UI_HOLD_EXIT_MS); the mouse tester, which shows every
+ * HELD (ui_hold_*, UI_HOLD_EXIT_MS); every tester also takes a pad's Select or
+ * Start, and the mouse tester, which shows every
  * button, also takes LEFT+RIGHT held together (ui_chord_button()) on the same
  * timer and bar.  The static screen carries a one-line
  * hint under the title; while the key is held, this band — right of the BACK
@@ -941,20 +957,16 @@ static int hold_fill_px(const Button *back, int permille) {
     return r.w < 40 ? 0 : permille * (r.w - 40) / 1000;
 }
 
-#define KBD_HOLD_HINT "HOLD ESC TO EXIT"
-#define PAD_HOLD_HINT "HOLD SELECT OR START TO EXIT"
-#define MOU_HOLD_HINT "HOLD ESC OR LEFT+RIGHT TO EXIT"
-#define MOU_HOLD_HINT_SHORT "HOLD ESC OR L+R TO EXIT"
+#define EXIT_HINT_LONG  "HOLD ESC, SELECT/START OR L+R CLICK TO EXIT"
+#define EXIT_HINT_SHORT "HOLD ESC, SELECT/START OR L+R TO EXIT"
 
-/* The mouse hint, the long form wherever it fits both the band right of BACK
- * and the line under the title: 180 px at scale 1, against a band of
- * SCREEN_SAFE_WIDTH - 120 (under 360 only in portrait), so the short form is
- * for a unit with an unusually wide inset. */
-static const char *mou_hold_hint(void) {
-    UiRect r = hold_band(&input_btn_mback);
-    int w = text_measure_width(MOU_HOLD_HINT, 1);
-    return (w <= r.w - 8 && w <= SCREEN_SAFE_WIDTH - 8) ? MOU_HOLD_HINT
-                                                        : MOU_HOLD_HINT_SHORT;
+/* The one exit hint of every tester: the long form wherever it fits both the
+ * band right of BACK and the line under the title, else the short form. */
+static const char *exit_hint(const Button *back) {
+    UiRect r = hold_band(back);
+    int w = text_measure_width(EXIT_HINT_LONG, 1);
+    return (w <= r.w - 8 && w <= SCREEN_SAFE_WIDTH - 8) ? EXIT_HINT_LONG
+                                                        : EXIT_HINT_SHORT;
 }
 
 /* ── Draw: Keyboard fullscreen ──────────────────────────────────────── */
@@ -963,7 +975,7 @@ static void draw_kbd_test(Framebuffer *fb, InputPageState *s) {
     button_draw(fb, &input_btn_kback);
     text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
                        "KEYBOARD TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, KBD_HOLD_HINT);
+    draw_hold_hint(fb, exit_hint(&input_btn_kback));
     char inf[96];
     if (s->kbd.last_code>0 && s->last_dev>=0)
         snprintf(inf,sizeof(inf),"LAST KEY: %s (CODE %d) - EVENT%d", s->kbd.last_name,
@@ -1011,7 +1023,7 @@ static void draw_mou_test(Framebuffer *fb, InputPageState *s) {
     button_draw(fb, &input_btn_mback);
     text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
                        "MOUSE TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, mou_hold_hint());
+    draw_hold_hint(fb, exit_hint(&input_btn_mback));
     int sw=screen_base_width, sh=screen_base_height;
     int ax=SCREEN_SAFE_LEFT+20, ay=SCREEN_SAFE_TOP+55, aw=sw-240, ah=sh-ay-20;
     fb_fill_rounded_rect(fb,ax,ay,aw,ah,6,RGB(15,15,25));
@@ -1104,7 +1116,7 @@ static void draw_pad_test(Framebuffer *fb, InputPageState *s) {
     button_draw(fb, &input_btn_gback);
     text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
                        "GAMEPAD TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, PAD_HOLD_HINT);
+    draw_hold_hint(fb, exit_hint(&input_btn_gback));
     if (s->last_dev>=0 && s->last_dev<s->dev_cnt) {
         char who[DEV_NAME_LEN+64], tn[256];
         input_dev_label(&s->devs[s->last_dev], who, sizeof(who));
@@ -1249,6 +1261,7 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
     if (button_update(&input_btn_ktest, tx, ty, touching, now)) {
         memset(&state->kbd, 0, sizeof(state->kbd));
         if (input_open_kind(state, DEV_KEYBOARD) > 0) {
+            input_open_exit_keys(state);
             state->scr = INPUT_SCR_KEYBOARD;
             act = CP_PAGE_FULLSCREEN;
         }
@@ -1265,6 +1278,7 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
         memset(&state->pad, 0, sizeof(state->pad));
         state->pad.btn_cnt = 8;
         if (input_open_kind(state, DEV_GAMEPAD) > 0) {
+            input_open_exit_keys(state);
             for (int k = 0; k < state->fd_cnt; k++)
                 input_load_axes(state, k, state->fds[k]);
             state->scr = INPUT_SCR_GAMEPAD;
@@ -1528,8 +1542,8 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
 /* ── Full-screen: the testers ───────────────────────────────────────────── */
 
 /* After input() returned CP_PAGE_FULLSCREEN.  Runs until the tester's BACK, a
- * held exit key (Esc; a pad's Select or Start) or, in the mouse tester, LEFT
- * and RIGHT held together, for UI_HOLD_EXIT_MS (or
+ * held exit key (Esc; a pad's Select or Start) or LEFT and RIGHT held together
+ * (every tester), for UI_HOLD_EXIT_MS (or
  * a signal asking the panel to quit), then closes every node it opened: its
  * hardware is its own to clean up. */
 static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
@@ -1582,16 +1596,15 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
 
         /* Hold to exit: every tester.  The held key's press edge is never
          * seen as BACK after this — run_current_fullscreen_mode() drains the
-         * pad layer, which then holds it as already down.  The mouse tester
-         * has two triggers on one timer: an exit key, or LEFT+RIGHT. */
-        if (state->scr == INPUT_SCR_MOUSE) input_proc_exit_keys(state);
+         * pad layer, which then holds it as already down.  Every tester has
+         * the same three triggers on one timer: Esc, a pad's Select or Start,
+         * and the mouse's LEFT+RIGHT chord. */
+        input_proc_exit_keys(state);
         const Button *hold_back = state->scr == INPUT_SCR_KEYBOARD ? &input_btn_kback
                                 : state->scr == INPUT_SCR_GAMEPAD  ? &input_btn_gback
                                 : state->scr == INPUT_SCR_MOUSE    ? &input_btn_mback
                                 : NULL;
-        UiHold hold = state->scr == INPUT_SCR_MOUSE
-                    ? ui_hold_either(&state->hold, &state->chord.hold)
-                    : state->hold;
+        UiHold hold = ui_hold_either(&state->hold, &state->chord.hold);
         int hold_pm = 0;
         if (hold_back) {
             bool hold_exit = false;
@@ -1603,9 +1616,7 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
                 break;
             }
         }
-        const char *hold_hint = state->scr == INPUT_SCR_KEYBOARD ? KBD_HOLD_HINT
-                              : state->scr == INPUT_SCR_MOUSE    ? mou_hold_hint()
-                                                                 : PAD_HOLD_HINT;
+        const char *hold_hint = hold_back ? exit_hint(hold_back) : "";
 
         /* A hold that ended with no event this tester shows — the mouse
          * tester's exit keys are read unshown — still has to take its bar
