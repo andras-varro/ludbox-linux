@@ -344,7 +344,7 @@ step "23b/40" "coffee_run"
 $CC "${WARN[@]}" -O2 coffee_run/coffee_run.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/coffee_run -lm "${AUDIO_LIBS[@]}"
 
 step "24/40" "samegame"
-$CC "${WARN[@]}" -O2 samegame/samegame.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 samegame/samegame.c samegame/samegame_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/samegame -lm "${AUDIO_LIBS[@]}"
 
 step "25/40" "frogger"
 $CC "${WARN[@]}" -O2 frogger/frogger.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/frogger -lm "${AUDIO_LIBS[@]}"
