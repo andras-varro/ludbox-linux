@@ -242,7 +242,7 @@ void in_poll(void)
                     if (menu_on || rk == 293 || (rk == 27 && !in_computer)) {
                         if (down && menu_on) {
                             int ev = rk == 273 ? MEV_UP : rk == 274 ? MEV_DOWN : rk == 276 ? MEV_LEFT : rk == 275 ? MEV_RIGHT :
-                                     rk == 13 || rk == 271 ? MEV_OK : rk == 27 || rk == 293 ? MEV_BACK : 0;
+                                     rk == 13 || rk == 271 ? MEV_OK : rk == 27 || rk == 293 || rk == 8 ? MEV_BACK : 0;
                             if (ev) mq_push(ev);
                         } else if (down) menu_req = true;
                         continue;

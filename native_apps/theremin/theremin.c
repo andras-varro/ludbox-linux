@@ -13,7 +13,7 @@
  *   Touch up    → sound fades out and stops
  *
  *   A frequency bar below the pad shows the current pitch.
- *   Twinkling stars in the margins.  Exit button top-right.
+ *   Static stars in the margins.  Back arrow top-left (Select / Start / B also leave).
  *
  * Run on device:
  *   /opt/games/theremin /dev/fb0 /dev/input/touchscreen0
@@ -44,6 +44,7 @@
 #include "../common/common.h"
 #include "../common/logger.h"
 #include "../common/top_bar.h"
+#include "../common/gamepad.h"
 
 static Logger logger;
 
@@ -120,17 +121,17 @@ static bool in_pad(int x, int y)
 
 /* ── draw routines ───────────────────────────────────────────────────────── */
 
-static void draw_stars(Framebuffer *fb, uint32_t t)
+static void draw_stars(Framebuffer *fb)
 {
-    /* Twinkling dots in the side margins — positions scale with screen size */
+    /* Static dots in the side margins (no twinkle: the screen is redrawn only
+     * on change) — positions scale with screen size; none under the bar rows. */
     int w = (int)fb->width, h = (int)fb->height;
     int sx[] = { 15,    w-50, 25,    w-30, 10,    w-20, 18,    w-40, 12,    w-25 };
     int sy[] = { h*50/480,  h*50/480,  h*150/480, h*120/480, h*260/480,
                  h*200/480, h*380/480, h*350/480, h*440/480, h*430/480 };
     for (int i = 0; i < 10; i++) {
-        uint32_t tt = t / 400 + i * 137;
-        int bright = 80 + (int)(sinf((float)tt * 0.7f) * 60.0f);
-        if (bright < 20) bright = 20;
+        if (sy[i] <= TOP_BAR_BOTTOM) continue;
+        int bright = 50 + (i * 37) % 80;
         uint32_t c = RGB(bright, bright, bright);
         fb_draw_pixel(fb, sx[i],     sy[i],     c);
         fb_draw_pixel(fb, sx[i]+1,   sy[i],     c);
@@ -259,10 +260,13 @@ int main(int argc, char *argv[])
     }
     touch_set_screen_size(&touch, screen_base_width, screen_base_height);
 
+    GamepadManager gp;
+    gamepad_init(&gp);
+
     Audio audio;
     if (audio_init(&audio) != 0) {
         LOG_ERROR(&logger, "Cannot open audio");
-        touch_close(&touch); fb_close(&fb); return 1;
+        gamepad_close(&gp); touch_close(&touch); fb_close(&fb); return 1;
     }
     /* Audio.logger is gone: it was never read.  Streaming diagnostics go to
      * stderr from audio.c. */
@@ -271,10 +275,11 @@ int main(int argc, char *argv[])
     TopBar bar;
     top_bar_init(&bar, true, false);
     bar.title = "THEREMIN";
-    bar.title_color = RGB(255, 200, 80);
-    bar.title_scale = 3;
 
     TapState tap      = { 0 };
+    TapState drawn    = { 0 };      /* what the panel shows */
+    bool dirty         = true;      /* something visible changed: redraw + swap */
+    int  drawn_press   = TB_NONE;
     bool was_playing   = false;
     int  last_log_freq = 0;         /* for throttled debug output */
 
@@ -285,9 +290,18 @@ int main(int argc, char *argv[])
         TouchState s   = touch_get_state(&touch);
         uint32_t   now = get_time_ms();
 
+        /* ── pad / keyboard: Select/Backspace, Start/Esc, pad B leave like the arrow ── */
+        InputState in;
+        gamepad_poll(&gp, &in, 0, 0, false);
+        gamepad_tick(&gp, now);
+        if (in.buttons[BTN_ID_BACK].pressed || in.buttons[BTN_ID_PAUSE].pressed ||
+            in.buttons[BTN_ID_CANCEL].pressed)
+            running = false;
+
         /* ── back arrow (a press and release on it leave) ── */
         if (top_bar_touch(&bar, &s) == TB_BACK)
             running = false;
+        if ((int)bar.press != drawn_press) dirty = true;
 
         /* ── theremin logic ── */
         if (s.held && in_pad(s.x, s.y)) {
@@ -331,15 +345,27 @@ int main(int argc, char *argv[])
             tap.active = false;
         }
 
-        /* ── render ── */
-        fb_clear(&fb, RGB(8, 8, 18));
-        draw_stars(&fb, now);
-        draw_header(&fb);
-        draw_pad(&fb, &tap);
-        draw_freq_bar(&fb, &tap);
-        draw_info(&fb, &tap);
-        top_bar_draw(&fb, &bar);
-        fb_swap(&fb);
+        /* ── render: only when something visible changed ── */
+        if (tap.active != drawn.active ||
+            (tap.active && (tap.x != drawn.x || tap.y != drawn.y || tap.freq != drawn.freq)))
+            dirty = true;
+
+        bool tick = top_bar_tick(&bar, now);    /* 1 Hz: clock / CPU text changed */
+        if (dirty) {
+            fb_clear(&fb, RGB(8, 8, 18));
+            draw_stars(&fb);
+            draw_header(&fb);
+            draw_pad(&fb, &tap);
+            draw_freq_bar(&fb, &tap);
+            draw_info(&fb, &tap);
+            top_bar_draw(&fb, &bar);
+            fb_swap(&fb);
+            drawn = tap;
+            drawn_press = (int)bar.press;
+            dirty = false;
+        } else if (tick && !top_bar_info_present(&fb, &bar, NULL)) {
+            dirty = true;                       /* a full frame is needed: next pass */
+        }
 
         /* ⚠️ Service the continuous stream every frame, including after the finger
          * lifts.  audio_stream_stop() appends its 20 ms fade and leaves the stream
@@ -352,11 +378,17 @@ int main(int argc, char *argv[])
             audio_pump(&audio);
 
         /* Frame pacing.  Every path MUST sleep, to yield CPU and to keep the hardware
-         * watchdog fed.  ⚠️ audio_pump_active() is what decides, not was_playing: it
-         * is unconditionally true while the continuous stream is open, and the idle
-         * 16 ms is longer than the stream's service ceiling, so a lift that dropped
-         * this loop to idle would starve the device while the tail is still sounding. */
-        usleep((was_playing || audio_pump_active(&audio)) ? 1000 : 16000);
+         * watchdog fed.  The open stream must be serviced at least every
+         * audio_cont_service_interval_us() (measured ~55 ms on the RW20, and the
+         * function is the authority), so the idle wait is 10 ms, clamped to a third
+         * of that ceiling if the device reports less: well inside it, and ~100
+         * passes/s of a loop that now draws nothing.  While playing, 4 ms (~250
+         * passes/s) keeps the pitch following the finger and the chunks fed without
+         * the 1 kHz spin of a 1 ms wait. */
+        long idle_us = 10000;
+        long ceil_us = audio_cont_service_interval_us(&audio);
+        if (ceil_us > 0 && ceil_us / 3 < idle_us) idle_us = ceil_us / 3 > 2000 ? ceil_us / 3 : 2000;
+        usleep(was_playing ? 4000 : idle_us);
     }
 
     /* Clean shutdown */
@@ -365,6 +397,7 @@ int main(int argc, char *argv[])
 
     fb_fade_out(&fb);
     audio_close(&audio);
+    gamepad_close(&gp);
     touch_close(&touch);
     fb_close(&fb);
     logger_close(&logger);
