@@ -87,14 +87,23 @@ int draw_info_row_at(Framebuffer *fb, int y, const char *label,
 /* The first line of a file, newline stripped; 0, or -1 with buf empty. */
 int read_file_line(const char *path, char *buf, size_t len);
 
-/* A full-screen tester's frame: title, status, optional progress (-1 = none),
- * and how to leave (touch only where there is a touchscreen).  Swaps the framebuffer itself. */
+/* A full-screen tester's frame: the test bar (back arrow, title), status, optional progress (-1 = none),
+ * and how to leave.  Swaps the framebuffer itself. */
 void draw_test_screen(Framebuffer *fb, const char *title,
                       const char *status, int progress);
 
-/* One poll; true on a press, with its position — or on any key cp_key_step() reads (Esc, Enter, a
- * pad button), with x = y = -1, so every full-screen test that waits
- * on it also leaves by keyboard. */
+/* The bar every full-screen test shows (back arrow + the test's name), drawn into fb without a swap.
+ * test_bar_back_step() takes one touch sample and is true when a press AND its release both land on
+ * the arrow; it needs a test_bar_draw() first (draw_test_screen does it). */
+void test_bar_draw(Framebuffer *fb, const char *title);
+bool test_bar_back_step(bool pressed, bool released, int x, int y);
+bool test_bar_contains(int x, int y);   /* y inside the bar's rows: a tester that advances on a tap must not on a press here */
+/* A tester's footer line centred at row y (no swap); paged = it has pages (tap/Right next, Left previous). */
+void test_footer_draw(Framebuffer *fb, int y, bool paged);
+
+/* One poll: "does the operator want out of this test".  True when a press and its release land on the
+ * test bar's back arrow, or on cp_key_back()'s keys (Esc, pad B, Select, Start).  Any other tap, Enter,
+ * A, Space and the arrows do NOT leave.  *x and *y are -1 (kept for the callers' signature). */
 bool check_touch(TouchInput *touch, int *x, int *y);
 
 /* One pad-layer poll: true when Esc/Backspace, pad B or Start/Select was just pressed.

@@ -94,8 +94,9 @@ write it down in.**
 — do not trust a line count you are carrying from an earlier session, measure it). Answering "where is
 X / which call sites do Y / does this pattern hold across all the games" by reading files into the
 main context burns the budget the actual edit and its verification need. Spin up subagents for that —
-one per independent question, in parallel — and keep only their conclusions. Do the edits, the build and
-the on-device verification in the main thread.
+one per independent question, in parallel — and keep only their conclusions. Workers do the execution too
+(edits, build, deploy, on-device verification, gates); the main agent designs, briefs and validates.
+Exceptions: a small edit to a file already loaded, or a briefing about as large as the work.
 
 **A recorded cause and a prescribed fix are both hypotheses.** `open, confirmed` in
 `IMPROVEMENT_PLAN.md` means the *symptom* reproduced — nothing more. The cause written beside it and the

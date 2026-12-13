@@ -132,7 +132,7 @@ typedef struct {
 static InputPageState input_state;
 
 static Button input_btn_ktest, input_btn_mtest, input_btn_gtest;
-static Button input_btn_kback, input_btn_mback, input_btn_gback;
+/* The three testers carry no BACK button of their own: the shared bar (test_bar_draw) has the arrow. */
 static Button input_btn_multitouch;
 static Button input_btn_rtap;
 static bool   rtap_on;      /* the saved setting, mirrored for the button colour */
@@ -787,12 +787,6 @@ static void input_page_layout(void) {
             count_y[i] = r[i].y + INPUT_BTN_H + 8;
         }
     }
-    button_init_full(&input_btn_kback, SCREEN_SAFE_LEFT+10, SCREEN_SAFE_TOP+8,
-                     90, 40, "< BACK", BTN_COLOR_WARNING, COLOR_WHITE, RGB(255,200,0), 2);
-    button_init_full(&input_btn_mback, SCREEN_SAFE_LEFT+10, SCREEN_SAFE_TOP+8,
-                     90, 40, "< BACK", BTN_COLOR_WARNING, COLOR_WHITE, RGB(255,200,0), 2);
-    button_init_full(&input_btn_gback, SCREEN_SAFE_LEFT+10, SCREEN_SAFE_TOP+8,
-                     90, 40, "< BACK", BTN_COLOR_WARNING, COLOR_WHITE, RGB(255,200,0), 2);
 
     /* PLAYERS under the testers: two columns where the content is landscape
      * wide (four full-width rows would end ~20 px past a 375 px CONTENT_H),
@@ -919,31 +913,36 @@ static void input_page_draw(Framebuffer *fb) {
  * Start, and the mouse tester, which shows every
  * button, also takes LEFT+RIGHT held together (ui_chord_button()) on the same
  * timer and bar.  The static screen carries a one-line
- * hint under the title; while the key is held, this band — right of the BACK
- * button, down to just above the tester's info line, inside SCREEN_SAFE_* —
+ * hint under the bar; while the key is held, this band — the row under the shared
+ * bar, down to just above the tester's info line, inside SCREEN_SAFE_* —
  * shows the hint and a bar filling over the hold, and is the ONLY part of the
  * screen repainted while it fills (fb_swap_rect()). */
 #define HOLD_BAR_H 10
-static UiRect hold_band(const Button *back) {
+#define HOLD_BAND_H 28
+/* How far the tester content below the title moves down for the bar: the old layout put it at SAFE_TOP+44 and
+ * under (beside a 40 px BACK button), the bar plus the hint band now take TOP_BAR_BOTTOM+30. */
+#define IT_SHIFT (TOP_BAR_BOTTOM - SCREEN_SAFE_TOP - 12)
+static UiRect hold_band(void) {
     UiRect r;
-    r.x = back->x + back->width + 10;
-    r.y = SCREEN_SAFE_TOP + 8;
+    r.x = SCREEN_SAFE_LEFT + 10;
+    r.y = TOP_BAR_BOTTOM + 2;   /* the row under the shared bar and its rule */
     r.w = SCREEN_SAFE_RIGHT - 10 - r.x;
-    r.h = 36;            /* ends at SAFE_TOP+43; the info line starts at +44 */
+    r.h = HOLD_BAND_H;
     return r;
 }
 
 static void draw_hold_hint(Framebuffer *fb, const char *hint) {
-    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+40, hint,
+    UiRect r = hold_band();
+    text_draw_centered(fb, r.x + r.w/2, r.y + 6, hint,
                        INPUT_COLOR_DIM, 1);
 }
 
-static void draw_hold_band(Framebuffer *fb, const Button *back, const char *hint,
+static void draw_hold_band(Framebuffer *fb, const char *hint,
                            int permille) {
-    UiRect r = hold_band(back);
+    UiRect r = hold_band();
     if (r.w < 40) return;
     fb_fill_rect(fb, r.x, r.y, r.w, r.h, COLOR_BG);
-    text_draw_centered(fb, r.x + r.w/2, r.y + 10, hint, COLOR_WHITE, 1);
+    text_draw_centered(fb, r.x + r.w/2, r.y + 6, hint, COLOR_WHITE, 1);
     int bw = r.w - 40, bx = r.x + 20, by = r.y + r.h - HOLD_BAR_H - 6;
     fb_fill_rect(fb, bx, by, bw, HOLD_BAR_H, INPUT_COLOR_TRIG_BG);
     int fw = permille * bw / 1000;     /* library divide, not idiv */
@@ -952,8 +951,8 @@ static void draw_hold_band(Framebuffer *fb, const Button *back, const char *hint
 }
 
 /* The filled width draw_hold_band() would paint: what decides a repaint. */
-static int hold_fill_px(const Button *back, int permille) {
-    UiRect r = hold_band(back);
+static int hold_fill_px(int permille) {
+    UiRect r = hold_band();
     return r.w < 40 ? 0 : permille * (r.w - 40) / 1000;
 }
 
@@ -961,9 +960,9 @@ static int hold_fill_px(const Button *back, int permille) {
 #define EXIT_HINT_SHORT "HOLD ESC, SELECT/START OR L+R TO EXIT"
 
 /* The one exit hint of every tester: the long form wherever it fits both the
- * band right of BACK and the line under the title, else the short form. */
-static const char *exit_hint(const Button *back) {
-    UiRect r = hold_band(back);
+ * band under the bar and the line under it, else the short form. */
+static const char *exit_hint(void) {
+    UiRect r = hold_band();
     int w = text_measure_width(EXIT_HINT_LONG, 1);
     return (w <= r.w - 8 && w <= SCREEN_SAFE_WIDTH - 8) ? EXIT_HINT_LONG
                                                         : EXIT_HINT_SHORT;
@@ -972,10 +971,8 @@ static const char *exit_hint(const Button *back) {
 /* ── Draw: Keyboard fullscreen ──────────────────────────────────────── */
 static void draw_kbd_test(Framebuffer *fb, InputPageState *s) {
     fb_clear(fb, COLOR_BG);
-    button_draw(fb, &input_btn_kback);
-    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
-                       "KEYBOARD TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, exit_hint(&input_btn_kback));
+    test_bar_draw(fb, "KEYBOARD TEST");   /* the shared bar: the back arrow and the tester's name */
+    draw_hold_hint(fb, exit_hint());
     char inf[96];
     if (s->kbd.last_code>0 && s->last_dev>=0)
         snprintf(inf,sizeof(inf),"LAST KEY: %s (CODE %d) - EVENT%d", s->kbd.last_name,
@@ -983,9 +980,9 @@ static void draw_kbd_test(Framebuffer *fb, InputPageState *s) {
     else if (s->kbd.last_code>0)
         snprintf(inf,sizeof(inf),"LAST KEY: %s (CODE %d)", s->kbd.last_name, s->kbd.last_code);
     else snprintf(inf,sizeof(inf),"PRESS ANY KEY ON ANY KEYBOARD");
-    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+52, inf, COLOR_CYAN, 2);
+    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+52+IT_SHIFT, inf, COLOR_CYAN, 2);
 
-    int kx=SCREEN_SAFE_LEFT+20, ky=SCREEN_SAFE_TOP+72, hu=26, kh=32, g=2;
+    int kx=SCREEN_SAFE_LEFT+20, ky=SCREEN_SAFE_TOP+72+IT_SHIFT, hu=26, kh=32, g=2;
     for (int i=0; input_kblayout[i].code>=0; i++) {
         const LKey *k=&input_kblayout[i];
         int x=kx+k->col*hu, y=ky+k->row*(kh+g), w=k->w*hu-g;
@@ -1020,12 +1017,10 @@ static void draw_kbd_test(Framebuffer *fb, InputPageState *s) {
 /* ── Draw: Mouse fullscreen ─────────────────────────────────────────── */
 static void draw_mou_test(Framebuffer *fb, InputPageState *s) {
     fb_clear(fb, COLOR_BG);
-    button_draw(fb, &input_btn_mback);
-    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
-                       "MOUSE TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, exit_hint(&input_btn_mback));
+    test_bar_draw(fb, "MOUSE TEST");   /* the shared bar: the back arrow and the tester's name */
+    draw_hold_hint(fb, exit_hint());
     int sw=screen_base_width, sh=screen_base_height;
-    int ax=SCREEN_SAFE_LEFT+20, ay=SCREEN_SAFE_TOP+55, aw=sw-240, ah=sh-ay-20;
+    int ax=SCREEN_SAFE_LEFT+20, ay=SCREEN_SAFE_TOP+55+IT_SHIFT, aw=sw-240, ah=sh-ay-20;
     fb_fill_rounded_rect(fb,ax,ay,aw,ah,6,RGB(15,15,25));
     fb_draw_rounded_rect(fb,ax,ay,aw,ah,6,INPUT_COLOR_PANEL_BD);
     for(int gx=ax+50;gx<ax+aw;gx+=50) fb_draw_line(fb,gx,ay+1,gx,ay+ah-2,RGB(25,25,35));
@@ -1113,18 +1108,16 @@ static void input_draw_dpad(Framebuffer *fb, int cx, int cy, int sz, int dx, int
 /* ── Draw: Gamepad fullscreen ───────────────────────────────────────── */
 static void draw_pad_test(Framebuffer *fb, InputPageState *s) {
     fb_clear(fb, COLOR_BG);
-    button_draw(fb, &input_btn_gback);
-    text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+22,
-                       "GAMEPAD TEST", COLOR_WHITE, 3);
-    draw_hold_hint(fb, exit_hint(&input_btn_gback));
+    test_bar_draw(fb, "GAMEPAD TEST");   /* the shared bar: the back arrow and the tester's name */
+    draw_hold_hint(fb, exit_hint());
     if (s->last_dev>=0 && s->last_dev<s->dev_cnt) {
         char who[DEV_NAME_LEN+64], tn[256];
         input_dev_label(&s->devs[s->last_dev], who, sizeof(who));
         text_truncate(tn, sizeof(tn), who, SCREEN_SAFE_WIDTH-20, 2);
-        text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+52, tn, COLOR_CYAN, 2);
+        text_draw_centered(fb, screen_base_width/2, SCREEN_SAFE_TOP+52+IT_SHIFT, tn, COLOR_CYAN, 2);
     }
     int sw=screen_base_width, sr=55;
-    int lcx=SCREEN_SAFE_LEFT+30+sr, lcy=SCREEN_SAFE_TOP+80+sr;
+    int lcx=SCREEN_SAFE_LEFT+30+sr, lcy=SCREEN_SAFE_TOP+80+IT_SHIFT+sr;
     input_draw_stick(fb,lcx,lcy,sr,s->pad.lx,s->pad.ly,"LEFT STICK");
     input_draw_dpad(fb,lcx,lcy+sr+70,70,s->pad.dx,s->pad.dy);
     int rcx=sw-SCREEN_SAFE_LEFT-30-sr;
@@ -1133,7 +1126,7 @@ static void draw_pad_test(Framebuffer *fb, InputPageState *s) {
     int bcnt=s->pad.btn_cnt<1?8:s->pad.btn_cnt;
     if(bcnt>16) bcnt=16;
     int cols=4, bsz=28, bgap=6;
-    int bax=lcx+sr+40, bay=SCREEN_SAFE_TOP+75;
+    int bax=lcx+sr+40, bay=SCREEN_SAFE_TOP+75+IT_SHIFT;
     for(int i=0;i<bcnt;i++) {
         int col=i%cols, row=i/cols;
         int bx=bax+col*(bsz+bgap)+bsz/2;
@@ -1317,8 +1310,6 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
 
 /* ── Full-screen: the multi-touch test ──────────────────────────────────── */
 
-/* The band along the top edge whose right-hand 100 px is the exit tap. */
-#define MT_EXIT_H 36
 
 /* Multi-touch: one dot per MT slot, read straight off the evdev fd because
  * TouchInput tracks a single pointer. Slots arrive only from a driver that
@@ -1438,8 +1429,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
             char hdr[96]; snprintf(hdr, sizeof(hdr),
                 "Multi-touch  |  MT slots: %s  |  max fingers: %d  |  Calib: %s",
                 seen_mt ? "yes" : "none yet", max_fingers, calib_ok ? "ON" : "OFF");
-            fb_draw_text(fb, 4, 2, hdr, COLOR_WHITE, 1);
-            fb_draw_text(fb, fb->width - 160, 2, "[EXIT: top-right / Esc / B]", RGB(180,80,80), 1);
+            fb_draw_text(fb, 4, TOP_BAR_BOTTOM + 4, hdr, COLOR_WHITE, 1);
             for (int i = 0; i < MT_SLOTS; i++) {
                 if (!on[i]) continue;
                 int x = rx[i], y = ry[i];
@@ -1447,7 +1437,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 fb_fill_circle(fb, x, y, 28, slot_col[i]);
                 char lbl[48]; snprintf(lbl, sizeof(lbl), "slot %d raw(%d,%d) scr(%d,%d)",
                                        i, rx[i], ry[i], x, y);
-                fb_draw_text(fb, 4, 16 + 12 * i, lbl, slot_col[i], 1);
+                fb_draw_text(fb, 4, TOP_BAR_BOTTOM + 18 + 12 * i, lbl, slot_col[i], 1);
             }
             if (prim) {
                 /* the red LIN crosshair beside the calibrated dot */
@@ -1459,14 +1449,16 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
             if (have_sample) {
                 char rb[64];
                 snprintf(rb, sizeof(rb), "RAW %4d,%4d", last_raw_x, last_raw_y);
-                fb_draw_text(fb, W / 2 - 150, 48, rb, COLOR_WHITE, 2);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 30, rb, COLOR_WHITE, 2);
                 snprintf(rb, sizeof(rb), "CAL %4d,%4d", last_cal_x, last_cal_y);
-                fb_draw_text(fb, W / 2 - 150, 72, rb, COLOR_CYAN, 2);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 54, rb, COLOR_CYAN, 2);
                 snprintf(rb, sizeof(rb), "LIN %4d,%4d", last_est_x, last_est_y);
-                fb_draw_text(fb, W / 2 + 20, 72, rb, COLOR_RED, 2);
+                fb_draw_text(fb, W / 2 + 20, TOP_BAR_BOTTOM + 54, rb, COLOR_RED, 2);
                 snprintf(rb, sizeof(rb), "samples:%d", trail_n);
-                fb_draw_text(fb, W / 2 - 150, 96, rb, COLOR_GRAY, 1);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 78, rb, COLOR_GRAY, 1);
             }
+            test_footer_draw(fb, H - 26, false);   /* clear of the grid labels at H-10 */
+            test_bar_draw(fb, "MULTI-TOUCH");   /* the back arrow; Esc / B also leave */
             fb_swap(fb);
         }
 
@@ -1490,10 +1482,10 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 }
             } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
                 held = ev.value != 0;
-                if (ev.value == 1) {
+                if (ev.value == 1 || ev.value == 0) {
                     int x = lx, y = ly;
                     touch_map_raw(touch, &x, &y);
-                    if (x > (int)fb->width - 100 && y < MT_EXIT_H) running = false;
+                    if (test_bar_back_step(ev.value == 1, ev.value == 0, x, y)) running = false;
                 }
             }
             if (poll(&pfd, 1, 0) <= 0) break;
@@ -1541,7 +1533,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
 
 /* ── Full-screen: the testers ───────────────────────────────────────────── */
 
-/* After input() returned CP_PAGE_FULLSCREEN.  Runs until the tester's BACK, a
+/* After input() returned CP_PAGE_FULLSCREEN.  Runs until the bar's back arrow, a
  * held exit key (Esc; a pad's Select or Start) or LEFT and RIGHT held together
  * (every tester), for UI_HOLD_EXIT_MS (or
  * a signal asking the panel to quit), then closes every node it opened: its
@@ -1600,10 +1592,8 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
          * the same three triggers on one timer: Esc, a pad's Select or Start,
          * and the mouse's LEFT+RIGHT chord. */
         input_proc_exit_keys(state);
-        const Button *hold_back = state->scr == INPUT_SCR_KEYBOARD ? &input_btn_kback
-                                : state->scr == INPUT_SCR_GAMEPAD  ? &input_btn_gback
-                                : state->scr == INPUT_SCR_MOUSE    ? &input_btn_mback
-                                : NULL;
+        const bool hold_back = state->scr == INPUT_SCR_KEYBOARD || state->scr == INPUT_SCR_GAMEPAD ||
+                               state->scr == INPUT_SCR_MOUSE;
         UiHold hold = ui_hold_either(&state->hold, &state->chord.hold);
         int hold_pm = 0;
         if (hold_back) {
@@ -1616,7 +1606,7 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
                 break;
             }
         }
-        const char *hold_hint = hold_back ? exit_hint(hold_back) : "";
+        const char *hold_hint = hold_back ? exit_hint() : "";
 
         /* A hold that ended with no event this tester shows — the mouse
          * tester's exit keys are read unshown — still has to take its bar
@@ -1624,12 +1614,12 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
         if (hold_back && !hold.down && hold_px >= 0) dirty = true;
 
         if (!dirty && hold_back && hold.down &&
-            hold_fill_px(hold_back, hold_pm) != hold_px) {
+            hold_fill_px(hold_pm) != hold_px) {
             /* The bar alone moved: repaint and present only its band. */
-            draw_hold_band(fb, hold_back, hold_hint, hold_pm);
-            UiRect b = hold_band(hold_back);
+            draw_hold_band(fb, hold_hint, hold_pm);
+            UiRect b = hold_band();
             fb_swap_rect(fb, b.x, b.y, b.w, b.h);
-            hold_px = hold_fill_px(hold_back, hold_pm);
+            hold_px = hold_fill_px(hold_pm);
         }
 
         if (dirty) {
@@ -1644,8 +1634,8 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
             }
             hold_px = -1;
             if (hold_back && hold.down) {   /* a full frame mid-hold keeps the bar */
-                draw_hold_band(fb, hold_back, hold_hint, hold_pm);
-                hold_px = hold_fill_px(hold_back, hold_pm);
+                draw_hold_band(fb, hold_hint, hold_pm);
+                hold_px = hold_fill_px(hold_pm);
             }
             fb_swap(fb);
             dirty = false;
@@ -1655,28 +1645,12 @@ static void input_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
 
         touch_poll(touch);
         TouchState ts = touch_get_state(touch);
-        int tx = ts.x, ty = ts.y;
-        bool touching = ts.pressed || ts.held;
-
-        switch (state->scr) {
-        case INPUT_SCR_KEYBOARD:
-            if (button_update(&input_btn_kback, tx, ty, touching, now)) {
+        /* Touch leaves by the bar's arrow only (press and release both on it); keys still follow the hold rule above. */
+        if (state->scr == INPUT_SCR_KEYBOARD || state->scr == INPUT_SCR_MOUSE || state->scr == INPUT_SCR_GAMEPAD) {
+            if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) {
                 input_close(state); state->scr = INPUT_SCR_MAIN;
             }
-            break;
-        case INPUT_SCR_MOUSE:
-            if (button_update(&input_btn_mback, tx, ty, touching, now)) {
-                input_close(state); state->scr = INPUT_SCR_MAIN;
-            }
-            break;
-        case INPUT_SCR_GAMEPAD:
-            if (button_update(&input_btn_gback, tx, ty, touching, now)) {
-                input_close(state); state->scr = INPUT_SCR_MAIN;
-            }
-            break;
-        default: break;
         }
-
         /* Read into a local so the || cannot short-circuit past the clear. */
         bool btn_look = button_take_dirty();
         if (ts.pressed || ts.released || btn_look) dirty = true;

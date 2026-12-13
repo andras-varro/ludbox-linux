@@ -990,10 +990,46 @@ int read_file_line(const char *path, char *buf, size_t len) {
  * cp_ui.h for the pages' test routines)
  * â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
+/* The one bar every full-screen test shows: back arrow and the test's name.
+ * Static, so a press on the arrow in one poll is still pending at its release
+ * in a later one (the test redraws between them). */
+static TopBar test_bar;
+static bool   test_bar_ready;
+
+void test_bar_draw(Framebuffer *fb, const char *title) {
+    if (!test_bar_ready) { top_bar_init(&test_bar, true, false); test_bar_ready = true; }
+    test_bar.title = title;
+    test_bar.title_color = COLOR_WHITE;
+    test_bar.title_scale = 3;
+    test_bar.title_cut = false;
+    top_bar_draw(fb, &test_bar);   /* also lays the bar out for test_bar_back_step */
+}
+
+bool test_bar_contains(int x, int y) {
+    return test_bar_ready && y >= test_bar.L.top && y < test_bar.L.bottom;
+}
+
+bool test_bar_back_step(bool pressed, bool released, int x, int y) {
+    if (!test_bar_ready) return false;
+    return top_bar_press_step(&test_bar.press, &test_bar.L, pressed, released, x, y) == TB_BACK;
+}
+
+/* The one-line footer of a full-screen tester, centred at row y (small text, grey; no swap).  paged
+ * = a tester with pages (tap or Right: next, Left: previous); otherwise only the way out is named.
+ * The back arrow is named only when there is a touch device, as draw_test_screen does. */
+void test_footer_draw(Framebuffer *fb, int y, bool paged) {
+    bool t = cp_caps().touch;
+    const char *s = paged
+        ? (t ? "TAP OR RIGHT: NEXT   LEFT: PREVIOUS   BACK ARROW, ESC OR B: RETURN"
+             : "RIGHT: NEXT   LEFT: PREVIOUS   ESC OR B: RETURN")
+        : (t ? "BACK ARROW, ESC OR B: RETURN" : "ESC OR B: RETURN");
+    text_draw_centered(fb, fb->width / 2, y, s, RGB(140,140,140), 1);
+}
+
 void draw_test_screen(Framebuffer *fb, const char *title,
                       const char *status, int progress) {
     fb_clear(fb, COLOR_BLACK);
-    text_draw_centered(fb, fb->width / 2, 50, title, COLOR_WHITE, 3);
+    test_bar_draw(fb, title);
     if (status) text_draw_centered(fb, fb->width / 2, 150, status, COLOR_CYAN, 2);
     if (progress >= 0) {
         int bw = (fb->width < 600) ? ((int)fb->width - 40) : 600;
@@ -1004,18 +1040,18 @@ void draw_test_screen(Framebuffer *fb, const char *title,
         text_draw_centered(fb, fb->width / 2, by + 20, p, COLOR_WHITE, 2);
     }
     text_draw_centered(fb, fb->width / 2, fb->height - 80,
-                       cp_caps().touch ? "TOUCH OR ESC TO RETURN" : "ENTER OR ESC TO RETURN",
+                       cp_caps().touch ? "BACK ARROW, ESC OR B TO RETURN" : "ESC OR B TO RETURN",
                        RGB(136,136,136), 2);
     fb_swap(fb);
 }
 
 bool check_touch(TouchInput *touch, int *x, int *y) {
+    *x = *y = -1;
     if (touch_poll(touch) > 0) {
         TouchState ts = touch_get_state(touch);
-        if (ts.pressed) { *x = ts.x; *y = ts.y; return true; }
+        if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) return true;
     }
-    if (cp_key_step() != CP_KEY_NONE) { *x = *y = -1; return true; }   /* Enter/A too: the hint names it */
-    return false;
+    return cp_key_step() == CP_KEY_BACK;   /* Esc, pad B, Select, Start; Enter/A/arrows no longer leave */
 }
 
 static void rebuild_ui(AppState *state);
