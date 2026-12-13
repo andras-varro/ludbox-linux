@@ -175,13 +175,6 @@ its level-5 problem is open on the level number, not on the mechanism. A pause-d
 Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
 with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
 
-### C22. Save and resume a round in the native games — open, operator-approved 2026-12-13
-
-Leaving a native game mid-round loses the round. **Agreed:** a game saves its current round on exit (or on a pause EXIT) and
-the start menu offers **RESUME** next time; the menu is the shared `common/start_menu.c`. Which games, and the saved-state format,
-are not designed yet: a design note, approved by the operator, comes first. **Done when** the design note is approved and at least
-one game resumes a saved round on the device.
-
 ---
 
 ## Out of Scope
