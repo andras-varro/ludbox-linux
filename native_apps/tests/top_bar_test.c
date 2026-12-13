@@ -592,6 +592,72 @@ int main(void) {
         CHECK(px_l[(t.drawn.top + t.drawn.h / 2) * 800 + t.drawn.mark[3].x + 3] == COLOR_WHITE, "L: mark 3 drew its rectangle");
     }
 
+    /* M — the CPU chip is drawn as a chip: a square body in the load colour, four legs a side
+     * that are NOT the load colour (metal), a pin-1 dot in the body's top-left corner clear of
+     * the number, and every pixel inside its span and the bar at every UI scale (the tightest
+     * is 125 %, where text scale rounds up to 3 and the bar is 55 rows). */
+    {
+        static uint32_t px_m[800 * 480];
+        static Framebuffer fm;
+        fm.back_buffer = px_m; fm.buffer = NULL;
+        fm.width = 800; fm.height = 480; fm.bytes_per_pixel = 4; fm.double_buffering = true;
+        const uint32_t SENT = 0x00123456, GREEN = RGB(70, 190, 90), INK = RGB(15, 15, 25);
+        TopBar c;
+        tinit(&c, true, true);
+        c.cpu_on = true; c.cpu_seeded = true; c.cpu_pct = 42; c.cpu_s256 = 10 * 256;   /* green band */
+        static const int scales[] = { 100, 112, 125, 150, 175, 200, 250 };
+        for (size_t k = 0; k < sizeof(scales) / sizeof(scales[0]); k++) {
+            fb_ui_scale_test_override(scales[k]);
+            for (int i = 0; i < 800 * 480; i++) px_m[i] = SENT;
+            int top = 40, h = TOP_BAR_MIN_H;
+            TbSpan s = { 100, top_bar_cpu_chip_w() };
+            top_bar_draw_cpu(&fm, &c, s, top, h);
+            int out = 0, drawn = 0, gx0 = 800, gx1 = -1, gy0 = 480, gy1 = -1;
+            for (int y = 0; y < 480; y++)
+                for (int x = 0; x < 800; x++) {
+                    uint32_t p = px_m[y * 800 + x];
+                    if (p == SENT) continue;
+                    drawn++;
+                    if (x < s.x || x >= s.x + s.w || y < top || y >= top + h) out++;
+                    if (p == GREEN) {
+                        if (x < gx0) gx0 = x;
+                        if (x > gx1) gx1 = x;
+                        if (y < gy0) gy0 = y;
+                        if (y > gy1) gy1 = y;
+                    }
+                }
+            CHECK(drawn > 0 && out == 0, "M: scale %d: %d of %d chip pixels outside span %d+%d x bar %d+%d",
+                  scales[k], out, drawn, s.x, s.w, top, h);
+            int bw = gx1 - gx0 + 1, bh = gy1 - gy0 + 1;
+            CHECK(bw == bh, "M: scale %d: body %dx%d is not square", scales[k], bw, bh);
+            /* legs: runs of drawn pixels just outside each side of the body */
+            int runs[4] = { 0, 0, 0, 0 }, metal_ok = 1;
+            for (int side = 0; side < 4; side++) {
+                bool prev = false;
+                int n = side < 2 ? bh : bw;
+                for (int i = 0; i < n; i++) {
+                    int x = side == 0 ? gx0 - 1 : side == 1 ? gx1 + 1 : gx0 + i;
+                    int y = side == 2 ? gy0 - 1 : side == 3 ? gy1 + 1 : gy0 + i;
+                    uint32_t p = px_m[y * 800 + x];
+                    bool on = p != SENT;
+                    if (on && p == GREEN) metal_ok = 0;
+                    if (on && !prev) runs[side]++;
+                    prev = on;
+                }
+            }
+            CHECK(runs[0] == 4 && runs[1] == 4 && runs[2] == 4 && runs[3] == 4,
+                  "M: scale %d: legs left %d right %d top %d bottom %d, want 4 each", scales[k], runs[0], runs[1], runs[2], runs[3]);
+            CHECK(metal_ok, "M: scale %d: a leg is in the load colour", scales[k]);
+            /* pin-1 dot: ink in the body's top-left quarter, where the centred number never reaches */
+            int dot = 0;
+            for (int y = gy0; y < gy0 + bh / 4; y++)
+                for (int x = gx0; x < gx0 + bw / 4; x++)
+                    if (px_m[y * 800 + x] == INK) dot++;
+            CHECK(dot > 0, "M: scale %d: no pin-1 dot in the body's top-left corner", scales[k]);
+        }
+        fb_ui_scale_test_override(0);
+    }
+
     if (fails) { printf("top_bar_test: %d FAILED\n", fails); return 1; }
     printf("top_bar_test: all passed\n");
     return 0;

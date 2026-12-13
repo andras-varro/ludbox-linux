@@ -47,16 +47,23 @@ static int marks_n(const TopBar *t) {
     return t->marks ? (t->n_marks < TB_MARKS_MAX ? t->n_marks : TB_MARKS_MAX) : 0;
 }
 
-/* The CPU chip: a square body with the number in it and two pin ticks on each side.
- * Fixed size, from the widest text ("99"), so the bar never shifts. */
+/* The CPU chip: a square IC body in the load colour with the number in it, four metal legs
+ * on each side and a pin-1 dot.  Fixed size, from the widest text ("99"), so the bar never
+ * shifts.  The side is the wider of the text box's width and height (the width, at every
+ * scale), so the chip is exactly as wide as the old rectangle; legs on top and bottom fit
+ * the minimum bar height at every scale, tightest at 125 % (52 of 55 rows). */
 #define TB_CPU_GREEN   RGB(70, 190, 90)
 #define TB_CPU_YELLOW  RGB(235, 195, 50)
 #define TB_CPU_RED     RGB(215, 60, 55)
 #define TB_CPU_DARK    RGB(15, 15, 25)     /* the number on green and yellow */
+#define TB_CPU_LEG     RGB(170, 170, 185)  /* metal, so the load colour stays on the body */
 static int cpu_chip_pin(void) { return fb_ui_pc(3); }
-static int cpu_chip_bw(void) { return text_measure_width("99", TB_TEXT_SCALE) + 2 * fb_ui_pc(4); }
-static int cpu_chip_bh(void) { return text_measure_height(TB_TEXT_SCALE) + 2 * fb_ui_pc(3); }
-int top_bar_cpu_chip_w(void) { return cpu_chip_bw() + 2 * cpu_chip_pin(); }
+static int cpu_chip_side(void) {
+    int w = text_measure_width("99", TB_TEXT_SCALE) + 2 * fb_ui_pc(4);
+    int h = text_measure_height(TB_TEXT_SCALE) + 2 * fb_ui_pc(3);
+    return w > h ? w : h;
+}
+int top_bar_cpu_chip_w(void) { return cpu_chip_side() + 2 * cpu_chip_pin(); }
 
 void top_bar_compute(TopBarLayout *L, const TopBar *t, const TbExtents *e) {
     memset(L, 0, sizeof(*L));
@@ -342,20 +349,25 @@ void top_bar_draw_cpu(Framebuffer *fb, const TopBar *t, TbSpan s, int top, int h
     CpuBand band = t->cpu_seeded ? cpu_mark_band(t->cpu_s256) : CPU_BAND_GREEN;
     uint32_t fill = band == CPU_BAND_RED ? TB_CPU_RED : band == CPU_BAND_YELLOW ? TB_CPU_YELLOW : TB_CPU_GREEN;
     uint32_t ink = band == CPU_BAND_RED ? COLOR_WHITE : TB_CPU_DARK;
-    int pin = cpu_chip_pin(), bw = cpu_chip_bw(), bh = cpu_chip_bh();
-    int pt = fb_ui_pc(2) < 2 ? 2 : fb_ui_pc(2);                 /* pin thickness */
-    int x0 = s.x + pin, y0 = top + (h - bh) / 2;
-    fb_fill_rect(fb, x0, y0, bw, bh, fill);
-    for (int k = 1; k <= 2; k++) {
-        int py = y0 + bh * k / 3 - pt / 2, px = x0 + bw * k / 3 - pt / 2;
-        fb_fill_rect(fb, x0 - pin, py, pin, pt, fill);          /* left and right */
-        fb_fill_rect(fb, x0 + bw, py, pin, pt, fill);
-        fb_fill_rect(fb, px, y0 - pin, pt, pin, fill);          /* top and bottom */
-        fb_fill_rect(fb, px, y0 + bh, pt, pin, fill);
+    int pin = cpu_chip_pin(), side = cpu_chip_side();
+    int pt = fb_ui_pc(2) < 2 ? 2 : fb_ui_pc(2);                 /* leg thickness */
+    int x0 = s.x + pin, y0 = top + (h - side) / 2;
+    for (int k = 1; k <= 4; k++) {
+        int o = side * k / 5 - pt / 2;
+        fb_fill_rect(fb, x0 - pin, y0 + o, pin, pt, TB_CPU_LEG);   /* left and right */
+        fb_fill_rect(fb, x0 + side, y0 + o, pin, pt, TB_CPU_LEG);
+        fb_fill_rect(fb, x0 + o, y0 - pin, pt, pin, TB_CPU_LEG);   /* top and bottom */
+        fb_fill_rect(fb, x0 + o, y0 + side, pt, pin, TB_CPU_LEG);
     }
+    int c = fb_ui_pc(1) < 1 ? 1 : fb_ui_pc(1);                  /* the package's cut corners */
+    fb_fill_rect(fb, x0 + c, y0, side - 2 * c, side, fill);
+    fb_fill_rect(fb, x0, y0 + c, c, side - 2 * c, fill);
+    fb_fill_rect(fb, x0 + side - c, y0 + c, c, side - 2 * c, fill);
+    int d = fb_ui_pc(3) < 2 ? 2 : fb_ui_pc(3);                  /* pin-1 dot, clear of the number */
+    fb_fill_rect(fb, x0 + d, y0 + d, d, d, ink);
     char txt[8];
     cpu_mark_text(txt, sizeof txt, t->cpu_pct);
-    text_draw_centered(fb, x0 + bw / 2, y0 + bh / 2, txt, ink, TB_TEXT_SCALE);
+    text_draw_centered(fb, x0 + side / 2, y0 + side / 2, txt, ink, TB_TEXT_SCALE);
 }
 
 /* Every mark with a span, in table order; right_only: only the right marks (the info repaint). */
