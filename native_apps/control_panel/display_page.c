@@ -57,10 +57,13 @@ static void test_backlight_run(Framebuffer *fb, TouchInput *touch) {
 
 static const char *pat_title;   /* the page's name: drawn in the test bar over the pattern */
 static int pat_footer_y;        /* row of the shared footer; the safe-area page lifts it clear of its lines */
+static bool pat_edge;           /* a pattern that tests the panel edges: no bar over them, a centre BACK button instead */
+static Button pat_back;         /* that button; its box is also the tap hit-test */
 
 static void draw_pattern_frame(Framebuffer *fb, const char *title) {
     pat_title = title;
     pat_footer_y = fb->height - 20;
+    pat_edge = false;
 }
 
 static void test_display(Framebuffer *fb, TouchInput *touch) {
@@ -147,10 +150,22 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             snprintf(buf, sizeof(buf), "RED %dx%d VISIBLE  GREEN %dx%d TOUCHABLE",
                      SCREEN_VISIBLE_WIDTH, SCREEN_VISIBLE_HEIGHT,
                      SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT);
-            text_draw_centered(fb, fb->width/2, 200, buf, COLOR_WHITE, 1);
-            text_draw_centered(fb, fb->width/2, 280,
+            text_draw_centered(fb, fb->width/2, 170, buf, COLOR_WHITE, 1);
+            text_draw_centered(fb, fb->width/2, 310,
                                "THE GAP IS DRAWABLE BUT NOT PRESSABLE",
                                COLOR_YELLOW, 1); }
+            /* This page shows the panel edges, so no bar over them: a BACK button in the centre of the
+             * touchable area leaves instead, and the page name sits small above it. */
+            pat_edge = true;
+            {
+                int bw = 150, bh = 44;
+                int cx = (SCREEN_SAFE_LEFT + SCREEN_SAFE_RIGHT) / 2;
+                int cy = (SCREEN_SAFE_TOP + SCREEN_SAFE_BOTTOM) / 2;
+                button_init_full(&pat_back, cx - bw / 2, cy - bh / 2, bw, bh, "BACK",
+                                 BTN_COLOR_WARNING, COLOR_WHITE, RGB(255,200,0), 3);
+                button_draw(fb, &pat_back);
+                text_draw_centered(fb, cx, pat_back.y - 22, pat_title, COLOR_GRAY, 1);
+            }
             break;
         }
         case 5: {
@@ -162,16 +177,31 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         }
-        test_footer_draw(fb, pat_footer_y, true);
-        test_bar_draw(fb, pat_title);   /* over the pattern: the back arrow and the page's name */
+        if (pat_edge) {
+            const char *f = cp_caps().touch ? "TAP: NEXT   BACK BUTTON, ESC OR B: RETURN   LEFT: PREVIOUS"
+                                            : "RIGHT: NEXT   LEFT: PREVIOUS   ESC OR B: RETURN";
+            text_draw_centered(fb, fb->width / 2, pat_footer_y, f, RGB(140,140,140), 1);
+        } else {
+            test_footer_draw(fb, pat_footer_y, true);
+            test_bar_draw(fb, pat_title);   /* over the pattern: the back arrow and the page's name */
+        }
         fb_swap(fb);
+        bool back_down = false;   /* a press landed on the centre BACK button (edge pattern only) */
         while (disp_running) {
             bool advanced = false;
             if (touch_present(touch) && touch_poll(touch) > 0) {
                 TouchState ts = touch_get_state(touch);
-                bool on_bar = test_bar_contains(ts.x, ts.y);
-                if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) { disp_running = false; break; }
-                if (ts.pressed && !on_bar) {   /* a tap elsewhere advances (wraps after the last) */
+                bool on_bar = !pat_edge && test_bar_contains(ts.x, ts.y);
+                bool on_back = pat_edge && ts.x >= pat_back.x && ts.x < pat_back.x + pat_back.width &&
+                               ts.y >= pat_back.y && ts.y < pat_back.y + pat_back.height;
+                if (pat_edge) {
+                    if (ts.pressed && on_back) back_down = true;
+                    if (ts.released && back_down) {
+                        back_down = false;
+                        if (on_back) { disp_running = false; break; }
+                    }
+                } else if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) { disp_running = false; break; }
+                if (ts.pressed && !on_bar && !on_back) {   /* a tap elsewhere advances (wraps after the last) */
                     page++;
                     if (page >= pages) page = 0;   /* past the last pattern: wrap, only the arrow or a back key leaves */
                     break;
