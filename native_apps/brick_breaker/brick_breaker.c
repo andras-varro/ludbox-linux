@@ -1867,7 +1867,7 @@ static void brick_set_colors(Brick *b) {
  * A refused pack removes the last-game file instead of leaving a stale one.
  * Returns 0 on success. */
 static int save_round(int slot) {
-    if (!round_is_live()) {
+    if (!round_is_live() && !(game.screen == SCREEN_SLOTS && slots_from_pause)) {   /* the SAVE picker is opened from pause */
         if (slot == RS_SLOT_LAST) round_save_clear(BB_SAVE_GAME, RS_SLOT_LAST);
         return -1;
     }
