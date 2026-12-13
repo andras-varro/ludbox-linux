@@ -15,6 +15,7 @@
  */
 
 #include "vnc_settings.h"
+#include "vnc_settings_back.h"
 #include "vnc_renderer.h"
 #include "vnc_input.h"
 #include "vnc_ui.h"
@@ -1303,7 +1304,7 @@ int vnc_settings_run(VNCConfig *config, Framebuffer *fb, TouchInput *touch,
                     /* Back and Leave save what was edited, quietly: nothing is
                      * discarded.  A file that cannot be written keeps the screen
                      * up with the error, as SAVE does. */
-                    if (memcmp(&st.working, config, sizeof(VNCConfig)) == 0) {
+                    if (!vnc_settings_back_needs_save(&st.working, config)) {
                         ret = result;
                     } else if (save_config_file(&st.working, config_path) < 0) {
                         st.save_error = 60;
