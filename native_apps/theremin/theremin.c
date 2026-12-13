@@ -250,6 +250,8 @@ static void draw_info(Framebuffer *fb, const TapState *tap)
 /* ── sliders: SUSTAIN (release time) and REVERB (wet mix) ────────────────── */
 
 #define SL_N       2
+#define FOCUS_BACK SL_N            /* keyboard/pad focus stop after the sliders: the bar's back arrow */
+#define FOCUS_STOPS (SL_N + 1)     /* SUSTAIN -> REVERB -> BACK -> SUSTAIN */
 #define SL_GAP     30
 #define SL_TRACK_H 30
 #define SL_PAD     8     /* the touch hit box reaches this far above and below the track */
@@ -477,13 +479,20 @@ int main(int argc, char *argv[])
             if (drag >= 0) sl[drag].val = sl_from_x(&sl[drag], drag, s.x);
             bool key = false;
             if (in.buttons[BTN_ID_NEXT].pressed || in.buttons[BTN_ID_PREV].pressed) {
-                if (ring) focus = (focus + 1) % SL_N;
+                int step = in.buttons[BTN_ID_NEXT].pressed ? 1 : FOCUS_STOPS - 1;
+                if (ring) focus = (focus + step) % FOCUS_STOPS;
+                key = true;
+            }
+            /* ACTION / JUMP: on the back stop they leave (as the arrow does); anywhere else they only show the ring */
+            bool act = in.buttons[BTN_ID_ACTION].pressed || in.buttons[BTN_ID_JUMP].pressed;
+            if (act) {
+                if (ring && focus == FOCUS_BACK) running = false;
                 key = true;
             }
             int dir = (btn_step(&in.buttons[BTN_ID_RIGHT]) ? 1 : 0) -
                       (btn_step(&in.buttons[BTN_ID_LEFT])  ? 1 : 0);
             if (dir) {
-                if (ring) {
+                if (ring && focus < SL_N) {
                     int v = sl[focus].val + dir * sl[focus].step;
                     sl[focus].val = v < 0 ? 0 : v > sl[focus].max ? sl[focus].max : v;
                 }
@@ -575,6 +584,7 @@ int main(int argc, char *argv[])
                 fb_draw_text(&fb, PAD_X + PAD_W/2 - mw/2, PAD_Y + PAD_H/2 - 7, m, COLOR_YELLOW, 2);
             }
             top_bar_draw(&fb, &bar);
+            if (ring && focus == FOCUS_BACK) top_bar_draw_focus(&fb, &bar.L, TB_BACK);
             fb_swap(&fb);
             pointer_invalidate(&ptr);               /* the frame lacks the arrow */
             drawn = tap;
