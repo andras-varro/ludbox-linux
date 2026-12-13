@@ -175,6 +175,14 @@ its level-5 problem is open on the level number, not on the mechanism. A pause-d
 Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
 with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
 
+### C21. Top bar CPU chip: draw it as a chip — open
+
+`top_bar_draw_cpu()` in `common/top_bar.c` draws a wide rectangle (from the width of "99") with two pin ticks a side in the load
+colour; the operator finds it rudimentary. Agreed look: a **square** body (side = the wider of today's width and height, number
+unchanged), **four legs a side** in light grey (metal) so the load colour stays on the body, and a pin-1 dot if it does not crowd the
+number; no gradients. `top_bar_cpu_chip_w()` grows with it, so check `tests/top_bar_test.c`. **Done when** a zoomed screenshot
+beside today's is approved by the operator.
+
 ---
 
 ## Out of Scope
