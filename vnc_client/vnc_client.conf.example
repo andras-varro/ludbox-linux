@@ -56,5 +56,5 @@ quality_level = 5
 # Display -> CALIBRATE TOUCH, the REACH step); before that the two are the same.
 #
 # Editable on the device: settings GUI -> CONTENT row -> TOGGLE, then
-# SAVE & RECONNECT (the picture is laid out once per session).
+# BACK (the top bar arrow; the picture is laid out once per session).
 content_area = safe

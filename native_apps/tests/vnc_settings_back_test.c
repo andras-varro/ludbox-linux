@@ -5,9 +5,9 @@
  *       ../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c && ./build/vnc_settings_back_test
  *
  * Pins today's behaviour, which is NOT "discard": Esc and pad B both become VNC_NAV_BACK, which the
- * page turns into a tap on its BACK button; Back then saves edited fields quietly
+ * page turns into a tap on its top bar back arrow; Back then saves edited fields quietly
  * (vnc_settings_back_needs_save) and writes nothing when nothing changed.  Select and Backspace do
- * not go back on the main page.  Cannot see: the loop in vnc_settings.c that taps the BACK rectangle
+ * not go back on the main page.  Cannot see: the loop in vnc_settings.c that taps the back-arrow rectangle
  * and calls the save (needs a framebuffer), so that wiring is checked on the panel.
  */
 #include "vnc_pad.h"
