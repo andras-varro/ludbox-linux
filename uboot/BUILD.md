@@ -10,7 +10,7 @@ copies `MLO` and `u-boot.img` to the output dir. Every step is in the script. Bu
 
 ## Which file the SPL loads
 SPL (CONFIG_SPL_FS_FAT, SPL_MMC) mounts FAT partition 1 and reads u-boot.img (CONFIG_SPL_FS_LOAD_PAYLOAD_NAME), a legacy
-uImage (load/entry 0x80100000) -- NOT u-boot.bin (raw, no header). p1 must hold: MLO, u-boot.img, uImage-system, uImage-fallback.
+uImage (load/entry 0x80100000) -- NOT u-boot.bin (raw, no header). p1 must hold: MLO, u-boot.img, uImage-system, uImage-fallback (and transiently uImage-trial, see "Trial boot").
 MLO = 512 B CHSETTINGS TOC + GP header (size word 0xbf58 incl. the header, load 0x40200800) + SPL; checked by hex/python parse. u-boot-spl.bin 48976 B, GP header size < 0xEC00 (the scratch area at 0x4020EC00 limits an SPL linked at 0x40200800 to 0xE400).
 Partition 1 is an MBR partition: the defconfig must carry `CONFIG_DOS_PARTITION` (SPL gets `SPL_DOS_PARTITION` from it; without it `part_get_info(1)` finds no partition driver and the SPL cannot mount p1 [inferred from `disk/part.c`/`fs/fat/fat.c`, not run], `CMD_FAT` (the env's `fatload`) and `HUSH_PARSER` (the env's `if run ...; then`). `devkit8000_defconfig` gets all three from `CONFIG_DISTRO_DEFAULTS`, which `rw20_defconfig` does not set. Boot device: the SPL trusts the ROM-reported device (`save_omap_boot_params`, `boot-common.c`), which maps MMC1 to FS mode; ROM params outside SRAM 0x40208000-0x40210000 leave it `BOOT_DEVICE_NONE` and the SPL tries nothing.
 
@@ -22,10 +22,10 @@ Partition 1 is an MBR partition: the defconfig must carry `CONFIG_DOS_PARTITION`
 - Console UART2 (stdout-path=&uart2, SPL and U-Boot, DM serial). Pads 0x216C-0x2172 come from the dump (mode 1).
 - Env/bootargs: `SYSTEM_ANALYSIS.md` 4.4 sysargs verbatim except `root=` (p3, ours); bootdelay=1; loadaddr 0x82000000; ATAG trio; prompt "arca # ".
 - preboot = run uenv (`CONFIG_USE_PREBOOT` + `CONFIG_PREBOOT`; `main_loop()` runs it before `bootdelay_process()` [read in `common/main.c`]): imports the optional `uEnv.txt`, see "uEnv.txt" below.
-- bootcmd = run rwboot: mmc dev/rescan; fatload ${kernel} (uImage-system) && sysboot; else fatload ${fallback} (uImage-fallback) && sysboot. ENV_IS_NOWHERE.
+- bootcmd = run rwboot: mmc dev/rescan; `run trialboot` (see "Trial boot"); fatload ${kernel} (uImage-system) && sysboot; else fatload ${fallback} (uImage-fallback) && sysboot. ENV_IS_NOWHERE.
   `CONFIG_BOOTCOMMAND` is compiled in only with `CONFIG_USE_BOOTCOMMAND=y` (the defconfig carries both): with the string alone, `.config` drops it
   and the default env has no `bootcmd` at all [measured: no `bootcmd=` in the `u-boot.bin` of the build before this fix], so autoboot ends at the prompt.
-  The needed commands are all on: CMD_BOOTM + LEGACY_IMAGE_FORMAT, CMD_FAT, CMD_MMC, CMD_MEMORY (`mw.l`, `mw.b`), CMD_SLEEP (fractional), CMD_RUN, CMD_IMPORTENV, HUSH_PARSER (`if`, `while`, `&&`, `test -e`), ATAG trio.
+  The needed commands are all on: CMD_BOOTM + LEGACY_IMAGE_FORMAT, CMD_FAT (with FAT_WRITE, FAT_RENAME), CMD_FS_GENERIC (carries `mv`; `test -e` does not need it), CMD_MMC, CMD_MEMORY (`mw.l`, `mw.b`), CMD_SLEEP (fractional), CMD_RUN, CMD_IMPORTENV, HUSH_PARSER (`if`, `while`, `&&`, `test -e`), ATAG trio.
 - twl4030_power_init() in misc_init_r (full U-Boot only); twl4030_power_mmc_init(0) via board_mmc_power_init (VMMC1 3.15 V).
 
 ## Assumptions (inferred)
@@ -37,7 +37,7 @@ Partition 1 is an MBR partition: the defconfig must carry `CONFIG_DOS_PARTITION`
 - gpmc_init() kept as devkit8000 does; GPMC live dump not replayed (inferred unnecessary: kernel DT programs GPMC).
 - Watchdog, PLL/clock: mainline prcm_init for 13 MHz sys_clk; resulting MPU/L3 rates NOT compared to the live 600/166 MHz (compare after boot).
 - U-Boot DTS (omap3-rw20.dts) hand-written: 256 MB, i2c1+twl4030, mmc1 4-bit; EFI capsule tool, DISPLAY_BOARDINFO, SPL_NAND disabled to build.
-- fatload of uImage-fallback: bootm returns on CRC failure so fallback runs (not tested).
+- fatload of uImage-fallback: bootm returns on CRC failure so fallback runs (not tested on the unit; the missing-uImage-system path is in the sandbox test below).
 
 ## Boot-progress LEDs
 The patch drives the side LEDs as a permanent boot-progress indicator (no serial, no I2C, no SDRAM needed). Steady colour = working on
@@ -64,6 +64,23 @@ that stage, or hung there; blinking = a failure the code detected. SPL_TEXT_BASE
   fail, ends the loop and leaves yellow steady at the `arca # ` prompt [measured in a sandbox build with a pty feeding ^C, not on the device's UART].
 - Reading the panel (what each steady or blinking state means, and a good boot's sequence): `SYSTEM_ANALYSIS.md` section 4.7, *Reading a failed boot by the two side LEDs*. Builder's notes only: a frozen
   flash sequence (stuck dark part-way) means `sleep` hangs, i.e. the timer is dead [inferred]; the vendor yellow LEDs come from the vendor's own U-Boot, not from this build.
+
+## Trial boot (kernel update protocol, U-Boot half)
+The updater (`device-files/arca-update`) stages a kernel as `uImage-new`, which U-Boot never reads, then arms it by renaming it to `uImage-trial`. **The file name is the flag.**
+At every boot `rwboot` runs `trialboot` first: if `uImage-trial` exists it `fatload`s it, renames it to `uImage-tried` (`mv`, needs FAT_WRITE + FAT_RENAME), checks that `uImage-trial` is gone, and only then
+boots it with `arca_boot=trial` and `trialargs` (`omap_wdt.early_enable=1 watchdog.open_timeout=120 panic=10`) appended. Any failure (load, rename, name still present) boots `uImage-system` instead.
+The clear is on disk before the kernel runs, so a reset, hang or panic of the trial boots `uImage-system` the next time: one shot, no boot counter. The early watchdog is armed on trial boots only.
+Every boot appends two words after `sysargs`/`uEnv.txt` `bootargs`/`optargs`: `arca_uboot=2` (capability marker; absent = an older U-Boot) and `arca_boot=system|fallback|trial` (which image was booted). Env: `trialkernel`, `triedkernel`,
+`arcamark`, `bootwhich`, `trialargs`, `trialboot`, `sysboot`, `rwboot` in `include/configs/rw20.h`; none of them is on the `uEnv.txt` whitelist. `build.sh` fails if `u-boot.img` lacks `arca_uboot=2`.
+Measured in the sandbox: U-Boot's `mv` replaces an existing `uImage-tried`, and writes the new name in lower case (`uimage-tried`; FAT names are case-insensitive, `fsck.vfat -n` clean), so the updater must match it case-insensitively.
+Not covered, and not measurable on the host: timing, a real card, a torn directory write, the `omap_wdt` parameters, a hang before the driver probes (a power cycle is then needed, which still boots `uImage-system`).
+
+### Sandbox test (host only)
+Builds `sandbox_defconfig` (pristine v2026.10 export) plus `CONFIG_FAT_WRITE`, `FAT_RENAME`, `CMD_FS_GENERIC` and `# CONFIG_EFI_CAPSULE_AUTHENTICATE is not set`, with host gcc-10 (the final binman step fails on a missing
+python module; `u-boot` is already linked). A generator reads the env out of the patched `rw20.h` and emits `setenv` lines for `u-boot -c`, a 64 MB FAT16 image bound with `host bind`. Substituted, because the sandbox cannot do them:
+`mmc ${mmcdev}` becomes `host 0`, `mmc dev/rescan` is dropped, the LED writes and `redx3`/`greenx3` become `true`, `yellowblink` becomes an echo, `bootm` becomes `echo BOOTM bootargs=[...]; poweroff`, `loadaddr` is 0x2000000.
+So the script run is the real one except those; `bootm` itself (image check, `bootargs` to the kernel) is not exercised. Cases: no trial; trial present then booted again; `uImage-system` missing; `uEnv.txt` `optargs`; `uImage-tried` already present;
+negative controls (rename replaced by `true`; rename and `test ! -e` guard both removed, where the trial then boots twice). The generator and driver scripts live outside the repo; recreate them from this paragraph.
 
 ## uEnv.txt
 `uboot/uEnv.txt` is an all-commented template for an optional file of the same name in the root of FAT p1 (BeagleBone convention: plain `name=value` lines).
