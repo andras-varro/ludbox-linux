@@ -183,6 +183,24 @@ unchanged), **four legs a side** in light grey (metal) so the load colour stays 
 number; no gradients. `top_bar_cpu_chip_w()` grows with it, so check `tests/top_bar_test.c`. **Done when** a zoomed screenshot
 beside today's is approved by the operator.
 
+### C22. Save and resume a round in the native games — open, operator-approved 2026-12-13
+
+Leaving a native game mid-round loses the round. **Agreed:** a game saves its current round on exit (or on a pause EXIT) and
+the start menu offers **RESUME** next time; the menu is the shared `common/start_menu.c`. Which games, and the saved-state format,
+are not designed yet: a design note, approved by the operator, comes first. **Done when** the design note is approved and at least
+one game resumes a saved round on the device.
+
+### C23. VNC client settings page: shared top bar with back arrow — open, operator-approved 2026-12-13
+
+`vnc_settings.c` draws its own header, unlike every other screen. **Agreed:** the page uses the shared top bar
+(`common/top_bar.c`) with the back arrow. **Back saves edits quietly**, and a host test pins that (on branch `test/back-keys`, not merged yet). **Done when** a device screenshot is approved by the operator and that host test still passes.
+
+### C24. Host test for Control Panel sub-view back — open, operator-approved 2026-12-13
+
+A sub-view inside a Control Panel page (an overlay or nested screen) must return to its page on Esc, pad B and Select, and on the
+top-bar back arrow. No host test pins this today. **Done when** a test fails against a sabotaged back mapping, passes on the real
+one, and is registered in `tests/run-all.sh`.
+
 ---
 
 ## Out of Scope
