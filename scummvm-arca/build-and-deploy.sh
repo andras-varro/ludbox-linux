@@ -106,9 +106,9 @@ TC_CXX="$TC-g++ $ARMFLAGS"
 # Sub-engines are NOT turned on by --enable-engine=<parent> (e.g. sci without SCI32); they are named per level below.
 # 0 = base (8 original engines only)
 # 1 = + small zero-dep engines (lure, drascula, touche, teenagent, tucker, hugo, draci, plumbers, supernova, efh, cge, cge2, dreamweb, bbvs, cine, cruise, lab, parallaction; subengines sci32, agos2)
-# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen, madsv2; startrek)
-# 3 = + highres and 16bit-colour engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, pegasus, mtropolis, trecision, adl, vcruise; glk, which needs the static FreeType and libjpeg of build_arm_glk_deps). Not in any batch, only via EXTRA_ENGINE: freescape and bladerunner (3D, too slow in software on the RW20). gnap (batch 2) also needs 16bit.
-# 4 = + built-in feature engines (hdb, mohawk, ultima, twine, grim)
+# 2 = + larger zero-dep engines (kyra, sword1, sword2, tinsel, gob, saga, tsage, made, mads, toon, sherlock, access, kingdom, mm, voyeur, hypno, chewy, gnap, illusions; subengines lol, eob, ihnm, mm1, xeen, madsv2; startrek, chamber)
+# 3 = + highres and 16bit-colour engines (griffon, neverhood, composer, mortevielle, toltecs, prince, hadesch, pink, private, asylum, cryomni3d, dragons, hopkins, tony, ngi, pegasus, mtropolis, trecision, adl, vcruise; glk, which needs the static FreeType and libjpeg of build_arm_glk_deps; ultima with subengines ultima4, ultima6, ultima8, without which ultima detects no game). Not in any batch, only via EXTRA_ENGINE: freescape and bladerunner (3D, too slow in software on the RW20). gnap (batch 2) also needs 16bit.
+# 4 = + built-in feature engines (hdb, mohawk, twine, grim)
 # 5 = + cross-compiled lib engines (requires building additional libs)
 ENGINE_BATCH="${ENGINE_BATCH:-3}"
 
@@ -599,7 +599,7 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=illusions"
         ENGINES="$ENGINES --enable-engine=lol --enable-engine=eob --enable-engine=ihnm"
         ENGINES="$ENGINES --enable-engine=mm1 --enable-engine=xeen"
-        ENGINES="$ENGINES --enable-engine=madsv2 --enable-engine=startrek"
+        ENGINES="$ENGINES --enable-engine=madsv2 --enable-engine=startrek --enable-engine=chamber"
     fi
 
     if [ "$ENGINE_BATCH" -ge 3 ]; then
@@ -612,11 +612,12 @@ configure_build() {
         ENGINES="$ENGINES --enable-engine=pegasus"
         ENGINES="$ENGINES --enable-engine=mtropolis --enable-engine=trecision --enable-engine=adl"
         ENGINES="$ENGINES --enable-engine=vcruise --enable-engine=glk"
+        ENGINES="$ENGINES --enable-engine=ultima --enable-engine=ultima4 --enable-engine=ultima6 --enable-engine=ultima8"
     fi
 
     if [ "$ENGINE_BATCH" -ge 4 ]; then
         echo ">>> Including Batch 4 engines (built-in features: lua, tinygl, bink)..."
-        ENGINES="$ENGINES --enable-engine=hdb --enable-engine=mohawk --enable-engine=ultima"
+        ENGINES="$ENGINES --enable-engine=hdb --enable-engine=mohawk"
         ENGINES="$ENGINES --enable-engine=twine --enable-engine=grim"
     fi
 
