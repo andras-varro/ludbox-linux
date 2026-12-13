@@ -1238,6 +1238,52 @@ H_REFUSED "H7j a tree without rootfs/board/rpi4/boot/config.txt is refused" "con
 mv "$TMP/hcfg.saved" "$GTREE/rootfs/board/rpi4/boot/config.txt"
 unset ARCA_DEPMOD
 
+
+echo ""
+echo "H2. --update-kernel-rw20 and --update-uboot-rw20: the rw20 asset's kernel part and boot-loader part"
+# ═══════════════════════════════════════════════════════════════════════════
+export ARCA_DEPMOD="$HK/bin/depmod"
+RK="$TMP/rk"; RREL="7.3.4-arca3"
+mk_rwk() {   # mk_rwk DIR RELEASE [magic hex]: what kernel/build-image.sh leaves in --out
+    local d="$1" r="$2" mg="${3:-27051956}"
+    rm -rf "${d:?}"; mkdir -p "$d/modules/lib/modules/$r/kernel/drivers" "$d/modules-extra"
+    { printf "$(printf '\\x%s\\x%s\\x%s\\x%s' "${mg:0:2}" "${mg:2:2}" "${mg:4:2}" "${mg:6:2}")"; echo "uimage-$r"; } > "$d/uImage-test"
+    echo ko > "$d/modules/lib/modules/$r/kernel/drivers/x.ko"; echo ko > "$d/modules-extra/cy8ctmg120_ts.ko"
+    ln -s /nonexistent/build-host-tree "$d/modules/lib/modules/$r/build"
+}
+mk_rwk "$RK/out" "$RREL"; mk_rwk "$RK/badmagic" "$RREL" 00000000; mk_rwk "$RK/two" "$RREL"; mkdir -p "$RK/two/modules/lib/modules/7.3.4-other"
+mk_rwk "$RK/noimg" "$RREL"; rm -f "$RK/noimg/uImage-test"
+gclean; run_g h8 --update-kernel-rw20 "$RK/out"
+assert_eq "0" "$ST" "H8 --update-kernel-rw20 stages (exit)"
+RX="$TMP/rx"; rm -rf "$RX"; mkdir -p "$RX"; tar -xzf "$GASSET" -C "$RX" 2>/dev/null
+assert_eq "$RREL" "$(cat "$RX/root/usr/lib/arca/kernel-rw20/KERNEL" 2>/dev/null)" "H8a root/usr/lib/arca/kernel-rw20/KERNEL is the release read from the module tree"
+cmp -s "$RK/out/uImage-test" "$RX/root/usr/lib/arca/kernel-rw20/uImage" && ok "H8b kernel-rw20/uImage is the build's uImage-test byte for byte" || bad "H8b uImage missing or different"
+cmp -s "$RK/out/uImage-test" "$RX/update/kernel-rw20/uImage" && [ "$(cat "$RX/update/kernel-rw20/KERNEL" 2>/dev/null)" = "$RREL" ] && ok "H8c update/kernel-rw20 carries the same part" || bad "H8c update/kernel-rw20 part missing"
+exists "$RX/root/lib/modules/$RREL/modules.dep" "H8d the modules ride under root/lib/modules/<release> with a modules.dep"
+exists "$RX/root/lib/modules/$RREL/extra/cy8ctmg120_ts.ko" "H8e modules-extra lands in extra/"
+if [ ! -e "$RX/root/lib/modules/$RREL/build" ] && [ ! -L "$RX/root/lib/modules/$RREL/build" ]; then ok "H8f the build-host symlink is not in the asset"; else bad "H8f build/ symlink shipped"; fi
+if [ ! -e "$RX/update/kernel-rw20/zImage" ] && [ ! -e "$RX/update/kernel-rw20/dtb" ]; then ok "H8g (control) no zImage or dtb/ in the rw20 part"; else bad "H8g a Pi-shaped part was staged"; fi
+assert_eq "1" "$(grep -c ' root/usr/lib/arca/kernel-rw20/uImage$' "$RX/update/MANIFEST.md5")" "H8h MANIFEST.md5 lists the rootfs copy of uImage"
+assert_eq "1" "$(grep -c ' root/usr/lib/arca/kernel-rw20/KERNEL$' "$RX/update/MANIFEST.md5")" "H8i and KERNEL"
+assert_eq "1" "$(grep -c " root/lib/modules/$RREL/modules.dep\$" "$RX/update/MANIFEST.md5")" "H8j and the module tree"
+assert_eq "0" "$(cd "$RX" && md5sum -c update/MANIFEST.md5 >/dev/null 2>&1; echo $?)" "H8k and the manifest verifies"
+RP="$TMP/rp"; rm -rf "$RP"; mkdir -p "$RP"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz" -C "$RP" 2>/dev/null
+if [ -d "$RP/update" ] && ! ls -d "$RP"/update/kernel* >/dev/null 2>&1 && [ ! -d "$RP/root/lib/modules" ] && [ ! -d "$RP/root/usr/lib/arca/kernel-rw20" ]; then ok "H8l (control) the Pi asset is unchanged: no kernel part"; else bad "H8l the rw20 kernel option reached the Pi asset"; fi
+H_REFUSED "H9 an output with the wrong image magic is refused" "legacy image magic" --update-kernel-rw20 "$RK/badmagic"
+H_REFUSED "H9a an output with two release directories is refused" "exactly one release" --update-kernel-rw20 "$RK/two"
+H_REFUSED "H9b an output without uImage-test is refused" "no uImage-test" --update-kernel-rw20 "$RK/noimg"
+gclean; ARCA_UPDATE_KERNEL_DIR="$RK" run_g h9d --update-kernel-rw20 "$RK/out"
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "choose one"; then ok "H9d the option together with ARCA_UPDATE_KERNEL_DIR is refused"; else bad "H9d exit $ST"; fi
+# the boot-loader part
+printf 'UBOOT-IMAGE arca_uboot=7\n' > "$RK/u-boot.img"; printf 'UBOOT-IMAGE no marker\n' > "$RK/u-boot-nomark.img"
+gclean; run_g h10 --update-uboot-rw20 "$RK/u-boot.img"
+assert_eq "0" "$ST" "H10 --update-uboot-rw20 stages (exit)"
+UX="$TMP/ux"; rm -rf "$UX"; mkdir -p "$UX"; tar -xzf "$GASSET" -C "$UX" 2>/dev/null
+assert_eq "7" "$(cat "$UX/root/usr/lib/arca/bootloader-rw20/BOOTLOADER" 2>/dev/null)" "H10a BOOTLOADER is the arca_uboot id read out of the image"
+cmp -s "$RK/u-boot.img" "$UX/root/usr/lib/arca/bootloader-rw20/u-boot.img" && ok "H10b u-boot.img is the given file byte for byte" || bad "H10b u-boot.img missing or different"
+assert_eq "1" "$(grep -c ' root/usr/lib/arca/bootloader-rw20/BOOTLOADER$' "$UX/update/MANIFEST.md5")" "H10c MANIFEST.md5 covers the boot-loader part"
+H_REFUSED "H10d an image without an arca_uboot marker is refused" "no arca_uboot=<id> marker" --update-uboot-rw20 "$RK/u-boot-nomark.img"
+unset ARCA_DEPMOD
 echo ""
 echo "I. lib/arca-os-release.sh — the one generator of the device's os-release (rootfs build and update asset)"
 OSG="$REPO_DIR/lib/arca-os-release.sh"
