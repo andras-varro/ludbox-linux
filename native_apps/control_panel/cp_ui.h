@@ -98,6 +98,8 @@ void draw_test_screen(Framebuffer *fb, const char *title,
 void test_bar_draw(Framebuffer *fb, const char *title);
 bool test_bar_back_step(bool pressed, bool released, int x, int y);
 bool test_bar_contains(int x, int y);   /* y inside the bar's rows: a tester that advances on a tap must not on a press here */
+/* A tester's footer line centred at row y (no swap); paged = it has pages (tap/Right next, Left previous). */
+void test_footer_draw(Framebuffer *fb, int y, bool paged);
 
 /* One poll: "does the operator want out of this test".  True when a press and its release land on the
  * test bar's back arrow, or on cp_key_back()'s keys (Esc, pad B, Select, Start).  Any other tap, Enter,

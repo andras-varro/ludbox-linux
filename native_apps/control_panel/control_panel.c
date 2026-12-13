@@ -1014,6 +1014,18 @@ bool test_bar_back_step(bool pressed, bool released, int x, int y) {
     return top_bar_press_step(&test_bar.press, &test_bar.L, pressed, released, x, y) == TB_BACK;
 }
 
+/* The one-line footer of a full-screen tester, centred at row y (small text, grey; no swap).  paged
+ * = a tester with pages (tap or Right: next, Left: previous); otherwise only the way out is named.
+ * The back arrow is named only when there is a touch device, as draw_test_screen does. */
+void test_footer_draw(Framebuffer *fb, int y, bool paged) {
+    bool t = cp_caps().touch;
+    const char *s = paged
+        ? (t ? "TAP OR RIGHT: NEXT   LEFT: PREVIOUS   BACK ARROW, ESC OR B: RETURN"
+             : "RIGHT: NEXT   LEFT: PREVIOUS   ESC OR B: RETURN")
+        : (t ? "BACK ARROW, ESC OR B: RETURN" : "ESC OR B: RETURN");
+    text_draw_centered(fb, fb->width / 2, y, s, RGB(140,140,140), 1);
+}
+
 void draw_test_screen(Framebuffer *fb, const char *title,
                       const char *status, int progress) {
     fb_clear(fb, COLOR_BLACK);

@@ -1464,6 +1464,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 snprintf(rb, sizeof(rb), "samples:%d", trail_n);
                 fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 78, rb, COLOR_GRAY, 1);
             }
+            test_footer_draw(fb, H - 26, false);   /* clear of the grid labels at H-10 */
             test_bar_draw(fb, "MULTI-TOUCH");   /* the back arrow; Esc / B also leave */
             fb_swap(fb);
         }
