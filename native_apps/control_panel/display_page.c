@@ -57,19 +57,22 @@ static void test_backlight_run(Framebuffer *fb, TouchInput *touch) {
 
 /* The one footer text of every pattern page: the touch hint when there is a
  * touch device, the key hint always (keys and pads may be plugged in any time).
- * first = page 0 (touch also exits at the top right), last = the final page. */
+ * first = page 0 (the back arrow in the bar exits on every page), last = the final page. */
 static const char *pattern_footer(const TouchInput *touch, bool first, bool last) {
     static char buf[96];
     bool t = touch_present(touch);
-    const char *tap = last ? "tap -> exit" : first ? "tap -> next | top-right -> exit" : "tap -> next";
+    const char *tap = last ? "tap -> exit" : "tap -> next";
+    (void)first;
     const char *key = last ? "ENTER/ESC -> exit" : "RIGHT/ENTER -> next | LEFT -> back | ESC -> exit";
     snprintf(buf, sizeof(buf), "%s%s%s", t ? tap : "", t ? " | " : "", key);
     return buf;
 }
 
+static const char *pat_title;   /* the page's name: drawn in the test bar over the pattern */
+
 static void draw_pattern_frame(Framebuffer *fb, const char *title,
                                const char *footer) {
-    fb_draw_text(fb, 4, 2, title, COLOR_WHITE, 2);
+    pat_title = title;
     fb_draw_text(fb, fb->width / 3, fb->height - 20, footer, RGB(140,140,140), 1);
 }
 
@@ -170,13 +173,15 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
             break;
         }
         }
+        test_bar_draw(fb, pat_title);   /* over the pattern: the back arrow and the page's name */
         fb_swap(fb);
         while (disp_running) {
             bool advanced = false;
             if (touch_present(touch) && touch_poll(touch) > 0) {
                 TouchState ts = touch_get_state(touch);
-                if (ts.pressed) {
-                    if (ts.x > (int)fb->width - 100 && ts.y < 40) { disp_running = false; break; }
+                bool on_bar = test_bar_contains(ts.x, ts.y);
+                if (test_bar_back_step(ts.pressed, ts.released, ts.x, ts.y)) { disp_running = false; break; }
+                if (ts.pressed && !on_bar) {   /* a tap elsewhere still advances */
                     page++;
                     if (page >= pages) disp_running = false;
                     break;
