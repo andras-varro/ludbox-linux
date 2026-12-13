@@ -1317,8 +1317,6 @@ static CpPageResult input_page_input(Config *cfg, int tx, int ty,
 
 /* ── Full-screen: the multi-touch test ──────────────────────────────────── */
 
-/* The band along the top edge whose right-hand 100 px is the exit tap. */
-#define MT_EXIT_H 36
 
 /* Multi-touch: one dot per MT slot, read straight off the evdev fd because
  * TouchInput tracks a single pointer. Slots arrive only from a driver that
@@ -1438,8 +1436,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
             char hdr[96]; snprintf(hdr, sizeof(hdr),
                 "Multi-touch  |  MT slots: %s  |  max fingers: %d  |  Calib: %s",
                 seen_mt ? "yes" : "none yet", max_fingers, calib_ok ? "ON" : "OFF");
-            fb_draw_text(fb, 4, 2, hdr, COLOR_WHITE, 1);
-            fb_draw_text(fb, fb->width - 160, 2, "[EXIT: top-right / Esc / B]", RGB(180,80,80), 1);
+            fb_draw_text(fb, 4, TOP_BAR_BOTTOM + 4, hdr, COLOR_WHITE, 1);
             for (int i = 0; i < MT_SLOTS; i++) {
                 if (!on[i]) continue;
                 int x = rx[i], y = ry[i];
@@ -1447,7 +1444,7 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 fb_fill_circle(fb, x, y, 28, slot_col[i]);
                 char lbl[48]; snprintf(lbl, sizeof(lbl), "slot %d raw(%d,%d) scr(%d,%d)",
                                        i, rx[i], ry[i], x, y);
-                fb_draw_text(fb, 4, 16 + 12 * i, lbl, slot_col[i], 1);
+                fb_draw_text(fb, 4, TOP_BAR_BOTTOM + 18 + 12 * i, lbl, slot_col[i], 1);
             }
             if (prim) {
                 /* the red LIN crosshair beside the calibrated dot */
@@ -1459,14 +1456,15 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
             if (have_sample) {
                 char rb[64];
                 snprintf(rb, sizeof(rb), "RAW %4d,%4d", last_raw_x, last_raw_y);
-                fb_draw_text(fb, W / 2 - 150, 48, rb, COLOR_WHITE, 2);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 30, rb, COLOR_WHITE, 2);
                 snprintf(rb, sizeof(rb), "CAL %4d,%4d", last_cal_x, last_cal_y);
-                fb_draw_text(fb, W / 2 - 150, 72, rb, COLOR_CYAN, 2);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 54, rb, COLOR_CYAN, 2);
                 snprintf(rb, sizeof(rb), "LIN %4d,%4d", last_est_x, last_est_y);
-                fb_draw_text(fb, W / 2 + 20, 72, rb, COLOR_RED, 2);
+                fb_draw_text(fb, W / 2 + 20, TOP_BAR_BOTTOM + 54, rb, COLOR_RED, 2);
                 snprintf(rb, sizeof(rb), "samples:%d", trail_n);
-                fb_draw_text(fb, W / 2 - 150, 96, rb, COLOR_GRAY, 1);
+                fb_draw_text(fb, W / 2 - 150, TOP_BAR_BOTTOM + 78, rb, COLOR_GRAY, 1);
             }
+            test_bar_draw(fb, "MULTI-TOUCH");   /* the back arrow; Esc / B also leave */
             fb_swap(fb);
         }
 
@@ -1490,10 +1488,10 @@ static void test_multitouch(Framebuffer *fb, TouchInput *touch) {
                 }
             } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
                 held = ev.value != 0;
-                if (ev.value == 1) {
+                if (ev.value == 1 || ev.value == 0) {
                     int x = lx, y = ly;
                     touch_map_raw(touch, &x, &y);
-                    if (x > (int)fb->width - 100 && y < MT_EXIT_H) running = false;
+                    if (test_bar_back_step(ev.value == 1, ev.value == 0, x, y)) running = false;
                 }
             }
             if (poll(&pfd, 1, 0) <= 0) break;
