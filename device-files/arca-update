@@ -473,14 +473,14 @@ kdrv_rw20_bl_write() {
 kernel_revert() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
     "kdrv_$(krecord driver)_revert"
-    r=$(krecord release); o=$(krecord oldrelease); [ -n "$r" ] && [ "$r" != "$o" ] && rm -rf "${ROOT:?}/lib/modules/$r"
+    r=$(krecord release); o=$(krecord oldrelease); [ -n "$r" ] && [ "$r" != "$o" ] && rm -rf "$ROOT/lib/modules/${r:?}"
     return 0
 }
 kernel_commit() { [ -f "$TRIAL/kernel.slot" ] || return 0; "kdrv_$(krecord driver)_commit"; }
 kernel_cleanup_old() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
     "kdrv_$(krecord driver)_cleanup_old"
-    o=$(krecord oldrelease); if [ -n "$o" ] && [ "$o" != "$(krecord release)" ]; then rm -rf "${ROOT:?}/lib/modules/$o"; fi
+    o=$(krecord oldrelease); if [ -n "$o" ] && [ "$o" != "$(krecord release)" ]; then rm -rf "$ROOT/lib/modules/${o:?}"; fi
     return 0
 }
 # kernel_booted_candidate: this boot runs the candidate (slot letter from the cmdline, release from uname)

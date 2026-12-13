@@ -119,5 +119,9 @@ rm -f "$T/rebooted"; mkdir -p "$T/inst/lib/modules/$K"; echo mod > "$T/inst/lib/
 mkdir -p "$T/trial"; echo trial-passed > "$T/trial/state"; echo 1 > "$T/trial/boots"; echo 'exit 0' > "$T/trial/selftest.keep"; : > "$T/trial/shadowed.list"; : > "$T/trial/added.list"; echo trial-passed > "$T/trial/state"
 run keep >/dev/null 2>&1
 [ ! -e "$T/p1/uImage-trial" ] && [ ! -e "$T/rebooted" ]; ok $? "10: the bad-kernel fingerprint stops re-arming the same part"
+# On a unit ROOT is empty by design (ARCA_UPDATE_ROOT unset), so "${ROOT:?}" aborts the script there, while every case above
+# sets ARCA_UPDATE_ROOT and never sees it. Measured on a unit: revert died before recording the abandoned trial. Text check, since
+# running the script with an empty ROOT here would write into this host's own tree.
+! grep -n 'ROOT:?' "$UPD" >/dev/null; ok $? "no \${ROOT:?} in arca-update: ROOT is empty on a unit"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_kernel_rw20_test: PASS"; else echo "arca_update_kernel_rw20_test: $fail FAILED"; exit 1; fi
