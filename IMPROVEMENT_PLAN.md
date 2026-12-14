@@ -53,6 +53,16 @@ the sound broke up for a few seconds, then recovered by itself. Where the 0.4 s 
 taking airtime from the A2DP link are both candidates. **Done when** a pad reconnect during play shows no main-loop stall
 in the stats line, and the sound holds or the remaining break is shown to be radio-side.
 
+### B101. Bluetooth: a silent controller hang with only a pad connected is never detected — open, 2026-12-14
+
+Measured on the Pi 400 (BCM4345C5 on the UART): the controller hung during play with no kernel error; links stayed "connected"
+in the kernel and in BlueZ (so the Bluetooth page showed them connected), and the pad and speaker retried for minutes unanswered.
+The first HCI command afterwards (a scan) timed out and the existing tx-timeout recovery in `device-files/bluetooth` rebound the
+controller. `probe-watch` in that script now sends that scan when bluez returns `org.bluez.Error.Failed`, which a hang under
+A2DP produces; with only a pad connected nothing fails on the bus, so nothing probes. Workaround: Settings → Bluetooth → SCAN.
+Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs.
+**Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
+
 ---
 
 ## Features

@@ -33,6 +33,7 @@
 # whole --timeout, while Device1.Connect returns an error in ~5 s on a page timeout.
 #
 # watch also recovers a wedged controller (see "recovering a wedged controller" below).
+# probe-watch tests the controller when bluez reports a failure, so a silent hang reaches it too.
 #
 # start exits 0 whatever happens: a unit with no dongle and no modules must still boot.
 
@@ -298,6 +299,71 @@ recover_pid() {
   tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q ' recover-watch' && echo "$p"
 }
 
+# ── probing the controller after a bluez failure ──
+# A hung controller is detectable only when the host sends it a command, and during play
+# nothing does: measured 2026-12-14 on a Pi 400 (BCM4345C5), AVDTP Suspend/Abort timed out,
+# bluealsa got "Input/output error", then no kernel line at all until a scan 17 min later
+# drew the tx timeouts that recover-watch acts on. probe-watch is one long-lived process
+# asleep in a blocking read of "dbus-monitor --system type=error" (through a fifo, so stop can
+# kill the monitor). On an org.bluez.Error.Failed reply it sends the controller one command
+# stream, "bluetoothctl --timeout 5 scan on": a healthy chip answers and nothing follows, a
+# hung one logs the tx timeouts and recover-watch rebinds it. Recovery logic is not repeated
+# here. At most one probe per PROBE_GAP s (the probe runs in the read loop, so never two at
+# once), and none while this script's own reconnect pass runs: its connects to absent
+# devices fail with the same error by design.
+PROBEPID=/var/run/bluetooth-probe.pid
+PROBE_GAP=${BT_PROBE_GAP:-60}
+
+# True while a reconnect pass runs, and for 15 s after it: its last Connect's error reply
+# is read within milliseconds of the pass ending (measured: two probes fired in that window).
+reconnecting() {
+  read -r e < "$RSTATE/reconnect.end" 2>/dev/null
+  [ $(( $(date +%s) - ${e:-0} )) -ge 15 ] || return 0
+  p=$(cat "$RSTATE/reconnect.pid" 2>/dev/null) || return 1
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q ' watch'
+}
+
+# Reads dbus-monitor output on stdin until EOF.
+probe_loop() {
+  lastp=0
+  while read -r line; do
+    case "$line" in *error_name=org.bluez.Error.Failed*) ;; *) continue ;; esac
+    now=$(date +%s)
+    [ $((now - lastp)) -ge "$PROBE_GAP" ] || continue
+    sleep "${BT_PROBE_SETTLE:-2}"   # the reply that ends a reconnect pass is read before the pass records its end
+    reconnecting && continue
+    lastp=$now
+    log "probe: bluez error, sending one scan to test the controller"
+    ${BT_PROBE_CMD:-bluetoothctl --timeout 5 scan on} </dev/null >/dev/null 2>&1
+  done
+}
+
+probe_watch() {
+  if ! command -v dbus-monitor >/dev/null 2>&1; then
+    log "probe: dbus-monitor absent, controller probe disabled"
+    return 0
+  fi
+  echo $$ > "$PROBEPID"
+  mkdir -p "$RSTATE"
+  fifo=$RSTATE/dbus.fifo
+  cpid=
+  trap '[ -z "$cpid" ] || kill "$cpid" 2>/dev/null; rm -f "$fifo"; exit 0' TERM
+  while :; do
+    rm -f "$fifo"; mkfifo "$fifo" || return 1
+    DBUS_SYSTEM_BUS_ADDRESS=$BUS dbus-monitor --system "type=error" > "$fifo" 2>/dev/null &
+    cpid=$!
+    probe_loop < "$fifo"
+    kill "$cpid" 2>/dev/null
+    [ -z "$BT_ONESHOT" ] || return 0
+    sleep 5   # the bus went away: start over, never spin
+  done
+}
+
+probe_pid() {
+  p=$(cat "$PROBEPID" 2>/dev/null) || return 0
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q ' probe-watch' && echo "$p"
+}
+
 # Launch bluetoothd exactly as start does; sets nothing, prints nothing.
 start_daemon() {
   mkdir -p "$STORAGE" && chmod 700 "$STORAGE"
@@ -354,8 +420,9 @@ watch() {
       last=$tok
       log "reconnect: $HCI appeared (inode $tok)"
       [ -z "$rpid" ] || kill "$rpid" 2>/dev/null
-      reconnect_all "$tok" &
+      { reconnect_all "$tok"; mkdir -p "$RSTATE"; date +%s > "$RSTATE/reconnect.end"; } &
       rpid=$!
+      mkdir -p "$RSTATE"; echo "$rpid" > "$RSTATE/reconnect.pid"
     fi
     sleep 10
   done
@@ -385,6 +452,16 @@ start_recover() {
   fi
   "$0" recover-watch </dev/null >/dev/null 2>&1 &
   echo "  recovery watcher started (pid $!)"
+}
+
+start_probe() {
+  p=$(probe_pid)
+  if [ -n "$p" ]; then
+    echo "  probe watcher already running (pid $p)"
+    return 0
+  fi
+  "$0" probe-watch </dev/null >/dev/null 2>&1 &
+  echo "  probe watcher started (pid $!)"
 }
 
 is_loaded() { lsmod | cut -d' ' -f1 | grep -qx "$(echo "${1%.ko}" | tr - _)"; }
@@ -447,9 +524,13 @@ case "$1" in
     start_bluealsa
     start_watch
     start_recover
+    start_probe
     ;;
   watch)
     watch
+    ;;
+  probe-watch)
+    probe_watch
     ;;
   recover-watch)
     recover_watch
@@ -465,6 +546,9 @@ case "$1" in
     p=$(recover_pid)
     [ -z "$p" ] || kill "$p" 2>/dev/null
     rm -f "$RECOVERPID"
+    p=$(probe_pid)
+    [ -z "$p" ] || kill "$p" 2>/dev/null
+    rm -f "$PROBEPID"
     stop_exe bluealsa
     stop_exe bluetoothd
     # Reverse load order, so a redeploy's restart loads the new modules. A module in use
@@ -484,6 +568,8 @@ case "$1" in
     echo "reconnect watcher: ${p:-not running}"
     p=$(recover_pid)
     echo "recovery watcher: ${p:-not running}"
+    p=$(probe_pid)
+    echo "probe watcher: ${p:-not running}"
     for a in /sys/class/bluetooth/hci*; do
       [ -e "$a" ] && echo "adapter: ${a##*/}"
     done
