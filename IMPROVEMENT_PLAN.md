@@ -65,14 +65,9 @@ once through libavcodec, logs the switch, and a host test shows one software ret
 During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
 progress and a Cancel button that stops the download and removes the partial file, and the page cannot be left otherwise.
 
-### F145. Update: device tests not yet run — open, operator request 2026-10-10
+### F145. Update: a real power pull during an update — open, operator request 2026-10-10
 
-The RW20 kernel update (one-shot trial boot, revert, keep) and the Pi `tryboot` update are implemented and ran on desk units. What
-no device has run: on the RW20, the boot-loader write through a real update asset and its launcher dialog (`arca-update keep
---bootloader=yes`; the first such update replaces `u-boot.img` with no way back but a re-flash), a trial kernel that hangs
-before the early watchdog so only the watchdog ends it, and a power pull between arming and keep. Also not re-run on a device:
-the ruling that a missing input device fails the self-test only if the unit had one before the update (`arca-selftest`).
-**Done when** each of these has run on a desk unit and its result is recorded where the mechanism is documented.
+Simulated power loss (`sysrq b`) at every step of the RW20 kernel update left a bootable unit (`uboot/BUILD.md`, trial boot section). **Done when** the operator has pulled the plug by hand during an update (armed, in the trial, between Keep's renames) and the unit came back consistent.
 
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
