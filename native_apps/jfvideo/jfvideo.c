@@ -127,7 +127,7 @@ static void player_start(const JvCmd *c)
     cfg.start_ms = core.play.start_ms;
     cfg.sub_scale = core.set.sub_scale;
     cfg.hw = core.play.hw != 0;
-    cfg.lavc = !cfg.hw;   /* libavcodec is the fallback on any board; the hardware decoder is chosen once at startup, by what the probe found */
+    cfg.lavc = !cfg.hw;   /* libavcodec on any board without the hardware decoder, and for the one re-request after a hardware open failed (core.play.hw cleared) */
     if (vid_player_start(vp, c->fd, &cfg) < 0) push_type(JV_EV_PLAYER_ENDED, 0);
 }
 static void player_stop(void) { if (vp) vid_player_stop(vp); }
@@ -477,6 +477,8 @@ int main(int argc, char *argv[])
         JvStreamLimits sl = jv_stream_request(dec, sw, sh);
         core.hw = dec == JV_DEC_HW;
         core.max_w = sl.max_w; core.max_h = sl.max_h; core.vbitrate = sl.vbitrate;
+        const JvStreamLimits lv = jv_stream_request(JV_DEC_LAVC, sw, sh);   /* what a failed hardware open re-requests: the limits a software start uses */
+        core.sw_max_w = lv.max_w; core.sw_max_h = lv.max_h; core.sw_vbitrate = lv.vbitrate;
         LOG_INFO(&logger, "player: decoder %s, screen %dx%d, stream request %dx%d at %d bit/s", core.hw ? "v4l2-m2m" : "libavcodec", sw, sh, sl.max_w, sl.max_h, sl.vbitrate);
     }
     jv_ui_init(&ui, &fb, &touch, &gp, &core, JF_ART_CACHE_DIR);
@@ -552,6 +554,8 @@ int main(int argc, char *argv[])
         if (audio_ok) audio_pump(&audio);
         if (vp) {
             int ended = vid_player_tick(vp, now);
+            if (ended == JV_ENDED_HW_OPEN && jv_sw_retry_wanted(core.play.hw, ended, core.sw_retried))
+                LOG_WARN(&logger, "player: hardware decoder did not open before the first picture, switching to libavcodec: new stream request %dx%d at %d bit/s", core.sw_max_w, core.sw_max_h, core.sw_vbitrate);
             if (ended >= 0) push_type(JV_EV_PLAYER_ENDED, ended);
         }
         if (pi_board && vp) {   /* the surface follows the picture: its own size while one plays, the boot size otherwise */

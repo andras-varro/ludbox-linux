@@ -96,7 +96,7 @@ typedef enum {
     /* facts */
     JV_EV_RESULT,         /* .res from jf_api_poll */
     JV_EV_POS,            /* .i: the media position now, ms; the loop sends it at least once a second while playing */
-    JV_EV_PLAYER_ENDED,   /* .i: 1 = end of stream, 0 = the decoder failed */
+    JV_EV_PLAYER_ENDED,   /* .i: 1 = end of stream, 0 = the decoder failed, JV_ENDED_HW_OPEN (jv_url.h) = the hardware decoder did not open */
     JV_EV_TICK
 } JvEventType;
 
@@ -202,6 +202,7 @@ typedef struct {
     JfLogin login;
     int channels, rate, max_w, max_h, vbitrate;   /* the loop's sink facts and stream limits; defaults 1, 44100, the RW20 JV_STREAM_* */
     int hw;                          /* 1 = the board has the H.264 decoder: the stream request is the TS/H.264 one (set by the loop at start) */
+    int sw_max_w, sw_max_h, sw_vbitrate;   /* the libavcodec request for this screen (jv_stream_request(JV_DEC_LAVC)): what a failed hardware open falls back to; set by the loop at start */
     JvSessionFn session_fn;          /* NULL = jf_session_id */
 
     /* ── private ───────────────────────────────────────────────────────── */
@@ -214,7 +215,7 @@ typedef struct {
     JvDetail detail_in;
     unsigned req_tag, list_tag, detail_tag, home_tag, auth_tag, stream_tag, sub_tag;
     int home_phase;                  /* 0 idle, 1 views, 2 resume probe, 3 next-up probe */
-    bool auth_pending, list_pending_first, detail_refresh, started_sent, restarted_once;
+    bool auth_pending, list_pending_first, detail_refresh, started_sent, restarted_once, sw_retried;
     bool restart_paused;             /* the stream being opened replaces a paused one: it is paused again when it arrives */
     bool auto_resume;                /* START found a record: the detail being loaded goes straight to the player */
     long long next_last_ms;          /* the next periodic write of the record */

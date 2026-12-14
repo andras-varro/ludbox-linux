@@ -57,6 +57,7 @@ void jv_core_init(JvCore *c, const char *conf_path, const char *reuse_path, cons
     jv_list_init(&c->libs, c->store_libs, JV_CAP_LIBS);
     jv_settings_defaults(&c->set);
     c->channels = 1; c->rate = 44100; c->max_w = JV_STREAM_MAX_W; c->max_h = JV_STREAM_H; c->vbitrate = JV_STREAM_VBITRATE;
+    c->sw_max_w = JV_STREAM_MAX_W; c->sw_max_h = JV_STREAM_H; c->sw_vbitrate = JV_STREAM_VBITRATE;
     c->sel_audio = c->sel_sub = -1;
     c->search_sec[0] = c->search_sec[1] = -1;
     c->screen = JV_SCR_SIGNIN;
@@ -451,7 +452,7 @@ static void on_play(JvCore *c, JvCmds *out, long start_ms)
     if (c->hw) c->play.channels = 2;   /* the H.264 request is stereo; the rate stays the sink's: the mixer has no resampler, so any other rate plays slow and starves the audio clock */
     c->play.start_ms = start_ms < 0 ? 0 : start_ms;
     c->play.generation = 1;
-    c->started_sent = false; c->restarted_once = false; c->seek_pending = false;
+    c->started_sent = false; c->restarted_once = false; c->sw_retried = false; c->seek_pending = false;
     push_here(c, c->detail.it.b.id);
     c->screen = JV_SCR_PLAYER;
     request_stream(c, out);
@@ -853,7 +854,13 @@ void jv_step(JvCore *c, const JvEvent *ev, long long now_ms, JvCmds *out)
     case JV_EV_POS: if (c->play_state != JV_PLAY_FETCHING && ev->i >= 0) c->pos_ms = ev->i; break;
     case JV_EV_PLAYER_ENDED:
         if (c->play_state != JV_PLAY_PLAYING && c->play_state != JV_PLAY_PAUSED) break;
-        if (ev->i) { stop_play(c, out, true); pop(c, out); clear_last(c, out); }
+        if (jv_sw_retry_wanted(c->play.hw, ev->i, c->sw_retried)) {   /* the H.264 stream cannot be played without the hardware decoder: ask for the libavcodec one, once */
+            c->sw_retried = true;
+            c->play.hw = 0; c->play.channels = c->channels;
+            c->play.max_w = c->sw_max_w; c->play.max_h = c->sw_max_h; c->play.vbitrate = c->sw_vbitrate;
+            restart_stream(c, out, jv_core_position(c), "timeupdate");
+        }
+        else if (ev->i == 1) { stop_play(c, out, true); pop(c, out); clear_last(c, out); }
         else if (!c->restarted_once) { c->restarted_once = true; restart_stream(c, out, jv_core_position(c), "timeupdate"); }
         else { stop_play(c, out, false); pop(c, out); set_overlay(c, "PLAYBACK FAILED", JV_BTN_CLOSE); }
         break;
