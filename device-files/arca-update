@@ -44,7 +44,7 @@
 # keep after the trial boot). A revert of it records the part's fingerprint in $TRIAL/bad-kernel and it is not armed again.
 # BOOT LOADER: a driver that can write its boot loader defines kdrv_<drv>_bl_pending/_bl_write (rw20 does, rpi never); the part rides in root/usr/lib/arca/bootloader-<model>/ and is written only by `keep --bootloader=yes`, see the "boot-loader part" block.
 # KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4, the rw20 driver the RW20 under a trial-capable U-Boot; unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
-# Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
+# Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, _GUARD_SECS, _GUARD_GRACE, _WDSTOP, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
@@ -68,6 +68,11 @@ CLOCK_TRIES="${ARCA_UPDATE_CLOCK_TRIES:-3}"; CLOCK_WAIT="${ARCA_UPDATE_CLOCK_WAI
 TRIAL="${ARCA_UPDATE_TRIAL:-/opt/arca/update-trial}"   # persistent (rootfs, not /run): survives the reboots of a trial
 DEVDIR="${ARCA_UPDATE_DEV:-/dev}"
 SPAWN="${ARCA_UPDATE_SPAWN:-nohup setsid}"
+# The trial boot's deadline (cmd_trialguard): seconds the self-test may take from rcS.d S09, the hard stop of the watchdog feeder
+# (SIGKILL, which leaves the hardware timer armed; by name, because the init script on units imaged so far stops by a pidfile that
+# nothing writes, measured on an RW20) and the wait for that reset before a forced reboot.
+GUARD_SECS="${ARCA_UPDATE_GUARD_SECS:-600}"; GUARD_GRACE="${ARCA_UPDATE_GUARD_GRACE:-120}"
+WDSTOP="${ARCA_UPDATE_WDSTOP:-killall -KILL watchdog}"
 TAB=$(printf '\t')
 BOOTDIR_ENV="${ARCA_UPDATE_BOOTDIR:-}"             # test hook: p1 is this directory (production: p1 is mounted on demand)
 P1DEV="${ARCA_UPDATE_P1DEV:-/dev/mmcblk0p1}"
@@ -210,7 +215,7 @@ trial_set() {   # trial_set STATE MESSAGE
     printf '%s\n' "$2" > "$TRIAL/message"
     printf '%s\n' "$1" > "$TRIAL/state.tmp" && mv "$TRIAL/state.tmp" "$TRIAL/state"
 }
-trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/had-input" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL"/kernel.*; }
+trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list" "$TRIAL/targets.list" "$TRIAL/boots" "$TRIAL/had-sound" "$TRIAL/had-input" "$TRIAL/applied.old" "$TRIAL/selftest.sh" "$TRIAL/selftest.out" "$TRIAL/guard-fired" "$TRIAL"/kernel.*; }
 
 # ---- kernel part of an update -------------------------------------------------------------
 # The asset may carry one kernel part per model: update/kernel-<model>/ (model rpi3, rpi4 or rw20) with KERNEL (the release string,
@@ -225,7 +230,12 @@ trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list
 kopen() {
     if [ -n "$BOOTDIR_ENV" ]; then BD="$BOOTDIR_ENV"; return 0; fi
     BD="$STATE_DIR/p1"; mkdir -p "$BD"
-    mount -t vfat "$P1DEV" "$BD" 2>/dev/null || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
+    # Three tries: measured on an RW20, a single failed mount here turned a kernel update into an apps-only one without a word on screen.
+    kn=0
+    until mount -t vfat "$P1DEV" "$BD" 2>/dev/null; do
+        kn=$((kn+1)); [ $kn -lt 3 ] || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
+        sleep 1
+    done
 }
 kclose() { if [ -z "$BOOTDIR_ENV" ]; then sync; umount "$BD" 2>/dev/null; fi; return 0; }
 kother() { if [ "$1" = a ]; then echo b; else echo a; fi; }
@@ -579,6 +589,9 @@ cmd_boot() {
             elif [ "$b" = 0 ]; then
                 echo 1 > "$TRIAL/boots"
                 ( $SPAWN "$0" trialtest >"$STATE_DIR/trialtest.log" 2>&1 </dev/null & )
+                ( $SPAWN "$0" trialguard >"$STATE_DIR/trialguard.log" 2>&1 </dev/null & )
+            elif [ -f "$TRIAL/guard-fired" ]; then
+                trial_revert "The update was reverted because its self-test did not finish in time."
             else
                 trial_revert "The update was reverted because it was not kept."
             fi ;;
@@ -597,6 +610,21 @@ cmd_trialtest() {
     else
         trial_revert "The update was reverted because the self-test failed: ${reason:-no reason given}."
     fi
+}
+
+# cmd_trialguard: the trial boot's deadline, for a hang that leaves the kernel and the watchdog feeder alive (the hardware watchdog
+# alone never fires then). A self-test still unfinished after GUARD_SECS ends the boot through the hardware watchdog: the feeder is
+# stopped hard, the boot loader's one-shot returns to the committed kernel, and that boot's `boot` reverts. Nothing is restored on
+# the sick system itself. Without a watchdog reset within GUARD_GRACE, a forced reboot does the same.
+cmd_trialguard() {
+    w=0
+    while [ "$(trial_state)" = pending ]; do
+        if [ "$w" -ge "$GUARD_SECS" ]; then
+            echo "the self-test did not finish within ${GUARD_SECS}s" > "$TRIAL/guard-fired"; sync
+            $WDSTOP; sleep "$GUARD_GRACE"; $REBOOT -f; exit 1
+        fi
+        sleep 10; w=$((w + 10))
+    done
 }
 
 # cmd_keep [--bootloader=yes|no]: keep never writes the boot loader on its own. After a successful keep, `yes` writes the pending part
@@ -1018,6 +1046,7 @@ case "$CMD" in
     apply) cmd_apply ;;
     boot) mkdir -p "$STATE_DIR"; cmd_boot ;;
     trialtest) cmd_trialtest ;;
+    trialguard) cmd_trialguard ;;
     keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;

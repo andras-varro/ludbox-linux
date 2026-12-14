@@ -40,7 +40,7 @@ mkasset() {   # mkasset VERSION [BADMAGIC]: apps plus update/kernel-rw20/{KERNEL
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
   ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY=/dev/null ARCA_UPDATE_BACKUP="$T/bin/backup" \
   ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" ARCA_UPDATE_DEV="$T/dev" \
-  ARCA_UPDATE_SPAWN="$T/bin/spawn" ARCA_UPDATE_BOOTDIR="$T/p1" ARCA_UPDATE_CMDLINE="$T/cmdline" ARCA_UPDATE_UNAME="$T/bin/uname" \
+  ARCA_UPDATE_SPAWN="$T/bin/spawn" ARCA_UPDATE_BOOTDIR="${BOOTDIR-$T/p1}" ARCA_UPDATE_CMDLINE="$T/cmdline" ARCA_UPDATE_UNAME="$T/bin/uname" \
   ARCA_UPDATE_KDRIVER="$KDRV" ARCA_UPDATE_KMODEL="$KM" sh "$UPD" "$@"; }
 # fresh [UBOOT]: a unit on kernel 7.3.4-old, p1 with system and fallback (both the old kernel), booted by a U-Boot of version UBOOT (default 2; 0 = none)
 fresh() {
@@ -119,6 +119,19 @@ rm -f "$T/rebooted"; mkdir -p "$T/inst/lib/modules/$K"; echo mod > "$T/inst/lib/
 mkdir -p "$T/trial"; echo trial-passed > "$T/trial/state"; echo 1 > "$T/trial/boots"; echo 'exit 0' > "$T/trial/selftest.keep"; : > "$T/trial/shadowed.list"; : > "$T/trial/added.list"; echo trial-passed > "$T/trial/state"
 run keep >/dev/null 2>&1
 [ ! -e "$T/p1/uImage-trial" ] && [ ! -e "$T/rebooted" ]; ok $? "10: the bad-kernel fingerprint stops re-arming the same part"
+# (11) p1 by mount, not by directory: a mount that fails once still stages the kernel; one that always fails is apps-only.
+# The fake mount copies $T/p1 into the mount point, the fake umount copies it back; $T/mfail holds how many mounts fail first.
+mkdir -p "$T/mbin"
+# shellcheck disable=SC2016  # the $n, $4 and $1 belong to the generated scripts
+printf '#!/bin/sh\nn=$(cat "%s/mfail"); if [ "$n" -gt 0 ]; then echo $((n-1)) > "%s/mfail"; exit 32; fi\ncp -a "%s/p1/." "$4"\n' "$T" "$T" "$T" > "$T/mbin/mount"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nrm -rf "%s/p1"; cp -a "$1" "%s/p1"; rm -rf "$1"/*\n' "$T" "$T" > "$T/mbin/umount"
+printf '#!/bin/sh\nexit 0\n' > "$T/mbin/sleep"; chmod +x "$T/mbin/"*
+mrun() { PATH="$T/mbin:$PATH" BOOTDIR='' run "$@"; }
+mkasset arca9; mksig a11; fresh; echo 1 > "$T/mfail"; mrun run >"$T/out" 2>&1
+same "$T/p1/uImage-trial" "$T/newimg" && [ "$(cat "$T/trial/kernel.driver" 2>/dev/null)" = rw20 ]; ok $? "11: one failed p1 mount is retried and the kernel part is still staged"
+mkasset arca9; mksig a12; fresh; echo 99 > "$T/mfail"; mrun run >"$T/out" 2>&1
+[ ! -e "$T/p1/uImage-trial" ] && grep -q 'cannot mount' "$T/out"; ok $? "11: a p1 that never mounts leaves p1 alone and says so"
 # On a unit ROOT is empty by design (ARCA_UPDATE_ROOT unset), so "${ROOT:?}" aborts the script there, while every case above
 # sets ARCA_UPDATE_ROOT and never sees it. Measured on a unit: revert died before recording the abandoned trial. Text check, since
 # running the script with an empty ROOT here would write into this host's own tree.
