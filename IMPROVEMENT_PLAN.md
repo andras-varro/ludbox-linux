@@ -57,10 +57,6 @@ Userspace.
 During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
 progress and a Cancel button that stops the download and removes the partial file, and the page cannot be left otherwise.
 
-### F145. Update: a real power pull during an update — open, operator request 2026-10-10
-
-Simulated power loss (`sysrq b`) at every step of the RW20 kernel update left a bootable unit (`uboot/BUILD.md`, trial boot section). **Done when** the operator has pulled the plug by hand during an update (armed, in the trial, between Keep's renames) and the unit came back consistent.
-
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
 The operator inherited many BeagleBone Black boards (photos: `boards/bbb/photos/beaglebone-black-board-{1,2}.jpg`). **Measured from the
