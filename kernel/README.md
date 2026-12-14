@@ -53,6 +53,7 @@ A full build was not run by this repo's gate; the patch set applying in order to
   so no binary is committed. ⚠️ **Never put `root=/dev/mmcblk0p3` on the cmdline**: `growroot` would resize p3.
 - **Installing on a unit:** the supported route is `arca-update` with a kernel part (`release.sh --update-kernel-rw20 <out dir>`): one-shot
   trial boot, then Keep or an automatic revert ([`uboot/BUILD.md`](../uboot/BUILD.md#trial-boot-kernel-update-protocol-u-boot-half)).
+  The initramfs starts no watchdog feeder when the cmdline has `arca_boot=trial` (`uboot/BUILD.md`, who ends a hung trial).
   By hand (costs: [`lib/CLAUDE.md`](../lib/CLAUDE.md)): stage the
   image on p1 under a **new** name; a kernel that loads and hangs does not fall back, so with `uEnv.txt` `kernel=`
   recovery is a card reader. The serial-prompt route is one-shot and undone by a power cycle. `build-image.sh` itself

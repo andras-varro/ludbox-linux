@@ -17,8 +17,11 @@ say() { echo "$@"; [ -c /dev/ttyO1 ] && echo "$@" >/dev/ttyO1; }
 say "ARCA 7.3.4 INITRAMFS ALIVE (k73g)"
 
 # --- watchdog: busybox watchdog applet feeds /dev/watchdog every 10 s ---
+# Not in an update's trial boot (arca_boot=trial): this feeder outlives switch_root and would keep a trial that hangs in
+# userspace alive for ever. There the kernel holds the timer (omap_wdt.early_enable=1 watchdog.open_timeout=120 from U-Boot)
+# until rcS.d S06watchdog opens it, and arca-update's trial guard ends a trial whose self-test never finishes.
 WD=0
-if [ -c /dev/watchdog ]; then
+if [ -c /dev/watchdog ] && ! grep -q 'arca_boot=trial' /proc/cmdline; then
   watchdog -t 10 -T 60 /dev/watchdog && WD=1
 fi
 
