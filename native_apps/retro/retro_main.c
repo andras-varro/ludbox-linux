@@ -75,7 +75,10 @@ static const char *builtin_defaults[] = {
     /* Flycast (Dreamcast, Pi 4/400): ~57 fps instead of 30-50 with constant underruns (measured on a Pi 400, Crazy Taxi) */
     "flycast_retro_hold=cpu", "reicast_enable_dsp=disabled", "reicast_threaded_rendering=enabled", "reicast_internal_resolution=640x480",
     "reicast_alpha_sorting=per-strip (fast, least accurate)", "reicast_auto_skip_frame=some",
-    "reicast_digital_triggers=enabled",   /* the pad triggers reach the core only as digital L2/R2 (retro_input.c); Flycast reads analog triggers otherwise (no reverse in Crazy Taxi) */
+    /* one vblank per run: without it a run lasts until the game draws, so a game drawing at 30 fps
+     * ran twice as fast with its audio ring pinned full (AeroWings, measured on a Pi 400) */
+    "reicast_vblank_pacing=enabled",
+    "reicast_digital_triggers=enabled",   /* the pad triggers reach the core only as digital L2/R2 (retro_input.c); Flycast reads analog triggers otherwise (gas and brake dead in Crazy Taxi) */
     NULL };
 
 /* Takes "key=value" and RetroArch's own .opt form, key = "value": blanks round '=' and the quotes go. */
