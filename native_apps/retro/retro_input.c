@@ -25,6 +25,8 @@ static int kport[MAXN];                  /* keyboard node -> the port its keys-a
 static InputSlotTable slots;             /* the Input page's P1..P4 (slot_p1..p4), the port numbers; loaded at open */
 static bool slots_on, assigned_computer; /* pins loaded; the in_computer the ports were assigned under */
 static uint16_t joy[2]; static int16_t ana[2][2][2];
+static int16_t trig[2][2];                 /* L2, R2 travel 0..32767 (analog triggers), per port */
+static bool core_reads_stick;             /* the core asked for the left stick: no stick-to-d-pad fold */
 static int amin[MAXN][8], amax[MAXN][8];
 static uint8_t key[512];                  /* by RETROK */
 static int kjoy[2];                       /* keyboard-as-pad bits, per port */
@@ -101,7 +103,7 @@ static void assign_ports(void)
         if (d[k].kbd) kport[idx[k]] = port[k]; else pad_of[idx[k]] = port[k] >= 0 ? port[k] : -2;
     }
     assigned_computer = in_computer;
-    memset(joy, 0, sizeof joy); memset(ana, 0, sizeof ana); memset(kjoy, 0, sizeof kjoy);
+    memset(joy, 0, sizeof joy); memset(ana, 0, sizeof ana); memset(trig, 0, sizeof trig); memset(kjoy, 0, sizeof kjoy);
 }
 
 static void scan(void)
@@ -231,6 +233,7 @@ void in_poll(void)
                         else if (a == ABS_Z || a == ABS_RZ) {
                             int b = a == ABS_Z ? 12 : 13;
                             if (v > 0) joy[p] |= (uint16_t)(1 << b); else joy[p] &= (uint16_t)~(1 << b);
+                            trig[p][b - 12] = (int16_t)(((int)v + 32768) >> 1);   /* rest at the minimum = 0 */
                         }
                     }
                 } else if (x->type == EV_KEY && p == -1 && x->code < 256 && x->value != 2) {
@@ -319,14 +322,23 @@ int16_t in_state(unsigned port, unsigned dev, unsigned idx, unsigned id)
     }
     if (port > 1) return 0;
     unsigned bits = joy[port] | (!in_computer ? (unsigned)kjoy[port] : 0);
-    /* left stick also drives the d-pad, for cores that only read digital */
+    /* The left stick also drives the d-pad, for cores that only read digital.  A core that reads the stick
+     * itself gets it once: folded too, a Dreamcast game saw a bank left as a bank plus d-pad left (AeroWings
+     * lowered its gear, Flycast on a Pi 400). */
+    if (dev == RDEV_ANALOG && idx == 0) core_reads_stick = true;
     int16_t ax = ana[port][0][0], ay = ana[port][0][1];
-    if (ax < -16000) bits |= 1 << 6;
-    if (ax > 16000) bits |= 1 << 7;
-    if (ay < -16000) bits |= 1 << 4;
-    if (ay > 16000) bits |= 1 << 5;
+    if (!core_reads_stick) {
+        if (ax < -16000) bits |= 1 << 6;
+        if (ax > 16000) bits |= 1 << 7;
+        if (ay < -16000) bits |= 1 << 4;
+        if (ay > 16000) bits |= 1 << 5;
+    }
     if (dev == RDEV_JOYPAD) return id == 256 ? (int16_t)bits : (int16_t)(id < 16 ? (bits >> id) & 1 : 0);
     if (dev == RDEV_ANALOG && idx < 2 && id < 2) return ana[port][idx][id];
+    if (dev == RDEV_ANALOG && idx == 2 && id < 16) {     /* RETRO_DEVICE_INDEX_ANALOG_BUTTON: 0..0x7fff */
+        if ((id == 12 || id == 13) && trig[port][id - 12]) return trig[port][id - 12];   /* an analog trigger */
+        return (bits >> id) & 1 ? 0x7fff : 0;             /* a digital button: fully pressed */
+    }
     return 0;
 }
 

@@ -1,4 +1,4 @@
-/* retro pause menu: Resume / Save state / Load state / Slot / [Disk n/m] / Quit.
+/* retro pause menu: Resume / Save state / Load state / Slot / [Disk n/m] / [Game options] / Quit.
  * Drawn INTO a dimmed copy of the core's last frame at core resolution (6x9 font from
  * common/font.c) and sent through the active video backend, so overlay and sw show it
  * unchanged and no plane, scale_mode or page state has to be touched.  The core is not
@@ -6,6 +6,7 @@
  * <data>/states/<system>/<content or "nogame">.s<N>, written tmp + fsync + rename. */
 #include "retro.h"
 #include "font.h"
+#include "retro_opts.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +17,7 @@
 
 #define STATES "/home/root/data/retro/states"
 #define NSLOT 3
-enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_DISK, I_QUIT, NITEM_MAX };
+enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_DISK, I_OPTS, I_QUIT, NITEM_MAX };
 
 static uint16_t *img;
 static unsigned iw, ih;
@@ -120,6 +121,73 @@ static void disk_step(const struct menu_core *c, unsigned n, int dir, char *msg,
     else snprintf(msg, mn, "Disk change refused");
 }
 
+/* <content>.opt: the one option rewritten, every other line kept; temp file + fsync + rename.  0 on success. */
+static int opt_save(const char *content, const char *key, const char *val)
+{
+    char path[430], tmp[440], *in = NULL, *out = NULL;
+    snprintf(path, sizeof path, "%s.opt", content); snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    size_t n = 0, cap = 32768;
+    in = calloc(1, cap); out = malloc(cap + 256);
+    if (!in || !out) { free(in); free(out); return -1; }
+    FILE *f = fopen(path, "rb");
+    if (f) { n = fread(in, 1, cap - 1, f); fclose(f); }
+    size_t m = retro_opt_rewrite(in, n, key, val, out, cap + 256);
+    int ok = m > 0 && (f = fopen(tmp, "wb")) != NULL;
+    if (ok) {
+        ok = fwrite(out, 1, m, f) == m && fflush(f) == 0 && fsync(fileno(f)) == 0;
+        if (fclose(f) != 0) ok = 0;
+        if (ok && rename(tmp, path) != 0) ok = 0;
+        if (!ok) unlink(tmp);
+    }
+    fprintf(stderr, "retro: option file %s %s=%s %s\n", path, key, val, ok ? "ok" : "FAILED");
+    free(in); free(out);
+    return ok ? 0 : -1;
+}
+
+/* GAME OPTIONS: one row per option of this core (retro_opts.h), Left/Right or OK cycle the value, which goes to
+ * the core at once and to <content>.opt.  Back returns to the pause menu. */
+static void opts_page(const VideoBackend *vb, const struct menu_core *c, const uint16_t *bg, unsigned w, unsigned h,
+                      float aspect, const char *content, int sc, const volatile int *stop)
+{
+    int n = retro_opt_count(c->core), sel = 0, dirty = 1, done = 0;
+    char msg[96] = "";
+    while (!done && !*stop) {
+        if (dirty) {
+            for (size_t i = 0; i < (size_t)w * h; i++) img[i] = (uint16_t)((bg[i] >> 1) & 0x7BEF);
+            int lh = 12 * sc, bw = 36 * FONT_ADVANCE * sc + 8 * sc, bh = (n + 4) * lh + 8 * sc;
+            int bx = ((int)w - bw) / 2, by = ((int)h - bh) / 2;
+            box(bx, by, bw, bh, 0x0010); box(bx, by, bw, sc, 0xFFE0); box(bx, by + bh - sc, bw, sc, 0xFFE0);
+            text(bx + 4 * sc, by + 4 * sc, "GAME OPTIONS", 0xFFE0, sc);
+            for (int i = 0; i < n; i++) {
+                const struct retro_opt_row *r = retro_opt_nth(c->core, i);
+                const char *cur = c->opt_get(r->key);
+                char line[80];
+                snprintf(line, sizeof line, "%-18s< %s >", r->label, cur ? cur : "?");
+                text(bx + 4 * sc, by + 4 * sc + (i + 2) * lh, i == sel ? "\x10" : " ", 0xFFFF, sc);
+                text(bx + 4 * sc + 2 * FONT_ADVANCE * sc, by + 4 * sc + (i + 2) * lh, line, i == sel ? 0xFFFF : 0xAD55, sc);
+            }
+            text(bx + 4 * sc, by + bh - 2 * lh, msg, 0x07FF, sc);
+            vb->frame(img, w, h, (size_t)w * 2, PF_RGB565, aspect); vb->present();
+            dirty = 0;
+        }
+        in_poll(); aud_service();
+        int ev = in_menu_ev();
+        if (!ev) { usleep(20000); continue; }
+        dirty = 1;
+        if (ev == MEV_UP) sel = (sel + n - 1) % n;
+        else if (ev == MEV_DOWN) sel = (sel + 1) % n;
+        else if (ev == MEV_BACK) done = 1;
+        else if (ev == MEV_LEFT || ev == MEV_RIGHT || ev == MEV_OK) {
+            const struct retro_opt_row *r = retro_opt_nth(c->core, sel);
+            char nv[48];
+            retro_opt_cycle(r, c->opt_get(r->key), ev == MEV_LEFT ? -1 : 1, nv, sizeof nv);
+            c->opt_set(r->key, nv);
+            if (opt_save(content, r->key, nv) != 0) snprintf(msg, sizeof msg, "Could not save: %s", strerror(errno));
+            else snprintf(msg, sizeof msg, "%s", r->restart ? "Saved, applies on restart" : "Saved for this game");
+        } else dirty = 0;
+    }
+}
+
 int menu_run(const VideoBackend *vb, const struct menu_core *c, const uint16_t *bg, unsigned w, unsigned h,
              float aspect, const char *sys, const char *content, const volatile int *stop)
 {
@@ -128,7 +196,8 @@ int menu_run(const VideoBackend *vb, const struct menu_core *c, const uint16_t *
     int sc = w >= 640 ? 2 : 1, sel = 0, slot = 1, dirty = 1, ret = 0, done = 0;
     int item[NITEM_MAX], nitem = 0;      /* Disk only for a core that has more than one image */
     unsigned ndisk = c->disk_n ? c->disk_n() : 0;
-    for (int k = 0; k < NITEM_MAX; k++) if (k != I_DISK || ndisk > 1) item[nitem++] = k;
+    int nopt = strcmp(content, "-") && c->opt_get && c->opt_set && c->core ? retro_opt_count(c->core) : 0;
+    for (int k = 0; k < NITEM_MAX; k++) if ((k != I_DISK || ndisk > 1) && (k != I_OPTS || nopt)) item[nitem++] = k;
     char msg[96] = "";
     in_menu_mode(true);
     while (!done && !*stop) {
@@ -138,7 +207,7 @@ int menu_run(const VideoBackend *vb, const struct menu_core *c, const uint16_t *
             int bx = ((int)w - bw) / 2, by = ((int)h - bh) / 2;
             box(bx, by, bw, bh, 0x0010); box(bx, by, bw, sc, 0xFFE0); box(bx, by + bh - sc, bw, sc, 0xFFE0);
             text(bx + 4 * sc, by + 4 * sc, "PAUSED", 0xFFE0, sc);
-            static const char *name[NITEM_MAX] = { "Resume", "Save state", "Load state", "", "", "Quit" };
+            static const char *name[NITEM_MAX] = { "Resume", "Save state", "Load state", "", "", "Game options", "Quit" };
             for (int i = 0; i < nitem; i++) {
                 char line[64], p[420], when[24];
                 if (item[i] == I_SLOT) {
@@ -171,6 +240,7 @@ int menu_run(const VideoBackend *vb, const struct menu_core *c, const uint16_t *
             else if (item[sel] == I_LOAD) do_load(c, p, msg, sizeof msg, slot);
             else if (item[sel] == I_SLOT) slot = slot % NSLOT + 1;
             else if (item[sel] == I_DISK) disk_step(c, ndisk, 1, msg, sizeof msg);
+            else if (item[sel] == I_OPTS) { opts_page(vb, c, bg, w, h, aspect, content, sc, stop); in_menu_mode(true); msg[0] = 0; }
             else { ret = 1; done = 1; }
         } else dirty = 0;
     }

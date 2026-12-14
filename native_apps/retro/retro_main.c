@@ -78,7 +78,6 @@ static const char *builtin_defaults[] = {
     /* one vblank per run: without it a run lasts until the game draws, so a game drawing at 30 fps
      * ran twice as fast with its audio ring pinned full (AeroWings, measured on a Pi 400) */
     "reicast_vblank_pacing=enabled",
-    "reicast_digital_triggers=enabled",   /* the pad triggers reach the core only as digital L2/R2 (retro_input.c); Flycast reads analog triggers otherwise (gas and brake dead in Crazy Taxi) */
     NULL };
 
 /* Takes "key=value" and RetroArch's own .opt form, key = "value": blanks round '=' and the quotes go. */
@@ -155,6 +154,21 @@ static void store_vars(const struct var_ *v)
                 fprintf(stderr, "retro: option %s=%s\n", d->key, d->val);
             }
     }
+}
+
+/* The pause menu's GAME OPTIONS page: the value the core sees now, and a live change (env 15 answers
+ * from vars[], env 17 tells the core to look again). */
+static const char *opt_get(const char *key)
+{
+    for (int i = 0; i < nvars; i++) if (!strcmp(vars[i].key, key)) return vars[i].val;
+    return NULL;
+}
+
+static void opt_set(const char *key, const char *val)
+{
+    for (int i = 0; i < nvars; i++)
+        if (!strcmp(vars[i].key, key)) { snprintf(vars[i].val, sizeof vars[i].val, "%s", val); vars_changed = true; }
+    fprintf(stderr, "retro: option %s=%s (menu)\n", key, val);
 }
 
 static void logfn(int level, const char *fmt, ...)
@@ -436,7 +450,7 @@ int main(int argc, char **argv)
                 fprintf(stderr, "retro: menu: no frame from the core, black background\n");
             }
             aud_pause();
-            struct menu_core mc = { ser_size, ser, unser, disk_n, disk_cur, disk_set };
+            struct menu_core mc = { ser_size, ser, unser, disk_n, disk_cur, disk_set, corename, opt_get, opt_set };
             const char *sn = getenv("RETRO_SYSID");
             if (bgbuf) {
                 fprintf(stderr, "retro: menu open\n");
@@ -483,14 +497,15 @@ int main(int argc, char **argv)
         if (max_frames && total >= max_frames) break;
         if (t - st_t >= 1.0) {
             unsigned ru, ds; double lms, rt; aud_stats(&ru, &ds, &lms, &rt);
-            static double conv0, pres0, wait0;
-            fprintf(stderr, "stats[%s] fps %u shown %u late %u | core %.2f ms (max %.1f) conv %.2f ms present %.2f ms (+vsync wait %.2f)"
+            static double conv0, pres0, wait0, rd0, swz0;
+            fprintf(stderr, "stats[%s] fps %u shown %u late %u | rd %.2f swz %.2f | core %.2f ms (max %.1f) conv %.2f ms present %.2f ms (+vsync wait %.2f)"
                     " | audio underruns %u starved %u ring %.0f ms ratio %.4f\n", vb->name, st_runs, st_pres, st_late,
+                    st_pres ? 1000 * (vstat_hwread - rd0) / st_pres : 0, st_pres ? 1000 * (vstat_hwswz - swz0) / st_pres : 0,
                     st_runs ? 1000 * st_core / st_runs : 0, 1000 * st_cmax,
                     st_runs ? 1000 * (vstat_conv - conv0) / (st_pres ? st_pres : 1) : 0,
                     st_pres ? 1000 * (vstat_present - pres0) / st_pres : 0,
                     st_pres ? 1000 * (vstat_wait - wait0) / st_pres : 0, ru, ds, lms, rt);
-            conv0 = vstat_conv; pres0 = vstat_present; wait0 = vstat_wait;
+            conv0 = vstat_conv; pres0 = vstat_present; wait0 = vstat_wait; rd0 = vstat_hwread; swz0 = vstat_hwswz;
             st_t = t; st_core = st_cmax = 0; st_runs = st_pres = st_late = 0;
         }
     }

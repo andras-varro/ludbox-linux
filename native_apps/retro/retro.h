@@ -30,6 +30,7 @@ typedef struct {
 extern const VideoBackend video_sw, video_overlay, video_fbdev;
 extern double vstat_conv, vstat_present, vstat_wait;   /* seconds, accumulated */
 extern unsigned vstat_vsync_waits;
+extern double vstat_hwread, vstat_hwswz;   /* GL read-back and the R/B swizzle, seconds, accumulated */
 void video_dst_rect(unsigned w, unsigned h, float aspect, int integer,
                     unsigned *x, unsigned *y, unsigned *dw, unsigned *dh);
 /* retro_scale.c: no device access */
@@ -93,7 +94,10 @@ enum { MEV_UP = 1, MEV_DOWN, MEV_LEFT, MEV_RIGHT, MEV_OK, MEV_BACK };
 /* disk_n: images the core has (0 or 1: no disk item in the menu); disk_cur: current index;
  * disk_set: eject, select, insert (libretro disk control); all NULL-safe */
 struct menu_core { size_t (*size)(void); bool (*ser)(void *, size_t); bool (*unser)(const void *, size_t);
-                   unsigned (*disk_n)(void); unsigned (*disk_cur)(void); bool (*disk_set)(unsigned); };
+                   unsigned (*disk_n)(void); unsigned (*disk_cur)(void); bool (*disk_set)(unsigned);
+                   /* per-game options page (retro_opts.h): core name, current value of a core option
+                    * (NULL: unknown), live change (stores it for the core and flags a variable update) */
+                   const char *core; const char *(*opt_get)(const char *key); void (*opt_set)(const char *key, const char *val); };
 /* returns 1 to quit, 0 to resume */
 int menu_run(const VideoBackend *vb, const struct menu_core *c, const uint16_t *bg, unsigned w, unsigned h,
              float aspect, const char *sys, const char *content, const volatile int *stop);
