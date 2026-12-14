@@ -40,6 +40,12 @@ int main(void)
         l = jv_stream_request(JV_DEC_HW, sz[i][0], sz[i][1]);
         CHECK(jv_path_stream_hw(b, sizeof b, "0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef", 48000, l.max_w, l.max_h, l.vbitrate, -1, 0, "0123456789abcdef0123456789abcdef", "d") > 0, "hw request accepted by jv_path_stream_hw");
     }
+    /* the software retry: hardware in use, the open failed, none made yet: once; never otherwise */
+    CHECK(jv_sw_retry_wanted(1, JV_ENDED_HW_OPEN, 0) == 1, "hardware open failed, no retry yet: retry in software");
+    CHECK(jv_sw_retry_wanted(1, JV_ENDED_HW_OPEN, 1) == 0, "a second failure: no further retry");
+    CHECK(jv_sw_retry_wanted(1, 0, 0) == 0, "a failure after the first picture (plain decoder failure): no software retry");
+    CHECK(jv_sw_retry_wanted(1, 1, 0) == 0, "end of stream: no retry");
+    CHECK(jv_sw_retry_wanted(0, JV_ENDED_HW_OPEN, 0) == 0, "software from the start: no retry");
     printf("jv_decoder_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

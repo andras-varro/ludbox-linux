@@ -51,6 +51,12 @@ JvDecoder jv_decoder_choose(int m2m_h264_present);
 /** The stream request for the chosen decoder and the screen (its own size, w x h > 0): the screen clamped to the decoder's ceiling
  *  (hardware 1920x1080 at 8 Mbit; libavcodec 800x480 at 2.5 Mbit, the slowest-core budget measured on the RW20), the bitrate scaled down for a smaller picture.  Pure. */
 JvStreamLimits jv_stream_request(JvDecoder dec, int screen_w, int screen_h);
+/** The player ended with this code (JV_EV_PLAYER_ENDED .i) when the hardware decoder could not be opened: always before the first picture,
+ *  and the stream already arriving is the H.264 one, which libavcodec cannot play. */
+#define JV_ENDED_HW_OPEN 2
+/** Whether to re-request the stream for libavcodec and play it again: only when the hardware decoder was in use (`play_hw`), `ended` is
+ *  JV_ENDED_HW_OPEN (a later failure keeps the ordinary single retry) and no software retry has been made for this playback.  Pure. */
+int jv_sw_retry_wanted(int play_hw, int ended, int already_retried);
 
 /** Lists.  `lib` is a library id or ""/NULL for all libraries; page = start/limit. */
 int jv_path_resume(char *out, size_t cap, const char *uid, int limit);

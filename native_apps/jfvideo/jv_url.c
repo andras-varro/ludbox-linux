@@ -124,6 +124,11 @@ JvStreamLimits jv_stream_request(JvDecoder dec, int screen_w, int screen_h)
     return l;
 }
 
+int jv_sw_retry_wanted(int play_hw, int ended, int already_retried)
+{
+    return play_hw && ended == JV_ENDED_HW_OPEN && !already_retried;
+}
+
 /* The parameters both stream shapes end with: the optional audio index and start time, then the session and device. */
 static int stream_tail(char *out, size_t cap, size_t n, int audio_index, long start_ms, const char *session_id, const char *dev)
 {

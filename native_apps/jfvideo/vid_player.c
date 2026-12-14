@@ -25,6 +25,7 @@
 #include "vid_ring.h"
 #include "vid_srt.h"
 #include "vid_plan.h"
+#include "jv_url.h"
 
 #define VBUF_FRAMES   1024
 #define VOICE_TOTAL   (1L << 30)
@@ -45,7 +46,7 @@ struct VidPlayer {
     bool on, paused;
     int fd, dec_fd, relay_w;                 /* stream; what the decoder reads; relay pipe write end (-1: none) */
     pthread_t th, relay_th; bool th_up, relay_up;
-    atomic_int stop, ready, done, result;    /* ready: rings built; done: thread over; result: vid_dec_run's */
+    atomic_int stop, ready, done, result, hw_open_failed;    /* ready: rings built; done: thread over; result: vid_dec_run's; hw_open_failed: the hardware decoder did not open */
     VidDecHw *dhw; VidDecLavc *dlv; VidDecInfo info; VidFrameRing fr; VidPcmRing pr; VidLevel lvl;
     int16_t vbuf[VBUF_FRAMES * 2]; int slot; uint32_t gen; bool voice, fill_on, base_set; double base_pts;
     long long padded; unsigned underruns;
@@ -128,7 +129,12 @@ static void *dec_main(void *arg)
     setpriority(PRIO_PROCESS, 0, 5);         /* this thread only (Linux), normal scheduling class */
     int rc = -1;
     if (p->cfg.hw) {
-        if (vid_dec_hw_open(&p->dhw, p->dec_fd, &p->stop) == 0) {
+        /* Test only, set over SSH (the launcher sets no environment): LUDKINO_TEST_HW_FAIL=1 makes the hardware open fail, to exercise the
+         * fall back to libavcodec on a unit whose decoder works.  Unset (or "0"), nothing changes. */
+        const char *tf = getenv("LUDKINO_TEST_HW_FAIL");
+        int forced = tf && tf[0] && strcmp(tf, "0") != 0;
+        if (forced && p->log) LOG_WARN(p->log, "player: LUDKINO_TEST_HW_FAIL set, not opening the hardware decoder");
+        if (!forced && vid_dec_hw_open(&p->dhw, p->dec_fd, &p->stop) == 0) {
             p->info = *vid_dec_hw_info(p->dhw);
             int nch = p->cfg.channels == 2 ? 2 : 1;
             int rate = p->info.audio_rate > 0 ? p->info.audio_rate : 48000;
@@ -141,7 +147,7 @@ static void *dec_main(void *arg)
                 atomic_store_explicit(&p->ready, 1, memory_order_release);
                 rc = vid_dec_hw_run(p->dhw, &p->fr, &p->pr, &dc);
             }
-        }
+        } else atomic_store(&p->hw_open_failed, 1);
     } else if (p->cfg.lavc) {
         vid_dec_lavc_set_log(p->log);
         if (vid_dec_lavc_open(&p->dlv, p->dec_fd, &p->stop) != 0 && p->log)
@@ -454,7 +460,7 @@ int vid_player_start(VidPlayer *p, int fd, const VidPlayerCfg *cfg)
     p->cfg = *cfg;
     if (p->fb->portrait_mode) { close_stream(p, fd); return -1; }
     p->fd = p->dec_fd = fd;
-    atomic_store(&p->stop, 0); atomic_store(&p->ready, 0); atomic_store(&p->done, 0); atomic_store(&p->result, -1);
+    atomic_store(&p->stop, 0); atomic_store(&p->ready, 0); atomic_store(&p->done, 0); atomic_store(&p->result, -1); atomic_store(&p->hw_open_failed, 0);
     p->voice = p->fill_on = p->base_set = p->clk_on = p->first_set = p->paused = p->has_pos = false;
     p->shown = p->dropped = p->last_shown = p->last_dropped = 0; p->err_sum = p->err_max = 0; p->err_n = 0;
     p->dry_seen = false; p->shown_at = 0; p->drop_late = p->drop_starved = p->empty_ticks = 0; p->last_late = p->last_starved = p->last_empty = 0;
@@ -557,7 +563,8 @@ int vid_player_tick(VidPlayer *p, unsigned long long now_ms)
     if (!p->on) return -1;
     double mono = mono_s();
     if (!atomic_load_explicit(&p->ready, memory_order_acquire)) {
-        if (atomic_load_explicit(&p->done, memory_order_acquire)) return finish(p, 0, "no stream headers");
+        if (atomic_load_explicit(&p->done, memory_order_acquire))
+            return atomic_load(&p->hw_open_failed) ? finish(p, JV_ENDED_HW_OPEN, "hardware decoder open failed") : finish(p, 0, "no stream headers");
         return -1;
     }
     bool done = atomic_load_explicit(&p->done, memory_order_acquire);

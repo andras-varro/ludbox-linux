@@ -858,6 +858,60 @@ static void test_keep_awake(void)
     CHECK(blank_decide(1000, mins, false, false, !jv_keeps_screen_on(JV_PLAY_IDLE)) == BLANK_NONE, "idle not yet due");
 }
 
+
+/* The hardware decoder did not open (before the first picture): the stream is requested again for libavcodec, once, and never a third time. */
+static void hw_play(void)
+{
+    core.set.audio_lang[0] = '\0'; snprintf(core.set.audio_lang, sizeof core.set.audio_lang, "eng,hun");
+    in_details();
+    core.set.sub_mode = JV_SUB_OFF;
+    core.hw = 1; core.channels = 1; core.rate = 44100;   /* set after the core is rebuilt by in_details */
+    core.max_w = 1280; core.max_h = 720; core.vbitrate = 8000000;
+    core.sw_max_w = 640; core.sw_max_h = 360; core.sw_vbitrate = 1500000;
+    step(JV_EV_PLAY, 0);
+    const JvCmd *s = req(JF_KIND_STREAM, 1);
+    if (s) reply_stream(s->tag, 7);
+}
+
+static void test_hw_open_fallback(void)
+{
+    hw_play();
+    CHECK(core.play.hw && core.play_state == JV_PLAY_PLAYING && core.play.max_w == 1280, "starts playing on the hardware request");
+    step(JV_EV_PLAYER_ENDED, JV_ENDED_HW_OPEN);
+    const JvCmd *sw = req(JF_KIND_STREAM, 1);
+    CHECK(count_req(JF_KIND_STREAM, 1) == 1 && sw && !strstr(sw->path, "stream.ts") && !core.play.hw && core.sw_retried && core.play_state == JV_PLAY_FETCHING,
+          "hardware open failed: one software request (%d): %s", count_req(JF_KIND_STREAM, 1), sw ? sw->path : "(none)");
+    CHECK(sw && strstr(sw->path, "audioChannels=1") && strstr(sw->path, "640") && strstr(sw->path, "360") && strstr(sw->path, "1500000"),
+          "the software request carries the libavcodec limits and the sink's channels: %s", sw ? sw->path : "(none)");
+    reply_stream(core.stream_tag, 7);
+    CHECK(core.play_state == JV_PLAY_PLAYING && find(JV_CMD_PLAYER_START), "the software stream starts playing");
+    CHECK(core.play.hw == 0, "and the player is told it is not hardware");
+    step(JV_EV_PLAYER_ENDED, 0);   /* the software path fails: today's single ordinary retry */
+    reply_stream(core.stream_tag, 8);
+    step(JV_EV_PLAYER_ENDED, 0);
+    CHECK(core.play_state == JV_PLAY_IDLE && core.overlay && count_req(JF_KIND_STREAM, 1) == 0, "the software path failing too ends in PLAYBACK FAILED, no further request");
+    core.hw = 0; core.play_state = JV_PLAY_IDLE; core.screen = JV_SCR_DETAILS; sess_n = 0;
+}
+
+static void test_hw_failure_after_picture(void)
+{
+    hw_play();
+    step(JV_EV_POS, 5000);                     /* a picture ran */
+    step(JV_EV_PLAYER_ENDED, 0);               /* a later failure: the ordinary retry, still the hardware request */
+    const JvCmd *again = req(JF_KIND_STREAM, 1);
+    CHECK(again && strstr(again->path, "stream.ts") && core.play.hw && !core.sw_retried, "a failure after the first picture keeps the hardware request: %s", again ? again->path : "(none)");
+    core.hw = 0; core.play_state = JV_PLAY_IDLE; core.screen = JV_SCR_DETAILS; sess_n = 0;
+}
+
+static void test_sw_start_no_retry(void)
+{
+    core.hw = 0; core.channels = 1; core.rate = 44100;
+    in_player(0);
+    step(JV_EV_PLAYER_ENDED, JV_ENDED_HW_OPEN);   /* not a hardware playback: not the software retry (the ordinary restart may follow) */
+    CHECK(!core.sw_retried, "a software start never takes the software retry");
+    core.play_state = JV_PLAY_IDLE; core.screen = JV_SCR_DETAILS; sess_n = 0;
+}
+
 int main(void)
 {
     snprintf(dir, sizeof dir, "/tmp/jvcoreXXXXXX");
@@ -888,6 +942,9 @@ int main(void)
     test_last_resume();
     test_last_tracks_on_detail();
     test_keep_awake();
+    test_hw_open_fallback();
+    test_hw_failure_after_picture();
+    test_sw_start_no_retry();
     unlink(own); unlink(other); rmdir(dir);
     printf("jv_core_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
