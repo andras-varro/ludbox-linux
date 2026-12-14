@@ -69,9 +69,10 @@ TRIAL="${ARCA_UPDATE_TRIAL:-/opt/arca/update-trial}"   # persistent (rootfs, not
 DEVDIR="${ARCA_UPDATE_DEV:-/dev}"
 SPAWN="${ARCA_UPDATE_SPAWN:-nohup setsid}"
 # The trial boot's deadline (cmd_trialguard): seconds the self-test may take from rcS.d S09, the hard stop of the watchdog feeder
-# (SIGKILL, which leaves the hardware timer armed) and the wait for that reset before a forced reboot.
+# (SIGKILL, which leaves the hardware timer armed; by name, because the init script on units imaged so far stops by a pidfile that
+# nothing writes, measured on an RW20) and the wait for that reset before a forced reboot.
 GUARD_SECS="${ARCA_UPDATE_GUARD_SECS:-600}"; GUARD_GRACE="${ARCA_UPDATE_GUARD_GRACE:-120}"
-WDSTOP="${ARCA_UPDATE_WDSTOP:-/etc/init.d/watchdog stop}"
+WDSTOP="${ARCA_UPDATE_WDSTOP:-killall -KILL watchdog}"
 TAB=$(printf '\t')
 BOOTDIR_ENV="${ARCA_UPDATE_BOOTDIR:-}"             # test hook: p1 is this directory (production: p1 is mounted on demand)
 P1DEV="${ARCA_UPDATE_P1DEV:-/dev/mmcblk0p1}"

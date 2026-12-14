@@ -11,7 +11,9 @@ case "$1" in
         start-stop-daemon -S -q -p "$PIDFILE" -x /sbin/watchdog -- -t 10 -T 60 /dev/watchdog
         ;;
     stop)
-        start-stop-daemon -K -q -s KILL -p "$PIDFILE"
+        # By name, not by pidfile: start writes none (no -m), and the feeder that normally runs is the initramfs one, which
+        # outlives switch_root under the initramfs' own busybox (measured on an RW20: a pidfile stop found no process).
+        killall -q -KILL watchdog
         rm -f "$PIDFILE"
         ;;
     restart)
