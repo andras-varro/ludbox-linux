@@ -225,7 +225,12 @@ trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list
 kopen() {
     if [ -n "$BOOTDIR_ENV" ]; then BD="$BOOTDIR_ENV"; return 0; fi
     BD="$STATE_DIR/p1"; mkdir -p "$BD"
-    mount -t vfat "$P1DEV" "$BD" 2>/dev/null || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
+    # Three tries: measured on an RW20, a single failed mount here turned a kernel update into an apps-only one without a word on screen.
+    kn=0
+    until mount -t vfat "$P1DEV" "$BD" 2>/dev/null; do
+        kn=$((kn+1)); [ $kn -lt 3 ] || { echo "arca-update: cannot mount $P1DEV" >&2; return 1; }
+        sleep 1
+    done
 }
 kclose() { if [ -z "$BOOTDIR_ENV" ]; then sync; umount "$BD" 2>/dev/null; fi; return 0; }
 kother() { if [ "$1" = a ]; then echo b; else echo a; fi; }
