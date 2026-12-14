@@ -44,6 +44,15 @@ Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status s
 Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
 an address or interface change keeps the unit reachable without a reboot.
 
+### B100. Retro: a Bluetooth pad reconnect stalls the frontend and the sound breaks up — open, confirmed 2026-12-14 on `.235`
+
+Measured on the Pi 400 in Flycast (AeroWings), sink `plug:bluealsa`: when the BT pad dropped and reconnected, the frontend's
+stats line showed one main-loop stall of about 0.4 s (`late 24`) just before the log's "event5 gone" and the re-add, and
+the sound broke up for a few seconds, then recovered by itself. Where the 0.4 s goes is not measured: the evdev rescan in
+`native_apps/retro/retro_input.c` (blocking open/ioctl of a node that is going away) and the controller's radio traffic
+taking airtime from the A2DP link are both candidates. **Done when** a pad reconnect during play shows no main-loop stall
+in the stats line, and the sound holds or the remaining break is shown to be radio-side.
+
 ---
 
 ## Features
@@ -107,6 +116,13 @@ Recorded so they are not lost; none has an owner or a design.
 - Ambient sound or white-noise generator on `common/audio_gen.c`.
 
 ## Structural and cleanup
+
+### D20. MANUAL.md: re-take the retro screenshots and re-read the Retro section — open, operator request 2026-12-14
+
+`docs/manual/retro-pause.png` (last changed 2026-12-01) predates the pause menu's "Game options" line, so the picture and
+the text beside it (`MANUAL.md`, Retro section) disagree. **Done when** every retro picture under `docs/manual/` is re-taken
+from the current build (pause menu with Game options open on a core that has rows, e.g. Flycast or DOSBox Pure, plus the
+Game options page itself), and the Retro section's text matches what the pictures show.
 
 ### C10. Make a deep game state reachable without playing to it — open
 

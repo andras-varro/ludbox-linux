@@ -157,7 +157,7 @@ Bluetooth/USB keyboards, pads and audio are solved in the platform; the frontend
 - **Pause menu:** pad Select+Start, or F12; Esc too, except on a computer core with a keyboard. It offers disk control, save and load state, quit, and for a core with a row in `native_apps/retro/retro_opts.h` a "Game options" page ([Dreamcast (Flycast)](#dreamcast-flycast)).
 - What a RetroPad button does is the core's: the core's default mapping applies, except Mega Drive (`picodrive`), whose descriptors name RetroPad
   B = B, A = C, Y = A, X = Y, L = X, R = Z, Select = Mode (`platform/libretro/libretro.c`), so Xbox A = B, Xbox B = C, Xbox X = A.
-- **Mouse:** a USB mouse (or a Bluetooth keyboard's touchpad) is `RETRO_DEVICE_MOUSE` on port 0 (deltas, left/right/middle, wheel). It works inside a core; it does nothing in the picker or the pause menu (open bug in `IMPROVEMENT_PLAN.md`).
+- **Mouse:** a USB mouse (or a Bluetooth keyboard's touchpad) is `RETRO_DEVICE_MOUSE` on port 0 (deltas, left/right/middle, wheel). Inside a core it goes to the core. The picker shows the shared pointer (`common/pointer.c`). In the pause menu the wheel or up/down motion moves the selection, left button = OK, right button = Back (`menu_on` branch of `native_apps/retro/retro_input.c`). Operator-confirmed on the panel with a BT keyboard+touchpad, 2026-10-30.
 - There is no on-screen keyboard and no touch play: the frontend assumes a physical keyboard and a pad (operator, 2026-10-25).
 
 ## 6. Audio
