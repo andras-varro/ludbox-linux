@@ -72,6 +72,10 @@ static const char *builtin_defaults[] = {
     "dosbox_pure_audiorate=44100",        /* our output rate; the core's 48000 default costs a resample */
     /* Cores that hold the CPU at its top clock while they run: <core>_retro_hold=cpu (read in main; a core .opt may add it to another) */
     "dosbox_pure_retro_hold=cpu", "pcsx_rearmed_retro_hold=cpu", "mupen64plus_next_retro_hold=cpu",
+    /* Flycast (Dreamcast, Pi 4/400): ~57 fps instead of 30-50 with constant underruns (measured on a Pi 400, Crazy Taxi) */
+    "flycast_retro_hold=cpu", "reicast_enable_dsp=disabled", "reicast_threaded_rendering=enabled", "reicast_internal_resolution=640x480",
+    "reicast_alpha_sorting=per-strip (fast, least accurate)", "reicast_auto_skip_frame=some",
+    "reicast_digital_triggers=enabled",   /* the pad triggers reach the core only as digital L2/R2 (retro_input.c); Flycast reads analog triggers otherwise (no reverse in Crazy Taxi) */
     NULL };
 
 /* Takes "key=value" and RetroArch's own .opt form, key = "value": blanks round '=' and the quotes go. */
@@ -385,7 +389,8 @@ int main(int argc, char **argv)
         unload(); deinit(); hw_close(); vb->close(); return 1;
     }
     if (hw_reset) { run_core(hw_reset); }
-    set_cdev(0, RDEV_JOYPAD); set_cdev(1, RDEV_JOYPAD);
+    /* Flycast ignores the port types until all four ports have one, and with it the VMU slots: ports 2 and 3 are NONE */
+    set_cdev(0, RDEV_JOYPAD); set_cdev(1, RDEV_JOYPAD); set_cdev(2, RDEV_NONE); set_cdev(3, RDEV_NONE);
     fprintf(stderr, "retro: %ux%u aspect %.3f, %.3f fps, %.0f Hz, pixfmt %d\n",
             av.g.bw, av.g.bh, av.g.aspect, av.fps, av.rate, pixfmt);
 

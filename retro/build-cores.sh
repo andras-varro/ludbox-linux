@@ -12,10 +12,11 @@
 #   retro/build-cores.sh [--out DIR] [--work DIR] [--pgo-gen|--no-pgo] [core ...]
 #     --out DIR   output directory for the stripped .so files (default ~/retro-build/out)
 #     --work DIR  clone/build area, one subdirectory per core (default ~/retro-build)
-#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next (default: all but the GPU cores)
+#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast (default: all but the GPU cores)
 #     --except ID leave this core out of the default (all) selection; repeatable
-#   The GPU cores (mupen64plus-next) build only by name, against the Raspberry Pi 4 GPU stack in
-#   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds both.
+#   The GPU cores (mupen64plus-next flycast) build only by name, against the Raspberry Pi 4 GPU stack in
+#   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds both. flycast is CMake and
+#   builds with the rootfs (Buildroot GCC 13) toolchain in $BR_HOST (default ~/br-rw/host), not the one above.
 #     --pgo-gen   vice only: instrumented build (-fprofile-generate), used by retro/pgo-vice.sh
 #     --no-pgo    vice: ignore the profile, build plain -O2
 #   A vice build is profile-guided (-fprofile-use) when $RETRO_PGO_DIR (default
@@ -29,8 +30,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # ── Table: core key, upstream URL, pinned commit, extra make args, output .so ──
-CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next)
-GPU_CORES=(mupen64plus-next)
+CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast)
+GPU_CORES=(mupen64plus-next flycast)
 
 declare -A CORE_URL=(
     [ep128emu-core]=https://github.com/libretro/ep128emu-core
@@ -48,6 +49,7 @@ declare -A CORE_URL=(
     [a5200]=https://github.com/libretro/a5200
     [gpsp]=https://github.com/libretro/gpsp
     [mupen64plus-next]=https://github.com/libretro/mupen64plus-libretro-nx
+    [flycast]=https://github.com/flyinghead/flycast
 )
 declare -A CORE_COMMIT=(
     [ep128emu-core]=6af5d03de220e6effcd0ffcd99e0fb8e8c77cc9e
@@ -65,6 +67,7 @@ declare -A CORE_COMMIT=(
     [a5200]=40c6f2f1ad4a3145b328d5baaf010fae6c7e752b
     [gpsp]=5819380c2ffb0900219d700a382ee68c464ebb99
     [mupen64plus-next]=8623e490a8773fcb6c10f424cebbdb0ac44e88ea
+    [flycast]=3ca60892cc2d852cec41a49f9398ec0cf22ed15b
 )
 # Extra make variables beyond platform=unix and the toolchain.
 declare -A CORE_MAKE_EXTRA=(
@@ -83,6 +86,7 @@ declare -A CORE_MAKE_EXTRA=(
     [a5200]=""
     [gpsp]="platform=armv-softfloat"   # the Makefile's generic 32-bit ARM platform (ARM dynarec, -marm, no -mcpu); under platform=unix it picks the build host's x86 dynarec
     [mupen64plus-next]="ARCH=arm WITH_DYNAREC=arm HAVE_NEON=1 FORCE_GLES3=1 CPUFLAGS=-marm"   # GLideN64 on OpenGL ES 3, so Pi 4/400 only (n64.sys requires=gles3); the ARM dynarec runs in ARM state; its armv platforms add a -mcpu, so plain unix
+    [flycast]=""   # CMake, not make: see the flycast branch of build_core
 )
 declare -A CORE_SO=(
     [ep128emu-core]=ep128emu_core_libretro.so
@@ -100,6 +104,7 @@ declare -A CORE_SO=(
     [a5200]=a5200_libretro.so
     [gpsp]=gpsp_libretro.so
     [mupen64plus-next]=mupen64plus_next_libretro.so
+    [flycast]=flycast_libretro.so
 )
 
 # ── Toolchain (same as ~/retro-src/env.sh, kept here so the script is self-contained)
@@ -110,9 +115,10 @@ CXX="$TC-g++ $ARMFLAGS"
 AR="$TC-ar"
 STRIP="$TC-strip"
 GPU_STAGE="${GPU_STAGE:-$HOME/rpi4-gpu/stage}"
+BR_HOST="${BR_HOST:-$HOME/br-rw/host}"   # flycast only: the rootfs toolchain (rootfs/build-rootfs.sh), GCC 13
 
 usage() {
-    sed -n "2,24p" "$0" | sed 's/^# \{0,1\}//'
+    sed -n "2,25p" "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -244,10 +250,53 @@ build_core() {
                    "GL_LIB=-L$GPU_STAGE/usr/lib -Wl,-rpath-link,$GPU_STAGE/usr/lib -Wl,--unresolved-symbols=ignore-in-shared-libs -lGLESv2")
     fi
 
-    # shellcheck disable=SC2086  # $extra is a space-separated list of VAR=value words
-    (cd "$src" && make -j"$JOBS" "${make_vars[@]}" $extra) >"$blog" 2>&1 \
-        || die "$core: make failed, see $blog"
-    [ -f "$src/$so" ] || die "$core: $so not produced, see $blog"
+    local built="$src/$so" strip=$STRIP
+    if [ "$core" = flycast ]; then
+        # CMake, and the rootfs toolchain: the Ubuntu gcc-9 libstdc++ lacks the atomic wait/notify helpers
+        # Flycast uses (a hand-made futex shim hung the emulator). That GCC defaults to Thumb-2 and Flycast's
+        # ARM32 recompilers (vixl aarch32) abort there, hence -marm. libstdc++ and libgcc are linked in.
+        local brcc="$BR_HOST/bin/arm-buildroot-linux-gnueabi"
+        [ -x "$brcc-gcc" ] || die "$core: no $brcc-gcc (build the rootfs toolchain first, or set BR_HOST)"
+        if [ ! -f "$GPU_STAGE/usr/include/GLES3/gl3.h" ] || [ ! -e "$GPU_STAGE/usr/lib/libGLESv2.so" ]; then
+            die "$core: no GPU stage at $GPU_STAGE (build the Pi 4 GPU stack first, or set GPU_STAGE)"
+        fi
+        command -v cmake >/dev/null || die "$core: cmake not found"
+        # Only the submodules the libretro build compiles (the tree also names Android, Windows and Discord ones,
+        # and discord-rpc fails to recurse); tinygettext needs its own tinycmmc.
+        git -C "$src" submodule update --init -q -- core/deps/DreamPicoPort-API core/deps/SDL core/deps/Vulkan-Headers \
+            core/deps/VulkanMemoryAllocator core/deps/asio core/deps/glslang core/deps/libchdr core/deps/libjuice \
+            core/deps/luabridge core/deps/rcheevos core/deps/websocketpp core/deps/xbyak
+        git -C "$src" submodule update --init --recursive -q -- core/deps/tinygettext
+        sed -i 's/cmake_minimum_required(VERSION 3\.22\.1)/cmake_minimum_required(VERSION 3.16)/' "$src/CMakeLists.txt"   # the host cmake is 3.16
+        local armf="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp -marm -isystem $GPU_STAGE/usr/include"
+        local tcf="$WORK/$core.toolchain.cmake"
+        cat >"$tcf" <<EOF
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+set(CMAKE_C_COMPILER $brcc-gcc)
+set(CMAKE_CXX_COMPILER $brcc-g++)
+set(CMAKE_C_FLAGS_INIT "$armf")
+set(CMAKE_CXX_FLAGS_INIT "$armf")
+set(CMAKE_FIND_ROOT_PATH $GPU_STAGE)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)
+EOF
+        (cd "$src" && rm -rf build-arca && mkdir build-arca && cd build-arca \
+            && cmake .. -DCMAKE_TOOLCHAIN_FILE="$tcf" -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DUSE_GLES=ON \
+                -DUSE_OPENGL=ON -DUSE_VULKAN=OFF -DUSE_OPENMP=OFF -DUSE_HOST_LIBZIP=OFF -DUSE_HOST_SDL=OFF \
+                -DUSE_ALSA=OFF -DUSE_LIBAO=OFF -DUSE_PULSEAUDIO=OFF -DUSE_BREAKPAD=OFF -DUSE_LUA=OFF \
+                -DUSE_DISCORD=OFF -DCMAKE_PREFIX_PATH="$GPU_STAGE/usr" \
+                -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
+            && make -j"$JOBS") >"$blog" 2>&1 || die "$core: cmake build failed, see $blog"
+        built="$src/build-arca/$so"
+        strip="$brcc-strip"
+    else
+        # shellcheck disable=SC2086  # $extra is a space-separated list of VAR=value words
+        (cd "$src" && make -j"$JOBS" "${make_vars[@]}" $extra) >"$blog" 2>&1 \
+            || die "$core: make failed, see $blog"
+    fi
+    [ -f "$built" ] || die "$core: $so not produced, see $blog"
 
     # The gate reads symbols (Thumb vs ARM). Some Makefiles link with -s (ep128emu does),
     # so the gate runs on every object the build produced, not on the .so.
@@ -261,7 +310,7 @@ build_core() {
     fi
 
     rm -f "$dest"
-    "$STRIP" --strip-unneeded -o "$dest" "$src/$so"
+    "$strip" --strip-unneeded -o "$dest" "$built"
 
     local bytes
     bytes=$(stat -c %s "$dest")

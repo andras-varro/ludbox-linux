@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 enum { PF_0RGB1555 = 0, PF_XRGB8888 = 1, PF_RGB565 = 2 };
+#define RDEV_NONE 0
 #define RDEV_JOYPAD 1
 #define RDEV_ANALOG 5
 #define RDEV_KEYBOARD 3

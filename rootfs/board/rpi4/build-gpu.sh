@@ -20,8 +20,8 @@ LIBDRM_SHA=ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379
 MESA_VER=24.0.9
 MESA_SHA=51aa686ca4060e38711a9e8f60c8f1efaa516baf411946ed7f2c265cd582ca4c
 # The cores retro/build-cores.sh builds only by name (GPU_CORES there), and the systems that require them.
-GPU_CORES="mupen64plus-next"
-GPU_SYSTEMS="n64.sys"
+GPU_CORES="mupen64plus-next flycast"
+GPU_SYSTEMS="n64.sys dreamcast.sys"
 
 BR_VERSION=$(sed -n 's/^BR_VERSION="\(.*\)"$/\1/p' "${REPO_DIR}/rootfs/build-rootfs.sh")
 BR_OUT="${HOME}/br-rw"
@@ -38,7 +38,7 @@ usage() {
 Usage: rootfs/board/rpi4/build-gpu.sh [--br <dir>] [--br-src <dir>] [--work <dir>] [--out <dir>] [--dl <dir>]
 
 Fetch libdrm and Mesa (sha256-checked), apply Buildroot's mesa3d patches, cross-build both with the
-rootfs toolchain, build the GPU cores (retro/build-cores.sh mupen64plus-next) against the result, and
+rootfs toolchain, build the GPU cores (retro/build-cores.sh mupen64plus-next flycast) against the result, and
 pack the Raspberry Pi 4 GPU payload for rootfs/make-card-image.sh --board rpi4 --gpu.
 
   --br <dir>      The Buildroot output tree of rootfs/build-rootfs.sh (default: ~/br-rw).
@@ -177,7 +177,7 @@ grep '^ARM-SUMMARY' "${WORK_DIR}/armsafe.log"
 
 echo; echo "[4/5] GPU cores (${GPU_CORES}) against ${STAGE}..."
 # shellcheck disable=SC2086  # GPU_CORES is a word list
-GPU_STAGE="$STAGE" bash "${REPO_DIR}/retro/build-cores.sh" --out "${WORK_DIR}/cores" --work "$RETRO_WORK" $GPU_CORES
+GPU_STAGE="$STAGE" BR_HOST="$H" bash "${REPO_DIR}/retro/build-cores.sh" --out "${WORK_DIR}/cores" --work "$RETRO_WORK" $GPU_CORES
 
 echo; echo "[5/5] Packing ${OUT_DIR}/gpu-rpi4.tar..."
 RT="${WORK_DIR}/runtime"
@@ -208,6 +208,7 @@ sed '/^[^#]/,$d' "${WORK_DIR}/src/libdrm-${LIBDRM_VER}/data/meson.build" > "${LD
 grep -q 'Permission is hereby granted' "${LD}/libdrm-license.txt" || die "libdrm data/meson.build carries no MIT header"
 install -m 0644 "${RETRO_WORK}/mupen64plus-next/LICENSE" "${LD}/mupen64plus-next-LICENSE.txt"
 install -m 0644 "${RETRO_WORK}/mupen64plus-next/GLideN64/LICENSE" "${LD}/GLideN64-LICENSE.txt"
+install -m 0644 "${RETRO_WORK}/flycast/LICENSE" "${LD}/flycast-LICENSE.txt"
 chmod 0644 "${LD}/libdrm-license.txt"
 # usr and home as members, never ".": an entry for "./" would set the mode and time of p3's root.
 tar --owner=0 --group=0 --numeric-owner --sort=name -cf "${OUT_DIR}/gpu-rpi4.tar" -C "$RT" usr home
