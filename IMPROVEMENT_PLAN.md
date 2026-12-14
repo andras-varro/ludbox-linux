@@ -52,14 +52,6 @@ Userspace.
 
 ---
 
-### F173. Ludkino: fall back to the software decoder when the hardware one fails — open, operator request 2026-12-08
-
-The decoder is chosen once at startup, by whether an H.264 m2m device exists (`jv_url.c`, `jfvideo.c`), and the choice also
-shapes the stream request (`jv_core.c`: H.264 stereo for the hardware path; the libavcodec path decodes only the MPEG stream it
-asks for). So when `vid_dec_hw_open` fails (`vid_player.c`), the stream already arriving cannot be played and playback fails.
-**Done when** a failed hardware open, before the first picture, re-requests the stream with the software limits and plays it
-once through libavcodec, logs the switch, and a host test shows one software retry and no loop.
-
 ### F174. Update page: block the page during a download, with Cancel — open, operator request 2026-12-08
 
 During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
