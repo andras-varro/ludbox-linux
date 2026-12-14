@@ -78,7 +78,7 @@ Shipped cores. Licences **read from each repository LICENSE/COPYING file** at th
 | Atari 5200 | a5200 (`a5200_libretro`, Atari800-based) | GPL-2.0-or-later (`License.txt` is GPL v2; file headers such as `emu/antic.c:11-12` say "or any later version"). Read at `40c6f2f` | embeds the AltirraOS 5200 ROM (`emu/altirra_5200_os.c`, 2 KB, "Copyright (C) 2008-2010 Avery Lee", copying permitted without royalty if the notice is kept, as-is). Altirra's own licence file was not read. Atari's BIOS and games are not shipped |
 | Game Boy Advance | gpSP (`gpsp_libretro`, ARM dynarec) | GPL-2.0-or-later (`COPYING` is GPL v2; file headers such as `main.c:7-8` say "or any later version"; `arm/arm_codegen.h` is MIT). Read at `5819380` | embeds an open replacement BIOS (`bios/open_gba_bios.bin`, from Normmatt and the VBA-M team, "distributed under the GPL2 license", `bios/README.md`). Nintendo's BIOS and games are not shipped |
 | Nintendo 64 (Pi 4/400 only) | mupen64plus-next (`mupen64plus_next_libretro`, ARM dynarec, GLideN64 on OpenGL ES 3) | GPL-2.0 (`LICENSE`; `GLideN64/LICENSE`: "licensed under the GNU General Public License version 2"). Read at `8623e49` | bundles no ROM. `n64.sys` is `requires=gles3` (true only where `/dev/dri/renderD128` is the `v3d` driver, `native_apps/common/gpu_cap.h`): the core links the GPU stack and travels in its payload (`rootfs/board/rpi4/build-gpu.sh`), never in the bundle |
-| Sega Dreamcast (Pi 4/400 only) | flycast (`flycast_libretro`, ARM32 recompiler, OpenGL ES 3; built by `build-cores.sh` with the rootfs GCC 13 toolchain and `-marm`, CMake) | GPL-2.0 (`LICENSE`). Read at `3ca6089` | bundles no BIOS (HLE boot) and no game. `dreamcast.sys` is `requires=gles3` like `n64.sys` and the core travels in the GPU payload. Lists `cdi`, `gdi`, `chd`, `cue`, never `zip`/`7z` (Flycast reads those as Naomi/AtomisWave arcade sets): a zipped GDI set must be unpacked, or converted to CHD, first. Built-in options in `retro_main.c`: CPU clock hold, DSP off, threaded rendering, 640x480, fast alpha sorting, auto frame skip (measured ~57 fps on a Pi 400 with them, 30-50 without) |
+| Sega Dreamcast (Pi 4/400 only) | flycast (`flycast_libretro`, ARM32 recompiler, OpenGL ES 3; built by `build-cores.sh` with the rootfs GCC 13 toolchain and `-marm`, CMake) | GPL-2.0 (`LICENSE`). Read at `3ca6089` | bundles no BIOS (HLE boot) and no game. `dreamcast.sys` is `requires=gles3` like `n64.sys` and the core travels in the GPU payload. Lists `cdi`, `gdi`, `chd`, `cue`, never `zip`/`7z` (Flycast reads those as Naomi/AtomisWave arcade sets): a zipped GDI set must be unpacked, or converted to CHD, first. Built-in options and the per-game options page: [Dreamcast (Flycast)](#dreamcast-flycast) |
 
 `snes9x2005` (Snes9x 1.43 base; Snes9x non-commercial licence, ndssfc parts GPL-2.0-or-later) is built but not shipped.
 
@@ -154,7 +154,7 @@ Bluetooth/USB keyboards, pads and audio are solved in the platform; the frontend
   | Select / Start | Select / Start | Backspace / Enter |
   | D-pad | D-pad | arrow keys |
 
-- **Pause menu:** pad Select+Start, or F12; Esc too, except on a computer core with a keyboard. It offers disk control, save and load state, and quit.
+- **Pause menu:** pad Select+Start, or F12; Esc too, except on a computer core with a keyboard. It offers disk control, save and load state, quit, and for a core with a row in `native_apps/retro/retro_opts.h` a "Game options" page ([Dreamcast (Flycast)](#dreamcast-flycast)).
 - What a RetroPad button does is the core's: the core's default mapping applies, except Mega Drive (`picodrive`), whose descriptors name RetroPad
   B = B, A = C, Y = A, X = Y, L = X, R = Z, Select = Mode (`platform/libretro/libretro.c`), so Xbox A = B, Xbox B = C, Xbox X = A.
 - **Mouse:** a USB mouse (or a Bluetooth keyboard's touchpad) is `RETRO_DEVICE_MOUSE` on port 0 (deltas, left/right/middle, wheel). It works inside a core; it does nothing in the picker or the pause menu (open bug in `IMPROVEMENT_PLAN.md`).
@@ -237,7 +237,31 @@ Keys that matter per core (names from each core's own option source in the pinne
 | Amiga (`uae4arm`) | `uae4arm_resolution=320x240` from `amiga.sys`; `uae4arm_jit`, `uae4arm_cpu`, `uae4arm_cpu_speed` (off by default) |
 | DOS (DOSBox Pure) | `dosbox_pure_audiorate=44100` by built-in default (our output rate; the core's 48000 costs a resample); `dosbox_pure_cpu_core`, `dosbox_pure_cycles`; next section |
 
+### Dreamcast (Flycast)
+
+Pi 4/400 only. Our frontend sets these Flycast options by default (`builtin_defaults[]` in `native_apps/retro/retro_main.c`); the full set was measured on a Pi 400 (about 57 fps with them, 30 to 50 with constant audio underruns without):
+
+| Option | Value | Why |
+|---|---|---|
+| `flycast_retro_hold` | `cpu` | holds the CPU at its top clock while the core runs (the frontend's own key, not Flycast's) |
+| `reicast_enable_dsp` | `disabled` | the audio DSP emulation costs CPU; sound stays |
+| `reicast_threaded_rendering` | `enabled` | emulation and drawing run on separate cores |
+| `reicast_internal_resolution` | `640x480` | the Dreamcast's own size; a larger one is slower |
+| `reicast_alpha_sorting` | `per-strip (fast, least accurate)` | the cheapest sorting of transparent polygons |
+| `reicast_auto_skip_frame` | `some` | the core skips a frame by itself when it falls behind |
+| `reicast_vblank_pacing` | `enabled` | one display refresh per run; without it a game drawing at 30 fps ran twice as fast with its audio buffer full (AeroWings) |
+
+**Game options page.** The pause menu has a "Game options" line (not for a core without rows, and not when started with no game). Up/Down choose a row, Left/Right or OK/A change its value (keyboard, pad or mouse buttons; the menu has no touch input), Back returns. A change goes to the core at once and is written to `<game file>.opt` beside the game (other lines in that file stay; written by temp file and rename). Rows for Flycast: `reicast_frame_skipping` (`disabled`, 1 to 6), `reicast_auto_skip_frame` (`disabled`, `some`, `more`) and `reicast_internal_resolution` (`320x240`, `640x480`; the page says "applies on restart", which is not measured). A new core's rows are one table in `native_apps/retro/retro_opts.h` (core name, option key, label, values); nothing else changes.
+
+**Frame skipping.** Drawing and copying the picture is about half of the cost of one frame on a Pi 400. `reicast_frame_skipping=1` draws every other frame. Measured on a Pi 400: Sega Rally 2 57.3 to 60.4 fps, Crazy Taxi audio underruns 55 to 1 per 30 s. Other games run at 60 without it, so it is not set by default: turn it on in the page for Crazy Taxi and Sega Rally 2.
+
+**Controls.** The left stick is the analog stick and the d-pad is separate. L2 and R2 are analog triggers.
+
+**Bluetooth audio.** A controller reconnecting makes a short audio stall.
+
 ### Settings for DOS programs (DOSBox Pure)
+
+**Game options rows.** The pause menu's Game options page (described under [Dreamcast (Flycast)](#dreamcast-flycast)) has five DOSBox Pure rows, saved to the game's `.opt` file like the settings below: `dosbox_pure_cycles` (CPU speed; lower it when an old game runs too fast), `dosbox_pure_cpu_type`, `dosbox_pure_memory_size` and `dosbox_pure_machine` (graphics chip; the first three for a game that will not start), and `dosbox_pure_sblaster_type` (sound card; for silent sound). The source marks CPU type, memory and graphics chip "restart required"; the page says "applies on restart" for those three only. Which rows need a restart is not measured on the device.
 
 These are starting points by era, written by the user into `<program>.zip.opt` beside the zip in `roms/dos/`. They are not shipped with anything.
 Measured on this CPU (OMAP3, 600 MHz): `dosbox_pure_cpu_core=dynamic` is the main win and the normal core costs far more per frame;

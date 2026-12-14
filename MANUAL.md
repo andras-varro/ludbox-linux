@@ -645,7 +645,9 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 ![Retro pause menu](docs/manual/retro-pause.png)
 
-The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
+The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, "Game options" and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
+
+**Game options (Dreamcast).** "Game options" in the pause menu changes a few emulator settings for the game you are playing; the change is kept for that game. For Crazy Taxi and Sega Rally 2 on a Raspberry Pi 400 set "Frame skipping" to 1: the picture is drawn every other frame and the games run smoothly, with the sound no longer breaking up. Other games do not need it. Details: [retro/README.md](retro/README.md#dreamcast-flycast). Game options also exists for DOS games (DOSBox Pure): CPU speed, CPU type, memory, graphics chip and sound card.
 
 **Amiga on a pad.** A is joystick fire and B the second fire button. X, Y or LT is the left mouse button and RT the right one, so a title screen that asks for a mouse click takes a face button. The right stick moves the mouse arrow; Start switches the d-pad to the arrow (B left click, A right click) and back; Select opens the Amiga on-screen keyboard.
 

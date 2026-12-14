@@ -213,6 +213,8 @@ int hw_start(unsigned w, unsigned h, void (**reset)(void))
     return 0;
 }
 
+double vstat_hwread, vstat_hwswz;   /* read-back and swizzle time, for the stats line */
+
 const void *hw_frame(unsigned w, unsigned h, size_t *pitch)
 {
     if (!fbo || read_failed) { return NULL; }
@@ -227,18 +229,22 @@ const void *hw_frame(unsigned w, unsigned h, size_t *pitch)
     /* error flags stay set until read, so clear the ones the core's frame left (GLideN64 leaves
      * GL_INVALID_ENUM); the bound keeps a lost context, which reports forever, from looping */
     for (int i = 0; i < 8 && gl.GetError(); i++) { }
+    double tr0 = now_s();
     gl.ReadPixels(0, 0, (int)w, (int)h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    vstat_hwread += now_s() - tr0;
     unsigned err = gl.GetError();
     gl.PixelStorei(GL_PACK_ALIGNMENT, prev_align);
     if (pbo) { gl.BindBuffer(GL_PIXEL_PACK_BUFFER, (unsigned)prev_pbo); }
     gl.BindFramebuffer(GL_FRAMEBUFFER, (unsigned)prev_fb);
     if (err) { fprintf(stderr, "retro: hw render: frame read failed (0x%x), no picture\n", err); read_failed = true; return NULL; }
     /* GL rows run bottom-up; bytes R,G,B,A become the little-endian XRGB8888 word */
+    double ts0 = now_s();
     for (unsigned j = 0; j < h; j++) {
         const uint32_t *s = rgba + (size_t)(hw.bottom_left_origin ? h - 1 - j : j) * w;
         uint32_t *d = out + (size_t)j * w;
         for (unsigned i = 0; i < w; i++) { uint32_t v = s[i]; d[i] = (v & 0xff) << 16 | (v & 0xff00) | (v >> 16 & 0xff); }
     }
+    vstat_hwswz += now_s() - ts0;
     *pitch = (size_t)w * 4;
     return out;
 }
