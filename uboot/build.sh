@@ -127,6 +127,11 @@ if ! OBJDUMP="${CROSS_COMPILE}objdump" "${REPO_DIR}/native_apps/check-arm-safe.s
     die "sdiv/udiv gate failed (see output above); images not copied"
 fi
 
+# ── gate: the capability marker the kernel updater looks for must be in the image ──
+# arca_uboot=2 is appended to every kernel command line by the env text (uboot/BUILD.md, trial protocol).
+grep -aq 'arca_uboot=2' "${BUILD}/u-boot.img" \
+    || die "u-boot.img does not contain arca_uboot=2 (trial-boot env missing); images not copied"
+
 # ── publish to the output dir ───────────────────────────────────────────────
 mkdir -p "$OUT_DIR"
 cp "${BUILD}/MLO" "${BUILD}/u-boot.img" "$OUT_DIR/"

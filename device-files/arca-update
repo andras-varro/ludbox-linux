@@ -32,6 +32,7 @@
 #             boot (starts `trialtest` detached); any later boot while not kept = rollback + reboot
 #   trialtest runs update/selftest.sh (no SSH): pass -> trial-passed, fail -> rollback + reboot
 #   keep      trial-passed -> kept, deletes the shadow     revert   rollback now + reboot
+#             keep [--bootloader=yes|no]: see "boot-loader part" (status shows bootloader=pending while that question is open; exit 12 = kept, loader not written)
 # /home/root/data and /home/root/log are never shadowed, touched or restored; an asset
 # that targets them is refused before anything is written. Exit 10: a trial is pending.
 # HANDOFF: the installed script verifies (both signatures, md5, board); when the asset's own root/usr/sbin/arca-update differs and carries
@@ -41,7 +42,8 @@
 # FIELD PATH: every asset also installs each kernel part under root/usr/lib/arca/kernel-<model>/. A unit whose old updater dropped the
 # part gets it at `keep`: when the committed boot files differ, keep arms a kernel-only trial (kernel_pending_trial; keep, then a second
 # keep after the trial boot). A revert of it records the part's fingerprint in $TRIAL/bad-kernel and it is not armed again.
-# KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4; rw20 and unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
+# BOOT LOADER: a driver that can write its boot loader defines kdrv_<drv>_bl_pending/_bl_write (rw20 does, rpi never); the part rides in root/usr/lib/arca/bootloader-<model>/ and is written only by `keep --bootloader=yes`, see the "boot-loader part" block.
+# KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4, the rw20 driver the RW20 under a trial-capable U-Boot; unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
 # Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
 # production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
@@ -216,10 +218,10 @@ trial_clear() { rm -rf "$TRIAL/shadow" "$TRIAL/shadowed.list" "$TRIAL/added.list
 # model (kmodel); no such part = apps-only. Modules of every release ride in root/lib/modules/<release>/, but only the
 # own part's release is installed (the others are dropped from the stage). The part is written only when its release
 # differs from the running one.
-# Boot-side drivers (kdrv_<name>_*), chosen by the boot chain (kdriver): rpi (Pi firmware tryboot, Pi 3 and Pi 4); rw20 and
-# none (any other chain) refuse the kernel part (the apps-only update continues). Records in $TRIAL: kernel.release,
+# Boot-side drivers (kdrv_<name>_*), chosen by the boot chain (kdriver): rpi (Pi firmware tryboot, Pi 3 and Pi 4); rw20 (U-Boot, p1 file names: uImage-new/-trial/-tried);
+# none (any other chain) refuses the kernel part (the apps-only update continues). Records in $TRIAL: kernel.release,
 # kernel.driver, kernel.model, kernel.slot (the candidate), kernel.old (the committed slot), kernel.oldrelease.
-# The running slot is u4slot=<s> in /proc/cmdline.
+# The running slot is u4slot=<s> (rpi) or arca_boot=trial|system|fallback (rw20) in /proc/cmdline; rw20 also needs arca_uboot>=2 there to arm.
 kopen() {
     if [ -n "$BOOTDIR_ENV" ]; then BD="$BOOTDIR_ENV"; return 0; fi
     BD="$STATE_DIR/p1"; mkdir -p "$BD"
@@ -238,7 +240,7 @@ kdriver() {
     if [ -n "$KDRV_FORCE" ]; then echo "$KDRV_FORCE"; return; fi
     if [ -e /proc/device-tree/chosen/bootloader ]; then echo rpi; elif [ "$(kmodel)" = rw20 ]; then echo rw20; else echo none; fi
 }
-kbooted_slot() { sed -n 's/.*u4slot=\([ab]\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
+kbooted_slot() { sed -n 's/.*u4slot=\([ab]\).*/\1/p; s/.*arca_boot=\([a-z]*\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
 krecord() { cat "$TRIAL/kernel.$1" 2>/dev/null; }
 
 # rpi p1 contract (measured on a Pi 400 and a Pi 3, 2026-12-05): slot-<s>/ holds the kernel (kernel7.img on a Pi 3, kernel7l.img on a Pi 4), the model's dtbs, overlays/ and the model's command line (cmdline.txt, Pi 3: cmdline-pi3.txt, with
@@ -344,11 +346,66 @@ kdrv_rpi_revert() {
 kernel_reboot() {
     if [ -f "$TRIAL/kernel.slot" ] && [ "$(krecord driver)" = rpi ]; then $TRYBOOT || $REBOOT; else $REBOOT; fi
 }
-kdrv_rw20_check() { echo "kernel updates on the RW20 are not implemented yet (U-Boot fatwrite)" >&2; return 1; }
+# rw20 p1 contract (our U-Boot, uboot/): the FILE NAME is the state. uImage-system (booted), uImage-fallback (booted when system fails to load),
+# uImage-trial (armed: U-Boot renames it to uImage-tried, then boots it once with arca_boot=trial), uImage-new (staged, never read by U-Boot).
+# Every boot by a trial-capable U-Boot has arca_uboot=<n> (n >= 2) and arca_boot=system|fallback|trial on the command line. Keep: system -> fallback,
+# tried -> system (fallback is then the previous kernel). Arming is one rename, so a half-written kernel is never armed.
+kmd5() { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+kubootver() { sed -n 's/.*arca_uboot=\([0-9][0-9]*\).*/\1/p' "$CMDLINE" 2>/dev/null | head -n 1; }
+# kdrv_rw20_check STAGE: a trial-capable U-Boot booted this unit, no uEnv.txt override of kernel=/fallback=, a uImage in the part, room on p1
+kdrv_rw20_check() {
+    pd="$1"; rc=1; uv=$(kubootver)
+    if [ -z "$uv" ] || [ "$uv" -lt 2 ]; then
+        echo "this unit's boot loader has no trial support (arca_uboot=2 needed): update the boot loader first" >&2; return 1
+    fi
+    kopen || return 1
+    if [ ! -s "$BD/uImage-system" ]; then
+        echo "p1 has no uImage-system: not a layout this updater can replace" >&2
+    elif [ -f "$BD/uEnv.txt" ] && grep -Eq '^[[:space:]]*(kernel|fallback)=' "$BD/uEnv.txt"; then
+        echo "uEnv.txt on p1 sets kernel= or fallback=: the boot loader would not boot the updated kernel, remove that line first" >&2
+    elif [ ! -s "$pd/uImage" ] || [ "$(dd if="$pd/uImage" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" != 27051956 ]; then
+        echo "the asset's kernel part has no uImage (bad magic): not an rw20 kernel" >&2
+    else
+        need=$(( ($(wc -c < "$pd/uImage") * 2 + 1048575) / 1024 + 1024 ))
+        free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
+        if [ -n "$free" ] && [ "$free" -lt "$need" ]; then echo "p1 has only ${free} KB free, the kernel needs ${need} KB" >&2; else rc=0; fi
+    fi
+    kclose; return $rc
+}
+# kdrv_rw20_plan: prints "system trial no" (committed, candidate, nothing to migrate)
+kdrv_rw20_plan() { echo "system trial no"; }
+# kdrv_rw20_stage STAGE: uImage-new only, verified; never system, fallback or the armed name. Its md5 goes to $TRIAL/kernel.md5.
+kdrv_rw20_stage() {
+    kopen || return 1
+    rm -f "$BD/uImage-new" "$BD/uImage-trial" "$BD/uImage-tried"
+    if ! cp "$1/uImage" "$BD/uImage-new" || ! cmp -s "$1/uImage" "$BD/uImage-new"; then echo "candidate copy failed" >&2; rm -f "$BD/uImage-new"; kclose; return 1; fi
+    sync; kmd5 "$BD/uImage-new" > "$TRIAL/kernel.md5"; kclose
+}
+# kdrv_rw20_arm: one rename; only a complete, verified file ever gets the armed name
+kdrv_rw20_arm() { kopen || return 1; mv -f "$BD/uImage-new" "$BD/uImage-trial"; rc=$?; sync; kclose; return $rc; }
+# kdrv_rw20_commit: idempotent. tried -> system with system -> fallback first; tried gone and system already the candidate = done
+kdrv_rw20_commit() {
+    kopen || return 1; m=$(krecord md5); rc=1
+    if [ -f "$BD/uImage-tried" ]; then
+        if [ -f "$BD/uImage-system" ] && [ "$(kmd5 "$BD/uImage-system")" != "$m" ]; then mv -f "$BD/uImage-system" "$BD/uImage-fallback" || { kclose; return 1; }; fi
+        mv -f "$BD/uImage-tried" "$BD/uImage-system" && rc=0
+    elif [ -n "$m" ] && [ "$(kmd5 "$BD/uImage-system")" = "$m" ]; then rc=0; fi
+    sync; kclose; return $rc
+}
+kdrv_rw20_cleanup_old() { kopen || return 1; rm -f "$BD/uImage-tried" "$BD/uImage-new" "$BD/uImage-trial"; sync; kclose; }
+# revert: the armed name goes first; then, when a crash left the candidate committed (or system moved to fallback, tried not yet system), the previous kernel is put back
+kdrv_rw20_revert() {
+    kopen || return 1; m=$(krecord md5)
+    rm -f "$BD/uImage-trial" "$BD/uImage-new"
+    if [ -f "$BD/uImage-fallback" ] && { [ ! -f "$BD/uImage-system" ] || { [ -n "$m" ] && [ "$(kmd5 "$BD/uImage-system")" = "$m" ]; }; }; then
+        mv -f "$BD/uImage-fallback" "$BD/uImage-system"
+    fi
+    rm -f "$BD/uImage-tried"; sync; kclose
+}
 kdrv_none_check() { echo "no known kernel boot chain on this unit: the kernel part is not applied" >&2; return 1; }
 # kdrv_<drv>_same STAGE: 0 when the committed boot state already holds exactly what the part would stage (rpi: the committed slot's kernel,
-# dtbs, overlays, command line and config.body, file for file; a flat layout is never the same), 1 otherwise. rw20 and none refuse a part anyway.
-kdrv_rw20_same() { return 0; }
+# dtbs, overlays, command line and config.body, file for file; a flat layout is never the same; rw20: uImage-system equals the part's uImage), 1 otherwise. none refuses a part anyway.
+kdrv_rw20_same() { kopen || return 1; cmp -s "$1/uImage" "$BD/uImage-system"; rc=$?; kclose; return $rc; }
 kdrv_none_same() { return 0; }
 kdrv_rpi_same() {
     m=$(kmodel); pd="$1"; case "$m" in rpi3) kn=kernel7.img ;; *) kn=kernel7l.img ;; esac
@@ -371,18 +428,59 @@ kdrv_rpi_same() {
     kclose; return $rc
 }
 
+# ---- boot-loader part (a capability of the boot driver) ----------------------------------------------------------------------------------
+# The rootfs may carry a boot-loader part, root/usr/lib/arca/bootloader-<model>/: BOOTLOADER (one line, the id of the loader the part holds) and the files
+# the driver writes. Writing a boot loader has no undo short of re-flashing the card, so it happens only at `keep`, only on `--bootloader=yes`
+# (the Update page asks the user first), and only on a driver that declares the capability by defining both functions:
+#   kdrv_<drv>_bl_pending PART   0 when this unit can take the part and does not already run it
+#   kdrv_<drv>_bl_write PART     writes it so that an interruption leaves the old loader bootable; 0 only when it is written and verified
+# A driver without them (rpi, none) has no capability: nothing is ever pending or written. `--bootloader=no` records the part's fingerprint in
+# $TRIAL/bootloader.declined (not removed by trial_clear), so the same part is not offered again.
+blpart() { echo "$ROOT/usr/lib/arca/bootloader-$(kmodel)"; }
+blfp() { (cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do md5sum "$f"; done | md5sum | cut -c1-32); }
+bl_capable() { command -v "kdrv_$(kdriver)_bl_pending" >/dev/null 2>&1 && command -v "kdrv_$(kdriver)_bl_write" >/dev/null 2>&1; }
+# bootloader_pending: 0 when a part applies, was not declined, and the driver can take it
+bootloader_pending() {
+    bl_capable || return 1
+    pd=$(blpart); [ -s "$pd/BOOTLOADER" ] || return 1
+    if [ -f "$TRIAL/bootloader.declined" ] && [ "$(cat "$TRIAL/bootloader.declined")" = "$(blfp "$pd")" ]; then return 1; fi
+    "kdrv_$(kdriver)_bl_pending" "$pd"
+}
+# kdrv_rw20_bl_pending PART: u-boot.img carries arca_uboot=<id>, the unit runs an older loader (marker lower or absent), p1 has a u-boot.img and room for a second copy
+kdrv_rw20_bl_pending() {
+    pd="$1"; id=$(head -n 1 "$pd/BOOTLOADER" 2>/dev/null)
+    case "$id" in ""|*[!0-9]*) return 1 ;; esac
+    [ -s "$pd/u-boot.img" ] && grep -aq "arca_uboot=$id" "$pd/u-boot.img" || return 1
+    uv=$(kubootver); if [ -n "$uv" ] && [ "$uv" -ge "$id" ]; then return 1; fi
+    kopen || return 1; rc=1
+    if [ -s "$BD/u-boot.img" ]; then
+        need=$(( ($(wc -c < "$pd/u-boot.img") + 1023) / 1024 + 64 ))
+        free=$(df -Pk "$BD" 2>/dev/null | awk 'NR == 2 {print $4}')
+        if [ -z "$free" ] || [ "$free" -ge "$need" ]; then rc=0; fi
+    fi
+    kclose; return $rc
+}
+# kdrv_rw20_bl_write PART: u-boot.img.new, compared, synced, renamed over u-boot.img (MLO is never touched), compared again
+kdrv_rw20_bl_write() {
+    kopen || return 1; rc=1
+    if cp "$1/u-boot.img" "$BD/u-boot.img.new" && cmp -s "$1/u-boot.img" "$BD/u-boot.img.new"; then
+        sync
+        if mv -f "$BD/u-boot.img.new" "$BD/u-boot.img"; then sync; cmp -s "$1/u-boot.img" "$BD/u-boot.img" && rc=0; fi
+    fi
+    rm -f "$BD/u-boot.img.new"; kclose; return $rc
+}
 # kernel_revert / kernel_commit / kernel_cleanup_old: no-ops when this trial has no kernel part.
 kernel_revert() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
     "kdrv_$(krecord driver)_revert"
-    r=$(krecord release); o=$(krecord oldrelease); [ -n "$r" ] && [ "$r" != "$o" ] && rm -rf "${ROOT:?}/lib/modules/$r"
+    r=$(krecord release); o=$(krecord oldrelease); [ -n "$r" ] && [ "$r" != "$o" ] && rm -rf "$ROOT/lib/modules/${r:?}"
     return 0
 }
 kernel_commit() { [ -f "$TRIAL/kernel.slot" ] || return 0; "kdrv_$(krecord driver)_commit"; }
 kernel_cleanup_old() {
     [ -f "$TRIAL/kernel.slot" ] || return 0
     "kdrv_$(krecord driver)_cleanup_old"
-    o=$(krecord oldrelease); if [ -n "$o" ] && [ "$o" != "$(krecord release)" ]; then rm -rf "${ROOT:?}/lib/modules/$o"; fi
+    o=$(krecord oldrelease); if [ -n "$o" ] && [ "$o" != "$(krecord release)" ]; then rm -rf "$ROOT/lib/modules/${o:?}"; fi
     return 0
 }
 # kernel_booted_candidate: this boot runs the candidate (slot letter from the cmdline, release from uname)
@@ -467,6 +565,7 @@ trial_revert() {
 cmd_status() {
     if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
     if [ -r "$TRIAL/state" ]; then echo "trial=$(trial_state)"; echo "trial_message=$(cat "$TRIAL/message" 2>/dev/null)"; fi
+    if [ "$(trial_state)" = trial-passed ] && bootloader_pending; then echo "bootloader=pending"; fi
 }
 
 cmd_boot() {
@@ -500,8 +599,19 @@ cmd_trialtest() {
     fi
 }
 
+# cmd_keep [--bootloader=yes|no]: keep never writes the boot loader on its own. After a successful keep, `yes` writes the pending part
+# (bl_write), `no` records the decline. Prints `bootloader=written|declined|none|failed` after `kept` (none: nothing was pending, so nothing was done).
+# Exit 12 = kept, but the boot-loader write failed (the old loader is intact; see the message).
 cmd_keep() {
+    blopt=""
+    for a in "$@"; do
+        case "$a" in
+            --bootloader=yes) blopt=yes ;; --bootloader=no) blopt=no ;;
+            *) echo "usage: arca-update keep [--bootloader=yes|no]" >&2; exit 2 ;;
+        esac
+    done
     if [ "$(trial_state)" != trial-passed ]; then echo "arca-update: nothing to keep (the self-test has not passed)" >&2; exit 1; fi
+    blwant=""; if [ -n "$blopt" ] && bootloader_pending; then blwant=$blopt; fi
     # order matters: the slot switch, then the state, then the old kernel's files; a crash between the first two is
     # undone by the next boot's revert (it points the slot back at the old kernel, whose files still exist)
     kernel_commit || { echo "arca-update: cannot commit the kernel slot, nothing kept" >&2; exit 1; }
@@ -510,6 +620,16 @@ cmd_keep() {
     [ ! -f "$TRIAL/selftest.sh" ] || mv "$TRIAL/selftest.sh" "$TRIAL/selftest.keep"
     trial_clear
     echo kept
+    case "$blwant" in
+        yes)
+            if "kdrv_$(kdriver)_bl_write" "$(blpart)"; then echo bootloader=written
+            else
+                echo bootloader=failed; echo "arca-update: the boot loader was not written (the old one is intact); the update itself is kept" >&2
+                rm -f "$TRIAL/selftest.keep"; exit 12
+            fi ;;
+        no) mkdir -p "$TRIAL"; blfp "$(blpart)" > "$TRIAL/bootloader.declined"; echo bootloader=declined ;;
+        *) if [ -n "$blopt" ]; then echo bootloader=none; fi ;;
+    esac
     if kernel_pending_trial; then sync; kernel_reboot; else rm -f "$TRIAL/selftest.keep"; fi
 }
 
@@ -519,7 +639,7 @@ cmd_keep() {
 # Returns 0 when it armed a trial (the caller reboots).
 kernel_pending_trial() {
     km=$(kmodel); drv=$(kdriver); pd="$ROOT/usr/lib/arca/kernel-$km"
-    [ "$drv" = rpi ] && [ -f "$pd/KERNEL" ] && [ -f "$TRIAL/selftest.keep" ] || return 1
+    { [ "$drv" = rpi ] || [ "$drv" = rw20 ]; } && [ -f "$pd/KERNEL" ] && [ -f "$TRIAL/selftest.keep" ] || return 1
     krel=$(head -n 1 "$pd/KERNEL")
     case "$krel" in ""|*[!A-Za-z0-9._+-]*) return 1 ;; esac
     [ -d "$ROOT/lib/modules/$krel" ] || return 1
@@ -898,8 +1018,8 @@ case "$CMD" in
     apply) cmd_apply ;;
     boot) mkdir -p "$STATE_DIR"; cmd_boot ;;
     trialtest) cmd_trialtest ;;
-    keep) cmd_keep ;;
+    keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep | revert | component ..." >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component ..." >&2; exit 2 ;;
 esac

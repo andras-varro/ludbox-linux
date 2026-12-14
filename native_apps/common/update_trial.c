@@ -79,3 +79,31 @@ void update_trial_wrap(char *s, int cols) {
         if (p - line >= cols && last_sp) { *last_sp = '\n'; line = last_sp + 1; last_sp = NULL; }
     }
 }
+
+bool update_keep_bootloader_pending(const char *status_text) {
+    if (!status_text) return false;
+    static const char want[] = "bootloader=pending";
+    const size_t wn = sizeof want - 1;
+    for (const char *p = status_text; *p; ) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        while (n && (p[n - 1] == '\r' || p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
+        if (n == wn && strncmp(p, want, wn) == 0) return true;
+        if (!e) break;
+        p = e + 1;
+    }
+    return false;
+}
+
+const char *update_keep_command(bool pending, UpdateBlChoice choice) {
+    if (!pending) return "/usr/sbin/arca-update keep";
+    if (choice == BLC_YES) return "/usr/sbin/arca-update keep --bootloader=yes";
+    if (choice == BLC_NO)  return "/usr/sbin/arca-update keep --bootloader=no";
+    return NULL;
+}
+
+UpdateKeepAction update_keep_outcome(int exit_code) {
+    if (exit_code == 0) return KEEP_REBOOT;
+    if (exit_code == 12) return KEEP_REBOOT_WARN;
+    return KEEP_FAILED;
+}

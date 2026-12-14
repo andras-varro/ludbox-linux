@@ -7,6 +7,8 @@
 *apps-*.tar.gz SUBSTR 5
 *update-rpi4*.tar.gz COMPANY 20
 *update-rpi4*.tar.gz USERS_PATH 6
+# rw20 update with a kernel part: upstream kernel module names (a remote-control keymap, usb-serial-simple, modules.order) carry the company substring, 15 measured 2026-12-13.
+*update-rw20*.tar.gz COMPANY 20
 # Wine Cellar component (Debian armhf runtime): Debian copyright and data tables, udev hwdb and xkb vendor names, p7zip/unzip, ICU and Unicode name tables; checked file by file 2026-12-09, none from the build host.
 *update-winlab-*.tar.gz HOME_PATH 760
 *update-winlab-*.tar.gz USERS_PATH 6

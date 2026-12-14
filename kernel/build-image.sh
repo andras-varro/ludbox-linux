@@ -36,13 +36,14 @@ WORK_DIR="${HOME}/rw-kbuild-73"
 OUT_DIR=""
 DTB=""
 DTB_MODE="build"
+ARCA_N=""
 REUSE=0
 INITRD_ROOT="${HOME}/br-rw/target"   # rootfs/build-rootfs.sh BUILD_DIR/target: where busybox and glibc come from
 INITRD_SRC="${SCRIPT_DIR}/initramfs/init"
 
 usage() {
     cat <<'USAGE'
-Usage: kernel/build-image.sh [--work <dir>] [--out <dir>] [--dtb <file>] [--initrd-root <dir>] [--reuse]
+Usage: kernel/build-image.sh [--work <dir>] [--out <dir>] [--dtb <file>] [--initrd-root <dir>] [--arca-n <N>] [--reuse]
 
 Fetch linux-7.3.4.tar.xz (sha256-checked against rootfs/package-hashes/linux-headers.hash) into
 the work dir, extract a fresh tree, apply kernel/patches/*.patch in sorted order, configure from
@@ -59,13 +60,16 @@ built there, so the tree's own cpp include path and scripts/dtc apply.
   --dtb <file>   Append this DTB instead of building rw20.dts.
   --initrd-root <dir>  Buildroot target tree that supplies busybox and glibc for the initramfs
                  (default: ~/br-rw/target, the tree rootfs/build-rootfs.sh builds).
+  --arca-n <N>   Build number: the kernel release is 7.3.4-arca<N> (default: the one line of
+                 kernel/ARCA_KERNEL_N). The updater installs a kernel only when this string differs
+                 from the running one, so raise N for every kernel that is to reach units.
   --reuse        Keep an existing tree, applying only patches not yet in it. Fast rebuilds.
   -h, --help     This text.
 
 Writes <work>/dropped-symbols.txt: every symbol =y/=m in the vendor 4.14.52 device_config that
 the new .config does not carry as =y/=m. Nothing in the repo is written. Timestamps are pinned
 to the repo's last commit, so the same inputs give the same uImage. Modules are stamped with
-the release string 7.3.4, so they load only on an image from this script, never on another build.
+the release string 7.3.4-arca<N>, so they load only on an image from this script, never on another build.
 USAGE
 }
 
@@ -75,12 +79,16 @@ while [ "$#" -gt 0 ]; do
         --out)        shift; OUT_DIR="${1:?--out needs a directory}" ;;
         --dtb)        shift; DTB="${1:?--dtb needs a file}"; DTB_MODE="file" ;;
         --initrd-root) shift; INITRD_ROOT="${1:?--initrd-root needs a directory}" ;;
+        --arca-n)     shift; ARCA_N="${1:?--arca-n needs a number}" ;;
         --reuse)      REUSE=1 ;;
         -h|--help)    usage; exit 0 ;;
         *)            echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
     shift
 done
+# Build number: --arca-n, else the one line of kernel/ARCA_KERNEL_N. Digits only (it ends up in a path and a vermagic).
+[ -n "$ARCA_N" ] || ARCA_N="$(tr -d " \r\n" < "${SCRIPT_DIR}/ARCA_KERNEL_N" 2>/dev/null || true)"
+case "$ARCA_N" in ""|*[!0-9]*) echo "ERROR: build number [${ARCA_N}] is not digits (--arca-n N or kernel/ARCA_KERNEL_N)." >&2; exit 2 ;; esac
 OUT_DIR="${OUT_DIR:-$WORK_DIR}"
 KERNEL_DIR="${WORK_DIR}/linux-${KERNEL_VERSION}"
 KERNEL_TARBALL="${WORK_DIR}/linux-${KERNEL_VERSION}.tar.xz"
@@ -198,9 +206,9 @@ stage_initramfs() {
 }
 stage_initramfs
 cp "$BASE_CONFIG" "${KERNEL_DIR}/.config"
-# A tarball tree has no .git, so the release string is 7.3.4 either way; pinning LOCALVERSION off keeps
-# it so if a git tree is ever used, and the release string is the vermagic every .ko is stamped with.
-"${KERNEL_DIR}/scripts/config" --file "${KERNEL_DIR}/.config" --disable LOCALVERSION_AUTO --set-str LOCALVERSION "" \
+# A tarball tree has no .git, so the release string is 7.3.4-arca<N> either way; LOCALVERSION_AUTO stays off so
+# a git tree gives the same string, and the release string is the vermagic every .ko is stamped with.
+"${KERNEL_DIR}/scripts/config" --file "${KERNEL_DIR}/.config" --disable LOCALVERSION_AUTO --set-str LOCALVERSION "-arca${ARCA_N}" \
     --set-str INITRAMFS_SOURCE "$INITRD_LIST"
 make -C "$KERNEL_DIR" ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig
 # olddefconfig drops a symbol whose dependency is missing, silently; these are the ones the board
@@ -255,4 +263,5 @@ rm -rf "${OUT_DIR}/modules" "${OUT_DIR}/modules-extra"
 make -C "$KERNEL_DIR" ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE modules_install \
      INSTALL_MOD_PATH="${OUT_DIR}/modules" INSTALL_MOD_STRIP=1 DEPMOD=true
 bash "${SCRIPT_DIR}/build-modules.sh" --out "${OUT_DIR}/modules-extra" --image "$WORK_DIR"
+echo "  Kernel release: $(cat "${KERNEL_DIR}/include/config/kernel.release")"
 echo "  Module tree: ${OUT_DIR}/modules/lib/modules/$(cat "${KERNEL_DIR}/include/config/kernel.release") (run depmod -b on it, or on the unit)"

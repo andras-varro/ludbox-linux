@@ -12,6 +12,9 @@
 #                                    (passed to rootfs/make-source-offer.sh; each is refused
 #                                    without --source-offer, and given only when set)
 #   ./release.sh ... --update-kernel-rpi3 <v7 out> --update-kernel-rpi4 <v7l out>
+#   ./release.sh ... --update-uboot-rw20 <u-boot.img>
+#   ./release.sh ... --update-kernel-rw20 <dir>
+#                                    (the kernel part of the rw20 update asset: <dir> is the --out of kernel/build-image.sh; opt-in)
 #                                    (the kernel parts of the shared Pi (rpi4) update asset: each is the --out of
 #                                    kernel/rpi4/build-image.sh --board rpi3 / rpi4; opt-in, both or neither)
 #   ./release.sh --help
@@ -152,6 +155,12 @@ usage() {
     echo "                    as ludbox-update-winlab-rpi4.tar.gz and .id, each with .sig and .sig2 (arca-update component ... winlab). Without it the release has none."
     echo "  --winlab-sources <d> the build-component.sh --sources directory that matches --winlab: tarred as ludbox-update-winlab-rpi4-sources.tar and published beside"
     echo "                    the asset (with .sha256). Needs --winlab; --tag refuses --winlab without it (Wine, box86 and the Debian packages carry a source duty)."
+    echo "  --update-uboot-rw20 <u-boot.img>"
+    echo "                    Put the boot-loader part into the rw20 update asset: the u-boot.img uboot/build.sh wrote (it must carry arca_uboot=<id>; the id is the"
+    echo "                    part's BOOTLOADER). The unit writes it only when its user says yes at keep (arca-update keep --bootloader=yes)."
+    echo "  --update-kernel-rw20 <d>"
+    echo "                    Put the kernel part into the rw20 update asset: <d> is the --out of kernel/build-image.sh (uImage-test and modules/lib/modules/<release>/,"
+    echo "                    plus modules-extra/*.ko when present). The release string names the part (KERNEL); the unit installs it as a trial kernel at keep."
     echo "  --update-kernel-rpi3 <d> --update-kernel-rpi4 <d>"
     echo "                    Put both kernel parts into the Pi (rpi4) update asset: <d> is the --out of"
     echo "                    kernel/rpi4/build-image.sh --board rpi3 (release *-v7) and --board rpi4 (*-v7l)."
@@ -182,6 +191,7 @@ COMPONENTS=()
 SOURCE_OFFER=0
 UNSIGNED_UPDATE=0
 UPDATE_KERNEL_OUT3=""; UPDATE_KERNEL_OUT4=""
+UPDATE_UBOOT_IMG=""; UPDATE_KERNEL_RW20=""
 WINLAB_DIR=""; WINLAB_SRC=""
 SOURCE_OUT="${HOME}/${PRODUCT_STEM}-source-out"
 IMAGES=()
@@ -195,11 +205,13 @@ while [[ $# -gt 0 ]]; do
         --stage-only) STAGE_ONLY=1; shift ;;
         --skip-tests) SKIP_TESTS=1; shift ;;
         --unsigned-update) UNSIGNED_UPDATE=1; shift ;;
+        --update-uboot-rw20) UPDATE_UBOOT_IMG="${2:-}"; [[ -s "$UPDATE_UBOOT_IMG" ]] || { echo "--update-uboot-rw20 needs the u-boot.img uboot/build.sh wrote: ${2:-}"; usage; }; UPDATE_UBOOT_IMG="$(cd "$(dirname "$UPDATE_UBOOT_IMG")" && pwd)/$(basename "$UPDATE_UBOOT_IMG")"; shift 2 ;;
         --winlab)     WINLAB_DIR="${2:-}"; [[ -f "$WINLAB_DIR/winlab-rpi4.tar" && -s "$WINLAB_DIR/winlab.id" ]] || { echo "--winlab needs a build-component.sh output directory (winlab-rpi4.tar and winlab.id): ${2:-}"; usage; }; WINLAB_DIR="$(cd "$WINLAB_DIR" && pwd)"; shift 2 ;;
         --winlab-sources) WINLAB_SRC="${2:-}"; [[ -d "$WINLAB_SRC" ]] || { echo "--winlab-sources needs the build-component.sh --sources directory: ${2:-}"; usage; }; WINLAB_SRC="$(cd "$WINLAB_SRC" && pwd)"; shift 2 ;;
         --payload)    [[ "${2:-}" == ?*=?* ]] || { echo "--payload needs NAME=TAR"; usage; }; PAYLOAD_GIVEN["${2%%=*}"]="${2#*=}"; shift 2 ;;
         --no-payload) [[ -n "${2:-}" ]] || { echo "--no-payload needs a payload name"; usage; }; PAYLOAD_OFF["$2"]=1; shift 2 ;;
         --source-offer) SOURCE_OFFER=1; shift ;;
+        --update-kernel-rw20) UPDATE_KERNEL_RW20="${2:-}"; [[ -d "$UPDATE_KERNEL_RW20" ]] || { echo "--update-kernel-rw20 needs a kernel/build-image.sh output directory: ${2:-}"; usage; }; UPDATE_KERNEL_RW20="$(cd "$UPDATE_KERNEL_RW20" && pwd)"; shift 2 ;;
         --update-kernel-rpi3) UPDATE_KERNEL_OUT3="${2:-}"; [[ -d "$UPDATE_KERNEL_OUT3" ]] || { echo "--update-kernel-rpi3 needs a kernel build output directory: ${2:-}"; usage; }; UPDATE_KERNEL_OUT3="$(cd "$UPDATE_KERNEL_OUT3" && pwd)"; shift 2 ;;
         --update-kernel-rpi4) UPDATE_KERNEL_OUT4="${2:-}"; [[ -d "$UPDATE_KERNEL_OUT4" ]] || { echo "--update-kernel-rpi4 needs a kernel build output directory: ${2:-}"; usage; }; UPDATE_KERNEL_OUT4="$(cd "$UPDATE_KERNEL_OUT4" && pwd)"; shift 2 ;;
         --rootfs-build) ROOTFS_BUILD="${2:-}"; [[ -n "$ROOTFS_BUILD" ]] || { echo "--rootfs-build needs a value"; usage; }; shift 2 ;;
@@ -993,6 +1005,53 @@ if [[ "$UPDATE_KERNEL_ANY" -eq 1 ]]; then
     export ARCA_UPDATE_KERNEL_DIR="$UPDATE_WORK/kernel"
 fi
 
+# --update-kernel-rw20: the kernel part of the rw20 asset: $ARCA_UPDATE_KERNEL_DIR/rw20/rw20/{KERNEL,uImage,modules/<release>/}. The release is read from the
+# build's own module tree (kernel/build-image.sh leaves exactly one lib/modules/<release>); the image must carry the U-Boot legacy magic the unit checks.
+if [[ -n "$UPDATE_KERNEL_RW20" ]]; then
+    case " $ARCA_BOARDS " in *" rw20 "*) ;; *) err "--update-kernel-rw20: no rw20 asset is built (ARCA_BOARDS=$ARCA_BOARDS). Nothing was built." ;; esac
+    if [[ -n "${ARCA_UPDATE_KERNEL_DIR:-}" && "$UPDATE_KERNEL_ANY" -ne 1 ]]; then err "--update-kernel-rw20 and ARCA_UPDATE_KERNEL_DIR are both given: choose one. Nothing was built."; fi
+    [[ -n "${UPDATE_DEPMOD:-}" ]] || UPDATE_DEPMOD="${ARCA_DEPMOD:-$(command -v depmod || command -v /sbin/depmod || true)}"
+    [[ -n "$UPDATE_DEPMOD" ]] || err "--update-kernel-rw20 needs depmod on this host (kmod). Nothing was built."
+    ukimg="$UPDATE_KERNEL_RW20/uImage-test"
+    [[ -s "$ukimg" ]] || err "--update-kernel-rw20: $UPDATE_KERNEL_RW20 has no uImage-test (the --out of kernel/build-image.sh). Nothing was built."
+    [[ "$(dd if="$ukimg" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 27051956 ]] \
+        || err "--update-kernel-rw20: $ukimg has no U-Boot legacy image magic (27051956). Nothing was built."
+    ukrels=()
+    for ukd in "$UPDATE_KERNEL_RW20"/modules/lib/modules/*/; do [[ -d "$ukd" ]] && ukrels+=("$(basename "$ukd")"); done
+    [[ "${#ukrels[@]}" -eq 1 ]] || err "--update-kernel-rw20: $UPDATE_KERNEL_RW20/modules/lib/modules must hold exactly one release directory (found ${#ukrels[@]}). Nothing was built."
+    ukrel="${ukrels[0]}"
+    [[ "$ukrel" != *[!A-Za-z0-9._+-]* ]] || err "--update-kernel-rw20: release directory name '$ukrel' is not usable. Nothing was built."
+    ukp="$UPDATE_WORK/kernel/rw20/rw20"; ukm="$ukp/modules/$ukrel"
+    mkdir -p "$ukm" || err "update kernel: cannot make $ukp"
+    { cp "$ukimg" "$ukp/uImage" \
+        && (cd "$UPDATE_KERNEL_RW20/modules/lib/modules/$ukrel" && tar --exclude=./build --exclude=./source -cf - .) | tar -xf - -C "$ukm" --no-same-owner; } \
+        || err "update kernel: cannot stage $UPDATE_KERNEL_RW20"
+    if compgen -G "$UPDATE_KERNEL_RW20/modules-extra/*.ko" >/dev/null; then
+        { mkdir -p "$ukm/extra" && cp "$UPDATE_KERNEL_RW20"/modules-extra/*.ko "$ukm/extra/"; } || err "update kernel: cannot stage modules-extra"
+    fi
+    ( mkdir -p "$UPDATE_WORK/depmod-root-rw20/lib/modules" && cp -a "$ukm" "$UPDATE_WORK/depmod-root-rw20/lib/modules/$ukrel" \
+        && "$UPDATE_DEPMOD" -b "$UPDATE_WORK/depmod-root-rw20" "$ukrel" \
+        && cp "$UPDATE_WORK/depmod-root-rw20/lib/modules/$ukrel"/modules.* "$ukm/" ) >/dev/null 2>&1 \
+        || err "update kernel: depmod failed for $ukrel"
+    [[ -f "$ukm/modules.dep" ]] || err "update kernel: no modules.dep after depmod"
+    echo "$ukrel" > "$ukp/KERNEL"
+    export ARCA_UPDATE_KERNEL_DIR="$UPDATE_WORK/kernel"
+    ok "Update kernel part (rw20): $ukrel, $(find "$ukp" -type f | wc -l | tr -d ' ') file(s), rw20 asset only"
+fi
+
+# --update-uboot-rw20: the boot-loader part of the rw20 asset: $ARCA_UPDATE_BOOTLOADER_DIR/rw20/rw20/{BOOTLOADER,u-boot.img}. BOOTLOADER is the
+# marker id read out of the image itself (arca_uboot=<id>), so a stale or wrong image cannot be labelled with another id.
+if [[ -n "$UPDATE_UBOOT_IMG" ]]; then
+    case " $ARCA_BOARDS " in *" rw20 "*) ;; *) err "--update-uboot-rw20: no rw20 asset is built (ARCA_BOARDS=$ARCA_BOARDS). Nothing was built." ;; esac
+    [[ -z "${ARCA_UPDATE_BOOTLOADER_DIR:-}" ]] || err "--update-uboot-rw20 and ARCA_UPDATE_BOOTLOADER_DIR are both given: choose one. Nothing was built."
+    ubid="$(grep -ao 'arca_uboot=[0-9][0-9]*' "$UPDATE_UBOOT_IMG" | head -n 1 | cut -d= -f2)"
+    [[ -n "$ubid" ]] || err "--update-uboot-rw20: $UPDATE_UBOOT_IMG carries no arca_uboot=<id> marker. Nothing was built."
+    if ! { mkdir -p "$UPDATE_WORK/bootloader/rw20/rw20" && cp "$UPDATE_UBOOT_IMG" "$UPDATE_WORK/bootloader/rw20/rw20/u-boot.img" \
+        && echo "$ubid" > "$UPDATE_WORK/bootloader/rw20/rw20/BOOTLOADER"; }; then err "update boot loader: cannot stage $UPDATE_UBOOT_IMG"; fi
+    export ARCA_UPDATE_BOOTLOADER_DIR="$UPDATE_WORK/bootloader"
+    ok "Update boot-loader part (rw20): arca_uboot=$ubid"
+fi
+
 # the host signer: the same source the device verifies with, plus the signing half
 if [[ $UNSIGNED_UPDATE -eq 0 ]]; then
     UPDATE_SIGTOOL="$UPDATE_WORK/arca_sigtool"
@@ -1074,11 +1133,19 @@ build_update_asset() {
             kp="${kp%/}"; km="$(basename "$kp")"
             krel="$(head -n 1 "$kp/KERNEL")"
             [[ -n "$krel" && "$krel" != *[!A-Za-z0-9._+-]* ]] || err "update asset: $kp/KERNEL holds no usable release string"
-            [[ -s "$kp/zImage" && -d "$kp/modules/$krel" ]] || err "update asset: $kp needs zImage and modules/$krel"
-            ls "$kp"/dtb/*.dtb >/dev/null 2>&1 || err "update asset: $kp has no dtb/*.dtb"
-            mkdir -p "$uw/a/update/kernel-$km/dtb" "$uw/a/root/lib/modules"
-            if ! { cp "$kp/KERNEL" "$uw/a/update/kernel-$km/KERNEL" && cp "$kp/zImage" "$uw/a/update/kernel-$km/zImage" && cp "$kp"/dtb/*.dtb "$uw/a/update/kernel-$km/dtb/" \
-                && cp -a "$kp/modules/$krel" "$uw/a/root/lib/modules/$krel"; }; then err "update asset: cannot stage the $km kernel part"; fi
+            if [[ "$ub" = rw20 ]]; then
+                # rw20: one legacy U-Boot image (zImage and DTB are inside it), no dtb/ directory
+                [[ -s "$kp/uImage" && -d "$kp/modules/$krel" ]] || err "update asset: $kp needs uImage and modules/$krel"
+                mkdir -p "$uw/a/update/kernel-$km" "$uw/a/root/lib/modules"
+                if ! { cp "$kp/KERNEL" "$uw/a/update/kernel-$km/KERNEL" && cp "$kp/uImage" "$uw/a/update/kernel-$km/uImage" \
+                    && cp -a "$kp/modules/$krel" "$uw/a/root/lib/modules/$krel"; }; then err "update asset: cannot stage the $km kernel part"; fi
+            else
+                [[ -s "$kp/zImage" && -d "$kp/modules/$krel" ]] || err "update asset: $kp needs zImage and modules/$krel"
+                ls "$kp"/dtb/*.dtb >/dev/null 2>&1 || err "update asset: $kp has no dtb/*.dtb"
+                mkdir -p "$uw/a/update/kernel-$km/dtb" "$uw/a/root/lib/modules"
+                if ! { cp "$kp/KERNEL" "$uw/a/update/kernel-$km/KERNEL" && cp "$kp/zImage" "$uw/a/update/kernel-$km/zImage" && cp "$kp"/dtb/*.dtb "$uw/a/update/kernel-$km/dtb/" \
+                    && cp -a "$kp/modules/$krel" "$uw/a/root/lib/modules/$krel"; }; then err "update asset: cannot stage the $km kernel part"; fi
+            fi
             if [[ -d "$kp/overlays" ]]; then
                 { mkdir -p "$uw/a/update/kernel-$km/overlays" && cp -R "$kp/overlays/." "$uw/a/update/kernel-$km/overlays/"; } || err "update asset: cannot stage the $km overlays"
             fi
@@ -1086,6 +1153,16 @@ build_update_asset() {
             [[ ! -f "$kp/config.txt" ]] || cp "$kp/config.txt" "$uw/a/update/kernel-$km/config.txt" || err "update asset: cannot stage the $km config.txt"
             # the rootfs carries a copy of the part too: a unit whose installed updater drops the part (an older rule) gets it from here at `keep` (arca-update, kernel_pending_trial)
             if ! { mkdir -p "$uw/a/root/usr/lib/arca/kernel-$km" && cp -a "$uw/a/update/kernel-$km/." "$uw/a/root/usr/lib/arca/kernel-$km/"; }; then err "update asset: cannot stage the $km part copy for the rootfs"; fi
+        done
+    fi
+    # optional boot-loader parts: $ARCA_UPDATE_BOOTLOADER_DIR/<board>/<model>/{BOOTLOADER, files...}. Only the rootfs copy exists: the unit's updater reads it at
+    # `keep` (arca-update, "boot-loader part"), and an updater that does not know the part could not act on an update/ copy anyway.
+    local bd="${ARCA_UPDATE_BOOTLOADER_DIR:-}/$ub" bp bm
+    if [[ -n "${ARCA_UPDATE_BOOTLOADER_DIR:-}" && -d "$bd" ]]; then
+        for bp in "$bd"/*/; do
+            [[ -s "${bp}BOOTLOADER" ]] || continue
+            bp="${bp%/}"; bm="$(basename "$bp")"
+            if ! { mkdir -p "$uw/a/root/usr/lib/arca/bootloader-$bm" && cp -a "$bp/." "$uw/a/root/usr/lib/arca/bootloader-$bm/"; }; then err "update asset: cannot stage the $bm boot-loader part"; fi
         done
     fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777

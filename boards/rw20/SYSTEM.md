@@ -1126,7 +1126,7 @@ The redirector was disassembled from a dump of `mtd0` (measured). The two chains
 | SPL loads | `u-boot.bin` (raw) | `u-boot.img` (legacy uImage, load/entry `0x80100000`) — the mainline SPL does **not** load `u-boot.bin` |
 | U-Boot | 2015.07 Gumstix-Overo derivative, board `rw20`, prompt `rw20 # `; build date varies per unit | v2026.10, prompt `arca # `, no persistent environment; build notes `uboot/BUILD.md` |
 | Before booting | `bootcmd`: `mmc dev 0; mmc rescan; cb_getinfo 0x82000000` — the custom command reads `ctrlblock.bin` ([control block](STOCK_SYSTEM.md#control-block-and-boot_tracker)) | `preboot` imports `uEnv.txt` if present (whitelist `bootargs`, `optargs`, `kernel`, `fallback`, `bootdelay`), then the `bootdelay` (1 s) |
-| Chooses the kernel | `cb_boot_mode` `system`: `uImage-system`; `bootstrap`: `uImage-bootstrap` + `ramfilesys.gz` | `uImage-system`, else `uImage-fallback` (names overridable by `uEnv.txt`); no `cb_getinfo`, so `ctrlblock.bin` is never read |
+| Chooses the kernel | `cb_boot_mode` `system`: `uImage-system`; `bootstrap`: `uImage-bootstrap` + `ramfilesys.gz` | `uImage-trial` once (an update's one-shot trial), else `uImage-system`, else `uImage-fallback` (names overridable by `uEnv.txt`); no `cb_getinfo`, so `ctrlblock.bin` is never read. Protocol and the `arca_uboot=2 arca_boot=` command-line markers: [`uboot/BUILD.md`](../../uboot/BUILD.md#trial-boot-kernel-update-protocol-u-boot-half) |
 | Boots it | `sysargs` then `bootm` ([environment](#the-u-boot-environment-cannot-be-persisted)) | `fatload` then `bootm`, ATAGs + the DTB appended in the image; `bootm` returning (bad image) falls through to the fallback |
 
 **The two chains program the SoC identically** — measured with `uboot/tools/dump-boot-regs.sh`, 251 registers (padconf, SDRC, CM,
@@ -1152,7 +1152,8 @@ McBSP, `CONTROL_DEVCONF*`, `CM_CLKOUT_CTRL`. A card reader undoes a bad `MLO` or
 | `uImage-bootstrap`, `ramfilesys.gz` | the vendor's recovery/upgrade kernel and ramdisk | vendor U-Boot in `bootstrap` mode | deleted from our card |
 | `uImage-system` | the kernel: 64 B header + zImage + appended DTB (`CONFIG_ARM_APPENDED_DTB=y`; no `.dtb` file exists). The vendor's original is 5,225,796 B (zImage 5,158,728 B, DTB 67,004 B @ `0x4eb788`) | both U-Boots | ours: `kernel/README.md` |
 | `u-boot.img` | our U-Boot proper | our SPL | placed by hand |
-| `uImage-fallback` | a kernel tried when `uImage-system` fails to load or boot | our U-Boot | placed by hand |
+| `uImage-fallback` | the previous kernel: tried when `uImage-system` fails to load or its CRC; `arca-update keep` moves the old `uImage-system` here | our U-Boot | the card image writes a copy of the kernel; later by `arca-update` |
+| `uImage-new`, `uImage-trial`, `uImage-tried` | an update's staged, armed and already-booted trial kernel (the name is the flag; FAT stores `uImage-tried` lower case) | our U-Boot / `arca-update` | transient; [`uboot/BUILD.md`](../../uboot/BUILD.md#trial-boot-kernel-update-protocol-u-boot-half) |
 | `uEnv.txt` | optional settings, template `uboot/uEnv.txt` | our U-Boot (`preboot`) | missing or empty = the built-in defaults |
 
 A card from `rootfs/make-card-image.sh` carries none of the vendor files: its p1 holds our `MLO`, `u-boot.img`, `uImage-system`,
@@ -1332,7 +1333,9 @@ Available commands include `ext4load`, `tftpboot`, `usb`, `i2c`, `mmc`, `nboot`,
 is the only file `bootcmd` will load and U-Boot has no `saveenv`, so a unit that boots our image by itself
 requires replacing that name in place — a manual operator step today, always with a verified backup of the running
 image first ([kernel/README.md](../../kernel/README.md)). Copying that backup back is the undo while SSH
-answers; otherwise it is Layer 2.
+answers; otherwise it is Layer 2. `arca-update` avoids the exception: it stages the new kernel as `uImage-trial`, which boots
+once, and replaces `uImage-system` only at Keep (measured on a desk unit 2026-12-13: a no-keep reboot and a panic in the trial
+both came back on the old kernel; Keep made the old one `uImage-fallback`).
 
 **Layer 2 — pull the card.** The whole system is on removable microSD (`mmcblk0`, root
 `mmcblk0p3` on our card, `p6` on the vendor's). `dd` a known-good backup back, roughly 10 minutes. **This is the working recovery

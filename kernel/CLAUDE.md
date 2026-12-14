@@ -18,7 +18,7 @@ Open work goes in `IMPROVEMENT_PLAN.md`. Neither is restated here.
   at build time: no panel, dead touch. `build-image.sh` asserts the symbols the board needs and writes `dropped-symbols.txt`
   (the vendor `usb_host/device_config` symbols the new config lacks, mostly renames). Read it after any config change; the
   review of the current list is pending (`README.md`).
-- ⚠️ **Modules load only on the image built by the same script and config**: vermagic is `7.3.4` (`LOCALVERSION_AUTO` off) and
+- ⚠️ **Modules load only on the image built by the same script and config**: vermagic is `7.3.4-arca<N>` (`LOCALVERSION_AUTO` off; `kernel/ARCA_KERNEL_N`, raised for every kernel that must reach units) and
   `MODVERSIONS` is on, so any change to a patch or the config means rebuilding every module.
 - ⚠️ **A kernel change is proven only by booting it**, and writing `uImage-system` has its undo costs in
   [`boards/rw20/SYSTEM.md`](../boards/rw20/SYSTEM.md#what-a-boot-path-write-costs-to-undo). Take a verified backup of the *running* image first. `ssh … reboot` of a unit under test works and is

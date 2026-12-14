@@ -65,56 +65,14 @@ once through libavcodec, logs the switch, and a host test shows one software ret
 During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
 progress and a Cancel button that stops the download and removes the partial file, and the page cannot be left otherwise.
 
-### F145. Update a unit from a bundle — open, operator request 2026-10-10, not designed
+### F145. Update: device tests not yet run — open, operator request 2026-10-10
 
-Two package kinds: a ready-to-use generic card image (`.img`) and a bundle update. The bundle update installs only what changed
-(per component), and the upstream it fetches from is configurable (today `deploy-all.sh --from-release` fixes one). A bundle-based
-update normally avoids reflashing, so the unit keeps its host keys. **Done when** a unit updates from a bundle with only the changed
-components installed, from a configured upstream.
-
-Operator 2026-12-04, three more parts, in this order:
-
-1. **Pi 3 and Pi 4 updates.** The device side already picks its asset by board: `device-files/arca-update` `board()` reads
-   `/proc/device-tree/compatible` and asks for `<stem>-update-rw20` or `-rpi4` (a Pi 3 also maps to `rpi4`). The gap is
-   `release.sh`, which builds and signs only `UPDATE_BOARD=rw20`. Build, sign and publish one asset per board, each with
-   that board's provision groups (`arca_provision_board_groups`); a board-specific step goes in the asset's own plan.
-2. **Kernel and deeper system parts**, with a way back: the RW20's U-Boot fallback kernel and the Pi's `tryboot`
-   (boot the new kernel once, commit only after it comes up). The Pi half is written, not yet run on hardware with a real
-   update: one asset for both Pis with `update/kernel-rpi3/` and `update/kernel-rpi4/` parts, `arca-update` choosing the part
-   by `compatible` and the driver by `/proc/device-tree/chosen/bootloader` (firmware `tryboot` on both Pis, no U-Boot). The Pi
-   half ran on hardware in the v3.3.0 device tests (2026-12-07, Pi 3 and Pi 400). Open: the RW20 driver; `kdrv_rw20_check` in
-   `device-files/arca-update` refuses a kernel part. What the RW20 has today (`uboot/BUILD.md`, read, not measured): `rwboot`
-   boots `uImage-fallback` only when `uImage-system` fails to load or fails its CRC, never after a kernel that loads and then
-   hangs, and that path is untested; `ENV_IS_NOWHERE`, so no boot counter survives a reset; the card image writes the same kernel
-   to both files. Proposal, not agreed: U-Boot built with FAT write; the updater writes `uImage-trial` and `trial=1` into
-   `uEnv.txt`; U-Boot writes `trial=0` before booting the trial kernel, so a hang ends in a watchdog reset onto `uImage-system`;
-   Keep copies the trial kernel to both names, revert records it as bad (as on the Pi). The first such update replaces
-   `u-boot.img` with no way back but a re-flash: try it on a desk unit first.
-3. **Hybrid update signing, remaining:** the signer, verifier and device check exist (Ed25519 `.sig` plus ML-DSA-65 `.sig2`,
-   both required). Open: the release Docker image (`build-env/`, OpenSSL 1.1.1) has no OpenSSL >= 3.5 signer, so
-   `build-env/run.sh --key` cannot yet make a signed asset; and a hybrid-signed update has not been tried on a device.
-   Measured 2026-12-05 on a Pi 3 (side-load of the Docker-built, hybrid-signed Pi asset): both signatures verified, the
-   install and the trial reboot ran, and the self-test reverted it with "no /dev/input/event*" because no keyboard, pad or
-   touch was attached. Operator ruling the same day: a missing input device fails only if the unit had one before the
-   update, otherwise it is a warning (now in `arca-selftest`, like sound); not yet re-run on a device.
-4. **Side-loading for testing:** apply a signed update from a USB stick (`usb0/update`) and from one fixed directory on
-   the device, through the same verify-backup-install path as a download.
-
-Operator 2026-12-04: the kernel update with fallback may be implemented and tested on the three desk test units (RW20 and
-both Pis); they exist for this. Rulings the same day:
-
-- **The RW20 boot partition and U-Boot may be changed** for update support and security. Kernel releases are named `7.3.4-arca<N>`.
-- **Health is a self-test shipped inside the update**, not SSH (it may be disabled): the launcher stays up without respawning,
-  the display, input and sound devices are present, no oops, a memory floor, CPU only as a gross limit. When it passes, the user
-  is asked: a fourth power-menu entry "Keep update and reboot" makes the update permanent; a plain reboot reverts it.
-- **Nothing is deleted or overwritten until the user keeps the update**: every overwritten or removed file goes to a shadow
-  directory with a list of added files, and not keeping it rolls back. User data is outside the shadow.
-- **Automatic kernel revert on every board**, the BeagleBone included, and after a revert the next boot shows a
-  short message saying what happened. Suckless: one small mechanism. The Pis revert through the firmware's `tryboot`;
-  proposal for the RW20 and the BeagleBone, not yet agreed: U-Boot's boot counter
-  (`bootcount`/`bootlimit`/`altbootcmd`), the hardware watchdog turning a hang into a counted failed boot.
-- **One package per board carries apps and kernel together**, so app and kernel versions never mix; the kernel is
-  written only when its version (`7.3.4-arca<N>`) differs from the running one.
+The RW20 kernel update (one-shot trial boot, revert, keep) and the Pi `tryboot` update are implemented and ran on desk units. What
+no device has run: on the RW20, the boot-loader write through a real update asset and its launcher dialog (`arca-update keep
+--bootloader=yes`; the first such update replaces `u-boot.img` with no way back but a re-flash), a trial kernel that hangs
+before the early watchdog so only the watchdog ends it, and a power pull between arming and keep. Also not re-run on a device:
+the ruling that a missing input device fails the self-test only if the unit had one before the update (`arca-selftest`).
+**Done when** each of these has run on a desk unit and its result is recorded where the mechanism is documented.
 
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 

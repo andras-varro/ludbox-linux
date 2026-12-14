@@ -621,7 +621,7 @@ new file mode 100644
 index 00000000..43c0f334
 --- /dev/null
 +++ b/configs/rw20_defconfig
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,53 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_OMAP2PLUS=y
 +CONFIG_TEXT_BASE=0x80100000
@@ -649,6 +649,9 @@ index 00000000..43c0f334
 +CONFIG_HUSH_PARSER=y
 +CONFIG_CMD_I2C=y
 +CONFIG_CMD_FAT=y
++CONFIG_CMD_FS_GENERIC=y
++CONFIG_FAT_WRITE=y
++CONFIG_FAT_RENAME=y
 +CONFIG_CMD_MMC=y
 +# CONFIG_CMD_SETEXPR is not set
 +CONFIG_DOS_PARTITION=y
@@ -677,7 +680,7 @@ new file mode 100644
 index 00000000..0eef3e29
 --- /dev/null
 +++ b/include/configs/rw20.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,85 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/* Configuration for the Steelcase RoomWizard (rw20) */
 +
@@ -736,11 +739,29 @@ index 00000000..0eef3e29
 +		"run ledgreen\0" \
 +	"yellowblink=while run ledyellow && sleep 0.25 && run ledoff && " \
 +		"sleep 0.25; do true; done; run ledyellow\0" \
-+	"sysboot=echo Booting from mmc ...; run sysargs; run greenx3; " \
-+		"bootm ${loadaddr}\0" \
++	"trialkernel=uImage-trial\0" \
++	"triedkernel=uImage-tried\0" \
++	"arcamark=arca_uboot=2\0" \
++	"bootwhich=system\0" \
++	"trialargs=omap_wdt.early_enable=1 watchdog.open_timeout=120 panic=10\0" \
++	"trialboot=if test -e mmc ${mmcdev} ${trialkernel}; then " \
++		"echo trial kernel armed; " \
++		"if fatload mmc ${mmcdev} ${loadaddr} ${trialkernel}; then " \
++		"if mv mmc ${mmcdev} ${trialkernel} ${triedkernel}; then " \
++		"if test ! -e mmc ${mmcdev} ${trialkernel}; then " \
++		"setenv bootwhich trial; run redx3; run sysboot; fi; fi; fi; " \
++		"echo trial not started, booting the system kernel; run ledoff; fi\0" \
++	"sysboot=echo Booting from mmc ...; run sysargs; " \
++		"setenv bootargs ${bootargs} ${arcamark} arca_boot=${bootwhich}; " \
++		"if test ${bootwhich} = trial; then " \
++		"setenv bootargs ${bootargs} ${trialargs}; fi; " \
++		"run greenx3; bootm ${loadaddr}\0" \
 +	"rwboot=mmc dev ${mmcdev}; mmc rescan; run ledoff; " \
++		"run trialboot; " \
++		"setenv bootwhich system; " \
 +		"if run loadsysimage; then run redx3; run sysboot; fi; " \
 +		"echo ${kernel} failed, trying ${fallback}; run ledoff; " \
++		"setenv bootwhich fallback; " \
 +		"if run loadfallback; then run redx3; run sysboot; fi; " \
 +		"echo no bootable kernel, Ctrl-C for the prompt; run yellowblink\0"
 +

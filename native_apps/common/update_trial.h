@@ -48,4 +48,20 @@ void update_trial_wrap(char *s, int cols);
 bool update_trial_banner_wanted(UpdateTrialState s);
 bool update_trial_keep_wanted(UpdateTrialState s);
 
+/* ── Keep: the boot-loader question ──────────────────────────────────────────
+ * `arca-update status` carries `bootloader=pending` while the update on trial
+ * has a boot-loader part this unit can take.  Writing it cannot be undone
+ * short of re-flashing the card, so Keep asks first (only when pending). */
+typedef enum { BLC_YES, BLC_NO, BLC_CANCEL } UpdateBlChoice;
+typedef enum { KEEP_REBOOT, KEEP_REBOOT_WARN, KEEP_FAILED } UpdateKeepAction;
+
+/* True when a whole line of the status text is `bootloader=pending`. */
+bool update_keep_bootloader_pending(const char *status_text);
+/* The shell command for Keep given the dialog's answer; NULL = abort, keep nothing.
+ * Without a pending part the answer is ignored and the command is a plain keep. */
+const char *update_keep_command(bool pending, UpdateBlChoice choice);
+/* What to do with keep's exit code: 0 reboot; 12 = kept but the boot-loader
+ * write failed (old boot loader intact): reboot after a warning; else an error. */
+UpdateKeepAction update_keep_outcome(int exit_code);
+
 #endif
