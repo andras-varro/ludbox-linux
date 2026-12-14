@@ -105,6 +105,19 @@ works or that it is too slow. **Done when** box86 and a Wine build pass the `idi
 Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
 stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
 
+### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
+
+On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
+rendered on the GPU, read back with `glReadPixels` and copied into `/dev/fb0` (`native_apps/retro/retro_hw.c`). Measured on the
+Pi 400 in Crazy Taxi (Flycast): the read-back costs ~9.4 ms of a 16.7 ms frame (5.2 ms GPU wait + 4.2 ms Mesa de-tile; the
+stats line's `rd`/`swz`); async 2-PBO and `GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the
+current answer and is enough for the games tried. With KMS, EGL on GBM could scan out the core's buffer directly. **Cost, why it is
+future:** every component assumes `/dev/fb0` (native apps, ScummVM, `vnc_client`, `screen_mirror`); the KMS fbdev emulation would
+need the native-mode sizing (`common/fb_native.c`, mailbox EDID), the bpp switch and the crash heal in `device-files/arca-app`
+re-done or re-tested, and the retro frontend needs a DRM/GBM output path. Pi only: the RW20 has no GPU and no KMS. **Done when**
+the Pi image boots on KMS with every component drawing correctly, and a GLES core presents with no read-back, measured in the
+stats line.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.
