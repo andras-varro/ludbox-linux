@@ -131,5 +131,15 @@ rm -rf "${D:?}/dev/snd"; selftest ARCA_SELFTEST_HADSOUND=yes; rc=$?; [ "$rc" -eq
 selftest; rc=$?; [ "$rc" -eq 0 ] && grep -q warning "$T/st.out"; ok $? "h: no sound device on a unit that never had one is a warning"
 rm -f "$D/dev/input/event0"; selftest ARCA_SELFTEST_HADINPUT=yes; rc=$?; [ "$rc" -eq 1 ] && grep -q 'input' "$T/st.out"; ok $? "h: an input device that was there before and is gone fails"
 selftest; rc=$?; [ "$rc" -eq 0 ] && tail -n 1 "$T/st.out" | grep -q 'warning: no input device'; ok $? "h: no input device on a unit that never had one is a warning"
+# (i) the trial deadline: a self-test that never finishes is ended through the watchdog, and the next boot reverts with its own notice
+printf '#!/bin/sh\necho stopped >> "%s/wdstop"\n' "$T" > "$T/bin/wdstop"; chmod +x "$T/bin/wdstop"
+guard() { ( export ARCA_UPDATE_GUARD_SECS="$1" ARCA_UPDATE_GUARD_GRACE=0 ARCA_UPDATE_WDSTOP="$T/bin/wdstop"; run trialguard ); }
+fresh; rm -f "$T/wdstop"; run run >/dev/null 2>&1; run boot >/dev/null 2>&1; grep -q trialguard "$T/spawned"; ok $? "i: the trial boot also starts the deadline guard"
+n=$(reboots); guard 0 >/dev/null 2>&1
+[ -s "$T/trial/guard-fired" ] && [ -s "$T/wdstop" ] && [ "$(reboots)" -gt "$n" ] && [ "$(tstate)" = pending ]; ok $? "i: past the deadline with the self-test unfinished, the feeder is stopped, then a forced reboot; nothing restored yet"
+run boot >/dev/null 2>&1
+[ "$(tstate)" = reverted ] && grep -q 'did not finish in time' "$T/trial/revert-notice" && cmp -s "$T/inst/opt/x/file" "$T/orig.file" && [ ! -e "$T/trial/guard-fired" ]; ok $? "i: the next boot reverts with the did-not-finish notice"
+fresh; rm -f "$T/wdstop"; run run >/dev/null 2>&1; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1; n=$(reboots); guard 0 >/dev/null 2>&1
+[ ! -e "$T/wdstop" ] && [ ! -e "$T/trial/guard-fired" ] && [ "$(reboots)" -eq "$n" ] && [ "$(tstate)" = trial-passed ]; ok $? "i: a self-test that already passed leaves the guard nothing to do"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_trial_test: PASS"; else echo "arca_update_trial_test: $fail FAILED"; exit 1; fi
