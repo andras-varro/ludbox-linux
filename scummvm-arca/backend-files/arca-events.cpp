@@ -88,7 +88,6 @@ ArcaEventSource::ArcaEventSource()
 	  _prevGamepadButtons(0),
 	  _lastCursorMove(0) {
 
-	memset(_cornerTaps, 0, sizeof(_cornerTaps));
 	memset(_pending,    0, sizeof(_pending));
 	memset(_mouseAbs,   0, sizeof(_mouseAbs));
 	memset(_mouseAbsX,  0, sizeof(_mouseAbsX));
@@ -130,6 +129,10 @@ void ArcaEventSource::initTouch() {
 		_touchInput = nullptr;
 		return;
 	}
+
+	// Two fingers held 1 s open the virtual keyboard (pollTouch). While two are
+	// down the reader shows no touch, so the second finger cannot click.
+	touch_set_hide_multi(_touchInput, true);
 
 	// Coordinate geometry. This runs before the framebuffer exists, so it picks
 	// up the pre-bezel defaults; syncScreenGeometry() corrects it from initSize().
@@ -353,86 +356,12 @@ void ArcaEventSource::cursorBounds(int &x, int &y, int &w, int &h) const {
 	safeRect(x, y, w, h);
 }
 
-ArcaEventSource::Corner ArcaEventSource::cornerFor(int x, int y) const {
-	const int ZONE = 80;
-	// Measured from the touch-safe rectangle, not the surface: a gesture zone is
-	// a touch target, and the outermost rows/columns cannot be pressed at all.
-	int sx, sy, sw, sh;
-	safeRect(sx, sy, sw, sh);
-	if (y > sy + sh - ZONE) {
-		if (x < sx + ZONE)      return CORNER_BL;
-		if (x > sx + sw - ZONE) return CORNER_BR;
-	}
-	return CORNER_COUNT;
-}
-
 void ArcaEventSource::pushEvent(const Common::Event &e) {
 	if (_pendingCount >= MAX_PENDING)
 		return;
 	int slot = (_pendingHead + _pendingCount) % MAX_PENDING;
 	_pending[slot] = e;
 	_pendingCount++;
-}
-
-void ArcaEventSource::checkGestures(int touchX, int touchY, uint32 now) {
-	Corner c = cornerFor(touchX, touchY);
-	if (c == CORNER_COUNT)
-		return;
-
-	const uint32 WINDOW = 1200;
-	CornerTaps &ct = _cornerTaps[c];
-
-	while (ct.count > 0) {
-		if (now - ct.timestamps[0] > WINDOW) {
-			for (int i = 0; i < ct.count - 1; i++)
-				ct.timestamps[i] = ct.timestamps[i + 1];
-			ct.count--;
-		} else {
-			break;
-		}
-	}
-
-	if (ct.count < 3)
-		ct.timestamps[ct.count] = now;
-	else {
-		ct.timestamps[0] = ct.timestamps[1];
-		ct.timestamps[1] = ct.timestamps[2];
-		ct.timestamps[2] = now;
-	}
-	ct.count = (ct.count < 3) ? ct.count + 1 : 3;
-
-	if (ct.count == 3 && (now - ct.timestamps[0]) <= WINDOW) {
-		ct.count = 0;
-		_waitForRelease = true;
-		debug("Gesture: triple-tap corner %d", (int)c);
-
-		if (c == CORNER_BR) {
-			debug("Gesture: opening GMM via Ctrl+F5");
-			Common::Event ctrlDown, f5Down, f5Up, ctrlUp;
-			ctrlDown.type        = Common::EVENT_KEYDOWN;
-			ctrlDown.kbd.keycode = Common::KEYCODE_LCTRL;
-			ctrlDown.kbd.flags   = Common::KBD_CTRL;
-			ctrlDown.kbd.ascii   = 0;
-			f5Down.type          = Common::EVENT_KEYDOWN;
-			f5Down.kbd.keycode   = Common::KEYCODE_F5;
-			f5Down.kbd.flags     = Common::KBD_CTRL;
-			f5Down.kbd.ascii     = 0;
-			f5Up = f5Down;
-			f5Up.type            = Common::EVENT_KEYUP;
-			ctrlUp = ctrlDown;
-			ctrlUp.type          = Common::EVENT_KEYUP;
-			ctrlUp.kbd.flags     = 0;
-			pushEvent(ctrlDown);
-			pushEvent(f5Down);
-			pushEvent(f5Up);
-			pushEvent(ctrlUp);
-		} else if (c == CORNER_BL) {
-			debug("Gesture: opening virtual keyboard");
-			OSystem_Arca *sys = arcaSystem();
-			if (sys)
-				sys->showVirtualKeyboard();
-		}
-	}
 }
 
 void ArcaEventSource::syncScreenGeometry() {
@@ -1293,6 +1222,22 @@ bool ArcaEventSource::pollTouch(Common::Event &event) {
 	touch_poll(_touchInput);
 	TouchState state = touch_get_state(_touchInput);
 
+	// A second finger cancels a tap that has not sent its button down yet; a held
+	// button is released by the normal path (the reader now shows no touch).
+	if (touch_finger_count(_touchInput) >= 2 && _touchPhase == TOUCH_PRESSED)
+		_touchPhase = TOUCH_NONE;
+
+	// Two fingers held 1 s (the native games' gesture): the virtual keyboard.
+	if (touch_take_two_finger_hold(_touchInput)) {
+		debug("Gesture: two-finger hold, opening virtual keyboard");
+		OSystem_Arca *sys = arcaSystem();
+		if (sys)
+			sys->showVirtualKeyboard();
+		_touchPhase = TOUCH_NONE;
+		_waitForRelease = true;
+		return false;
+	}
+
 	// After gesture or context switch, wait for finger lift
 	if (_waitForRelease) {
 		if (state.released || (!state.pressed && !state.held)) {
@@ -1353,21 +1298,6 @@ bool ArcaEventSource::pollTouch(Common::Event &event) {
 				_touchPhase = TOUCH_PRESSED;
 				_buttonDownSent = false;
 				_longPressFired = false;
-
-				checkGestures(state.x, state.y, currentTime);
-				if (_pendingCount > 0) {
-					event = _pending[_pendingHead];
-					_pendingHead = (_pendingHead + 1) % MAX_PENDING;
-					_pendingCount--;
-					_touchPhase = TOUCH_NONE;
-					return true;
-				}
-
-				if (cornerFor(state.x, state.y) != CORNER_COUNT) {
-					_waitForRelease = true;
-					_touchPhase = TOUCH_NONE;
-					return false;
-				}
 
 				if (arcaDebugMode()) {
 					debug("TOUCH_NONE -> TOUCH_PRESSED: sending MOUSEMOVE at (%d,%d)", state.x, state.y);

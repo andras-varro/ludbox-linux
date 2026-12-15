@@ -48,13 +48,7 @@ Mixer adapter: [`backends/mixer/oss/oss-mixer.cpp/h`](../scummvm/backends/mixer/
 
 ## Gesture Navigation
 
-| Gesture | Zone | Action |
-|---|---|---|
-| Triple-tap | Bottom-right (x>720, y>400) | Global Main Menu (Ctrl+F5) |
-| Triple-tap | Bottom-left (x<80, y>400) | Virtual Keyboard |
-| Triple-tap | Top-right (x>720, y<80) | Enter key |
-
-Corner zones are gesture-only — all taps in 80px corners are suppressed from the game. `_waitForRelease` blocks new touch until finger lifts. Overlay-transition guard emits synthetic LBUTTONUP when GMM opens/closes to prevent "stuck walking" in SCI games.
+Two fingers held 1 s open the virtual keyboard; the Global Main Menu is its Ctrl then F5 keys. Rules and mechanism: [`CLAUDE.md`](CLAUDE.md#gesture-navigation). `_waitForRelease` blocks new touch until the fingers lift; the overlay-transition guard emits a synthetic LBUTTONUP when an overlay opens/closes to prevent "stuck walking" in SCI games.
 
 ---
 
@@ -201,7 +195,7 @@ The recorded fix (plain `-lpthread`) was not applied to the build script until 2
 
 ## Limitations & Open Issues
 
-- **Single-touch only** — right-click = long-press 500 ms
+- **Two contacts at most** (the hold gesture); right-click = long-press 500 ms
 - **PNG crash ("No PNG support compiled!")** — **Fixed.** Clicking the thumbnails/grid-view icon in the launcher would crash with "No PNG support compiled!" because the ARM cross-compilation sysroot lacked `libpng`. The `./configure` script silently disables PNG when it cannot find `libpng` for the target architecture. **Fix:** the build script now automatically cross-compiles zlib 1.3.1 and libpng 1.6.43 from source into a local `arm-deps/` prefix directory (idempotent — skips if already built), then passes `--with-zlib-prefix` and `--with-png-prefix` to `./configure`. No manual package installation needed; Ubuntu Focal WSL doesn't support armhf multiarch (`dpkg --add-architecture armhf` fails because standard mirrors don't carry armhf). After changing dependencies, a full rebuild is required (`clean` + `configure` + `make`).
 - **Software rendering only** — no GPU. (The DSS overlay scaler is deliberately unused: [`SYSTEM_ANALYSIS.md#32-display`](../SYSTEM_ANALYSIS.md#32-display).)
 - **No MIDI** — NullMidiDriver; future option: software synth (FluidSynth or similar)

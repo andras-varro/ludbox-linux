@@ -439,6 +439,8 @@ bool OSystem_Arca::getFeatureState(Feature f) {
 
 void OSystem_Arca::showVirtualKeyboard() {
 #ifdef ENABLE_VKEYBD
+	if (_vkbd && _vkbd->isDisplaying())
+		return;
 	if (!_vkbd) {
 		_vkbd = new Common::VirtualKeyboard();
 		// vkeybd_arca is a 2x-scaled (640x480) version of vkeybd_small,

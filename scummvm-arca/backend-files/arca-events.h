@@ -89,17 +89,10 @@ private:
 	static const uint32 LONG_PRESS_TIME = 500; // milliseconds
 
 	// -------------------------------------------------------
-	// Gesture detection
-	// -------------------------------------------------------
-	// Corner zones (on 800x480 screen):
-	//   Bottom-left  (x<80, y>400) triple-tap  → Virtual Keyboard
-	//   Bottom-right (x>720, y>400) triple-tap → Global Main Menu (Ctrl+F5)
-	enum Corner { CORNER_BL = 0, CORNER_BR = 1, CORNER_COUNT = 2 };
-	struct CornerTaps {
-		uint32 timestamps[3]; // ring buffer of last 3 tap times
-		int    count;         // how many taps accumulated
-	};
-	CornerTaps _cornerTaps[CORNER_COUNT];
+	// Gesture: two fingers held 1 s (touch_take_two_finger_hold, the native
+	// games' gesture) open the virtual keyboard. No screen zone is reserved,
+	// so every tap is a normal click. The keyboard's Ctrl and F5 keys open the
+	// Global Main Menu (Ctrl+F5).
 
 	// Pending synthetic events queued by gesture detection and multi-event input
 	static const int MAX_PENDING = 16;
@@ -107,11 +100,9 @@ private:
 	int           _pendingHead;
 	int           _pendingCount;
 
-	void   checkGestures(int touchX, int touchY, uint32 now);
-	Corner cornerFor(int x, int y) const; // returns CORNER_COUNT if not in any corner
 	// The touch-safe rectangle (visible AND reachable), read from the graphics
 	// manager so it cannot disagree with what is drawn. Everything hit-tested
-	// here — gesture corners, overlay coordinates, the virtual cursor — is
+	// here — overlay coordinates, the virtual cursor — is
 	// confined to it; the whole logical screen before the manager exists.
 	void   safeRect(int &x, int &y, int &w, int &h) const;
 	// Where the virtual cursor may go: the safe rect in the GUI, the game

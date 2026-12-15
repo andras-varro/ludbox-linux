@@ -126,7 +126,7 @@ a game nor the GUI theme can be audited for which of its pixels have to be reach
 |---|---|---|
 | **overlay** — launcher, GMM, virtual keyboard | `safeWidth()` × `safeHeight()` at `safeLeft()`/`safeTop()`, **always** | `getOverlayWidth/Height()`, `_overlaySurface.create()`, the composite loop in `updateScreen()`, `drawCursor()`'s overlay branch |
 | **game picture** | the safe rect by default; the whole surface when `rwFullContentArea()` | `getScalingInfo()` — the single chokepoint |
-| gesture corners, overlay touch coordinates | safe rect, **always** | `arca-events.cpp` via `safeRect()`, which reads `getSafeRect()` |
+| overlay touch coordinates | safe rect, **always** | `arca-events.cpp` via `safeRect()`, which reads `getSafeRect()` |
 | virtual cursor (USB mouse, gamepad stick) | wherever the current content is — safe rect in the GUI, the *picture* in game mode | `cursorBounds()` in `arca-events.cpp` |
 
 The overlay surface **must** be exactly `getOverlayWidth()` × `getOverlayHeight()`: `ThemeEngine` and
@@ -145,7 +145,7 @@ inset. Moving it back below the surface creation silently sizes the overlay from
 defaults.
 
 `ARCA_CONTENT_AREA=visible` (one-off) or `arca_content_area=visible` in `scummvm.ini` opts the
-**picture** out. It deliberately does not move the overlay or any gesture zone; an option that could
+**picture** out. It deliberately does not move the overlay; an option that could
 strand the launcher's bottom button row is a footgun, not a feature.
 
 ## The config file is at one absolute path
@@ -211,10 +211,10 @@ ssh root@<ip> '/opt/games/scummvm > /tmp/scummvm.log 2>&1'
 
 ## Gesture navigation
 
-Triple-tap in a corner: bottom-right = Global Main Menu, bottom-left = virtual keyboard,
-top-right = Enter. The 80 px corner zones are gesture-only — taps there are suppressed from the
-game. Emit a synthetic `LBUTTONUP` when an overlay opens or closes, or SCI games get stuck
-walking.
+**Two fingers held 1 s open the virtual keyboard** (games and launcher): `touch_take_two_finger_hold` in the shared
+`touch_input.c`, with `touch_set_hide_multi` on so a second finger cannot click. **No screen zone is reserved:** every
+tap is a click (the old corner triple-taps swallowed taps, e.g. the launcher Quit button). The Global Main Menu is the
+keyboard's Ctrl then F5. Emit a synthetic `LBUTTONUP` when an overlay opens or closes, or SCI games get stuck walking.
 
 ## Rendering
 

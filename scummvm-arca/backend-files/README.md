@@ -5,18 +5,18 @@ This is a custom ScummVM backend for the Steelcase RoomWizard device, implementi
 ## Features
 
 - **Native Framebuffer Rendering**: Direct rendering to `/dev/fb0` (800x480 panel @ 16bpp RGB565)
-- **Touch Input Support**: Single-touch projected-capacitive touchscreen via `/dev/input/event0`
+- **Touch Input Support**: Projected-capacitive touchscreen via `/dev/input/event0`
 - **Automatic Scaling**: Games are aspect-fitted and centred in the visible screen area (the
   framebuffer layer excludes the pixels hidden by the device's bezel)
 - **Software Cursor**: Rendered cursor with palette support
 - **Audio via ALSA**: OPL/AdLib music and SFX through `../../native_apps/common/audio_out.c` (`plughw:N,0`, panel speaker or USB DAC)
-- **Virtual Keyboard**: On-screen keyboard via triple-tap gesture
+- **Virtual Keyboard**: On-screen keyboard via a two-finger hold
 - **POSIX Filesystem**: Standard save/load functionality
 
 ## Hardware Requirements
 
 - **Display**: 800x480 framebuffer (RGB/ARGB)
-- **Input**: Projected-capacitive touchscreen (single-touch)
+- **Input**: Projected-capacitive touchscreen (two contacts)
 - **CPU**: ARMv7 with NEON SIMD
 - **RAM**: 128+ MB available
 - **OS**: Linux with framebuffer and input event support
@@ -37,13 +37,11 @@ Build with `../build-and-deploy.sh` — the recipe (soft-float `arm-linux-gnueab
 - **Touch**: Left mouse button
 - **Long Press (500ms)**: Right mouse button
 - **Drag**: Mouse movement
-- **Triple-tap bottom-right**: Global Main Menu (Ctrl+F5)
-- **Triple-tap bottom-left**: Virtual Keyboard
-- **Triple-tap top-right**: Enter key
+- **Two fingers held 1 s**: Virtual Keyboard (its Ctrl then F5 keys: Global Main Menu)
 
 ## Limitations
 
-- **Single-Touch Only**: No multi-touch gestures; right-click = long-press 500 ms
+- **Touch**: the two-finger hold is the only multi-touch gesture; right-click = long-press 500 ms
 - **No MIDI**: NullMidiDriver (OPL emulation works for AdLib music)
 - **Software Rendering**: No hardware acceleration
 - **Volume**: Fixed 50% attenuation to prevent speaker distortion

@@ -89,7 +89,7 @@ All four input methods work **simultaneously** — users can freely mix touch, k
 
 Existing behaviour preserved:
 - Tap = left click, long-press = right click
-- Corner gestures for ScummVM shortcuts
+- Two-finger hold for the virtual keyboard
 - Bezel-aware coordinate mapping (uses `/etc/touch_calibration.conf`)
 
 ### USB Keyboard
@@ -149,7 +149,7 @@ Version-controlled in [`backend-files/`](backend-files/), synced to/from `../scu
 |---|---|
 | `arca.cpp/h` | Main backend, VKB, feature flags |
 | `arca-graphics.cpp/h` | 800×480 framebuffer, bezel-aware scaling, overlay compositing |
-| `arca-events.cpp/h` | Touch + keyboard + mouse + gamepad input, state machine, corner gestures |
+| `arca-events.cpp/h` | Touch + keyboard + mouse + gamepad input, state machine, two-finger hold |
 | `oss-mixer.cpp/h` | Audio adapter: mixes ScummVM into `../native_apps/common/audio_out.c`, which plays through ALSA (`plughw:N,0`) |
 | `module.mk` | Build configuration |
 | `configure.patch` | ScummVM configure modifications |
