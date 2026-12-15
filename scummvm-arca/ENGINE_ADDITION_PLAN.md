@@ -147,6 +147,7 @@ These engines require 16-bit color or higher resolution support, both of which t
 | 20 | trecision | `--enable-engine=trecision` | Starship Titanic (Trecision) | 16-bit color | ⬜ | |
 | 21 | adl | `--enable-engine=adl` | Hi-Res Adventure series | Highres | ⬜ | |
 | 22 | vcruise | `--enable-engine=vcruise` | Reah, Schizm | 16-bit color | ⬜ | |
+| 23 | ultima | `--enable-engine=ultima --enable-engine=ultima4 --enable-engine=ultima6 --enable-engine=ultima8` | Games of the `ultima4`, `ultima6` and `ultima8` subengines | Highres, 16-bit, Lua (built-in) | ✅ | Without the subengines the engine detects no game. Needs `ultima.dat` and `ultima8.dat`, which `deploy` ships |
 
 ---
 
@@ -158,10 +159,9 @@ These engines require ScummVM built-in subsystems to be compiled in. No external
 |--:|--------|---------------|---------------|:------------:|:------:|-------|
 | 1 | hdb | `--enable-engine=hdb` | Hyperspace Delivery Boy | Lua (built-in) | ⬜ | |
 | 2 | mohawk | `--enable-engine=mohawk` | Myst, Riven (base), Living Books | Built-in codecs | ⬜ | |
-| 3 | ultima | `--enable-engine=ultima` | Ultima IV–VIII, Ultima Underworld | Built-in, large | ⬜ | Very large engine |
-| 4 | twine | `--enable-engine=twine` | Twine interactive fiction | Built-in | ⬜ | |
-| 5 | grim | `--enable-engine=grim` | Grim Fandango, Escape from Monkey Island | TinyGL (software 3D) | ⬜ | ⚠️ CPU-heavy — TinyGL software rendering at 600 MHz will be very slow. May be unplayable. |
-| 6 | director | `--enable-engine=director` | Hundreds of Director/Shockwave titles | Very large codebase | ⬜ | ⚠️ May need to skip — enormous binary size increase, high RAM usage |
+| 3 | twine | `--enable-engine=twine` | Twine interactive fiction | Built-in | ⬜ | |
+| 4 | grim | `--enable-engine=grim` | Grim Fandango, Escape from Monkey Island | TinyGL (software 3D) | ⬜ | ⚠️ CPU-heavy — TinyGL software rendering at 600 MHz will be very slow. May be unplayable. |
+| 5 | director | `--enable-engine=director` | Hundreds of Director/Shockwave titles | Very large codebase | ⬜ | ⚠️ May need to skip — enormous binary size increase, high RAM usage |
 
 ---
 

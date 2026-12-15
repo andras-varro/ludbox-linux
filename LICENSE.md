@@ -117,7 +117,7 @@ actually pin, because "current upstream" is not a fact anyone can check later.
 
 | Component | Version | Licence | Fetched by |
 |---|---|---|---|
-| ScummVM | commit `eaccc4614e88476f73293dd3ad033ffc76c37ab8`, pinned in `scummvm-arca/upstream-commit` (the build refuses any other HEAD) | **GPL-3.0-or-later** | `setup-build-env.sh --scummvm` clones and checks it out into `scummvm/` (gitignored); `scummvm-arca/build-and-deploy.sh` builds it |
+| ScummVM | commit `7d2709da5136866589f7602f5f5a7b17de03420e` (tag v2026.4.0), pinned in `scummvm-arca/upstream-commit` (the build refuses any other HEAD) | **GPL-3.0-or-later** | `setup-build-env.sh --scummvm` clones and checks it out into `scummvm/` (gitignored); `scummvm-arca/build-and-deploy.sh` builds it |
 | LibVNCServer / LibVNCClient | 0.9.14 (sha256-pinned tarball) | **GPL-2.0-or-later** | `vnc_client/build-deps.sh` |
 | noVNC | 1.7.0 (sha256-pinned tarball) | **MPL-2.0** core and `app/*.js`; HTML and CSS BSD-2-Clause; font SIL OFL 1.1; `app/images/` CC-BY-SA 3.0 (its `LICENSE.txt`) | `screen_mirror/fetch-novnc.sh`, which changes `app/ui.js`, `vnc.html` and the SVGs (its comments say how) |
 | libjpeg-turbo | 2.1.5.1 (sha256-pinned tarball) | IJG · BSD-3-Clause · zlib | `vnc_client/build-deps.sh` |

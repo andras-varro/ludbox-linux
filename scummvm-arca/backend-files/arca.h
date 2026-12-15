@@ -46,7 +46,7 @@ public:
 
 	// The config file lives at ONE absolute path, not wherever the process was
 	// started from.  See getDefaultConfigFileName() in arca.cpp.
-	virtual Common::String getDefaultConfigFileName() override;
+	virtual Common::Path getDefaultConfigFileName() override;
 
 	virtual void logMessage(LogMessageType::Type type, const char *message) override;
 

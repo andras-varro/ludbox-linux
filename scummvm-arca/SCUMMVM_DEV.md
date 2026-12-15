@@ -3,7 +3,7 @@
 ## Status: ✅ GUI + touch + keyboard + mouse + gamepad + audio (OPL/AdLib music + SFX) working
 
 **Binary:** dynamically linked (soft-float; the device's glibc, `libstdc++` and `libasound`) → `/opt/games/scummvm` on device  
-**Version:** ScummVM 2.8.1pre with custom Arca backend  
+**Version:** ScummVM 2026.4.0 with custom Arca backend  
 **Build env:** WSL Ubuntu-20.04, `arm-linux-gnueabi-g++` 9.4, `--enable-vkeybd`
 
 ---
@@ -206,7 +206,7 @@ The recorded fix (plain `-lpthread`) was not applied to the build script until 2
 - **Software rendering only** — no GPU. (The DSS overlay scaler is deliberately unused: [`SYSTEM_ANALYSIS.md#32-display`](../SYSTEM_ANALYSIS.md#32-display).)
 - **No MIDI** — NullMidiDriver; future option: software synth (FluidSynth or similar)
 - **OPL tempo** — **Confirmed correct on device** (operator verdict 2026-08-31; not a reference-recording comparison against a known good capture). What makes it right is the mono mixer plus the read-back `_outputRate`, both recorded under *Audio* above.
-- **Exit game returns to launcher on Ubuntu but exits ScummVM on the Steelcase RoomWizard** — **Fixed 2026-08-03**, and the cause recorded here was wrong. It is not `quit()`: `OSystem_SDL::quit()` does `destroy(); exit(0);` too, and nothing in the game-exit path calls `quit()` at all (the only caller in the tree is `common/recorderfile.cpp`). The decision is `base/main.cpp:832`, which `break`s out of the launcher loop when a game returns `kNoError` and neither `kFeatureNoQuit` nor `gui_return_to_launcher_at_exit` is set — upstream's default on every platform, so the Ubuntu difference was a desktop config with that Global Options checkbox on, not a backend difference. `initBackend()` now sets `gui_return_to_launcher_at_exit` on first run. **Do not "fix" `quit()`'s `exit(0)`** — it is correct here; exiting the process is how the init script's respawn returns the panel to `app_launcher`. **Not `kFeatureNoQuit` either**: it hides the Quit button on both the launcher and the global main menu, which would trap the user inside ScummVM with no way back to the native games.
+- **Exit game returns to launcher on Ubuntu but exits ScummVM on the Steelcase RoomWizard** — **Fixed 2026-08-03**, and the cause recorded here was wrong. It is not `quit()`: `OSystem_SDL::quit()` does `destroy(); exit(0);` too, and nothing in the game-exit path calls `quit()` at all (its callers are a few engines' own quit commands, Lua's `os.exit` and one video decoder). The decision is `base/main.cpp:875`, which `break`s out of the launcher loop when a game returns `kNoError` and neither `kFeatureNoQuit` nor `gui_return_to_launcher_at_exit` is set — upstream's default on every platform, so the Ubuntu difference was a desktop config with that Global Options checkbox on, not a backend difference. `initBackend()` now sets `gui_return_to_launcher_at_exit` on first run. **Do not "fix" `quit()`'s `exit(0)`** — it is correct here; exiting the process is how the init script's respawn returns the panel to `app_launcher`. **Not `kFeatureNoQuit` either**: it hides the Quit button on both the launcher and the global main menu, which would trap the user inside ScummVM with no way back to the native games.
 - **Wireframe green UI (missing theme data)** — **Fixed.** The build-and-deploy script now automatically deploys `scummremastered.zip` and `gui-icons.dat` from `gui/themes/` to `/opt/games/` on the device. If you still see the green wireframe UI, re-run `./build-and-deploy.sh <ip>` to redeploy the theme files.
 
 ## ScummVM Engine Availability on the Steelcase RoomWizard
@@ -238,7 +238,7 @@ To add a library, extend `build_arm_deps()` in [`build-and-deploy.sh`](build-and
 
 These engines have all their dependencies met but are marked `build-by-default=no`. They can be force-enabled by adding `--enable-engine=<name>` to the configure call:
 
-Avalanche, Chamber, Cryo/Lost Eden, DM/Dungeon Master, ICB/In Cold Blood, Immortal, Last Express, Lilliput, MacVenture, MADS V2, Carmen Sandiego (Mohawk sub), Mutation of JB, Sludge, Star Trek, Ultima I, WAGE
+Akalabeth and Ultima I (`ultima` subengines), AGDS, Carmen Sandiego (Mohawk sub), Immortal, Lilliput, Media Station, Mutation of JB
 
 **Note**: Playground 3d and TestBed are testing/debug engines, not games.
 

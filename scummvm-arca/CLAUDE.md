@@ -167,8 +167,8 @@ merely reads with `hasKey()` never appears in `scummvm.ini`, and the option is u
 device. `initBackend()` therefore writes `arca_content_area=safe` on first
 run, behind `!ConfMan.hasKey()` so a user's `visible` is never overwritten. Use **`setAndFlush`**, not
 `set`: `quit()` calls `exit(0)` and bypasses ScummVM's normal shutdown flush, so a plain `set()` can be
-lost on the one exit path this device actually takes. `ConfMan` is loaded (`base/main.cpp:478`) well
-before `initBackend()` (`:572`), and both the read and the write go through
+lost on the one exit path this device actually takes. `ConfMan` is loaded (`base/main.cpp:484`) well
+before `initBackend()` (`:579`), and both the read and the write go through
 `createConfigReadStream`/`createConfigWriteStream`, hence through the override above — so the default
 lands in the same one file.
 
@@ -247,20 +247,20 @@ over `fb0` was discarded, from one `nohup` launch, cause unexplained.
 ## Leaving a game, and why `quit()` keeps its `exit(0)`
 
 **Do not replace `OSystem_Arca::quit()`'s `exit(0)` with a `_quit` flag.** It is not on the
-game-exit path and never was: across the whole ScummVM tree the only caller of `OSystem::quit()` is
-`common/recorderfile.cpp`, and `OSystem_SDL::quit()` does `destroy(); exit(0);` too. Exiting the
-process here is *correct* on this device — it is how the init script's respawn hands the panel back to
-`app_launcher`.
+game-exit path: only a few engines' own quit commands (`startrek`, `sword2`, the `sci` console), Lua's
+`os.exit` and one video decoder call `OSystem::quit()`, and `OSystem_SDL::quit()` does `destroy(); exit(0);`
+too. Exiting the process here is *correct* on this device — it is how the init script's respawn hands
+the panel back to `app_launcher`.
 
 What decides whether leaving a game returns to the ScummVM launcher is the launcher loop in
-`base/main.cpp:832`, which `break`s out — ending the process — when a game returns `kNoError`, no
+`base/main.cpp:875`, which `break`s out — ending the process — when a game returns `kNoError`, no
 return-to-launcher was requested, and neither `kFeatureNoQuit` nor `gui_return_to_launcher_at_exit` is
 set. That is upstream's default on every platform, so "it returns to the launcher on Ubuntu" was a
 desktop config with that Global Options box ticked, not a backend difference. `initBackend()` sets
 `gui_return_to_launcher_at_exit` on first run (fixed 2026-08-03).
 
 **`kFeatureNoQuit` satisfies the same condition and is a trap.** It also hides the `Quit` button on the
-ScummVM launcher (`gui/launcher.cpp:264`) *and* the in-game global menu (`engines/dialogs.cpp:90`), and
+ScummVM launcher (`gui/launcher.cpp:267`) *and* the in-game global menu (`engines/dialogs.cpp:93`), and
 loops `launcherDialog()` until a game starts. Quitting ScummVM is the only route back to `app_launcher`
 and the native games, so that traps the user inside ScummVM. Never set it here.
 

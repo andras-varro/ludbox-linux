@@ -256,7 +256,7 @@ update_upstream() {
     echo "Checking out the pinned upstream commit..."
     PIN="$(sed -n 's/^\([0-9a-f]\{40\}\)$/\1/p' "$SCRIPT_DIR/upstream-commit" | head -n 1)"
     [ -n "$PIN" ] || { echo "no 40-hex commit in upstream-commit"; exit 1; }
-    git fetch origin branch-2-8
+    git cat-file -e "$PIN^{commit}" 2>/dev/null || git fetch origin "$PIN"
     git checkout --detach "$PIN"
     
     # Restore changes

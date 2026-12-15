@@ -206,18 +206,18 @@ void OSystem_Arca::initBackend() {
 	// files are discoverable via loadKeyboardPack (which checks extrapath
 	// before SearchMan). Also add to SearchMan as a fallback.
 	if (!ConfMan.hasKey("extrapath"))
-		ConfMan.set("extrapath", "/opt/games");
+		ConfMan.setPath("extrapath", "/opt/games");
 	{
 		Common::FSNode dataDir("/opt/games");
 		if (dataDir.isDirectory())
-			SearchMan.addDirectory(dataDir.getPath(), dataDir);
+			SearchMan.addDirectory(dataDir.getPath().toString(), dataDir);
 	}
 
 	// Register /opt/games as iconspath so ScummVM can scan for game icon
 	// pack files (gui-icons*.dat).  generateZipSet() in gui/ThemeEngine
 	// scans iconspath for matching .dat files.
 	if (!ConfMan.hasKey("iconspath"))
-		ConfMan.set("iconspath", "/opt/games");
+		ConfMan.setPath("iconspath", "/opt/games");
 
 	// Backend defaults written into the config file on first run.  ConfMan only
 	// persists keys that were actually set — registerDefault() is not written
@@ -256,6 +256,15 @@ void OSystem_Arca::initBackend() {
 	// This option leaves the launcher's Quit button alone.
 	if (!ConfMan.hasKey("gui_return_to_launcher_at_exit")) {
 		ConfMan.setBool("gui_return_to_launcher_at_exit", true);
+		configDirty = true;
+	}
+
+	// The event manager's own keyboard (the global "Display keyboard" action, Ctrl+F7
+	// and the pad's Back button) loads this pack in DefaultEventManager::init(), which
+	// base/main.cpp runs after initBackend(); without the key it loads vkeybd_default,
+	// which is not deployed.
+	if (!ConfMan.hasKey("vkeybd_pack_name")) {
+		ConfMan.set("vkeybd_pack_name", "vkeybd_arca");
 		configDirty = true;
 	}
 
@@ -338,7 +347,7 @@ void OSystem_Arca::quit() {
 // /opt/games is the natural home: it is next to the binary, the icons and the
 // game data, it is writable, and it does not depend on $HOME — which the init
 // script's environment does not set.
-Common::String OSystem_Arca::getDefaultConfigFileName() {
+Common::Path OSystem_Arca::getDefaultConfigFileName() {
 	return "/opt/games/scummvm.ini";
 }
 
