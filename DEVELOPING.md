@@ -203,7 +203,7 @@ arca-linux/
 ├── browser_games/               # HTML5 games + LED control
 ├── scummvm-arca/                # ScummVM backend
 ├── usb_host/                    # USB host mode + Xbox controller modules
-├── bluetooth/                   # BlueZ + btmon, BT modules (incl. rfcomm), RTL8761CU firmware, boot start; BlueALSA (a2dp-source, hfp-ag)
+├── bluetooth/                   # BlueZ + btmon, BT modules (incl. rfcomm), RTL8761CU firmware, boot start and an event-driven watcher (one `dbus-monitor`: reconnects bonded devices after `hci0` is re-created or `bluetoothd` restarts, runs `arca_btlst` to give a pad link a 2 s supervision timeout); BlueALSA (a2dp-source, hfp-ag)
 ├── wifi/                        # wpa_supplicant staged from the Buildroot target tree, the `wifi` device-file group (S92wifi, DHCP script)
 ├── uboot/                       # Our own mainline U-Boot v2026.10 board port (rw20-board.patch), build.sh and BUILD.md; host build only
 ├── screen_mirror/               # Framebuffer mirror (RFB + noVNC in a browser), view-only unless remote control is on, the `mirror` device-file group (S93screen-mirror)

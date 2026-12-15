@@ -44,15 +44,6 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
 
-### B100. Retro: a Bluetooth pad reconnect stalls the frontend and the sound breaks up — open, confirmed 2026-12-14 on `.235`
-
-Measured on the Pi 400 in Flycast (AeroWings), sink `plug:bluealsa`: when the BT pad dropped and reconnected, the frontend's
-stats line showed one main-loop stall of about 0.4 s (`late 24`) just before the log's "event5 gone" and the re-add, and
-the sound broke up for a few seconds, then recovered by itself. Where the 0.4 s goes is not measured: the evdev rescan in
-`native_apps/retro/retro_input.c` (blocking open/ioctl of a node that is going away) and the controller's radio traffic
-taking airtime from the A2DP link are both candidates. **Done when** a pad reconnect during play shows no main-loop stall
-in the stats line, and the sound holds or the remaining break is shown to be radio-side.
-
 ### B101. Bluetooth: a silent controller hang with only a pad connected is never detected — open, 2026-12-14
 
 Measured on the Pi 400 (BCM4345C5 on the UART): the controller hung during play with no kernel error; links stayed "connected"
@@ -60,7 +51,9 @@ in the kernel and in BlueZ (so the Bluetooth page showed them connected), and th
 The first HCI command afterwards (a scan) timed out and the existing tx-timeout recovery in `device-files/bluetooth` rebound the
 controller. `probe-watch` in that script now sends that scan when bluez returns `org.bluez.Error.Failed`, which a hang under
 A2DP produces; with only a pad connected nothing fails on the bus, so nothing probes. Workaround: Settings → Bluetooth → SCAN.
-Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs.
+Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs; the
+probe would be a `bt_ping` (one HCI command) called from `native_apps/common/gamepad.c`, `native_apps/retro/retro_input.c`,
+ScummVM `arca-events.cpp` and `app_launcher`.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
 ---
