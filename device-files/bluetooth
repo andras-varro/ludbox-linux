@@ -474,6 +474,12 @@ load_modules() {
     is_loaded "$m" || modprobe "$m" 2>/tmp/bt-insmod.err || echo "  $m: FAILED -- $(cat /tmp/bt-insmod.err)"
   done
   rm -f /tmp/bt-insmod.err
+  # hid-xpadneo before any pad connects: HID core gives a new device to the first registered
+  # driver that accepts it, and udev autoloads hid-microsoft for an Xbox-mode pad, which binds
+  # first, cannot parse an 8BitDo Pro 2's descriptor, and holds the pad unusable until
+  # 60-xpadneo.rules moves it over (measured 2026-12-14 on a Pi 400: 5.2 s, a second rumble).
+  # Optional: a kernel without the module skips it silently and the rule never fires either.
+  is_loaded hid-xpadneo || modprobe hid-xpadneo 2>/dev/null || :
 }
 
 # On-board Bluetooth on a UART (a serdev node named "bluetooth" in the device tree, the Pi's
