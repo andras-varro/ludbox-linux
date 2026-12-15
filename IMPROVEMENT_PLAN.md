@@ -44,11 +44,6 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 Operator reports against v3.2.2 (2026-12-03); not reproduced unless the status says so.
 
-### B89. Networking stops after an address change until reboot — open, operator report 2026-12-03, future
-
-Joining Wi-Fi and then unplugging the LAN cable leaves the unit without working networking until a reboot. **Done when**
-an address or interface change keeps the unit reachable without a reboot.
-
 ### B100. Retro: a Bluetooth pad reconnect stalls the frontend and the sound breaks up — open, confirmed 2026-12-14 on `.235`
 
 Measured on the Pi 400 in Flycast (AeroWings), sink `plug:bluealsa`: when the BT pad dropped and reconnected, the frontend's
