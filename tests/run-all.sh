@@ -220,6 +220,7 @@ CTEST_ROWS=(
     "input_scan_test|-I common|common/input_scan.c"
     "input_slots_test|-I common|common/input_slots.c"
     "retro_slots_test|-I common -I retro|common/input_slots.c"
+    "retro_input_drop_test|-I common -I retro|common/input_scan.c common/input_slots.c|-lpthread"
     "retro_opts_test|-I retro|"
     "bb_levelgen_test|-I common -I brick_breaker -fsanitize=undefined|"
     "bb_ball_test|-I common -I brick_breaker -fsanitize=undefined|"
