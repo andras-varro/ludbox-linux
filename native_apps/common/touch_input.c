@@ -504,6 +504,14 @@ bool touch_take_two_finger_hold(TouchInput *touch) {
     return r;
 }
 
+// Milliseconds two fingers have been down continuously (0 while fewer than
+// two). The same timer the hold latch uses, so a caller that wants to tell a
+// tap from a hold (ScummVM: tap < 500 ms) reads this instead of timing it again.
+uint32_t touch_two_finger_ms(const TouchInput *touch) {
+    if (!touch->mt_timing || touch_finger_count(touch) < 2) return 0;
+    return (uint32_t)(mt_now_ms(touch) - touch->mt_t0);
+}
+
 // Advance the two-finger hold timer. Called after every batch of events so a
 // hold that produces no further events (a still finger sends none) is still
 // timed.

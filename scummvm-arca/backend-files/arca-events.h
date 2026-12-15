@@ -76,6 +76,9 @@ private:
 	bool _buttonDownSent;
 	bool _longPressFired;    // true after 500ms LBUTTONUP+RBUTTONDOWN sent
 	bool _waitForRelease;    // set after gesture or context switch; blocks input until finger lifts
+	uint32 _twoMs;           // longest time both fingers were down this gesture (ms)
+	bool _twoActive;         // two fingers have been down in this gesture
+	bool _twoGmmFired;       // the 1 s hold already opened the Global Main Menu
 	bool _prevOverlayVisible; // tracks overlay state to detect GMM open/close transitions
 	int _lastTouchX;
 	int _lastTouchY;
@@ -89,10 +92,9 @@ private:
 	static const uint32 LONG_PRESS_TIME = 500; // milliseconds
 
 	// -------------------------------------------------------
-	// Gesture: two fingers held 1 s (touch_take_two_finger_hold, the native
-	// games' gesture) open the virtual keyboard. No screen zone is reserved,
-	// so every tap is a normal click. The keyboard's Ctrl and F5 keys open the
-	// Global Main Menu (Ctrl+F5).
+	// Gesture (touch_input times it, the native games' gesture): a two-finger tap
+	// (< 500 ms) opens the virtual keyboard on release, a 1 s hold opens the Global Main Menu
+	// while held. No screen zone is reserved, so every tap is a normal click.
 
 	// Pending synthetic events queued by gesture detection and multi-event input
 	static const int MAX_PENDING = 16;

@@ -91,6 +91,7 @@ int main(void) {
     /* D: hold: not at 0.9 s, fires at 1.0 s, once */
     now_ms = 2000 + 900;
     touch_poll(&t);
+    CHECK(touch_two_finger_ms(&t) == 900);       /* the 3 s mark ScummVM reads */
     CHECK(!touch_take_two_finger_hold(&t));
     now_ms = 2000 + 1000;
     touch_poll(&t);
@@ -99,11 +100,13 @@ int main(void) {
     now_ms = 2000 + 5000;
     touch_poll(&t);
     CHECK(!touch_take_two_finger_hold(&t));      /* one latch per hold */
+    CHECK(touch_two_finger_ms(&t) == 5000);
 
     /* E: lift finger 1 (slot 0): finger 2 (slot 1) remains; count 1 */
     slot(0, 0, 0, 0); sync_();
     touch_poll(&t);
     CHECK(touch_finger_count(&t) == 1);
+    CHECK(touch_two_finger_ms(&t) == 0);         /* fewer than two: 0 */
     CHECK(!touch_finger_box(&t, &x0, &y0, &x1, &y1));
 
     /* F: re-arms: second finger again, new hold fires again, not early */

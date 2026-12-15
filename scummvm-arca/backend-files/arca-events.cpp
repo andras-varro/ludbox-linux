@@ -59,6 +59,9 @@ ArcaEventSource::ArcaEventSource()
 	  _buttonDownSent(false),
 	  _longPressFired(false),
 	  _waitForRelease(false),
+	  _twoMs(0),
+	  _twoActive(false),
+	  _twoGmmFired(false),
 	  _prevOverlayVisible(false),
 	  _lastTouchX(0),
 	  _lastTouchY(0),
@@ -130,8 +133,8 @@ void ArcaEventSource::initTouch() {
 		return;
 	}
 
-	// Two fingers held 1 s open the virtual keyboard (pollTouch). While two are
-	// down the reader shows no touch, so the second finger cannot click.
+	// Two-finger tap opens the vkeybd, a 1 s hold the GMM (pollTouch). While two
+	// are down the reader shows no touch, so the second finger cannot click.
 	touch_set_hide_multi(_touchInput, true);
 
 	// Coordinate geometry. This runs before the framebuffer exists, so it picks
@@ -1227,15 +1230,39 @@ bool ArcaEventSource::pollTouch(Common::Event &event) {
 	if (touch_finger_count(_touchInput) >= 2 && _touchPhase == TOUCH_PRESSED)
 		_touchPhase = TOUCH_NONE;
 
-	// Two fingers held 1 s (the native games' gesture): the virtual keyboard.
+	// Two-finger gestures (the native games' gesture, timed by touch_input).
+	// A hold of TOUCH_HOLD2_MS (1 s) opens the Global Main Menu while still held.
+	// A tap (both fingers down < 500 ms, then lifted) opens the virtual keyboard
+	// on release. Between the two, nothing. The second finger also cancels a tap.
+	const uint32 TWO_TAP_MS = 500;
 	if (touch_take_two_finger_hold(_touchInput)) {
-		debug("Gesture: two-finger hold, opening virtual keyboard");
-		OSystem_Arca *sys = arcaSystem();
-		if (sys)
-			sys->showVirtualKeyboard();
+		debug("Gesture: two-finger hold, opening Global Main Menu");
+		_twoGmmFired = true;
 		_touchPhase = TOUCH_NONE;
 		_waitForRelease = true;
-		return false;
+		event = Common::Event();
+		event.type = Common::EVENT_MAINMENU;
+		return true;
+	}
+	if (touch_finger_count(_touchInput) >= 2) {
+		_twoActive = true;
+		uint32 ms = touch_two_finger_ms(_touchInput);
+		if (ms > _twoMs)
+			_twoMs = ms;
+	} else if (_twoActive) {
+		bool openKbd = !_twoGmmFired && _twoMs < TWO_TAP_MS;
+		_twoActive = false;
+		_twoMs = 0;
+		_twoGmmFired = false;
+		_touchPhase = TOUCH_NONE;
+		_waitForRelease = true;
+		if (openKbd) {
+			debug("Gesture: two-finger tap, opening virtual keyboard");
+			OSystem_Arca *sys = arcaSystem();
+			if (sys)
+				sys->showVirtualKeyboard();
+			return false;
+		}
 	}
 
 	// After gesture or context switch, wait for finger lift

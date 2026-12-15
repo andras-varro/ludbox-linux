@@ -89,7 +89,7 @@ All four input methods work **simultaneously** — users can freely mix touch, k
 
 Existing behaviour preserved:
 - Tap = left click, long-press = right click
-- Two-finger hold for the virtual keyboard
+- Two-finger tap: virtual keyboard; two-finger hold: Global Main Menu
 - Bezel-aware coordinate mapping (uses `/etc/touch_calibration.conf`)
 
 ### USB Keyboard

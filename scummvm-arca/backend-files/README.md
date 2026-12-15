@@ -10,7 +10,7 @@ This is a custom ScummVM backend for the Steelcase RoomWizard device, implementi
   framebuffer layer excludes the pixels hidden by the device's bezel)
 - **Software Cursor**: Rendered cursor with palette support
 - **Audio via ALSA**: OPL/AdLib music and SFX through `../../native_apps/common/audio_out.c` (`plughw:N,0`, panel speaker or USB DAC)
-- **Virtual Keyboard**: On-screen keyboard via a two-finger hold
+- **Virtual Keyboard**: On-screen keyboard via a two-finger tap
 - **POSIX Filesystem**: Standard save/load functionality
 
 ## Hardware Requirements
@@ -37,7 +37,7 @@ Build with `../build-and-deploy.sh` — the recipe (soft-float `arm-linux-gnueab
 - **Touch**: Left mouse button
 - **Long Press (500ms)**: Right mouse button
 - **Drag**: Mouse movement
-- **Two fingers held 1 s**: Virtual Keyboard (its Ctrl then F5 keys: Global Main Menu)
+- **Two-finger tap**: Virtual Keyboard; **two-finger hold 1 s**: Global Main Menu
 
 ## Limitations
 

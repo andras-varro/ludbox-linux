@@ -262,6 +262,10 @@ bool touch_finger_box(TouchInput *touch, int *x0, int *y0, int *x1, int *y1);
 // keep polling; call this at a safe point each frame (cf. gamepad_take_keys).
 bool touch_take_two_finger_hold(TouchInput *touch);
 
+// Milliseconds two fingers have been down continuously, 0 while fewer than two.
+// Same timer as the hold latch; for a caller that must tell a tap from a hold.
+uint32_t touch_two_finger_ms(const TouchInput *touch);
+
 // The two-finger gesture's other half, for a game that opens its menu on the
 // hold. With two fingers down the single point jumps to the remaining finger
 // at a lift, so while this is on TouchState shows no touch from the moment a

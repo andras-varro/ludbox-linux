@@ -211,10 +211,10 @@ ssh root@<ip> '/opt/games/scummvm > /tmp/scummvm.log 2>&1'
 
 ## Gesture navigation
 
-**Two fingers held 1 s open the virtual keyboard** (games and launcher): `touch_take_two_finger_hold` in the shared
-`touch_input.c`, with `touch_set_hide_multi` on so a second finger cannot click. **No screen zone is reserved:** every
-tap is a click (the old corner triple-taps swallowed taps, e.g. the launcher Quit button). The Global Main Menu is the
-keyboard's Ctrl then F5. Emit a synthetic `LBUTTONUP` when an overlay opens or closes, or SCI games get stuck walking.
+**Two-finger gestures, timed by `touch_input.c` (`touch_two_finger_ms`, `touch_take_two_finger_hold`), `touch_set_hide_multi` on so a
+second finger cannot click:** a tap (both down < 500 ms, then lifted) opens the virtual keyboard on release; a 1 s hold opens the
+Global Main Menu (`EVENT_MAINMENU`) while held; between, nothing. **No screen zone is reserved:** every tap is a click (corner
+triple-taps swallowed the launcher Quit tap). Emit a synthetic `LBUTTONUP` when an overlay opens or closes, or SCI games get stuck walking.
 
 ## Rendering
 
