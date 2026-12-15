@@ -126,6 +126,7 @@ SUITE_ROWS=(
     "cpu_budget_test.sh|deploy"
     "arca_app_test.sh|deploy"
     "bt_recover_test.sh|deploy"
+    "bt_watch_test.sh|deploy"
     "fb565_to_png_test.sh|deploy"
     "doc_check.sh|docs"
 )

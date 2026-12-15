@@ -24,9 +24,9 @@
 # memory, profiles/input/device.c's reconnect timer likewise only on an HID disconnect, and
 # src/device.c's device_set_auto_connect returns early for a device that is not LE. So after a
 # panel boot, or after hci0 is re-created (the dongle re-enumerates with the USB tree), nothing
-# reconnects unless the remote end pages us. start therefore backgrounds "watch": it polls
-# hci0's sysfs inode, which kernfs allocates afresh for every new hci0 (measured on .188:
-# 21695 before a restart that reloads btusb, 22727 after), and on each new one waits for
+# reconnects unless the remote end pages us. start therefore backgrounds "watch": it blocks on
+# bluetoothd's announcement of /org/bluez/hci0 on D-Bus (see "watch" below; hci0 re-created, or
+# bluetoothd restarted), and on each one waits for
 # bluetoothd's AutoEnable to power the adapter, then calls Device1.Connect on every
 # trusted, bonded device that is not connected, for a few rounds. dbus-send, not
 # bluetoothctl: bluetoothctl's non-interactive connect exits 0 on failure and sits out its
@@ -37,7 +37,7 @@
 #
 # start exits 0 whatever happens: a unit with no dongle and no modules must still boot.
 
-DAEMON=/usr/libexec/bluetooth/bluetoothd
+DAEMON=${BT_DAEMON:-/usr/libexec/bluetooth/bluetoothd}
 # Plugins this kernel cannot serve, each of which logs an error at every start: the LE-audio
 # trio needs -E (experimental D-Bus), network needs bnep.ko, which is not built. Measured on
 # .188: with this list bluetoothd logs "Excluding (cli) <name>" at info level instead.
@@ -51,7 +51,7 @@ STORAGE=${BT_STORAGE:-/var/lib/bluetooth}
 # bluetoothd on it with -f. The installed file stays verbatim; a renamed host is picked up
 # at the next start.
 CONF=/etc/bluetooth/main.conf
-RUNCONF=/var/run/bluetooth-main.conf
+RUNCONF=${BT_RUNCONF:-/var/run/bluetooth-main.conf}
 
 # PIDs of every running process whose executable is named $1, whichever path it was started from.
 exe_pids() {
@@ -95,13 +95,13 @@ start_bluealsa() {
 # ── reconnecting bonded devices (see the header) ──
 HCI=hci0
 BUS=unix:path=/run/dbus/system_bus_socket
-WATCHPID=/var/run/bluetooth-watch.pid
+WATCHPID=${BT_WATCHPID:-/var/run/bluetooth-watch.pid}
 RECOVERPID=/var/run/bluetooth-recover.pid
 # Seconds to wait before each connect round. The first gives bluealsa time to register its
 # endpoints once bluetoothd is up; a device found connected is skipped in later rounds. The
 # 120 s rounds keep trying for minutes after a USB recovery brings the dongle back, because
 # BlueZ starts no BR/EDR connection by itself when an adapter is re-added.
-ROUNDS="5 15 45 120 120 120"
+ROUNDS=${BT_ROUNDS:-"5 15 45 120 120 120"}
 
 log() { logger -t bluetooth -p daemon.notice "$*" 2>/dev/null; }
 
@@ -126,10 +126,13 @@ prop() { bus "$1" org.freedesktop.DBus.Properties.Get "string:$2" "string:$3"; }
 
 # The identity of the current hci0 instance: its sysfs inode, new for each re-add.
 # shellcheck disable=SC2046  # word splitting drops ls's leading blanks
-hci_tok() { set -- $(ls -dLi "/sys/class/bluetooth/$HCI" 2>/dev/null); echo "$1"; }
+hci_tok() { set -- $(ls -dLi "$SYSFS/class/bluetooth/$HCI" 2>/dev/null); echo "$1"; }
 
 # True while any BlueZ media transport is streaming ("active" appears only as MediaTransport1's State).
 streaming() { bus / org.freedesktop.DBus.ObjectManager.GetManagedObjects | grep -q 'string "active"'; }
+
+# A sleep the pass's TERM trap can cut short: a plain sleep would outlive the killed pass.
+zz() { sleep "$1" & sp=$!; wait "$sp"; }
 
 # One pass over the bonded devices for adapter instance $1: wait for it to be powered, then connect.
 reconnect_all() {
@@ -137,18 +140,18 @@ reconnect_all() {
   until prop "/org/bluez/$HCI" org.bluez.Adapter1 Powered | grep -q 'boolean true'; do
     i=$((i + 1))
     [ "$i" -le 30 ] || { log "reconnect: $HCI never powered, giving up"; return; }
-    sleep 1
+    zz 1
   done
   addr=$(prop "/org/bluez/$HCI" org.bluez.Adapter1 Address | sed -n 's/.*string "\(.*\)".*/\1/p')
   [ -n "$addr" ] || return
   for wait in $ROUNDS; do
-    sleep "$wait"
+    zz "$wait"
     [ "$(hci_tok)" = "$1" ] || return   # a newer adapter instance: the watcher starts over for it
     # A Connect to an absent device holds the controller for seconds (measured on .188: one
     # A2DP write blocked 7.8 s), so no round is made while a transport is streaming -- however
     # long it streams: a capped wait paged an absent keyboard every 12 min into a playing
     # speaker (measured on .188, each page a ~5 s A2DP stall). A pad or keyboard pages us itself.
-    while streaming; do sleep 30; done
+    while streaming; do zz 30; done
     left=0
     for d in $(candidates "$addr"); do
       p="/org/bluez/$HCI/dev_$(echo "$d" | tr : _)"
@@ -375,56 +378,118 @@ start_daemon() {
   fi
 }
 
-# Runs until killed: a reconnect pass for every new instance of hci0, the first included.
-# Also restarts bluetoothd if its process vanished (seen on 7.x): at most 3 restarts
-# in 10 minutes, then it gives up with one log line.
-watch() {
-  echo $$ > "$WATCHPID"
-  last=
-  restarts=
-  rpid=
-  bpid=
-  trap '[ -z "$rpid" ] || kill "$rpid" 2>/dev/null; exit 0' TERM
-  gave_up=
-  while :; do
-    # Liveness without a fork: the remembered PID must still be a bluetoothd (comm read with the
-    # read builtin, which also catches PID reuse). Only a failed check walks /proc/*/exe, which
-    # costs a fork per process (~90 on a 600 MHz core: a visible CPU burst every cycle).
-    if ! { [ -n "$bpid" ] && { read -r comm < "/proc/$bpid/comm"; } 2>/dev/null && [ "$comm" = bluetoothd ]; }; then
-      # shellcheck disable=SC2046 # first PID of the list, or none
-      set -- $(exe_pids bluetoothd)
-      bpid=$1
-    fi
-    if [ -x "$DAEMON" ] && [ -z "$bpid" ] && [ -z "$gave_up" ]; then
-      now=$(date +%s)
-      kept=
-      for t in $restarts; do
-        [ $((now - t)) -lt 600 ] && kept="$kept $t"
-      done
-      restarts=$kept
-      # shellcheck disable=SC2086 # one word per timestamp
-      set -- $restarts
-      if [ "$#" -ge 3 ]; then
-        log "bluetoothd gone again, 3 restarts in 10 min already: giving up"
-        gave_up=1
-      else
-        log "bluetoothd gone, restarting"
-        start_daemon
-        bpid=$!
-        restarts="$restarts $now"
-        last=   # re-run the reconnect pass for the freshly powered adapter
+# Event-driven, no polling (operator rule). One long-lived process asleep in a blocking read
+# of "dbus-monitor --system" (through a fifo, so a kill can reach the monitor) with two match
+# rules, and nothing runs between events:
+#   InterfacesAdded for /org/bluez/hci0: bluetoothd announces the adapter -- hci0 re-created
+#     (the dongle re-enumerated, or a recovery rebind) AND bluetoothd restarted over an
+#     unchanged hci0. Both start a reconnect pass; the pass skips connected devices, so a
+#     pass that was not needed costs a few D-Bus calls.
+#   NameOwnerChanged for org.bluez with no new owner: bluetoothd died; restart it, at most 3
+#     times in 10 minutes, then give up with one log line.
+# bluetoothd is started by "start" (not a child of the watcher), so its death arrives as a bus
+# event, not through wait. A restart that dies before it takes the bus name sends no event,
+# so each restart schedules one check 15 s later. When dbus-monitor ends (the bus went away)
+# it is started again after 5 s and the same catch-up runs as at start: make sure bluetoothd
+# is up, and a pass if hci0 exists. The reconnect pass itself is unchanged.
+VCHECK=${BT_VCHECK:-15}
+
+# Start bluetoothd if none runs, within the restart limit. Uses $restarts, $gave_up, $vpid.
+ensure_daemon() {
+  [ -x "$DAEMON" ] || return 0
+  [ -z "$(exe_pids bluetoothd)" ] || return 0
+  [ -z "$gave_up" ] || return 0
+  now=$(date +%s)
+  kept=
+  for t in $restarts; do
+    [ $((now - t)) -lt 600 ] && kept="$kept $t"
+  done
+  restarts=$kept
+  # shellcheck disable=SC2086 # one word per timestamp
+  set -- $restarts
+  if [ "$#" -ge 3 ]; then
+    log "bluetoothd gone again, 3 restarts in 10 min already: giving up"
+    gave_up=1
+    return 0
+  fi
+  log "bluetoothd gone, restarting"
+  (start_daemon)   # a subshell, so bluetoothd is not the watcher's child and leaves no zombie
+  restarts="$restarts $now"
+  [ -z "$vpid" ] || kill "$vpid" 2>/dev/null
+  ( sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; sleep "$VCHECK" & sp=$!; wait "$sp"; echo ARCA-CHECK 1<>"$fifo" ) </dev/null >/dev/null 2>&1 &
+  vpid=$!
+}
+
+# A reconnect pass for the adapter instance that exists now (replaces one still running).
+adapter_up() {
+  tok=$(hci_tok)
+  log "reconnect: $HCI appeared (inode $tok)"
+  [ -z "$rpid" ] || kill "$rpid" 2>/dev/null
+  { sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; reconnect_all "$tok"; mkdir -p "$RSTATE"; date +%s > "$RSTATE/reconnect.end"; } &
+  rpid=$!
+  mkdir -p "$RSTATE"; echo "$rpid" > "$RSTATE/reconnect.pid"
+}
+
+# Reads dbus-monitor output on stdin until EOF. A signal is one header line ("signal time=...
+# member=X") and then its arguments, one per line: InterfacesAdded's first is the object path,
+# NameOwnerChanged's are name, old owner, new owner.
+watch_loop() {
+  ia=; no=0
+  while read -r line; do
+    case "$line" in
+      "signal "*member=InterfacesAdded*) ia=1; no=0; continue ;;
+      "signal "*member=NameOwnerChanged*) ia=; no=1; continue ;;
+      "signal "*|"method "*|"error "*) ia=; no=0; continue ;;
+      ARCA-CHECK) ensure_daemon; continue ;;
+    esac
+    if [ -n "$ia" ]; then
+      ia=
+      case "$line" in *"\"/org/bluez/$HCI\""*) adapter_up ;; esac
+    elif [ "$no" -gt 0 ]; then
+      # strings 1..3 = name, old owner, new owner; the third empty = the name was released
+      no=$((no + 1))
+      if [ "$no" -eq 4 ]; then
+        no=0
+        case "$line" in *'string ""'*)
+          sleep "${BT_SETTLE:-1}"   # the owner's socket closes a moment before the process is gone
+          ensure_daemon ;;
+        esac
       fi
     fi
-    tok=$(hci_tok)
-    if [ -n "$tok" ] && [ "$tok" != "$last" ]; then
-      last=$tok
-      log "reconnect: $HCI appeared (inode $tok)"
-      [ -z "$rpid" ] || kill "$rpid" 2>/dev/null
-      { reconnect_all "$tok"; mkdir -p "$RSTATE"; date +%s > "$RSTATE/reconnect.end"; } &
-      rpid=$!
-      mkdir -p "$RSTATE"; echo "$rpid" > "$RSTATE/reconnect.pid"
-    fi
-    sleep 10
+  done
+}
+
+watch() {
+  echo $$ > "$WATCHPID"
+  mkdir -p "$RSTATE"
+  restarts=
+  gave_up=
+  rpid=
+  vpid=
+  cpid=
+  fifo=$RSTATE/watch.fifo
+  trap 'for p in $cpid $rpid $vpid; do kill "$p" 2>/dev/null; done; rm -f "$fifo"; exit 0' TERM
+  if ! command -v dbus-monitor >/dev/null 2>&1; then
+    log "reconnect: dbus-monitor absent, no adapter events: one pass at start only"
+    ensure_daemon
+    [ -z "$(hci_tok)" ] || adapter_up
+    wait
+    return 0
+  fi
+  while :; do
+    rm -f "$fifo"; mkfifo "$fifo" || return 1
+    # The monitor is attached before the catch-up, so nothing between the two is missed.
+    DBUS_SYSTEM_BUS_ADDRESS=$BUS dbus-monitor --system \
+      "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'" \
+      "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'" \
+      > "$fifo" 2>/dev/null &
+    cpid=$!
+    ensure_daemon
+    [ -z "$(hci_tok)" ] || adapter_up
+    watch_loop < "$fifo"
+    kill "$cpid" 2>/dev/null
+    [ -z "$BT_ONESHOT" ] || return 0
+    sleep "${BT_MONRETRY:-5}"   # the bus went away: start over, never spin
   done
 }
 
