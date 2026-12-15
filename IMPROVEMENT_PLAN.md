@@ -56,6 +56,15 @@ probe would be a `bt_ping` (one HCI command) called from `native_apps/common/gam
 ScummVM `arca-events.cpp` and `app_launcher`.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
+### B104. Bluetooth watcher: one adapter re-creation sometimes starts two reconnect passes — open, measured 2026-12-15 on the Pi 400
+
+In 8 of 29 hci0 unbind/bind cycles, `device-files/bluetooth` logged `reconnect: hci0 appeared` twice in the same second with
+the same inode, and only one watcher process was running. The second pass replaces the first, so no harm was seen. The
+`InterfacesAdded` handler in `watch()` starts a pass for any signal on `/org/bluez/hci0`. The cause is inferred, not measured:
+bluetoothd may announce the adapter's interfaces in two signals when plugins register late. Check first with a `dbus-monitor`
+capture of one cycle that shows two signals.
+**Done when** each re-creation logs one line in 30 cycles. `tests/bt_watch_test.sh` covers the case that makes two.
+
 ---
 
 ## Features
