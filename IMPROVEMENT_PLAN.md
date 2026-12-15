@@ -27,7 +27,12 @@ Device facts live there; this file holds only what we intend to *do* about them.
 
 ## Needs a human at the panel
 
-**No request is outstanding.** Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
+- **Pi 3: Bluetooth audio with the hang detection.** The Pi 3's onboard controller (BCM43430A1) wedged under a headset on
+  v3.3.0; since then `device-files/bluetooth` gained the tx-timeout recovery and `probe-watch`, neither run on a Pi 3 under load.
+  Ask: a long Retro session and a long Ludfin session with a BT headset on a Pi 3 with the current build; answer is a description
+  (did sound stop, did it come back without a re-pair), plus the unit's `logger -t bt-recover` lines, read over SSH.
+
+Past an app's first screen a check is scripted with `arca_tap` (`CLAUDE.md` → *Non-obvious
 constraints*); what still needs a human is what an eye or a finger judges, and panel time is the project's scarce
 resource: price the check before requesting it, group requests into **one checklist**, split an item when
 only part of it is gated, and record the answer with the confidence it was given — "I think it works" is a
@@ -62,6 +67,16 @@ controller. `probe-watch` in that script now sends that scan when bluez returns 
 A2DP produces; with only a pad connected nothing fails on the bus, so nothing probes. Workaround: Settings → Bluetooth → SCAN.
 Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
+
+### B102. Update: files that exist only in the rootfs overlay never reach an updated unit — open, found 2026-12-06 by reading the code
+
+The update asset (`release.sh` `build_update_asset`) carries the bundle's `root/` plus the install records of
+`device-files/provision-rules.conf`; files under `rootfs/board/arca/overlay` and `rootfs/board/rpi4/overlay`, and the rc links
+`rootfs/board/arca/post-build.sh` makes, are written only when a card is built [inferred from the code; spot-checked by grep of
+`provision-rules.conf`]. Three such files (clock keeping, SSH host keys, pstore save) were moved to `device-files` with rules
+records; no sweep of the rest was done, so an updated unit can lack a file a fresh card has. **Done when** every overlay file and
+post-build link is listed with either a rules record that delivers it or the reason it is card-only, and the missing records
+are added.
 
 ---
 
@@ -110,6 +125,13 @@ box86's dynarec and the Debian armhf runtime would each have to be built without
 works or that it is too slow. **Done when** box86 and a Wine build pass the `idiv` check, one Win 3.1 or Win 9x program (Minesweeper,
 Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
 stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
+
+### F178. Wine Cellar: CD images as `.bin`/`.cue`, with CD audio — open, operator request 2026-12-15
+
+`wincd` mounts only ISO 9660 and UDF images (`windows_apps/README.md`, scope list), but CD-era games are mostly kept as
+`.bin`/`.cue`, and many play their music from audio tracks. The operator's test set, on `.235`: Age of Empires, Dune 2000,
+Fallout, Heroes of Might and Magic II, Stunt GP. **Done when** each of the five starts from its `.cue` with the data track as the
+CD drive, and a game with audio tracks plays its CD music through Wine.
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
