@@ -53,9 +53,10 @@ EX
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\nUPDATE_BOARD=rw20\n' > "$T/conf"
+# shellcheck disable=SC2086  # RUN_PREFIX and TEST_SH are command words (may hold arguments), split on purpose
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_OS_RELEASE="${ARCA_UPDATE_OS_RELEASE:-$T/os-release-absent}" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
-  ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" ARCA_UPDATE_BACKUP="$T/bin/backup" \
-  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
+  ARCA_UPDATE_FETCH="${FAKE_FETCH:-$T/bin/fetch}" ARCA_UPDATE_SIGTOOL="${FAKE_SIG:-$T/bin/sig}" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" ARCA_UPDATE_BACKUP="$T/bin/backup" \
+  ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" $RUN_PREFIX ${TEST_SH:-sh} "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
 run run >"$T/out0" 2>&1; ok $? "run succeeds"
 [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "overlay file installed"
@@ -206,6 +207,74 @@ reset; rm -f "$T/marker" "$T/synclog"; mkdir -p "$T/clk"; mkasset "$T/clk/ludbox
 clockrun run --from "$T/clk" >/dev/null 2>&1
 [ ! -e "$T/synclog" ]; ok $? "clock: a --from side-load never waits for the clock"
 rm -f "$T/marker"
+# ── download progress and cancel ──
+# The slow fetcher serves the small files at once, and for the asset itself writes a partial file and a progress line, then hangs
+# (exec, so a TERM to the group ends it by the default action, as the real fetcher's does: it cannot unlink its own partial file).
+cat > "$T/bin/fetchslow" <<EX
+#!/bin/sh
+case "\$1" in *.tar.gz) ;; *) cp "$T/srv/\${1##*/}" "\$2"; exit 0 ;; esac
+echo partial > "\$2"
+[ -z "\$ARCA_FETCH_PROGRESS" ] || echo "1000 4000" > "\$ARCA_FETCH_PROGRESS"
+echo started >> "$T/slowlog"
+exec sleep 30
+EX
+cat > "$T/bin/sigslow" <<EX
+#!/bin/sh
+echo checking >> "$T/siglog"
+sleep 3
+[ "\$(cat "\$4")" = "SIGOK \$(cat "\$2")" ]
+EX
+chmod +x "$T/bin/fetchslow" "$T/bin/sigslow"
+waitfor() {   # waitfor SECONDS TEST... : poll (0.1 s steps) until the test command succeeds
+    n=$(( $1 * 10 )); shift
+    while ! "$@" 2>/dev/null; do n=$((n-1)); [ $n -gt 0 ] || return 1; sleep 0.1 2>/dev/null || sleep 1; done
+}
+state_is() { run status | grep -qx "state=$1"; }
+startbg() {   # startbg : a run in its own session, as `start` launches it; its pid is the lock's
+    RUN_PREFIX=setsid run run >"$T/bgout" 2>&1 &
+    waitfor 5 test -s "$T/st/lock/pid"; BGPID=$(cat "$T/st/lock/pid" 2>/dev/null)
+}
+endbg() { kill -TERM "-$BGPID" 2>/dev/null; kill -KILL "$BGPID" 2>/dev/null; wait 2>/dev/null; rm -f "$T/slowlog" "$T/siglog"; }
+# (a) status carries got=/total= while downloading, and only then
+reset; mkdir -p "$T/st"
+printf 'state=downloading\nmessage=x\nts=1\n' > "$T/st/status"; echo "1000 4000" > "$T/st/progress"
+run status >"$T/out"; grep -qx 'got=1000' "$T/out" && grep -qx 'total=4000' "$T/out"; ok $? "progress: status prints got= and total= while downloading"
+echo "500 -1" > "$T/st/progress"
+run status >"$T/out"; grep -qx 'got=500' "$T/out" && grep -qx 'total=-1' "$T/out"; ok $? "progress: an unannounced size is total=-1"
+printf 'state=verifying\nmessage=x\nts=1\n' > "$T/st/status"
+run status >"$T/out"; ! grep -q '^got=\|^total=' "$T/out"; ok $? "progress: no got=/total= once the state is not downloading (stale file ignored)"
+printf 'state=downloading\nmessage=x\nts=1\n' > "$T/st/status"; rm -f "$T/st/progress"
+run status >"$T/out"; ! grep -q '^got=\|^total=' "$T/out"; ok $? "progress: no got=/total= without a progress file"
+echo "junk;rm" > "$T/st/progress"
+run status >"$T/out"; ! grep -q '^got=\|^total=' "$T/out"; ok $? "progress: a garbled progress file prints nothing"
+# (d) cancel with nothing running
+reset
+run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 20 ]; ok $? "cancel: nothing running exits 20"
+mkdir -p "$T/st/lock"; echo 999999 > "$T/st/lock/pid"
+run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 20 ]; ok $? "cancel: a dead run's lock exits 20"
+# (b) cancel during a slow download
+reset; rm -f "$T/slowlog"
+FAKE_FETCH="$T/bin/fetchslow" startbg
+waitfor 5 test -s "$T/slowlog"; ok $? "cancel: the slow download is under way (control: the harness reaches it)"
+state_is downloading && [ -f "$T/w/asset.tar.gz" ] && run status | grep -qx 'got=1000'; ok $? "cancel: downloading with a partial file and progress visible"
+run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ]; ok $? "cancel: exits 0 during the download"
+! kill -0 "$BGPID" 2>/dev/null; ok $? "cancel: the run is gone"
+state_is idle && run status | grep -qx 'message=download cancelled'; ok $? "cancel: state=idle, message=download cancelled"
+[ ! -e "$T/w/asset.tar.gz" ] && [ ! -e "$T/w/asset.sig" ] && [ ! -e "$T/st/progress" ] && [ ! -d "$T/st/lock" ]; ok $? "cancel: partial asset, signatures, progress file and lock are gone"
+[ ! -e "$T/w/stage/update" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "cancel: nothing unpacked, installed or rebooted"
+endbg
+# a cancelled run leaves the unit able to start again
+reset; run run >"$T/out" 2>&1; ok $? "cancel: a fresh run after a cancel applies normally"
+# (c) cancel once the downloads are over: refused, the run is not disturbed
+reset; rm -f "$T/siglog"
+FAKE_SIG="$T/bin/sigslow" startbg
+waitfor 5 test -s "$T/siglog"; state_is verifying; ok $? "cancel: the run is in verifying (control)"
+run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 21 ]; ok $? "cancel: while verifying exits 21 (too late)"
+kill -TERM "-$BGPID" 2>/dev/null   # a TERM reaching the run after the downloads is ignored as well
+waitfor 20 test ! -d "$T/st/lock"
+[ -f "$T/rebooted" ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "cancel: the refused cancel and a stray TERM left the update to finish and install"
+state_is rebooting; ok $? "cancel: the run's final state is rebooting, not idle"
+endbg
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"

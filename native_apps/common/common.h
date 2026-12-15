@@ -614,6 +614,11 @@ typedef struct {
     Button buttons[MODAL_MAX_BUTTONS];
     int focus;                /* keyboard focus, -1 none: modal_dialog_set_focus() */
     int button_width;         /* column layout (1, 3, 4 buttons) only: 0 = fb_ui_pc(200); the dialog widens to fit it */
+    /* Optional, all off after init (an existing dialog is unchanged). */
+    bool keep_open;           /* a press returns its action but the dialog stays up: the caller hides it */
+    bool no_buttons;          /* draw and hit-test no buttons (button_count is then ignored) */
+    bool show_progress;       /* a bar under the message */
+    int  progress_pct;        /* 0..100 fills the bar; -1 draws it empty and unfilled, "unknown" */
 } ModalDialog;
 
 // Initialize modal dialog with title, message, and button count (1–4).
@@ -634,6 +639,11 @@ void modal_dialog_init_confirm(ModalDialog *dlg, const char *title,
 // Show/hide the dialog
 void modal_dialog_show(ModalDialog *dlg);
 void modal_dialog_hide(ModalDialog *dlg);
+
+// Progress bar under the message: pct 0..100 fills it, -1 shows it empty (unknown).
+void modal_dialog_set_progress(ModalDialog *dlg, int pct);
+// Dialog with no buttons that stays up until the caller hides it.
+void modal_dialog_set_buttonless(ModalDialog *dlg);
 bool modal_dialog_is_active(ModalDialog *dlg);
 
 // Keyboard/pad focus: the button Enter presses.  -1 (the default from init)
@@ -658,6 +668,7 @@ typedef struct {
     ModalRect dialog;
     ModalRect title;          /* title text box */
     ModalRect message;        /* bounding box of every message line */
+    ModalRect bar;            /* the progress bar; zero size when show_progress is off */
     int title_cy;             /* centre y of the title text */
     int message_cy;           /* centre y of the first message line */
     ModalRect button[MODAL_MAX_BUTTONS];
@@ -670,7 +681,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
 void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb);
 
 // Process touch input; returns MODAL_ACTION_NONE (-1) if no button pressed,
-// or the button index (0–3) if pressed.  Auto-hides the dialog on press.
+// or the button index (0–3) if pressed.  Auto-hides the dialog on press unless keep_open.
 ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y,
                                        bool touch_active, uint32_t now_ms);
 

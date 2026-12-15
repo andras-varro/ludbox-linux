@@ -220,6 +220,27 @@ int main(void)
     CHECK(fetch("/short", out, 0, err, sizeof err) == HTTP_FETCH_NETWORK && !exists(out));
     CHECK(fetch("/body", out, 1LL << 50, err, sizeof err) == HTTP_FETCH_NO_SPACE && !exists(out));
 
+    {   /* byte progress: "<got> <total>" in the named file, absent unless asked for */
+        char prog[320], tmp[330], line[64] = "";
+        snprintf(prog, sizeof prog, "%s/progress", g_dir);
+        snprintf(tmp, sizeof tmp, "%s.tmp", prog);
+        unlink(prog);
+        CHECK(fetch("/body", out, 0, err, sizeof err) == HTTP_FETCH_OK && !exists(prog));   /* control: no path given, no file */
+        http_fetch_set_progress_file(prog);
+        CHECK(fetch("/body", out, 0, err, sizeof err) == HTTP_FETCH_OK && exists(prog) && !exists(tmp));
+        FILE *pf = fopen(prog, "r");
+        if (pf) { if (!fgets(line, sizeof line, pf)) line[0] = 0; fclose(pf); }
+        char want[64];
+        snprintf(want, sizeof want, "%zu %zu\n", sizeof g_payload, sizeof g_payload);
+        CHECK(strcmp(line, want) == 0);
+        unlink(prog);
+        CHECK(fetch("/rel", out, 0, err, sizeof err) == HTTP_FETCH_OK && exists(prog));   /* a redirect hop does not stop it */
+        unlink(prog);
+        http_fetch_set_progress_file(NULL);
+        CHECK(fetch("/body", out, 0, err, sizeof err) == HTTP_FETCH_OK && !exists(prog));   /* NULL turns it off again */
+        unlink(out);
+    }
+
     /* a start URL that is not https is refused before any connection */
     CHECK(http_fetch_file("http://tls-ok.test/body", out, 0, 5000, err, sizeof err) == HTTP_FETCH_REFUSED && !exists(out));
     {   /* untrusted server: a CA file that is not the issuer fails the handshake */

@@ -26,6 +26,8 @@ static void clear(UpStatus *out) {
     memset(out, 0, sizeof *out);
     out->state = UP_UNKNOWN;
     out->available = -1;
+    out->got = -1;
+    out->total = -1;
 }
 
 bool up_parse_status(const char *text, UpStatus *out) {
@@ -60,6 +62,10 @@ bool up_parse_status(const char *text, UpStatus *out) {
         } else if (strcmp(k, "latest") == 0) {
             strncpy(out->latest, v, UP_LATEST_MAX - 1);
             out->latest[UP_LATEST_MAX - 1] = 0;
+        } else if (strcmp(k, "got") == 0) {
+            out->got = strtoll(v, NULL, 10);
+        } else if (strcmp(k, "total") == 0) {
+            out->total = strtoll(v, NULL, 10);
         } else if (strcmp(k, "available") == 0) {
             out->available = yesno(v);
         }
@@ -88,4 +94,10 @@ const char *up_state_label(UpState s) {
 int up_state_percent(UpState s) {
     for (int i = 0; i < NT; i++) if (T[i].s == s) return T[i].pct;
     return 0;
+}
+
+int up_download_percent(const UpStatus *st) {
+    if (!st || st->got < 0 || st->total <= 0) return -1;
+    long long p = st->got * 100 / st->total;
+    return p > 100 ? 100 : (int)p;
 }

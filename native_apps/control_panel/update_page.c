@@ -46,6 +46,83 @@ static int    btn_y;
 
 static bool running(void) { return chk_pid > 0 || up_state_active(st.state); }
 
+/* The modal: up while a run is between its download and its reboot, so the
+ * page cannot be left under it (CpPage.locked).  It is driven only by what
+ * `arca-update status` says, so a run started over SSH shows it too. */
+enum { DLG_NONE, DLG_DOWNLOAD, DLG_CANCELLING, DLG_INSTALL };
+static ModalDialog dlg;
+static int  dlg_mode = DLG_NONE;
+static bool cancelling;      /* CANCEL was taken: the CLI call is queued or running */
+static bool cancel_req;      /* CANCEL, B or Esc pressed; input() acts on it next */
+static bool cancel_run;      /* paint CANCELLING first, then call the CLI */
+
+static bool modal_state(void) {
+    return st.state == UP_DOWNLOADING || st.state == UP_VERIFYING ||
+           st.state == UP_BACKING_UP  || st.state == UP_APPLYING;
+}
+
+static bool update_locked(void) { return modal_state(); }
+
+/* Bytes as "12.3" MB, by shifts: no 64-bit divide on the A8. */
+static void fmt_mb(char *out, size_t n, long long bytes) {
+    int t = (int)((bytes * 10) >> 20);
+    snprintf(out, n, "%d.%d", t / 10, t % 10);
+}
+
+/* Brings the dialog in step with st: re-inits only when its kind changes (a
+ * re-init would drop the button's press state), else updates text and bar. */
+static void sync_dialog(void) {
+    int want = !modal_state() ? DLG_NONE
+             : st.state != UP_DOWNLOADING ? DLG_INSTALL
+             : cancelling ? DLG_CANCELLING : DLG_DOWNLOAD;
+    if (want == DLG_NONE) {
+        modal_dialog_hide(&dlg);
+        dlg_mode = DLG_NONE;
+        return;
+    }
+    if (want != dlg_mode) {
+        if (want == DLG_DOWNLOAD) {
+            modal_dialog_init(&dlg, "DOWNLOADING UPDATE", "", 1);
+            modal_dialog_set_button(&dlg, 0, "CANCEL", RGB(160, 50, 50), COLOR_WHITE);
+            modal_dialog_set_focus(&dlg, 0);
+            dlg.keep_open = true;
+        } else {
+            modal_dialog_init(&dlg, want == DLG_INSTALL ? "INSTALLING UPDATE" : "DOWNLOADING UPDATE", "", 1);
+            modal_dialog_set_buttonless(&dlg);
+        }
+        modal_dialog_show(&dlg);
+        dlg_mode = want;
+    }
+    char big[16], tot[16];
+    if (want == DLG_INSTALL) {
+        snprintf(dlg.message, sizeof dlg.message, "%s\nDO NOT SWITCH OFF", up_state_label(st.state));
+        modal_dialog_set_progress(&dlg, up_state_percent(st.state));
+    } else {
+        int pct = up_download_percent(&st);
+        if (want == DLG_CANCELLING)
+            snprintf(dlg.message, sizeof dlg.message, "CANCELLING...");
+        else if (st.got < 0)
+            snprintf(dlg.message, sizeof dlg.message, "STARTING");
+        else {
+            fmt_mb(big, sizeof big, st.got);
+            if (st.total > 0) {
+                fmt_mb(tot, sizeof tot, st.total);
+                snprintf(dlg.message, sizeof dlg.message, "%s OF %s MB", big, tot);
+            } else {
+                snprintf(dlg.message, sizeof dlg.message, "%s MB", big);
+            }
+        }
+        modal_dialog_set_progress(&dlg, pct);
+    }
+}
+
+/* B / Esc while the modal is up (CpPage.back): the same as CANCEL. */
+static bool update_back(void) {
+    if (!modal_state()) return false;
+    if (dlg_mode == DLG_DOWNLOAD && !cancelling) cancel_req = true;
+    return true;
+}
+
 static void poll_status(uint32_t now) {
     char out[512];
     char *argv[] = { (char *)UPDATE_CLI, (char *)"status", NULL };
@@ -89,7 +166,12 @@ static void update_enter(void) {
     st.available = -1;
     avail = -1;
     latest[0] = 0;
-    poll_now = true;
+    st.got = st.total = -1;
+    cancelling = cancel_req = cancel_run = false;
+    dlg_mode = DLG_NONE;
+    modal_dialog_hide(&dlg);
+    poll_status(get_time_ms());   /* now, so a run already going locks the page on the first frame */
+    sync_dialog();
     setup_buttons();
 }
 
@@ -156,6 +238,7 @@ static void update_draw(Framebuffer *fb) {
     btn_install.disabled = running() || avail != 1;
     button_draw(fb, &btn_check);
     button_draw(fb, &btn_install);
+    modal_dialog_draw(&dlg, fb);   /* nothing unless a run is between download and reboot */
 }
 
 static void confirmed_install(Config *cfg) {
@@ -228,6 +311,40 @@ static CpPageResult update_input(Config *cfg, int tx, int ty, bool touching, uin
         act = CP_PAGE_REDRAW;
     if ((st.state == UP_FAILED) != was_failed) { setup_buttons(); act = CP_PAGE_REDRAW; }
 
+    if (!modal_state()) cancelling = cancel_req = cancel_run = false;
+    int was_mode = dlg_mode;
+    char was_dmsg[sizeof dlg.message];
+    snprintf(was_dmsg, sizeof was_dmsg, "%s", dlg.message);
+    int was_pct = dlg.progress_pct;
+    sync_dialog();
+    if (dlg_mode != was_mode || dlg.progress_pct != was_pct || strcmp(was_dmsg, dlg.message) != 0)
+        act = CP_PAGE_REDRAW;
+    if (modal_state()) {
+        /* Under the modal only CANCEL takes input; the page's buttons sleep. */
+        if (cancel_run) {            /* CANCELLING is on screen now: ask the CLI (it may block a few s) */
+            char *argv[] = { (char *)UPDATE_CLI, (char *)"cancel", NULL };
+            int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
+            cancel_run = false;
+            poll_status(now);
+            if (rc != 0 && st.state == UP_DOWNLOADING) cancelling = false;   /* it did not stop: allow another try */
+            sync_dialog();
+            return CP_PAGE_REDRAW;
+        }
+        if (dlg_mode == DLG_DOWNLOAD &&
+            modal_dialog_update(&dlg, tx, ty, touching, now) == MODAL_ACTION_BTN0)
+            cancel_req = true;
+        if (cancel_req && !cancelling) {
+            cancel_req = false;
+            cancelling = true;
+            cancel_run = true;
+            sync_dialog();
+            return CP_PAGE_REDRAW;
+        }
+        cancel_req = false;
+        if (button_take_dirty()) act = CP_PAGE_REDRAW;
+        return act;
+    }
+
     btn_check.disabled = running();
     btn_install.disabled = running() || avail != 1;
     if (button_update(&btn_check, tx, ty, touching, now)) { start_check(); act = CP_PAGE_REDRAW; }
@@ -247,6 +364,10 @@ static bool update_busy(void) { return poll_now || running(); }
 
 static int update_focusables(UiRect *out, int max) {
     int n = 0;
+    if (modal_state()) {             /* only CANCEL, and only while it exists */
+        if (dlg_mode == DLG_DOWNLOAD) n = focus_add_button(out, n, max, &dlg.buttons[0]);
+        return n;
+    }
     n = focus_add_button(out, n, max, &btn_check);
     n = focus_add_button(out, n, max, &btn_install);
     return n;
@@ -264,4 +385,6 @@ const CpPage cp_update_page = {
     .needs      = CP_NEED_UPDATER,
     .busy       = update_busy,
     .focusables = update_focusables,
+    .back       = update_back,
+    .locked     = update_locked,
 };

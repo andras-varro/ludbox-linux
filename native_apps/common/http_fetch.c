@@ -11,6 +11,24 @@
 #include <time.h>
 #include <unistd.h>
 
+static char g_progress[1024];
+
+void http_fetch_set_progress_file(const char *path)
+{
+    if (path && strlen(path) < sizeof g_progress) strcpy(g_progress, path); else g_progress[0] = 0;
+}
+
+static void write_progress(long long got, long long total)
+{
+    char tmp[sizeof g_progress + 8];
+    if (!g_progress[0]) return;
+    snprintf(tmp, sizeof tmp, "%s.tmp", g_progress);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "%lld %lld\n", got, total);
+    if (fclose(f) != 0 || rename(tmp, g_progress) != 0) unlink(tmp);
+}
+
 static void seterr(char *err, size_t n, const char *fmt, const char *a)
 {
     if (err && n) snprintf(err, n, fmt, a ? a : "");
@@ -121,7 +139,8 @@ int http_fetch_file_ex(const char *url, const char *out_path, long long min_free
         if (of < 0) { seterr(err, errn, "cannot create the output file%s", ""); http_stream_close(fd); return HTTP_FETCH_IO; }
 
         char buf[16384];
-        long long got = 0, last_progress = ms_now();
+        long long got = 0, last_progress = ms_now(), last_report = last_progress;
+        write_progress(0, want);
         int rc = HTTP_FETCH_OK;
         for (;;) {
             struct pollfd pf = { fd, POLLIN, 0 };
@@ -131,6 +150,7 @@ int http_fetch_file_ex(const char *url, const char *out_path, long long min_free
                 last_progress = ms_now();
                 if (write(of, buf, (size_t)n) != n) { seterr(err, errn, "write failed%s", ""); rc = HTTP_FETCH_IO; break; }
                 got += n;
+                if (ms_now() - last_report >= 500) { write_progress(got, want); last_report = ms_now(); }
                 continue;
             }
             if (n == 0) break;                                   /* end of stream */
@@ -142,6 +162,7 @@ int http_fetch_file_ex(const char *url, const char *out_path, long long min_free
             seterr(err, errn, "read failed%s", ""); rc = HTTP_FETCH_NETWORK; break;
         }
         http_stream_close(fd);
+        write_progress(got, want);
         if (rc == HTTP_FETCH_OK && want >= 0 && got != want) { seterr(err, errn, "short body%s", ""); rc = HTTP_FETCH_NETWORK; }
         if (rc == HTTP_FETCH_OK && fsync(of) != 0) { seterr(err, errn, "fsync failed%s", ""); rc = HTTP_FETCH_IO; }
         if (close(of) != 0 && rc == HTTP_FETCH_OK) { seterr(err, errn, "close failed%s", ""); rc = HTTP_FETCH_IO; }

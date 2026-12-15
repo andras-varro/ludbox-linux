@@ -655,6 +655,16 @@ bool modal_dialog_is_active(ModalDialog *dlg) {
     return dlg->active;
 }
 
+void modal_dialog_set_progress(ModalDialog *dlg, int pct) {
+    dlg->show_progress = true;
+    dlg->progress_pct = pct > 100 ? 100 : pct < 0 ? -1 : pct;
+}
+
+void modal_dialog_set_buttonless(ModalDialog *dlg) {
+    dlg->no_buttons = true;
+    dlg->keep_open = true;
+}
+
 void modal_dialog_set_focus(ModalDialog *dlg, int index) {
     if (index >= -1 && index < dlg->button_count) dlg->focus = index;
 }
@@ -686,7 +696,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
                          ModalDialogLayout *out) {
     int dw = fb_ui_pc(dlg->dialog_width);
     if (fb_ui_scale_pct() > 100 && dw > fb_w) dw = fb_w;
-    int n  = dlg->button_count;
+    int n  = dlg->no_buttons ? 0 : dlg->button_count;
 
     /* Message block, relative to the dialog top.  The first line is centred
      * on 90 (a one-line message sits there) and moves up 11 px per extra line,
@@ -700,9 +710,19 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
         msg_bot_rel = msg_cy_rel + (lines - 1) * fb_ui_pc(22) + text_measure_height(fb_ui_text(2)) / 2;
     }
 
-    /* Buttons: a row of two, or a column of 1, 3 or 4 */
+    /* Progress bar: 12 px under the message (or under the title's text, 56). */
+    int bar_rel = 0, bar_h = fb_ui_pc(16);
+    if (dlg->show_progress) {
+        bar_rel = (lines > 0 ? msg_bot_rel : fb_ui_pc(56)) + fb_ui_pc(12);
+        msg_bot_rel = bar_rel + bar_h;
+    }
+
+    /* Buttons: a row of two, or a column of 1, 3 or 4; none when buttonless */
     int btn_w, btn_h, btn_gap, block_h, bottom_pad;
-    if (n == 2) {
+    if (n == 0) {
+        btn_w = btn_h = btn_gap = block_h = 0;
+        bottom_pad = fb_ui_pc(20);
+    } else if (n == 2) {
         btn_w = fb_ui_pc(150); btn_h = fb_ui_pc(50); btn_gap = fb_ui_pc(30);
         block_h = btn_h;
         bottom_pad = fb_ui_pc(25);
@@ -714,7 +734,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
     }
 
     /* A wide column button widens the dialog to keep its 10 px frame, on screen. */
-    if (n != 2 && btn_w + 2 * fb_ui_pc(10) > dw) {
+    if (n > 0 && n != 2 && btn_w + 2 * fb_ui_pc(10) > dw) {
         dw = btn_w + 2 * fb_ui_pc(10);
         int max_dw = SCREEN_SAFE_WIDTH < fb_w ? SCREEN_SAFE_WIDTH : fb_w;
         if (max_dw > 0 && dw > max_dw) dw = max_dw;
@@ -725,7 +745,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
      * would meet, then it grows to leave MODAL_MSG_GAP between them. */
     int dh = fb_ui_pc(dlg->dialog_height);
     int need = msg_bot_rel + MODAL_MSG_GAP + block_h + bottom_pad;
-    if (lines > 0 && need > dh) dh = need;
+    if ((lines > 0 || dlg->show_progress) && need > dh) dh = need;
     if (fb_ui_scale_pct() > 100 && dh > fb_h) dh = fb_h;
 
     int dx = (fb_w - dw) / 2;
@@ -762,6 +782,11 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
                                     (lines - 1) * fb_ui_pc(22) + text_measure_height(fb_ui_text(2)) };
     }
 
+    if (dlg->show_progress) {
+        int bw = dw - 2 * fb_ui_pc(30);
+        out->bar = (ModalRect){ fb_w / 2 - bw / 2, dy + bar_rel, bw, bar_h };
+    }
+
     if (n == 2) {
         /* Side-by-side row (preserves original 2-button look) */
         int total_btn_w = btn_w * 2 + btn_gap;
@@ -784,7 +809,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
 void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
     if (!dlg->active) return;
 
-    int n = dlg->button_count;
+    int n = dlg->no_buttons ? 0 : dlg->button_count;
 
     /* Semi-transparent overlay */
     if (dlg->overlay_alpha > 0) {
@@ -823,6 +848,17 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
         }
     }
 
+    /* Progress bar: a track, filled to the percentage; unknown (-1) leaves the
+     * track empty with an outline, never a made-up fill. */
+    if (dlg->show_progress) {
+        const ModalRect *br = &lay.bar;
+        fb_fill_rect(fb, br->x, br->y, br->w, br->h, RGB(50, 50, 60));
+        if (dlg->progress_pct > 0)
+            fb_fill_rect(fb, br->x, br->y, br->w * dlg->progress_pct / 100, br->h, RGB(60, 170, 90));
+        if (dlg->progress_pct < 0)
+            fb_draw_rect(fb, br->x, br->y, br->w, br->h, dlg->message_color);
+    }
+
     /* Buttons: the rects the layout chose are what modal_dialog_update() hits */
     for (int i = 0; i < n; i++) {
         dlg->buttons[i].x = lay.button[i].x;
@@ -857,11 +893,11 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb) {
 
 ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y,
                                        bool touch_active, uint32_t now_ms) {
-    if (!dlg->active) return MODAL_ACTION_NONE;
+    if (!dlg->active || dlg->no_buttons) return MODAL_ACTION_NONE;
 
     for (int i = 0; i < dlg->button_count; i++) {
         if (button_update(&dlg->buttons[i], touch_x, touch_y, touch_active, now_ms)) {
-            dlg->active = false;
+            if (!dlg->keep_open) dlg->active = false;
             return (ModalDialogAction)i;
         }
     }
@@ -871,7 +907,7 @@ ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y
 
 ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
                                      int cancel) {
-    if (!dlg->active || in == NULL || dlg->button_count <= 0)
+    if (!dlg->active || in == NULL || dlg->button_count <= 0 || dlg->no_buttons)
         return MODAL_ACTION_NONE;
     if (dlg->focus < 0) dlg->focus = 0;
 
@@ -888,7 +924,7 @@ ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
 
     if (pick < 0 || pick >= dlg->button_count || dlg->buttons[pick].disabled)
         return MODAL_ACTION_NONE;
-    dlg->active = false;
+    if (!dlg->keep_open) dlg->active = false;
     return (ModalDialogAction)pick;
 }
 

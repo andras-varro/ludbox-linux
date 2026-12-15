@@ -5,6 +5,7 @@
  * `arca-update status` prints key=value lines:
  *   state=idle|checking|downloading|verifying|backing-up|applying|rebooting|done|failed
  *   message=<one line>   ts=<epoch>   available=<yes|no>   latest=<tag>   (after a check)
+ *   got=<bytes> total=<bytes>   (downloading only; total=-1 when the server did not announce a size)
  * `arca-update check` prints a line starting "available=yes|no".
  */
 #ifndef UPDATE_PARSE_H
@@ -26,6 +27,7 @@ typedef struct {
     long    ts;
     int     available;   /* -1 not reported, 0 no, 1 yes */
     char    latest[UP_LATEST_MAX];   /* release tag from latest=, "" when not reported; display only */
+    long long got, total;    /* download bytes from got=/total=, -1 each when not reported (total -1: size unannounced) */
 } UpStatus;
 
 /* Parses status text.  Unknown keys are ignored, a later line wins, CR is
@@ -44,5 +46,8 @@ const char *up_state_label(UpState s);
 
 /* Progress 0..100 by stage (a bar, not a measurement); 0 for idle/failed/unknown. */
 int up_state_percent(UpState s);
+
+/* Download progress 0..100 from got/total; -1 when either is unknown or total is not positive. */
+int up_download_percent(const UpStatus *st);
 
 #endif

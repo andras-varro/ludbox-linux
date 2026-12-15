@@ -5,6 +5,8 @@
 #   arca-update check     one line "available=yes|no latest=<tag>" ; downloads only the 64-byte .sig
 #   arca-update start [--from DIR]  run a full update detached (returns at once; poll `status`)
 #   arca-update status    the machine-readable status file, key=value lines
+#   arca-update cancel    stop a download in progress (partial files removed, state=idle "download cancelled"); exit 0 cancelled,
+#                         20 nothing is running, 21 too late (verify/apply are never interrupted; see cmd_cancel)
 #   arca-update run [--from DIR]    the update itself, in the foreground (what `start` detaches)
 #   arca-update scan      list side-load candidates: <stem>-<board>.tar.gz + .sig + .sig2 in /media/usb*/update/
 #                         and /home/root/data/update/inbox/ (one "found DIR" line each; exit 1 when none)
@@ -21,7 +23,7 @@
 # update/MANIFEST.md5 (paths relative to the asset root), root/<files for />.
 #
 # Status file ($STATE_DIR/status): state=idle|checking|downloading|verifying|backing-up|
-# applying|rebooting|done|failed, message=<one line>, ts=<epoch>, plus available= and latest=<release tag, display only> after a check.
+# applying|rebooting|done|failed, message=<one line>, ts=<epoch>, got=<bytes> and total=<bytes> (only while downloading the asset; total=-1 when the server announced no size), plus available= and latest=<release tag, display only> after a check.
 #
 # TRIAL: an applied update is not final until the user keeps it. Files live in $TRIAL
 # (/opt/arca/update-trial): state (installing|pending|trial-passed|kept|reverted|revert-failed),
@@ -574,8 +576,35 @@ trial_revert() {
 
 cmd_status() {
     if [ -r "$STATUS" ]; then cat "$STATUS"; else echo "state=idle"; echo "message="; fi
+    if [ -r "$STATE_DIR/progress" ] && [ "$(sed -n 's/^state=//p' "$STATUS" 2>/dev/null | tail -n 1)" = downloading ]; then
+        read -r pg pt < "$STATE_DIR/progress" 2>/dev/null
+        case "$pg$pt" in ""|*[!0-9-]*) ;; *) echo "got=$pg"; echo "total=$pt" ;; esac
+    fi
     if [ -r "$TRIAL/state" ]; then echo "trial=$(trial_state)"; echo "trial_message=$(cat "$TRIAL/message" 2>/dev/null)"; fi
     if [ "$(trial_state)" = trial-passed ] && bootloader_pending; then echo "bootloader=pending"; fi
+}
+
+# cancel: stop a download in progress. The run is the leader of its own session and process group (start launches it through setsid, so
+# the pid in lock/pid is also the group id): TERM goes to the whole group so the fetcher child dies with it, and the run's TERM trap
+# (cmd_run) deletes the partial files and records state=idle. Exit 0 cancelled, 20 nothing is running, 21 too late (the run is past
+# the downloads: verify and apply are never interrupted, and a TERM that lands after that point is ignored by the run).
+cmd_cancel() {
+    p=$(cat "$STATE_DIR/lock/pid" 2>/dev/null)
+    if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then echo "arca-update: nothing is running" >&2; exit 20; fi
+    if [ "$(sed -n 's/^state=//p' "$STATUS" 2>/dev/null | tail -n 1)" != downloading ]; then
+        echo "arca-update: too late to cancel (the download is over)" >&2; exit 21
+    fi
+    kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null
+    n=0
+    while kill -0 "$p" 2>/dev/null; do
+        if [ "$(sed -n 's/^state=//p' "$STATUS" 2>/dev/null | tail -n 1)" != downloading ]; then
+            echo "arca-update: too late to cancel (the download is over)" >&2; exit 21
+        fi
+        n=$((n+1)); [ $n -le 50 ] || { echo "arca-update: the run did not stop within 5 s" >&2; exit 21; }
+        sleep 0.1 2>/dev/null || sleep 1
+    done
+    if [ "$(sed -n 's/^state=//p' "$STATUS" 2>/dev/null | tail -n 1)" = idle ]; then echo cancelled; exit 0; fi
+    echo "arca-update: the run ended before the cancel took effect" >&2; exit 21
 }
 
 cmd_boot() {
@@ -723,18 +752,26 @@ cmd_run() {
     for cl in "$STATE_DIR"/comp-*.lock; do if [ -d "$cl" ] && comp_alive "$cl"; then echo "arca-update: a component job is running" >&2; exit 4; fi; done
     mkdir "$STATE_DIR/lock" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
     echo $$ > "$STATE_DIR/lock/pid"
-    trap 'rm -rf "$STATE_DIR/lock"' EXIT
+    trap 'rm -rf "$STATE_DIR/lock"; rm -f "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"' EXIT
     if trial_active; then fail "an update trial is pending ($(trial_state)): keep or revert it first" 10; fi
     rm -rf "$WORK/stage"; mkdir -p "$WORK/stage"
+    rm -f "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"
 
+    # `cancel` sends TERM to this run's process group while the state is downloading. The fetcher dies by the default action and so
+    # cannot unlink its partial file: the trap does. It is ignored again below, before verify, so a late TERM cannot interrupt an install.
+    trap 'rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"; rm -rf "$WORK/stage"; setstate idle "download cancelled"; exit 1' TERM INT
     setstate downloading "fetching $ASSET"
     fetch_to "$ASSET.sig" "$WORK/asset.sig" 1
     if [ -z "$FORCE" ] && [ -f "$TRIAL/bad-release" ] && cmp -s "$TRIAL/bad-release" "$WORK/asset.sig"; then
         fail "refused: this release was reverted on this unit (use --force to install it anyway)" 11
     fi
+    ARCA_FETCH_PROGRESS="$STATE_DIR/progress"; export ARCA_FETCH_PROGRESS
     fetch_to "$ASSET" "$WORK/asset.tar.gz" 64
+    unset ARCA_FETCH_PROGRESS
+    rm -f "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"
     fetch_to "$ASSET.sig2" "$WORK/asset.sig2" 1
 
+    trap '' TERM INT
     setstate verifying "checking the signature"
     # Both must pass; the second check runs only after the first, and either failure removes the asset.
     if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/asset.tar.gz" "$WORK/asset.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/asset.tar.gz" "$WORK/asset.sig2"; }; then
@@ -1041,6 +1078,7 @@ case "$CMD" in
     check) cmd_check ;;
     start) cmd_start ;;
     status) cmd_status ;;
+    cancel) cmd_cancel ;;
     run) cmd_run ;;
     scan) cmd_scan ;;
     apply) cmd_apply ;;
@@ -1050,5 +1088,5 @@ case "$CMD" in
     keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component ..." >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | cancel | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component ..." >&2; exit 2 ;;
 esac

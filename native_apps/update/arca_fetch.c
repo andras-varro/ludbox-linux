@@ -5,6 +5,7 @@
  * Exit: 0 ok, else 10 minus the HTTP_FETCH_*
  * code (network 11, refused 12, no space 13, http status 14, io 15); 2 on usage.
  * One line on stderr says why.
+ * Env ARCA_FETCH_PROGRESS=<file>: the byte progress "<got> <total>" is kept there while the body streams (http_fetch_set_progress_file).
  */
 #include "http_fetch.h"
 #include <stdio.h>
@@ -13,6 +14,8 @@
 int main(int argc, char **argv)
 {
     if (argc < 3 || argc > 5) { fprintf(stderr, "usage: arca_fetch <https-url> <out-file> [min-free-MB [urls-file]]\n"); return 2; }
+    const char *prog = getenv("ARCA_FETCH_PROGRESS");
+    if (prog && *prog) http_fetch_set_progress_file(prog);
     long long margin = (argc >= 4 ? atoll(argv[3]) : 64) * 1024 * 1024;
     char err[256] = "", fin[1200] = "";
     int rc = http_fetch_file_ex(argv[1], argv[2], margin, 20 * 60 * 1000, err, sizeof err, fin, sizeof fin);

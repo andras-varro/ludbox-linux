@@ -128,6 +128,17 @@ typedef struct CpPage {
      * stays on the page.  Return false when the page is at its own top: the
      * panel then goes home.  NULL = the page has no sub-view. */
     bool (*back)(void);
+
+    /* Optional.  True while the page holds a modal the user cannot walk away
+     * from (a download that must be cancelled, not abandoned).  While it
+     * returns true the panel does not leave the page by any route: the title
+     * bar (BACK and the marks) takes no input and no ring, Esc/Start/Select/B
+     * call back() instead of going home (when back is NULL they do nothing),
+     * and the pad's ring and Enter reach only the page's focusables().  The
+     * page draws its own modal in draw(); the panel draws the bar before the
+     * page, so the modal's dimming overlay covers it.  Asked every frame:
+     * cheap, live state, never a constant true.  NULL = never locked. */
+    bool (*locked)(void);
 } CpPage;
 
 extern const CpPage cp_led_page;       /* led_page.c */

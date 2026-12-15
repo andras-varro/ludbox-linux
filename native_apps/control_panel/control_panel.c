@@ -414,8 +414,12 @@ static void draw_page_bar(Framebuffer *fb, AppState *state) {
 
 /* The one place a view changes — page NULL is the home grid — so entering and
  * leaving keep their side effects whether a home tile or BACK asked. */
+static bool cp_page_is_locked(const CpPage *p) { return p && p->locked && p->locked(); }
+
 static void set_view(AppState *state, const CpPage *page) {
     const CpPage *prev_page = state->page;
+    /* A locked page (cp_page.h CpPage.locked) is not left, whoever asks. */
+    if (prev_page && prev_page != page && cp_page_is_locked(prev_page)) return;
     if (prev_page && prev_page != page && prev_page->leave)
         prev_page->leave();
     /* A message belongs to the page that posted it: the page bar draws the one
@@ -439,6 +443,11 @@ static void set_view(AppState *state, const CpPage *page) {
  * A page with a sub-view open closes it and stays (cp_page.h CpPage.back);
  * only a page at its own top goes home.  The one place that decides. */
 static void page_back(AppState *state) {
+    if (cp_page_is_locked(state->page)) {   /* the page's own answer (cancel), never home */
+        if (state->page->back) state->page->back();
+        state->page_dirty = true;
+        return;
+    }
     if (state->page && cp_subview_closed(state->page->back)) {
         state->page_dirty = true;
         return;
@@ -449,6 +458,10 @@ static void page_back(AppState *state) {
 /* True when it changed the view. */
 static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching,
                                   bool pressed, bool released, uint32_t now) {
+    if (cp_page_is_locked(state->page)) {   /* BACK and the marks are inert under a modal */
+        bar.press = TB_NONE;
+        return false;
+    }
     /* A kept message (cp_status_keep) stays until the bar is tapped anywhere
      * but on BACK, which leaves the page and clears it anyway.  The bar was
      * laid out by the last draw, with the message in the title's place. */
@@ -634,6 +647,8 @@ static void list_prepare(AppState *state, int *key_dir, bool *key_act) {
     g_list_keys = true;
 }
 
+static char page_lock_ctx;   /* identity of "a locked page's modal" for focus_ctx */
+
 /* The rects that take a tap in the current view, and the view's identity.
  * Home: the tiles of the shown page (n_tiles of them), BACK, the network
  * mark.  A page: BACK, the network mark (index 1, while net_live), the title
@@ -646,6 +661,12 @@ static int focus_collect(AppState *state, UiRect *out, const void **ctx,
         *ctx = &confirm_dialog;
         for (int i = 0; i < confirm_dialog.button_count; i++)
             n = focus_add_button(out, n, FOCUS_MAX, &confirm_dialog.buttons[i]);
+    } else if (cp_page_is_locked(state->page)) {
+        /* Under the page's modal only its own targets take a tap: no BACK, no marks. */
+        *ctx = &page_lock_ctx;
+        focus_page_base = 0;
+        if (state->page->focusables)
+            n = state->page->focusables(out, FOCUS_MAX);
     } else if (!state->page) {
         *ctx = &home_grid;
         int count = home_count_on_page(state->home_page);
@@ -722,6 +743,11 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
         if (dir >= 0) modal_dialog_focus_step(&confirm_dialog, (UiDir)dir);
         focus_idx = confirm_dialog.focus;
         fire = activate;
+    } else if (ctx == &page_lock_ctx) {
+        /* A page's modal: its first target (CANCEL) is the one Enter presses,
+         * ring shown or not, like the confirm dialog's focused button. */
+        focus_idx = n > 0 ? 0 : -1;
+        fire = activate && n > 0;
     } else {
         /* A page: the bar (BACK, the title drop-down) is r[0..bar_n), its own
          * pane like home's; arrows stay in the pane they are in. */
@@ -1316,7 +1342,7 @@ int main(int argc, char *argv[]) {
          * patched in and its rectangle presented (top_bar_info_present); a pending
          * frame, the confirm dialog or an open drop-down over the bar draw it all. */
         if (top_bar_tick(&bar, now)) {
-            if (!needs_redraw && !pick_up && state.confirm_action == CONFIRM_NONE &&
+            if (!needs_redraw && !pick_up && !cp_page_is_locked(state.page) && state.confirm_action == CONFIRM_NONE &&
                 !(state.page && state.page_fullscreen) &&
                 top_bar_info_present(&fb, &bar, NULL)) {
                 pointer_repaint(&g_pointer);   /* the patch may have covered it */
@@ -1330,7 +1356,7 @@ int main(int argc, char *argv[]) {
         unsigned mark_changed = top_marks_tick(&bar, now);
         for (int mi = 0; mi < top_marks_n; mi++) {
             if (!(mark_changed >> mi & 1u)) continue;
-            if (!needs_redraw && !pick_up && state.confirm_action == CONFIRM_NONE &&
+            if (!needs_redraw && !pick_up && !cp_page_is_locked(state.page) && state.confirm_action == CONFIRM_NONE &&
                 !(state.page && state.page_fullscreen) &&
                 top_bar_mark_present(&fb, &bar, mi, focus_shown && focus_bar == TB_MARK(mi))) {
                 pointer_repaint(&g_pointer);
@@ -1368,7 +1394,7 @@ int main(int argc, char *argv[]) {
              * over the dialog, which highlights its focused button itself.
              * The bar's < and X draw their own ring; the rest take the tile ring. */
             if (focus_shown && focus_idx >= 0 &&
-                state.confirm_action == CONFIRM_NONE && !pick_up) {
+                state.confirm_action == CONFIRM_NONE && !pick_up && !cp_page_is_locked(state.page)) {
                 if (focus_bar != TB_NONE)
                     top_bar_draw_focus(&fb, &bar.L, focus_bar);
                 else if (!list_focused(&state))   /* a focused list draws its own edge */

@@ -26,6 +26,7 @@
 #include "icon_grid.h"
 #include "common.h"
 #include <stdio.h>
+#include <string.h>
 
 static int fails;
 
@@ -264,6 +265,55 @@ int main(void) {
         expect("2 buttons: Right from 1 wraps to 0", d.focus, 0);
         modal_dialog_focus_step(&d, UI_DIR_UP);
         expect("2 buttons: Up moves too", d.focus, 1);
+    }
+
+    printf("group 8  ModalDialog progress bar, buttonless, keep_open\n");
+    {
+        ModalDialog d;
+        modal_dialog_init(&d, "T", "A\nB", 1);
+        expect("init: keep_open off", d.keep_open, 0);
+        expect("init: no_buttons off", d.no_buttons, 0);
+        expect("init: no progress bar", d.show_progress, 0);
+        ModalDialogLayout l0, l1;
+        modal_dialog_layout(&d, 800, 480, &l0);
+        expect("no bar: layout has none", l0.bar.w + l0.bar.h, 0);
+        modal_dialog_set_progress(&d, 40);
+        modal_dialog_layout(&d, 800, 480, &l1);
+        expect("bar has width", l1.bar.w > 0, 1);
+        expect("bar inside the dialog", l1.bar.x >= l1.dialog.x && l1.bar.x + l1.bar.w <= l1.dialog.x + l1.dialog.w
+               && l1.bar.y >= l1.dialog.y && l1.bar.y + l1.bar.h <= l1.dialog.y + l1.dialog.h, 1);
+        expect("bar below the message", l1.bar.y >= l1.message.y + l1.message.h, 1);
+        expect("bar above the button", l1.bar.y + l1.bar.h <= l1.button[0].y, 1);
+        expect("button inside the dialog", l1.button[0].y + l1.button[0].h <= l1.dialog.y + l1.dialog.h, 1);
+        modal_dialog_set_progress(&d, 250);
+        expect("pct above 100 clamps", d.progress_pct, 100);
+        modal_dialog_set_progress(&d, -7);
+        expect("negative pct means unknown (-1)", d.progress_pct, -1);
+
+        modal_dialog_init(&d, "T", NULL, 1);
+        modal_dialog_set_buttonless(&d);
+        modal_dialog_set_progress(&d, 10);
+        modal_dialog_layout(&d, 800, 480, &l1);
+        expect("buttonless: no button rect", l1.button[0].w, 0);
+        expect("buttonless, no message: bar inside", l1.bar.y + l1.bar.h <= l1.dialog.y + l1.dialog.h, 1);
+        modal_dialog_show(&d);
+        expect("buttonless: a touch presses nothing",
+               modal_dialog_update(&d, 400, 240, true, 100), MODAL_ACTION_NONE);
+        InputState in; memset(&in, 0, sizeof in);
+        in.buttons[BTN_ID_ACTION].pressed = true;
+        expect("buttonless: Enter presses nothing", modal_dialog_input(&d, &in, 0), MODAL_ACTION_NONE);
+        expect("buttonless: stays up", modal_dialog_is_active(&d), 1);
+
+        modal_dialog_init(&d, "T", "M", 1);
+        modal_dialog_set_button(&d, 0, "CANCEL", 0, 0);
+        modal_dialog_set_focus(&d, 0);
+        d.keep_open = true;
+        modal_dialog_show(&d);
+        expect("keep_open: Enter returns the button", modal_dialog_input(&d, &in, 0), MODAL_ACTION_BTN0);
+        expect("keep_open: dialog stays up after Enter", modal_dialog_is_active(&d), 1);
+        d.keep_open = false;
+        expect("default: Enter returns the button", modal_dialog_input(&d, &in, 0), MODAL_ACTION_BTN0);
+        expect("default: dialog hides after Enter", modal_dialog_is_active(&d), 0);
     }
 
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",

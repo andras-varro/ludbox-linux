@@ -51,6 +51,18 @@ int main(void) {
     CHECK(up_parse_status("state=idle\nlatest=v1\nlatest=v2\n", &s) && strcmp(s.latest, "v2") == 0);
     CHECK(up_parse_status("state=idle\nlatest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", &s) && strlen(s.latest) == UP_LATEST_MAX - 1);
     CHECK(!up_parse_status("latest=v9\n", &s) && s.latest[0] == 0);
+    /* got=/total= : download bytes, -1 when not reported */
+    CHECK(up_parse_status("state=downloading\ngot=1000\ntotal=4000\n", &s) && s.got == 1000 && s.total == 4000 && up_download_percent(&s) == 25);
+    CHECK(up_parse_status("state=downloading\nmessage=x\n", &s) && s.got == -1 && s.total == -1 && up_download_percent(&s) == -1);
+    CHECK(up_parse_status("state=downloading\ngot=500\ntotal=-1\n", &s) && s.got == 500 && s.total == -1 && up_download_percent(&s) == -1);
+    CHECK(up_parse_status("state=downloading\ngot=0\ntotal=4000\n", &s) && up_download_percent(&s) == 0);
+    CHECK(up_parse_status("state=downloading\ngot=4000\ntotal=4000\n", &s) && up_download_percent(&s) == 100);
+    CHECK(up_parse_status("state=downloading\ngot=9000\ntotal=4000\n", &s) && up_download_percent(&s) == 100);   /* never above 100 */
+    CHECK(up_parse_status("state=downloading\ngot=5000000000\ntotal=10000000000\n", &s) && s.got == 5000000000LL && up_download_percent(&s) == 50);   /* beyond 32 bits */
+    CHECK(up_parse_status("state=downloading\ngot=1\ntotal=0\n", &s) && up_download_percent(&s) == -1);
+    CHECK(!up_parse_status("got=5\ntotal=9\n", &s) && s.got == -1 && s.total == -1);
+    CHECK(up_download_percent(NULL) == -1);
+
     CHECK(up_parse_available("") == -1);
     CHECK(up_parse_available(NULL) == -1);
     CHECK(up_parse_available("available=maybe\n") == -1);
