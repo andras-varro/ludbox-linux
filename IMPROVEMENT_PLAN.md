@@ -94,7 +94,8 @@ Panel page cannot install from a USB stick: `arca-update component ... winlab --
 (2) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
 import, the game ran again, its drive links re-made at start), not across a re-flash. (3) IMPORT was measured through `arca-winlab bottle
 import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (4) The leak gate (`tests/leak_gate.sh`) refuses the real asset: every hit is third-party text (Debian copyright and data
-tables, hwdb and xkb vendor names, p7zip), so `tests/leak-allow.txt` needs entries scoped to `*update-winlab-*.tar.gz`.
+tables, hwdb and xkb vendor names, p7zip), so `tests/leak-allow.txt` needs entries scoped to `*update-winlab-*.tar.gz`. (5) The install's download dialog (MB progress, CANCEL, page locked) is
+host-tested only (`arca_update_component_test.sh`, `winlab_parse_test.c`): no `ludbox-update-winlab-rpi4.id` was published to download.
 **Done when** each is run on a unit and the result is recorded in the commit message.
 
 ### F176. Wine Cellar on the RoomWizard (RW20): try Win 3.1-era programs for fun — open, low priority, idea 2026-12-09
