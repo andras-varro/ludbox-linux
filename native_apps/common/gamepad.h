@@ -335,6 +335,8 @@ typedef struct {
     /* A read on a held fd failed with ENODEV/EBADF: that fd is already closed,
      * and the next gamepad_tick() rescans whatever the fingerprint says. */
     bool rescan_pending;
+    /* The held nodes and the helper that rescans and closes them off the main loop (gamepad.c). */
+    struct GamepadNodes *gn;
 
     /* The player slots.  Like announced_*, it survives gamepad_close() and so
      * every rescan — a pad unplugged and plugged back gets its slot again —
@@ -499,8 +501,8 @@ int gamepad_slot_pin(GamepadManager *gm, const InputIdent *id, int slot,
 int gamepad_slot_unpin(GamepadManager *gm, int slot, Config *mem);
 
 /**
- * Close every device and scan again.  Apps call gamepad_tick() instead, which
- * calls this only when something under /dev/input changed.
+ * Close every node and scan again, all on this thread (a close waits for an RCU grace period).  Apps call gamepad_tick() instead, which
+ * scans on a helper thread when something under /dev/input changed and closes a vanished node there.
  */
 void gamepad_rescan(GamepadManager *gm);
 

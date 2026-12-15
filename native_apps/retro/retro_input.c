@@ -7,13 +7,12 @@
  * while it is up, keys and pad edges become menu events (in_menu_ev) and the core sees nothing. */
 #include "retro.h"
 #include "input_scan.h"
+#include "input_nodes.h"
 #include "hardware.h"
 #include "blank_decide.h"
 #include "gamepad.h"
 #include "retro_slots.h"
 #include <errno.h>
-#include <pthread.h>
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -145,35 +144,7 @@ static void scan_adopt(int old)
 /* No cap on keyboards or mice: a Unifying receiver behind a KVM brings five nodes, the screen mirror three,
  * and a cap of 4 mice skipped the mouse in use (measured on a Pi 400, 2026-12-11).  Pads: one per port. */
 static const int scan_cap[INPUT_KIND_COUNT] = { 0, MAXN, MAXN, 2 };
-static pthread_t helper; static bool helper_on;
-static pthread_mutex_t hmu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t hcv = PTHREAD_COND_INITIALIZER;
-static bool h_quit, h_req, h_done, h_busy;     /* quit; scan requested; result waiting; main waits for a result */
-static InputNode h_list[MAXN]; static int h_in, h_out;   /* request: the list at request time; result: that list plus new nodes */
-static int h_close[MAXN], h_close_n;           /* fds of dropped nodes, closed by the helper */
-static bool h_again;                           /* the node set changed while a scan was running */
-
-static void *helper_main(void *arg)
-{
-    (void)arg;
-    pthread_mutex_lock(&hmu);
-    for (;;) {
-        while (!h_quit && !h_req && !h_close_n) pthread_cond_wait(&hcv, &hmu);
-        while (h_close_n) { int fd = h_close[--h_close_n]; pthread_mutex_unlock(&hmu); close(fd); pthread_mutex_lock(&hmu); }
-        if (h_req && h_quit) h_req = false;     /* quitting: a requested scan is skipped, pending closes still run */
-        if (h_req) {
-            InputNode l[MAXN]; int n = h_in;
-            memcpy(l, h_list, sizeof l); h_req = false;
-            pthread_mutex_unlock(&hmu);
-            n = input_scan(l, n, MAXN, scan_cap);
-            pthread_mutex_lock(&hmu);
-            memcpy(h_list, l, sizeof l); h_out = n; h_done = true;
-        }
-        if (h_quit && !h_req && !h_close_n) break;
-    }
-    pthread_mutex_unlock(&hmu);
-    return NULL;
-}
+static InputNodeSet nset;
 
 static void scan(void)
 {
@@ -184,35 +155,21 @@ static void scan(void)
     scan_adopt(old);
 }
 
-/* Main loop, a changed node set: hand the scan to the helper (or do it here if there is none). */
+/* Main loop, a changed node set: hand the scan to the helper (input_nodes.h runs it here if there is none). */
 static void scan_request(unsigned long sig)
 {
     input_sig_gate_baseline(&node_gate, sig);       /* so the gate fires again only on a further change */
-    if (!helper_on) { scan(); return; }
-    pthread_mutex_lock(&hmu);
-    if (h_busy) h_again = true;
-    else {
-        memcpy(h_list, nodes, sizeof nodes); h_in = nn;
-        h_req = h_busy = true; h_done = false; h_again = false;
-        pthread_cond_signal(&hcv);
-    }
-    pthread_mutex_unlock(&hmu);
+    input_nodes_request(&nset, nodes, nn);
 }
 
 /* Main loop: take a finished scan's new nodes (the ones past the list it was given). */
 static void scan_collect(void)
 {
-    if (!helper_on) return;
-    pthread_mutex_lock(&hmu);
-    if (!h_done) { pthread_mutex_unlock(&hmu); return; }
+    bool again = false;
     int old = nn;
-    for (int k = h_in; k < h_out; k++) {
-        if (nn < MAXN) nodes[nn++] = h_list[k];
-        else close(h_list[k].fd);              /* cannot happen: the list never exceeds MAXN */
-    }
-    bool again = h_again;
-    h_done = h_busy = h_again = false;
-    pthread_mutex_unlock(&hmu);
+    int added = input_nodes_collect(&nset, nodes + nn, MAXN - nn, &again);
+    if (added < 0) return;
+    nn += added;
     scan_adopt(old);
     if (again) scan_request(input_node_sig());
 }
@@ -220,26 +177,16 @@ static void scan_collect(void)
 /* A node that vanished: forget it now, let the helper close the fd. */
 static void node_drop(int i)
 {
-    if (helper_on) {
-        pthread_mutex_lock(&hmu);
-        if (h_close_n < MAXN) h_close[h_close_n++] = nodes[i].fd;
-        else close(nodes[i].fd);               /* cannot happen: at most MAXN fds are open */
-        pthread_cond_signal(&hcv);
-        pthread_mutex_unlock(&hmu);
-        nodes[i].fd = -1;
-    }
+    input_nodes_release(&nset, nodes[i].fd);
+    nodes[i].fd = -1;
     nn = input_scan_drop(nodes, nn, i);
 }
 
 void in_open(void)
 {
     kmap_init(); scan(); input_sig_gate_baseline(&node_gate, input_node_sig());
-    /* The helper starts with every signal masked, so SIGINT/SIGTERM/SIGHUP reach the main thread only. */
-    sigset_t all, old;
-    sigfillset(&all);
-    pthread_sigmask(SIG_SETMASK, &all, &old);
-    helper_on = pthread_create(&helper, NULL, helper_main, NULL) == 0;   /* on failure the scan stays on the main loop */
-    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    input_nodes_init(&nset, scan_cap);
+    input_nodes_start(&nset);      /* on failure the scan stays on the main loop */
 }
 
 static int jbit_of(int code)
@@ -447,10 +394,6 @@ bool in_menu_req(void) { return menu_req; }
 
 void in_close(void)
 {
-    if (helper_on) {
-        pthread_mutex_lock(&hmu); h_quit = true; pthread_cond_signal(&hcv); pthread_mutex_unlock(&hmu);
-        pthread_join(helper, NULL); helper_on = false;
-        if (h_done) for (int k = h_in; k < h_out; k++) close(h_list[k].fd);   /* a scan nobody collected */
-    }
+    input_nodes_stop(&nset);
     while (nn > 0) nn = input_scan_drop(nodes, nn, nn - 1);
 }

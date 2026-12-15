@@ -40,6 +40,7 @@
  * be lost.
  */
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -112,17 +113,21 @@ static void caps_clear(unsigned long *bits, int bit) {
     bits[bit / INPUT_SCAN_LONG_BITS] &= ~(1UL << (bit % INPUT_SCAN_LONG_BITS));
 }
 
-static int g_scan_calls;   /* every full scan, for the gamepad_tick() case */
+static int g_scan_calls;   /* every scan, for the gamepad_tick() case; the helper thread bumps it, so atomic */
+#define SCAN_CALLS() __atomic_load_n(&g_scan_calls, __ATOMIC_SEQ_CST)
 
 int input_scan(InputNode *nodes, int n, int max, const int cap[INPUT_KIND_COUNT]) {
-    g_scan_calls++;
+    __atomic_add_fetch(&g_scan_calls, 1, __ATOMIC_SEQ_CST);
     for (int i = 0; i < DEV_COUNT && n < max; i++) {
         FakeDev *d = &g_dev[i];
-        d->fd = -1;          /* the old fd was closed by gamepad_close() */
+        char path[INPUT_SCAN_PATH_LEN];
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        if (input_scan_holds(nodes, n, path)) continue;   /* like the real scan: a held node is not reopened */
+        d->fd = -1;          /* any old fd was closed (gamepad_close / a rescan from empty) */
         if (!d->present) continue;
         d->fd = fake_fd();
         memset(&nodes[n], 0, sizeof(nodes[n]));
-        snprintf(nodes[n].path, sizeof(nodes[n].path), "/dev/input/event%d", i);
+        snprintf(nodes[n].path, sizeof(nodes[n].path), "%s", path);
         snprintf(nodes[n].name, sizeof(nodes[n].name), "%s", d->name);
         nodes[n].fd = d->fd;
         nodes[n].kind = d->kind;
@@ -343,30 +348,39 @@ static void test_sequential_layout(void) {
  * the run, so "changed" is staged by making the baseline stale, and "gone" by
  * closing the pad's fd behind the manager's back (read() then fails EBADF,
  * the same branch an unplug's ENODEV takes). */
+/* The hot-plug scan is the helper thread's: wait (2 s cap) until `want` scans ran, then tick (not due, so no new
+ * request) until the result is adopted. */
+static void wait_scans(GamepadManager *gm, int want, uint32_t now_ms) {
+    for (int i = 0; i < 200 && SCAN_CALLS() < want; i++) { struct timespec ts = { 0, 10 * 1000 * 1000 }; nanosleep(&ts, NULL); }
+    for (int i = 0; i < 50; i++) { gamepad_tick(gm, now_ms); struct timespec ts = { 0, 5 * 1000 * 1000 }; nanosleep(&ts, NULL); }
+}
+
 static void test_tick_gate(void) {
     printf("\n8. gamepad_tick rescans only on a change or a gone fd\n");
     GamepadManager gm; InputState st;
     start(&gm, &st);
-    int base = g_scan_calls;
+    int base = SCAN_CALLS();
 
     gamepad_tick(&gm, 10000);
     gamepad_tick(&gm, 11000);
     gamepad_tick(&gm, 15000);
-    expect_bool("unchanged fingerprint: no rescan in 3 checks", g_scan_calls == base, true);
+    expect_bool("unchanged fingerprint: no rescan in 3 checks", SCAN_CALLS() == base, true);
 
     input_sig_gate_baseline(&gm.node_gate, gm.node_gate.sig + 1);
     gamepad_tick(&gm, 15500);
-    expect_bool("changed, check not yet due: no rescan", g_scan_calls == base, true);
+    expect_bool("changed, check not yet due: no rescan", SCAN_CALLS() == base, true);
     gamepad_tick(&gm, 16000);
-    expect_bool("changed fingerprint: one rescan", g_scan_calls == base + 1, true);
+    wait_scans(&gm, base + 1, 16001);          /* the scan runs on the helper thread; adopt its result */
+    expect_bool("changed fingerprint: one rescan", SCAN_CALLS() == base + 1, true);
     gamepad_tick(&gm, 17000);
-    expect_bool("after the rescan: baseline current, no rescan", g_scan_calls == base + 1, true);
+    expect_bool("after the rescan: baseline current, no rescan", SCAN_CALLS() == base + 1, true);
 
     close(gm.gamepad_fd);                     /* the fd goes stale */
     gamepad_poll(&gm, &st, 0, 0, false);
     expect_bool("gone fd: dropped by the poll", gm.gamepad_fd < 0, true);
     gamepad_tick(&gm, 17001);                 /* not due: forced anyway */
-    expect_bool("gone fd: next tick rescans", g_scan_calls == base + 2, true);
+    wait_scans(&gm, base + 2, 17002);
+    expect_bool("gone fd: next tick rescans", SCAN_CALLS() == base + 2, true);
     expect_bool("gone fd: pad reopened", gm.gamepad_fd >= 0, true);
     gamepad_close(&gm);
 }

@@ -17,6 +17,7 @@
 #include "framebuffer.h"
 #include "hardware.h"
 #include "input_scan.h"
+#include "input_nodes.h"
 #include "blank_decide.h"
 #define LOGGER_LIB_CLIENT
 #include "logger.h"
@@ -210,6 +211,14 @@ static const int g_scan_cap[INPUT_KIND_COUNT] = {
 
 const int *gamepad_scan_caps(void) { return g_scan_cap; }
 
+/* What the manager holds open: the nodes (the arrays below are filled from this list) and the helper
+ * thread that rescans and closes them, so the frame loop never waits on either (input_nodes.h). */
+struct GamepadNodes {
+    InputNodeSet set;
+    InputNode held[GAMEPAD_SCAN_SLOTS];
+    int n;
+};
+
 /* The latch bucket of a device in `slot` (-1: none, see GAMEPAD_NO_SLOT). */
 static int bucket_of(int slot) {
     return (slot >= 0 && slot < INPUT_SLOTS) ? slot : GAMEPAD_NO_SLOT;
@@ -364,19 +373,14 @@ static void rebucket(GamepadManager *gm) {
 }
 
 /* ── Scan /dev/input/event* for gamepads, keyboards, and mice ───────────── */
-/* Always called with nothing held (gamepad_init() and gamepad_rescan() both
- * start from closed), so input_scan() starts from an empty list and returns
- * the kept nodes in event-number order — the order the fd arrays are filled
- * in.  Player slots do NOT follow that order: input_slots gives each pad and
- * keyboard the slot its identity already holds. */
-static void scan_devices(GamepadManager *gm) {
-    /* Fingerprint first: a node that appears while the walk below is past
-     * its number then differs from this baseline, and the next tick catches it. */
-    input_sig_gate_baseline(&gm->node_gate, input_node_sig());
-    gm->rescan_pending = false;
+/* Fill the fd arrays from the held node list, in list order: event-number order after the first scan, the
+ * nodes that survived and then the new ones after a hot-plug.  Nothing is opened or closed here, so a pad
+ * that stays keeps its fd.  Player slots do NOT follow list order: input_slots gives each pad and
+ * keyboard the slot its identity already holds.  The arrays must be empty (reset_arrays()). */
+static void fill_arrays(GamepadManager *gm) {
     input_slots_begin_scan(&gm->slots);
-    InputNode nodes[GAMEPAD_SCAN_SLOTS];
-    int n = input_scan(nodes, 0, GAMEPAD_SCAN_SLOTS, g_scan_cap);
+    const InputNode *nodes = gm->gn->held;
+    int n = gm->gn->n;
     int pads = 0;
 
     for (int i = 0; i < n; i++) {
@@ -425,7 +429,7 @@ static void scan_devices(GamepadManager *gm) {
             announce_found(gm->announced_media[k], sizeof(gm->announced_media[k]),
                            "media keys", nd->name, nd->path);
         } else {
-            close(nd->fd);   /* unreachable: input_scan keeps only capped kinds */
+            continue;   /* unreachable: input_scan keeps only capped kinds */
         }
     }
 
@@ -445,6 +449,49 @@ static void scan_devices(GamepadManager *gm) {
         announce_lost(gm->announced_media[k], "media keys",
                       k < gm->media_count ? gm->media_fds[k] : -1);
     }
+}
+
+/* Forget every fd in the arrays without closing any (the held list owns them).  The slot table and the
+ * announced_* strings are kept: a refill comes straight back through fill_arrays(). */
+static void reset_arrays(GamepadManager *gm) {
+    for (int p = 0; p < GAMEPAD_MAX_PADS; p++) {
+        gm->pad_fds[p] = -1;
+        gm->pad_layout[p] = INPUT_PAD_NATIVE;
+        gm->pad_slot[p] = -1;
+    }
+    for (int k = 0; k < GAMEPAD_MAX_PER_KIND; k++) {
+        gm->keyboard_fds[k] = gm->mouse_fds[k] = -1;
+        gm->media_fds[k] = -1;
+        gm->keyboard_slot[k] = gm->mouse_slot[k] = -1;
+        gm->mouse_keys[k] = false;
+    }
+    gm->keyboard_count = gm->mouse_count = 0;
+    gm->media_count = 0;
+    memset(gm->mouse_btn, 0, sizeof(gm->mouse_btn));
+    memset(gm->mouse_abs, 0, sizeof(gm->mouse_abs));
+}
+
+/* Rebuild the arrays from the held list.  Drop the latched levels: the key-up for anything held at unplug
+ * time will never arrive, so keeping it would freeze that button on.  Then read them back from the devices
+ * that are still there: a node that stayed open sends no press for a key already down, and the hat's EV_ABS
+ * value is filtered when it repeats, so without this a refill released a held pad button or direction until
+ * it was pressed again.  prev_held and prev_mouse_* are deliberately kept: a level held across the refill
+ * produces no edge, and one released (or whose device left) during it produces a release edge. */
+static void refill_arrays(GamepadManager *gm) {
+    reset_arrays(gm);
+    memset(gm->held_latched, 0, sizeof(gm->held_latched));
+    fill_arrays(gm);
+    seed_latched_levels(gm);
+}
+
+/* The first scan, synchronous: nothing is playing yet. */
+static void scan_devices(GamepadManager *gm) {
+    /* Fingerprint first: a node that appears while the walk below is past
+     * its number then differs from this baseline, and the next tick catches it. */
+    input_sig_gate_baseline(&gm->node_gate, input_node_sig());
+    gm->rescan_pending = false;
+    gm->gn->n = input_scan(gm->gn->held, gm->gn->n, GAMEPAD_SCAN_SLOTS, g_scan_cap);
+    fill_arrays(gm);
 }
 
 /* ── Apply sensible defaults to all configurable fields ─────────────────── */
@@ -669,7 +716,11 @@ int gamepad_init(GamepadManager *gm) {
     /* Attempt to load persistent config (overrides defaults for any keys present) */
     gamepad_load_config(gm, INPUT_CONFIG_PATH);
 
+    gm->gn = calloc(1, sizeof *gm->gn);
+    if (!gm->gn) return -1;
+    input_nodes_init(&gm->gn->set, g_scan_cap);
     scan_devices(gm);
+    input_nodes_start(&gm->gn->set);   /* a failed start leaves the rescan on this thread */
 
     LIB_LOG(gp_note, "gamepad: init complete (gamepad=%s, keyboard=%s, mouse=%s)",
            any_pad_open(gm) ? "connected" : "none",
@@ -680,54 +731,85 @@ int gamepad_init(GamepadManager *gm) {
     return 0;
 }
 
-/* Closes every device.  The slot table (gm->slots) and the announced_*
- * strings are kept: a rescan comes straight back through scan_devices(). */
-void gamepad_close(GamepadManager *gm) {
-    for (int p = 0; p < GAMEPAD_MAX_PADS; p++) {
-        if (gm->pad_fds[p] >= 0) close(gm->pad_fds[p]);
-        gm->pad_fds[p] = -1;
-        gm->pad_layout[p] = INPUT_PAD_NATIVE;
-        gm->pad_slot[p] = -1;
-    }
+/* Close every fd the arrays hold (a manager whose nodes were never scanned into the held list). */
+static void close_array_fds(GamepadManager *gm) {
+    for (int p = 0; p < GAMEPAD_MAX_PADS; p++) if (gm->pad_fds[p] >= 0) close(gm->pad_fds[p]);
     for (int k = 0; k < GAMEPAD_MAX_PER_KIND; k++) {
         if (gm->keyboard_fds[k] >= 0) close(gm->keyboard_fds[k]);
         if (gm->mouse_fds[k] >= 0)    close(gm->mouse_fds[k]);
         if (gm->media_fds[k] >= 0)    close(gm->media_fds[k]);
-        gm->keyboard_fds[k] = gm->mouse_fds[k] = -1;
-        gm->media_fds[k] = -1;
-        gm->keyboard_slot[k] = gm->mouse_slot[k] = -1;
-        gm->mouse_keys[k] = false;
     }
-    gm->keyboard_count = gm->mouse_count = 0;
-    gm->media_count = 0;
-    memset(gm->mouse_btn, 0, sizeof(gm->mouse_btn));
-    memset(gm->mouse_abs, 0, sizeof(gm->mouse_abs));
 }
 
+/* Stop the helper and close every device, here: an app is exiting (or the launcher re-initialises after a
+ * child).  The slot table (gm->slots) and the announced_* strings are kept. */
+void gamepad_close(GamepadManager *gm) {
+    if (!gm->gn) close_array_fds(gm);   /* no scan ever ran: the arrays own their fds */
+    struct GamepadNodes *gn = gm->gn;
+    if (gn) {
+        input_nodes_stop(&gn->set);
+        for (int i = 0; i < gn->n; i++) close(gn->held[i].fd);
+        gn->n = 0;
+        free(gn);
+        gm->gn = NULL;
+    }
+    reset_arrays(gm);
+}
+
+/* Forced full rescan on this thread: close every node, scan from empty, refill.  Not on the hot-plug path (gamepad_tick keeps held nodes). */
 void gamepad_rescan(GamepadManager *gm) {
-    /* Close existing devices and re-scan */
-    gamepad_close(gm);
-    /* Drop the latched levels: the key-up for anything held at unplug time
-     * will never arrive, so keeping it would freeze that button on. */
-    memset(gm->held_latched, 0, sizeof(gm->held_latched));
-    scan_devices(gm);
-    /* ...then read them back from the devices that are still there.  A
-     * reopened node sends no press for a key already down, and the hat's
-     * EV_ABS value is filtered when it repeats, so without this every app's
-     * rescan released a held pad button or direction until it was pressed
-     * again (and a held key until its autorepeat, as a fresh press edge).
-     * prev_held and prev_mouse_* are deliberately kept: a level held across
-     * the rescan produces no edge, and one released (or whose device left)
-     * during it produces a release edge. */
-    seed_latched_levels(gm);
+    if (!gm->gn) {   /* arrays filled by hand, no scan yet: close them and start the node set */
+        close_array_fds(gm);
+        gm->gn = calloc(1, sizeof *gm->gn);
+        if (!gm->gn) return;
+        input_nodes_init(&gm->gn->set, g_scan_cap);
+        gm->rescan_pending = false;
+        memset(gm->held_latched, 0, sizeof(gm->held_latched));
+        reset_arrays(gm);
+        scan_devices(gm);
+        seed_latched_levels(gm);
+        input_nodes_start(&gm->gn->set);
+        return;
+    }
+    gm->rescan_pending = false;
+    /* A scan the helper has under way started from the list about to be closed: its result would open the
+     * same nodes a second time.  Stop the helper (joins it, closes an uncollected result) and restart it
+     * after the synchronous scan. */
+    bool had_helper = gm->gn->set.helper_on;
+    input_nodes_stop(&gm->gn->set);
+    for (int i = 0; i < gm->gn->n; i++) close(gm->gn->held[i].fd);
+    gm->gn->n = 0;
+    input_sig_gate_baseline(&gm->node_gate, input_node_sig());
+    gm->gn->n = input_scan(gm->gn->held, gm->gn->n, GAMEPAD_SCAN_SLOTS, g_scan_cap);
+    refill_arrays(gm);
+    if (had_helper) input_nodes_start(&gm->gn->set);
 }
 
+/* Hot-plug, all off this thread: a changed /dev/input listing (or a read that found a node gone) asks the
+ * helper to scan, which opens only the nodes not yet held; the result is adopted here on a later tick.  A
+ * vanished node's fd was handed to the helper to close by drop_gone_fd().  The arrays are rebuilt from the
+ * held list whenever it changed, and no fd that stays is closed or reopened. */
 void gamepad_tick(GamepadManager *gm, uint32_t now_ms) {
     /* input_sig_gate_poll() is evaluated first so a forced rescan still
      * consumes the check and refreshes the baseline's clock. */
     bool changed = input_sig_gate_poll(&gm->node_gate, now_ms);
-    if (changed || gm->rescan_pending)
-        gamepad_rescan(gm);
+    struct GamepadNodes *gn = gm->gn;
+    if (!gn) return;
+    bool refill = false, want_scan = changed;
+    bool again = false;
+    InputNode add[GAMEPAD_SCAN_SLOTS];
+    int added = input_nodes_collect(&gn->set, add, GAMEPAD_SCAN_SLOTS - gn->n, &again);
+    if (added >= 0) {
+        for (int i = 0; i < added; i++) gn->held[gn->n++] = add[i];
+        refill = true;
+        if (again) want_scan = true;
+    }
+    if (gm->rescan_pending) { gm->rescan_pending = false; refill = true; want_scan = true; }
+    if (refill) refill_arrays(gm);
+    if (want_scan) {
+        input_sig_gate_baseline(&gm->node_gate, input_node_sig());   /* fires again only on a further change */
+        input_nodes_request(&gn->set, gn->held, gn->n);
+    }
 }
 
 /* A read() that returned r failed because its device is gone: ENODEV once the
@@ -737,11 +819,23 @@ static bool read_gone(ssize_t r) {
     return r < 0 && (errno == ENODEV || errno == EBADF);
 }
 
-/* Close a gone fd, and have the next gamepad_tick() rescan.  The fingerprint
- * alone would also catch an unplug, but this also recovers an fd that went
- * stale with /dev/input unchanged. */
+/* Forget a gone node and have the next gamepad_tick() refill and rescan.  Its fd goes to the helper to
+ * close (a close waits for an RCU grace period: ~60-90 ms on a Pi 400, measured), never to this thread.  The
+ * fingerprint alone would also catch an unplug, but this also recovers an fd that went stale with
+ * /dev/input unchanged: the node is no longer held, so the scan opens it afresh.  The arrays are NOT
+ * compacted here (the caller is walking them); the fd is just marked gone. */
 static void drop_gone_fd(GamepadManager *gm, int *fd) {
-    close(*fd);
+    struct GamepadNodes *gn = gm->gn;
+    bool held = false;
+    for (int i = 0; gn && i < gn->n; i++) {
+        if (gn->held[i].fd != *fd) continue;
+        for (int j = i; j + 1 < gn->n; j++) gn->held[j] = gn->held[j + 1];
+        gn->n--;
+        held = true;
+        break;
+    }
+    if (held) input_nodes_release(&gn->set, *fd);
+    else close(*fd);
     *fd = -1;
     gm->rescan_pending = true;
 }

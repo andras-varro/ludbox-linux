@@ -156,7 +156,7 @@ if [ ! -e "$ALSA_PREFIX/usr/lib/libasound.so" ]; then
     bash "$SCRIPT_DIR/build-alsa-lib.sh"
 fi
 AUDIO_CFLAGS=(-DAUDIO_OUT_HAVE_ALSA "-I$ALSA_PREFIX/usr/include")
-AUDIO_LIBS=("-L$ALSA_PREFIX/usr/lib" -lasound)
+AUDIO_LIBS=("-L$ALSA_PREFIX/usr/lib" -lasound -lpthread)   # -lpthread: input_nodes.o (every GAMEPAD_OBJ binary)
 
 # libvterm, for the terminal app and for nothing else: its -I/-L/-lvterm ride on
 # that one compile line below, never in CC or AUDIO_*.  Static (libvterm.a, built
@@ -273,6 +273,7 @@ step "17/40" "logger";       $CC "${WARN[@]}" -O2 -c common/logger.c          -o
 step "18/40" "config";       $CC "${WARN[@]}" -O2 -c common/config.c          -o build/config.o
 step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o build/gamepad.o
                               $CC "${WARN[@]}" -O2 -c common/input_scan.c      -o build/input_scan.o
+                              $CC "${WARN[@]}" -O2 -c common/input_nodes.c     -o build/input_nodes.o
                               $CC "${WARN[@]}" -O2 -c common/input_slots.c     -o build/input_slots.o
                               $CC "${WARN[@]}" -O2 -c common/round_save.c      -o build/round_save.o
                               $CC "${WARN[@]}" -O2 -c common/game_pause.c      -o build/game_pause.o
@@ -290,7 +291,7 @@ step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o
 # ⚠️ COMMON_OBJ needs this list too: common.o's game-over draws the shared
 # scores page (start_menu.o) and keyboard.o's name entry polls the pad
 # (gamepad.o), so every binary naming COMMON_OBJ also names GAMEPAD_OBJ.
-GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_slots.o build/start_menu.o)
+GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_nodes.o build/input_slots.o build/start_menu.o)
 
 COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/font.o build/touch_input.o build/hardware.o build/board.o
             build/common.o build/highscore.o build/keyboard.o build/pointer.o
