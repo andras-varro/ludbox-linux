@@ -2,9 +2,11 @@
  * remove the optional Windows-programs lab (Wine + box86), and manage its bottles.
  *
  * Install/update/reset/remove go through `/usr/sbin/arca-update component
- * status|start ... winlab`: `start` detaches, the run's state lives in the backend,
+ * status|start|cancel ... winlab`: `start` detaches, the run's state lives in the backend,
  * the page polls `status` about once a second while one is active and re-reads it on
- * every entry.  Parsed by winlab_parse.c (host-tested).
+ * every entry.  While one is active a modal (progress, CANCEL while downloading) covers
+ * the page and the page is locked (CpPage.locked): it cannot be left.  Parsed by
+ * winlab_parse.c (host-tested).
  *
  * Bottles go through `/usr/sbin/arca-winlab bottle ...`.  The slow ones (new, copy,
  * import) and the list itself (it sizes every bottle) run as one detached job whose
@@ -105,6 +107,63 @@ bool cp_winlab_supported(void) {
 static bool busy_state(void) { return known && wl_state_active(st.state); }
 static bool job_working(void) { return job_pid > 0 && job_kind != J_LIST; }
 static bool shows_bottles(void) { return known && st.installed && !busy_state() && !job_working(); }
+
+/* The modal: up while a component run is anywhere between its download and its end,
+ * so the page cannot be left under it (CpPage.locked).  Driven only by what
+ * `arca-update component status winlab` says, so a run started elsewhere shows it too.
+ * The state -> dialog mapping is wl_dialog_for() (host-tested). */
+static ModalDialog dlg;
+static WlDialog dlg_mode = WL_DLG_NONE;
+static bool cancelling;      /* CANCEL was taken: the CLI call is queued or running */
+static bool cancel_req;      /* CANCEL, B or Esc pressed; input() acts on it next */
+static bool cancel_run;      /* paint CANCELLING first, then call the CLI */
+
+static bool modal_state(void) { return known && wl_dialog_for(st.state, false) != WL_DLG_NONE; }
+static bool winlab_locked(void) { return modal_state(); }
+
+/* Brings the dialog in step with st: re-inits only when its kind changes (a
+ * re-init would drop the button's press state), else updates text and bar. */
+static void sync_dialog(void) {
+    WlDialog want = modal_state() ? wl_dialog_for(st.state, cancelling) : WL_DLG_NONE;
+    if (want == WL_DLG_NONE) {
+        modal_dialog_hide(&dlg);
+        dlg_mode = WL_DLG_NONE;
+        return;
+    }
+    if (want != dlg_mode) {
+        if (want == WL_DLG_DOWNLOAD) {
+            modal_dialog_init(&dlg, "DOWNLOADING WINE CELLAR", "", 1);
+            modal_dialog_set_button(&dlg, 0, "CANCEL", RGB(160, 50, 50), COLOR_WHITE);
+            modal_dialog_set_focus(&dlg, 0);
+            dlg.keep_open = true;
+        } else {
+            modal_dialog_init(&dlg, want == WL_DLG_INSTALL ? "WINE CELLAR" : "DOWNLOADING WINE CELLAR", "", 1);
+            modal_dialog_set_buttonless(&dlg);
+        }
+        modal_dialog_show(&dlg);
+        dlg_mode = want;
+    }
+    if (want == WL_DLG_INSTALL) {
+        snprintf(dlg.message, sizeof dlg.message, "%s\nDO NOT SWITCH OFF", wl_state_label(st.state));
+        modal_dialog_set_progress(&dlg, st.percent);
+        return;
+    }
+    char big[16], tot[16];
+    if (want == WL_DLG_CANCELLING)
+        snprintf(dlg.message, sizeof dlg.message, "CANCELLING...");
+    else if (st.got < 0)
+        snprintf(dlg.message, sizeof dlg.message, "STARTING");
+    else {
+        cp_fmt_mb(big, sizeof big, st.got);
+        if (st.total > 0) {
+            cp_fmt_mb(tot, sizeof tot, st.total);
+            snprintf(dlg.message, sizeof dlg.message, "%s OF %s MB", big, tot);
+        } else {
+            snprintf(dlg.message, sizeof dlg.message, "%s MB", big);
+        }
+    }
+    modal_dialog_set_progress(&dlg, wl_download_percent(&st));
+}
 
 static void poll_status(uint32_t now) {
     last_poll = now;
@@ -357,10 +416,15 @@ static void winlab_layout(void) {
 static void winlab_enter(void) {
     memset(&st, 0, sizeof st);
     st.percent = -1;
+    st.got = st.total = -1;
     known = false;
     polled = false;
-    poll_now = true;
     listed = false;
+    cancelling = cancel_req = cancel_run = false;
+    dlg_mode = WL_DLG_NONE;
+    modal_dialog_hide(&dlg);
+    poll_status(get_time_ms());   /* now, so a run already going locks the page on the first frame */
+    sync_dialog();
     view = V_MAIN;
     entry = E_NONE;
     setup_buttons();
@@ -429,15 +493,10 @@ static void winlab_draw(Framebuffer *fb) {
         return;
     }
     if (busy_state()) {
+        /* The modal carries the progress; this is only what shows around it. */
         y = draw_info_row(fb, y, "WORKING", wl_state_label(st.state), COLOR_WHITE);
-        if (st.message[0]) y = draw_wrapped(fb, st.message, y, SCREEN_SAFE_BOTTOM, COLOR_LABEL);
-        if (st.percent >= 0) {
-            y += 6;
-            fb_fill_rect(fb, CONTENT_LEFT, y, CONTENT_WIDTH, 18, RGB(50, 50, 60));
-            fb_fill_rect(fb, CONTENT_LEFT, y, CONTENT_WIDTH * st.percent / 100, 18, RGB(60, 170, 90));
-            snprintf(line, sizeof line, "%d%%", st.percent);
-            fb_draw_text(fb, CONTENT_LEFT, y + 24, line, COLOR_WHITE, 2);
-        }
+        if (st.message[0]) draw_wrapped(fb, st.message, y, SCREEN_SAFE_BOTTOM, COLOR_LABEL);
+        modal_dialog_draw(&dlg, fb);
         return;
     }
     if (st.installed) {
@@ -475,6 +534,10 @@ static void confirmed_delete(Config *cfg) { (void)cfg; run_sync("delete", target
 
 /* BACK (cp_page.h CpPage.back): the bottle picker closes as its CANCEL does. */
 static bool winlab_back(void) {
+    if (modal_state()) {             /* B / Esc under the modal: the same as CANCEL */
+        if (dlg_mode == WL_DLG_DOWNLOAD && !cancelling) cancel_req = true;
+        return true;
+    }
     if (view != V_IMPORT) return false;
     view = V_MAIN;
     list_reload();
@@ -495,6 +558,43 @@ static CpPageResult winlab_input(Config *cfg, int tx, int ty, bool touching, uin
         strcmp(st.message, was.message) != 0 || strcmp(st.id, was.id) != 0)
         act = CP_PAGE_REDRAW;
     if (mode_key() != layout_key) { setup_buttons(); act = CP_PAGE_REDRAW; }
+
+    if (!modal_state()) cancelling = cancel_req = cancel_run = false;
+    {
+        WlDialog was_mode = dlg_mode;
+        char was_dmsg[sizeof dlg.message];
+        snprintf(was_dmsg, sizeof was_dmsg, "%s", dlg.message);
+        int was_pct = dlg.progress_pct;
+        sync_dialog();
+        if (dlg_mode != was_mode || dlg.progress_pct != was_pct || strcmp(was_dmsg, dlg.message) != 0)
+            act = CP_PAGE_REDRAW;
+    }
+    if (modal_state()) {
+        /* Under the modal only CANCEL takes input; the page's buttons and list sleep. */
+        prev_touch = touching;
+        if (cancel_run) {            /* CANCELLING is on screen now: ask the CLI (it may block a few s) */
+            char *argv[] = { (char *)UPDATE_CLI, (char *)"component", (char *)"cancel", (char *)"winlab", NULL };
+            int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
+            cancel_run = false;
+            poll_status(now);
+            if (rc != 0 && st.state == WL_DOWNLOADING) cancelling = false;   /* it did not stop: allow another try */
+            sync_dialog();
+            return CP_PAGE_REDRAW;
+        }
+        if (dlg_mode == WL_DLG_DOWNLOAD &&
+            modal_dialog_update(&dlg, tx, ty, touching, now) == MODAL_ACTION_BTN0)
+            cancel_req = true;
+        if (cancel_req && !cancelling) {
+            cancel_req = false;
+            cancelling = true;
+            cancel_run = true;
+            sync_dialog();
+            return CP_PAGE_REDRAW;
+        }
+        cancel_req = false;
+        if (button_take_dirty()) act = CP_PAGE_REDRAW;
+        return act;
+    }
 
     if (shows_bottles() && lv_ready) {
         TouchState ts = { tx, ty, touching && !prev_touch, !touching && prev_touch, touching };
@@ -568,6 +668,10 @@ static bool winlab_busy(void) { return poll_now || busy_state() || job_pid > 0; 
 
 static int winlab_focusables(UiRect *out, int max) {
     int n = 0;
+    if (modal_state()) {             /* only CANCEL, and only while it exists */
+        if (dlg_mode == WL_DLG_DOWNLOAD) n = focus_add_button(out, n, max, &dlg.buttons[0]);
+        return n;
+    }
     if (shows_bottles() && lv_ready && lv.count > 0 && max > 0) out[n++] = list_rect;
     for (int i = 0; i < nbtn; i++) n = focus_add_button(out, n, max, &btn[i]);
     return n;
@@ -593,4 +697,5 @@ const CpPage cp_winlab_page = {
     .focusables     = winlab_focusables,
     .list           = winlab_list,
     .back           = winlab_back,
+    .locked         = winlab_locked,
 };

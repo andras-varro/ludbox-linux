@@ -275,6 +275,19 @@ waitfor 20 test ! -d "$T/st/lock"
 [ -f "$T/rebooted" ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "cancel: the refused cancel and a stray TERM left the update to finish and install"
 state_is rebooting; ok $? "cancel: the run's final state is rebooting, not idle"
 endbg
+# (e) the result of the last check survives a download start and a cancel (the status file is rewritten at each state change)
+reset; rm -f "$T/slowlog"; mkdir -p "$T/st"
+printf 'state=idle\nmessage=check done\nts=1\navailable=yes\nlatest=v9.9.9\n' > "$T/st/status"
+FAKE_FETCH="$T/bin/fetchslow" run start >"$T/out" 2>&1
+waitfor 5 test -s "$T/slowlog"; state_is downloading; ok $? "check keys: a started download is under way (control)"
+run status >"$T/out"; grep -qx 'available=yes' "$T/out" && grep -qx 'latest=v9.9.9' "$T/out"; ok $? "check keys: available= and latest= survive start and the download states"
+run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ]; ok $? "check keys: the cancel exits 0"
+run status >"$T/out"; grep -qx 'state=idle' "$T/out" && grep -qx 'available=yes' "$T/out" && grep -qx 'latest=v9.9.9' "$T/out"; ok $? "check keys: after the cancel status again shows available=yes latest=v9.9.9"
+reset; mkdir -p "$T/st"; printf 'state=idle\nmessage=x\nts=1\n' > "$T/st/status"
+FAKE_FETCH="$T/bin/fetchslow" run start >"$T/out" 2>&1; waitfor 5 test -s "$T/slowlog"
+run status >"$T/out"; ! grep -q '^available=\|^latest=' "$T/out"; ok $? "check keys: none are invented when no check ever ran"
+run cancel >/dev/null 2>&1; run status >"$T/out"; ! grep -q '^available=\|^latest=' "$T/out"; ok $? "check keys: none are invented by a cancel either"
+rm -f "$T/slowlog"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
 run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"

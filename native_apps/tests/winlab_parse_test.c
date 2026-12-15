@@ -129,6 +129,23 @@ int main(void) {
         wl_format_mb(1025, o, sizeof o); CHECK(strcmp(o, "2 MB") == 0);
     }
 
+    /* J download bytes and the modal mapping */
+    CHECK(wl_parse_status("installed=no\nstate=downloading\ngot=1048576\ntotal=4194304\n", &s) && s.got == 1048576 && s.total == 4194304);
+    CHECK(wl_download_percent(&s) == 25);
+    CHECK(wl_parse_status("installed=no\nstate=downloading\ngot=5000000000\ntotal=5000000000\n", &s) && s.got == 5000000000LL && wl_download_percent(&s) == 100);
+    CHECK(wl_parse_status("installed=no\nstate=downloading\ngot=10\ntotal=-1\n", &s) && s.got == 10 && s.total == -1 && wl_download_percent(&s) == -1);
+    CHECK(wl_parse_status("installed=no\nstate=downloading\ngot=x\ntotal=\n", &s) && s.got == -1 && s.total == -1 && wl_download_percent(&s) == -1);
+    CHECK(wl_parse_status("installed=no\nstate=idle\n", &s) && s.got == -1 && s.total == -1);
+    CHECK(wl_parse_status("installed=no\ngot=9\ntotal=3\n", &s) && wl_download_percent(&s) == 100);
+    CHECK(wl_download_percent(NULL) == -1);
+    CHECK(wl_dialog_for(WL_DOWNLOADING, false) == WL_DLG_DOWNLOAD && wl_dialog_for(WL_DOWNLOADING, true) == WL_DLG_CANCELLING);
+    CHECK(wl_dialog_for(WL_VERIFYING, false) == WL_DLG_INSTALL && wl_dialog_for(WL_INSTALLING, true) == WL_DLG_INSTALL);
+    CHECK(wl_dialog_for(WL_REMOVING, false) == WL_DLG_INSTALL && wl_dialog_for(WL_RESETTING, false) == WL_DLG_INSTALL);
+    CHECK(wl_dialog_for(WL_IDLE, true) == WL_DLG_NONE && wl_dialog_for(WL_DONE, false) == WL_DLG_NONE);
+    CHECK(wl_dialog_for(WL_FAILED, false) == WL_DLG_NONE && wl_dialog_for(WL_UNKNOWN, false) == WL_DLG_NONE);
+    for (int i = WL_UNKNOWN; i <= WL_FAILED; i++)    /* the page is locked exactly while the run is active */
+        CHECK((wl_dialog_for((WlState)i, false) != WL_DLG_NONE) == wl_state_active((WlState)i));
+
     printf("%d checks, %d failed\n", total, fails);
     return fails ? 1 : 0;
 }

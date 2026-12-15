@@ -63,12 +63,6 @@ static bool modal_state(void) {
 
 static bool update_locked(void) { return modal_state(); }
 
-/* Bytes as "12.3" MB, by shifts: no 64-bit divide on the A8. */
-static void fmt_mb(char *out, size_t n, long long bytes) {
-    int t = (int)((bytes * 10) >> 20);
-    snprintf(out, n, "%d.%d", t / 10, t % 10);
-}
-
 /* Brings the dialog in step with st: re-inits only when its kind changes (a
  * re-init would drop the button's press state), else updates text and bar. */
 static void sync_dialog(void) {
@@ -104,9 +98,9 @@ static void sync_dialog(void) {
         else if (st.got < 0)
             snprintf(dlg.message, sizeof dlg.message, "STARTING");
         else {
-            fmt_mb(big, sizeof big, st.got);
+            cp_fmt_mb(big, sizeof big, st.got);
             if (st.total > 0) {
-                fmt_mb(tot, sizeof tot, st.total);
+                cp_fmt_mb(tot, sizeof tot, st.total);
                 snprintf(dlg.message, sizeof dlg.message, "%s OF %s MB", big, tot);
             } else {
                 snprintf(dlg.message, sizeof dlg.message, "%s MB", big);

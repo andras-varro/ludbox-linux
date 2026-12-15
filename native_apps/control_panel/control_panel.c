@@ -291,6 +291,11 @@ void draw_brightness_bar(Framebuffer *fb, int x, int y, int value,
                  active ? COLOR_WHITE : COLOR_DISABLED, 2);
 }
 
+void cp_fmt_mb(char *out, size_t n, long long bytes) {
+    int t = (int)((bytes * 10) >> 20);
+    snprintf(out, n, "%d.%d", t / 10, t % 10);
+}
+
 bool fit_value(const char *src, int x, int scale, char *out, size_t len) {
     snprintf(out, len, "%s", src);
     int room = CONTENT_RIGHT - x;

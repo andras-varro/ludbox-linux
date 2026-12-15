@@ -76,6 +76,9 @@ void draw_usage_bar(Framebuffer *fb, int x, int y, int width, int height,
  * out; true if it had to be cut (what a page's receipt counts). */
 bool fit_value(const char *src, int x, int scale, char *out, size_t len);
 
+/* Bytes as "12.3" (MB, one decimal) for a download line; shifts only, no 64-bit divide on the A8. */
+void cp_fmt_mb(char *out, size_t n, long long bytes);
+
 /* A label at the left of the content and its value in a column at x 270
  * (150 in portrait); returns the next row's y (28 lower). */
 int draw_info_row(Framebuffer *fb, int y, const char *label,

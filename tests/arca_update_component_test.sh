@@ -38,10 +38,11 @@ printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
 chmod +x "$T/bin/"*
 printf 'UPDATE_REPO=o/r\nUPDATE_ASSET_STEM=ludbox-update\n' > "$T/conf"
 echo "Raspberry Pi 4 Model B Rev 1.5" > "$T/model"
+# shellcheck disable=SC2086  # RUN_PREFIX and TEST_SH are command words (may hold arguments), split on purpose
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="${CONF:-$T/conf}" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
-  ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" \
+  ARCA_UPDATE_FETCH="${FAKE_FETCH:-$T/bin/fetch}" ARCA_UPDATE_SIGTOOL="${FAKE_SIG:-$T/bin/sig}" ARCA_UPDATE_PUBKEY="$T/pk1" ARCA_UPDATE_PUBKEY2="$T/pk2" \
   ARCA_UPDATE_WINLAB="$T/bin/winlab" ARCA_UPDATE_WINLAB_DIR="$T/lab" ARCA_UPDATE_MODEL="$T/model" ARCA_UPDATE_TRIAL="$T/trial" \
-  ARCA_UPDATE_OS_RELEASE="$T/none" sh "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
+  ARCA_UPDATE_OS_RELEASE="$T/none" $RUN_PREFIX ${TEST_SH:-sh} "${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}" "$@"; }
 val() { sed -n "s/^$1=//p" | head -n 1; }
 st() { run component status winlab 2>/dev/null; }
 waitfor() {   # waitfor KEY VALUE: poll status up to ~20 s
@@ -120,5 +121,74 @@ run component start reset winlab >/dev/null 2>&1; waitfor message "reset done"; 
 run component start remove winlab >/dev/null 2>&1; waitfor message removed; [ ! -f "$T/instid" ] && st | grep -q '^installed=no$'; ok $? "remove: installed=no afterwards"
 run component status nothing >/dev/null 2>&1; [ $? -eq 2 ]; ok $? "unknown component: exit 2"
 
+
+# ── byte progress and cancel of a component download ──
+# The slow fetcher serves the small files at once; for the tar it writes a partial file and a progress line, then hangs (exec, so a TERM to
+# the group ends it by the default action, as the real fetcher's does: it cannot unlink its own partial file).
+cat > "$T/bin/fetchslow" <<EX
+#!/bin/sh
+case "\$1" in *.tar.gz) ;; *) cp "$T/srv/\${1##*/}" "\$2"; exit 0 ;; esac
+echo partial > "\$2"
+[ -z "\$ARCA_FETCH_PROGRESS" ] || echo "1000 4000" > "\$ARCA_FETCH_PROGRESS"
+echo started >> "$T/slowlog"
+exec sleep 30
+EX
+cat > "$T/bin/sigslow" <<EX
+#!/bin/sh
+case "\$3" in *comp-asset.tar.gz) echo checking >> "$T/siglog"; sleep 3 ;; esac
+[ "\$(cat "\$4")" = "SIGOK \$(cat "\$2")" ]
+EX
+chmod +x "$T/bin/fetchslow" "$T/bin/sigslow"
+until_() {   # until_ SECONDS TEST... : poll (0.1 s steps) until the test command succeeds
+    n=$(( $1 * 10 )); shift
+    while ! "$@" 2>/dev/null; do n=$((n-1)); [ $n -gt 0 ] || return 1; sleep 0.1 2>/dev/null || sleep 1; done
+}
+cstate_is() { st | grep -qx "state=$1"; }
+cleanup_job() { p=$(cat "$T/st/comp-winlab.lock/pid" 2>/dev/null); [ -z "$p" ] || { kill -TERM "-$p" 2>/dev/null; kill -KILL "$p" 2>/dev/null; }; rm -f "$T/slowlog" "$T/siglog"; }
+rm -rf "$T/st" "$T/w"; publish ID8; run component check winlab >/dev/null 2>&1
+# (a) status carries got=/total= while downloading, and only then
+mkdir -p "$T/st/comp-winlab.lock"; echo $$ > "$T/st/comp-winlab.lock/pid"
+printf 'state=downloading\nmessage=x\nts=1\n' > "$T/st/comp-winlab.status"; echo "1000 4000" > "$T/st/comp-winlab.progress"
+s=$(st); echo "$s" | grep -qx 'got=1000' && echo "$s" | grep -qx 'total=4000'; ok $? "component progress: status prints got= and total= while downloading"
+echo "500 -1" > "$T/st/comp-winlab.progress"
+s=$(st); echo "$s" | grep -qx 'got=500' && echo "$s" | grep -qx 'total=-1'; ok $? "component progress: an unannounced size is total=-1"
+printf 'state=verifying\nmessage=x\nts=1\n' > "$T/st/comp-winlab.status"
+! st | grep -q '^got=\|^total='; ok $? "component progress: no got=/total= once the state is not downloading (stale file ignored)"
+printf 'state=downloading\nmessage=x\nts=1\n' > "$T/st/comp-winlab.status"; rm -f "$T/st/comp-winlab.progress"
+! st | grep -q '^got=\|^total='; ok $? "component progress: no got=/total= without a progress file"
+echo "junk;rm" > "$T/st/comp-winlab.progress"
+! st | grep -q '^got=\|^total='; ok $? "component progress: a garbled progress file prints nothing"
+rm -rf "$T/st"
+# (d) cancel with nothing running
+run component cancel winlab >"$T/o" 2>&1; [ $? -eq 20 ]; ok $? "component cancel: nothing running exits 20"
+mkdir -p "$T/st/comp-winlab.lock"; echo 999999 > "$T/st/comp-winlab.lock/pid"
+run component cancel winlab >"$T/o" 2>&1; [ $? -eq 20 ]; ok $? "component cancel: a dead job's lock exits 20"
+run component cancel nothing >"$T/o" 2>&1; [ $? -eq 2 ]; ok $? "component cancel: unknown component exits 2"
+# (b) cancel during a slow download
+rm -rf "$T/st" "$T/w"; rm -f "$T/slowlog"; : > "$T/instlog"; instid_before=$(cat "$T/instid" 2>/dev/null)
+FAKE_FETCH="$T/bin/fetchslow" run component start install winlab >/dev/null 2>&1
+until_ 8 test -s "$T/slowlog"; ok $? "component cancel: the slow download is under way (control: the harness reaches it)"
+JP=$(cat "$T/st/comp-winlab.lock/pid" 2>/dev/null)
+s=$(st); echo "$s" | grep -qx 'state=downloading' && echo "$s" | grep -qx 'got=1000' && echo "$s" | grep -qx 'total=4000' && [ -f "$T/w/comp-asset.tar.gz" ]
+ok $? "component cancel: downloading, partial file and got=/total= visible"
+pg=$(ps -o pgid= -p "$JP" 2>/dev/null | tr -d ' '); [ -n "$JP" ] && [ "$pg" = "$JP" ]; ok $? "component cancel: the job is its own process group leader (pgid $pg = lock pid $JP)"
+run component cancel winlab >"$T/o" 2>&1; rc=$?; [ "$rc" -eq 0 ]; ok $? "component cancel: exits 0 during the download"
+! kill -0 "$JP" 2>/dev/null; ok $? "component cancel: the job is gone"
+s=$(st); echo "$s" | grep -qx 'state=idle' && echo "$s" | grep -qx 'message=download cancelled'; ok $? "component cancel: state=idle, message=download cancelled"
+echo "$s" | grep -qx 'latest=ID8'; ok $? "component cancel: the cached latest= is still there"
+! ls "$T/w"/comp-asset.* "$T/w"/comp-id* >/dev/null 2>&1 && [ ! -e "$T/st/comp-winlab.progress" ] && [ ! -d "$T/st/comp-winlab.lock" ]; ok $? "component cancel: partial tar, signatures, progress file and lock are gone"
+! grep -q "^install" "$T/instlog" && [ "$(cat "$T/instid" 2>/dev/null)" = "$instid_before" ]; ok $? "component cancel: the installer never ran"
+cleanup_job
+run component start install winlab >/dev/null 2>&1; until_ 20 cstate_is "done"; ok $? "component cancel: a fresh install after a cancel completes"
+# (c) cancel once the downloads are over: refused, the install is not disturbed
+publish ID9; run component check winlab >/dev/null 2>&1; rm -f "$T/siglog"
+FAKE_SIG="$T/bin/sigslow" run component start install winlab >/dev/null 2>&1
+until_ 8 test -s "$T/siglog"; cstate_is verifying; ok $? "component cancel: the job is in verifying (control)"
+JP=$(cat "$T/st/comp-winlab.lock/pid" 2>/dev/null)
+run component cancel winlab >"$T/o" 2>&1; rc=$?; [ "$rc" -eq 21 ]; ok $? "component cancel: while verifying exits 21 (too late)"
+kill -TERM "-$JP" 2>/dev/null   # a stray TERM after the downloads is ignored as well
+until_ 20 cstate_is "done"; ok $? "component cancel: the refused cancel and a stray TERM left the install to finish"
+[ "$(cat "$T/instid")" = ID9 ]; ok $? "component cancel: the verified tar was installed"
+cleanup_job
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

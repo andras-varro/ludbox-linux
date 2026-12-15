@@ -19,6 +19,7 @@ static const struct { const char *name; WlState s; const char *label; } T[] = {
 static void clear(WlStatus *out) {
     memset(out, 0, sizeof *out);
     out->percent = -1;
+    out->got = out->total = -1;
 }
 
 static void copy(char *dst, size_t cap, const char *v) {
@@ -67,6 +68,11 @@ bool wl_parse_status(const char *text, WlStatus *out) {
             char *end;
             long x = strtol(v, &end, 10);
             out->percent = (*v && *end == '\0' && x >= 0) ? (int)(x > 100 ? 100 : x) : -1;
+        } else if (strcmp(k, "got") == 0 || strcmp(k, "total") == 0) {
+            char *end;
+            long long x = strtoll(v, &end, 10);
+            long long r = (*v && *end == '\0' && x >= 0) ? x : -1;
+            if (k[0] == 'g') out->got = r; else out->total = r;
         }
     }
     if (!have) clear(out);
@@ -74,6 +80,18 @@ bool wl_parse_status(const char *text, WlStatus *out) {
 }
 
 bool wl_state_active(WlState s) { return s >= WL_DOWNLOADING && s <= WL_RESETTING; }
+
+int wl_download_percent(const WlStatus *st) {
+    if (!st || st->got < 0 || st->total <= 0) return -1;
+    long long p = st->got * 100 / st->total;
+    return p > 100 ? 100 : (int)p;
+}
+
+WlDialog wl_dialog_for(WlState s, bool cancelling) {
+    if (s == WL_DOWNLOADING) return cancelling ? WL_DLG_CANCELLING : WL_DLG_DOWNLOAD;
+    if (s == WL_VERIFYING || s == WL_INSTALLING || s == WL_REMOVING || s == WL_RESETTING) return WL_DLG_INSTALL;
+    return WL_DLG_NONE;
+}
 
 const char *wl_state_label(WlState s) {
     for (int i = 0; i < NT; i++) if (T[i].s == s) return T[i].label;

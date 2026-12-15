@@ -7,6 +7,7 @@
  *   board=supported|untested|unsupported
  *   state=idle|downloading|verifying|installing|removing|resetting|done|failed
  *   message=<one line>   percent=<0-100 or empty>
+ *   got=<bytes> total=<bytes>   (downloading only; total=-1 when the server did not announce a size)
  * An updater that predates the `component` verb prints no installed= line (or
  * exits non-zero); that is "not available", not "not installed".
  */
@@ -35,6 +36,7 @@ typedef struct {
     WlState state;               /* WL_UNKNOWN when absent or unrecognised */
     char    message[WL_MSG_MAX];
     int     percent;             /* 0..100, -1 when empty or not a number */
+    long long got, total;        /* download bytes from got=/total=, -1 each when not reported (total -1: size unannounced) */
 } WlStatus;
 
 /* Parses status text into *out (always cleared first).  Returns true only when
@@ -44,6 +46,15 @@ bool wl_parse_status(const char *text, WlStatus *out);
 
 /* True while a run is in progress (downloading .. resetting): the page polls. */
 bool wl_state_active(WlState s);
+
+/* Download progress 0..100 from got/total; -1 when either is unknown or total is not positive. */
+int wl_download_percent(const WlStatus *st);
+
+/* Which modal a component run shows: the cancellable download (or CANCELLING once
+ * CANCEL was taken), the buttonless "do not switch off" for every later state, or
+ * none.  The page is locked exactly while this is not WL_DLG_NONE. */
+typedef enum { WL_DLG_NONE, WL_DLG_DOWNLOAD, WL_DLG_CANCELLING, WL_DLG_INSTALL } WlDialog;
+WlDialog wl_dialog_for(WlState s, bool cancelling);
 
 /* Upper-case label for the page; "" for idle, done and unknown. */
 const char *wl_state_label(WlState s);

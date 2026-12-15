@@ -106,6 +106,14 @@ setstate() {   # setstate STATE [MESSAGE] [extra key=value...]
         for kv in "$@"; do echo "$kv"; done
     } > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
 }
+# The last check's result (available=, latest=) lives only in the status file, and setstate rewrites that file. A download starting or being
+# cancelled must not erase it (the Update page would read NOT CHECKED after a Cancel), so those states pass it on: CK_AV/CK_LATEST are
+# read once by ck_load, and ck_setstate is setstate with them appended. done, rebooting and failed deliberately do not carry them.
+CK_AV=""; CK_LATEST=""
+ck_load() { CK_AV=$(sed -n 's/^available=//p' "$STATUS" 2>/dev/null | head -n 1); CK_LATEST=$(sed -n 's/^latest=//p' "$STATUS" 2>/dev/null | head -n 1); }
+ck_setstate() {   # ck_setstate STATE MESSAGE
+    setstate "$1" "$2" ${CK_AV:+"available=$CK_AV"} ${CK_LATEST:+"latest=$CK_LATEST"}
+}
 
 fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2" "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2"; exit "${2:-1}"; }
 
@@ -205,7 +213,7 @@ cmd_start() {
         if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "arca-update: already running (pid $p)" >&2; exit 4; fi
         rm -rf "$STATE_DIR/lock"            # a dead run's lock
     fi
-    setstate downloading "starting"
+    ck_load; ck_setstate downloading "starting"
     ( nohup setsid "$0" run ${FROM:+--from "$FROM"} ${FORCE:+--force} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
     echo started
 }
@@ -759,8 +767,9 @@ cmd_run() {
 
     # `cancel` sends TERM to this run's process group while the state is downloading. The fetcher dies by the default action and so
     # cannot unlink its partial file: the trap does. It is ignored again below, before verify, so a late TERM cannot interrupt an install.
-    trap 'rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"; rm -rf "$WORK/stage"; setstate idle "download cancelled"; exit 1' TERM INT
-    setstate downloading "fetching $ASSET"
+    ck_load   # the last check's available=/latest= are carried through the downloading states and a cancel
+    trap 'rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"; rm -rf "$WORK/stage"; ck_setstate idle "download cancelled"; exit 1' TERM INT
+    ck_setstate downloading "fetching $ASSET"
     fetch_to "$ASSET.sig" "$WORK/asset.sig" 1
     if [ -z "$FORCE" ] && [ -f "$TRIAL/bad-release" ] && cmp -s "$TRIAL/bad-release" "$WORK/asset.sig"; then
         fail "refused: this release was reverted on this unit (use --force to install it anyway)" 11
@@ -888,7 +897,8 @@ EOP
 }
 
 # ── optional components (Wine Cellar and later ones) ────────────────────────────────────────────────────────────
-#   arca-update component status NAME                       key=value lines (installed id latest update board state message percent); never blocks
+#   arca-update component status NAME                       key=value lines (installed id latest update board state message percent; got total while downloading); never blocks
+#   arca-update component cancel NAME                       stop a component download (exit 0 cancelled, 20 nothing running, 21 too late)
 #   arca-update component start install|remove|reset NAME [--from DIR]   detached; poll `component status`. install over an installed one = update
 #   arca-update component check NAME                        fetch + verify the small id file now, print latest=<id>
 # `component run ...` is what `start` detaches; `component refresh NAME` is the detached id refresh `status` spawns when its cache is stale.
@@ -896,7 +906,7 @@ EOP
 # signatures and keys as a system update. The id file lets `status` say latest=/update= without the big download; an install downloads
 # the tar only when the id differs from the installed one (--from always installs). The installer is the component's own command
 # (`<cmd> install <tar> --lab DIR | remove | reset | status`), which prints key=value tokens (installed=, id=) on `status`.
-# State is separate from the system update: $STATE_DIR/comp-NAME.{status,lock,log,latest,tried}. No percent: arca_fetch reports none.
+# State is separate from the system update: $STATE_DIR/comp-NAME.{status,lock,log,latest,tried,progress}. Byte progress: `component status NAME` prints got=/total= while downloading (the .progress file, as for the system update); `component cancel NAME` stops a download (exit 0 / 20 nothing running / 21 too late).
 # One line per component here; board rules are functions that print supported|untested|unsupported.
 COMP_MODEL="${ARCA_UPDATE_MODEL:-/proc/device-tree/model}"   # test hook: a file holding the board model string
 COMP_STALE="${ARCA_UPDATE_COMP_STALE:-3600}"                 # seconds between background refreshes of the id
@@ -987,6 +997,31 @@ cmd_comp_status() {
     esac
     echo "installed=$CI_INST"; echo "id=$CI_ID"; echo "latest=$latest"; echo "update=$upd"; echo "board=$bd"
     echo "state=$st"; echo "message=$msg"; echo "percent="
+    if [ "$st" = downloading ] && [ -r "$STATE_DIR/comp-$CNAME.progress" ]; then
+        read -r pg pt < "$STATE_DIR/comp-$CNAME.progress" 2>/dev/null
+        case "$pg$pt" in ""|*[!0-9-]*) ;; *) echo "got=$pg"; echo "total=$pt" ;; esac
+    fi
+}
+# cmd_comp_cancel: the component twin of cmd_cancel. The job is a session leader (cmd_comp_start launches it through setsid, so the pid in the
+# lock is also its process group id): TERM goes to the group, the job's trap (cmd_comp_run) deletes the partial files and records state=idle.
+# Exit 0 cancelled, 20 nothing is running, 21 too late (verify and install are never interrupted).
+cmd_comp_cancel() {
+    p=$(cat "$CLOCK/pid" 2>/dev/null)
+    if [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then echo "arca-update: nothing is running" >&2; exit 20; fi
+    if [ "$(sed -n 's/^state=//p' "$CSTATUS" 2>/dev/null | tail -n 1)" != downloading ]; then
+        echo "arca-update: too late to cancel (the download is over)" >&2; exit 21
+    fi
+    kill -TERM "-$p" 2>/dev/null || kill -TERM "$p" 2>/dev/null
+    n=0
+    while kill -0 "$p" 2>/dev/null; do
+        if [ "$(sed -n 's/^state=//p' "$CSTATUS" 2>/dev/null | tail -n 1)" != downloading ]; then
+            echo "arca-update: too late to cancel (the download is over)" >&2; exit 21
+        fi
+        n=$((n+1)); [ $n -le 50 ] || { echo "arca-update: the job did not stop within 5 s" >&2; exit 21; }
+        sleep 0.1 2>/dev/null || sleep 1
+    done
+    if [ "$(sed -n 's/^state=//p' "$CSTATUS" 2>/dev/null | tail -n 1)" = idle ]; then echo cancelled; exit 0; fi
+    echo "arca-update: the job ended before the cancel took effect" >&2; exit 21
 }
 cmd_comp_start() {   # cmd_comp_start VERB
     mkdir -p "$STATE_DIR"
@@ -1003,7 +1038,7 @@ cmd_comp_run() {   # cmd_comp_run VERB
     mkdir -p "$STATE_DIR" "$WORK"
     mkdir "$CLOCK" 2>/dev/null || { echo "arca-update: locked" >&2; exit 4; }
     echo $$ > "$CLOCK/pid"
-    trap 'rm -rf "$CLOCK"' EXIT
+    trap 'rm -rf "$CLOCK"; rm -f "$STATE_DIR/comp-$CNAME.progress" "$STATE_DIR/comp-$CNAME.progress.tmp"' EXIT
     STATUS="$CSTATUS"
     if comp_alive "$STATE_DIR/lock" || trial_active; then fail "a system update is running or its trial is pending: finish that first" 10; fi
     [ "$($C_BOARD)" != unsupported ] || fail "this board is not supported" 7
@@ -1015,6 +1050,11 @@ cmd_comp_run() {   # cmd_comp_run VERB
         *) fail "unknown verb $verb" 2 ;;
     esac
     comp_installed
+    # `component cancel` sends TERM to this job's process group while the state is downloading; the fetcher dies by the default action and
+    # cannot unlink its partial file, so the trap does. Ignored again below, before verify. The component's latest id is its own file
+    # ($STATE_DIR/comp-NAME.latest), not a status key, so a cancel leaves it as it was.
+    trap 'rm -f "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2" "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2" "$STATE_DIR/comp-$CNAME.progress" "$STATE_DIR/comp-$CNAME.progress.tmp"; setstate idle "download cancelled"; exit 1' TERM INT
+    rm -f "$STATE_DIR/comp-$CNAME.progress" "$STATE_DIR/comp-$CNAME.progress.tmp"
     setstate downloading "fetching $C_ASSET"
     if [ -z "$SRC_DIR" ]; then
         comp_fetch_id
@@ -1022,8 +1062,12 @@ cmd_comp_run() {   # cmd_comp_run VERB
         if [ "$CI_INST" = yes ] && [ "$CI_ID" = "$nid" ]; then setstate "done" "already the latest version"; return; fi
     fi
     fetch_to "$C_ASSET.tar.gz.sig" "$WORK/comp-asset.sig" 1
+    ARCA_FETCH_PROGRESS="$STATE_DIR/comp-$CNAME.progress"; export ARCA_FETCH_PROGRESS
     fetch_to "$C_ASSET.tar.gz" "$WORK/comp-asset.tar.gz" "$C_MINMB"
+    unset ARCA_FETCH_PROGRESS
+    rm -f "$STATE_DIR/comp-$CNAME.progress" "$STATE_DIR/comp-$CNAME.progress.tmp"
     fetch_to "$C_ASSET.tar.gz.sig2" "$WORK/comp-asset.sig2" 1
+    trap '' TERM INT
     setstate verifying "checking the signature"
     if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig2"; }; then
         rm -f "$WORK/comp-asset.tar.gz"; fail "signature refused (Ed25519 and ML-DSA-65 must both verify): nothing was installed" 5
@@ -1036,9 +1080,9 @@ cmd_comp_run() {   # cmd_comp_run VERB
 cmd_component() {
     sub="${1:-}"; [ $# -gt 0 ] && shift
     case "$sub" in
-        status|check|refresh) cname="${1:-}"; [ $# -gt 0 ] && shift ;;
+        status|check|refresh|cancel) cname="${1:-}"; [ $# -gt 0 ] && shift ;;
         start|run) verb="${1:-}"; cname="${2:-}"; if [ $# -gt 1 ]; then shift 2; else shift $#; fi ;;
-        *) echo "usage: arca-update component status|check|refresh NAME | start|run install|remove|reset NAME [--from DIR]" >&2; exit 2 ;;
+        *) echo "usage: arca-update component status|check|refresh|cancel NAME | start|run install|remove|reset NAME [--from DIR]" >&2; exit 2 ;;
     esac
     [ -n "$cname" ] || { echo "arca-update: component name missing" >&2; exit 2; }
     while [ $# -gt 0 ]; do
@@ -1053,6 +1097,7 @@ cmd_component() {
         status) cmd_comp_status ;;
         check) mkdir -p "$STATE_DIR" "$WORK"; STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; comp_fetch_id; rm -f "$STATUS"; date +%s > "$STATE_DIR/comp-$CNAME.tried"; echo "latest=$(cat "$STATE_DIR/comp-$CNAME.latest")" ;;
         refresh) comp_refresh ;;
+        cancel) cmd_comp_cancel ;;
         start) cmd_comp_start "$verb" ;;
         run) cmd_comp_run "$verb" ;;
     esac
@@ -1088,5 +1133,5 @@ case "$CMD" in
     keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | cancel | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component ..." >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | cancel | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component status|check|refresh|cancel|start|run ..." >&2; exit 2 ;;
 esac
