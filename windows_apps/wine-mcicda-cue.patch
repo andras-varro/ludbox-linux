@@ -1,0 +1,698 @@
+diff --git a/dlls/mcicda/mcicda.c b/dlls/mcicda/mcicda.c
+--- a/dlls/mcicda/mcicda.c
++++ b/dlls/mcicda/mcicda.c
+@@ -22,6 +22,7 @@
+ 
+ #include <stdarg.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ 
+ #define WIN32_NO_STATUS
+@@ -52,6 +53,8 @@
+ /* Must be >= 2 */
+ #define CDDA_FRAG_COUNT  (3)
+ 
++struct cue;
++
+ typedef struct {
+     UINT		wDevID;
+     int     		nUseCount;          /* Incremented for each shared open */
+@@ -68,6 +71,11 @@
+ 
+     IDirectSound *dsObj;
+     IDirectSoundBuffer *dsBuf;
++    DWORD wrpos, nwrites;   /* where MCICDA_playLoop writes next in dsBuf, and how often it has */
++
++    /* The following are used for a drive with a cue sheet only */
++    struct cue *cue;
++    DWORD cue_from, cue_last;   /* disc sector where playing began, and the frame last played */
+ 
+     CRITICAL_SECTION cs;
+ } WINE_MCICDAUDIO;
+@@ -77,10 +85,472 @@
+ typedef HRESULT(WINAPI*LPDIRECTSOUNDCREATE)(LPCGUID,LPDIRECTSOUND*,LPUNKNOWN);
+ static LPDIRECTSOUNDCREATE pDirectSoundCreate;
+ 
+-static BOOL device_io(HANDLE dev, DWORD code, void *inbuffer, DWORD insize, void *outbuffer, DWORD outsize, DWORD *retsize, OVERLAPPED *overlapped)
++/*-----------------------------------------------------------------------*/
++/* Cue sheet support.
++ *
++ * A drive whose disc is a .bin/.cue image has no CD ioctls, so the launcher makes
++ * Z:\tmp\wincd\<letter>.cue a link to the cue sheet. If that file exists, the TOC, the
++ * position and the audio sectors come from the cue sheet and its .bin files.
++ */
++
++#define CUE_MAX_FILES    100
++#define CUE_MAX_EXTENTS  200
++#define CUE_MAX_TRACKS   99
++
++struct cue_file
++{
++    HANDLE h;
++    ULONGLONG size;     /* bytes */
++    DWORD secsize;      /* bytes per sector, from its first track */
++    DWORD nsect;
++};
++
++/* sectors [fstart, fstart + len) of a file lie at disc sectors [lba, lba + len) */
++struct cue_extent
++{
++    DWORD lba, fstart, len;
++    int file;
++};
++
++struct cue_track
++{
++    DWORD lba;
++    BYTE number, control;
++    BOOL indexed;
++};
++
++struct cue
++{
++    struct cue_file files[CUE_MAX_FILES];
++    struct cue_extent extents[CUE_MAX_EXTENTS];
++    struct cue_track tracks[CUE_MAX_TRACKS];
++    int nfiles, nextents, ntracks;
++    DWORD leadout;
++    WCHAR *dirs[2];     /* where the .bin files are looked for */
++};
++
++static BOOL cue_open_file(struct cue *cue, int idx, const char *name);
++
++/* CUE-PARSER-BEGIN */
++static char *cue_skip(char *p)
++{
++    while (*p == ' ' || *p == '\t') p++;
++    return p;
++}
++
++static BOOL cue_word(char **pp, char *out, unsigned int size)
++{
++    char *p = cue_skip(*pp);
++    BOOL quoted = (*p == '"');
++    unsigned int n = 0;
++
++    if (quoted) p++;
++    if (!*p) return FALSE;
++    while (*p && (quoted ? *p != '"' : (*p != ' ' && *p != '\t')))
++    {
++        if (n + 1 < size) out[n++] = *p;
++        p++;
++    }
++    if (quoted && *p == '"') p++;
++    out[n] = 0;
++    *pp = p;
++    return TRUE;
++}
++
++static BOOL cue_parse_msf(const char *s, DWORD *frames)
++{
++    DWORD v[3] = { 0, 0, 0 };
++    int i;
++
++    for (i = 0; i < 3; i++)
++    {
++        if (*s < '0' || *s > '9') return FALSE;
++        while (*s >= '0' && *s <= '9') v[i] = v[i] * 10 + *s++ - '0';
++        if (i < 2 && *s++ != ':') return FALSE;
++    }
++    *frames = (v[0] * 60 + v[1]) * 75 + v[2];
++    return TRUE;
++}
++
++static BOOL cue_parse(struct cue *cue, char *text)
++{
++    struct cue_extent *ext = NULL;   /* the extent the current file's next sectors extend */
++    struct cue_track *trk = NULL;
++    int cf = -1, nn;
++    DWORD gap = 0, f, disc_len = 0;
++    char *line, *next, kw[16], arg[300], arg2[32];
++
++    for (line = text; line && *line; line = next)
++    {
++        char *p, *e;
++
++        if ((next = strchr(line, '\n'))) *next++ = 0;
++        if ((e = strchr(line, '\r'))) *e = 0;
++        p = line;
++        if (!cue_word(&p, kw, sizeof(kw))) continue;
++
++        if (!_stricmp(kw, "FILE"))
++        {
++            if (ext) ext->len = cue->files[ext->file].nsect - ext->fstart;
++            if (ext) disc_len = ext->lba + ext->len;
++            ext = NULL;
++            if (cue->nfiles == CUE_MAX_FILES || !cue_word(&p, arg, sizeof(arg))) return FALSE;
++            cf = cue->nfiles++;
++            if (!cue_open_file(cue, cf, arg)) return FALSE;
++        }
++        else if (!_stricmp(kw, "TRACK"))
++        {
++            DWORD secsize = 2352;
++
++            if (cf < 0 || cue->ntracks == CUE_MAX_TRACKS) return FALSE;
++            if (!cue_word(&p, arg, sizeof(arg)) || !cue_word(&p, arg2, sizeof(arg2))) return FALSE;
++            nn = atoi(arg);
++            trk = &cue->tracks[cue->ntracks++];
++            if (nn != (cue->ntracks == 1 ? 1 : trk[-1].number + 1) || nn > 99) return FALSE;
++            trk->number = nn;
++            trk->control = _stricmp(arg2, "AUDIO") ? 4 : 0;
++            trk->indexed = FALSE;
++            if (trk->control && strchr(arg2, '/')) secsize = atoi(strchr(arg2, '/') + 1);
++            if (secsize < 2048 || secsize > 2448) return FALSE;
++            if (!cue->files[cf].secsize)
++            {
++                if (cue->nextents == CUE_MAX_EXTENTS) return FALSE;
++                cue->files[cf].secsize = secsize;
++                cue->files[cf].nsect = cue->files[cf].size / secsize;
++                ext = &cue->extents[cue->nextents++];
++                ext->lba = disc_len;
++                ext->fstart = ext->len = 0;
++                ext->file = cf;
++            }
++        }
++        else if (!_stricmp(kw, "PREGAP") || !_stricmp(kw, "POSTGAP"))
++        {
++            if (!cue_word(&p, arg, sizeof(arg)) || !cue_parse_msf(arg, &f)) return FALSE;
++            gap += f;
++        }
++        else if (!_stricmp(kw, "INDEX"))
++        {
++            if (!trk || !ext) return FALSE;
++            if (!cue_word(&p, arg2, sizeof(arg2)) || !cue_word(&p, arg, sizeof(arg))) return FALSE;
++            nn = atoi(arg2);
++            if (!cue_parse_msf(arg, &f) || f < ext->fstart) return FALSE;
++            if (!trk->indexed)
++            {
++                trk->indexed = TRUE;
++                if (gap)
++                {
++                    /* sectors that are on the disc but not in the file */
++                    if (ext->fstart == f) ext->lba += gap;
++                    else
++                    {
++                        struct cue_extent *prev = ext;
++
++                        if (cue->nextents == CUE_MAX_EXTENTS) return FALSE;
++                        prev->len = f - prev->fstart;
++                        ext = &cue->extents[cue->nextents++];
++                        ext->lba = prev->lba + prev->len + gap;
++                        ext->fstart = f;
++                        ext->len = 0;
++                        ext->file = cf;
++                    }
++                    gap = 0;
++                }
++            }
++            if (nn == 1) trk->lba = ext->lba + (f - ext->fstart);
++        }
++    }
++    if (ext)
++    {
++        ext->len = cue->files[ext->file].nsect - ext->fstart;
++        cue->leadout = ext->lba + ext->len;
++    }
++    if (!cue->ntracks || !ext) return FALSE;
++    for (nn = 0; nn < cue->ntracks; nn++)
++    {
++        /* a track without INDEX 01 has no start */
++        if (!cue->tracks[nn].indexed) return FALSE;
++        if (nn && cue->tracks[nn].lba <= cue->tracks[nn - 1].lba) return FALSE;
++    }
++    return cue->tracks[cue->ntracks - 1].lba < cue->leadout;
++}
++
++/* The file and the byte offset that hold disc sector lba, and how many sectors in a row
++ * (at most max) follow in the same file. FALSE for sectors that are in no file. */
++static BOOL cue_locate(const struct cue *cue, DWORD lba, DWORD max, int *file, ULONGLONG *offset, DWORD *run)
++{
++    int i;
++
++    for (i = cue->nextents - 1; i >= 0; i--)
++    {
++        const struct cue_extent *e = &cue->extents[i];
++
++        if (lba < e->lba) continue;
++        if (lba - e->lba >= e->len) return FALSE;
++        *file = e->file;
++        *offset = (ULONGLONG)(e->fstart + lba - e->lba) * cue->files[e->file].secsize;
++        *run = min(max, e->lba + e->len - lba);
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/* The track (index into cue->tracks) that holds disc sector lba, -1 beyond the lead-out. */
++static int cue_track_of(const struct cue *cue, DWORD lba)
++{
++    int i;
++
++    if (lba >= cue->leadout) return -1;
++    for (i = cue->ntracks - 1; i > 0; i--)
++        if (cue->tracks[i].lba <= lba) break;
++    return i;
++}
++/* CUE-PARSER-END */
++
++static BOOL cue_open_file(struct cue *cue, int idx, const char *name)
++{
++    WCHAR wname[300], path[2 * MAX_PATH];
++    LARGE_INTEGER size;
++    HANDLE h = INVALID_HANDLE_VALUE;
++    int i, len;
++
++    len = MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, ARRAY_SIZE(wname));
++    if (!len) return FALSE;
++    for (i = 0; i < len; i++) if (wname[i] == '/') wname[i] = '\\';
++
++    /* Wine looks names up without regard to case, so X.BIN finds x.bin */
++    for (i = 0; i < 2 && h == INVALID_HANDLE_VALUE; i++)
++    {
++        if (!cue->dirs[i] || lstrlenW(cue->dirs[i]) + len >= ARRAY_SIZE(path)) continue;
++        lstrcpyW(path, cue->dirs[i]);
++        lstrcatW(path, wname);
++        h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
++                        FILE_FLAG_RANDOM_ACCESS, 0);
++    }
++    if (h == INVALID_HANDLE_VALUE) return FALSE;
++    if (!GetFileSizeEx(h, &size))
++    {
++        CloseHandle(h);
++        return FALSE;
++    }
++    cue->files[idx].h = h;
++    cue->files[idx].size = size.QuadPart;
++    return TRUE;
++}
++
++static void cue_close(struct cue *cue)
++{
++    int i;
++
++    if (!cue) return;
++    for (i = 0; i < cue->nfiles; i++)
++        if (cue->files[i].h) CloseHandle(cue->files[i].h);
++    for (i = 0; i < 2; i++) HeapFree(GetProcessHeap(), 0, cue->dirs[i]);
++    HeapFree(GetProcessHeap(), 0, cue);
++}
++
++/* The directory part (with the trailing backslash) of path, as a heap string. */
++static WCHAR *cue_dirname(const WCHAR *path)
++{
++    const WCHAR *p = wcsrchr(path, '\\');
++    WCHAR *ret;
++    SIZE_T len;
++
++    if (!p) return NULL;
++    len = p + 1 - path;
++    if (!(ret = HeapAlloc(GetProcessHeap(), 0, (len + 1) * sizeof(WCHAR)))) return NULL;
++    memcpy(ret, path, len * sizeof(WCHAR));
++    ret[len] = 0;
++    return ret;
++}
++
++/* The cue sheet of drive letter, or NULL if the drive has none. */
++static struct cue *cue_open(WCHAR drive)
++{
++    WCHAR path[] = L"Z:\\tmp\\wincd\\x.cue", final[MAX_PATH + 8];
++    HANDLE h;
++    struct cue *cue;
++    char *text;
++    DWORD size, got = 0;
++    BOOL ok = FALSE;
++
++    path[13] = tolower(drive);
++    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0);
++    if (h == INVALID_HANDLE_VALUE) return NULL;
++    size = GetFileSize(h, NULL);
++    cue = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*cue));
++    text = HeapAlloc(GetProcessHeap(), 0, size + 1);
++    if (cue && text && size && size <= 1024 * 1024 && ReadFile(h, text, size, &got, NULL) && got == size)
++    {
++        text[size] = 0;
++        if (text[0] == '\xef' && text[1] == '\xbb' && text[2] == '\xbf') memmove(text, text + 3, size - 2);
++        /* the .bin files lie next to the sheet itself, which the path may only link to */
++        cue->dirs[0] = cue_dirname(path);
++        if (GetFinalPathNameByHandleW(h, final, ARRAY_SIZE(final), VOLUME_NAME_DOS) &&
++            !wcsncmp(final, L"\\\\?\\", 4))
++            cue->dirs[1] = cue_dirname(final + 4);
++        ok = cue_parse(cue, text);
++        TRACE("cue %s: %d tracks, lead-out %lu\n", debugstr_w(path), cue->ntracks, cue->leadout);
++    }
++    CloseHandle(h);
++    HeapFree(GetProcessHeap(), 0, text);
++    if (!ok) cue_close(cue);
++    return ok ? cue : NULL;
++}
++
++static void cue_addr(BYTE *a, DWORD frame)
++{
++    a[0] = 0;
++    a[1] = frame / CDFRAMES_PERMIN;
++    a[2] = (frame / CDFRAMES_PERSEC) % 60;
++    a[3] = frame % CDFRAMES_PERSEC;
++}
++
++/* Fills buf with count sectors of 2352 bytes from disc sector lba; sectors that are in no file are zero. */
++static void cue_read(struct cue *cue, DWORD lba, DWORD count, BYTE *buf)
++{
++    memset(buf, 0, count * RAW_SECTOR_SIZE);
++    while (count)
++    {
++        ULONGLONG offset;
++        DWORD run, br;
++        int file;
++        LARGE_INTEGER pos;
++
++        if (!cue_locate(cue, lba, count, &file, &offset, &run))
++        {
++            lba++, count--, buf += RAW_SECTOR_SIZE;
++            continue;
++        }
++        if (cue->files[file].secsize == RAW_SECTOR_SIZE) run = min(run, 64);
++        else run = 1;
++        pos.QuadPart = offset;
++        if (SetFilePointerEx(cue->files[file].h, pos, NULL, FILE_BEGIN))
++            ReadFile(cue->files[file].h, buf, run * min(cue->files[file].secsize, RAW_SECTOR_SIZE), &br, NULL);
++        else br = 0;
++        TRACE("lba %lu x %lu from file %d offset %I64u\n", lba, run, file, offset);
++        lba += run, count -= run, buf += run * RAW_SECTOR_SIZE;
++    }
++}
++
++/* The disc frame (with the 150 frame lead-in offset) that is playing now, or was last. */
++static DWORD cue_current_frame(WINE_MCICDAUDIO *wmcda)
++{
++    DWORD cur, unplayed, back, lba;
++    DSBCAPS caps;
++
++    if (wmcda->hThread && wmcda->dsBuf)
++    {
++        caps.dwSize = sizeof(caps);
++        if (SUCCEEDED(IDirectSoundBuffer_GetCaps(wmcda->dsBuf, &caps)) &&
++            SUCCEEDED(IDirectSoundBuffer_GetCurrentPosition(wmcda->dsBuf, &cur, NULL)))
++        {
++            /* wmcda->start is the next sector the loop reads, the sectors it wrote and the
++             * play cursor has not reached yet are what lies between them */
++            EnterCriticalSection(&wmcda->cs);
++            unplayed = (wmcda->wrpos + caps.dwBufferBytes - cur) % caps.dwBufferBytes;
++            if (!unplayed && !wmcda->nwrites) unplayed = caps.dwBufferBytes;
++            back = unplayed / RAW_SECTOR_SIZE;
++            lba = wmcda->start > wmcda->cue_from + back ? wmcda->start - back : wmcda->cue_from;
++            LeaveCriticalSection(&wmcda->cs);
++            wmcda->cue_last = lba + 150;
++        }
++    }
++    return wmcda->cue_last;
++}
++
++/* The ioctls of a drive with a cue sheet. FALSE if the real device is to handle the code. */
++static BOOL cue_ioctl(WINE_MCICDAUDIO *wmcda, DWORD code, void *in, DWORD insize,
++                      void *out, DWORD outsize, DWORD *retsize, BOOL *ret)
++{
++    struct cue *cue = wmcda->cue;
++    int i;
++
++    *retsize = 0;
++    *ret = TRUE;
++    switch (code)
++    {
++    case IOCTL_CDROM_READ_TOC:
++    {
++        CDROM_TOC *toc = out;
++
++        if (outsize < sizeof(*toc)) break;
++        memset(toc, 0, sizeof(*toc));
++        toc->FirstTrack = cue->tracks[0].number;
++        toc->LastTrack = cue->tracks[cue->ntracks - 1].number;
++        toc->Length[0] = ((2 + 8 * (cue->ntracks + 1)) >> 8) & 0xff;
++        toc->Length[1] = (2 + 8 * (cue->ntracks + 1)) & 0xff;
++        for (i = 0; i <= cue->ntracks; i++)
++        {
++            toc->TrackData[i].Control = i < cue->ntracks ? cue->tracks[i].control : 0;
++            toc->TrackData[i].Adr = 1;
++            toc->TrackData[i].TrackNumber = i < cue->ntracks ? cue->tracks[i].number : 0xaa;
++            cue_addr(toc->TrackData[i].Address, (i < cue->ntracks ? cue->tracks[i].lba : cue->leadout) + 150);
++        }
++        *retsize = sizeof(*toc);
++        return TRUE;
++    }
++    case IOCTL_CDROM_READ_Q_CHANNEL:
++    {
++        SUB_Q_CHANNEL_DATA *data = out;
++        DWORD frame, status;
++        int t;
++
++        if (outsize < sizeof(*data)) break;
++        frame = cue_current_frame(wmcda);
++        t = cue_track_of(cue, frame - 150);
++        memset(data, 0, sizeof(*data));
++        data->CurrentPosition.Header.AudioStatus = AUDIO_STATUS_NO_STATUS;
++        if (wmcda->hThread && wmcda->dsBuf)
++        {
++            if (WaitForSingleObject(wmcda->stopEvent, 0) == WAIT_OBJECT_0)
++                data->CurrentPosition.Header.AudioStatus = AUDIO_STATUS_PLAY_COMPLETE;
++            else if (SUCCEEDED(IDirectSoundBuffer_GetStatus(wmcda->dsBuf, &status)))
++                data->CurrentPosition.Header.AudioStatus =
++                    (status & DSBSTATUS_PLAYING) ? AUDIO_STATUS_IN_PROGRESS : AUDIO_STATUS_PAUSED;
++        }
++        data->CurrentPosition.FormatCode = IOCTL_CDROM_CURRENT_POSITION;
++        data->CurrentPosition.Control = t < 0 ? 0 : cue->tracks[t].control;
++        data->CurrentPosition.ADR = 1;
++        data->CurrentPosition.TrackNumber = t < 0 ? 0xaa : cue->tracks[t].number;
++        data->CurrentPosition.IndexNumber = 1;
++        cue_addr(data->CurrentPosition.AbsoluteAddress, frame);
++        cue_addr(data->CurrentPosition.TrackRelativeAddress,
++                 t < 0 ? 0 : frame - 150 - cue->tracks[t].lba);
++        *retsize = sizeof(*data);
++        return TRUE;
++    }
++    case IOCTL_CDROM_RAW_READ:
++    {
++        RAW_READ_INFO *info = in;
++
++        if (insize < sizeof(*info) || info->TrackMode != CDDA ||
++            outsize < info->SectorCount * RAW_SECTOR_SIZE) break;
++        cue_read(cue, info->DiskOffset.QuadPart >> 11, info->SectorCount, out);
++        *retsize = info->SectorCount * RAW_SECTOR_SIZE;
++        return TRUE;
++    }
++    /* nothing to do: playing is done by reading, see MCICDA_playLoop */
++    case IOCTL_CDROM_SEEK_AUDIO_MSF:
++    case IOCTL_CDROM_STOP_AUDIO:
++    case IOCTL_CDROM_PAUSE_AUDIO:
++    case IOCTL_CDROM_RESUME_AUDIO:
++        return TRUE;
++    case IOCTL_CDROM_PLAY_AUDIO_MSF:
++        SetLastError(ERROR_NOT_SUPPORTED);
++        *ret = FALSE;
++        return TRUE;
++    }
++    return FALSE;
++}
++
++static BOOL device_io(WINE_MCICDAUDIO *wmcda, DWORD code, void *inbuffer, DWORD insize, void *outbuffer, DWORD outsize, DWORD *retsize, OVERLAPPED *overlapped)
+ {
+     const char *str;
+-    BOOL ret = DeviceIoControl(dev, code, inbuffer, insize, outbuffer, outsize, retsize, overlapped);
++    HANDLE dev = wmcda->handle;
++    BOOL ret;
++
++    if (!wmcda->cue || !cue_ioctl(wmcda, code, inbuffer, insize, outbuffer, outsize, retsize, &ret))
++        ret = DeviceIoControl(dev, code, inbuffer, insize, outbuffer, outsize, retsize, overlapped);
+ 
+ #define XX(x) case (x): str = #x; break
+     switch (code)
+@@ -144,7 +614,7 @@
+ 
+         if (SUCCEEDED(hr)) {
+             if (rdInfo.SectorCount > 0) {
+-                if (!device_io(wmcda->handle, IOCTL_CDROM_RAW_READ, &rdInfo, sizeof(rdInfo), cdData, lockLen, &br, NULL))
++                if (!device_io(wmcda, IOCTL_CDROM_RAW_READ, &rdInfo, sizeof(rdInfo), cdData, lockLen, &br, NULL))
+                     WARN("CD read failed at sector %ld: 0x%lx\n", wmcda->start, GetLastError());
+             }
+             if (rdInfo.SectorCount*RAW_SECTOR_SIZE < lockLen) {
+@@ -157,6 +627,8 @@
+ 
+         lastPos += fragLen;
+         lastPos %= caps.dwBufferBytes;
++        wmcda->wrpos = lastPos;
++        wmcda->nwrites++;
+         wmcda->start += rdInfo.SectorCount;
+ 
+         LeaveCriticalSection(&wmcda->cs);
+@@ -255,7 +727,7 @@
+  */
+ static BOOL MCICDA_ReadTOC(WINE_MCICDAUDIO* wmcda, CDROM_TOC *toc, DWORD *br)
+ {
+-    if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0, toc, sizeof(*toc), br, NULL)) {
++    if (!device_io(wmcda, IOCTL_CDROM_READ_TOC, NULL, 0, toc, sizeof(*toc), br, NULL)) {
+         WARN("error reading TOC !\n");
+         return FALSE;
+     }
+@@ -289,7 +761,7 @@
+                 mode = MCI_MODE_PLAY;
+         }
+     }
+-    else if (!device_io(wmcda->handle, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
++    else if (!device_io(wmcda, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
+                               &data, sizeof(data), &br, NULL)) {
+         if (GetLastError() == ERROR_NOT_READY) mode = MCI_MODE_OPEN;
+     } else {
+@@ -352,7 +824,7 @@
+     case MCI_FORMAT_TMSF:
+     default: /* unknown format ! force TMSF ! ... */
+ 	wTrack = MCI_TMSF_TRACK(dwTime);
+-        if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
++        if (!device_io(wmcda, IOCTL_CDROM_READ_TOC, NULL, 0,
+                              &toc, sizeof(toc), &br, NULL))
+             return 0;
+         if (wTrack < toc.FirstTrack || wTrack > toc.LastTrack)
+@@ -403,7 +875,7 @@
+ 	break;
+     case MCI_FORMAT_TMSF:
+     default:	/* unknown format ! force TMSF ! ... */
+-        if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
++        if (!device_io(wmcda, IOCTL_CDROM_READ_TOC, NULL, 0,
+                              &toc, sizeof(toc), &br, NULL))
+             return 0;
+ 	if (dwFrame < FRAME_OF_TOC(toc, toc.FirstTrack) ||
+@@ -514,6 +986,11 @@
+         ret = MCIERR_MUST_USE_SHAREABLE;
+         goto the_error;
+     }
++    if (!wmcda->cue)
++    {
++        wmcda->cue = cue_open(drive);
++        wmcda->cue_last = 150;
++    }
+ 
+     if (dwFlags & MCI_NOTIFY) {
+ 	mciDriverNotify(HWND_32(LOWORD(lpOpenParms->dwCallback)),
+@@ -541,6 +1018,8 @@
+ 
+     if (--wmcda->nUseCount == 0) {
+ 	CloseHandle(wmcda->handle);
++        cue_close(wmcda->cue);
++        wmcda->cue = NULL;
+     }
+     if ((dwParam & MCI_NOTIFY) && lpParms)
+ 	MCICDA_Notify(lpParms->dwCallback, wmcda, MCI_NOTIFY_SUCCESSFUL);
+@@ -673,7 +1152,7 @@
+         CDROM_TOC   toc;
+         DWORD       br;
+ 
+-        if (!device_io(wmcda->handle, IOCTL_CDROM_READ_TOC, NULL, 0,
++        if (!device_io(wmcda, IOCTL_CDROM_READ_TOC, NULL, 0,
+                              &toc, sizeof(toc), &br, NULL)) {
+ 	    return MCICDA_GetError(wmcda);
+ 	}
+@@ -720,7 +1199,7 @@
+ 	switch (lpParms->dwItem) {
+ 	case MCI_STATUS_CURRENT_TRACK:
+             fmt.Format = IOCTL_CDROM_CURRENT_POSITION;
+-            if (!device_io(wmcda->handle, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
++            if (!device_io(wmcda, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
+                                  &data, sizeof(data), &br, NULL))
+             {
+ 		return MCICDA_GetError(wmcda);
+@@ -798,7 +1277,7 @@
+                 break;
+             case 0:
+                 fmt.Format = IOCTL_CDROM_CURRENT_POSITION;
+-                if (!device_io(wmcda->handle, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
++                if (!device_io(wmcda, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
+                                      &data, sizeof(data), &br, NULL)) {
+                     return MCICDA_GetError(wmcda);
+                 }
+@@ -920,7 +1399,7 @@
+ 	TRACE("MCI_FROM=%08lX -> %lu\n", lpParms->dwFrom, start);
+     } else {
+         fmt.Format = IOCTL_CDROM_CURRENT_POSITION;
+-        if (!device_io(wmcda->handle, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
++        if (!device_io(wmcda, IOCTL_CDROM_READ_Q_CHANNEL, &fmt, sizeof(fmt),
+                              &data, sizeof(data), &br, NULL)) {
+             return MCICDA_GetError(wmcda);
+         }
+@@ -981,6 +1460,8 @@
+             /* The "raw" frame is relative to the start of the first track */
+             wmcda->start = start - FRAME_OF_TOC(toc, toc.FirstTrack);
+             wmcda->end = end - FRAME_OF_TOC(toc, toc.FirstTrack);
++            wmcda->cue_from = wmcda->start;
++            wmcda->wrpos = wmcda->nwrites = 0;
+ 
+             memset(&format, 0, sizeof(format));
+             format.wFormatTag = WAVE_FORMAT_PCM;
+@@ -1012,7 +1493,7 @@
+                                      wmcda->end-wmcda->start);
+             rdInfo.TrackMode = CDDA;
+ 
+-            readok = device_io(wmcda->handle, IOCTL_CDROM_RAW_READ,
++            readok = device_io(wmcda, IOCTL_CDROM_RAW_READ,
+                                      &rdInfo, sizeof(rdInfo), cdData, lockLen,
+                                      &br, NULL);
+             IDirectSoundBuffer_Unlock(wmcda->dsBuf, cdData, lockLen, NULL, 0);
+@@ -1062,7 +1543,7 @@
+     play.EndingM   = end / CDFRAMES_PERMIN;
+     play.EndingS   = (end / CDFRAMES_PERSEC) % 60;
+     play.EndingF   = end % CDFRAMES_PERSEC;
+-    if (!device_io(wmcda->handle, IOCTL_CDROM_PLAY_AUDIO_MSF, &play, sizeof(play),
++    if (!device_io(wmcda, IOCTL_CDROM_PLAY_AUDIO_MSF, &play, sizeof(play),
+                          NULL, 0, &br, NULL)) {
+ 	wmcda->hCallback = NULL;
+ 	ret = MCIERR_HARDWARE;
+@@ -1089,6 +1570,7 @@
+     if (oldcb) mciDriverNotify(oldcb, wmcda->wNotifyDeviceID, MCI_NOTIFY_ABORTED);
+ 
+     if (wmcda->hThread != 0) {
++        if (wmcda->cue) cue_current_frame(wmcda);
+         SetEvent(wmcda->stopEvent);
+         WaitForSingleObject(wmcda->hThread, INFINITE);
+ 
+@@ -1102,7 +1584,7 @@
+         IDirectSound_Release(wmcda->dsObj);
+         wmcda->dsObj = NULL;
+     }
+-    else if (!device_io(wmcda->handle, IOCTL_CDROM_STOP_AUDIO, NULL, 0, NULL, 0, &br, NULL))
++    else if (!device_io(wmcda, IOCTL_CDROM_STOP_AUDIO, NULL, 0, NULL, 0, &br, NULL))
+         return MCIERR_HARDWARE;
+ 
+     if ((dwFlags & MCI_NOTIFY) && lpParms)
+@@ -1132,7 +1614,7 @@
+            FAILED(IDirectSoundBuffer_Stop(wmcda->dsBuf)))
+             return MCIERR_HARDWARE;
+     }
+-    else if (!device_io(wmcda->handle, IOCTL_CDROM_PAUSE_AUDIO, NULL, 0, NULL, 0, &br, NULL))
++    else if (!device_io(wmcda, IOCTL_CDROM_PAUSE_AUDIO, NULL, 0, NULL, 0, &br, NULL))
+         return MCIERR_HARDWARE;
+ 
+     if ((dwFlags & MCI_NOTIFY) && lpParms)
+@@ -1158,7 +1640,7 @@
+            FAILED(IDirectSoundBuffer_Play(wmcda->dsBuf, 0, 0, DSBPLAY_LOOPING)))
+             return MCIERR_HARDWARE;
+     }
+-    else if (!device_io(wmcda->handle, IOCTL_CDROM_RESUME_AUDIO, NULL, 0, NULL, 0, &br, NULL))
++    else if (!device_io(wmcda, IOCTL_CDROM_RESUME_AUDIO, NULL, 0, NULL, 0, &br, NULL))
+         return MCIERR_HARDWARE;
+ 
+     if ((dwFlags & MCI_NOTIFY) && lpParms)
+@@ -1223,7 +1705,7 @@
+         seek.M = at / CDFRAMES_PERMIN;
+         seek.S = (at / CDFRAMES_PERSEC) % 60;
+         seek.F = at % CDFRAMES_PERSEC;
+-        if (!device_io(wmcda->handle, IOCTL_CDROM_SEEK_AUDIO_MSF, &seek, sizeof(seek),
++        if (!device_io(wmcda, IOCTL_CDROM_SEEK_AUDIO_MSF, &seek, sizeof(seek),
+                              NULL, 0, &br, NULL))
+             return MCIERR_HARDWARE;
+     }
+@@ -1245,7 +1727,7 @@
+ 
+     if (wmcda == NULL) return MCIERR_INVALID_DEVICE_ID;
+ 
+-    if (!device_io(wmcda->handle,
++    if (!device_io(wmcda,
+                          (open) ? IOCTL_STORAGE_EJECT_MEDIA : IOCTL_STORAGE_LOAD_MEDIA,
+                          NULL, 0, NULL, 0, &br, NULL))
+ 	return MCIERR_HARDWARE;

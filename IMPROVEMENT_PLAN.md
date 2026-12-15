@@ -63,16 +63,6 @@ A2DP produces; with only a pad connected nothing fails on the bus, so nothing pr
 Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
-### B102. Update: files that exist only in the rootfs overlay never reach an updated unit — open, found 2026-12-06 by reading the code
-
-The update asset (`release.sh` `build_update_asset`) carries the bundle's `root/` plus the install records of
-`device-files/provision-rules.conf`; files under `rootfs/board/arca/overlay` and `rootfs/board/rpi4/overlay`, and the rc links
-`rootfs/board/arca/post-build.sh` makes, are written only when a card is built [inferred from the code; spot-checked by grep of
-`provision-rules.conf`]. Three such files (clock keeping, SSH host keys, pstore save) were moved to `device-files` with rules
-records; no sweep of the rest was done, so an updated unit can lack a file a fresh card has. **Done when** every overlay file and
-post-build link is listed with either a rules record that delivers it or the reason it is card-only, and the missing records
-are added.
-
 ---
 
 ## Features
@@ -118,10 +108,36 @@ stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
 
 ### F178. Wine Cellar: CD images as `.bin`/`.cue`, with CD audio — open, operator request 2026-12-15
 
-`wincd` mounts only ISO 9660 and UDF images (`windows_apps/README.md`, scope list), but CD-era games are mostly kept as
-`.bin`/`.cue`, and many play their music from audio tracks. The operator's test set, on `.235`: Age of Empires, Dune 2000,
-Fallout, Heroes of Might and Magic II, Stunt GP. **Done when** each of the five starts from its `.cue` with the data track as the
-CD drive, and a game with audio tracks plays its CD music through Wine.
+`wincd` mounts a `.cue` through `wincue`, and `wine-mcicda-cue.patch` plays its audio tracks (`windows_apps/README.md`, Findings);
+on a Pi 400 five test cues mount with their labels and a generated test disc plays through MCI. Not shown: a game started from
+its cue. One test game's setup is 16-bit (its files are in an InstallShield 3 `setup.z`, which `unshield` and `7z` do not open);
+another's 32-bit setup reached its Welcome page. None of the five test cues has audio tracks. The native Files app also mounts a `.iso`/`.cue` at `/media/cd0`
+(`native_apps/file_manager/fm_core.c`), host-tested only. **Done when** each test game installs (or is copied in) and starts from
+its tile with the cue in I:, Files mounts, copies from and ejects an image on a unit, and a game with audio tracks plays its CD
+music, or the gap is written down with what stopped it.
+
+### B103. Wine Cellar: `run.sh` hangs in a live session after `prefix.reg` changes — open, confirmed 2026-12-15 on `.235`
+
+`run.sh` re-imports `prefix.reg` when it differs from the bottle's `.arca-prefix.reg`, by `wine reg import … && wineserver -w`.
+Inside a running session `wineserver -w` never returns (the session's programs keep it up), so every `run.sh` call hangs; the import
+itself had landed in `system.reg`. Reached by updating the component while a session runs. **Done when** the re-import neither
+waits on a live wineserver nor is skipped, and an update during a session is tried.
+
+### F180. Wine Cellar: 16-bit (NE) programs and installers — open, operator decision 2026-12-15
+
+Many installers of the CD era are 16-bit even when the program they install is 32-bit, and one of the CD test games stops there.
+Wine runs NE code by installing segment descriptors with `modify_ldt`, which box86 forwards to the ARM kernel, and the ARM kernel
+has no LDT, so it fails with `EINVAL` (`windows_apps/README.md`, Findings). Candidate: otvdm (winevdm), a 32-bit Windows program
+that interprets 16-bit x86 code itself, run by Wine under box86 [licence and box86 behaviour unverified]. Heavier Win16 programs
+are meant for the retro frontend's DOSBox Pure core with the user's own Windows 3.x; the manual says so. The aim is installers, not
+speed. **Done when** a 16-bit installer runs to the end in an install session, or the attempt is closed with the
+measurement that stopped it, and `windows_apps/README.md` tells the user where 16-bit programs run and when to use DOSBox instead.
+
+### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, 2026-12-15
+
+`kernel/config-7.3.4` leaves `CONFIG_ISO9660_FS` and `CONFIG_UDF_FS` unset, so the Files app does not offer to mount an image on the
+RW20 (it checks `/proc/filesystems` and the modules). The Pi kernel's fragment says nothing (`bcm2711_defconfig`) [unverified there].
+**Done when** both are modules in the RW20 image and Files mounts an image on a unit.
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 

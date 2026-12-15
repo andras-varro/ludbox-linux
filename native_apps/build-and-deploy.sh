@@ -442,6 +442,10 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iframe frame/frame.c frame/frame_core.c frame
 step "40/40" "clock"
 $CC "${WARN[@]}" -O2 -I. -Icommon -Iclock clock/clock.c clock/clock_core.c clock/seg7.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/clock -lm "${AUDIO_LIBS[@]}"
 
+# wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
+step " +" "wincue"
+$CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
+
 # Collect icon files from source dirs → build/icons/.  control_panel/icons/ holds
 # the control panel's home-grid icons (gen_cp_icons.py); control_panel reads them
 # from /opt/arca/icons/ like the launcher reads a manifest's icon=.
@@ -485,7 +489,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue)
 
 echo ""
 echo "Build sizes:"

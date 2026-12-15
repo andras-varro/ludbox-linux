@@ -794,13 +794,31 @@ static void group_p(void) {
 }
 /* ── main ────────────────────────────────────────────────────────────────── */
 
+static void group_q(void) {
+    CHECK(fm_name_cd_kind("a.iso") == FM_CD_ISO && fm_name_cd_kind("B.ISO") == FM_CD_ISO, "Q iso names");
+    CHECK(fm_name_cd_kind("g.cue") == FM_CD_CUE && fm_name_cd_kind("G.Cue") == FM_CD_CUE, "Q cue names");
+    CHECK(fm_name_cd_kind("a.bin") == FM_CD_NONE && fm_name_cd_kind("iso") == FM_CD_NONE && fm_name_cd_kind("a.iso.txt") == FM_CD_NONE, "Q not disc names");
+    CHECK(fm_fs_listed("nodev\tsysfs\n\text4\n\tiso9660\n", "iso9660"), "Q fs listed");
+    CHECK(!fm_fs_listed("nodev\tsysfs\n\text4\n\txiso9660\n", "iso9660"), "Q fs suffix is not a match");
+    CHECK(!fm_fs_listed("\text4\n", "udf") && fm_fs_listed("nodev\tfuse\n\tudf", "udf"), "Q fs udf / no trailing newline");
+    char p[128]; long long sz = 0;
+    CHECK(fm_parse_cd_key("/data/My Game/disc.bin 734003200 1700000000\n", p, sizeof p, &sz) && !strcmp(p, "/data/My Game/disc.bin") && sz == 734003200, "Q key with spaces");
+    CHECK(!fm_parse_cd_key("/a.bin 12\n", p, sizeof p, &sz) && !fm_parse_cd_key("rel.bin 1 2", p, sizeof p, &sz) && !fm_parse_cd_key("", p, sizeof p, &sz), "Q key garbage");
+    CHECK(!fm_parse_cd_key("/a.bin x 2", p, sizeof p, &sz), "Q key non-numeric size");
+    char c[64];
+    CHECK(fm_cd_cache_path("/d", "0123456789abcdef", c, sizeof c) && !strcmp(c, "/d/0123456789abcdef.iso"), "Q cache path");
+    CHECK(!fm_cd_cache_path("/d", "0123456789abcdeF", c, sizeof c) && !fm_cd_cache_path("/d", "0123", c, sizeof c) && !fm_cd_cache_path("/d", "0123456789abcdef", c, 10), "Q cache path refusals");
+    CHECK(fm_cd_cook_bytes(2352 * 1000) == 2048LL * 1000 && fm_cd_cook_bytes(0) == 0, "Q cook bytes");
+    CHECK(fm_cd_space_ok(FM_CD_MARGIN + 100, 100) && !fm_cd_space_ok(FM_CD_MARGIN + 99, 100) && !fm_cd_space_ok(-1, 0), "Q space margin");
+}
+
 int main(void) {
     snprintf(TMP, sizeof TMP, "/tmp/fm_test_XXXXXX");
     if (!mkdtemp(TMP)) { printf("FAIL: cannot make a temp directory\n"); return 1; }
 
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
     group_g(); group_h(); group_i(); group_j(); group_k(); group_l();
-    group_m(); group_n(); group_o(); group_p();
+    group_m(); group_n(); group_o(); group_p(); group_q();
 
     rmtree(TMP);
     printf("%d checks, %d failures\n", checks, fails);

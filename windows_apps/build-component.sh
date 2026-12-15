@@ -92,6 +92,7 @@ inside_armhf() {
     mkdir -p "$STAGE/usr/local/lib" "$STAGE/usr/local/bin"
     gcc -O2 -Wall -shared -fPIC -o "$STAGE/usr/local/lib/growstack.so" "$SRC/growstack.c"
     gcc -O2 -Wall -shared -fPIC -o "$STAGE/usr/local/lib/noaffinity.so" "$SRC/noaffinity.c"
+    gcc -O2 -Wall -Wextra -o "$STAGE/usr/local/bin/wincue" "$SRC/wincue.c"
 
     # The runtime tree: a clean minbase system with only RUNTIME_PACKAGES on top.
     debootstrap --arch=armhf --variant=minbase bookworm "$RT" "$MIRROR"
@@ -219,7 +220,7 @@ LIST
     # winlab.id: every input that decides what is in the tar.
     (
         cd "$SRC"
-        sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincd-define.c wine.sh wineserver.sh \
+        sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh xorg-fbdev.conf prefix.reg \
             run.sh play.sh win.sh folder.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}"; do
