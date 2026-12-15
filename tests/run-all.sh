@@ -116,6 +116,7 @@ SUITE_ROWS=(
     "arca_hostname_test.sh|deploy"
     "arca_growroot_test.sh|deploy"
     "arca_clockkeep_test.sh|deploy"
+    "overlay_delivery_test.sh|deploy"
     "arca_screen_mirror_test.sh|deploy"
     "arca_sshkeys_test.sh|deploy"
     "arca_pstore_save_test.sh|deploy"

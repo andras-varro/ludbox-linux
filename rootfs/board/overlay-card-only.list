@@ -1,0 +1,77 @@
+# Overlay files and post-build links that reach a NEWLY BUILT CARD ONLY.
+#
+# Why this list exists: an update carries only what device-files/provision-rules.conf names (install, link, link-opt
+# records). Everything under rootfs/board/*/overlay and every link rootfs/board/arca/post-build.sh makes that no rule
+# names lands on a card image and never on a unit already in the field. tests/overlay_delivery_test.sh enforces
+# that each of them is either delivered by a rule or listed here with a reason, and never both.
+#
+# Record, TAB-separated, three non-empty fields: <kind> <path> <reason>
+#   file  <repo-relative path of an overlay file>   (must exist)
+#   link  <device path of a link post-build.sh makes>   (must be one it makes)
+#
+file	rootfs/board/arca/overlay/etc/fstab	base system: replaced only by re-flashing until a system update exists; boot-critical: the p2 log mount and the /var/volatile tmpfs, which must match the card's partition layout; a wrong edit loses the log partition or /var
+file	rootfs/board/arca/overlay/etc/inittab	base system: replaced only by re-flashing until a system update exists; boot-critical: serial getty and runlevel; a bad overwrite leaves a unit whose next boot cannot be repaired over SSH (the rpi4 inittab is delivered by an rpi4 rule)
+file	rootfs/board/arca/overlay/etc/init.d/rcS	base system: replaced only by re-flashing until a system update exists; boot-critical: the sysinit runner that starts every rcS.d link
+file	rootfs/board/arca/overlay/etc/init.d/rc	base system: replaced only by re-flashing until a system update exists; boot-critical: the runlevel runner that starts every rc5.d link and stops the K links
+file	rootfs/board/arca/overlay/etc/init.d/mountall	base system: replaced only by re-flashing until a system update exists; boot-critical: mounts the card partitions that every later boot script needs
+file	rootfs/board/arca/overlay/etc/init.d/networking	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot BusyBox ifup and the access path: a bad overwrite loses SSH
+file	rootfs/board/arca/overlay/etc/init.d/sshd	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot sshd binary and the host-key layout under /home/root/data; a bad overwrite loses SSH
+file	rootfs/board/arca/overlay/etc/ssh/sshd_config	base system: replaced only by re-flashing until a system update exists; key-only login policy; provision.sh never edits it, and a bad overwrite locks the operator out
+file	rootfs/board/arca/overlay/etc/network/interfaces	base system: replaced only by re-flashing until a system update exists; the loopback and eth0 DHCP setup the Buildroot networking script reads; a bad overwrite loses SSH
+file	rootfs/board/arca/overlay/etc/init.d/udev	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot udevd binary
+file	rootfs/board/arca/overlay/etc/init.d/syslog	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot BusyBox syslogd and the /var/log link to the log partition
+file	rootfs/board/arca/overlay/etc/init.d/seedrng	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot seedrng binary; writes the seed to the root filesystem
+file	rootfs/board/arca/overlay/etc/init.d/sysctl	base system: replaced only by re-flashing until a system update exists; tied to the BusyBox sysctl; applies /etc/sysctl.conf, which an update delivers
+file	rootfs/board/arca/overlay/etc/init.d/hostname	base system: replaced only by re-flashing until a system update exists; tied to the layout created once at image build (/etc/hostname, /etc/hosts)
+file	rootfs/board/arca/overlay/etc/init.d/dbus-1	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot dbus-daemon binary and the /run/dbus layout post-build creates
+file	rootfs/board/arca/overlay/etc/init.d/avahi-daemon	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot avahi-daemon binary; an update delivers only its config and its rc5.d link
+file	rootfs/board/arca/overlay/etc/init.d/alignment	base system: replaced only by re-flashing until a system update exists; sets /proc/cpu/alignment to 0 at each boot; unchanged since the first image, so every card already runs the current copy
+file	rootfs/board/arca/overlay/etc/init.d/firstboot-hostname	base system: replaced only by re-flashing until a system update exists; per-card first-boot step: names a generic image once; an updated unit has already named itself
+file	rootfs/board/arca/overlay/etc/init.d/growroot	base system: replaced only by re-flashing until a system update exists; per-card first-boot step: grows the root partition once on a bigger card; an updated unit has already grown
+file	rootfs/board/arca/overlay/etc/init.d/hwclock.sh	base system: replaced only by re-flashing until a system update exists; tied to the Buildroot BusyBox hwclock; last change added a board guard that behaves identically on every RW20 imaged before it
+file	rootfs/board/arca/overlay/usr/sbin/set-hostname	base system: replaced only by re-flashing until a system update exists; called by firstboot-hostname; provision.sh --hostname copies it on demand
+file	rootfs/board/arca/overlay/etc/udev/rules.d/local.rules	base system: replaced only by re-flashing until a system update exists; udev rule making /dev/input/touchscreen0; unchanged since the first image and read only by udevd at boot
+file	rootfs/board/arca/overlay/etc/profile.d/prompt.sh	base system: replaced only by re-flashing until a system update exists; cosmetic shell prompt, no behaviour
+link	/etc/rcS.d/S01mountall	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S01seedrng	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S02alignment	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S03udev	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S04firstboot-hostname	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S04hostname	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S05sysctl	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S06watchdog	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S07growroot	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S07syslog	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rcS.d/S08networking	base system: replaced only by re-flashing until a system update exists; boot-critical: the rcS.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rc5.d/S02dbus-1	base system: replaced only by re-flashing until a system update exists; boot-critical: the rc5.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rc5.d/S09sshd	base system: replaced only by re-flashing until a system update exists; boot-critical: the rc5.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rc5.d/S20hwclock.sh	base system: replaced only by re-flashing until a system update exists; boot-critical: the rc5.d start order exists on every flashed card; an update has nothing to add
+link	/etc/rc0.d/K05bluetooth	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K06avahi-daemon	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K10sshd	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K20dbus-1	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K30hwclock.sh	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K35clockkeep	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K40syslog	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K50seedrng	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc0.d/K99watchdog	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K05bluetooth	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K06avahi-daemon	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K10sshd	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K20dbus-1	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K30hwclock.sh	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K35clockkeep	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K40syslog	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K50seedrng	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/etc/rc6.d/K99watchdog	base system: replaced only by re-flashing until a system update exists; no provision record may name rc0.d or rc6.d (lib/arca-provision.sh rejects them: shutdown, not startup)
+link	/var/run	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/var/lock	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/var/tmp	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/var/cache	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/var/log	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/run	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/tmp	base system: replaced only by re-flashing until a system update exists; layout created once at image build: the /var/volatile tmpfs and log-partition links of fstab
+link	/etc/resolv.conf	base system: replaced only by re-flashing until a system update exists; layout created once at image build: link to the tmpfs file udhcpc writes
+link	/etc/ssh/ssh_host_ed25519_key	base system: replaced only by re-flashing until a system update exists; layout created once at image build: link to the host key under /home/root/data, which a unit generates itself
+link	/etc/ssh/ssh_host_ed25519_key.pub	base system: replaced only by re-flashing until a system update exists; layout created once at image build: link to the host key under /home/root/data, which a unit generates itself
+link	/etc/os-release	base system: replaced only by re-flashing until a system update exists; release.sh writes usr/lib/os-release into the update asset; this link to it is made once at image build
