@@ -13,6 +13,7 @@
 #include "retro_slots.h"
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -159,6 +160,7 @@ static void *helper_main(void *arg)
     for (;;) {
         while (!h_quit && !h_req && !h_close_n) pthread_cond_wait(&hcv, &hmu);
         while (h_close_n) { int fd = h_close[--h_close_n]; pthread_mutex_unlock(&hmu); close(fd); pthread_mutex_lock(&hmu); }
+        if (h_req && h_quit) h_req = false;     /* quitting: a requested scan is skipped, pending closes still run */
         if (h_req) {
             InputNode l[MAXN]; int n = h_in;
             memcpy(l, h_list, sizeof l); h_req = false;
@@ -220,7 +222,8 @@ static void node_drop(int i)
 {
     if (helper_on) {
         pthread_mutex_lock(&hmu);
-        h_close[h_close_n++] = nodes[i].fd;    /* at most MAXN open fds: it cannot overflow */
+        if (h_close_n < MAXN) h_close[h_close_n++] = nodes[i].fd;
+        else close(nodes[i].fd);               /* cannot happen: at most MAXN fds are open */
         pthread_cond_signal(&hcv);
         pthread_mutex_unlock(&hmu);
         nodes[i].fd = -1;
@@ -231,7 +234,12 @@ static void node_drop(int i)
 void in_open(void)
 {
     kmap_init(); scan(); input_sig_gate_baseline(&node_gate, input_node_sig());
+    /* The helper starts with every signal masked, so SIGINT/SIGTERM/SIGHUP reach the main thread only. */
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);
     helper_on = pthread_create(&helper, NULL, helper_main, NULL) == 0;   /* on failure the scan stays on the main loop */
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
 }
 
 static int jbit_of(int code)
