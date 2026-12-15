@@ -81,11 +81,6 @@ Userspace.
 
 ---
 
-### F174. Update page: block the page during a download, with Cancel — open, operator request 2026-12-08
-
-During a download the page can be left, and the download runs on unseen. **Done when** a download shows a modal dialog with
-progress and a Cancel button that stops the download and removes the partial file, and the page cannot be left otherwise.
-
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
 The operator inherited many BeagleBone Black boards (photos: `boards/bbb/photos/beaglebone-black-board-{1,2}.jpg`). **Measured from the
@@ -105,10 +100,10 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 ### F175. Wine Cellar: finish what was built but not exercised — open, 2026-12-09
 
 The component installs and runs on a Pi 400; these were written but **not verified** and are not done until each is. (1) The Control
-Panel page cannot install from a USB stick: `arca-update component ... winlab --from DIR` takes a directory, the page passes none. (2) The
-install shows no download percentage. (3) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
-import, the game ran again, its drive links re-made at start), not across a re-flash. (4) IMPORT was measured through `arca-winlab bottle
-import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (5) The leak gate (`tests/leak_gate.sh`) refuses the real asset: every hit is third-party text (Debian copyright and data
+Panel page cannot install from a USB stick: `arca-update component ... winlab --from DIR` takes a directory, the page passes none.
+(2) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
+import, the game ran again, its drive links re-made at start), not across a re-flash. (3) IMPORT was measured through `arca-winlab bottle
+import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (4) The leak gate (`tests/leak_gate.sh`) refuses the real asset: every hit is third-party text (Debian copyright and data
 tables, hwdb and xkb vendor names, p7zip), so `tests/leak-allow.txt` needs entries scoped to `*update-winlab-*.tar.gz`.
 **Done when** each is run on a unit and the result is recorded in the commit message.
 

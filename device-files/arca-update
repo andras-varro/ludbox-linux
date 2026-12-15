@@ -961,7 +961,10 @@ comp_refresh() {   # quietly refresh the cached latest id; never changes the job
 comp_exec() {   # comp_exec STATE args...: run the component's installer, mirror its last progress line into the message; fail() on error
     cst="$1"; shift
     log="$STATE_DIR/comp-$CNAME.log"; : > "$log"
-    "$C_CMD" "$@" >"$log" 2>&1 &
+    # The install runs in a session of its own: the job's TERM trap is caught, not ignored, so the installer starts with default
+    # dispositions (an ignored signal would be inherited by every process it starts, wineserver included), and a group TERM aimed at
+    # the job in the moment after the cancel's state check cannot reach it.
+    if [ "$cst" = installing ]; then setsid "$C_CMD" "$@" >"$log" 2>&1 & else "$C_CMD" "$@" >"$log" 2>&1 & fi
     cpid=$!
     while kill -0 "$cpid" 2>/dev/null; do
         l=$(tail -n 1 "$log" 2>/dev/null | sed 's/^[a-z-]*: //' | tr -d '\r\000-\037' | cut -c1-100)
@@ -1072,6 +1075,7 @@ cmd_comp_run() {   # cmd_comp_run VERB
     if ! { "$SIGTOOL" verify "$PUBKEY" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" && "$SIGTOOL" verify "$PUBKEY2" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig2"; }; then
         rm -f "$WORK/comp-asset.tar.gz"; fail "signature refused (Ed25519 and ML-DSA-65 must both verify): nothing was installed" 5
     fi
+    trap ': ' TERM INT   # caught (a no-op), so children reset to the default action on exec; an ignored signal would be inherited
     setstate installing "starting the installer"
     comp_exec installing install "$WORK/comp-asset.tar.gz" --lab "$C_DIR"
     rm -f "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2"

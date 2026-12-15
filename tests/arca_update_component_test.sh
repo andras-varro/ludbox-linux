@@ -29,7 +29,7 @@ cat > "$T/bin/winlab" <<EX
 echo "\$*" >> "$T/instlog"
 case "\$1" in
   status) if [ -f "$T/instid" ]; then echo "installed=yes id=\$(cat "$T/instid")"; else echo "installed=no id=none"; fi ;;
-  install) echo "arca-winlab: unpacking \$2"; [ -z "\$FAKE_SLOW" ] || sleep "\$FAKE_SLOW"; cat "\$2" > "$T/instid"; echo "arca-winlab: installed" ;;
+  install) echo "arca-winlab: unpacking \$2"; [ -z "\$FAKE_IGN" ] || grep '^SigIgn' /proc/self/status > "\$FAKE_IGN"; [ -z "\$FAKE_SLOW" ] || sleep "\$FAKE_SLOW"; cat "\$2" > "$T/instid"; echo "arca-winlab: installed" ;;
   remove) rm -f "$T/instid"; echo "arca-winlab: removed" ;;
   reset) echo "arca-winlab: reset"; touch "$T/reset" ;;
 esac
@@ -189,6 +189,19 @@ run component cancel winlab >"$T/o" 2>&1; rc=$?; [ "$rc" -eq 21 ]; ok $? "compon
 kill -TERM "-$JP" 2>/dev/null   # a stray TERM after the downloads is ignored as well
 until_ 20 cstate_is "done"; ok $? "component cancel: the refused cancel and a stray TERM left the install to finish"
 [ "$(cat "$T/instid")" = ID9 ]; ok $? "component cancel: the verified tar was installed"
+cleanup_job
+# (e) the installer starts with default dispositions (an ignored TERM would be inherited by everything it starts), and a group TERM
+# during the install neither stops the job nor the installer
+publish ID10; run component check winlab >/dev/null 2>&1; rm -f "$T/ign"
+FAKE_SLOW=3 FAKE_IGN="$T/ign" run component start install winlab >/dev/null 2>&1
+until_ 8 cstate_is installing; ok $? "component install: the job is in installing (control)"
+JP=$(cat "$T/st/comp-winlab.lock/pid" 2>/dev/null)
+until_ 8 test -s "$T/ign"; ok $? "component install: the installer recorded its signal mask (control)"
+kill -TERM "-$JP" 2>/dev/null
+until_ 20 cstate_is "done"; ok $? "component install: a group TERM during the install leaves it to finish"
+[ "$(cat "$T/instid")" = ID10 ]; ok $? "component install: the tar was installed despite the TERM"
+m=$(sed -n 's/^SigIgn:[[:space:]]*//p' "$T/ign" | head -n 1); [ -n "$m" ] && [ $(( 0x$m & 0x4000 )) -eq 0 ]
+ok $? "component install: the installer starts with TERM at its default action (SigIgn $m)"
 cleanup_job
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
