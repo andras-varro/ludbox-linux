@@ -24,6 +24,7 @@
 #   K  stop during a reconnect pass that is sleeping before a round: its sleep goes too
 #   L  Connected=true on an Input1 device runs arca_btlst (stub) with its address; an audio-only
 #      device and Connected=false do not; connected pads are caught up at start and after a monitor restart
+#   M  one multi-line InterfacesAdded signal: one line, one pass; finished passes leave no zombie child
 # NOT COVERED: the real dbus-monitor's output format (read from BlueZ/dbus sources, to be
 # confirmed on a device), a real bluetoothd, a real hci0 re-creation, dbus-monitor absent.
 # The same file runs against an older script with BT_SCRIPT=<path> (a control: the checks
@@ -92,6 +93,8 @@ kill_daemon() { pkill -9 -f "$T/real/bluetoothd"; }
 descendants() { # pids below $1, one per line
     ps -eo pid=,ppid= | awk -v r="$1" '{p[$1]=$2} END {for (i in p) {x=i; while (x in p) {if (p[x]==r) {print i; break}; x=p[x]}}}' | sort -n
 }
+# the watcher's descendants plus the pass it started: the pass is adopted by init, so it is not one
+family() { local rp; rp=$(cat "$T/run/reconnect.pid" 2>/dev/null); { descendants "$W"; [ -z "$rp" ] || { echo "$rp"; descendants "$rp"; }; } | sort -un; }
 start_watch() {
     PATH="$T/bin:$PATH" BT_DAEMON="$T/daemon" BT_RUNCONF="$T/runconf" BT_WATCHPID="$T/watch.pid" \
     BT_SYSFS="$T/sys" BT_STORAGE="$T/stor" BT_RECOVER_STATE="$T/run" BT_ROUNDS="${ROUNDS_T:-0}" BT_SETTLE=0 \
@@ -166,7 +169,7 @@ until_t 40 "[ \"\$(wc -l < $T/mon.pids)\" -gt $m ]"; ok "H monitor back when the
 
 # J: stop
 sleep 0.3
-pre=$(descendants "$W")
+pre=$(family)
 kill "$W"
 until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "J watcher exits on TERM" $?
 sleep 0.3
@@ -191,7 +194,7 @@ W=
 rm -f "$T/mon.pids"; : > "$T/log"; : > "$T/events"; rm -rf "$T/run/"*; hci_new
 ROUNDS_T=60 start_watch
 want_pass 1 30; sleep 0.5
-pre=$(descendants "$W")
+pre=$(family)
 printf "%s\n" "$pre" | xargs -r ps -o args= -p | grep -q "sleep 60"; ok "K the pass is asleep in a round wait" $?
 kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; sleep 0.3
 left=0; for p in $pre; do kill -0 "$p" 2>/dev/null && left=$((left+1)); done
@@ -231,6 +234,24 @@ until_t 30 "[ \"\$(ncall AA:BB:CC:DD:EE:03)\" -gt $k ]"; ok "L catch-up again af
 ev_props "$PAD1" true
 until_t 20 '[ "$(ncall AA:BB:CC:DD:EE:01)" -ge 2 ]'; ok "L events work after the restart" $?
 kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "L stop" $?
+W=
+
+# M: one multi-line InterfacesAdded signal gives one line and one pass; finished passes leave no zombie child.
+# The signal is printed as dbus-monitor prints it (header, then one argument per line).
+zombies() { ps -o stat= --ppid "$W" | awk '/^Z/ {n++} END {print n+0}'; }
+rm -f "$T/mon.pids"; : > "$T/log"; : > "$T/events"; : > "$T/connects"; rm -rf "$T/run/"*; hci_new
+: > "$T/devnodes"; : > "$T/connected"; : > "$T/inputdevs"
+start_watch
+want_pass 1 30; ok "M start catch-up logged one pass" $?
+until_t 50 '[ -s "$T/mon.pids" ]'; sleep 0.5
+for i in 1 2 3 4 5; do
+    hci_new; ev_added /org/bluez/hci0
+    until_t 20 "[ \"\$(npass)\" -ge $((i + 1)) ]"; sleep 1.1
+done
+sleep 1; np=$(npass); nz=$(zombies)
+[ "$np" = 6 ]; ok "M five re-creations, one signal each: $np lines, expected 6" $?
+[ "$nz" = 0 ]; ok "M no zombie child of the watcher after 6 finished passes ($nz)" $?
+kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "M stop" $?
 W=
 
 echo "bt_watch_test: $PASS passed, $FAIL failed"

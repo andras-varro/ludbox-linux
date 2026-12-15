@@ -418,8 +418,7 @@ ensure_daemon() {
   (start_daemon)   # a subshell, so bluetoothd is not the watcher's child and leaves no zombie
   restarts="$restarts $now"
   [ -z "$vpid" ] || kill "$vpid" 2>/dev/null
-  ( sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; sleep "$VCHECK" & sp=$!; wait "$sp"; echo ARCA-CHECK 1<>"$fifo" ) </dev/null >/dev/null 2>&1 &
-  vpid=$!
+  vpid=$( ( ( sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; sleep "$VCHECK" & sp=$!; wait "$sp"; echo ARCA-CHECK 1<>"$fifo" ) </dev/null >/dev/null 2>&1 & echo $! ) )
 }
 
 # A reconnect pass for the adapter instance that exists now (replaces one still running).
@@ -427,8 +426,9 @@ adapter_up() {
   tok=$(hci_tok)
   log "reconnect: $HCI appeared (inode $tok)"
   [ -z "$rpid" ] || kill "$rpid" 2>/dev/null
-  { sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; reconnect_all "$tok"; mkdir -p "$RSTATE"; date +%s > "$RSTATE/reconnect.end"; } &
-  rpid=$!
+  # Started from a subshell that exits at once, so init adopts the pass: a shell blocked in
+  # read never reaps its own children, and every finished pass would stay a zombie.
+  rpid=$( ( { sp=; trap '[ -z "$sp" ] || kill "$sp" 2>/dev/null; exit 0' TERM; reconnect_all "$tok"; mkdir -p "$RSTATE"; date +%s > "$RSTATE/reconnect.end"; } </dev/null >/dev/null & echo $! ) )
   mkdir -p "$RSTATE"; echo "$rpid" > "$RSTATE/reconnect.pid"
 }
 
