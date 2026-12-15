@@ -379,7 +379,7 @@ start_daemon() {
 }
 
 # Event-driven, no polling (operator rule). One long-lived process asleep in a blocking read
-# of "dbus-monitor --system" (through a fifo, so a kill can reach the monitor) with two match
+# of "dbus-monitor --system" (through a fifo, so a kill can reach the monitor) with three match
 # rules, and nothing runs between events:
 #   InterfacesAdded for /org/bluez/hci0: bluetoothd announces the adapter -- hci0 re-created
 #     (the dongle re-enumerated, or a recovery rebind) AND bluetoothd restarted over an
@@ -387,11 +387,13 @@ start_daemon() {
 #     pass that was not needed costs a few D-Bus calls.
 #   NameOwnerChanged for org.bluez with no new owner: bluetoothd died; restart it, at most 3
 #     times in 10 minutes, then give up with one log line.
+#   Device1 PropertiesChanged with Connected=true: a device with BlueZ's Input1 interface (a pad)
+#     connected; pad_lst runs arca_btlst for it (2 s link supervision timeout, see pad_lst).
 # bluetoothd is started by "start" (not a child of the watcher), so its death arrives as a bus
 # event, not through wait. A restart that dies before it takes the bus name sends no event,
 # so each restart schedules one check 15 s later. When dbus-monitor ends (the bus went away)
 # it is started again after 5 s and the same catch-up runs as at start: make sure bluetoothd
-# is up, and a pass if hci0 exists. The reconnect pass itself is unchanged.
+# is up, and a pass if hci0 exists, then pad_catchup for pads already connected. The reconnect pass itself is unchanged.
 VCHECK=${BT_VCHECK:-15}
 
 # Start bluetoothd if none runs, within the restart limit. Uses $restarts, $gave_up, $vpid.
@@ -430,19 +432,51 @@ adapter_up() {
   mkdir -p "$RSTATE"; echo "$rpid" > "$RSTATE/reconnect.pid"
 }
 
+# Gamepads (BlueZ's Input1 interface on the device) get a 2 s link supervision timeout on every
+# connect; the audio link keeps the controller's long default (why: native_apps/common/bt_lst.h).
+# arca_btlst is a one-shot that exits at once, and writes only when the value differs, so the
+# repeated Connected signals of one link cost a read. Absent until native_apps is deployed: a
+# quiet no-op. <device object path>
+BTLST=${BT_LST:-/opt/games/arca_btlst}
+pad_lst() {
+  [ -x "$BTLST" ] || return 0
+  bus "$1" org.freedesktop.DBus.Introspectable.Introspect | grep -q 'org.bluez.Input1' || return 0
+  d=$(echo "${1##*/dev_}" | tr _ :)
+  out=$("$BTLST" "$d" 2>&1); rc=$?
+  log "pad link $d: ${out:-no output} (exit $rc)"
+}
+# The same for pads already connected when the watcher starts or the monitor restarts.
+pad_catchup() {
+  for n in $(bus "/org/bluez/$HCI" org.freedesktop.DBus.Introspectable.Introspect | sed -n 's/.*node name="\(dev_[^"]*\)".*/\1/p'); do
+    prop "/org/bluez/$HCI/$n" org.bluez.Device1 Connected | grep -q 'boolean true' && pad_lst "/org/bluez/$HCI/$n"
+  done
+}
+
 # Reads dbus-monitor output on stdin until EOF. A signal is one header line ("signal time=...
 # member=X") and then its arguments, one per line: InterfacesAdded's first is the object path,
-# NameOwnerChanged's are name, old owner, new owner.
+# NameOwnerChanged's are name, old owner, new owner; PropertiesChanged's header carries the
+# device path, and its dict holds string "Connected" and then variant boolean true|false.
 watch_loop() {
-  ia=; no=0
+  ia=; no=0; pc=; cn=
   while read -r line; do
     case "$line" in
-      "signal "*member=InterfacesAdded*) ia=1; no=0; continue ;;
-      "signal "*member=NameOwnerChanged*) ia=; no=1; continue ;;
-      "signal "*|"method "*|"error "*) ia=; no=0; continue ;;
+      "signal "*member=InterfacesAdded*) ia=1; no=0; pc=; continue ;;
+      "signal "*member=NameOwnerChanged*) ia=; no=1; pc=; continue ;;
+      "signal "*member=PropertiesChanged*)
+        # header: "... path=/org/bluez/hci0/dev_XX; interface=...; member=PropertiesChanged"
+        ia=; no=0; cn=; pc=${line#*path=}; pc=${pc%%;*}; continue ;;
+      "signal "*|"method "*|"error "*) ia=; no=0; pc=; continue ;;
       ARCA-CHECK) ensure_daemon; continue ;;
     esac
-    if [ -n "$ia" ]; then
+    if [ -n "$pc" ]; then
+      # string "Connected" and then, on the next line, variant boolean true|false
+      if [ -n "$cn" ]; then
+        cn=
+        case "$line" in *"boolean true"*) pad_lst "$pc" ;; esac
+      else
+        case "$line" in *'string "Connected"'*) cn=1 ;; esac
+      fi
+    elif [ -n "$ia" ]; then
       ia=
       case "$line" in *"\"/org/bluez/$HCI\""*) adapter_up ;; esac
     elif [ "$no" -gt 0 ]; then
@@ -482,10 +516,11 @@ watch() {
     DBUS_SYSTEM_BUS_ADDRESS=$BUS dbus-monitor --system \
       "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager',member='InterfacesAdded'" \
       "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'" \
+      "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.bluez.Device1'" \
       > "$fifo" 2>/dev/null &
     cpid=$!
     ensure_daemon
-    [ -z "$(hci_tok)" ] || adapter_up
+    [ -z "$(hci_tok)" ] || { adapter_up; pad_catchup; }
     watch_loop < "$fifo"
     kill "$cpid" 2>/dev/null
     [ -z "$BT_ONESHOT" ] || return 0

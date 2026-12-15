@@ -404,6 +404,8 @@ $CC "${WARN[@]}" -O2 -I. -Icommon update/arca_fetch.c common/http_fetch.c build/
 $CC "${WARN[@]}" -O2 -I. -Icommon "${SSL_CFLAGS[@]}" update/arca_sigtool.c -o build/arca_sigtool "${SSL_LIBS[@]}"
 # arca_tryboot: restart with the Raspberry Pi firmware tryboot flag (the Pi 4 kernel trial); libc only.
 $CC "${WARN[@]}" -O2 update/arca_tryboot.c -o build/arca_tryboot
+# arca_btlst: 2 s link supervision timeout on one Bluetooth link (run by device-files/bluetooth for input devices); libc only.
+$CC "${WARN[@]}" -O2 -I. arca_btlst/arca_btlst.c common/bt_lst.c -o build/arca_btlst
 
 # The terminal: /bin/login in a pty, drawn with libvterm.  The one binary with
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
@@ -490,7 +492,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue arca_btlst)
 
 echo ""
 echo "Build sizes:"
