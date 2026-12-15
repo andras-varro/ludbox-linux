@@ -1,6 +1,8 @@
 /* bt_mark — what the top bar's Bluetooth mark shows, from the kernel alone (no
  * bluetoothctl, no D-Bus).  Nothing here ever waits and nothing polls: the state is
- * re-read only after one of two non-blocking sockets delivered something.
+ * re-read only after one of two non-blocking sockets delivered something, and then
+ * twice more (BT_MARK_CONFIRM1_MS, BT_MARK_CONFIRM2_MS after it) in case the state
+ * had not settled when the event arrived.
  *   uevent socket   a kobject uevent of the bluetooth subsystem: an adapter or an ACL
  *                   link appeared or went (the sysfs entries below)
  *   HCI socket      a raw HCI socket bound to no adapter (HCI_DEV_NONE) that receives
@@ -28,6 +30,8 @@
 #define BT_MARK_SLOW_MS     15000   /* re-read period when the HCI socket could not be opened */
 #define BT_MARK_POLL_MS      2000   /* re-read period when no uevent socket could be opened */
 #define BT_MARK_HAS_SI_SOCKET 1     /* for a test that must also compile against a tree without it */
+#define BT_MARK_CONFIRM1_MS  1000   /* after an event: one more read this long after it ... */
+#define BT_MARK_CONFIRM2_MS  3000   /* ... and a last one this long after it, then none */
 
 typedef struct {
     TbBt     kind;
@@ -36,6 +40,8 @@ typedef struct {
     int      si_fd;                 /* raw HCI socket on HCI_DEV_NONE, -1 = none */
     bool     rescan;
     uint32_t next_ms;               /* the fallback re-read; unused when both sockets are open */
+    uint8_t  confirms;              /* re-reads still owed after the last event (0 = none) */
+    uint32_t confirm_ms;            /* when the next one is due */
 } BtMark;
 
 void bt_mark_init(BtMark *m);

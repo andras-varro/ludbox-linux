@@ -252,11 +252,25 @@ static uint32_t fallback_ms(const BtMark *m) {
 bool bt_mark_tick(BtMark *m, uint32_t now_ms) {
     TbBt k0 = m->kind;
     uint32_t fb = fallback_ms(m);
+    bool ev = false;
     if (m->ev_fd >= 0 && ev_drain(m->ev_fd)) {
-        m->rescan = true;
+        ev = true;
     }
     if (m->si_fd >= 0 && si_drain(m->si_fd)) {
+        ev = true;
+    }
+    if (ev) {
+        /* An event says something changed, not that the change has finished: the
+         * kernel can announce an adapter before its flags settle.  Read now and
+         * twice more (+1 s, +3 s), then stop; a newer event restarts the count. */
         m->rescan = true;
+        m->confirms = 2;
+        m->confirm_ms = now_ms + BT_MARK_CONFIRM1_MS;
+    } else if (m->confirms && (int32_t)(now_ms - m->confirm_ms) >= 0) {
+        m->rescan = true;
+        if (--m->confirms) {
+            m->confirm_ms += BT_MARK_CONFIRM2_MS - BT_MARK_CONFIRM1_MS;
+        }
     }
     if (m->rescan || (fb && (!m->next_ms || (int32_t)(now_ms - m->next_ms) >= 0))) {
         int conns;

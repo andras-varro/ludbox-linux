@@ -398,6 +398,42 @@ static void test_rapid_toggles(void)
     rm("hci0");
 }
 
+static void test_late_settle(void)
+{
+    BtMark m;
+    reset();
+    mk("hci0");
+    g_up = 0;
+    bt_mark_init(&m);
+    bt_mark_tick(&m, 1000);
+    CHECK(m.kind == TB_BT_OFF);
+    /* the order that stuck the mark: the event arrives while the flags still read
+     * DOWN, the adapter comes up a moment later and no further event follows */
+    send_si(1, 0);
+    bt_mark_tick(&m, 2000);
+    CHECK(m.kind == TB_BT_OFF);
+    g_up = 1;
+    bt_mark_tick(&m, 2500);
+    CHECK(m.kind == TB_BT_OFF);             /* before the first confirm is due */
+    CHECK(bt_mark_tick(&m, 3100) && m.kind == TB_BT_ON);
+    /* a second case: it settles after the first confirm, before the second */
+    send_si(1, 0);
+    g_up = 0;
+    bt_mark_tick(&m, 10000);
+    CHECK(m.kind == TB_BT_OFF);
+    bt_mark_tick(&m, 11100);                /* first confirm: still down */
+    g_up = 1;
+    CHECK(bt_mark_tick(&m, 13100) && m.kind == TB_BT_ON);
+    /* and then it stops: no read for ten minutes */
+    int base = n_scan;
+    for (uint32_t t = 13200; t < 13200 + 600000; t += 16) {
+        bt_mark_tick(&m, t);
+    }
+    CHECK(n_scan == base);
+    bt_mark_close(&m);
+    rm("hci0");
+}
+
 int main(void)
 {
     mkdir(FAKE_SYS, 0700);
@@ -408,6 +444,7 @@ int main(void)
     test_no_periodic_reread();
     test_fallbacks();
     test_rapid_toggles();
+    test_late_settle();
     reset();
     rmdir(FAKE_SYS);
     printf("bt_mark_events_test: %d checks, %d failed\n", checks, failures);
