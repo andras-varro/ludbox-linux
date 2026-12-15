@@ -159,6 +159,7 @@ CTEST_ROWS=(
     "wifi_logic_test|-I.|control_panel/wifi_logic.c"
     "net_mark_test|-I.|common/net_mark.c common/bt_mark.c control_panel/wifi_ctl.c control_panel/wifi_logic.c"
     "bt_mark_test|-I.|common/bt_mark.c"
+    "bt_mark_events_test|-I. -Wl,--wrap=socket -Wl,--wrap=bind -Wl,--wrap=setsockopt -Wl,--wrap=ioctl -Wl,--wrap=opendir|common/bt_mark.c"
     "update_parse_test|-I.|control_panel/update_parse.c"
     "winlab_parse_test|-I.|control_panel/winlab_parse.c"
     "wifi_ctl_test|-I.|control_panel/wifi_ctl.c"

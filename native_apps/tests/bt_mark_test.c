@@ -114,6 +114,7 @@ static void test_never_waits(void)
     memset(&m, 0, sizeof m);
     m.dev_id = -1;
     m.ev_fd = -1;
+    m.si_fd = -1;
     t0 = mono_ms();
     bt_mark_tick(&m, 1000);
     bt_mark_tick(&m, 1000 + BT_MARK_POLL_MS);
@@ -125,6 +126,7 @@ static void test_never_waits(void)
     memset(&m, 0, sizeof m);
     m.dev_id = -1;
     m.ev_fd = sv[0];
+    m.si_fd = -1;
     t0 = mono_ms();
     bt_mark_tick(&m, 5000);
     CHECK(m.next_ms == 5000 + BT_MARK_SLOW_MS);
