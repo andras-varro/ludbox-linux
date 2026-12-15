@@ -4,8 +4,8 @@ REGEDIT4
 ; like the unit's screen while a program starts, and Direct3D reports a fixed amount of video memory
 ; (llvmpipe reports system RAM, which older programs misread). winex11 opens no X input method, because
 ; box86's XCreateIC wrapper faults while winex11 holds its window lock (README, Findings). I: to L: are
-; CD-ROM drives, and a disc image opened in Wine goes into I: (wincd). chroot-setup.sh imports this file
-; with `wine reg import`.
+; CD-ROM drives, and a disc image opened in Wine goes into I: (wincd): an .iso, or the .cue of a .bin/.cue pair.
+; chroot-setup.sh imports this file with `wine reg import`.
 
 [HKEY_LOCAL_MACHINE\Software\Wine\Drives]
 "i:"="cdrom"
@@ -17,6 +17,12 @@ REGEDIT4
 @="wincd.iso"
 
 [HKEY_CLASSES_ROOT\wincd.iso\shell\open\command]
+@="Z:\\usr\\local\\bin\\wincd insert \"%1\""
+
+[HKEY_CLASSES_ROOT\.cue]
+@="wincd.cue"
+
+[HKEY_CLASSES_ROOT\wincd.cue\shell\open\command]
 @="Z:\\usr\\local\\bin\\wincd insert \"%1\""
 
 [HKEY_CURRENT_USER\Control Panel\Colors]

@@ -47,6 +47,7 @@ fi
 
 gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/growstack.so "$SRC/growstack.c"
 gcc -O2 -Wall -shared -fPIC -o /usr/local/lib/noaffinity.so "$SRC/noaffinity.c"
+gcc -O2 -Wall -Wextra -o /usr/local/bin/wincue "$SRC/wincue.c"
 i686-w64-mingw32-gcc -O2 -Wall -Wextra -s -o /usr/local/lib/wincd-define.exe "$SRC/wincd-define.c"
 install -m 755 "$SRC/wine.sh" /usr/local/bin/wine
 install -m 755 "$SRC/wineserver.sh" /usr/local/bin/wineserver

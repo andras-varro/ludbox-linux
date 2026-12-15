@@ -43,17 +43,24 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/loop.h>
 #include <linux/input.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #define STORAGE_HELPER  "/usr/sbin/arca-storage"
+#define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
+#define CD_MP           "/media/cd0"                /* the one mounted CD image */
+#define CD_CACHE        "/home/root/data/winecellar/cdcache"   /* windows_apps/wincd.sh cooks into the same directory */
 #define DATA_DIR        "/home/root/data"
 #define GAMES_DIR       "/home/root/data/games"     /* where scummvm-arca/README.md tells users to put game folders */
 #define AUDIO_DIR       "/opt/sound"                /* the effect clips and music beds (native_apps/build-and-deploy.sh) */
@@ -83,6 +90,7 @@ typedef struct {
     char detail[24];     /* free space, shown right-aligned in the picker */
     char note[96];       /* what a dimmed row says when opened */
     bool usb;
+    bool cd;             /* the mounted CD image (CD_MP): ejected like a stick, never written */
     bool dim;
 } Root;
 
@@ -91,6 +99,9 @@ static Root roots[MAX_ROOTS];
 static int  n_roots;
 static bool have_helper;
 static unsigned usb_sig;       /* usb_disk_sig() when the roots were last built */
+static char     cd_label[64];  /* the image mounted on CD_MP, by this run */
+static bool     cd_ours;       /* this run mounted it: unmount on leaving */
+static bool cd_is_mounted(void);
 
 /* Expert mode: the deeper, ordinary file manager (a SYSTEM root over "/",
  * absolute paths, enterable folder links, permissions in the rows).  Off by
@@ -177,6 +188,12 @@ static int refresh_roots(void) {
         default: break;
         }
     }
+    if (cd_is_mounted()) {
+        char label[72];
+        snprintf(label, sizeof label, "CD %s", cd_label[0] ? cd_label : "IMAGE");
+        Root *r = root_add(label, CD_MP, false, false, NULL);
+        if (r) r->cd = true;
+    }
     return sticks;
 }
 
@@ -190,6 +207,7 @@ typedef struct {
     char     root[FM_PATH_MAX];
     char     root_label[64];
     bool     root_usb;
+    bool     root_cd;
     char     path[FM_PATH_MAX];
     FmDir    dir;
     bool     has_up;
@@ -366,6 +384,7 @@ static void pane_set_root(Pane *p, int idx) {
     snprintf(p->root, sizeof p->root, "%s", r->path);
     snprintf(p->root_label, sizeof p->root_label, "%s", r->label);
     p->root_usb = r->usb;
+    p->root_cd = r->cd;
     snprintf(p->path, sizeof p->path, "%s", r->path);
 }
 
@@ -453,6 +472,13 @@ static bool open_file(Pane *p, const FmEntry *e, bool force_edit) {
     return true;
 }
 
+static bool cd_supported(void);
+static void cd_open(Pane *p, const FmEntry *e);
+static void cook_cancel(void);
+static void cook_frame(void);
+static void cd_unmount(void);
+static void busy_banner(const char *msg);
+
 static void pane_activate(Pane *p) {
     int idx = p->lv.cursor;
     if (idx < 0) return;
@@ -467,6 +493,7 @@ static void pane_activate(Pane *p) {
     if (!e) return;
     if (e->type == FM_T_DIR) { pane_descend(p, e->name); return; }
     if (expert && e->type == FM_T_LINK && e->link_dir) { pane_follow_link(p, e->name); return; }
+    if (e->type == FM_T_FILE && fm_name_cd_kind(e->name) != FM_CD_NONE && cd_supported()) { cd_open(p, e); return; }
     if (open_file(p, e, false)) return;
     char sz[16];
     fm_format_size(e->size, sz, sizeof sz);
@@ -610,7 +637,7 @@ static void layout(Framebuffer *fb) {
 
 /* ── dialogs ─────────────────────────────────────────────────────────────── */
 
-typedef enum { D_NONE, D_INFO, D_DELETE, D_CONFLICT, D_ERROR, D_ERROR_FATAL, D_PROGRESS } DlgKind;
+typedef enum { D_NONE, D_INFO, D_DELETE, D_CONFLICT, D_ERROR, D_ERROR_FATAL, D_PROGRESS, D_COOK } DlgKind;
 static ModalDialog dlg;
 static DlgKind     dlg_kind;
 
@@ -742,6 +769,9 @@ static void dialog_answered(int a) {
         if (a == 0) { job_active = true; show_progress(); update_progress(); }
         else        { fm_job_free(&job); dlg_kind = D_NONE; }
         break;
+    case D_COOK:
+        cook_cancel();
+        break;
     case D_PROGRESS:
         fm_job_cancel(&job);
         finish_job(FM_J_CANCELLED);
@@ -774,6 +804,231 @@ static int dialog_cancel_idx(void) {
     case D_ERROR:    return 1;
     default:         return 0;
     }
+}
+
+/* ── CD images: .iso, and .cue through wincue, mounted read-only on CD_MP ── */
+
+static bool cd_is_mounted(void) {
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) return false;
+    char l[512];
+    bool found = false;
+    while (fgets(l, sizeof l, f)) {
+        char *sp = strchr(l, ' ');
+        if (sp && !strncmp(sp + 1, CD_MP " ", sizeof CD_MP)) { found = true; break; }
+    }
+    fclose(f);
+    return found;
+}
+
+/* The kernel has a disc filesystem (built in, or a module on disk) and a loop device: else the feature is not offered. */
+static bool cd_supported(void) {
+    static int known = -1;
+    if (known >= 0) return known;
+    known = 0;
+    if (access("/dev/loop-control", R_OK | W_OK) != 0) return false;
+    char txt[4096];
+    FILE *f = fopen("/proc/filesystems", "r");
+    size_t n = f ? fread(txt, 1, sizeof txt - 1, f) : 0;
+    if (f) fclose(f);
+    txt[n] = '\0';
+    if (fm_fs_listed(txt, "iso9660") || fm_fs_listed(txt, "udf")) { known = 1; return true; }
+    struct utsname u;
+    if (uname(&u) == 0) {
+        char d[160];
+        snprintf(d, sizeof d, "/lib/modules/%s/kernel/fs/isofs", u.release);
+        if (is_dir_path(d)) known = 1;
+        snprintf(d, sizeof d, "/lib/modules/%s/kernel/fs/udf", u.release);
+        if (is_dir_path(d)) known = 1;
+    }
+    return known;
+}
+
+/* Run argv, capture its first stdout line.  Returns the exit status, or -1 when it could not run. */
+static int run_capture(const char *const *argv, char *out, size_t n) {
+    int pf[2];
+    if (pipe(pf) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) { close(pf[0]); close(pf[1]); return -1; }
+    if (pid == 0) {
+        dup2(pf[1], 1);
+        int nul = open("/dev/null", O_WRONLY);
+        if (nul >= 0) dup2(nul, 2);
+        close(pf[0]); close(pf[1]);
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    close(pf[1]);
+    size_t got = 0;
+    ssize_t r;
+    while (got + 1 < n && (r = read(pf[0], out + got, n - 1 - got)) != 0) {
+        if (r < 0) { if (errno == EINTR) continue; break; }
+        got += (size_t)r;
+    }
+    out[got] = '\0';
+    char *nl = strchr(out, '\n');
+    if (nl) *nl = '\0';
+    close(pf[0]);
+    int st;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* Loop-mount `image` read-only on CD_MP.  The loop device autoclears, so a failed mount leaves none behind. */
+static bool cd_mount_image(const char *image, const char *label) {
+    if (cd_is_mounted() && umount2(CD_MP, 0) != 0) {
+        set_status(ST_WARN, "THE CURRENT DISC IS BUSY");
+        return false;
+    }
+    (void)mkdir("/media", 0755);
+    (void)mkdir(CD_MP, 0755);
+    int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    int idx = ctl >= 0 ? ioctl(ctl, LOOP_CTL_GET_FREE) : -1;
+    if (ctl >= 0) close(ctl);
+    if (idx < 0) { set_status(ST_WARN, "NO FREE LOOP DEVICE"); return false; }
+    char dev[32];
+    snprintf(dev, sizeof dev, "/dev/loop%d", idx);
+    int lfd = open(dev, O_RDWR | O_CLOEXEC), ifd = open(image, O_RDONLY | O_CLOEXEC);
+    bool ok = false;
+    if (lfd >= 0 && ifd >= 0) {
+        /* LOOP_SET_FD + LOOP_SET_STATUS64 (the cross sysroot's linux/loop.h predates LOOP_CONFIGURE) */
+        struct loop_info64 li;
+        memset(&li, 0, sizeof li);
+        li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+        bool bound = ioctl(lfd, LOOP_SET_FD, ifd) == 0;
+        if (bound && ioctl(lfd, LOOP_SET_STATUS64, &li) != 0) { (void)ioctl(lfd, LOOP_CLR_FD, 0); bound = false; }
+        if (bound) {
+            unsigned long fl = MS_RDONLY | MS_NOSUID | MS_NODEV;
+            ok = mount(dev, CD_MP, "iso9660", fl, "") == 0 || mount(dev, CD_MP, "udf", fl, "") == 0;
+        }
+    }
+    if (ifd >= 0) close(ifd);
+    if (lfd >= 0) close(lfd);            /* autoclear: a device nothing mounted is detached here */
+    if (!ok) { set_status(ST_WARN, "CANNOT MOUNT IT (NOT A DATA DISC?)"); return false; }
+    snprintf(cd_label, sizeof cd_label, "%s", label);
+    cd_ours = true;
+    return true;
+}
+
+static void cd_unmount(void) {
+    if (!cd_is_mounted()) return;
+    if (umount2(CD_MP, 0) != 0) (void)umount2(CD_MP, MNT_DETACH);
+    cd_ours = false;
+}
+
+/* After a mount: rebuild the roots and put the pane inside the disc. */
+static void cd_enter(Pane *p) {
+    refresh_roots();
+    for (int i = 0; i < n_roots; i++)
+        if (roots[i].cd) { pane_enter_root(p, i); set_status(ST_OK, "MOUNTED READ-ONLY - EJECT WHEN DONE"); return; }
+}
+
+static pid_t cook_pid = -1;
+static bool  cook_active;
+static char  cook_iso[FM_PATH_MAX], cook_part[FM_PATH_MAX + 8], cook_label[64];
+static int   cook_pane;
+static long long cook_est;
+
+static void cook_progress(void) {
+    struct stat st;
+    long long done = stat(cook_part, &st) == 0 ? (long long)st.st_size : 0;
+    char a[16], b[16];
+    fm_format_size(done, a, sizeof a);
+    fm_format_size(cook_est, b, sizeof b);
+    snprintf(dlg.message, sizeof dlg.message, "%.40s\n%s OF ABOUT %s", cook_label, a, b);
+}
+
+static void cook_end(void) {
+    cook_active = false;
+    cook_pid = -1;
+    modal_dialog_hide(&dlg);
+    dlg_kind = D_NONE;
+}
+
+static void cook_cancel(void) {
+    if (cook_pid > 0) { kill(cook_pid, SIGTERM); while (waitpid(cook_pid, NULL, 0) < 0 && errno == EINTR) {} }
+    (void)unlink(cook_part);
+    cook_end();
+    set_status(ST_WARN, "CANCELLED");
+}
+
+static void cook_frame(void) {
+    int st;
+    pid_t w = waitpid(cook_pid, &st, WNOHANG);
+    if (w == 0) { cook_progress(); return; }
+    bool ok = w == cook_pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    cook_end();
+    if (!ok) { (void)unlink(cook_part); dlg_info("CANNOT READ THE DISC", "THE .CUE COULD NOT BE CONVERTED.\nIS THE DISK FULL, OR THE .BIN MISSING?"); return; }
+    if (cd_mount_image(cook_iso, cook_label)) cd_enter(&P[cook_pane]);
+}
+
+static void cd_open(Pane *p, const FmEntry *e) {
+    char path[FM_PATH_MAX], image[FM_PATH_MAX + 64];
+    if (!fm_path_join(p->path, e->name, path, sizeof path)) return;
+    char label[64];
+    snprintf(label, sizeof label, "%.60s", e->name);
+    if (fm_name_cd_kind(e->name) == FM_CD_ISO) {
+        busy_banner("MOUNTING...");
+        if (cd_mount_image(path, label)) cd_enter(p);
+        return;
+    }
+    if (access(WINCUE, X_OK) != 0) { set_status(ST_WARN, "NO .CUE SUPPORT ON THIS SYSTEM"); return; }
+    char out[FM_PATH_MAX + 64];
+    const char *a1[] = { WINCUE, "--data-file", path, NULL };
+    busy_banner("READING THE CUE SHEET...");
+    int rc = run_capture(a1, out, sizeof out);
+    if (rc == 0 && out[0] == '/') {                 /* a 2048-byte-sector .bin: mounted as it is */
+        snprintf(image, sizeof image, "%s", out);
+        if (cd_mount_image(image, label)) cd_enter(p);
+        return;
+    }
+    if (rc != 3) { set_status(ST_WARN, "CANNOT READ THE CUE SHEET"); return; }
+    const char *a2[] = { WINCUE, "--key", path, NULL };
+    char bin[FM_PATH_MAX];
+    long long bsz;
+    if (run_capture(a2, out, sizeof out) != 0 || !fm_parse_cd_key(out, bin, sizeof bin, &bsz)) {
+        set_status(ST_WARN, "CANNOT READ THE CUE SHEET");
+        return;
+    }
+    const char *a3[] = { "/bin/sh", "-c", "printf '%s\\n%s\\n' \"$1\" \"$2\" | md5sum", "sh", path, out, NULL };
+    char md[96];
+    if (run_capture(a3, md, sizeof md) != 0 || strlen(md) < 16) { set_status(ST_WARN, "CANNOT MAKE A CACHE NAME (NO MD5SUM)"); return; }
+    md[16] = '\0';
+    if (!fm_cd_cache_path(CD_CACHE, md, cook_iso, sizeof cook_iso)) { set_status(ST_WARN, "CANNOT MAKE A CACHE NAME"); return; }
+    struct stat cs;
+    if (stat(cook_iso, &cs) == 0 && cs.st_size > 0) {            /* cooked before, by us or by wincd */
+        if (cd_mount_image(cook_iso, label)) cd_enter(p);
+        return;
+    }
+    (void)mkdir(DATA_DIR "/winecellar", 0755);
+    (void)mkdir(CD_CACHE, 0755);
+    long long fr = 0;
+    cook_est = fm_cd_cook_bytes(bsz);
+    if (!fm_space(CD_CACHE, &fr, NULL) || !fm_cd_space_ok(fr, cook_est)) {
+        char need[16], have[16], msg[128];
+        fm_format_size(cook_est + FM_CD_MARGIN, need, sizeof need);
+        fm_format_size(fr, have, sizeof have);
+        snprintf(msg, sizeof msg, "CONVERTING THE DISC NEEDS %s FREE\nON THE DATA PARTITION; %s IS FREE.", need, have);
+        dlg_info("NOT ENOUGH SPACE", msg);
+        return;
+    }
+    snprintf(cook_part, sizeof cook_part, "%s.part", cook_iso);
+    snprintf(cook_label, sizeof cook_label, "%s", label);
+    cook_pane = (int)(p - P);
+    pid_t pid = fork();
+    if (pid < 0) { set_status(ST_WARN, "CANNOT START THE CONVERSION"); return; }
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+        execl(WINCUE, WINCUE, path, cook_iso, (char *)NULL);
+        _exit(127);
+    }
+    cook_pid = pid;
+    cook_active = true;
+    modal_dialog_init(&dlg, "CONVERTING THE DISC", "", 1);
+    modal_dialog_set_button(&dlg, 0, "CANCEL", BTN_COLOR_DANGER, COLOR_WHITE);
+    dlg_show(D_COOK, -1);
+    cook_progress();
 }
 
 /* ── physical keyboard (function keys and friends) ───────────────────────── */
@@ -1077,7 +1332,16 @@ static bool usb_follow(uint32_t now) {
 
 static void do_eject(void) {
     Pane *p = AP();
-    if (p->mode != PM_DIR || !p->root_usb) { set_status(ST_WARN, "EJECT NEEDS A PANE ON A USB STICK"); return; }
+    if (p->mode == PM_DIR && p->root_cd) {
+        busy_banner("UNMOUNTING THE DISC...");
+        if (umount2(CD_MP, 0) != 0) { dlg_info("DISC IS BUSY", "SOMETHING IS STILL USING IT.\nTRY AGAIN IN A MOMENT."); return; }
+        cd_ours = false;
+        roots_remove(CD_MP);
+        panes_revalidate();
+        set_status(ST_OK, "DISC EJECTED");
+        return;
+    }
+    if (p->mode != PM_DIR || !p->root_usb) { set_status(ST_WARN, "EJECT NEEDS A PANE ON A USB STICK OR A DISC"); return; }
     char mp[FM_PATH_MAX];
     snprintf(mp, sizeof mp, "%s", p->root);
     busy_banner("WRITING TO THE STICK...");
@@ -1262,7 +1526,7 @@ int main(int argc, char *argv[]) {
             else needs_redraw = true;
         }
 
-        bool eject_off = !(P[act].mode == PM_DIR && P[act].root_usb);
+        bool eject_off = !(P[act].mode == PM_DIR && (P[act].root_usb || P[act].root_cd));
         btn[B_EJECT].disabled = eject_off;
         if (eject_off != prev_eject_off) { prev_eject_off = eject_off; needs_redraw = true; }
         {   /* EDIT: only on a plain text file under the cursor of the active pane (greyed, as EJECT is) */
@@ -1307,6 +1571,7 @@ int main(int argc, char *argv[]) {
             needs_redraw = true;
         }
 
+        if (cook_active) { cook_frame(); needs_redraw = true; }
         if (job_active && (!dlg.active || dlg_kind == D_PROGRESS)) {
             job_frame();
             if (now - last_job_draw >= 100 || !job_active || dlg_kind != D_PROGRESS) needs_redraw = true;
@@ -1442,10 +1707,12 @@ int main(int argc, char *argv[]) {
         bool ptr_moved = !needs_redraw && pointer_paint(&ptr, &fb);
         fb_overtemp_poll(&fb);
         bool lists_live = lv_needs_frames(&P[0].lv) || lv_needs_frames(&P[1].lv);
-        usleep((needs_redraw || job_active || ptr_moved || lists_live) ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
+        usleep((needs_redraw || job_active || cook_active || ptr_moved || lists_live) ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
     }
 
     if (job_active) { fm_job_cancel(&job); fm_job_free(&job); }
+    if (cook_active) cook_cancel();
+    if (cd_ours) cd_unmount();
     for (int k = 0; k < 2; k++) { fm_dir_free(&P[k].dir); lv_free(&P[k].lv); }
     hw_leds_off();
     hw_reload_config();

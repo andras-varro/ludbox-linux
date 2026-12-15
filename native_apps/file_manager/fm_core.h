@@ -225,4 +225,23 @@ typedef struct {
  * fit or has no directory part. */
 bool fm_open_cmd(FmOpenCmd *c, bool image, bool edit, const char *fb, const char *touch, const char *path);
 
+/* ── CD images (mounted read-only through a loop device) ─────────────────── */
+
+typedef enum { FM_CD_NONE, FM_CD_ISO, FM_CD_CUE } FmCdKind;
+/* .iso -> FM_CD_ISO, .cue -> FM_CD_CUE (case-insensitive); anything else FM_CD_NONE. */
+FmCdKind fm_name_cd_kind(const char *name);
+/* Is the filesystem `fs` named in the text of /proc/filesystems (last word of a line, so "nodev iso9660" counts and
+ * "xiso9660" does not)? */
+bool fm_fs_listed(const char *proc_filesystems, const char *fs);
+/* Parse the one line `wincue --key` prints, "<path> <size> <mtime>" (the path may hold spaces: the two numbers are
+ * taken from the end).  False for anything else. */
+bool fm_parse_cd_key(const char *line, char *path, size_t n, long long *size);
+/* "<dir>/<key>.iso" where key is exactly 16 lower-case hex digits (windows_apps/wincd.sh's cache name). */
+bool fm_cd_cache_path(const char *dir, const char *key16, char *out, size_t n);
+/* What cooking a .bin of `bin_size` bytes (2352-byte sectors) writes at most: 2048/2352 of it. */
+long long fm_cd_cook_bytes(long long bin_size);
+/* Free space is enough for `need` bytes plus FM_CD_MARGIN. */
+#define FM_CD_MARGIN (64LL * 1024 * 1024)
+bool fm_cd_space_ok(long long free_bytes, long long need);
+
 #endif /* FM_CORE_H */

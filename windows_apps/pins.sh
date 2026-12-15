@@ -47,15 +47,18 @@ WINE_PATCHES=(
     "$SRC/wine-d2d1-geometry.patch"
     # d2d1 ID2D1Mesh with its tessellation sink, and FillMesh.
     "$SRC/wine-d2d1-mesh.patch"
+    # mcicda serves a drive that has Z:\tmp\wincd\<letter>.cue from that cue sheet and its .bin files: TOC, position
+    # and the sectors that digital playback reads; other drives are unchanged.
+    "$SRC/wine-mcicda-cue.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
-PE_DLLS=(ddraw d2d1)
+PE_DLLS=(ddraw d2d1 mcicda)
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
     # building box86 and the preload
     git cmake build-essential python3
-    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw and d2d1
+    # building the CD helper, a Windows program (wincd-define), and Wine's ddraw, d2d1 and mcicda
     gcc-mingw-w64-i686-win32 flex bison
     # building VirtualGL
     libturbojpeg0-dev libx11-dev libxext-dev libxtst-dev libgl-dev libglu1-mesa-dev libegl-dev

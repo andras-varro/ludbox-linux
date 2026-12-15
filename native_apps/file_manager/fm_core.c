@@ -704,3 +704,67 @@ bool fm_open_cmd(FmOpenCmd *c, bool image, bool edit, const char *fb, const char
     c->ac = n;
     return true;
 }
+
+/* ── CD images ───────────────────────────────────────────────────────────── */
+
+FmCdKind fm_name_cd_kind(const char *name) {
+    const char *x = name_ext(name);
+    if (!x) return FM_CD_NONE;
+    if (!strcasecmp(x, "iso")) return FM_CD_ISO;
+    if (!strcasecmp(x, "cue")) return FM_CD_CUE;
+    return FM_CD_NONE;
+}
+
+bool fm_fs_listed(const char *txt, const char *fs) {
+    size_t fl = strlen(fs);
+    if (!fl) return false;
+    for (const char *l = txt; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        while (len && (l[len - 1] == ' ' || l[len - 1] == '\t' || l[len - 1] == '\r')) len--;
+        if (len >= fl && !strncmp(l + len - fl, fs, fl) && (len == fl || l[len - fl - 1] == '\t' || l[len - fl - 1] == ' '))
+            return true;
+        if (!e) break;
+        l = e + 1;
+    }
+    return false;
+}
+
+bool fm_parse_cd_key(const char *line, char *path, size_t n, long long *size) {
+    char buf[FM_PATH_MAX + 48];
+    size_t len = strlen(line);
+    if (len >= sizeof buf) return false;
+    memcpy(buf, line, len + 1);
+    while (len && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+    char *m = strrchr(buf, ' ');                 /* before the mtime */
+    if (!m) return false;
+    *m = '\0';
+    char *s = strrchr(buf, ' ');                 /* before the size */
+    if (!s || s == buf) return false;
+    char *end;
+    errno = 0;
+    long long sz = strtoll(s + 1, &end, 10);
+    if (errno || end == s + 1 || *end || sz < 0) return false;
+    strtoll(m + 1, &end, 10);                    /* the mtime must be a number too (it was cut off above) */
+    *s = '\0';
+    if (buf[0] != '/' || strlen(buf) >= n) return false;
+    snprintf(path, n, "%s", buf);
+    *size = sz;
+    return true;
+}
+
+bool fm_cd_cache_path(const char *dir, const char *key16, char *out, size_t n) {
+    if (!dir || !dir[0] || strlen(key16) != 16) return false;
+    for (int i = 0; i < 16; i++)
+        if (!((key16[i] >= '0' && key16[i] <= '9') || (key16[i] >= 'a' && key16[i] <= 'f'))) return false;
+    int w = snprintf(out, n, "%s/%s.iso", dir, key16);
+    return w > 0 && (size_t)w < n;
+}
+
+long long fm_cd_cook_bytes(long long bin_size) {
+    return bin_size < 0 ? 0 : bin_size / 2352 * 2048 + (bin_size % 2352 > 2048 ? 2048 : bin_size % 2352);
+}
+
+bool fm_cd_space_ok(long long free_bytes, long long need) {
+    return free_bytes >= 0 && need >= 0 && free_bytes - FM_CD_MARGIN >= need;
+}
