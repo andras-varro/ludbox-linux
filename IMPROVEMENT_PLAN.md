@@ -65,41 +65,9 @@ bluetoothd may announce the adapter's interfaces in two signals when plugins reg
 capture of one cycle that shows two signals.
 **Done when** each re-creation logs one line in 30 cycles. `tests/bt_watch_test.sh` covers the case that makes two.
 
-### B105. Update: a unit on a release candidate is offered the older final release — open, measured 2026-12-16 on `.188`
-
-On `VERSION_ID="v3.4.0-rc2"`, `arca-update check` printed `available=yes latest=v3.3.1`, so the Update page offers a downgrade.
-Cause, inferred from the source: `vparts()` in `device-files/arca-update` refuses a patch field with a `-rcN` suffix, so
-`tag_newer` returns 2 ("unparseable: keep av") and `cmd_check` skips its not-newer guard.
-**Done when** `vparts`/`tag_newer` read an optional `-rcN` suffix (rc before the final of the same x.y.z, rc1 before rc2) and
-`tests/arca_update_test.sh` has cases for rc vs older final, rc vs its own final, and rc vs rc, each seen failing first.
-
 ---
 
 ## Features
-
-### F181. Update: ask for a backup instead of taking a hidden one, and check the space first — open, designed with the operator 2026-12-16
-
-Measured on the Pi 400 (`.235`, 2026-12-16): `arca-update start` exports every `arca-backup items` entry into
-`/home/root/data/update/backup` on the same card, including the large `files=yes` libraries (`retro-roms.item`,
-`scummvm-games.item`, `pictures.item`); with ~15.6 GB of retro games it refused ("need 15826 MB, 11719 MB free") and the update
-failed, "backup failed, nothing was changed". v3.3.1 makes the same call. Nothing in `arca-update` reads that export back: the
-rollback works from the shadow copies and the kernel slot. The only space check is a 64 MB floor before the download.
-Design (operator):
-- Drop the pre-install content export. The Update page asks first, titled "Before you update": "An update replaces system
-  files. Your games, saves and settings are not touched, but a backup on a USB stick keeps them safe if something goes wrong.
-  Do you have a recent backup?" with **I have a backup – update**, **Back up now** (opens the Backup page and comes back to
-  the Update page when it closes; Control Panel home if that cannot be done) and **Update without a backup**.
-- `arca-update start` refuses without `--backup-done`, naming `arca-backup export`. Find every caller of `start` first.
-- Before downloading, compute the space needed (asset, unpacked stage, shadow copies of the files it replaces, a margin); if it
-  does not fit, refuse and show "Free up <N> MB storage to update" in the title line, with the real amount.
-- No room for the shadow copies: an update with no kernel part asks Yes/No, and Yes installs it as final (no trial boot, no
-  keep/revert question); an update with a kernel part is refused.
-A unit already affected runs the old `arca-update`, so it needs space freed once, or a re-flash.
-**Done when** each branch has an `arca_update_test.sh` case seen failing first, and the dialog is checked on a unit.
-
-Userspace.
-
----
 
 ### F106. Support BeagleBone Black boards — open, operator idea 2026-10-01, future
 
