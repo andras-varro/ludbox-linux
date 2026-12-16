@@ -29,7 +29,7 @@ XDG_APPS=/root/.local/share/applications/wine/Programs
 XDG_ICONS=/root/.local/share/icons/hicolor
 TILE_BG='#2d2d3c'
 # Shortcuts and programs that are not the game: uninstallers, documents, links, set-up and config tools.
-NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|documentation|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|safe mode)([^a-z]|$)'
+NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|documentation|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|updater|patcher|patch notes|safe mode|(start|play|join|go|connect)[ _-]*(online|on-line|internet|web)|(online|on-line|internet)[ _-]*(game|games|play|multiplayer|help|support|registration|update|updates|service)|multiplayer[ _-]*(server|lobby|game)|check for updates|(internet|on-line|online)[ _-]*(sign-?up|services?)|(web|internet)[ _-]*(update|updates|patch))([^a-z]|$)'
 MAX_NEW=6
 
 LAB=$(cat /ludbox/host-lab 2>/dev/null) || LAB=
@@ -41,6 +41,11 @@ HOST_APPS=$LAB/root$APPS
 
 not_game() {
     printf '%s\n' "$1" | grep -qiE "$NOT_GAME"
+}
+
+# in_temp <path or shortcut text>: a program that a setup copied into a Temp directory to run from there.
+in_temp() {
+    printf '%s\n' "$1" | grep -qiE '[/\\]temp[/\\]'
 }
 
 slug() {
@@ -151,6 +156,10 @@ shortcuts() {
         if ! tr -d '\000' < "$lnk" | grep -aqiE '\.(exe|bat|com)'; then
             continue
         fi
+        # A setup that runs a copy of itself from Temp may leave a shortcut to that copy.
+        if in_temp "$(tr -d '\000' < "$lnk")"; then
+            continue
+        fi
         df=
         if [ -n "$2" ]; then
             df=$2/$rel.desktop
@@ -215,7 +224,7 @@ make_folder() {
     for a in "$ADDED"/*.run; do
         if [ -f "$a" ]; then
             { IFS= read -r kind; IFS= read -r path; IFS= read -r name; } < "$a"
-            if [ -f "$path" ]; then
+            if [ -f "$path" ] && ! in_temp "$path"; then
                 tile "$kind" "$path" "$name" ""
             fi
         fi
@@ -308,7 +317,7 @@ new)
     rm -f "$after"
     if ! printf '%s\n' "$fresh" | grep -qi '\.lnk$'; then
         printf '%s\n' "$fresh" | grep -i '\.exe$' | while IFS= read -r exe; do
-            if ! not_game "$(basename "$exe" | sed 's/\.[eE][xX][eE]$//')"; then
+            if ! not_game "$(basename "$exe" | sed 's/\.[eE][xX][eE]$//')" && ! in_temp "$exe"; then
                 echo "$exe"
             fi
         done | head -n "$MAX_NEW" | while IFS= read -r exe; do
