@@ -201,6 +201,18 @@ int main(void)
         snprintf(url, sizeof url, "https://tls-ok.test:%d/nope", g_port);
         CHECK(http_fetch_file_ex(url, out, 0, 20000, err, sizeof err, fin, sizeof fin) == HTTP_FETCH_STATUS && fin[0] == 0);
     }
+    {   /* the size query: the announced length of the final resource after the redirects, no file written */
+        char url[300];
+        long long sz = -7;
+        snprintf(url, sizeof url, "https://tls-ok.test:%d/chain", g_port);
+        CHECK(http_fetch_size(url, 20000, err, sizeof err, &sz) == HTTP_FETCH_OK && sz == (long long)sizeof g_payload);
+        snprintf(url, sizeof url, "https://tls-ok.test:%d/nope", g_port);
+        sz = -7;
+        CHECK(http_fetch_size(url, 20000, err, sizeof err, &sz) == HTTP_FETCH_STATUS && sz == -7);
+        snprintf(url, sizeof url, "https://tls-ok.test:%d/loop", g_port);
+        CHECK(http_fetch_size(url, 20000, err, sizeof err, &sz) == HTTP_FETCH_REFUSED && sz == -7);
+        CHECK(http_fetch_size("http://tls-ok.test/body", 5000, err, sizeof err, &sz) == HTTP_FETCH_REFUSED);
+    }
     {   /* the bytes are the bytes */
         FILE *f = fopen(out, "rb");
         unsigned char *b = malloc(sizeof g_payload);

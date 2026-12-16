@@ -226,11 +226,34 @@ sp_free() {   # free MB where the work dir lands (its nearest existing parent)
     sp_d="$WORK"; while [ ! -d "$sp_d" ] && [ "$sp_d" != / ] && [ "$sp_d" != . ]; do sp_d=$(dirname "$sp_d"); done
     sp_f=$(df -Pk "$sp_d" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}'); echo "${sp_f:-0}"
 }
-sp_est_asset() {   # measured release asset sizes (v3.4 rc builds: rpi4 209 MB, rw20 139 MB) plus headroom for growth
-    if [ -n "${ARCA_UPDATE_EST_ASSET_MB:-}" ]; then echo "$ARCA_UPDATE_EST_ASSET_MB"; return; fi
-    if [ "$(board)" = rpi4 ]; then echo 240; else echo 160; fi
+# The asset's real size is asked of the server before the download (`arca_fetch --size URL`: the Content-Length of the final reply after
+# GitHub's redirects, body unread; for a side-load the file's size). Only when that fails is the asset size an estimate, set from the
+# v3.4.0-rc2 assets (measured: rpi4 284608274 bytes = 272 MB, rw20 189809446 bytes = 182 MB) plus headroom for growth.
+# SP_SIZE_SRC (real|estimate) is set by sp_estimate and reported by `preflight` as size=.
+sp_real_asset() {   # asset size in MB, rounded up; non-zero status when it cannot be learned
+    if [ -n "$SRC_DIR" ]; then sp_b=$(wc -c < "$SRC_DIR/$ASSET" 2>/dev/null) || return 1
+    else sp_b=$("$FETCH" --size "$BASE/$ASSET" 2>/dev/null) || return 1; fi
+    case "$sp_b" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$sp_b" -gt 0 ] || return 1
+    echo $(( (sp_b + 1048575) / 1048576 ))
 }
-sp_est_unpack() { if [ -n "${ARCA_UPDATE_EST_UNPACK_MB:-}" ]; then echo "$ARCA_UPDATE_EST_UNPACK_MB"; else echo $(( $(sp_est_asset) * 2 )); fi; }   # gzip ratio of 2: unverified
+sp_est_asset() {   # fallback estimate, MB
+    if [ -n "${ARCA_UPDATE_EST_ASSET_MB:-}" ]; then echo "$ARCA_UPDATE_EST_ASSET_MB"; return; fi
+    if [ "$(board)" = rpi4 ]; then echo 320; else echo 220; fi
+}
+# Unpacked size before the download: 1.9 x the asset (measured on the v3.4.0-rc2 rpi4 asset: 485 MB from 272 MB, ratio 1.8, plus headroom).
+sp_est_unpack() { if [ -n "${ARCA_UPDATE_EST_UNPACK_MB:-}" ]; then echo "$ARCA_UPDATE_EST_UNPACK_MB"; else echo $(( ($1 * 19 + 9) / 10 )); fi; }
+# sp_isize_mb FILE: the exact unpacked size of a gzip file in MB (rounded up) from its ISIZE trailer (last 4 bytes, little-endian, size
+# mod 2^32: exact below 4 GiB, far above any asset). Non-zero status when unreadable.
+sp_isize_mb() {
+    sp_sz=$(wc -c < "$1" 2>/dev/null) || return 1
+    [ "${sp_sz:-0}" -ge 18 ] || return 1
+    sp_w=$(dd if="$1" bs=1 skip=$((sp_sz - 4)) count=4 2>/dev/null | od -An -tu1 -v) || return 1
+    # shellcheck disable=SC2086  # four decimal words, split on purpose
+    set -- $sp_w; [ $# -eq 4 ] || return 1
+    sp_n=$(( $1 + $2 * 256 + $3 * 65536 + $4 * 16777216 ))
+    echo $(( (sp_n + 1048575) / 1048576 ))
+}
 sp_est_shadow() {   # what the asset overlays today (an upper bound of what is shadowed), summed from the installed directories
     if [ -n "${ARCA_UPDATE_EST_SHADOW_MB:-}" ]; then echo "$ARCA_UPDATE_EST_SHADOW_MB"; return; fi
     sp_kb=0
@@ -261,10 +284,15 @@ sp_verdict() {
     fi
     return 0
 }
-sp_estimate() { sp_eval "$(sp_est_asset)" "$(sp_est_unpack)" "$(sp_est_shadow)"; }
+sp_estimate() {
+    SP_SIZE_SRC=estimate
+    sp_a=""
+    if [ -z "${ARCA_UPDATE_EST_ASSET_MB:-}" ] && sp_a=$(sp_real_asset); then SP_SIZE_SRC=real; else sp_a=$(sp_est_asset); fi
+    sp_eval "$sp_a" "$(sp_est_unpack "$sp_a")" "$(sp_est_shadow)"
+}
 cmd_preflight() {
     sp_estimate
-    echo "needed_mb=$SP_NEED"; echo "free_mb=$SP_FREE"; echo "short_mb=$SP_SHORT"; echo "shadow_ok=$SP_SHADOW_OK"
+    echo "size=$SP_SIZE_SRC"; echo "needed_mb=$SP_NEED"; echo "free_mb=$SP_FREE"; echo "short_mb=$SP_SHORT"; echo "shadow_ok=$SP_SHADOW_OK"
     echo "noroll_needed_mb=$SP_NOROLL_NEED"; echo "noroll_short_mb=$SP_NOROLL_SHORT"
     echo "kernel=unknown"   # whether the release has a kernel part is only known after the download; --no-rollback is refused then
 }
@@ -856,6 +884,11 @@ cmd_run() {
         rm -f "$WORK/asset.tar.gz"; fail "signature refused (Ed25519 and ML-DSA-65 must both verify): nothing was unpacked" 5
     fi
 
+    # The exact check on the unpacked size, now that the asset is on disk and before it is unpacked: the gzip trailer names the size the
+    # unpack will take (the asset file itself is already out of the free space). The shadow copies are left out here: they come from the
+    # plan, which is inside the asset, and apply_stage checks them exactly once it is unpacked.
+    sp_u=$(sp_isize_mb "$WORK/asset.tar.gz") || sp_u=""
+    if [ -n "$sp_u" ]; then sp_eval 0 "$sp_u" 0; sp_msg=$(sp_verdict) || fail "$sp_msg" 13; fi
     # The units' BusyBox tar has no -z (measured on both boards), so gzip does the inflating.
     # The pipeline's status is tar's; a damaged stream is caught by the md5 check below.
     gzip -dc "$WORK/asset.tar.gz" | tar -xf - -C "$WORK/stage" || fail "cannot unpack the asset" 6

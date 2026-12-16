@@ -68,8 +68,8 @@ static long long ms_now(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-int http_fetch_file_ex(const char *url, const char *out_path, long long min_free,
-                       int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn)
+static int fetch_core(const char *url, const char *out_path, long long min_free,
+                       int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn, long long *size_only)
 {
     char cur[1200], host[256], path[1200];
     int port, hops = 0;
@@ -123,6 +123,12 @@ int http_fetch_file_ex(const char *url, const char *out_path, long long min_free
 
         if (r.head.chunked) { seterr(err, errn, "chunked body refused (no chunk decoder; none measured on release assets)%s", ""); http_end(&r); return HTTP_FETCH_REFUSED; }
         long long want = r.head.content_length;     /* -1 when unannounced */
+        if (size_only) {   /* the size of the final resource, after the redirects: the headers are enough, the body is never read */
+            http_end(&r);
+            if (want < 0) { seterr(err, errn, "the server did not announce a size%s", ""); return HTTP_FETCH_STATUS; }
+            *size_only = want;
+            return HTTP_FETCH_OK;
+        }
         struct statvfs sv;
         char dir[1200];
         strncpy(dir, out_path, sizeof dir - 1); dir[sizeof dir - 1] = 0;
@@ -169,6 +175,19 @@ int http_fetch_file_ex(const char *url, const char *out_path, long long min_free
         if (rc != HTTP_FETCH_OK) unlink(out_path);
         return rc;
     }
+}
+
+int http_fetch_file_ex(const char *url, const char *out_path, long long min_free,
+                       int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn)
+{
+    return fetch_core(url, out_path, min_free, total_timeout_ms, err, errn, hop_urls, hopn, NULL);
+}
+
+/* A plain GET (no Range, no HEAD: GitHub's object storage signs its URLs and a GET is what is measured to work) whose body is
+ * abandoned once the headers of the final, post-redirect reply are in. */
+int http_fetch_size(const char *url, int total_timeout_ms, char *err, size_t errn, long long *size)
+{
+    return fetch_core(url, NULL, 0, total_timeout_ms, err, errn, NULL, 0, size);
 }
 
 int http_fetch_file(const char *url, const char *out_path, long long min_free,

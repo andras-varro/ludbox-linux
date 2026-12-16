@@ -34,6 +34,10 @@ int http_fetch_file(const char *url, const char *out_path, long long min_free,
 int http_fetch_file_ex(const char *url, const char *out_path, long long min_free,
                        int total_timeout_ms, char *err, size_t errn, char *hop_urls, size_t hopn);
 
+/* The byte size the final resource announces (Content-Length of the reply after the redirects), without downloading the body.
+ * Same redirect, https-only and error rules as http_fetch_file. HTTP_FETCH_STATUS when no size is announced. */
+int http_fetch_size(const char *url, int total_timeout_ms, char *err, size_t errn, long long *size);
+
 /* Optional byte-progress file for the next downloads in this process: while the body streams,
  * one line "<got> <total>" (total -1 when unannounced) is rewritten atomically (tmp + rename) at most
  * every 500 ms and once at the end. NULL or "" turns it off (the default). The file is not removed here. */

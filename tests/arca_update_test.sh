@@ -23,6 +23,7 @@ EX
 # fakes
 cat > "$T/bin/fetch" <<EX
 #!/bin/sh
+[ "\$1" != --size ] || { [ -n "\$FAKE_SIZE" ] || { echo "arca_fetch: http status 404" >&2; exit 1; }; echo "\$FAKE_SIZE"; exit 0; }
 echo "${1##*/}" >> "$T/fetchlog"
 [ -f "$T/srv/\${1##*/}" ] || { printf "arca_fetch: GET\narca_fetch: http status 404\n" >&2; exit 1; }
 [ -z "\$FAKE_TLSFAIL" ] || { printf "arca_fetch: TLS: certificate expired or not yet valid (clock?)\n" >&2; exit 1; }
@@ -326,5 +327,27 @@ px() { ARCA_UPDATE_EST_ASSET_MB=1 ARCA_UPDATE_EST_UNPACK_MB=1 ARCA_UPDATE_EST_SH
 reset; px 10 20 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && grep -q 'rollback' "$T/out" && [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/trial/state" ]; ok $? "exact check: the shadow copies do not fit: refused after the unpack, nothing written"
 reset; px 10 20 run run --no-rollback >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ] && [ "$(cat "$T/trial/state")" = kept ]; ok $? "exact check: --no-rollback installs final when only the shadow copies lack room"
 reset; px 30 20 run run --no-rollback >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && grep -q 'Free up 18 MB storage to update' "$T/out" && [ ! -e "$T/inst/opt/x/file" ]; ok $? "exact check: the unpacked update itself does not fit: refused with the real shortfall"
+# ── the real asset size before the download, and the exact unpacked size before the unpack ──
+# --size URL asks the fetcher for the announced byte size (FAKE_SIZE here; absent = the query fails). Unpack estimate = 1.9 x asset
+# (measured 1.8 on the v3.4.0-rc2 rpi4 asset); the fallback asset estimates are 320 (rpi4) / 220 (rw20) MB.
+spr() { ARCA_UPDATE_MARGIN_MB=128 ARCA_UPDATE_EST_SHADOW_MB=50 ARCA_UPDATE_FREE_MB=100 "$@"; }
+reset; FAKE_SIZE=314572800 spr run preflight >"$T/out" 2>&1
+grep -qx 'size=real' "$T/out" && grep -qx 'needed_mb=1048' "$T/out" && grep -qx 'short_mb=948' "$T/out" && [ ! -e "$T/fetchlog" ]; ok $? "preflight: the real asset size (300 MB) sets the need, size=real (300 + 570 unpacked + 50 + 128)"
+reset; spr run preflight >"$T/out" 2>&1
+grep -qx 'size=estimate' "$T/out" && grep -qx 'needed_mb=816' "$T/out" && grep -qx 'short_mb=716' "$T/out"; ok $? "preflight: the size query failing falls back to the rw20 estimate (220 + 418 + 50 + 128), size=estimate"
+reset; sp 100 run preflight >"$T/out" 2>&1; grep -qx 'size=estimate' "$T/out"; ok $? "preflight: an estimate hook reports size=estimate"
+reset; FAKE_SIZE=314572800 spr run start --backup-done >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 13 ] && grep -q 'Free up 948 MB storage to update' "$T/out" && [ ! -e "$T/fetchlog" ]; ok $? "start: refuses with the shortfall computed from the real size, before any download"
+# exact unpacked size from the gzip trailer, checked after the download and before the unpack (the shadow copies are left to apply_stage)
+B="$T/big"; mkdir -p "$B"; cp -r "$A/update" "$A/root" "$B/"; mkdir -p "$B/root/opt/x"; dd if=/dev/zero of="$B/root/opt/x/big" bs=1048576 count=20 2>/dev/null
+( cd "$B" && md5sum root/opt/x/file root/opt/x/big update/plan update/executor.sh update/BOARD update/selftest.sh > update/MANIFEST.md5 && tar -czf "$T/srv/ludbox-update-rw20.tar.gz" update root ); signed "$T/srv/ludbox-update-rw20.tar.gz"
+isz=$(gzip -dc "$T/srv/ludbox-update-rw20.tar.gz" | wc -c); imb=$(( (isz + 1048575) / 1048576 ))
+px2() { ARCA_UPDATE_EST_ASSET_MB=1 ARCA_UPDATE_EST_UNPACK_MB=1 ARCA_UPDATE_EST_SHADOW_MB=1 ARCA_UPDATE_FREE_MB="$1" "${@:2}"; }
+want=$(( imb + 128 - 140 ))
+reset; px2 140 run run >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 13 ] && grep -q "Free up $want MB storage to update" "$T/out" && ! grep -q 'nothing installed' "$T/out" && [ ! -e "$T/inst/opt/x/file" ]; ok $? "gzip trailer: ${imb} MB unpacked does not fit: refused before the unpack with the real shortfall ($want MB)"
+reset; px2 140 run run --no-rollback >"$T/out" 2>&1; rc=$?; wnr=$(( imb + 128 - 140 ))
+[ "$rc" -eq 13 ] && grep -q "Free up $wnr MB storage to update" "$T/out" && [ ! -e "$T/inst/opt/x/file" ]; ok $? "gzip trailer: --no-rollback gives the same shortfall ($wnr MB)"
+reset; px2 1000 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && [ -f "$T/inst/opt/x/big" ]; ok $? "gzip trailer: control, with room the same asset installs"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_test: PASS"; else echo "arca_update_test: $fail FAILED"; exit 1; fi
