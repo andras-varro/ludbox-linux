@@ -18,6 +18,8 @@
 # ScummVM v2026.4 engine data: upstream fonts.dat (a binary font bundle, shipped when FreeType is enabled) holds one match for a short deny token, 1 measured 2026-12-16; not from the build host.
 *apps-*.tar.gz DENY4 1
 *update-rw20*.tar.gz DENY4 1
+# The same upstream fonts.dat installed as /opt/games/fonts.dat in a card image: one match, 1 measured 2026-12-16; not from the build host.
+*.img* DENY4 1
 *update-rpi4*.tar.gz DENY4 1
 *update-*.tar.gz COMPANY 10
 *update-*.tar.gz SUBSTR 5
