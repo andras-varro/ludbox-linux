@@ -5,8 +5,8 @@
  * non-blocking pipe, so the render loop never waits on the network; `start`
  * returns at once and the run continues detached; `status` (a file read, fast)
  * is polled about once a second while a check or a run is active, never every
- * frame.  The text is parsed by update_parse.c (host-tested).  INSTALL asks
- * first, because a finished run reboots the unit.  The page is shown only where
+ * frame.  The text is parsed by update_parse.c (host-tested).  INSTALL runs `preflight` the same way, then asks
+ * (rollback copy, backup) before `start`, because a finished run reboots the unit.  The page is shown only where
  * the CLI exists (CP_NEED_UPDATER).
  */
 #include "cp_page.h"
@@ -34,7 +34,8 @@ static int      avail = -1;           /* from the last check: -1 unknown */
 static char     latest[UP_LATEST_MAX];   /* the tag from the last check; kept across status rewrites like avail */
 static pid_t    chk_pid;              /* the running check child, 0 = none */
 static int      chk_fd = -1;
-static char     chk_out[256];
+static char     chk_out[384];
+static bool     chk_pre;              /* the child runs `preflight` (the INSTALL flow), not `check` */
 static size_t   chk_len;
 static uint32_t last_poll;
 static bool     poll_now;
@@ -214,7 +215,7 @@ static void update_draw(Framebuffer *fb) {
     snprintf(line, sizeof line, "%s %s", product_name(), product_version());
     y = draw_info_row(fb, y, "INSTALLED", line, COLOR_WHITE);
     y = draw_info_row(fb, y, "LATEST", latest[0] ? latest : "NOT CHECKED", COLOR_WHITE);
-    const char *lab = chk_pid > 0 ? "CHECKING" : up_state_label(st.state);
+    const char *lab = chk_pid > 0 ? (chk_pre ? "CHECKING SPACE" : "CHECKING") : up_state_label(st.state);
     uint32_t col = st.state == UP_FAILED ? RGB(255, 90, 90) : COLOR_WHITE;
     y = draw_info_row(fb, y, "STATE", lab, col);
     const char *av = avail == 1 ? "YES" : avail == 0 ? "NO, UP TO DATE" : "NOT CHECKED";
@@ -235,24 +236,90 @@ static void update_draw(Framebuffer *fb) {
     modal_dialog_draw(&dlg, fb);   /* nothing unless a run is between download and reboot */
 }
 
-static void confirmed_install(Config *cfg) {
-    (void)cfg;
-    char *argv[] = { (char *)UPDATE_CLI, (char *)"start", (char *)"--backup-done", NULL };
-    int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
-    if (rc == 4) cp_status("ALREADY RUNNING", false);
+/* ---- the INSTALL flow: preflight, then the questions, then `start` ---- */
+static UpPreflight pf;
+static bool        noroll;     /* the operator chose a final update, no rollback copy */
+
+static void start_run(void) {
+    char *argv[6];
+    int n = 0;
+    char err[160];
+    argv[n++] = (char *)UPDATE_CLI;
+    argv[n++] = (char *)"start";
+    argv[n++] = (char *)"--backup-done";
+    if (noroll) argv[n++] = (char *)"--no-rollback";
+    argv[n] = NULL;
+    err[0] = '\0';
+    int rc = cp_exec(argv, NULL, NULL, 0, err, sizeof err);
+    if (rc == 13 || (rc != 0 && rc != 4 && err[0])) {
+        /* the CLI's own line ("Free up N MB storage to update", ...), as it is */
+        char *e = err + strcspn(err, "\r\n");
+        *e = '\0';
+        const char *m = strncmp(err, "arca-update: ", 13) == 0 ? err + 13 : err;
+        cp_status_keep(m[0] ? m : "NOT ENOUGH STORAGE TO UPDATE", false);
+    } else if (rc == 4) cp_status("ALREADY RUNNING", false);
     else if (rc != 0) cp_status("COULD NOT START UPDATE", false);
     poll_now = true;
 }
 
-static void start_check(void) {
+static void on_backup_choice(Config *cfg, int choice) {
+    (void)cfg;
+    if (choice == 1) cp_goto_page(&cp_backup_page);   /* BACK from it returns here */
+    else start_run();                                 /* 0 have one, 2 go without: both are --backup-done */
+}
+
+static void ask_backup(void) {
+    static const char *const labels[] = { "I HAVE A BACKUP - UPDATE", "BACK UP NOW", "UPDATE WITHOUT A BACKUP" };
+    static const uint32_t colors[] = { RGB(40, 130, 60), RGB(40, 90, 160), RGB(160, 50, 50) };
+    cp_choice("BEFORE YOU UPDATE",
+              board_profile() == BOARD_RPI4
+                  ? "IT IS IMPORTANT TO HAVE A BACKUP\nOF YOUR SYSTEM BEFORE UPDATING.\nDID YOU MAKE ONE?\nEDITS TO CONFIG.TXT ARE LOST"
+                  : "IT IS IMPORTANT TO HAVE A BACKUP\nOF YOUR SYSTEM BEFORE UPDATING.\nDID YOU MAKE ONE?",
+              3, labels, colors, 340, 1, on_backup_choice);
+}
+
+static void show_free_msg(long mb) {
+    char m[48];
+    up_free_msg(m, sizeof m, mb);
+    cp_status_keep(m, false);
+}
+
+static void on_noroll_choice(Config *cfg, int choice) {
+    (void)cfg;
+    if (choice == 0) { noroll = true; ask_backup(); }
+    else show_free_msg(up_plan_mb(&pf));
+}
+
+/* The preflight answered (or could not): the first branch of the flow. */
+static void after_preflight(void) {
+    noroll = false;
+    switch (up_plan(&pf)) {
+    case UP_PLAN_BLOCK:
+        show_free_msg(up_plan_mb(&pf));
+        break;
+    case UP_PLAN_ASK_NOROLL: {
+        static const char *const labels[] = { "YES", "NO" };
+        static const uint32_t colors[] = { RGB(160, 50, 50), RGB(100, 100, 100) };
+        cp_choice("NO ROOM FOR ROLLBACK",
+                  "NOT ENOUGH ROOM TO KEEP A\nROLLBACK COPY. UPDATE ANYWAY AS\nFINAL, WITH NO WAY BACK?",
+                  2, labels, colors, 0, 1, on_noroll_choice);
+        break;
+    }
+    default:
+        ask_backup();
+        break;
+    }
+}
+
+static void spawn_cli(const char *verb, bool pre) {
     int p[2];
     if (pipe(p) != 0) { cp_status("CHECK FAILED TO START", false); return; }
     fflush(NULL);
     pid_t pid = fork();
     if (pid < 0) { close(p[0]); close(p[1]); cp_status("CHECK FAILED TO START", false); return; }
     if (pid == 0) {
-        char out[256];
-        char *argv[] = { (char *)UPDATE_CLI, (char *)"check", NULL };
+        char out[384];
+        char *argv[] = { (char *)UPDATE_CLI, (char *)verb, NULL };
         close(p[0]);
         out[0] = '\0';
         int rc = cp_exec(argv, NULL, out, sizeof out, NULL, 0);
@@ -264,11 +331,16 @@ static void start_check(void) {
     chk_pid = pid;
     chk_fd = p[0];
     chk_len = 0;
+    chk_pre = pre;
     chk_out[0] = '\0';
-    avail = -1;
-    latest[0] = 0;
+    if (!pre) { avail = -1; latest[0] = 0; }
     poll_now = true;
 }
+
+static void start_check(void) { spawn_cli("check", false); }
+
+/* INSTALL: the space check runs in the child, the page shows CHECKING SPACE. */
+static void start_preflight(void) { spawn_cli("preflight", true); }
 
 /* Reads the child's pipe; true when the check finished (result applied). */
 static bool reap_check(uint32_t now) {
@@ -284,6 +356,12 @@ static bool reap_check(uint32_t now) {
     close(chk_fd);
     chk_fd = -1;
     chk_pid = 0;
+    if (chk_pre) {          /* the INSTALL flow's space check: decide the next question */
+        chk_pre = false;
+        up_parse_preflight(chk_out, &pf);
+        after_preflight();
+        return true;
+    }
     int a = up_parse_available(chk_out);
     if (a >= 0) avail = a;
     poll_status(now);   /* a failed check left state=failed and its message */
@@ -343,12 +421,8 @@ static CpPageResult update_input(Config *cfg, int tx, int ty, bool touching, uin
     btn_install.disabled = running() || avail != 1;
     if (button_update(&btn_check, tx, ty, touching, now)) { start_check(); act = CP_PAGE_REDRAW; }
     if (button_update(&btn_install, tx, ty, touching, now)) {
-        /* Pi: an update that carries a kernel installs the image's config.txt whole */
-        cp_confirm("INSTALL UPDATE",
-                   board_profile() == BOARD_RPI4 ? "THE UNIT RESTARTS WHEN DONE\nEDITS TO CONFIG.TXT ARE LOST"
-                                                 : "THE UNIT RESTARTS\nWHEN IT IS DONE",
-                   "INSTALL", confirmed_install);
-        return CP_PAGE_IDLE;
+        start_preflight();      /* the dialogs follow its answer (after_preflight) */
+        return CP_PAGE_REDRAW;
     }
     if (button_take_dirty()) act = CP_PAGE_REDRAW;
     return act;

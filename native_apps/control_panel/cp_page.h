@@ -225,6 +225,20 @@ typedef void (*CpConfirmFn)(Config *cfg);
 void cp_confirm(const char *title, const char *message, const char *ok_text,
                 CpConfirmFn on_ok);
 
+/* Asks a question with 2..4 answers: the same dialog, one button per label
+ * (side by side for two, a column for three or four; `button_w` px wide in a
+ * column, 0 = 200), colours from `colors` (NULL = blue), the ring starting on
+ * `focus`.  A press calls on_pick(cfg, index); Esc, B or the bar's BACK closes it
+ * with no call.  Returns at once, like cp_confirm(). */
+typedef void (*CpChoiceFn)(Config *cfg, int choice);
+void cp_choice(const char *title, const char *message, int n, const char *const labels[],
+               const uint32_t colors[], int button_w, int focus, CpChoiceFn on_pick);
+
+/* Opens another page from a dialog callback (never from input()); BACK from
+ * it returns to the page that asked, not to the home grid.  Any other way of
+ * leaving it (the title drop-down, a home tile) forgets the return. */
+void cp_goto_page(const CpPage *page);
+
 /* Tells the user something and waits for OK: the confirmation dialog's box with
  * a single OK button (no CANCEL), same input rules.  message is word-wrapped at
  * 33 characters and holds at most 127. */

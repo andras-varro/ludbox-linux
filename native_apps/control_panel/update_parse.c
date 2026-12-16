@@ -1,5 +1,6 @@
 /* update_parse.c — see update_parse.h. */
 #include "update_parse.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,4 +101,55 @@ int up_download_percent(const UpStatus *st) {
     if (!st || st->got < 0 || st->total <= 0) return -1;
     long long p = st->got * 100 / st->total;
     return p > 100 ? 100 : (int)p;
+}
+
+static bool pf_key(const char *line, const char *key, const char **val) {
+    size_t n = strlen(key);
+    if (strncmp(line, key, n) != 0 || line[n] != '=') return false;
+    *val = line + n + 1;
+    return true;
+}
+
+bool up_parse_preflight(const char *text, UpPreflight *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    out->shadow_ok = -1;
+    if (!text) return false;
+    bool have = false;
+    for (const char *p = text; *p; ) {
+        char line[96];
+        size_t n = strcspn(p, "\n");
+        size_t c = n < sizeof line - 1 ? n : sizeof line - 1;
+        memcpy(line, p, c);
+        line[c] = '\0';
+        if (c && line[c - 1] == '\r') line[c - 1] = '\0';
+        p += n;
+        if (*p == '\n') p++;
+        const char *v;
+        if (pf_key(line, "size", &v)) { out->real = strcmp(v, "real") == 0; have = true; }
+        else if (pf_key(line, "needed_mb", &v)) { out->needed_mb = strtol(v, NULL, 10); have = true; }
+        else if (pf_key(line, "free_mb", &v)) { out->free_mb = strtol(v, NULL, 10); have = true; }
+        else if (pf_key(line, "short_mb", &v)) { out->short_mb = strtol(v, NULL, 10); have = true; }
+        else if (pf_key(line, "shadow_ok", &v)) { out->shadow_ok = yesno(v); have = true; }
+        else if (pf_key(line, "noroll_needed_mb", &v)) { out->noroll_needed_mb = strtol(v, NULL, 10); have = true; }
+        else if (pf_key(line, "noroll_short_mb", &v)) { out->noroll_short_mb = strtol(v, NULL, 10); have = true; }
+    }
+    if (!have) memset(out, 0, sizeof *out), out->shadow_ok = -1;
+    return have;
+}
+
+UpPlan up_plan(const UpPreflight *p) {
+    if (!p) return UP_PLAN_PROCEED;
+    if (p->noroll_short_mb > 0) return UP_PLAN_BLOCK;
+    if (p->shadow_ok == 0) return UP_PLAN_ASK_NOROLL;
+    return UP_PLAN_PROCEED;
+}
+
+long up_plan_mb(const UpPreflight *p) {
+    if (!p) return 0;
+    return p->noroll_short_mb > 0 ? p->noroll_short_mb : p->short_mb;
+}
+
+void up_free_msg(char *buf, size_t len, long mb) {
+    snprintf(buf, len, "FREE UP %ld MB STORAGE TO UPDATE", mb);
 }

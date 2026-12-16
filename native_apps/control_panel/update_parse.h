@@ -12,6 +12,7 @@
 #define UPDATE_PARSE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef enum {
     UP_UNKNOWN, UP_IDLE, UP_CHECKING, UP_DOWNLOADING, UP_VERIFYING,
@@ -49,5 +50,35 @@ int up_state_percent(UpState s);
 
 /* Download progress 0..100 from got/total; -1 when either is unknown or total is not positive. */
 int up_download_percent(const UpStatus *st);
+
+
+/* `arca-update preflight` prints key=value lines (all sizes in MB):
+ *   size=real|estimate needed_mb free_mb short_mb (with a rollback copy)
+ *   shadow_ok=yes|no (room for the rollback copy) noroll_needed_mb noroll_short_mb kernel=unknown */
+typedef struct {
+    int  real;                         /* size=real 1, estimate 0 */
+    long needed_mb, free_mb, short_mb;
+    int  shadow_ok;                    /* -1 not reported, 0 no, 1 yes */
+    long noroll_needed_mb, noroll_short_mb;
+} UpPreflight;
+
+typedef enum {
+    UP_PLAN_PROCEED,     /* go on to the backup question */
+    UP_PLAN_ASK_NOROLL,  /* no room for a rollback copy: ask about a final update */
+    UP_PLAN_BLOCK        /* not even a final update fits: title says how much to free */
+} UpPlan;
+
+/* Parses preflight text; false (out zeroed, shadow_ok -1) when no known key is present. */
+bool up_parse_preflight(const char *text, UpPreflight *out);
+
+/* What the page does next.  An unreadable preflight (all zero) proceeds: `start` checks again. */
+UpPlan up_plan(const UpPreflight *p);
+
+/* The amount to show: noroll_short_mb for UP_PLAN_BLOCK (the least that lets an update run at all),
+ * short_mb otherwise (what keeping a rollback copy needs). */
+long up_plan_mb(const UpPreflight *p);
+
+/* "FREE UP <mb> MB STORAGE TO UPDATE" (at most 32 chars for a 5-digit number). */
+void up_free_msg(char *buf, size_t len, long mb);
 
 #endif

@@ -245,6 +245,8 @@ static TbHit mark_at(int idx, int base, const CpPage *page) {
  * overlay cannot leave the page with the question still open. */
 static ModalDialog  confirm_dialog;
 static CpConfirmFn  confirm_on_ok;   /* CONFIRM_PAGE: run on OK, then NULL */
+static CpChoiceFn   confirm_on_pick;   /* cp_choice(): run with the button index, then NULL */
+static const CpPage *return_to;        /* cp_goto_page(): where BACK from the page it opened lands */
 
 static void confirm_open(AppState *state, ConfirmAction action, const char *title,
                          const char *message, const char *ok_text, CpConfirmFn on_ok) {
@@ -254,6 +256,7 @@ static void confirm_open(AppState *state, ConfirmAction action, const char *titl
     modal_dialog_set_focus(&confirm_dialog, 1);   /* CANCEL: the safe answer */
     modal_dialog_show(&confirm_dialog);
     confirm_on_ok = on_ok;
+    confirm_on_pick = NULL;
     state->confirm_action = action;
 }
 
@@ -431,6 +434,7 @@ static void set_view(AppState *state, const CpPage *page) {
      * status_msg, so a page's BACKUP line must not follow BACK out of it.  The
      * view change repaints anyway. */
     if (page != prev_page) {
+        return_to = NULL;
         state->status_msg[0]  = '\0';
         state->status_hold_ms = 0;
     }
@@ -457,7 +461,8 @@ static void page_back(AppState *state) {
         state->page_dirty = true;
         return;
     }
-    set_view(state, NULL);
+    const CpPage *back = return_to;   /* set_view forgets it */
+    set_view(state, back);
 }
 
 /* True when it changed the view. */
@@ -965,7 +970,35 @@ void cp_notice(const char *title, const char *message) {
     modal_dialog_set_focus(&confirm_dialog, 0);
     modal_dialog_show(&confirm_dialog);
     confirm_on_ok = NULL;
+    confirm_on_pick = NULL;
     g_state->confirm_action = CONFIRM_PAGE;
+}
+
+/* The same dialog with 2..4 buttons (a column from 3), none of them CANCEL:
+ * Esc/B/BACK closes it with no call.  Focus starts on `focus`. */
+void cp_choice(const char *title, const char *message, int n, const char *const labels[],
+               const uint32_t colors[], int button_w, int focus, CpChoiceFn on_pick) {
+    if (!g_state || n < 2 || n > MODAL_MAX_BUTTONS) return;
+    modal_dialog_init(&confirm_dialog, title, message, n);
+    for (int i = 0; i < n; i++)
+        modal_dialog_set_button(&confirm_dialog, i, labels[i],
+                                colors ? colors[i] : RGB(40, 90, 160), COLOR_WHITE);
+    if (button_w > 0) confirm_dialog.button_width = button_w;
+    modal_dialog_set_focus(&confirm_dialog, focus);
+    modal_dialog_show(&confirm_dialog);
+    confirm_on_ok = NULL;
+    confirm_on_pick = on_pick;
+    g_state->confirm_action = CONFIRM_PAGE;
+}
+
+/* Opens `page` from the page that is up; BACK from it comes back to that page
+ * (page_back), not to the home grid.  Called from a dialog callback, never from
+ * a page's input(). */
+void cp_goto_page(const CpPage *page) {
+    if (!g_state || !page) return;
+    const CpPage *from = g_state->page;
+    set_view(g_state, page);
+    if (g_state->page == page) return_to = from;
 }
 
 int cp_reset_all_defaults(Config *cfg, char *msg, size_t len) {
@@ -1490,6 +1523,7 @@ int main(int argc, char *argv[]) {
         if (key_back && state.confirm_action != CONFIRM_NONE) {
             modal_dialog_hide(&confirm_dialog);
             confirm_on_ok = NULL;
+            confirm_on_pick = NULL;
             state.confirm_action = CONFIRM_NONE;
         } else if (key_back && state.page) {
             page_back(&state);
@@ -1502,7 +1536,13 @@ int main(int argc, char *argv[]) {
         if (state.confirm_action != CONFIRM_NONE) {
             ModalDialogAction action =
                 modal_dialog_update(&confirm_dialog, tx, ty, touching, now);
-            if (action == MODAL_ACTION_BTN0) {
+            if (confirm_on_pick && (int)action >= 0) {
+                CpChoiceFn pick = confirm_on_pick;   /* cleared first: it may open the next question */
+                confirm_on_pick = NULL;
+                state.confirm_action = CONFIRM_NONE;
+                pick(&state.cfg, (int)action);
+                state.page_dirty = true;
+            } else if (action == MODAL_ACTION_BTN0) {
                 /* Cleared first: on_ok may itself open another question. */
                 CpConfirmFn on_ok = confirm_on_ok;
                 confirm_on_ok = NULL;

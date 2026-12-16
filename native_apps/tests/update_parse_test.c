@@ -6,6 +6,7 @@
  *   C  tolerance: CRLF, unknown keys, later line wins, long message cut
  *   D  check output: available=yes|no, garbage, a prefix that is not the key
  *   E  active / percent / label helpers
+ *   F  preflight text and the decision it drives
  */
 #include "control_panel/update_parse.h"
 #include <stdio.h>
@@ -76,6 +77,25 @@ int main(void) {
     CHECK(up_state_percent(UP_IDLE) == 0 && up_state_percent(UP_DOWNLOADING) > up_state_percent(UP_CHECKING));
     CHECK(up_state_percent(UP_REBOOTING) == 100);
     CHECK(up_parse_status("state=done\n", &s) && s.state == UP_DONE && !up_state_active(UP_DONE));
+
+    /* F  preflight text and the decision it drives */
+    UpPreflight pf;
+    char msg[80];
+    CHECK(up_parse_preflight("size=real\nneeded_mb=900\nfree_mb=1200\nshort_mb=0\nshadow_ok=yes\nnoroll_needed_mb=400\nnoroll_short_mb=0\nkernel=unknown\n", &pf));
+    CHECK(pf.real == 1 && pf.needed_mb == 900 && pf.free_mb == 1200 && pf.short_mb == 0 && pf.shadow_ok == 1 && pf.noroll_short_mb == 0);
+    CHECK(up_plan(&pf) == UP_PLAN_PROCEED);
+    CHECK(up_parse_preflight("size=estimate\r\nshort_mb=120\r\nshadow_ok=no\r\nnoroll_short_mb=0\r\n", &pf) && pf.real == 0 && pf.short_mb == 120 && pf.shadow_ok == 0);
+    CHECK(up_plan(&pf) == UP_PLAN_ASK_NOROLL);
+    CHECK(up_parse_preflight("shadow_ok=no\nshort_mb=300\nnoroll_short_mb=57\n", &pf));
+    CHECK(up_plan(&pf) == UP_PLAN_BLOCK && up_plan_mb(&pf) == 57);
+    CHECK(up_parse_preflight("shadow_ok=yes\nshort_mb=0\nnoroll_short_mb=5\n", &pf) && up_plan(&pf) == UP_PLAN_BLOCK);
+    CHECK(up_parse_preflight("shadow_ok=no\nshort_mb=210\nnoroll_short_mb=0\n", &pf) && up_plan_mb(&pf) == 210);   /* "No" to the final update: the amount to keep a rollback copy */
+    CHECK(!up_parse_preflight("", &pf) && up_plan(&pf) == UP_PLAN_PROCEED);   /* unreadable: let start decide */
+    CHECK(!up_parse_preflight(NULL, &pf) && !up_parse_preflight("hello\n", &pf));
+    CHECK(up_parse_preflight("short_mb=abc\nshadow_ok=maybe\n", &pf) && pf.short_mb == 0 && pf.shadow_ok == -1 && up_plan(&pf) == UP_PLAN_PROCEED);
+    up_free_msg(msg, sizeof msg, 57);
+    CHECK(strcmp(msg, "FREE UP 57 MB STORAGE TO UPDATE") == 0);
+    CHECK(strlen(msg) <= 32);
 
     printf("%d passed, %d failed\n", total - fails, fails);
     return fails != 0;
