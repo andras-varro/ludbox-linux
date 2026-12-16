@@ -159,7 +159,7 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install and Uninstall tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
+# Drawn icons for the Install, Uninstall and Files tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
@@ -172,6 +172,12 @@ static_icons() {
             -fill '#3060c0' -draw 'rectangle 12,16 84,28' -fill "$TILE_BG" -draw 'rectangle 14,32 82,78' \
             -stroke '#e04030' -strokewidth 8 -draw 'line 36,43 60,67' -draw 'line 60,43 36,67' \
             -depth 8 "ppm:$APPS/uninstall.ppm"
+    fi
+    if [ ! -s "$APPS/files.ppm" ]; then
+        convert -size 96x96 "xc:$TILE_BG" -fill '#c89a30' -draw 'roundrectangle 8,22 88,80 6,6' \
+            -fill '#e0b848' -draw 'polygon 8,30 36,30 42,20 8,20' -draw 'roundrectangle 8,32 88,80 6,6' \
+            -fill '#fff0c0' -draw 'rectangle 20,44 76,48' -draw 'rectangle 20,56 76,60' -draw 'rectangle 20,68 56,72' \
+            -depth 8 "ppm:$APPS/files.ppm"
     fi
     if [ ! -s /ludbox/windows_games.ppm ]; then
         # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
@@ -194,7 +200,7 @@ make_folder() {
     NAMES=$(mktemp)
     rm -f "$APPS"/w-*.app "$APPS"/w-*.sh "$APPS"/w-*.run
     static_icons
-    for t in install:Install uninstall:Uninstall; do
+    for t in install:Install uninstall:Uninstall files:Files; do
         printf '#!/bin/sh\nexec %s/win.sh %s\n' "$LAB" "${t%%:*}" > "$APPS/${t%%:*}.sh"
         chmod 755 "$APPS/${t%%:*}.sh"
         printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \

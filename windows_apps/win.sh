@@ -4,10 +4,10 @@
 # framebuffer and the input devices. USB sticks are mounted (arca-storage) and bound into the chroot,
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session
 # runs on a framebuffer of the size in its <id>.screen (winsession records it), and on PROBE_SCREEN when
-# there is none yet; the launcher puts the unit's size back when it takes the framebuffer again. An install
-# or uninstall session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
+# there is none yet; the launcher puts the unit's size back when it takes the framebuffer again. An install,
+# uninstall or files session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
-# Usage: win.sh play <tile id> | win.sh install | win.sh uninstall
+# Usage: win.sh play <tile id> | win.sh install | win.sh uninstall | win.sh files
 LAB="${WINLAB:-/home/root/winlab}"
 R=$LAB/root
 PROBE_SCREEN=1280x768
@@ -33,8 +33,11 @@ install)
 uninstall)
     cmd="winsession uninstall"
     ;;
+files)
+    cmd="winsession files"
+    ;;
 *)
-    echo "usage: win.sh play <tile id> | win.sh install | win.sh uninstall" >&2
+    echo "usage: win.sh play <tile id> | win.sh install | win.sh uninstall | win.sh files" >&2
     exit 2
     ;;
 esac
