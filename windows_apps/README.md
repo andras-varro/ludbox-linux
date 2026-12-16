@@ -32,7 +32,9 @@ Pi 4 only. The RW20 is out of scope (one Cortex-A8 core, 234 MB RAM) [inferred, 
 | `wine-mcicda-cue.patch` | Wine 9.0's mcicda: while `/tmp/wincd/<l>.cue` exists, the drive's table of contents, Q channel and raw audio reads come from that cue's `.bin` files, so the CD audio of a `.bin`/`.cue` image plays (see Findings). |
 | `get-wine.sh` | `get-wine <version> <dest> [<sha256>...]`: any other WineHQ stable i386 build for Debian 12, checked against the WineHQ index. |
 | `xorg-fbdev.conf`, `xstart.sh` | `/etc/X11/xorg-fbdev.conf` (fbdev on `/dev/fb0`; keyboards and mice are added and removed as they come and go, through the unit's udev, which `run.sh` binds into the chroot, so a KVM switch or a replugged USB device works mid-session) and `xstart`, which falls back to one evdev device per keyboard and mouse present when there is no udev data, starts Xorg as `:0`, waits for it, keeps a Wine desktop that fits the screen centred on it, and records the largest desktop size that held (see Findings). |
-| `prefix.reg` | Prefix defaults: the virtual desktop at 800x480, a black desktop background, a fixed Direct3D video memory size, I: to L: as CD-ROM drives, and `.iso` and `.cue` files opened with `wincd insert`. |
+| `winevdm-shim.c` | `winevdm.exe`, a Windows program (MIT): the stand-in for Wine's own `winevdm.exe` that hands every 16-bit program to otvdm (see 16-bit programs). |
+| `otvdm-mingw.patch` | otvdm at the pinned commit: lets the MinGW headers and import libraries build it. |
+| `prefix.reg` | Prefix defaults: the virtual desktop at 800x480, a black desktop background, a fixed Direct3D video memory size, I: to L: as CD-ROM drives, `.iso` and `.cue` files opened with `wincd insert`, and our `winevdm.exe` as a native file. |
 
 ## Shipping it as a component
 
@@ -40,8 +42,8 @@ The supported path is the optional release component **Wine Cellar**, not `setup
 
 | File | What it is |
 |---|---|
-| `pins.sh` | The pinned versions, commits and hashes of Debian, box86, VirtualGL and Wine, in one place; `winlab.id` is the sha256 of it. |
-| `build-component.sh` | `build-component.sh --out DIR [--sources DIR]` on the build host (WSL, Docker): builds the runtime tree and writes `winlab-rpi4.tar`, `winlab.id` and `packages.list` into DIR. With `--sources` it also saves the Debian source package of every installed package, the box86 and VirtualGL sources at their pins, `wine-9.0.tar.xz` and the patches, which are the component's source offer (about 0.9 GB). |
+| `pins.sh` | The pinned versions, commits and hashes of Debian, box86, VirtualGL, Wine and otvdm, in one place; `winlab.id` is the sha256 of it. |
+| `build-component.sh` | `build-component.sh --out DIR [--sources DIR]` on the build host (WSL, Docker): builds the runtime tree and writes `winlab-rpi4.tar`, `winlab.id` and `packages.list` into DIR. Its `--inside-otvdm` stage (a second amd64 container, MinGW) builds otvdm at its pin with `otvdm-mingw.patch` and `winevdm-shim.c`; `run.sh` installs both into each bottle (see 16-bit programs). With `--sources` it also saves the Debian source package of every installed package, the box86 and VirtualGL sources at their pins, `wine-9.0.tar.xz`, the otvdm source tarball at its pin and the patches, which are the component's source offer (about 0.9 GB). |
 | `backup.d/` | The `arca-backup` item "Wine Cellar bottles (large)": the bottle folders, off by default. |
 
 `./release.sh --winlab DIR --winlab-sources SRC` publishes `ludbox-update-winlab-rpi4.tar.gz` and `.id` (each with `.sig` and `.sig2`) and `ludbox-update-winlab-rpi4-sources.tar` with its `.sha256`. `--tag` refuses `--winlab` without `--winlab-sources`. On the unit `arca-update component status|start install|remove|reset winlab [--from DIR]` runs the installer `/usr/sbin/arca-winlab` (source `rootfs/board/rpi4/overlay/usr/sbin/arca-winlab`: `install`, `remove`, `reset`, `status`), which unpacks the tree under `/home/root/winlab`, writes the home tile `/opt/arca/apps/windows_games.app` (titled Wine Cellar) and prepares the C: drive; the bottles are `/home/root/data/winecellar/bottles/<name>`. The Control Panel page is `native_apps/control_panel/winlab_page.c` (`winlab_parse.c` reads what `arca-update component status winlab` prints). Open items are in `IMPROVEMENT_PLAN.md`.
@@ -90,7 +92,7 @@ Ctrl+Alt+Backspace on the keyboard stops Xorg, and with it a program that does n
 /etc/init.d/arca-app start
 ```
 
-Programs go under `/home/root/winlab/root/root/.wine/drive_c`. 16-bit installers do not run (Findings), so unpack the installer's archives in the chroot (`unshield` for InstallShield cabinets, `cabextract`, `7z`) and copy the program's files in. Keyboard and mouse reach the virtual desktop through Xorg; `xdotool` scripts them (screen coordinates; a program that sets a smaller display mode is centred, so its origin is offset by half the difference).
+Programs go under `/home/root/winlab/root/root/.wine/drive_c`. A 16-bit installer runs through otvdm (16-bit programs); an archive it carries can also be unpacked in the chroot (`unshield` for InstallShield cabinets, `cabextract`, `7z`) and the program's files copied in. Keyboard and mouse reach the virtual desktop through Xorg; `xdotool` scripts them (screen coordinates; a program that sets a smaller display mode is centred, so its origin is offset by half the difference).
 
 Per-program settings live in `HKCU\Software\Wine\AppDefaults\<program>.exe`:
 
@@ -136,13 +138,25 @@ An 8-bit DirectDraw program that runs with a black screen on V3D (Findings):
 /home/root/winlab/run.sh "wine reg add 'HKCU\Software\Wine\AppDefaults\<program>.exe\Direct3D' /v renderer /d gdi /f"
 ```
 
+## 16-bit programs
+
+Wine's own Win16 support needs LDT entries for 16-bit segments, and box86 refuses them (Findings), so a 16-bit (NE) program cannot run on Wine's `krnl386`. The component runs them on [otvdm](https://github.com/otya128/winevdm) (a fork of winevdm, **GPL-2.0**; licences in `LICENSE.md`), a 32-bit Windows program with its own x86 CPU emulator and a software LDT, so it needs no `modify_ldt`. Programs this was run on are described in Findings; DOS programs through it are untried (Open).
+
+- **Where it lives:** `build-component.sh` builds otvdm from source at the commit in `pins.sh`; `run.sh` copies the tree to `C:\otvdm` in each bottle and `winevdm-shim.c`, built as `winevdm.exe`, over `C:\windows\system32\winevdm.exe` (Wine's own is kept as `winevdm.exe.wine`). Both are checked on every entry to the chroot, since `wineboot --update` can put Wine's file back.
+- **How a program reaches it:** Wine starts an NE, DOS, `.com` or `.pif` program with `C:\windows\system32\winevdm.exe --app-name "<program>" <command line>` (`create_vdm_process`, `dlls/kernelbase/process.c`); `wine <program>.exe`, `start /wait` and a program started by another Windows program take that path. The shim passes the arguments on to `otvdmw.exe` (NE) or `otvdm.exe` (DOS), waits and returns the exit code. `prefix.reg` sets `winevdm.exe` to `native`, since Wine otherwise loads its builtin one of that name.
+- **The overrides:** the shim prepends `<otvdm dir>\dll` to `PATH` and `WINEPATH` and writes, under `HKCU\Software\Wine\AppDefaults\otvdm.exe` and `otvdmw.exe`, `DllOverrides` of `native,builtin` for every `*.dll16`, `*.drv16`, `*.mod16` and `*.exe16` in that directory. Environment variables set on the Windows side do not reach the child (Wine reads the Unix environment), only `PATH` and the registry do. The directory is the `Path` value under `HKCU` or `HKLM` `Software\Arca\Otvdm` (default `C:\otvdm`), and a `Log` value of 1 writes `winevdm-shim.log` there.
+- **Where it does not apply:** a program otvdm cannot run belongs in the retro frontend's DOSBox Pure core with the user's own Windows 3.x. No 16-bit program that otvdm failed on has been measured here; the pointer rests on otvdm being an interpreter, slower than native [inferred], and on the aim of this component being installers, not speed.
+
 ## Findings
 
 Measured on a Pi 4 with the 32-bit `-v7l` kernel and Wine 9.0 unless a finding names another build, 2026-12-06 to 2026-12-09. Most findings were measured on box86 v0.3.8. The programs tested on it were run again on the commit `chroot-setup.sh` pins, with its patches, under Wine 9.0 and 11.0; findings on later programs come from that commit.
 
 - **Wine 9.0 i386 runs under box86 on the Pi 4 kernel.** Status: confirmed. Evidence: `wineboot` completes and Notepad draws in the virtual desktop. The kernel's 3G/1G split leaves the address space Wine's 32-bit layout expects.
 - **A Direct3D game of that era runs in a level, with keyboard and mouse input.** Status: confirmed with one program's free demo (Direct3D on wined3d and llvmpipe; its own software renderer, which Wine still presents through wined3d, is faster). The PCM device is open and running while it plays; whether the sound is audible was not checked.
-- **16-bit (NE) installers do not run.** Status: confirmed. Evidence: box86 logs `modify_ldt: Invalid argument` and the setup program crashes.
+- **Wine's own 16-bit (NE) support does not run under box86.** Status: confirmed. Evidence: box86 logs `modify_ldt: Invalid argument` and the setup program crashes; box86's emulation of `modify_ldt` (`src/emu/x86tls.c`) refuses 16-bit and based segment entries with `EINVAL`, on the interpreter and the dynarec alike. otvdm runs such programs (16-bit programs).
+- **otvdm runs 16-bit programs through the shim.** Status: confirmed on a Pi 400 with 16-bit test programs built for the purpose (a window with GDI drawing, keys and a timer; a dialog; file operations like an installer's), through `wine <program>`, `start /wait` and the shim as `winevdm.exe`. A 16-bit InstallShield 3 installer ran to its end with otvdm's prebuilt v0.9.0 release, its 32-bit engine hand-off included, and with our build it reaches its licence dialog [not driven further with our build].
+- **Wine's builtin 16-bit modules must be overridden, or a 16-bit program calls address 0.** Status: confirmed. Evidence: with Wine's own `keyboard.drv16` loaded, otvdm's `patch_code_segment` (`krnl386/ne_module.c`) patched nothing in it, because Wine's 16-to-32 stubs start four bytes in, and the program faulted on `call 0:0`; with every 16-bit module of otvdm's `dll` directory set to `native,builtin` (minimum tested: the keyboard, system, mouse and display drivers, `winoldap.mod16`, `krnl386.exe16`, `user.exe16`, `gdi.exe16`) the installer's licence dialog came up.
+- **MinGW `-O3` miscompiles otvdm.** Status: confirmed. Evidence: with `-O3`, any window with a menu or dialog hung in an endless loop in `FindResource16` (`krnl386/resource.c`), and `-fno-strict-aliasing` alone did not help; with `-O1 -DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks` the test programs ran. Which flag matters was not narrowed down. otvdm's own MSVC release does not have the problem.
 - **unshield 1.4 can misread the file groups of an InstallShield 5 cabinet.** Status: confirmed for one cabinet. Evidence: `unshield x` writes every file of the cabinet into every group directory, so the group directories do not tell where a file belongs. The cabinet's file group descriptors hold each group's first and last file index and the file table each file's directory; copying the files by those indices gives the install tree.
 - **Native code called from Wine faults on PROT_NONE pages just below the main stack.** Status: confirmed, fixed by `growstack.so`. Evidence: `SIGSEGV` in `memset` (libc) on an address just below `[stack]` with `prot=0`, right after wined3d probes llvmpipe; Wine reports `handle_syscall_fault c0000005` and the GL calls fail. Cause: Wine's 32-bit `mmap_init` reserves the address space up to the next 256 MB boundary above its own stack pointer; under box86 that pointer is on the emulated stack, so the native main stack can no longer grow, and LLVM needs a deep one. With the preload (48 MB, `ulimit -s 65536`) the log has no `SIGSEGV` line.
 - **llvmpipe reports system RAM as video memory, which older programs can misread.** Status: value confirmed, effect on a program not shown. `prefix.reg` sets `HKCU\Software\Wine\Direct3D` `VideoMemorySize` to `64`.
@@ -197,6 +211,9 @@ Measured on a Pi 4 with the 32-bit `-v7l` kernel and Wine 9.0 unless a finding n
 
 ## Open
 
+- A 32-bit setup that starts a 16-bit stage was taken to its Welcome page only, not to the stage. It needed its language DLL copied to `C:\windows\system32` (it starts itself again from `Temp` and deletes the DLLs it unpacked there) and a global Windows version of Windows 98, which the install session sets.
+- DOS programs through the shim (`otvdm.exe`): not tried.
+- The 16-bit InstallShield 3 installer with our build, past its licence dialog.
 - Whether the sound is audible.
 - Whether the firmware keeps the aspect ratio when it scales a framebuffer of another size to the HDMI output.
 - A mode that a program first needs after its tile has a recorded screen smaller than that mode is not offered, so it is never recorded; removing `<id>.screen` probes again.

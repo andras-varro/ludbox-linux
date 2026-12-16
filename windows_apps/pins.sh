@@ -51,6 +51,16 @@ WINE_PATCHES=(
     # and the sectors that digital playback reads; other drives are unchanged.
     "$SRC/wine-mcicda-cue.patch"
 )
+# otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
+# that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for
+# Wine's winevdm.exe that hands every 16-bit program to it.
+OTVDM_URL=https://github.com/otya128/winevdm
+OTVDM_COMMIT=b88d7f8736d77baa5710eb0c35f81b489540c1a0
+OTVDM_PATCHES=(
+    # Lets the MinGW headers and import libraries build it: header names, union member names, two
+    # Windows-SDK-only calls, and one file without NONAMELESSUNION.
+    "$SRC/otvdm-mingw.patch"
+)
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
 PE_DLLS=(ddraw d2d1 mcicda)
 

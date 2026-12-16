@@ -39,3 +39,8 @@ REGEDIT4
 
 [HKEY_CURRENT_USER\Software\Wine\X11 Driver]
 "UseXIM"="N"
+
+; Our winevdm.exe (winevdm-shim.c, copied over system32 by run.sh) is a native file: without this, Wine loads
+; its own builtin one of the same name from its library directory instead.
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"winevdm.exe"="native"

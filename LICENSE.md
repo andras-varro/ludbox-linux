@@ -68,6 +68,7 @@ repository that is not free for any use**, so read them before packaging a relea
 | File | Licence | What it is |
 |---|---|---|
 | `windows_apps/box86-*.patch`, `wine-ddraw-popup-windows.patch`, `wine-d2d1-*.patch`, `wine-mcicda-cue.patch`, `virtualgl-async-readback.patch` | the patched project's: box86 **MIT**, Wine **LGPL-2.1-or-later**, VirtualGL **wxWindows Library Licence 3.1** (read in `virtualgl-3.1.5/LICENSE.txt`) | Patches that `windows_apps/build-component.sh` (and, on one unit, `chroot-setup.sh`) applies. The patched programs ship in the optional Wine Cellar release asset, so these patches are part of its source offer: see *The Wine Cellar component* below. |
+| `windows_apps/otvdm-mingw.patch` | **GPL-2.0** (otvdm's: a patch is a derivative of the files it edits; some of those carry LGPL-2.1-or-later headers) | A patch to otvdm at the pinned commit (header and union member names, two Windows-SDK-only calls) so that MinGW builds it. Part of the Wine Cellar source offer. `windows_apps/winevdm-shim.c` is this project's MIT code. |
 | `scummvm-arca/vkeybd_arca.zip` | **GPL-3.0-or-later** | A 2× scaled derivative of ScummVM's own `vkeybd_small.zip` virtual-keyboard pack, produced by the committed `make_vkeybd_scaled.py`. Derived from ScummVM, so it carries ScummVM's licence, not this project's. |
 | `scummvm-arca/backend-files/*.patch` | **GPL-3.0-or-later** | Patches to ScummVM source at the pinned commit (`configure`, engine fixes), authored in this project. A patch is a derivative of the file it edits, so it carries ScummVM's licence. |
 | `kernel/patches/*.patch` | **GPL-2.0-only** | Patches to Linux 7.3.4 source, authored in this project. A patch is a derivative of the file it edits, so it carries the kernel's licence, not this project's. They apply to the **kernel image** and, through its tree, to the modules `build-image.sh` installs; the 4.14 module recipes (`kernel/patches-modules/`) are separate. |
@@ -257,9 +258,13 @@ holds a Debian 12 armhf root filesystem with Wine 9.0 i386 (**LGPL-2.1-or-later*
 Licence 3.1**, an LGPL-2-or-later with an exception for object code) and the Debian packages they need, **each under its own licence**
 (`/usr/share/doc/*/copyright` inside it). `ddraw.dll`, `d2d1.dll`, `mcicda.dll` and `wincd-define.exe` in it are built with MinGW from the Wine 9.0 source, each DLL
 with its `wine-<dll>-*.patch` files; `growstack.so`, `noaffinity.so` and `wincue` are this project's MIT code. No Windows program and no part of Windows
-is included. The source duty is met by a second release asset, `ludbox-update-winlab-rpi4-sources.tar` (with `.sha256`; `release.sh --winlab-sources`),
+is included. It also holds **otvdm** (a fork of winevdm, built from source with MinGW by `build-component.sh --inside-otvdm`), **GPL-2.0**, whose
+CPU core is MAME's i386 emulator (**BSD-3-Clause**) with Bochs/SoftFloat 2b floating-point code (its own free licence; keep the notices) and whose
+`libwine`, `krnl386` and related parts are **LGPL-2.1-or-later** (Wine heritage), combined under the GPL-2.0 [read from the headers and licence
+files in the otvdm tree, not a lawyer's reading]; its `haxmvm`, `gvm` and `whpxvm` hypervisor modules are not built or shipped. `winevdm.exe` in it is built from
+`windows_apps/winevdm-shim.c` (MIT). The source duty is met by a second release asset, `ludbox-update-winlab-rpi4-sources.tar` (with `.sha256`; `release.sh --winlab-sources`),
 which holds the Debian source package of every installed package at its installed version, the box86 and VirtualGL sources at the pinned
-versions, `wine-9.0.tar.xz` and the patches; `release.sh --tag` refuses `--winlab` without it, and the bundle's `NOTICE` names both
+versions, `wine-9.0.tar.xz`, the otvdm source tarball at its pinned commit and the patches (`otvdm-mingw.patch` among them); `release.sh --tag` refuses `--winlab` without it, and the bundle's `NOTICE` names both
 files. It is **not** read by `rootfs/make-source-offer.sh` or checked by `rootfs/check-source-offer.sh`, which cover the card image only.
 
 ### Firmware on a Raspberry Pi 4 card (board `rpi4`)

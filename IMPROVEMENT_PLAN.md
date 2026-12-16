@@ -116,17 +116,15 @@ Inside a running session `wineserver -w` never returns (the session's programs k
 itself had landed in `system.reg`. Reached by updating the component while a session runs. **Done when** the re-import neither
 waits on a live wineserver nor is skipped, and an update during a session is tried.
 
-### F180. Wine Cellar: 16-bit (NE) programs and installers — open, operator decision 2026-12-15
+### F180. Wine Cellar: a 32-bit setup's 16-bit stage and DOS programs through otvdm — open, operator decision 2026-12-15
 
-Many installers of the CD era are 16-bit even when the program they install is 32-bit, and two of the CD test games stop there:
-one setup is 16-bit throughout (its files are in an InstallShield 3 `setup.z`, which `unshield` and `7z` do not open), the other's
-32-bit menu starts a 16-bit stage when Install is pressed (`modify_ldt` errors in the log).
-Wine runs NE code by installing segment descriptors with `modify_ldt`, which box86 forwards to the ARM kernel, and the ARM kernel
-has no LDT, so it fails with `EINVAL` (`windows_apps/README.md`, Findings). Candidate: otvdm (winevdm), a 32-bit Windows program
-that interprets 16-bit x86 code itself, run by Wine under box86 [licence and box86 behaviour unverified]. Heavier Win16 programs
-are meant for the retro frontend's DOSBox Pure core with the user's own Windows 3.x; the manual says so. The aim is installers, not
-speed. **Done when** a 16-bit installer runs to the end in an install session, or the attempt is closed with the
-measurement that stopped it, and `windows_apps/README.md` tells the user where 16-bit programs run and when to use DOSBox instead.
+16-bit (NE) programs run through otvdm and `windows_apps/winevdm-shim.c` (`windows_apps/README.md`, 16-bit programs). Two cases are not
+taken to the end. A 32-bit setup whose Install button starts a 16-bit stage was driven to its Welcome page only: it needs its language DLL
+in `C:\windows\system32` (it starts itself again from `Temp` and deletes the DLLs it unpacked there) and the global Windows 98 version.
+And `winevdm-shim.c` starts `otvdm.exe` for DOS programs and `.com` files, which no test has run. Also open: the 16-bit InstallShield 3
+installer with our build past its licence dialog (it ran to its end with otvdm's prebuilt release).
+**Done when** the 32-bit setup's 16-bit stage runs in an install session (or the measurement that stops it is in `windows_apps/README.md`
+Findings), and a DOS program started by `wine <program>.exe` through the shim either runs or has its stopping measurement there.
 
 ### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, 2026-12-15
 

@@ -46,6 +46,22 @@ if [ -d "$P/drive_c" ]; then
             /bin/sh -c "wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' && wineserver -w" \
             && cp "$REG" "$P/.arca-prefix.reg"
     fi
+    # 16-bit programs: otvdm in C:\otvdm and its winevdm.exe stand-in over Wine's in system32. Wine starts
+    # every 16-bit program through system32\winevdm.exe, and wineboot --update can put Wine's own back, so
+    # this runs on every entry: the shim is compared each time (one small file), the otvdm tree once per
+    # component build (.arca-otvdm.id beside the prefix). Wine's original is kept once as winevdm.exe.wine.
+    OT=$R/usr/local/share/winlab
+    S32=$P/drive_c/windows/system32
+    if [ -f "$OT/winevdm.exe" ] && [ -d "$S32" ]; then
+        if ! cmp -s "$OT/winevdm.exe" "$S32/winevdm.exe"; then
+            [ -e "$S32/winevdm.exe.wine" ] || [ ! -e "$S32/winevdm.exe" ] || cp -p "$S32/winevdm.exe" "$S32/winevdm.exe.wine"
+            cp "$OT/winevdm.exe" "$S32/winevdm.exe"
+        fi
+        if [ -d "$OT/otvdm-tree" ] && [ "$(cat "$OT/otvdm.id" 2>/dev/null)" != "$(cat "$P/.arca-otvdm.id" 2>/dev/null)" ]; then
+            rm -rf "$P/drive_c/otvdm"
+            cp -a "$OT/otvdm-tree" "$P/drive_c/otvdm" && cp "$OT/otvdm.id" "$P/.arca-otvdm.id"
+        fi
+    fi
 fi
 exec chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$*"

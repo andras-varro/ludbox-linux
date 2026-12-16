@@ -1,8 +1,9 @@
 #!/bin/bash
 # build-component.sh - build the Windows-programs lab as a ready-made component tarball, on the build host
 # in Docker, so the unit never compiles anything and carries no build tools. Run from WSL or Git Bash with
-# Docker running. Two container stages, both driven by this one file:
-#   1. an amd64 container builds the Windows (PE) files, the patched Wine DLLs and wincd-define.exe; a PE file
+# Docker running. Three container stages, all driven by this one file:
+#   1. two amd64 containers build the Windows (PE) files: one the patched Wine DLLs and wincd-define.exe, the
+#      other otvdm (a 16-bit Windows emulator, MinGW) and our winevdm.exe stand-in; a PE file
 #      does not depend on the machine that compiled it, so native speed is free here;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
 #      directory with DESTDIR, so everything their install steps write is captured, then debootstraps a
@@ -10,7 +11,7 @@
 #      with ldd that nothing is missing and that no build tool came along, and packs the tree. With
 #      --sources the same container then fetches the Debian source of every installed package, and the
 #      pinned box86, VirtualGL and Wine sources are saved beside it: the licence source offer has to
-#      correspond to the binaries, so it comes from the same run.
+#      correspond to the binaries, so it comes from the same run (otvdm: its source at the pinned commit).
 # The pins and package lists are in pins.sh. No Wine prefix is made: that happens on the unit.
 # Output in --out: winlab-rpi4.tar (the root filesystem tree, numeric owners; it holds winlab/component.id too),
 # winlab.id (a hash of every
@@ -50,6 +51,134 @@ inside_x86() {
 }
 
 # ---------------------------------------------------------------------------------------------------------
+# stage 1b, inside a second amd64 container: otvdm (MinGW, i686) and the winevdm shim. /src is this folder,
+# /x86 receives /x86/otvdm (the release layout: otvdm.exe, otvdmw.exe, libwine.dll, otvdm.ini and LICENSE at
+# the top, the 16-bit modules in dll/, dummy files in WINDOWS/), /x86/winevdm.exe and the source archive.
+inside_otvdm() {
+    export SRC=/src DEBIAN_FRONTEND=noninteractive
+    # shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
+    . "$SRC/pins.sh"
+    dpkg --add-architecture i386
+    apt-get update -q
+    # wine runs convspec, a Windows program that generates files during the build; gcc-multilib builds the
+    # native widl (the cross-built widl.exe hangs under Wine on ole2/ifs.idl).
+    apt-get install -y -q --no-install-recommends ca-certificates git cmake gcc gcc-multilib libc6-dev \
+        libc6-dev-i386 make flex bison gcc-mingw-w64-i686-win32 g++-mingw-w64-i686-win32 \
+        binutils-mingw-w64-i686 wine wine32 xauth
+    # cmake calls a plain "as --32", which must be the MinGW assembler; vm86 links -lPsapi; the sources
+    # include <Windows.h>
+    ln -sf /usr/bin/i686-w64-mingw32-as /usr/local/bin/as
+    ln -sf /usr/i686-w64-mingw32/lib/libpsapi.a /usr/i686-w64-mingw32/lib/libPsapi.a
+    mkdir /inc && ln -s /usr/share/mingw-w64/include/windows.h /inc/Windows.h
+    i686-w64-mingw32-gcc -Os -Wall -Wextra -mwindows -static -s -o /x86/winevdm.exe "$SRC/winevdm-shim.c"
+
+    mkdir -p /build
+    git config --global --add safe.directory '*'
+    git clone -q "$OTVDM_URL" /build/otvdm
+    git -C /build/otvdm checkout -q "$OTVDM_COMMIT"
+    git -C /build/otvdm archive --format=tar --prefix="otvdm-$OTVDM_COMMIT/" "$OTVDM_COMMIT" \
+        | gzip -9 > "/x86/otvdm-$OTVDM_COMMIT.tar.gz"
+    git -C /build/otvdm apply --whitespace=nowarn "${OTVDM_PATCHES[@]}"
+    # The native widl needs Wine's headers and three libwine files from the same tree; -m32 matches the
+    # target. PATH is reset so that gcc finds the native `as`, not the MinGW one linked into /usr/local/bin.
+    (
+        export PATH=/usr/bin:/bin
+        mkdir -p /nw/inc && cd /nw && cp -a /build/otvdm/widl /build/otvdm/wpp /build/otvdm/wine .
+        printf '#define __WINE_CONFIG_H 1\n#define PACKAGE_VERSION "1.7.35"\n#define HAVE_UNISTD_H 1\n#define HAVE_GETOPT_H 1\n#define HAVE_GETOPT_LONG 1\n#define HAVE_GETOPT_LONG_ONLY 1\n#define HAVE_FSTATVFS 1\n#define HAVE_MODE_T 1\n#define HAVE_OFF_T 1\n#define HAVE_SSIZE_T 1\n#define HAVE_PID_T 1\n#define HAVE_STRERROR 1\n#define HAVE_STRNLEN 1\n#define HAVE_STRNCASECMP 1\n#define HAVE_STRCASECMP 1\n#define HAVE_VSNPRINTF 1\n#define HAVE_SNPRINTF 1\n' > inc/config.h
+        (cd widl && bison -d -p parser_ -o parser.tab.c parser.y && flex -o parser.l.c parser.l)
+        (cd wpp && bison -d -p ppy_ -o ppy.tab.c ppy.y && flex -o ppl.c ppl.l)
+        gcc -m32 -O1 -w -D_GNU_SOURCE -D__WINESRC__ -I/nw/inc -Iwine -Iwine/windows -Iwidl -Iwpp -o /nw/widl.native \
+            widl/client.c widl/expr.c widl/hash.c widl/header.c widl/parser.l.c widl/parser.tab.c widl/proxy.c \
+            widl/register.c widl/relay16.c widl/server.c widl/typegen.c widl/typelib.c widl/typetree.c widl/utils.c \
+            widl/widl.c widl/write_msft.c wpp/wpp.c wpp/preproc.c wpp/ppy.tab.c wpp/ppl.c wine/string.c \
+            wine/wctype.c wine/casemap.c
+    )
+    cat > /build/toolchain.cmake <<'TC'
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR i686)
+set(CMAKE_C_COMPILER i686-w64-mingw32-gcc-win32)
+set(CMAKE_CXX_COMPILER i686-w64-mingw32-g++-win32)
+set(CMAKE_RC_COMPILER i686-w64-mingw32-windres)
+set(CMAKE_CROSSCOMPILING_EMULATOR /build/runwine.sh)
+TC
+    printf '#!/bin/sh\nexport WINEPREFIX=/build/wp WINEDEBUG=-all WINEARCH=win32 DISPLAY=\nexec wine "$@"\n' > /build/runwine.sh
+    chmod +x /build/runwine.sh
+    export WINEPREFIX=/build/wp WINEDEBUG=-all
+    wineboot -i >/dev/null 2>&1 || true
+    cd /build/otvdm
+    # import libraries and headers named in the case of the Windows SDK
+    local L=/usr/i686-w64-mingw32/lib h b l
+    ln -sf $L/libmpr.a $L/libMpr.a
+    ln -sf $L/libuxtheme.a $L/libUxTheme.a
+    mkdir -p /inc2
+    while read -r h; do
+        b=$(basename "$h")
+        l=$(echo "$b" | tr '[:upper:]' '[:lower:]')
+        [ "$b" = "$l" ] && continue
+        if [ -e "/usr/share/mingw-w64/include/$l" ]; then ln -sf "/usr/share/mingw-w64/include/$l" "/inc2/$b"; fi
+    done < <(grep -rhoE '#[[:space:]]*include[[:space:]]*[<"][A-Za-z0-9_./]+\.[hH][<">]?' --include=*.c --include=*.cpp \
+                   --include=*.h . | sed -E 's/.*[<"]//; s/[">]$//' | sort -u)
+    mkdir /build/b && cd /build/b
+    local STATIC="-static-libgcc -static-libstdc++"
+    # MinGW -O3 miscompiles otvdm (a resource lookup in krnl386 never ends); these flags (measured) do not
+    local OPT="-O1 -DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks"
+    local LIBS="-lwinspool -lgdi32 -lole32 -loleaut32 -luuid -lversion"
+    cmake ../otvdm -DCMAKE_TOOLCHAIN_FILE=/build/toolchain.cmake -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_C_STANDARD_LIBRARIES="$LIBS" -DCMAKE_CXX_STANDARD_LIBRARIES="$LIBS" \
+        -DCMAKE_EXE_LINKER_FLAGS="$STATIC" -DCMAKE_SHARED_LINKER_FLAGS="$STATIC" -DCMAKE_MODULE_LINKER_FLAGS="$STATIC" \
+        -DCMAKE_C_FLAGS="$OPT -DNONAMELESSUNION -I/inc -I/inc2" -DCMAKE_CXX_FLAGS="$OPT -DNONAMELESSUNION -I/inc -I/inc2" >/dev/null
+    # widl_build() runs widl.exe directly: build the cross widl, then replace it with a wrapper for the native
+    # one. Done again before each make pass, because configuring again links widl.exe again.
+    wrap_widl() {
+        make widl >/dev/null 2>&1
+        [ -f widl-cross.exe ] && rm -f widl.exe
+        [ -f widl.exe ] && mv widl.exe widl-cross.exe
+        printf '#!/bin/sh\nexec /nw/widl.native "$@"\n' > widl.exe
+        chmod +x widl.exe
+        touch widl.exe
+    }
+    wrap_widl
+    make -k -j"$(nproc)" > /x86/otvdm-make.log 2>&1 || true
+    # wow32.dll must exist before user, gdi and the others link against it: a second pass
+    cp wow32.dll /build/wow32-imp.dll
+    cmake . -DCMAKE_C_STANDARD_LIBRARIES="$LIBS /build/wow32-imp.dll" >/dev/null
+    wrap_widl
+    make -k -j"$(nproc)" > /x86/otvdm-make2.log 2>&1 || true
+
+    # The release layout. The hypervisor modules (gvm, haxmvm, whpxvm) are Windows-only and are left out.
+    local OT=/x86/otvdm f n
+    mkdir -p "$OT/dll"
+    while read -r f; do
+        case $(basename "$f") in
+            otvdm.exe|otvdmw.exe|libwine.dll) cp "$f" "$OT/" ;;
+            *) cp "$f" "$OT/dll/" ;;
+        esac
+    done < <(find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dll' -o -name '*16' \) ! -name 'widl*' \
+                 ! -name convspec.exe ! -name gvm.dll ! -name haxmvm.dll ! -name whpxvm.dll)
+    for f in otvdm.exe otvdmw.exe libwine.dll; do
+        [ -f "$OT/$f" ] || { echo "build-component.sh: otvdm did not build $f" >&2; exit 1; }
+    done
+    [ "$(find "$OT/dll" -type f | wc -l)" -ge 40 ] || { echo "build-component.sh: otvdm built too few modules" >&2; exit 1; }
+    cp /build/otvdm/otvdm.ini /build/otvdm/LICENSE "$OT/"
+    mkdir -p "$OT/WINDOWS/SYSTEM" "$OT/WINDOWS/SYSTEM32"
+    for n in AVIFILE.DLL COMM.DRV COMMDLG.DLL COMPOBJ.DLL CTL3D.DLL CTL3DV2.DLL DDEML.DLL DISPLAY.DRV GDI.EXE \
+             KEYBOARD.DRV KRNL286.EXE KRNL386.EXE LZEXPAND.DLL MMSYSTEM.DLL MOUSE.DRV MSACM.DLL MSVIDEO.DLL \
+             NDDEAPI.DLL OLE2.DLL OLE2CONV.DLL OLE2DISP.DLL OLE2NLS.DLL OLE2PROX.DLL OLE2THK.DLL OLECLI.DLL \
+             OLESVR.DLL SHELL.DLL SOUND.DRV STORAGE.DLL SYSTEM.DRV TOOLHELP.DLL USER.EXE VER.DLL WIFEMAN.DLL \
+             WIN87EM.DLL WING.DLL WINNLS.DLL WINOLDAP.MOD WINSOCK.DLL WINSPOOL.DRV; do
+        cp /build/otvdm/dummydll/dummydll.dll "$OT/WINDOWS/SYSTEM/$n"
+    done
+    cp /build/otvdm/dummydll/vgaoem.fon "$OT/WINDOWS/SYSTEM/VGAOEM.FON"
+    cp /build/otvdm/dummydll/dummydll.dll "$OT/WINDOWS/SYSTEM32/WOWEXEC.EXE"
+    # The MinGW runtime is linked in: a module that imports it as a DLL would not start on a unit.
+    if i686-w64-mingw32-objdump -p "$OT"/*.exe "$OT"/*.dll "$OT"/dll/* 2>/dev/null \
+            | grep -Ei 'DLL Name: (libgcc|libstdc|libwinpthread)'; then
+        echo "build-component.sh: otvdm imports a MinGW runtime DLL" >&2
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------------------------------------------------
 # stage 2, inside the armhf container: /src is this folder, /x86 holds stage 1, /out the results,
 # /sources (only with --sources) the source offer.
 inside_armhf() {
@@ -85,7 +214,7 @@ inside_armhf() {
     git -C /build/src/virtualgl apply "${VGL_PATCHES[@]}"
     mkdir /build/src/virtualgl/build
     (cd /build/src/virtualgl/build \
-        && cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/VirtualGL -DVGL_FAKEOPENCL=0 \
+        && cmake .. -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/opt/VirtualGL -DVGL_FAKEOPENCL=0 \
             -DVGL_USEXV=0 -DVGL_FAKEXCB=0 -DTJPEG_LIBRARY=-lturbojpeg -DTJPEG_INCLUDE_DIR=/usr/include \
         && make -j"$(nproc)" && make install DESTDIR="$STAGE")
 
@@ -131,6 +260,10 @@ LIST
         fi
     done
     install -m 755 /x86/wincd-define.exe "$RT/usr/local/lib/wincd-define.exe"
+    # otvdm and its winevdm.exe stand-in: run.sh copies them into each bottle (C:\otvdm, system32).
+    mkdir -p "$RT/usr/local/share/winlab/otvdm-tree"
+    cp -a /x86/otvdm/. "$RT/usr/local/share/winlab/otvdm-tree/"
+    install -m 644 /x86/winevdm.exe "$RT/usr/local/share/winlab/winevdm.exe"
     install -m 755 "$SRC/wine.sh" "$RT/usr/local/bin/wine"
     install -m 755 "$SRC/wineserver.sh" "$RT/usr/local/bin/wineserver"
     install -m 755 "$SRC/get-wine.sh" "$RT/usr/local/bin/get-wine"
@@ -156,6 +289,8 @@ LIST
         > "$RT/opt/VirtualGL/.id"
     echo "$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')" \
         > "$RT/root/wine/pe-dlls.id"
+    echo "$OTVDM_COMMIT $(sha256sum "${OTVDM_PATCHES[@]}" "$SRC/winevdm-shim.c" | cut -d' ' -f1 | tr '\n' ' ')" \
+        > "$RT/usr/local/share/winlab/otvdm.id"
 
     # Checks: every library resolves, and nothing used only for building is in the tree.
     local bad=0 f out forbidden
@@ -221,9 +356,9 @@ LIST
     (
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
-            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh xorg-fbdev.conf prefix.reg \
+            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh xorg-fbdev.conf prefix.reg winevdm-shim.c \
             run.sh play.sh win.sh folder.sh backup.d/winecellar-bottles.item
-        for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}"; do
+        for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
         done
         sha256sum /out/packages.list | cut -d' ' -f1
@@ -240,14 +375,15 @@ LIST
         (cd /sources && cut -f3,4 /out/packages.list | sort -u | tr '\t' '=' | while read -r s; do
             apt-get source --download-only -q -o APT::Sandbox::User=root "$s"
         done)
-        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /sources/
-        cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" /sources/
+        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz /sources/
+        cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" /sources/
     fi
 }
 
 # ---------------------------------------------------------------------------------------------------------
 case "${1:-}" in
     --inside-x86) inside_x86; exit ;;
+    --inside-otvdm) inside_otvdm; exit ;;
     --inside-armhf) inside_armhf; exit ;;
 esac
 
@@ -289,6 +425,9 @@ fi
 echo "build-component.sh: stage 1 (amd64: patched Wine DLLs, wincd-define.exe)"
 docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm bash /src/build-component.sh --inside-x86
+echo "build-component.sh: stage 1b (amd64: otvdm, winevdm shim)"
+docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
+    debian:bookworm bash /src/build-component.sh --inside-otvdm
 echo "build-component.sh: stage 2 (armhf: box86, VirtualGL, runtime tree)"
 docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/src:ro" \
     -v "$(hostpath "$X86"):/x86:ro" -v "$(hostpath "$OUT"):/out" "${MOUNT_SRC[@]}" \

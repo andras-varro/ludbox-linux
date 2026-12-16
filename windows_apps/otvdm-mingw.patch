@@ -1,0 +1,175 @@
+diff --git a/krnl386/dosexe.h b/krnl386/dosexe.h
+index 2252f338..ea94f82a 100644
+--- a/krnl386/dosexe.h
++++ b/krnl386/dosexe.h
+@@ -29,6 +29,7 @@
+ #include "wine/windef16.h"
+ #include "winbase.h"
+ #include "winnt.h"     /* for PCONTEXT */
++#include "wingdi.h"
+ #include "wincon.h"    /* for MOUSE_EVENT_RECORD */
+ 
+ #ifndef DECLSPEC_HIDDEN
+diff --git a/ole2/CMakeLists.txt b/ole2/CMakeLists.txt
+index c453cf88..06aa2cca 100644
+--- a/ole2/CMakeLists.txt
++++ b/ole2/CMakeLists.txt
+@@ -6,3 +6,5 @@ widl_build(ifs.idl ${CMAKE_BINARY_DIR}/ifs_16.c ${CMAKE_BINARY_DIR}/ifs_16.h)
+ spec_build(ole2.dll16 ole2)
+ target_link_libraries(ole2 libwine winecrt0 krnl386 ole32.lib user)
+ set_target_properties(ole2 PROPERTIES SUFFIX ".dll16")
++
++set_source_files_properties(ifs_thunk.c PROPERTIES COMPILE_FLAGS -UNONAMELESSUNION)
+diff --git a/otvdm/winevdm.c b/otvdm/winevdm.c
+index 670079d8..b18e6a6b 100644
+--- a/otvdm/winevdm.c
++++ b/otvdm/winevdm.c
+@@ -412,9 +412,9 @@ static BOOL set_peb_compatible_flag()
+ {
+     BOOL success = TRUE;
+     TEB2 *teb = (TEB2*)NtCurrentTeb();
+-    APPCOMPAT_FLAGS flags1 = (APPCOMPAT_FLAGS)teb->Peb->AppCompatFlags.LowPart;
+-    APPCOMPAT_USERFLAGS flags2 = (APPCOMPAT_USERFLAGS)teb->Peb->AppCompatFlagsUser.LowPart;
+-    APPCOMPAT_USERFLAGS_HIGHPART flags3 = (APPCOMPAT_USERFLAGS_HIGHPART)teb->Peb->AppCompatFlagsUser.HighPart;
++    APPCOMPAT_FLAGS flags1 = (APPCOMPAT_FLAGS)teb->Peb->AppCompatFlags.u.LowPart;
++    APPCOMPAT_USERFLAGS flags2 = (APPCOMPAT_USERFLAGS)teb->Peb->AppCompatFlagsUser.u.LowPart;
++    APPCOMPAT_USERFLAGS_HIGHPART flags3 = (APPCOMPAT_USERFLAGS_HIGHPART)teb->Peb->AppCompatFlagsUser.u.HighPart;
+     APPCOMPAT_FLAGS f = NoPaddedBorder | NoGhost;
+     HMODULE user32 = GetModuleHandleA("user32.dll");
+     set_dll_path();
+@@ -432,7 +432,7 @@ static BOOL set_peb_compatible_flag()
+         WINE_ERR("Some compatibility flags can not be applied.\n");
+         success = FALSE;
+     }
+-    teb->Peb->AppCompatFlagsUser.LowPart |= f;
++    teb->Peb->AppCompatFlagsUser.u.LowPart |= f;
+     //teb->Peb->AppCompatFlagsUser.LowPart = -1;
+     //teb->Peb->AppCompatFlagsUser.HighPart = -1;
+     //teb->Peb->AppCompatFlags.LowPart = -1;
+@@ -477,7 +477,7 @@ static BOOL fix_compatible(void)
+         ULARGE_INTEGER AppCompatFlagsUser;
+         if (ReadProcessMemory(proc_inf.hProcess, (ULONG_PTR)pbi.PebBaseAddress + offsetof(PEB2, AppCompatFlagsUser), &AppCompatFlagsUser, sizeof(AppCompatFlagsUser), NULL))
+         {
+-            AppCompatFlagsUser.LowPart |= NoPaddedBorder;
++            AppCompatFlagsUser.u.LowPart |= NoPaddedBorder;
+             WriteProcessMemory(proc_inf.hProcess, (ULONG_PTR)pbi.PebBaseAddress + offsetof(PEB2, AppCompatFlagsUser), &AppCompatFlagsUser, sizeof(AppCompatFlagsUser), NULL);
+         }
+     }
+diff --git a/user/hook.c b/user/hook.c
+index f5338396..398d43de 100644
+--- a/user/hook.c
++++ b/user/hook.c
+@@ -838,21 +838,21 @@ start:
+             case WM_KEYDOWN:
+             case WM_SYSKEYDOWN:
+                 input.type = 1;
+-                input.ki.wVk = emsg.paramL;
+-                input.ki.wScan = emsg.paramH;
+-                input.ki.dwFlags = 0;
+-                input.ki.time = 0;
+-                input.ki.dwExtraInfo = 0;
++                input.u.ki.wVk = emsg.paramL;
++                input.u.ki.wScan = emsg.paramH;
++                input.u.ki.dwFlags = 0;
++                input.u.ki.time = 0;
++                input.u.ki.dwExtraInfo = 0;
+                 SendInput( 1, &input, sizeof(input) );
+                 break;
+             case WM_KEYUP:
+             case WM_SYSKEYUP:
+                 input.type = 1;
+-                input.ki.wVk = emsg.paramL;
+-                input.ki.wScan = emsg.paramH;
+-                input.ki.dwFlags = 2;
+-                input.ki.time = 0;
+-                input.ki.dwExtraInfo = 0;
++                input.u.ki.wVk = emsg.paramL;
++                input.u.ki.wScan = emsg.paramH;
++                input.u.ki.dwFlags = 2;
++                input.u.ki.time = 0;
++                input.u.ki.dwExtraInfo = 0;
+                 SendInput( 1, &input, sizeof(input) );
+                 break;
+         }
+@@ -1100,21 +1100,21 @@ BOOL16 WINAPI UnhookWindowsHookEx16(HHOOK hhook)
+             {
+                 INPUT input = {0};
+                 input.type = 1;
+-                input.ki.dwFlags = KEYEVENTF_KEYUP;
++                input.u.ki.dwFlags = KEYEVENTF_KEYUP;
+                 // check the modifers and make sure they are released if not pressed
+                 if (!(GetAsyncKeyState(VK_SHIFT) & 0x8000))
+                 {
+-                    input.ki.wVk = VK_SHIFT;
++                    input.u.ki.wVk = VK_SHIFT;
+                     SendInput(1, &input, sizeof(INPUT));
+                 }
+                 if (!(GetAsyncKeyState(VK_CONTROL) & 0x8000))
+                 {
+-                    input.ki.wVk = VK_CONTROL;
++                    input.u.ki.wVk = VK_CONTROL;
+                     SendInput(1, &input, sizeof(INPUT));
+                 }
+                 if (!(GetAsyncKeyState(VK_MENU) & 0x8000))
+                 {
+-                    input.ki.wVk = VK_MENU;
++                    input.u.ki.wVk = VK_MENU;
+                     SendInput(1, &input, sizeof(INPUT));
+                 }
+                 BlockInput(FALSE);
+diff --git a/user/message.c b/user/message.c
+index 2194e49e..f19bd1d9 100644
+--- a/user/message.c
++++ b/user/message.c
+@@ -4875,8 +4875,8 @@ void set_app_id(HWND hWnd, LPCWSTR name)
+         if (id2)
+         {
+             memcpy(id2, name, len);
+-            V_UNION(&pv, pwszVal) = id2;
+-            V_VT(&pv) = VT_LPWSTR;
++            pv.pwszVal = id2;
++            pv.vt = VT_LPWSTR;
+             hr = propstore->lpVtbl->SetValue(propstore, &PKEY_AppUserModel_ID, &pv);
+             PropVariantClear(&pv);
+         }
+diff --git a/user/user.c b/user/user.c
+index a1459fb2..0232b24f 100644
+--- a/user/user.c
++++ b/user/user.c
+@@ -1384,7 +1384,7 @@ static BOOL is_builtin_winhlp32_stub()
+ #ifndef FILE_VER_GET_NEUTRAL
+ #define FILE_VER_GET_NEUTRAL 0x02
+ #endif
+-#ifndef GetFileVersionInfoSizeEx
++#if 1
+         typedef BOOL (WINAPI*GetFileVersionInfoExW_t)(LPCWSTR lptstrFilename, LPDWORD lpdwHandle, DWORD dwHandle,DWORD dwLen, LPVOID lpData);
+         static GetFileVersionInfoExW_t GetFileVersionInfoExW;
+         if (!GetFileVersionInfoExW)
+diff --git a/user/window.c b/user/window.c
+index 00ad12e7..f9a0aedb 100644
+--- a/user/window.c
++++ b/user/window.c
+@@ -442,15 +442,15 @@ BOOL16 WINAPI ReleaseCapture16(void)
+ #endif
+         INPUT input;
+         input.type = INPUT_MOUSE;
+-        input.mi.mouseData = 0;
+-        input.mi.dwFlags = MOUSEEVENTF_MOVE;
+-        input.mi.time = 0;
+-        input.mi.dwExtraInfo = 0;
+-        input.mi.dx = 1;
+-        input.mi.dy = 0;
++        input.u.mi.mouseData = 0;
++        input.u.mi.dwFlags = MOUSEEVENTF_MOVE;
++        input.u.mi.time = 0;
++        input.u.mi.dwExtraInfo = 0;
++        input.u.mi.dx = 1;
++        input.u.mi.dy = 0;
+         SendInput(1, &input, sizeof(input));
+-        input.mi.dx = -1;
+-        input.mi.dy = 0;
++        input.u.mi.dx = -1;
++        input.u.mi.dy = 0;
+         SendInput(1, &input, sizeof(input));
+     }
+     return result;
