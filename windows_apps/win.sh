@@ -57,6 +57,27 @@ while IFS= read -r m; do
 done <<EOF
 $(awk '$2 ~ "^/media/usb[0-9]+$" { print $2 }' /proc/mounts)
 EOF
+# Wine plays through the chroot's ALSA "default", which on its own is card 0 (HDMI on a Pi) and knows nothing of
+# the unit's audio routing. The unit's own resolver (the same one every native app and ScummVM use, honouring
+# the Control Panel's fixed device) names the PCM for this moment, and the chroot's /etc/asound.conf points
+# "default" at it. Without the resolver tool, or with an answer that is not a plain PCM name, the file is
+# removed and Wine keeps the chroot default.
+rm -f "$R/etc/asound.conf"
+AUDIO_PCM=
+for t in /opt/games/arca-audio-pcm /usr/bin/arca-audio-pcm; do
+    if [ -x "$t" ]; then
+        AUDIO_PCM=$("$t" 2>/dev/null)
+        break
+    fi
+done
+case $AUDIO_PCM in
+# pcm.bluealsa is a plug already; Wine's process crashes opening a plug over it (measured), so the name goes without.
+plug:bluealsa) AUDIO_PCM=bluealsa ;;
+esac
+case $AUDIO_PCM in
+"" | *[!A-Za-z0-9:,=._-]*) ;;
+*) printf 'pcm.!default {\n    type plug\n    slave.pcm "%s"\n}\n' "$AUDIO_PCM" > "$R/etc/asound.conf" ;;
+esac
 if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "${screen#*x}" 32; then
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1

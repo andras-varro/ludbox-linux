@@ -20,6 +20,11 @@ grep -q " $R/tmp " /proc/mounts || mount -t tmpfs tmp "$R/tmp"
 if [ -d /run/udev ]; then
     grep -q " $R/run/udev " /proc/mounts || { mkdir -p "$R/run/udev" && mount --bind /run/udev "$R/run/udev"; }
 fi
+# The unit's system bus: the chroot's ALSA Bluetooth plugin (libasound2-plugin-bluez) talks to the unit's
+# bluealsa over it when win.sh routes Wine's sound to a headset.
+if [ -d /run/dbus ]; then
+    grep -q " $R/run/dbus " /proc/mounts || { mkdir -p "$R/run/dbus" && mount --bind /run/dbus "$R/run/dbus"; }
+fi
 if [ -d "$D" ]; then
     grep -q " $R/mnt/d " /proc/mounts || { mkdir -p "$R/mnt/d" && mount --bind "$D" "$R/mnt/d"; }
 fi

@@ -86,6 +86,8 @@ RUNTIME_PACKAGES=(
     libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
     libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
     libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
+    # the ALSA plugin for a Bluetooth headset (win.sh points the default PCM at it when the unit's audio routing says so)
+    libasound2-plugin-bluez
     # fetching and unpacking programs, scripted input; procps for pkill and pgrep
     curl ca-certificates cabextract unzip xz-utils p7zip-full unshield xdotool procps
     # the Wine Cellar folder: tile icons from shortcut icons and programs
