@@ -8,6 +8,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UPD="${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}"
 T=$(mktemp -d /tmp/arca-update-kernel-rw20-test.XXXXXX); trap 'rm -rf "${T:?}"' EXIT
 fail=0; pass=0
+# The space check reads the free space of the work directory; a fixed number keeps these cases independent of the host's disk.
+export ARCA_UPDATE_FREE_MB=100000
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/bin"
 cat > "$T/bin/fetch" <<EX

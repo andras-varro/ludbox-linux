@@ -5,6 +5,8 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d /tmp/arca-update-test.XXXXXX); trap 'rm -rf "$T"' EXIT
 fail=0; pass=0
+# The space check reads the free space of the work directory; a fixed number keeps these cases independent of the host's disk.
+export ARCA_UPDATE_FREE_MB=100000
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/inst" "$T/bin"
 # The fake signature tool accepts a signature file only when it says SIGOK followed by the key file's content, so a
@@ -60,7 +62,7 @@ run() { PATH="$T/bin:$PATH" ARCA_UPDATE_OS_RELEASE="${ARCA_UPDATE_OS_RELEASE:-$T
 run check | grep -q 'available=yes'; ok $? "check: available before applying"
 run run >"$T/out0" 2>&1; ok $? "run succeeds"
 [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ]; ok $? "overlay file installed"
-[ "$(cat "$T/exported" 2>/dev/null)" = "wifi touch" ]; ok $? "backup exported every item id, and only ids"
+[ ! -e "$T/exported" ]; ok $? "no content export is taken before the install (the rollback uses shadow copies)"
 [ -f "$T/rebooted" ]; ok $? "rebooted"
 run status | grep -q 'state=rebooting'; ok $? "status says rebooting"
 run check | grep -q 'available=no'; ok $? "check: nothing available after applying"
@@ -182,6 +184,14 @@ check_vs v3.3.0 v3.3.0 | grep -qx 'available=no latest=v3.3.0'; ok $? "newer-che
 check_vs v3.3.0 v3.3.1 | grep -qx 'available=yes latest=v3.3.1'; ok $? "newer-check: running v3.3.0, latest v3.3.1 is offered"
 check_vs v3.9.2 v3.10.0 | grep -qx 'available=yes latest=v3.10.0'; ok $? "newer-check: running v3.9.2, latest v3.10.0 is offered (numeric, not string)"
 check_vs v3.3.0-5-gdeadbee v3.2.3 | grep -qx 'available=yes latest=v3.2.3'; ok $? "newer-check: dev describe string running, no applied sig: signature result stands (yes)"
+check_vs v3.4.0-rc2 v3.3.1 | grep -qx 'available=no latest=v3.3.1'; ok $? "rc: running v3.4.0-rc2, latest v3.3.1 is not offered"
+check_vs v3.4.0-rc2 v3.4.0-rc2 | grep -qx 'available=no latest=v3.4.0-rc2'; ok $? "rc: running v3.4.0-rc2, latest v3.4.0-rc2 is not offered"
+check_vs v3.4.0-rc3 v3.4.0-rc2 | grep -qx 'available=no latest=v3.4.0-rc2'; ok $? "rc: running v3.4.0-rc3, latest v3.4.0-rc2 is not offered"
+check_vs v3.4.0 v3.4.0-rc3 | grep -qx 'available=no latest=v3.4.0-rc3'; ok $? "rc: running v3.4.0 final, latest v3.4.0-rc3 is not offered"
+check_vs v3.4.0-rc2 v3.4.0-rc3 | grep -qx 'available=yes latest=v3.4.0-rc3'; ok $? "rc: running v3.4.0-rc2, latest v3.4.0-rc3 is offered"
+check_vs v3.4.0-rc2 v3.4.0 | grep -qx 'available=yes latest=v3.4.0'; ok $? "rc: running v3.4.0-rc2, its own final v3.4.0 is offered"
+check_vs v3.3.1 v3.4.0-rc2 | grep -qx 'available=yes latest=v3.4.0-rc2'; ok $? "rc: running v3.3.1, latest v3.4.0-rc2 is offered"
+check_vs v3.4.0-rc10 v3.4.0-rc9 | grep -qx 'available=no latest=v3.4.0-rc9'; ok $? "rc: rc10 is newer than rc9 (numeric)"
 # ── clock: a unit whose clock is not set yet cannot verify a certificate ──
 cat > "$T/bin/timesync" <<EX
 #!/bin/sh
@@ -278,18 +288,43 @@ endbg
 # (e) the result of the last check survives a download start and a cancel (the status file is rewritten at each state change)
 reset; rm -f "$T/slowlog"; mkdir -p "$T/st"
 printf 'state=idle\nmessage=check done\nts=1\navailable=yes\nlatest=v9.9.9\n' > "$T/st/status"
-FAKE_FETCH="$T/bin/fetchslow" run start >"$T/out" 2>&1
+FAKE_FETCH="$T/bin/fetchslow" run start --backup-done >"$T/out" 2>&1
 waitfor 5 test -s "$T/slowlog"; state_is downloading; ok $? "check keys: a started download is under way (control)"
 run status >"$T/out"; grep -qx 'available=yes' "$T/out" && grep -qx 'latest=v9.9.9' "$T/out"; ok $? "check keys: available= and latest= survive start and the download states"
 run cancel >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ]; ok $? "check keys: the cancel exits 0"
 run status >"$T/out"; grep -qx 'state=idle' "$T/out" && grep -qx 'available=yes' "$T/out" && grep -qx 'latest=v9.9.9' "$T/out"; ok $? "check keys: after the cancel status again shows available=yes latest=v9.9.9"
 reset; mkdir -p "$T/st"; printf 'state=idle\nmessage=x\nts=1\n' > "$T/st/status"
-FAKE_FETCH="$T/bin/fetchslow" run start >"$T/out" 2>&1; waitfor 5 test -s "$T/slowlog"
+FAKE_FETCH="$T/bin/fetchslow" run start --backup-done >"$T/out" 2>&1; waitfor 5 test -s "$T/slowlog"
 run status >"$T/out"; ! grep -q '^available=\|^latest=' "$T/out"; ok $? "check keys: none are invented when no check ever ran"
 run cancel >/dev/null 2>&1; run status >"$T/out"; ! grep -q '^available=\|^latest=' "$T/out"; ok $? "check keys: none are invented by a cancel either"
 rm -f "$T/slowlog"
 # negative: lock held
 mkdir -p "$T/st/lock"; echo $$ > "$T/st/lock/pid"
-run start >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"
+run start --backup-done >/dev/null 2>&1; rc=$?; [ "$rc" -eq 4 ]; ok $? "second start while running is refused"
+# ── start asks for a backup, and the space is checked before anything is downloaded ──
+# Hooks: _FREE_MB is the free space (production: df of the work dir), _EST_ASSET_MB/_EST_UNPACK_MB/_EST_SHADOW_MB the estimates used
+# before the download, _STAGE_MB/_SHADOW_MB the exact sizes used after the unpack, _MARGIN_MB the margin (default 128).
+reset; run start >"$T/out" 2>&1; rc=$?
+[ "$rc" -ne 0 ] && grep -q 'arca-backup export' "$T/out" && grep -q -- '--backup-done' "$T/out" && [ ! -e "$T/fetchlog" ] && [ ! -d "$T/st/lock" ]; ok $? "start without --backup-done is refused, names arca-backup export, fetches nothing"
+reset; run start --backup-done >"$T/out" 2>&1; rc=$?; waitfor 10 test -f "$T/rebooted"; [ "$rc" -eq 0 ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ] && [ ! -e "$T/exported" ]; ok $? "start --backup-done installs, with no content export"
+sp() { ARCA_UPDATE_MARGIN_MB=128 ARCA_UPDATE_EST_ASSET_MB=200 ARCA_UPDATE_EST_UNPACK_MB=300 ARCA_UPDATE_EST_SHADOW_MB=50 ARCA_UPDATE_FREE_MB="$1" "${@:2}"; }
+reset; sp 100 run preflight >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -qx 'needed_mb=678' "$T/out" && grep -qx 'free_mb=100' "$T/out" && grep -qx 'short_mb=578' "$T/out" && grep -qx 'shadow_ok=no' "$T/out" && grep -qx 'noroll_needed_mb=628' "$T/out" && grep -qx 'noroll_short_mb=528' "$T/out" && grep -qx 'kernel=unknown' "$T/out"; ok $? "preflight: needed/free/short/shadow_ok keys carry the arithmetic (asset+unpack+shadow+margin)"
+reset; sp 1000 run preflight >"$T/out" 2>&1; grep -qx 'short_mb=0' "$T/out" && grep -qx 'shadow_ok=yes' "$T/out"; ok $? "preflight: plenty of room is short_mb=0 shadow_ok=yes"
+reset; sp 650 run preflight >"$T/out" 2>&1; grep -qx 'shadow_ok=no' "$T/out" && grep -qx 'short_mb=28' "$T/out" && grep -qx 'noroll_short_mb=0' "$T/out"; ok $? "preflight: room for the download but not for the shadow copies"
+reset; sp 100 run start --backup-done >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 13 ] && grep -q 'Free up 578 MB storage to update' "$T/out" && [ ! -e "$T/fetchlog" ] && [ ! -d "$T/st/lock" ]; ok $? "start: no room at all is refused with the real shortfall, before any download"
+reset; sp 650 run start --backup-done >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 13 ] && grep -q 'rollback' "$T/out" && grep -q -- '--no-rollback' "$T/out" && [ ! -e "$T/fetchlog" ]; ok $? "start: room for the download only, without --no-rollback: refused, says why"
+reset; sp 650 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && [ ! -e "$T/fetchlog" ] && [ ! -e "$T/inst/opt/x/file" ]; ok $? "run: the same check holds when run is called directly"
+reset; sp 650 run run --no-rollback >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ] && [ -f "$T/rebooted" ] && [ ! -d "$T/trial/shadow" ] && [ "$(cat "$T/trial/state")" = kept ] && [ -s "$T/applied" ]; ok $? "--no-rollback: installs final, no shadow copy, no trial (state kept), applied recorded"
+reset; sp 100 run run --no-rollback >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && grep -q 'Free up 528 MB storage to update' "$T/out" && [ ! -e "$T/fetchlog" ]; ok $? "--no-rollback does not excuse a download that does not fit (528 MB short)"
+reset; sp 1000 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && [ "$(cat "$T/trial/state")" = pending ] && [ -d "$T/trial/shadow" ]; ok $? "with room, the normal trial path is unchanged (pending, shadow kept)"
+# the exact check after the unpack, before anything is written
+px() { ARCA_UPDATE_EST_ASSET_MB=1 ARCA_UPDATE_EST_UNPACK_MB=1 ARCA_UPDATE_EST_SHADOW_MB=1 ARCA_UPDATE_FREE_MB=140 ARCA_UPDATE_STAGE_MB="$1" ARCA_UPDATE_SHADOW_MB="$2" "${@:3}"; }
+reset; px 10 20 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && grep -q 'rollback' "$T/out" && [ ! -e "$T/inst/opt/x/file" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/trial/state" ]; ok $? "exact check: the shadow copies do not fit: refused after the unpack, nothing written"
+reset; px 10 20 run run --no-rollback >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && [ "$(cat "$T/inst/opt/x/file" 2>/dev/null)" = new ] && [ "$(cat "$T/trial/state")" = kept ]; ok $? "exact check: --no-rollback installs final when only the shadow copies lack room"
+reset; px 30 20 run run --no-rollback >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 13 ] && grep -q 'Free up 18 MB storage to update' "$T/out" && [ ! -e "$T/inst/opt/x/file" ]; ok $? "exact check: the unpacked update itself does not fit: refused with the real shortfall"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_test: PASS"; else echo "arca_update_test: $fail FAILED"; exit 1; fi

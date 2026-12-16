@@ -237,7 +237,7 @@ static void update_draw(Framebuffer *fb) {
 
 static void confirmed_install(Config *cfg) {
     (void)cfg;
-    char *argv[] = { (char *)UPDATE_CLI, (char *)"start", NULL };
+    char *argv[] = { (char *)UPDATE_CLI, (char *)"start", (char *)"--backup-done", NULL };
     int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
     if (rc == 4) cp_status("ALREADY RUNNING", false);
     else if (rc != 0) cp_status("COULD NOT START UPDATE", false);

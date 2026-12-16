@@ -3,7 +3,8 @@
 # arca-update-handoff: 1
 #
 #   arca-update check     one line "available=yes|no latest=<tag>" ; downloads only the 64-byte .sig
-#   arca-update start [--from DIR]  run a full update detached (returns at once; poll `status`)
+#   arca-update start --backup-done [--from DIR] [--no-rollback]  run a full update detached (returns at once; poll `status`); refused (2) without --backup-done, (13) when it does not fit
+#   arca-update preflight [--no-rollback]  key=value lines: needed_mb free_mb short_mb shadow_ok noroll_needed_mb noroll_short_mb kernel=unknown (the estimate `start` checks)
 #   arca-update status    the machine-readable status file, key=value lines
 #   arca-update cancel    stop a download in progress (partial files removed, state=idle "download cancelled"); exit 0 cancelled,
 #                         20 nothing is running, 21 too late (verify/apply are never interrupted; see cmd_cancel)
@@ -16,7 +17,7 @@
 # Ed25519 signature (.sig) and the ML-DSA-65 signature (.sig2; one broken classical or post-quantum
 # primitive must not be enough to forge an update)
 # (arca_sigtool, keys /etc/arca-update-pubkey.pem and /etc/arca-update-pubkey-mldsa.pem) BEFORE anything is unpacked, check the
-# MANIFEST.md5 inside, take a backup, copy the asset's root/ overlay onto /, run the
+# MANIFEST.md5 inside, shadow the files it replaces (no content backup: `start` demands --backup-done instead), copy the asset's root/ overlay onto /, run the
 # provision plan with the asset's own executor (no second installer), reboot.
 # The asset is data we sign; the plan executor is the one from lib/arca-provision.sh,
 # shipped inside the asset as update/executor.sh. Layout: update/plan, update/executor.sh,
@@ -47,7 +48,7 @@
 # BOOT LOADER: a driver that can write its boot loader defines kdrv_<drv>_bl_pending/_bl_write (rw20 does, rpi never); the part rides in root/usr/lib/arca/bootloader-<model>/ and is written only by `keep --bootloader=yes`, see the "boot-loader part" block.
 # KERNEL: see the "kernel part" block (the rpi driver serves Pi 3 and Pi 4, the rw20 driver the RW20 under a trial-capable U-Boot; unknown boot chains refuse it). A reverted release is refused (exit 11) unless --force.
 # Test hooks (all env): ARCA_UPDATE_BOOTDIR (p1 as a directory), _P1DEV, _CMDLINE, _UNAME, _KDRIVER (rpi|rw20|none), _KMODEL (rpi3|rpi4|rw20|none), ARCA_UPDATE_TRIAL, _DEV, _SPAWN, _GUARD_SECS, _GUARD_GRACE, _WDSTOP, ARCA_UPDATE_SCAN_DIRS, _STORAGE, ARCA_UPDATE_CONF, _STATE_DIR, _WORK, _ROOT (install root, "" in
-# production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _BACKUP, _REBOOT, _TRYBOOT, _APPLIED.
+# production), _BASE_URL, _FETCH, _TIMESYNC, _TIMEMARK, _CLOCK_TRIES, _CLOCK_WAIT, _SIGTOOL, _PUBKEY, _PUBKEY2, _REBOOT, _TRYBOOT, _APPLIED.
 CONF="${ARCA_UPDATE_CONF:-/etc/arca-update.conf}"
 STATE_DIR="${ARCA_UPDATE_STATE_DIR:-/run/arca-update}"
 WORK="${ARCA_UPDATE_WORK:-/home/root/data/update}"
@@ -56,7 +57,6 @@ FETCH="${ARCA_UPDATE_FETCH:-/opt/games/arca_fetch}"
 SIGTOOL="${ARCA_UPDATE_SIGTOOL:-/opt/games/arca_sigtool}"
 PUBKEY="${ARCA_UPDATE_PUBKEY:-/etc/arca-update-pubkey.pem}"
 PUBKEY2="${ARCA_UPDATE_PUBKEY2:-/etc/arca-update-pubkey-mldsa.pem}"
-BACKUP="${ARCA_UPDATE_BACKUP:-/usr/sbin/arca-backup}"
 REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
 TRYBOOT="${ARCA_UPDATE_TRYBOOT:-/opt/games/arca_tryboot}"   # rpi driver: restart with the firmware tryboot flag (BusyBox reboot cannot)
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
@@ -163,10 +163,12 @@ fetch_to() {   # fetch_to NAME DEST MINFREE_MB [FINAL-URL-FILE]
     fail "download of $1 failed: $err" 3
 }
 
-# vparts TAG: sets maj, min, pat for v<MAJ>.<MIN>.<PATCH> (leading v optional); returns 1 for anything else
-# (a suffix such as -rc1 or a git describe string included).
+# vparts TAG: sets maj, min, pat and vrc for v<MAJ>.<MIN>.<PATCH>[-rc<N>] (leading v optional); returns 1 for anything else (any other
+# suffix, a git describe string included). vrc is the release-candidate number, or 99999999 for a final release, so a final sorts above
+# every candidate of the same x.y.z and rc2 below rc3.
 vparts() {
-    v=${1#v}
+    v=${1#v}; vrc=99999999
+    case "$v" in *-rc*) vrc=${v#*-rc}; v=${v%%-rc*}; case "$vrc" in ''|*[!0-9]*) return 1 ;; esac; [ "${#vrc}" -le 7 ] || return 1 ;; esac
     case "$v" in [0-9]*.[0-9]*.[0-9]*) ;; *) return 1 ;; esac
     maj=${v%%.*}; rest=${v#*.}; min=${rest%%.*}; pat=${rest#*.}
     case "$pat" in *.*) return 1 ;; esac
@@ -175,12 +177,13 @@ vparts() {
 # tag_newer A B: exit 0 when tag A is newer than B, 1 when equal or older, 2 when either does not parse.
 tag_newer() {
     vparts "$1" || return 2
-    a1=$maj; a2=$min; a3=$pat
+    a1=$maj; a2=$min; a3=$pat; a4=$vrc
     vparts "$2" || return 2
-    b1=$maj; b2=$min; b3=$pat
+    b1=$maj; b2=$min; b3=$pat; b4=$vrc
     if [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return; fi
     if [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return; fi
-    [ "$a3" -gt "$b3" ]
+    if [ "$a3" -ne "$b3" ]; then [ "$a3" -gt "$b3" ]; return; fi
+    [ "$a4" -gt "$b4" ]
 }
 
 cmd_check() {
@@ -206,15 +209,79 @@ cmd_check() {
     echo "available=$av"
 }
 
+# ── space check ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# What an update costs on the rootfs (the work dir under /home/root/data and the trial dir under /opt/arca are on the same one): the
+# downloaded asset, its unpacked stage, the shadow copies of the files it replaces, and a margin. The margin (128 MB) covers what other
+# processes write meanwhile (logs, the browser and mirror caches), ext4's reserved blocks and df's rounding; it is twice the old 64 MB
+# floor in fetch_to, which stays as the fetcher's own last-moment guard. Before the download only estimates exist (the asset's size is
+# unknown until the server answers), so the same arithmetic is run twice: on estimates by `preflight`/`start`/`run` before anything is
+# fetched, and exactly (real stage size, real shadow size) in apply_stage before anything is written.
+# Hooks (env, tests): ARCA_UPDATE_FREE_MB, _MARGIN_MB, _EST_ASSET_MB, _EST_UNPACK_MB, _EST_SHADOW_MB, _STAGE_MB, _SHADOW_MB.
+MARGIN_MB="${ARCA_UPDATE_MARGIN_MB:-128}"
+NOROLL=""       # --no-rollback / ARCA_UPDATE_NOROLL=1 (set by `run` for the handed-over `apply`): install final, no shadow copy, no trial
+[ -z "${ARCA_UPDATE_NOROLL:-}" ] || NOROLL=1
+sp_mb() { echo $(( ($1 + 1023) / 1024 )); }   # sp_mb KB: MB, rounded up
+sp_free() {   # free MB where the work dir lands (its nearest existing parent)
+    if [ -n "${ARCA_UPDATE_FREE_MB:-}" ]; then echo "$ARCA_UPDATE_FREE_MB"; return; fi
+    sp_d="$WORK"; while [ ! -d "$sp_d" ] && [ "$sp_d" != / ] && [ "$sp_d" != . ]; do sp_d=$(dirname "$sp_d"); done
+    sp_f=$(df -Pk "$sp_d" 2>/dev/null | awk 'NR == 2 {print int($4 / 1024)}'); echo "${sp_f:-0}"
+}
+sp_est_asset() {   # measured release asset sizes (v3.4 rc builds: rpi4 209 MB, rw20 139 MB) plus headroom for growth
+    if [ -n "${ARCA_UPDATE_EST_ASSET_MB:-}" ]; then echo "$ARCA_UPDATE_EST_ASSET_MB"; return; fi
+    if [ "$(board)" = rpi4 ]; then echo 240; else echo 160; fi
+}
+sp_est_unpack() { if [ -n "${ARCA_UPDATE_EST_UNPACK_MB:-}" ]; then echo "$ARCA_UPDATE_EST_UNPACK_MB"; else echo $(( $(sp_est_asset) * 2 )); fi; }   # gzip ratio of 2: unverified
+sp_est_shadow() {   # what the asset overlays today (an upper bound of what is shadowed), summed from the installed directories
+    if [ -n "${ARCA_UPDATE_EST_SHADOW_MB:-}" ]; then echo "$ARCA_UPDATE_EST_SHADOW_MB"; return; fi
+    sp_kb=0
+    for sp_p in /opt/games /opt/arca/apps /opt/arca/icons /usr/sbin /usr/lib/arca /etc /home/root/data/retro/cores /home/root/data/retro/systems; do
+        [ -d "$ROOT$sp_p" ] || continue
+        sp_k=$(du -sk "$ROOT$sp_p" 2>/dev/null | awk '{print $1}'); sp_kb=$((sp_kb + ${sp_k:-0}))
+    done
+    sp_mb "$sp_kb"
+}
+# sp_eval ASSET_MB UNPACK_MB SHADOW_MB: sets SP_NEED, SP_NOROLL_NEED, SP_FREE, SP_SHORT, SP_NOROLL_SHORT, SP_SHADOW_OK
+sp_eval() {
+    SP_NOROLL_NEED=$(( $1 + $2 + MARGIN_MB )); SP_NEED=$(( SP_NOROLL_NEED + $3 )); SP_FREE=$(sp_free)
+    SP_SHORT=$(( SP_NEED - SP_FREE )); [ "$SP_SHORT" -gt 0 ] || SP_SHORT=0
+    SP_NOROLL_SHORT=$(( SP_NOROLL_NEED - SP_FREE )); [ "$SP_NOROLL_SHORT" -gt 0 ] || SP_NOROLL_SHORT=0
+    if [ "$SP_SHORT" -eq 0 ]; then SP_SHADOW_OK=yes; else SP_SHADOW_OK=no; fi
+}
+# sp_verdict: after sp_eval. Prints nothing and returns 0 when the update may go ahead in the chosen mode; otherwise prints the one-line
+# reason and returns 1. Without --no-rollback the shadow copies are part of what must fit; with it only the download and the stage are.
+sp_verdict() {
+    if [ -n "$NOROLL" ]; then
+        if [ "$SP_NOROLL_SHORT" -gt 0 ]; then echo "Free up $SP_NOROLL_SHORT MB storage to update"; return 1; fi
+        return 0
+    fi
+    if [ "$SP_NOROLL_SHORT" -gt 0 ]; then echo "Free up $SP_SHORT MB storage to update"; return 1; fi
+    if [ "$SP_SHORT" -gt 0 ]; then
+        echo "not enough room to keep a rollback copy ($SP_SHORT MB short): free up $SP_SHORT MB, or update without one (--no-rollback; refused when the update has a kernel part)"
+        return 1
+    fi
+    return 0
+}
+sp_estimate() { sp_eval "$(sp_est_asset)" "$(sp_est_unpack)" "$(sp_est_shadow)"; }
+cmd_preflight() {
+    sp_estimate
+    echo "needed_mb=$SP_NEED"; echo "free_mb=$SP_FREE"; echo "short_mb=$SP_SHORT"; echo "shadow_ok=$SP_SHADOW_OK"
+    echo "noroll_needed_mb=$SP_NOROLL_NEED"; echo "noroll_short_mb=$SP_NOROLL_SHORT"
+    echo "kernel=unknown"   # whether the release has a kernel part is only known after the download; --no-rollback is refused then
+}
+
 cmd_start() {
+    if [ -z "$BACKUP_DONE" ]; then
+        echo "arca-update: start needs --backup-done: the update replaces system files, so ask first whether the user has a backup (arca-backup export <dir> takes one)" >&2; exit 2
+    fi
     mkdir -p "$STATE_DIR"
     if [ -d "$STATE_DIR/lock" ]; then
         p=$(cat "$STATE_DIR/lock/pid" 2>/dev/null)
         if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "arca-update: already running (pid $p)" >&2; exit 4; fi
         rm -rf "$STATE_DIR/lock"            # a dead run's lock
     fi
+    sp_estimate; sp_msg=$(sp_verdict) || { echo "arca-update: $sp_msg" >&2; exit 13; }   # refused before anything changes, status untouched
     ck_load; ck_setstate downloading "starting"
-    ( nohup setsid "$0" run ${FROM:+--from "$FROM"} ${FORCE:+--force} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
+    ( nohup setsid "$0" run ${FROM:+--from "$FROM"} ${FORCE:+--force} ${NOROLL:+--no-rollback} >"$STATE_DIR/run.log" 2>&1 </dev/null & )
     echo started
 }
 
@@ -763,6 +830,7 @@ cmd_run() {
     echo $$ > "$STATE_DIR/lock/pid"
     trap 'rm -rf "$STATE_DIR/lock"; rm -f "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"' EXIT
     if trial_active; then fail "an update trial is pending ($(trial_state)): keep or revert it first" 10; fi
+    sp_estimate; sp_msg=$(sp_verdict) || fail "$sp_msg" 13   # before the first byte is fetched; apply_stage re-checks with the real sizes
     rm -rf "$WORK/stage"; mkdir -p "$WORK/stage"
     rm -f "$STATE_DIR/progress" "$STATE_DIR/progress.tmp"
 
@@ -807,6 +875,7 @@ cmd_run() {
     if [ -z "${ARCA_UPDATE_HANDOFF:-}" ] && [ -f "$nx" ] && ! cmp -s "$nx" "$0" && grep -q '^# arca-update-handoff: 1$' "$nx"; then
         setstate applying "handing over to the update's own installer"
         ARCA_UPDATE_HANDOFF=1; export ARCA_UPDATE_HANDOFF
+        if [ -n "$NOROLL" ]; then ARCA_UPDATE_NOROLL=1; export ARCA_UPDATE_NOROLL; fi
         exec sh "$nx" apply
     fi
     apply_stage
@@ -823,6 +892,10 @@ cmd_apply() {
     ( cd "$WORK/stage" && md5sum -c update/MANIFEST.md5 >"$STATE_DIR/md5.log" 2>&1 ) || fail "md5 check failed: $(grep -v ': OK' "$STATE_DIR/md5.log" | head -1)" 6
     apply_stage
 }
+
+# apply_undo / apply_failmsg: a failed copy or plan puts the shadow copies back; an update installed without them cannot be undone, and says so.
+apply_undo() { [ -n "$NOROLL" ] && return 0; kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; }
+apply_failmsg() { if [ -n "$NOROLL" ]; then echo "the install failed part-way and had no rollback copy, so some files may be new and some old: re-run the update"; else echo "$1"; fi; }
 
 apply_stage() {
     # kernel part: only this model's part counts; the other parts' modules are never installed. The part is applied when its release
@@ -852,8 +925,22 @@ apply_stage() {
         fi
     fi
 
-    setstate backing-up "shadowing the files the update replaces"
-    trial_prepare
+    # The exact space check, before anything is written: the stage is on disk, so the new files cost its size again, plus the shadow
+    # copies of what they replace. A kernel part has no way back without the shadow copies and the kernel slot, so --no-rollback refuses it.
+    if [ -n "${ARCA_UPDATE_STAGE_MB:-}" ]; then sp_stage=$ARCA_UPDATE_STAGE_MB
+    else sp_k=$(du -sk "$WORK/stage/root" 2>/dev/null | awk '{print $1}'); sp_stage=$(sp_mb "${sp_k:-0}"); fi
+    if [ -n "${ARCA_UPDATE_SHADOW_MB:-}" ]; then sp_shadow=$ARCA_UPDATE_SHADOW_MB
+    else sp_k=$(trial_targets | LC_ALL=C sort -u | while read -r sp_p; do if [ -f "$ROOT$sp_p" ]; then du -k "$ROOT$sp_p" 2>/dev/null; fi; done | awk '{s += $1} END {print s + 0}'); sp_shadow=$(sp_mb "${sp_k:-0}"); fi
+    if [ -n "$NOROLL" ] && [ "$KPART" = yes ]; then fail "refused: this update has a kernel part, which cannot be installed without a rollback copy (nothing installed)" 13; fi
+    sp_eval 0 "$sp_stage" "$sp_shadow"; sp_msg=$(sp_verdict) || fail "$sp_msg (nothing installed)" 13
+
+    if [ -n "$NOROLL" ]; then
+        setstate applying "installing files (no rollback copy)"
+        trial_clear; mkdir -p "$TRIAL"
+    else
+        setstate backing-up "shadowing the files the update replaces"
+        trial_prepare
+    fi
     if [ "$KPART" = yes ]; then
         mkdir -p "$TRIAL"
         kplan=$("kdrv_${kdrv}_plan"); IFS=" " read -r k1 k2 k3 <<EOP
@@ -863,34 +950,28 @@ EOP
           echo "$k2" > "$TRIAL/kernel.slot"; echo "$k3" > "$TRIAL/kernel.migrate"; $UNAME -r > "$TRIAL/kernel.oldrelease"; } \
             || { trial_clear; fail "cannot record the kernel part, nothing installed" 8; }
     fi
-    setstate backing-up "exporting settings"
-    # `items` prints "item <id> unit=... <name>" plus "note <id> <text>" lines (arca-backup header).
-    ids=$("$BACKUP" items 2>/dev/null | awk '$1 == "item" {print $2}')
-    if [ -n "$ids" ]; then
-        mkdir -p "$WORK/backup"
-        # shellcheck disable=SC2086
-        "$BACKUP" export "$WORK/backup" $ids >"$STATE_DIR/backup.log" 2>&1 || fail "backup failed, nothing was changed" 7
-    fi
 
-    setstate applying "installing files"
-    cp "$WORK/stage/update/selftest.sh" "$TRIAL/selftest.sh" || fail "cannot keep the self-test, nothing installed" 8
-    echo 0 > "$TRIAL/boots"
-    trial_set installing "update being installed"
+    if [ -z "$NOROLL" ]; then
+        setstate applying "installing files"
+        cp "$WORK/stage/update/selftest.sh" "$TRIAL/selftest.sh" || fail "cannot keep the self-test, nothing installed" 8
+        echo 0 > "$TRIAL/boots"
+        trial_set installing "update being installed"
+    fi
     if [ "$KPART" = yes ]; then
         "kdrv_${kdrv}_stage" "$WORK/stage/update/kernel-$km" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot write the kernel slot, the update was undone: re-run it" 8; }
     fi
     if [ -d "$WORK/stage/root" ]; then
         ( cd "$WORK/stage/root" && tar -cf - . ) | ( cd "${ROOT:-/}" && tar -xf - ) \
-            || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "copying files failed part-way, the files were restored: re-run the update" 8; }
+            || { apply_undo; fail "$(apply_failmsg 'copying files failed part-way, the files were restored: re-run the update')" 8; }
     fi
     ARCA_PROVISION_ROOT="$ROOT" sh "$WORK/stage/update/executor.sh" "$WORK/stage/update/plan" >"$STATE_DIR/apply.log" 2>&1 \
-        || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "the plan reported errors, the files were restored, see apply.log" 8; }
+        || { apply_undo; fail "$(apply_failmsg 'the plan reported errors, the files were restored, see apply.log')" 8; }
     # the candidate is armed LAST: until tryboot.txt exists the firmware cannot start it
     if [ "$KPART" = yes ]; then
         "kdrv_${kdrv}_arm" || { kernel_revert; trial_restore; trial_clear; rm -f "$TRIAL/state"; fail "cannot arm the new kernel, the update was undone" 8; }
     fi
     cp "$WORK/asset.sig" "$APPLIED" 2>/dev/null
-    trial_set pending "update applied: waiting for the trial boot"
+    if [ -n "$NOROLL" ]; then trial_set kept "installed without a rollback copy"; else trial_set pending "update applied: waiting for the trial boot"; fi
     rm -rf "$WORK/stage" "$WORK/asset.sig" "$WORK/asset.sig2"
     sync
     setstate rebooting "update applied, restarting"
@@ -1109,18 +1190,20 @@ cmd_component() {
 }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-FROM=""
+FROM=""; BACKUP_DONE=""
 case "$CMD" in
-    start|run)
+    start|run|preflight)
         while [ $# -gt 0 ]; do
             case "$1" in
                 --from) if [ -z "${2:-}" ] || [ ! -d "$2" ]; then echo "arca-update: --from needs an existing directory" >&2; exit 2; fi
                         FROM="$2"; shift 2 ;;
                 --force) FORCE=1; shift ;;
+                --no-rollback) NOROLL=1; shift ;;
+                --backup-done) BACKUP_DONE=1; shift ;;
                 *) break ;;
             esac
         done
-        [ $# -eq 0 ] || { echo "usage: arca-update $CMD [--from DIR] [--force]" >&2; exit 2; } ;;
+        [ $# -eq 0 ] || { echo "usage: arca-update $CMD [--from DIR] [--force] [--no-rollback] [--backup-done]" >&2; exit 2; } ;;
 esac
 SRC_DIR="$FROM"
 
@@ -1128,6 +1211,7 @@ case "$CMD" in
     check) cmd_check ;;
     start) cmd_start ;;
     status) cmd_status ;;
+    preflight) mkdir -p "$STATE_DIR"; cmd_preflight ;;
     cancel) cmd_cancel ;;
     run) cmd_run ;;
     scan) cmd_scan ;;
@@ -1138,5 +1222,5 @@ case "$CMD" in
     keep) cmd_keep "$@" ;;
     revert) cmd_revert ;;
     component) cmd_component "$@" ;;
-    *) echo "usage: arca-update check | start [--from DIR] [--force] | status | cancel | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component status|check|refresh|cancel|start|run ..." >&2; exit 2 ;;
+    *) echo "usage: arca-update check | start --backup-done [--from DIR] [--force] [--no-rollback] | preflight [--no-rollback] | status | cancel | run [--from DIR] [--force] | scan | keep [--bootloader=yes|no] | revert | component status|check|refresh|cancel|start|run ..." >&2; exit 2 ;;
 esac

@@ -8,6 +8,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UPD="${ARCA_UPDATE_SH:-$ROOT/device-files/arca-update}"
 T=$(mktemp -d /tmp/arca-update-kernel-test.XXXXXX); trap 'rm -rf "${T:?}"' EXIT
 fail=0; pass=0
+# The space check reads the free space of the work directory; a fixed number keeps these cases independent of the host's disk.
+export ARCA_UPDATE_FREE_MB=100000
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 mkdir -p "$T/srv" "$T/bin"
 cat > "$T/bin/fetch" <<EX
@@ -292,5 +294,10 @@ for KM in rpi4 rpi3; do
     [ "$rc" -eq 0 ] && [ "$(tstate)" = kept ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ ! -e "$T/trial/kernel.slot" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "m1 $KM: keep through the real p1 mount arms no second kernel trial"
 done
 KM=rpi4
+# (q) --no-rollback never installs a kernel part: refused after the unpack, nothing written (the kernel slot has no shadow copy to fall back on)
+KM=rpi4; mkasset arca2; mksig q1; fresh root; run run --no-rollback >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 13 ] && grep -q 'kernel' "$T/out" && [ "$(cat "$T/inst/opt/x/file")" = old ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ ! -e "$T/rebooted" ] && [ ! -e "$T/trybooted" ] && [ ! -e "$T/trial/state" ]; ok $? "q1: --no-rollback with a kernel part is refused (13) and writes nothing"
+mkasset - ; mksig q2; fresh root; run run --no-rollback >"$T/out" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && [ "$(cat "$T/inst/opt/x/file")" = new ] && [ "$(cat "$T/trial/state")" = kept ] && [ ! -e "$T/p1/tryboot.txt" ]; ok $? "q2: --no-rollback with no kernel part installs final (control)"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_kernel_test: PASS"; else echo "arca_update_kernel_test: $fail FAILED"; exit 1; fi
