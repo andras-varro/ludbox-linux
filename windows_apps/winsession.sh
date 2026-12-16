@@ -20,10 +20,12 @@ DRIVE_C=/root/.wine/drive_c
 LOG=/root/session.log
 VERSION_OLD=/tmp/winsession-version
 INNO_KEYS=/root/winsession-inno
+INSTALL_MARK=/tmp/winsession-install
 GOVERNOR=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 GOVERNOR_OLD=/tmp/winsession-governor
 
 stop() {
+    rm -f "$INSTALL_MARK"
     wineserver -k 2>/dev/null
     wincd eject
     if pkill -x Xorg 2>/dev/null; then
@@ -143,18 +145,27 @@ version_restore() {
 }
 
 # inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows 98,
-# AppDefaults report Windows 10 for each such installer on D: or a stick and the <name>.tmp it starts, and for
-# each program in its file list (innoextract) with its <name>.tmp, since an installer can unpack a further Inno
-# Setup installer and run it. The setup data is in the installer's first MiB, or in <name>-0.bin next to an
-# installer built without the setup loader. A name that has a version of its own keeps it. The keys go by file
-# name, so they last only for the session (INNO_KEYS, inno_clear).
+# AppDefaults report Windows 10 for each such installer on D:, a stick or a mounted disc (inno_scan), and the
+# <name>.tmp it starts, and for each program in its file list (innoextract) with its <name>.tmp, since an
+# installer can unpack a further Inno Setup installer and run it. The setup data is in the installer's first
+# MiB, or in <name>-0.bin next to an installer built without the setup loader. A name that has a version of
+# its own keeps it. The keys go by file name, so they last only for the session (INNO_KEYS, inno_clear).
+# A disc inserted while the session runs is scanned by `winsession inno-scan` (from wincd insert).
 inno_defaults() {
     inno_clear
+    inno_scan /mnt/d /media/usb* /mnt/cd/*
+}
+
+# inno_scan <directory>...: the Inno Setup 5.5 and later installers under the directories (three levels deep)
+# get the Windows 10 version from inno_defaults' rule; their keys are appended to INNO_KEYS, and only the new
+# ones are imported, without waiting for the wineserver (inside a live session it never returns).
+inno_scan() {
     names=/tmp/winsession-inno-names
     list=/tmp/winsession-inno-list
     held=/tmp/winsession-inno-held
+    new=/tmp/winsession-inno-new
     : > "$names"
-    find /mnt/d /media/usb* -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
+    find "$@" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
         for s in "$f" "${f%.*}-0.bin"; do
             v=$(head -c 1048576 "$s" 2>/dev/null | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' \
                 | head -n 1)
@@ -188,33 +199,40 @@ inno_defaults() {
     tr '[:upper:]' '[:lower:]' < "$names" | sed 's/\.exe$//' | while IFS= read -r n; do
         echo "$n.exe"
         echo "$n.tmp"
-    done | sort -u | grep -v -x -F -f "$held" > "$INNO_KEYS"
-    inno_import '"win10"'
+    done | sort -u | grep -v -x -F -f "$held" > "$new"
+    if [ ! -s "$new" ]; then
+        return 0
+    fi
+    cat "$new" >> "$INNO_KEYS"
+    inno_import '"win10"' "$new"
 }
 
-# inno_clear: remove the versions that inno_defaults set, also those of a session that ended early.
+# inno_clear: remove the versions that inno_scan set, also those of a session that ended early.
 inno_clear() {
     if [ ! -f "$INNO_KEYS" ]; then
         return 0
     fi
-    inno_import -
+    inno_import - "$INNO_KEYS"
     rm -f "$INNO_KEYS"
 }
 
-# inno_import <data>: one registry import that sets Version to <data> ("win10", or - to remove it) under
-# AppDefaults for each name in INNO_KEYS.
+# inno_import <data> <file>: one registry import that sets Version to <data> ("win10", or - to remove it) under
+# AppDefaults for each name in <file>. It waits for the wineserver to exit unless INNO_LIVE is set: that is
+# for a wineserver that serves the running session, which never exits.
 inno_import() {
-    if [ ! -s "$INNO_KEYS" ]; then
+    if [ ! -s "$2" ]; then
         return 0
     fi
     {
         echo REGEDIT4
         while IFS= read -r k; do
             printf '\n[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\%s]\n"Version"=%s\n' "$k" "$1"
-        done < "$INNO_KEYS"
+        done < "$2"
     } > /tmp/winsession-inno.reg
     WINEDEBUG=-all wine reg import 'Z:\tmp\winsession-inno.reg' >> "$LOG" 2>&1 < /dev/null
-    wineserver -w
+    if [ -z "${INNO_LIVE:-}" ]; then
+        wineserver -w
+    fi
 }
 
 case ${1:-} in
@@ -255,7 +273,8 @@ install)
     # the session reports Windows 98, and the prefix's own version comes back afterwards (version_restore).
     rm -f "$VERSION_OLD"
     inno_defaults
-    cd /root && session sh -c "wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
+    # The marker is made inside the session, because session's stop removes it, at the start and at the end.
+    cd /root && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
         wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     inno_clear
@@ -279,6 +298,14 @@ run)
     ;;
 stop)
     stop
+    ;;
+inno-scan)
+    # From wincd insert, inside a running session: only an install session reports Windows 98.
+    shift
+    if [ -f "$INSTALL_MARK" ] && [ $# -gt 0 ]; then
+        INNO_LIVE=1
+        inno_scan "$@"
+    fi
     ;;
 *)
     echo "usage: winsession play <id> | install | uninstall | run <directory> <program>.exe [<argument>...] | stop" >&2

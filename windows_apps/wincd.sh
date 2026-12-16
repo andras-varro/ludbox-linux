@@ -14,7 +14,8 @@
 #   wincd drives [<image>...]   before Wine starts: each image (a Unix path) on its own drive from I:, or
 #                               an empty I:; the images are the session's discs
 #   wincd insert <image>        put <image> (a Windows or a Unix path) into I:, add it to the session's
-#                               discs and open the drive in Wine's file browser
+#                               discs, have an install session give its Inno Setup installers Windows 10
+#                               (winsession inno-scan) and open the drive in Wine's file browser
 #   wincd eject                 unmount every drive, free its loop device, remove its links
 #   wincd discs                 the session's discs, one Unix path per line
 set -u
@@ -184,6 +185,8 @@ insert() {
     if ! WINEDEBUG=-all wine /usr/local/lib/wincd-define.exe i "$MNT/i" "$(cat "$STATE/i.loop")" < /dev/null; then
         echo "wincd: I: keeps the label and serial of the disc before" >&2
     fi
+    # In an install session the session reports Windows 98, which an Inno Setup installer on the disc refuses.
+    winsession inno-scan "$MNT/i"
     if [ -n "${DISPLAY:-}" ]; then
         WINEDEBUG=-all wine explorer "I:\\" > /dev/null 2>&1 < /dev/null &
     fi

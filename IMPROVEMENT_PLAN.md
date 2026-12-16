@@ -109,16 +109,6 @@ works or that it is too slow. **Done when** box86 and a Wine build pass the `idi
 Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
 stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
 
-### F178. Wine Cellar: CD images as `.bin`/`.cue`, with CD audio — open, operator request 2026-12-15
-
-`wincd` mounts a `.cue` through `wincue`, and `wine-mcicda-cue.patch` plays its audio tracks (`windows_apps/README.md`, Findings);
-on a Pi 400 five test cues mount with their labels and a generated test disc plays through MCI. Not shown: a game started from
-its cue. One test game's setup is 16-bit (its files are in an InstallShield 3 `setup.z`, which `unshield` and `7z` do not open);
-another's 32-bit setup reached its Welcome page. None of the five test cues has audio tracks. The native Files app also mounts a `.iso`/`.cue` at `/media/cd0`
-(`native_apps/file_manager/fm_core.c`), host-tested only. **Done when** each test game installs (or is copied in) and starts from
-its tile with the cue in I:, Files mounts, copies from and ejects an image on a unit, and a game with audio tracks plays its CD
-music, or the gap is written down with what stopped it.
-
 ### B103. Wine Cellar: `run.sh` hangs in a live session after `prefix.reg` changes — open, confirmed 2026-12-15 on `.235`
 
 `run.sh` re-imports `prefix.reg` when it differs from the bottle's `.arca-prefix.reg`, by `wine reg import … && wineserver -w`.
@@ -128,7 +118,9 @@ waits on a live wineserver nor is skipped, and an update during a session is tri
 
 ### F180. Wine Cellar: 16-bit (NE) programs and installers — open, operator decision 2026-12-15
 
-Many installers of the CD era are 16-bit even when the program they install is 32-bit, and one of the CD test games stops there.
+Many installers of the CD era are 16-bit even when the program they install is 32-bit, and two of the CD test games stop there:
+one setup is 16-bit throughout (its files are in an InstallShield 3 `setup.z`, which `unshield` and `7z` do not open), the other's
+32-bit menu starts a 16-bit stage when Install is pressed (`modify_ldt` errors in the log).
 Wine runs NE code by installing segment descriptors with `modify_ldt`, which box86 forwards to the ARM kernel, and the ARM kernel
 has no LDT, so it fails with `EINVAL` (`windows_apps/README.md`, Findings). Candidate: otvdm (winevdm), a 32-bit Windows program
 that interprets 16-bit x86 code itself, run by Wine under box86 [licence and box86 behaviour unverified]. Heavier Win16 programs
