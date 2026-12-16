@@ -57,7 +57,7 @@ mkasset() {
 run() { PATH="$T/bin:$PATH" ARCA_UPDATE_CONF="$T/conf" ARCA_UPDATE_STATE_DIR="$T/st" ARCA_UPDATE_WORK="$T/w" ARCA_UPDATE_ROOT="$T/inst" \
   ARCA_UPDATE_FETCH="$T/bin/fetch" ARCA_UPDATE_SIGTOOL="$T/bin/sig" ARCA_UPDATE_PUBKEY=/dev/null ARCA_UPDATE_BACKUP="$T/bin/backup" \
   ARCA_UPDATE_REBOOT="$T/bin/reboot" ARCA_UPDATE_TRYBOOT="$T/bin/tryboot" ARCA_UPDATE_APPLIED="$T/applied" ARCA_UPDATE_TRIAL="$T/trial" ARCA_UPDATE_DEV="$T/dev" \
-  ARCA_UPDATE_SPAWN="$T/bin/spawn" ARCA_UPDATE_BOOTDIR="$T/p1" ARCA_UPDATE_CMDLINE="$T/cmdline" ARCA_UPDATE_UNAME="$T/bin/uname" \
+  ARCA_UPDATE_SPAWN="$T/bin/spawn" ARCA_UPDATE_BOOTDIR="${BDIR-$T/p1}" ARCA_UPDATE_CMDLINE="$T/cmdline" ARCA_UPDATE_UNAME="$T/bin/uname" \
   ARCA_UPDATE_KDRIVER="$KDRV" ARCA_UPDATE_KMODEL="$KM" sh "$UPD" "$@"; }
 # fresh [root|slot]: a unit of model $KM on kernel 6.12.61 with old apps; p1 with that model's firmware chain, the kernel at the root or in slot a
 fresh() {
@@ -279,6 +279,18 @@ mkasset arca2; mksig b6; fresh root; rm -f "$T/p1/cmdline-pi3.txt"; run run >"$T
 mkasset arca2; mksig b7; fresh root; rm -f "$T/p1/cmdline-pi3.txt" "$T/p1/start.elf"; p1sum p1.before; run run >"$T/out" 2>&1; rc=$?
 grep -q 'kernel part skipped' "$T/out"; ok $? "b7: a flat p1 without start.elf is still refused"
 untouched "b7: ... apps-only continues, p1 untouched"
+KM=rpi4
+# (m1) keep through the production p1 mount (no ARCA_UPDATE_BOOTDIR: kopen mounts p1, here a stub mount on a directory): after a passed kernel trial the committed slot
+# equals the rootfs part, so keep arms no second trial. kdrv_rpi_same sets kn before calling kopen; kopen's retry counter used to be kn too, so every keep compared "$d/0".
+mkdir -p "$T/mbin"; printf '#!/bin/sh\nexit 0\n' > "$T/mbin/mount"; cp "$T/mbin/mount" "$T/mbin/umount"; chmod +x "$T/mbin/"*
+for KM in rpi4 rpi3; do
+    K=$(rel arca2); mkasset arca2; mksig m1$KM; fresh root; run run >"$T/out" 2>&1
+    mkdir -p "$T/inst/usr/lib/arca"; cp -r "$A/update/kernel-$KM" "$T/inst/usr/lib/arca/kernel-$KM"   # the part as the update leaves it in the rootfs
+    boot a; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1
+    mkdir -p "$T/st"; rm -rf "$T/st/p1"; ln -s "$T/p1" "$T/st/p1"
+    BDIR='' PATH="$T/mbin:$PATH" run keep >"$T/out" 2>&1; rc=$?
+    [ "$rc" -eq 0 ] && [ "$(tstate)" = kept ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -d "$T/p1/slot-b" ] && [ ! -e "$T/trial/kernel.slot" ] && [ "$(wc -l < "$T/trybooted")" -eq 1 ]; ok $? "m1 $KM: keep through the real p1 mount arms no second kernel trial"
+done
 KM=rpi4
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_kernel_test: PASS"; else echo "arca_update_kernel_test: $fail FAILED"; exit 1; fi
