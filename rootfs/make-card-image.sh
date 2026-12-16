@@ -22,7 +22,7 @@
 # The partition table is written here by sfdisk from ARCA_LAYOUT in lib/arca-identify.sh (the one
 # copy of it, which that library also identifies a card by): MBR, three primary partitions and
 # nothing else. p3 is the last, so a bigger card can extend it (and resize2fs its filesystem). The
-# image ends where p3 ends, 3293184 sectors (1.57 GiB), and fits a 2 GB card.
+# image ends where p3 ends, 3686400 sectors (1.76 GiB), and fits a 2 GB card.
 #
 # p1 is formatted FAT32 here and holds exactly: MLO (written first, into the root directory, where
 # the OMAP3 boot ROM looks), u-boot.img, uImage-system, uImage-fallback and uEnv.txt. The fallback is
@@ -132,7 +132,7 @@ Usage: make-card-image.sh --mlo <MLO> --uboot <u-boot.img> --kernel <uImage> [--
   -h, --help       this text
 
 The image is the same for every unit: no vendor file, no SSH key, no host name (the unit picks
-one and generates its host key on first boot). It is 3293184 sectors (1.57 GiB) and fits a 2 GB card.
+one and generates its host key on first boot). It is 3686400 sectors (1.76 GiB) and fits a 2 GB card.
 USAGE
 }
 # rw20: the release of kernel/build-image.sh, 7.3.4-arca<N> (N from kernel/ARCA_KERNEL_N); replaced by the --modules-tree directory name when a tree is given. rpi4: kernel.release

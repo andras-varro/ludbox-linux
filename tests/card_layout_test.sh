@@ -10,7 +10,7 @@
 # The layout (one table, lib/arca-identify.sh ARCA_LAYOUT): MBR, three primaries.
 #   p1  FAT boot, start 63, 144522 sectors, type c, bootable
 #   p2  log, start 147456, 2097152 sectors (1 GiB), type 83
-#   p3  root (+ /home/root/data as a plain directory), start 2244608, 1048576 sectors,
+#   p3  root (+ /home/root/data as a plain directory), start 2244608, 1441792 sectors,
 #       type 83, the LAST partition and the growable one
 #
 # GROUPS
@@ -92,9 +92,9 @@ echo ""
 echo "A. the layout, as literals"
 
 # The oracle: typed here from the design, never derived from the lib.
-ORACLE_LAYOUT="1:63:144522:c 2:147456:2097152:83 3:2244608:1048576:83"
+ORACLE_LAYOUT="1:63:144522:c 2:147456:2097152:83 3:2244608:1441792:83"
 expect_eq "$ORACLE_LAYOUT" "$ARCA_LAYOUT" "ARCA_LAYOUT is the three-partition table"
-expect_eq "3293184" "$(arca_layout_end)" "the image ends at sector 3293184"
+expect_eq "3686400" "$(arca_layout_end)" "the image ends at sector 3686400"
 expect_eq "3" "${ARCA_LAYOUT_GROW:-}" "p3 is the growable partition"
 expect_eq "3" "$(echo "$ARCA_LAYOUT" | wc -w | tr -d ' ')" "exactly three entries (no extended container, no p4)"
 expect_eq "" "$(echo "$ARCA_LAYOUT" | tr ' ' '\n' | awk -F: '$4=="5"||$4=="f"||$4=="82"')" "no extended partition and no swap in the table"
@@ -599,7 +599,7 @@ if [ "$HAVE_SFDISK" = yes ]; then
         fi
     }
 
-    ORACLE_ROWS="1:63:144522:c boot 2:147456:2097152:83 3:2244608:1048576:83"
+    ORACLE_ROWS="1:63:144522:c boot 2:147456:2097152:83 3:2244608:1441792:83"
     IMG="$TMP/layout.img"
     if build_table "$IMG" "$(arca_layout_sfdisk_script)"; then
         expect_eq "$ORACLE_ROWS" "$(table_of "$IMG")" "the table arca_layout_sfdisk_script prints reads back as the literal rows (three entries, p1 bootable)"
@@ -611,7 +611,7 @@ if [ "$HAVE_SFDISK" = yes ]; then
             table_of "$IMG" | tr ' ' '\n' | grep -q "^${role%%:*}:" || ALL_ROLES_OK=no
         done
         expect_eq "yes" "$ALL_ROLES_OK" "every partition number in ARCA_PART_ROLES exists in the table"
-        expect_eq "2244608:1048576" "$(table_of "$IMG" | tr ' ' '\n' | awk -F: '$1==3{print $2 ":" $3}')" "p3 reads back start 2244608, size 1048576"
+        expect_eq "2244608:1441792" "$(table_of "$IMG" | tr ' ' '\n' | awk -F: '$1==3{print $2 ":" $3}')" "p3 reads back start 2244608, size 1441792"
     else
         bad "sfdisk could not write arca_layout_sfdisk_script's table"
     fi
@@ -619,7 +619,7 @@ if [ "$HAVE_SFDISK" = yes ]; then
     ARCA_TABLE='label: dos
 1 : start=63, size=144522, type=c, bootable
 2 : start=147456, size=2097152, type=83
-3 : start=2244608, size=1048576, type=83'
+3 : start=2244608, size=1441792, type=83'
     if build_table "$TMP/lit.img" "$ARCA_TABLE"; then
         expect_disk yes "$TMP/lit.img" "the literal three-partition table is accepted"
     else
@@ -627,7 +627,7 @@ if [ "$HAVE_SFDISK" = yes ]; then
     fi
 
     # Negative controls: each differs from the accepted table in one respect.
-    GROWN="${ARCA_TABLE/size=1048576/size=3145728}"
+    GROWN="${ARCA_TABLE/size=1441792/size=3145728}"
     table_case yes "$TMP/grown.img" "$GROWN" "4G" "p3 grown to 3x (same start) is accepted"
     P2MOVED="${ARCA_TABLE/start=147456/start=147454}"
     table_case no "$TMP/p2moved.img" "$P2MOVED" "" "p2 start -2 sectors is rejected (+2 overlaps p3, which newer sfdisk refuses to write)"

@@ -36,9 +36,9 @@ control() { local d="$1"; shift; if "$@"; then bad "$d (the assertion passed aga
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-# The layout of rootfs/make-card-image.sh: p1 63+144522, p2 147456+2097152, p3 2244608+1048576.
+# The layout of rootfs/make-card-image.sh: p1 63+144522, p2 147456+2097152, p3 2244608+1441792.
 P3START=2244608
-P3SIZE=1048576
+P3SIZE=1441792
 CARD_FULL=$((P3START + P3SIZE))
 
 # put32 <file> <offset> <value>: four little-endian bytes
@@ -67,7 +67,7 @@ mkfix() {
     put32 "$d/dev/mmcblk0" 486 $P3START; put32 "$d/dev/mmcblk0" 490 $P3SIZE
     printf '\125\252' | dd of="$d/dev/mmcblk0" bs=1 seek=510 conv=notrunc 2> /dev/null
     dd if=/dev/zero of="$d/dev/mmcblk0p3" bs=1024 count=4 2> /dev/null
-    put32 "$d/dev/mmcblk0p3" 1028 131072    # s_blocks_count: 512 MiB of 4 KiB blocks
+    put32 "$d/dev/mmcblk0p3" 1028 180224    # s_blocks_count: 704 MiB of 4 KiB blocks
     put32 "$d/dev/mmcblk0p3" 1048 2         # s_log_block_size: 1 KiB << 2
     echo "$disk" > "$d/sys/mmcblk0/size"
     echo 63 > "$d/sys/mmcblk0/mmcblk0p1/start";      echo 144522 > "$d/sys/mmcblk0/mmcblk0p1/size"

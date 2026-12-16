@@ -187,7 +187,7 @@ EOT
     ARCA_TABLE='label: dos
 1 : start=63, size=144522, type=c, bootable
 2 : start=147456, size=2097152, type=83
-3 : start=2244608, size=1048576, type=83'
+3 : start=2244608, size=1441792, type=83'
 
     if build_table "$TMP/good.img" "$ARCA_TABLE"; then
         expect_disk yes "$TMP/good.img" "Arca layout (p1 boot, p2 log, p3 root)"
@@ -197,7 +197,7 @@ EOT
 
     # p3 grown to 3x on a bigger card, same start: ACCEPTED. p3's size is the one
     # field the layout does not pin, because growing it is the point.
-    GROWN_TABLE="${ARCA_TABLE/3 : start=2244608, size=1048576/3 : start=2244608, size=3145728}"
+    GROWN_TABLE="${ARCA_TABLE/3 : start=2244608, size=1441792/3 : start=2244608, size=3145728}"
     if build_table "$TMP/grown.img" "$GROWN_TABLE"; then
         expect_disk yes "$TMP/grown.img" "p3 grown to 3x size (same start) is accepted"
     else
@@ -294,8 +294,8 @@ expect_eq() {
 echo ""
 echo "arca_layout_end / arca_layout_sfdisk_script"
 
-# Literals, not derived from the lib: p3 starts at 2244608 and is 1048576 long.
-expect_eq "3293184" "$(arca_layout_end)" "the image ends at sector 3293184 (p3 start + size)"
+# Literals, not derived from the lib: p3 starts at 2244608 and is 1441792 long.
+expect_eq "3686400" "$(arca_layout_end)" "the image ends at sector 3686400 (p3 start + size)"
 expect_eq "3" "${ARCA_LAYOUT_GROW:-}" "p3 is the growable partition"
 
 EXPECT_SCRIPT='label: dos
@@ -304,7 +304,7 @@ unit: sectors
 
 x1 : start=63, size=144522, type=c, bootable
 x2 : start=147456, size=2097152, type=83
-x3 : start=2244608, size=1048576, type=83'
+x3 : start=2244608, size=1441792, type=83'
 expect_eq "$EXPECT_SCRIPT" "$(arca_layout_sfdisk_script)" "the sfdisk script is exactly the three-partition table, p1 bootable"
 expect_eq "3" "$(arca_layout_sfdisk_script | grep -c '^x[0-9] :')" "the sfdisk script has exactly three partition lines"
 

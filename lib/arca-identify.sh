@@ -60,7 +60,7 @@ ARCA_ROOTFS_OURS="etc/arca-rootfs"
 # ARCA_LAYOUT_GROW names the one partition whose START is pinned and whose SIZE is
 # not: p3 is extended to the card's end (and its filesystem grown) on a bigger card,
 # and that card is still an Arca. Type is not compared.
-ARCA_LAYOUT="1:63:144522:c 2:147456:2097152:83 3:2244608:1048576:83"
+ARCA_LAYOUT="1:63:144522:c 2:147456:2097152:83 3:2244608:1441792:83"
 ARCA_LAYOUT_GROW=3
 # The MBR disk signature (label-id), fixed so a built image is reproducible. Not 0: Windows stamps
 # a new signature into a card whose signature is 0 as soon as it mounts p1.
@@ -157,7 +157,7 @@ arca_is_card_disk() {
         want="$start,$size"
         [ "$num" = "$ARCA_LAYOUT_GROW" ] && want="$start"
         # sfdisk -d prints, with the padding shown:
-        #   /dev/sdf3 : start=  2244608, size=  1048576, type=83
+        #   /dev/sdf3 : start=  2244608, size=  1441792, type=83
         # so `start=` and its value are separate awk fields. Matched with a
         # regex over the whole line instead of by field index, because the
         # padding is not guaranteed and `type=` may or may not be followed by

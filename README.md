@@ -32,7 +32,7 @@ own. Details: [`retro/README.md`](retro/README.md).
   Put it back and the unit returns to its old software (an RW20 returns to the Steelcase
   software; a Pi to whatever the card held).
 - You need a microSD card of **2 GB or more** and a card writer for your PC. The image is
-  1.57 GiB; the system grows to fill a bigger card on first boot.
+  1.76 GiB; the system grows to fill a bigger card on first boot.
 
 ### RW20: reaching the card
 
