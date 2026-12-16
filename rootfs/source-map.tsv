@@ -23,7 +23,7 @@ p1/LICENCE.broadcom	rpi-firmware
 p1/bootcode.bin	rpi-firmware
 p1/start.elf	rpi-firmware
 p1/fixup.dat	rpi-firmware
-lib/modules/7.3.4/*	linux
+lib/modules/7.3.4*/*	linux
 lib/modules/6.12.61-v7l/*	linux-rpi
 lib/modules/6.12.61-v7/*	linux-rpi
 usr/lib/libEGL.so*	mesa3d
