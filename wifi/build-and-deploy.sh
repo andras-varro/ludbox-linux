@@ -201,23 +201,36 @@ ok "init script and DHCP wrapper installed, S92wifi linked"
 echo ""
 
 # ── 4. the built artifacts, then start it through the boot path ─────────────
-# The init script's stop goes first, so the new binaries are the ones start runs.
+# The SSH session may itself run over Wi-Fi, and `wifi stop` cuts that link: every later
+# ssh then fails and Wi-Fi stays off until someone restarts it on the unit (measured on a
+# Pi 400 reachable only on wlan0). So the files are staged as .arca-new and verified while
+# the link is up, and the stop / install / start runs as ONE detached job on the unit,
+# which completes whether or not this session survives the stop.
 ts "[4/4] Artifacts, then start"
-ssh "$DEVICE" "/etc/init.d/wifi stop" || warn "stop reported a failure"
+swap=""
 for a in "${WIFI_ARTIFACTS[@]}"; do
     mode="${a%%|*}"; rest="${a#*|}"; src="${rest%%|*}"; dev="${rest#*|}"
     scp -q "$src" "$DEVICE:$dev.arca-new" || err "could not copy $src to $dev"
-    # shellcheck disable=SC2029 # expanded here on purpose
-    ssh "$DEVICE" "chmod $mode '$dev.arca-new' && mv -f '$dev.arca-new' '$dev'" \
-        || err "could not install $dev"
     want=$(md5sum "$src" | cut -d' ' -f1)
-    # shellcheck disable=SC2029
-    got=$(ssh "$DEVICE" "md5sum '$dev'" | cut -d' ' -f1)
+    # shellcheck disable=SC2029 # expanded here on purpose
+    got=$(ssh "$DEVICE" "md5sum '$dev.arca-new'" | cut -d' ' -f1)
     [[ "$want" == "$got" ]] || err "md5 mismatch for $dev (local $want, device $got)"
+    swap="$swap chmod $mode '$dev.arca-new' && mv -f '$dev.arca-new' '$dev' || rc=1;"
 done
-ok "${#WIFI_ARTIFACTS[@]} file(s) copied and md5-verified"
-ssh "$DEVICE" "/etc/init.d/wifi start" || warn "start reported a failure"
-ssh "$DEVICE" "sleep 3; /etc/init.d/wifi status; ls -l /etc/rc5.d/S92wifi"
+ok "${#WIFI_ARTIFACTS[@]} file(s) staged and md5-verified"
+# shellcheck disable=SC2029
+ssh "$DEVICE" "nohup sh -c \"/etc/init.d/wifi stop; rc=0; $swap /etc/init.d/wifi start; echo rc=\\\$rc\" \
+    </dev/null >/tmp/arca-wifi-swap.log 2>&1 &" || warn "could not start the install job"
+back=""
+for _ in $(seq 1 30); do
+    sleep 3
+    if ssh -o ConnectTimeout=5 "$DEVICE" "grep -q '^rc=' /tmp/arca-wifi-swap.log" 2>/dev/null; then
+        back=1; break
+    fi
+done
+[[ -n "$back" ]] || err "the unit did not answer within 90 s of the Wi-Fi restart"
+ssh "$DEVICE" "cat /tmp/arca-wifi-swap.log; /etc/init.d/wifi status; ls -l /etc/rc5.d/S92wifi"
+ssh "$DEVICE" "grep -q '^rc=0' /tmp/arca-wifi-swap.log" || err "installing the staged files failed"
 echo ""
 echo "  Wi-Fi stays off until wifi=on is set (Control Panel, Wi-Fi page)."
 
