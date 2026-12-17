@@ -93,17 +93,6 @@ Measured on the RW20 (30 items, mostly sys time): the cost is the `sed`/`head`/`
 
 Seen on the RW20 while screenshotting the Update page dialogs: taps through `arca_tap` (with `remote_tap` on) did nothing in `control_panel`, reproduced; keyboard arrows and pad A/B through `arca_tap` did work. Not known whether this is the tool, the Control Panel's touch node choice, or the D-pad mapping. **Done when** the cause is found and a scripted tap and a scripted D-pad press move the Control Panel, or the limit is written into `native_apps/CLAUDE.md` → *Scripting touch*.
 
-### F180. Wine Cellar: a 32-bit setup's 16-bit stage and the InstallShield 3 installer through otvdm — open, operator decision 2026-12-15
-
-16-bit (NE) programs run through otvdm and `windows_apps/winevdm-shim.c` (`windows_apps/README.md`, 16-bit programs). Two installers are not
-taken to the end. A 32-bit setup whose Install button starts a 16-bit stage was driven to its Welcome page only: it needs its language DLL
-in `C:\windows\system32` (it starts itself again from `Temp` and deletes the DLLs it unpacked there) and the global Windows 98 version.
-And the 16-bit InstallShield 3 installer with our build stops past its licence dialog (it ran to its end with otvdm's prebuilt release).
-DOS programs through the shim stop in otvdm's first-megabyte setup (README Findings). **Blocked 2026-12-17:** neither installer is on the
-Pi 400 any more (its data folder is empty); the operator has to put both back.
-**Done when** the 32-bit setup's 16-bit stage runs in an install session and the InstallShield 3 installer runs to its end with our build
-(or the measurement that stops each is in `windows_apps/README.md` Findings).
-
 ### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, config done 2026-12-17
 
 `kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (with Joliet and zisofs) and `CONFIG_UDF_FS` as modules (`udf` needs `crc-itu-t`). Measured
