@@ -42,6 +42,8 @@
 #include "common/customization.h"
 #include "common/board.h"
 #include "common/hidden_apps.h"
+#include "common/app_manifest.h"
+#include "common/grid_menu.h"
 #include "common/cpu_hold.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,17 +64,15 @@
 
 /* Folder mode (`--folder DIR TITLE`): the same home over another manifest
  * directory, started as a child of the home.  Leaving it (the power button, Back, Start)
- * exits back to the home instead of opening the power dialog.  A tile held
- * LONG_PRESS_MS (finger, mouse button, or the launch key, which in a folder acts
- * on release) opens the hide dialog: HIDE adds the tile's stem to the
- * folder's own hidden-apps list, DIR/hidden_apps.list (hidden_apps.h), and
- * SHOW ALL deletes that list.  A pinned tile (manifest pinned=yes) and the
- * last tile shown have no HIDE, so a tile is always left to hold. */
+ * exits back to the home instead of opening the power dialog.  Home and folder run one
+ * code path: a tile held LONG_PRESS_MS (finger, mouse button, or the launch key, which
+ * acts on release) opens the tile menu (common/grid_menu.h), and the hidden-apps list
+ * (hidden_apps.h) is grid_list: HIDDEN_APPS_PATH on the home, DIR/hidden_apps.list in a
+ * folder.  SHOW/HIDE APPS... runs the Control Panel's Apps page for that grid. */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
-static char folder_list[512];      /* DIR/hidden_apps.list */
-static bool folder_hidden_any;     /* that list names a tile */
-#define LONG_PRESS_MS 600
+static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
+#define LONG_PRESS_MS GRID_HOLD_MS
 
 static volatile sig_atomic_t quit_flag = 0;
 
@@ -120,9 +120,9 @@ enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
 static ModalDialog bl_dialog;
 static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when it is answered */
 static int  power_press = -1;    /* dialog button the current touch went down on */
-/* The folder's hide dialog: HIDE, SHOW ALL and CANCEL, each present
+/* The tile menu: START, HIDE, SHOW/HIDE APPS... and CANCEL, HIDE present
  * only when it applies, so the action of a button is looked up. */
-enum { HD_HIDE, HD_SHOW, HD_CANCEL };
+enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL };
 static ModalDialog hide_dialog;
 static int  hide_action[MODAL_MAX_BUTTONS];
 static int  hide_tile = -1;    /* the tile it was opened on */
@@ -135,26 +135,11 @@ static int  hide_press = -1;   /* dialog button the current touch went down on *
 
 #define BG_COLOR        RGB(25, 25, 35)
 
-/* ── Argument-passing modes ─────────────────────────────────────────────── */
-
-typedef enum {
-    ARG_NONE     = 0,
-    ARG_FB       = 1,
-    ARG_TOUCH    = 2,
-    ARG_FB_TOUCH = 3
-} ArgMode;
-
 /* ── App entry ──────────────────────────────────────────────────────────── */
 
 typedef struct {
-    char      name[64];
+    AppManifest m;              /* common/app_manifest.h, the reader the Apps page uses too */
     char      stem[64];         /* the manifest file name without ".app", "" when too long */
-    char      exec_path[256];
-    char      icon_path[256];
-    ArgMode   args;
-    bool      needs_touch;      /* manifest requires=touch: unusable without a touchscreen */
-    bool      pinned;           /* manifest pinned=yes: before the other tiles, never hidden */
-    bool      cpu_max;          /* manifest cpu=max: hold the CPU at its top clock while the app runs */
     uint32_t *icon_pixels;     /* Loaded & scaled to ICON_GRID_ICON_SIZE², or NULL */
     uint32_t  icon_color;       /* Auto-assigned colour for letter tile   */
 } AppEntry;
@@ -225,75 +210,10 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
 /*  Manifest parsing                                                       */
 /* ════════════════════════════════════════════════════════════════════════ */
 
-static void trim_trailing(char *s) {
-    int len = (int)strlen(s);
-    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
-                       s[len - 1] == ' '  || s[len - 1] == '\t'))
-        s[--len] = '\0';
-}
-
-static ArgMode parse_args(const char *s) {
-    if (!s || !*s)                return ARG_FB_TOUCH;
-    if (strcmp(s, "none") == 0)   return ARG_NONE;
-    ArgMode m = ARG_NONE;
-    if (strstr(s, "fb"))    m |= ARG_FB;
-    if (strstr(s, "touch")) m |= ARG_TOUCH;
-    return m ? m : ARG_FB_TOUCH;
-}
 
 /* An app that needs a touchscreen has no place on a unit without one. */
-static bool app_usable(const AppEntry *app, bool has_touch) {
-    return has_touch || !app->needs_touch;
-}
-
-static int load_manifest(const char *path, AppEntry *app) {
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-
-    memset(app, 0, sizeof(*app));
-    app->args = ARG_FB_TOUCH;
-
-    char line[512];
-    while (fgets(line, sizeof(line), f)) {
-        trim_trailing(line);
-        if (line[0] == '#' || line[0] == '\0') continue;
-
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        const char *key = line;
-        const char *val = eq + 1;
-
-        if (strcmp(key, "name") == 0)
-            strncpy(app->name, val, sizeof(app->name) - 1);
-        else if (strcmp(key, "exec") == 0)
-            strncpy(app->exec_path, val, sizeof(app->exec_path) - 1);
-        else if (strcmp(key, "icon") == 0)
-            strncpy(app->icon_path, val, sizeof(app->icon_path) - 1);
-        else if (strcmp(key, "args") == 0)
-            app->args = parse_args(val);
-        else if (strcmp(key, "requires") == 0)
-            app->needs_touch = (strstr(val, "touch") != NULL);
-        else if (strcmp(key, "pinned") == 0)
-            app->pinned = (strcmp(val, "yes") == 0);
-        else if (strcmp(key, "cpu") == 0)
-            app->cpu_max = (strcmp(val, "max") == 0);
-    }
-    fclose(f);
-
-    /* Must have both name and exec */
-    if (!app->name[0] || !app->exec_path[0]) return -1;
-
-    /* Verify executable exists and is runnable */
-    struct stat st;
-    if (stat(app->exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return -1;
-
-    app->icon_color = icon_grid_letter_color(app->name);
-    return 0;
-}
-
-static void load_icon(AppEntry *app) {
-    app->icon_pixels = icon_grid_load_icon(app->icon_path);
+static bool app_usable(const AppManifest *m, bool has_touch) {
+    return has_touch || !m->needs_touch;
 }
 
 /* ════════════════════════════════════════════════════════════════════════ */
@@ -308,10 +228,10 @@ static void free_icons(Launcher *l) {
 }
 
 static bool app_before(const AppEntry *a, const AppEntry *b) {
-    if (a->pinned != b->pinned) {
-        return a->pinned;
+    if (a->m.pinned != b->m.pinned) {
+        return a->m.pinned;
     }
-    return strcasecmp(a->name, b->name) < 0;
+    return strcasecmp(a->m.name, b->m.name) < 0;
 }
 
 static int scan_apps(Launcher *l) {
@@ -325,15 +245,20 @@ static int scan_apps(Launcher *l) {
         return 0;
     }
 
-    /* The hidden-apps list (hidden_apps.h): on the home, manifests the user
-     * switched off on the Control Panel's Apps page; in a folder, the tiles
-     * hidden with a long press (folder_list).  Read here, on every scan, so a
-     * change made in a child shows when it exits (launch_app rescans) with no
-     * restart. */
-    char *hidden = hidden_apps_load(folder_title ? folder_list : HIDDEN_APPS_PATH);
-    folder_hidden_any = false;
+    /* The hidden-apps list (hidden_apps.h), the same on the home and in a folder: the
+     * tiles hidden with the tile menu or the Control Panel's Apps page.  Read on every
+     * scan, so a change made in a child shows when it exits (launch_app rescans) with
+     * no restart.  Pass 1 runs only when pass 0 left nothing to show and the Control
+     * Panel is listed hidden: it is shown anyway (grid_force_control_panel), the list
+     * untouched. */
+    char *hidden = hidden_apps_load(grid_list);
     int over = 0;
 
+    for (int pass = 0; pass < 2; pass++) {
+    if (pass) {
+        if (!grid_force_control_panel(hidden, l->app_count, !folder_title)) break;
+        rewinddir(dir);
+    }
     struct dirent *ent;
     while ((ent = readdir(dir)) != NULL) {
         const char *name = ent->d_name;
@@ -343,9 +268,9 @@ static int scan_apps(Launcher *l) {
         char stem[64];
         if (!hidden_apps_stem(name, stem, sizeof stem)) {
             stem[0] = '\0';
-        } else if (hidden_apps_hides(hidden, stem)) {
-            LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
-            folder_hidden_any = folder_title != NULL;
+            if (pass) continue;
+        } else if (pass ? strcmp(stem, HIDDEN_APPS_CP) != 0 : hidden_apps_has(hidden, stem)) {
+            if (!pass) LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
             continue;
         }
         if (l->app_count == MAX_APPS) {
@@ -357,19 +282,22 @@ static int scan_apps(Launcher *l) {
         snprintf(path, sizeof(path), "%s/%s", apps_dir, name);
 
         AppEntry app;
-        if (load_manifest(path, &app) == 0) {
-            if (!app_usable(&app, touch_present(&l->touch))) {
-                LOG_INFO(&l->logger, "Hidden (needs touch): %s", app.name);
+        memset(&app, 0, sizeof app);
+        if (app_manifest_load(path, &app.m) == 0) {
+            if (!app_usable(&app.m, touch_present(&l->touch))) {
+                LOG_INFO(&l->logger, "Hidden (needs touch): %s", app.m.name);
                 continue;
             }
-            load_icon(&app);
+            app.icon_pixels = icon_grid_load_icon(app.m.icon_path);
+            app.icon_color = icon_grid_letter_color(app.m.name);
             snprintf(app.stem, sizeof app.stem, "%s", stem);
             l->apps[l->app_count++] = app;
-            LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.name, app.exec_path);
+            LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.m.name, app.m.exec_path);
         } else {
             LOG_WARN(&l->logger, "Skipped: %s", path);
         }
     }
+    }   /* pass */
     closedir(dir);
     free(hidden);
     if (over > 0) {
@@ -398,7 +326,7 @@ static int scan_apps(Launcher *l) {
 /* Never the highlighted tile look: focus is the ring alone, as on the
  * Control Panel home. */
 static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
-    icon_grid_draw_tile(fb, &grid, tx, ty, app->name, app->icon_pixels,
+    icon_grid_draw_tile(fb, &grid, tx, ty, app->m.name, app->icon_pixels,
                         app->icon_color, false);
 }
 
@@ -533,36 +461,31 @@ static void leave_home(void) {
     }
 }
 
+/* The tile menu, one for the home and every folder: START, HIDE (grid_menu.h says when),
+ * SHOW/HIDE APPS... and CANCEL; the action of a button is looked up. */
 static bool tile_hideable(const Launcher *l, int idx) {
-    return l->app_count > 1 && l->apps[idx].stem[0] && !l->apps[idx].pinned;
+    return grid_menu_can_hide(l->app_count, l->apps[idx].stem[0] != '\0',
+                              l->apps[idx].m.pinned, folder_title == NULL);
 }
 
-/* The long press on tile idx has something to offer: HIDE, or SHOW ALL. */
-static bool hide_offers(const Launcher *l, int idx) {
-    return idx >= 0 && idx < l->app_count && (tile_hideable(l, idx) || folder_hidden_any);
-}
-
-/* The hide dialog on tile idx, focus on CANCEL; false when it would offer
- * nothing (a pinned tile or the last tile shown, and nothing hidden). */
+/* The tile menu on tile idx, focus on CANCEL; false when idx is no tile. */
 static bool open_hide_dialog(Launcher *l, int idx) {
-    if (!hide_offers(l, idx)) {
+    if (idx < 0 || idx >= l->app_count) {
         return false;
     }
     bool can_hide = tile_hideable(l, idx);
-    int n = (can_hide ? 1 : 0) + (folder_hidden_any ? 1 : 0) + 1;
     char msg[48];
-    snprintf(msg, sizeof msg, "%.40s", l->apps[idx].name);
-    modal_dialog_init(&hide_dialog, can_hide ? "HIDE TILE?" : "SHOW HIDDEN TILES?",
-                      can_hide ? msg : NULL, n);
+    snprintf(msg, sizeof msg, "%.40s", l->apps[idx].m.name);
+    modal_dialog_init(&hide_dialog, "TILE", msg, can_hide ? 4 : 3);
     int b = 0;
+    hide_action[b] = HD_START;
+    modal_dialog_set_button(&hide_dialog, b++, "START", BTN_COLOR_PRIMARY, COLOR_WHITE);
     if (can_hide) {
         hide_action[b] = HD_HIDE;
         modal_dialog_set_button(&hide_dialog, b++, "HIDE", BTN_COLOR_INFO, COLOR_WHITE);
     }
-    if (folder_hidden_any) {
-        hide_action[b] = HD_SHOW;
-        modal_dialog_set_button(&hide_dialog, b++, "SHOW ALL", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    }
+    hide_action[b] = HD_APPS;
+    modal_dialog_set_button(&hide_dialog, b++, "SHOW/HIDE APPS...", BTN_COLOR_INFO, COLOR_WHITE);
     hide_action[b] = HD_CANCEL;
     modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
     modal_dialog_set_focus(&hide_dialog, b);
@@ -578,8 +501,7 @@ static bool open_hide_dialog(Launcher *l, int idx) {
  *            -1    nothing (navigation only, or no input)
  *            TOUCH_MESSAGE, ICON_GRID_NAV_MARK(i)  as a tap on that bar stop
  */
-static bool     key_armed;   /* in a folder: a launch key is down, toward LONG_PRESS_MS */
-static uint32_t key_ms;
+static GridKey launch_key;   /* the launch key toward GRID_HOLD_MS (grid_menu.h) */
 
 static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     InputState *inp = &l->input;
@@ -605,21 +527,14 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
     bool enter = b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed;
     int pane = b[BTN_ID_NEXT].pressed ? 1 : b[BTN_ID_PREV].pressed ? -1 : 0;
 
-    /* In a folder the launch key acts on release; held LONG_PRESS_MS on a tile
-     * it opens the hide dialog, anywhere else it acts then. */
-    if (folder_title) {
+    /* The launch key acts on release (grid_key_step); held GRID_HOLD_MS on a tile it opens
+     * the tile menu, held anywhere else it acts then.  Home and folder alike. */
+    {
         bool kheld = b[BTN_ID_JUMP].held || b[BTN_ID_ACTION].held;
-        if (enter) {
-            key_armed = true;
-            key_ms = now;
-            enter = false;
-        } else if (key_armed && !kheld) {
-            key_armed = false;
-            enter = true;
-        } else if (key_armed && now - key_ms >= LONG_PRESS_MS) {
-            key_armed = false;
-            if (l->focus.shown && l->focus.sel >= 0 && l->focus.sel < l->app_count &&
-                open_hide_dialog(l, l->focus.sel)) {
+        GridKeyEv ev = grid_key_step(&launch_key, enter, kheld, now);
+        enter = ev == GRID_KEY_LAUNCH;
+        if (ev == GRID_KEY_MENU) {
+            if (l->focus.shown && open_hide_dialog(l, l->focus.sel)) {
                 return -1;
             }
             enter = true;
@@ -646,10 +561,10 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 /*  App launching                                                          */
 /* ════════════════════════════════════════════════════════════════════════ */
 
-/* `page`, when non-NULL, is passed as the last argument (control_panel opens
+/* `extra`, a NULL-terminated list or NULL, is passed as the last arguments (control_panel opens
  * that page).  `app` may point into l->apps: it is not used after the final
  * re-scan, which is the last thing this function does. */
-static void launch_app(Launcher *l, const AppEntry *app, const char *page,
+static void launch_app(Launcher *l, const AppManifest *app, const char *const *extra,
                        const char *fb_dev, const char *touch_dev)
 {
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
@@ -673,7 +588,7 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
          * the cmdline is then the only thing left to walk.  (`comm` was always
          * right: the kernel takes it from the file being executed.)  Nothing
          * reads argv[0] except the usage text of three CLI tools. */
-        const char *av[5];
+        const char *av[3 + 8];
         int n = 0;
         av[n++] = app->exec_path;
         switch (app->args) {
@@ -691,7 +606,7 @@ static void launch_app(Launcher *l, const AppEntry *app, const char *page,
             av[n++] = touch_dev;
             break;
         }
-        if (page) av[n++] = page;
+        for (; extra && *extra && n < 3 + 7; extra++) av[n++] = *extra;
         av[n] = NULL;
         execv(app->exec_path, (char *const *)av);
         perror("execl failed");
@@ -784,7 +699,7 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
         open_power_dialog();
         return;
     }
-    AppEntry app;
+    AppManifest app;
     memset(&app, 0, sizeof(app));
     snprintf(app.name, sizeof(app.name), "%s", l->msg->text);
     snprintf(app.exec_path, sizeof(app.exec_path), "%s", l->msg->exec);
@@ -794,7 +709,8 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
         LOG_WARN(&l->logger, "Message action not runnable: %s", app.exec_path);
         return;
     }
-    launch_app(l, &app, l->msg->page, fb_dev, touch_dev);
+    const char *const extra[] = { l->msg->page, NULL };   /* a NULL page ends the list at once */
+    launch_app(l, &app, extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -802,7 +718,7 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
 static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touch_dev) {
     if (i < 0 || i >= top_marks_n || !top_marks[i].page) return;
     const char *page = top_marks[i].page(&l->bar);
-    AppEntry app;
+    AppManifest app;
     memset(&app, 0, sizeof(app));
     snprintf(app.name, sizeof(app.name), "%s", page);
     snprintf(app.exec_path, sizeof(app.exec_path), "%s", "/opt/games/control_panel");
@@ -812,7 +728,8 @@ static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touc
         LOG_WARN(&l->logger, "Mark action not runnable: %s", app.exec_path);
         return;
     }
-    launch_app(l, &app, page, fb_dev, touch_dev);
+    const char *const extra[] = { page, NULL };
+    launch_app(l, &app, extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -958,38 +875,51 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
         choose_power(l, power_dialog.focus);
 }
 
-/* HIDE adds the tile's stem to folder_list, SHOW ALL deletes the list;
- * either rescans.  A shorter list re-anchors the ring itself (IconGridFocus). */
-static void choose_hide(Launcher *l, int btn) {
+/* START launches the tile, HIDE adds its stem to grid_list, SHOW/HIDE APPS... runs the
+ * Control Panel's Apps page for this grid as a child; the last two rescan.  A shorter list
+ * re-anchors the ring itself (IconGridFocus). */
+static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *touch_dev) {
     modal_dialog_hide(&hide_dialog);
     hide_press = -1;
     int act = (btn >= 0 && btn < hide_dialog.button_count) ? hide_action[btn] : HD_CANCEL;
     if (act == HD_CANCEL) {
         return;
     }
-    int rc = -1;
-    if (act == HD_HIDE) {
+    if (act == HD_START) {
+        icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
+        launch_app(l, &l->apps[hide_tile].m, NULL, fb_dev, touch_dev);
+    } else if (act == HD_APPS) {
+        AppManifest cp;
+        memset(&cp, 0, sizeof cp);
+        snprintf(cp.name, sizeof cp.name, "%s", "Apps");
+        snprintf(cp.exec_path, sizeof cp.exec_path, "%s", "/opt/games/control_panel");
+        cp.args = ARG_FB_TOUCH;
+        struct stat st;
+        if (stat(cp.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) {
+            LOG_WARN(&l->logger, "Apps page not runnable: %s", cp.exec_path);
+        } else {
+            const char *const extra[] = { "apps", "--grid", apps_dir, grid_list, NULL };
+            launch_app(l, &cp, extra, fb_dev, touch_dev);
+        }
+    } else {
         const char *stem = l->apps[hide_tile].stem;
-        char *list = hidden_apps_load(folder_list);
+        char *list = hidden_apps_load(grid_list);
         char *next = list ? hidden_apps_with(list, stem, true) : NULL;
-        rc = next ? hidden_apps_save(folder_list, next) : -1;
+        int rc = next ? hidden_apps_save(grid_list, next) : -1;
         free(next);
         free(list);
         LOG_INFO(&l->logger, "Hid tile: %s", stem);
-    } else {
-        rc = hidden_apps_save(folder_list, "");
-        LOG_INFO(&l->logger, "Showed all hidden tiles");
+        if (rc != 0) {
+            LOG_ERROR(&l->logger, "could not write %s", grid_list);
+        }
+        scan_apps(l);
     }
-    if (rc != 0) {
-        LOG_ERROR(&l->logger, "could not write %s", folder_list);
-    }
-    scan_apps(l);
     l->needs_redraw = true;
 }
 
 /* The power dialog's rules: a touch acts on release over the button it went
  * down on, so the finger of the long press that opened it chooses nothing. */
-static void handle_hide_dialog(Launcher *l, const TouchState *ts) {
+static void handle_hide_dialog(Launcher *l, const TouchState *ts, const char *fb_dev, const char *touch_dev) {
     if (ts->pressed) {
         hide_press = dialog_button_at(&hide_dialog, ts->x, ts->y);
     }
@@ -997,7 +927,7 @@ static void handle_hide_dialog(Launcher *l, const TouchState *ts) {
         int p = hide_press;
         hide_press = -1;
         if (dialog_button_at(&hide_dialog, ts->x, ts->y) == p) {
-            choose_hide(l, p);
+            choose_hide(l, p, fb_dev, touch_dev);
             return;
         }
     }
@@ -1009,9 +939,9 @@ static void handle_hide_dialog(Launcher *l, const TouchState *ts) {
         modal_dialog_focus_step(&hide_dialog, (UiDir)dir);
     }
     if (b[BTN_ID_BACK].pressed || b[BTN_ID_PAUSE].pressed || b[BTN_ID_CANCEL].pressed) {
-        choose_hide(l, -1);
+        choose_hide(l, -1, fb_dev, touch_dev);
     } else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
-        choose_hide(l, hide_dialog.focus);
+        choose_hide(l, hide_dialog.focus, fb_dev, touch_dev);
     }
 }
 
@@ -1046,8 +976,8 @@ int main(int argc, char *argv[]) {
         }
         apps_dir = argv[4];
         folder_title = argv[5];
-        if ((size_t)snprintf(folder_list, sizeof folder_list, "%s/hidden_apps.list", apps_dir) >=
-            sizeof folder_list) {
+        if ((size_t)snprintf(grid_list, sizeof grid_list, "%s/hidden_apps.list", apps_dir) >=
+            sizeof grid_list) {
             fprintf(stderr, "app_launcher: folder path too long: %s\n", apps_dir);
             return 2;
         }
@@ -1235,7 +1165,7 @@ int main(int argc, char *argv[]) {
             /* Closing it (or a failed command's screen) repaints via old_dialog. */
             handle_power_dialog(&launcher, &ts);
         } else if (modal_dialog_is_active(&hide_dialog)) {
-            handle_hide_dialog(&launcher, &ts);
+            handle_hide_dialog(&launcher, &ts, fb_dev, touch_dev);
         } else {
             /* Touch first: a page it flips this frame is the page the focus
              * model then re-anchors the selection onto.  A mouse click is in
@@ -1243,9 +1173,9 @@ int main(int argc, char *argv[]) {
             if (ts.pressed)
                 LOG_DEBUG(&launcher.logger, "Touch: (%d, %d)", ts.x, ts.y);
             int result = handle_touch(&launcher, &ts);
-            /* In a folder a tile held LONG_PRESS_MS opens the hide dialog
-             * when it has something to offer; else the hold stays a tap. */
-            if (result == -1 && folder_title && hide_offers(&launcher, home_touch.gest.tile)) {
+            /* A tile held LONG_PRESS_MS opens the tile menu
+             * (home and folder alike); a hold not over a tile stays a tap. */
+            if (result == -1 && home_touch.gest.tile >= 0 && home_touch.gest.tile < launcher.app_count) {
                 int held = icon_grid_touch_hold(&home_touch, &ts, now, LONG_PRESS_MS);
                 if (held >= 0) {
                     open_hide_dialog(&launcher, held);
@@ -1257,7 +1187,7 @@ int main(int argc, char *argv[]) {
                 /* Back from the child, the selection is the tile that was used. */
                 icon_grid_focus_land(&grid, &launcher.focus,
                                      &launcher.current_page, result);
-                launch_app(&launcher, &launcher.apps[result], NULL, fb_dev, touch_dev);
+                launch_app(&launcher, &launcher.apps[result].m, NULL, fb_dev, touch_dev);
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
@@ -1269,7 +1199,7 @@ int main(int argc, char *argv[]) {
             int gp_result = modal_dialog_is_active(&hide_dialog)
                           ? -1 : handle_gamepad_input(&launcher, ts.pressed, now);
             if (gp_result >= 0) {
-                launch_app(&launcher, &launcher.apps[gp_result], NULL, fb_dev, touch_dev);
+                launch_app(&launcher, &launcher.apps[gp_result].m, NULL, fb_dev, touch_dev);
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (gp_result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);

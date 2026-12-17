@@ -155,6 +155,7 @@ extern const CpPage cp_bluetooth_page; /* bluetooth_page.c */
 extern const CpPage cp_system_page;    /* system_page.c */
 extern const CpPage cp_backup_page;    /* backup_page.c */
 extern const CpPage cp_wifi_page;      /* wifi_page.c */
+void cp_apps_set_grid(const char *dir, const char *list);   /* apps_page.c: the grid it edits */
 extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_update_page;    /* update_page.c */
 extern const CpPage cp_customization_page; /* customization_page.c */

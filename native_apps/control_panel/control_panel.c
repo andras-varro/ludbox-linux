@@ -35,6 +35,7 @@
 #include "../common/pointer.h"
 #include "../common/ui_focus.h"
 #include "../common/top_marks.h"
+#include "../common/grid_menu.h"
 #include "cp_ui.h"
 #include "cp_page.h"
 #include "cp_list_nav.h"
@@ -247,6 +248,7 @@ static ModalDialog  confirm_dialog;
 static CpConfirmFn  confirm_on_ok;   /* CONFIRM_PAGE: run on OK, then NULL */
 static CpChoiceFn   confirm_on_pick;   /* cp_choice(): run with the button index, then NULL */
 static const CpPage *return_to;        /* cp_goto_page(): where BACK from the page it opened lands */
+static bool grid_mode;                 /* --grid: the Apps page for a launcher grid; leaving it exits */
 
 static void confirm_open(AppState *state, ConfirmAction action, const char *title,
                          const char *message, const char *ok_text, CpConfirmFn on_ok) {
@@ -464,6 +466,7 @@ static void page_back(AppState *state) {
         state->page_dirty = true;
         return;
     }
+    if (grid_mode) { running = false; return; }   /* the caller resumes */
     const CpPage *back = return_to;   /* set_view forgets it */
     set_view(state, back);
 }
@@ -1308,7 +1311,7 @@ int main(int argc, char *argv[]) {
     const CpPage *start_page = NULL;
     const char *page_arg = NULL;
     for (int a = 1; a < argc; a++)
-        if (argv[a][0] != '/') { page_arg = argv[a]; break; }
+        if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
     if (page_arg) {
         const char *names[HOME_PAGE_MAX];
         for (int i = 0; i < HOME_PAGE_COUNT; i++) names[i] = home_pages[i]->name;
@@ -1327,6 +1330,15 @@ int main(int argc, char *argv[]) {
             fputc('\n', o);
             return list ? 0 : 2;
         }
+    }
+
+    /* `control_panel apps --grid DIR LIST`: the Apps page for that launcher grid, run as a child
+     * of the launcher or Wine Cellar; BACK exits so the caller resumes (grid_menu.h). */
+    const char *grid_dir, *grid_list;
+    if (grid_args_parse(argc, argv, &grid_dir, &grid_list)) {
+        grid_mode = true;
+        cp_apps_set_grid(grid_dir, grid_list);
+        start_page = &cp_apps_page;
     }
 
     int lock_fd = acquire_instance_lock("control_panel");

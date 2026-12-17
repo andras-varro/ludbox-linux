@@ -1,0 +1,72 @@
+/* app_manifest.h — one reader for a launcher `.app` manifest, shared by app_launcher (the
+ * tiles) and control_panel's Apps page (the rows), so the two cannot disagree about
+ * which manifest is usable.  Header-only: no new object for vnc_client or ScummVM to link.
+ *
+ * Keys: name, exec, icon, args (fb,touch|none), requires=touch, pinned=yes, cpu=max.
+ * A manifest needs a name and an exec that is a runnable file.
+ */
+#ifndef APP_MANIFEST_H
+#define APP_MANIFEST_H
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+
+typedef enum { ARG_NONE = 0, ARG_FB = 1, ARG_TOUCH = 2, ARG_FB_TOUCH = 3 } ArgMode;
+
+typedef struct {
+    char    name[64];
+    char    exec_path[256];
+    char    icon_path[256];
+    ArgMode args;
+    bool    needs_touch;   /* requires=touch: no place on a unit without a touchscreen */
+    bool    pinned;        /* pinned=yes: before the other tiles, never hidden */
+    bool    cpu_max;       /* cpu=max */
+} AppManifest;
+
+static inline void app_manifest__trim(char *s) {
+    int len = (int)strlen(s);
+    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' || s[len - 1] == ' ' || s[len - 1] == '\t'))
+        s[--len] = '\0';
+}
+
+static inline ArgMode parse_args(const char *s) {
+    if (!s || !*s)              return ARG_FB_TOUCH;
+    if (strcmp(s, "none") == 0) return ARG_NONE;
+    ArgMode m = ARG_NONE;
+    if (strstr(s, "fb"))    m |= ARG_FB;
+    if (strstr(s, "touch")) m |= ARG_TOUCH;
+    return m ? m : ARG_FB_TOUCH;
+}
+
+/* 0 when path is a usable manifest, -1 otherwise (unreadable, no name or exec, exec not runnable). */
+static inline int app_manifest_load(const char *path, AppManifest *m) {
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    memset(m, 0, sizeof *m);
+    m->args = ARG_FB_TOUCH;
+    char line[512];
+    while (fgets(line, sizeof line, f)) {
+        app_manifest__trim(line);
+        if (line[0] == '#' || line[0] == '\0') continue;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const char *key = line, *val = eq + 1;
+        if (strcmp(key, "name") == 0)          strncpy(m->name, val, sizeof m->name - 1);
+        else if (strcmp(key, "exec") == 0)     strncpy(m->exec_path, val, sizeof m->exec_path - 1);
+        else if (strcmp(key, "icon") == 0)     strncpy(m->icon_path, val, sizeof m->icon_path - 1);
+        else if (strcmp(key, "args") == 0)     m->args = parse_args(val);
+        else if (strcmp(key, "requires") == 0) m->needs_touch = strstr(val, "touch") != NULL;
+        else if (strcmp(key, "pinned") == 0)   m->pinned = strcmp(val, "yes") == 0;
+        else if (strcmp(key, "cpu") == 0)      m->cpu_max = strcmp(val, "max") == 0;
+    }
+    fclose(f);
+    if (!m->name[0] || !m->exec_path[0]) return -1;
+    struct stat st;
+    if (stat(m->exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return -1;
+    return 0;
+}
+
+#endif

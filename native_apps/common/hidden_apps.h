@@ -10,7 +10,8 @@
  *
  * Header-only, so both programs and a host test (tests/hidden_apps_test.c)
  * share the one implementation without a new object to link.  The Control
- * Panel can never be hidden: it is the only way back to this setting.
+ * Panel may be hidden like any tile; the home then shows it anyway when
+ * nothing else would be left (grid_menu.h grid_force_control_panel).
  */
 #ifndef HIDDEN_APPS_H
 #define HIDDEN_APPS_H
@@ -62,11 +63,6 @@ static inline bool hidden_apps__has_n(const char *list, const char *stem, size_t
 /* True when stem is an entry of list (whole entries only: "lud" is not "ludfin"). */
 static inline bool hidden_apps_has(const char *list, const char *stem) {
     return stem && *stem && hidden_apps__has_n(list, stem, strlen(stem));
-}
-
-/* The launcher's question: does this manifest get no tile?  The Control Panel never. */
-static inline bool hidden_apps_hides(const char *list, const char *stem) {
-    return stem && strcmp(stem, HIDDEN_APPS_CP) != 0 && hidden_apps_has(list, stem);
 }
 
 /* A new heap list: list with stem added (hide) or removed (!hide), one entry
@@ -155,11 +151,11 @@ static inline bool hidden_apps_stem(const char *filename, char *out, size_t cap)
     return true;
 }
 
-/* Does the Control Panel's Apps page list this manifest?  Not the Control Panel,
- * and not one the launcher already omits for a missing capability (requires=touch
- * on a unit with no touchscreen): an absent option is removed, not greyed. */
+/* Does the Control Panel's Apps page list this manifest?  Not one the launcher already
+ * omits for a missing capability (requires=touch on a unit with no touchscreen): an
+ * absent option is removed, not greyed. */
 static inline bool hidden_apps_listed(const char *stem, bool needs_touch, bool has_touch) {
-    if (!stem || !*stem || strcmp(stem, HIDDEN_APPS_CP) == 0) return false;
+    if (!stem || !*stem) return false;
     return !needs_touch || has_touch;
 }
 

@@ -4,7 +4,7 @@
  *   A  membership: whole entries, blanks, CRLF, empty list, a stem that is a prefix of another
  *   B  hidden_apps_with: add, remove, duplicates, blanks, empty lines, refusals
  *   C  no length limit: 500 long stems, every one found, every one removable
- *   D  hidden_apps_hides: the Control Panel is never hidden, even if listed
+ *   D  hidden_apps_has: the Control Panel is never hidden, even if listed
  *   E  hidden_apps_stem: manifest file name to stem
  *   F  hidden_apps_listed: the Apps page omits the panel and capability-hidden apps
  *   G  the file: missing reads as empty, save/load round trip past the first
@@ -88,13 +88,13 @@ int main(void) {
     }
 
     /* D */
-    CHECK(hidden_apps_hides("ludfin\n", "ludfin"));
-    CHECK(!hidden_apps_hides("ludfin\n", "ludkino"));
-    CHECK(!hidden_apps_hides("control_panel\nludfin\n", "control_panel"));
-    CHECK(hidden_apps_hides("control_panel\nludfin\n", "ludfin"));
-    CHECK(!hidden_apps_hides("", "ludfin"));
-    CHECK(!hidden_apps_hides(NULL, "ludfin"));
-    CHECK(!hidden_apps_hides("ludfin\n", NULL));
+    CHECK(hidden_apps_has("ludfin\n", "ludfin"));
+    CHECK(!hidden_apps_has("ludfin\n", "ludkino"));
+    CHECK(hidden_apps_has("control_panel\nludfin\n", "control_panel"));
+    CHECK(hidden_apps_has("control_panel\nludfin\n", "ludfin"));
+    CHECK(!hidden_apps_has("", "ludfin"));
+    CHECK(!hidden_apps_has(NULL, "ludfin"));
+    CHECK(!hidden_apps_has("ludfin\n", NULL));
 
     /* E */
     char st[32];
@@ -111,8 +111,8 @@ int main(void) {
     CHECK(hidden_apps_listed("ludfin", false, true));
     CHECK(hidden_apps_listed("snake", true, true));
     CHECK(!hidden_apps_listed("snake", true, false));      /* capability-hidden: omitted */
-    CHECK(!hidden_apps_listed("control_panel", false, true));
-    CHECK(!hidden_apps_listed("control_panel", true, true));
+    CHECK(hidden_apps_listed("control_panel", false, true));
+    CHECK(hidden_apps_listed("control_panel", true, true));
     CHECK(!hidden_apps_listed("", false, true));
     CHECK(hidden_apps_listed("control_panel2", false, true));   /* only the exact stem is excluded */
 

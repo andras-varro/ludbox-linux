@@ -206,6 +206,7 @@ CTEST_ROWS=(
     "gamepad_latch_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
     "gamepad_hotplug_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lm -lpthread"
     "hidden_apps_test|-I common|"
+    "grid_menu_test|-I common|"
     "cp_list_nav_test|-I control_panel -I common|"
     "cp_subview_back_test|-I. -I common -I control_panel|common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "players_pick_test|-I control_panel -I common|common/input_slots.c"

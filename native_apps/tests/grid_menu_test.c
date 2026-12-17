@@ -1,0 +1,44 @@
+/* Host test for common/grid_menu.h.  cd native_apps && gcc -Wall -Wextra -I common -o /tmp/grid_menu_test tests/grid_menu_test.c && /tmp/grid_menu_test
+ *   A  launch key: release launches, 600 ms hold opens the menu, once
+ *   B  grid_menu_can_hide: pinned/stemless never; last tile only on the home
+ *   C  grid_force_control_panel: the hide-CP, hide-last-other, unhide sequence, at display time
+ *   D  grid_args_parse: --grid DIR LIST
+ */
+#include <stdio.h>
+#include "grid_menu.h"
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+int main(void) {
+    GridKey k = {0};
+    CHECK(grid_key_step(&k, true, true, 1000) == GRID_KEY_NONE);
+    CHECK(grid_key_step(&k, false, true, 1500) == GRID_KEY_NONE);
+    CHECK(grid_key_step(&k, false, false, 1500) == GRID_KEY_LAUNCH);
+    CHECK(grid_key_step(&k, false, false, 1600) == GRID_KEY_NONE);
+    grid_key_step(&k, true, true, 2000);
+    CHECK(grid_key_step(&k, false, true, 2599) == GRID_KEY_NONE);
+    CHECK(grid_key_step(&k, false, true, 2600) == GRID_KEY_MENU);
+    CHECK(grid_key_step(&k, false, false, 2700) == GRID_KEY_NONE);   /* release after the menu launches nothing */
+
+    CHECK(grid_menu_can_hide(5, true, false, true));
+    CHECK(!grid_menu_can_hide(5, true, true, true));
+    CHECK(!grid_menu_can_hide(5, false, false, false));
+    CHECK(grid_menu_can_hide(1, true, false, true));
+    CHECK(!grid_menu_can_hide(1, true, false, false));
+
+    /* home: CP hidden, Tetris shown -> CP stays hidden; hide Tetris -> CP shown; unhide Tetris -> hidden again */
+    CHECK(!grid_force_control_panel("control_panel\n", 1, true));
+    CHECK(grid_force_control_panel("control_panel\ntetris\n", 0, true));
+    CHECK(!grid_force_control_panel("control_panel\n", 1, true));
+    CHECK(!grid_force_control_panel("tetris\n", 0, true));        /* CP not listed: nothing to force */
+    CHECK(!grid_force_control_panel("control_panel\ntetris\n", 0, false));   /* a folder may be empty */
+
+    const char *d = 0, *l = 0;
+    char *a1[] = {"cp", "/fb", "/t", "apps", "--grid", "/x/apps", "/x/apps/hidden_apps.list"};
+    CHECK(grid_args_parse(7, a1, &d, &l) && !strcmp(d, "/x/apps") && !strcmp(l, "/x/apps/hidden_apps.list"));
+    char *a2[] = {"cp", "apps", "--grid", "/x"};
+    d = 0;
+    CHECK(!grid_args_parse(4, a2, &d, &l) && !d);
+    CHECK(!grid_args_parse(2, a2, &d, &l));
+    printf(fails ? "grid_menu_test: %d FAILED\n" : "grid_menu_test: PASS\n", fails);
+    return fails != 0;
+}

@@ -1,25 +1,26 @@
 /* apps_page.c — control_panel's Apps page: which launcher tiles are shown.
  *
- * One row per launcher manifest in the apps directory, read when the page opens (no list
- * of apps lives here).  A tap, Enter or the pad's A toggles SHOWN / HIDDEN and
- * the hidden-apps file (common/hidden_apps.h, no length limit) is written at
- * once; app_launcher reads it on every rescan, which happens when this panel
- * exits.  The Control Panel's own manifest is not listed (it could never be
- * hidden), nor is an app the launcher already omits for lack of a touchscreen.
- * The global RESET DEFAULTS deletes the file, so every app comes back.
+ * One row per launcher manifest in the grid's directory, read when the page opens (no list
+ * of apps lives here).  A tap, Enter or the pad's A toggles SHOWN / HIDDEN and the grid's
+ * hidden-apps file (common/hidden_apps.h, no length limit) is written at once; the launcher
+ * reads it on every rescan, which happens when this panel exits.  Which grid: the home
+ * (APPS_DIR and HIDDEN_APPS_PATH) unless cp_apps_set_grid() named another, as
+ * `control_panel apps --grid DIR LIST` does for a folder.  Every manifest is a row, the
+ * Control Panel's own included; an app the launcher omits for lack of a touchscreen is not
+ * listed.  The global RESET DEFAULTS empties the list, so every app comes back.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/hidden_apps.h"
+#include "../common/app_manifest.h"
 
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 
 #define APPS_DIR   "/opt/arca/apps"
 #define MAX_ROWS   48
@@ -30,6 +31,10 @@ typedef struct { char stem[64]; char name[64]; } AppRow;
 static AppRow  rows[MAX_ROWS];
 static int     n_rows;
 static char   *hidden;                   /* the saved list, as last read or written (heap) */
+static const char *grid_dir  = APPS_DIR;
+static const char *grid_list = HIDDEN_APPS_PATH;
+
+void cp_apps_set_grid(const char *dir, const char *list) { grid_dir = dir; grid_list = list; }
 
 static ListView lv;
 static bool     lv_ready;
@@ -39,45 +44,25 @@ static bool     prev_touch;
 
 /* ── The manifests ──────────────────────────────────────────────────────── */
 
-/* name/exec/requires of one manifest; false when the launcher would not make a tile of it. */
-static bool read_manifest(const char *path, AppRow *r, bool *needs_touch) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-    char line[320], exec[256] = "";
-    *needs_touch = false;
-    r->name[0] = '\0';
-    while (fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = '\0';
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = '\0';
-        if (strcmp(line, "name") == 0)          snprintf(r->name, sizeof r->name, "%s", eq + 1);
-        else if (strcmp(line, "exec") == 0)     snprintf(exec, sizeof exec, "%s", eq + 1);
-        else if (strcmp(line, "requires") == 0) *needs_touch = strstr(eq + 1, "touch") != NULL;
-    }
-    fclose(f);
-    struct stat st;
-    return r->name[0] && exec[0] && stat(exec, &st) == 0 && (st.st_mode & S_IXUSR);
-}
-
 static void load_hidden(void) {
     free(hidden);
-    hidden = hidden_apps_load(HIDDEN_APPS_PATH);   /* NULL (no memory) reads as the empty list */
+    hidden = hidden_apps_load(grid_list);   /* NULL (no memory) reads as the empty list */
 }
 
 static void scan_rows(void) {
     n_rows = 0;
     bool has_touch = cp_caps().touch;
-    DIR *d = opendir(APPS_DIR);
+    DIR *d = opendir(grid_dir);
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d)) != NULL && n_rows < MAX_ROWS) {
         AppRow r;
-        bool needs;
+        AppManifest m;
         char path[512];
         if (!hidden_apps_stem(e->d_name, r.stem, sizeof r.stem)) continue;
-        snprintf(path, sizeof path, "%s/%s", APPS_DIR, e->d_name);
-        if (!read_manifest(path, &r, &needs) || !hidden_apps_listed(r.stem, needs, has_touch)) continue;
+        snprintf(path, sizeof path, "%s/%s", grid_dir, e->d_name);
+        if (app_manifest_load(path, &m) != 0 || !hidden_apps_listed(r.stem, m.needs_touch, has_touch)) continue;
+        snprintf(r.name, sizeof r.name, "%s", m.name);
         rows[n_rows++] = r;
     }
     closedir(d);
@@ -138,11 +123,11 @@ static void apps_draw(Framebuffer *fb) {
  * added is kept. */
 static CpPageResult toggle(Config *cfg, int i) {
     (void)cfg;
-    char *disk = hidden_apps_load(HIDDEN_APPS_PATH);
+    char *disk = hidden_apps_load(grid_list);
     char *list = disk ? hidden_apps_with(disk, rows[i].stem, !hidden_apps_has(disk, rows[i].stem)) : NULL;
     free(disk);
-    if (!list || hidden_apps_save(HIDDEN_APPS_PATH, list) != 0) {
-        fprintf(stderr, "control_panel: %s save failed\n", HIDDEN_APPS_PATH);
+    if (!list || hidden_apps_save(grid_list, list) != 0) {
+        fprintf(stderr, "control_panel: %s save failed\n", grid_list);
         free(list);
         cp_status("APPS SAVE FAILED", false);
         return CP_PAGE_REDRAW;
@@ -156,8 +141,8 @@ static CpPageResult toggle(Config *cfg, int i) {
  * cleared arca_config.conf does not carry it. */
 static void apps_reset_defaults(Config *cfg) {
     (void)cfg;
-    if (hidden_apps_save(HIDDEN_APPS_PATH, "") != 0)
-        fprintf(stderr, "control_panel: cannot remove %s\n", HIDDEN_APPS_PATH);
+    if (hidden_apps_save(grid_list, "") != 0)
+        fprintf(stderr, "control_panel: cannot remove %s\n", grid_list);
     free(hidden);
     hidden = NULL;
 }
