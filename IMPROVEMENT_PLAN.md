@@ -104,13 +104,6 @@ works or that it is too slow. **Done when** box86 and a Wine build pass the `idi
 Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
 stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
 
-### B103. Wine Cellar: `run.sh` hangs in a live session after `prefix.reg` changes — open, confirmed 2026-12-15 on `.235`
-
-`run.sh` re-imports `prefix.reg` when it differs from the bottle's `.arca-prefix.reg`, by `wine reg import … && wineserver -w`.
-Inside a running session `wineserver -w` never returns (the session's programs keep it up), so every `run.sh` call hangs; the import
-itself had landed in `system.reg`. Reached by updating the component while a session runs. **Done when** the re-import neither
-waits on a live wineserver nor is skipped, and an update during a session is tried.
-
 ### B106. Wine Cellar: a Windows program can rewrite the update config and the signing public keys — open, measured 2026-12-17 on the Pi 400
 
 Units have only root, and SSH is key-only (`rootfs/board/arca/overlay/etc/ssh/sshd_config`: `PasswordAuthentication no`, `PermitRootLogin prohibit-password`, enforced by `rootfs/check-rootfs.sh`). `device-files/arca-update` sources `/etc/arca-update.conf` as shell (line 89; it sets `UPDATE_REPO`, the base URL is line 91) and verifies every download against `/etc/arca-update-pubkey.pem` and `/etc/arca-update-pubkey-mldsa.pem` (lines 58-59). **Measured** from a shell in the chroot, started the way `windows_apps/run.sh` starts Wine (`chroot` with no user change, lines 49 and 71): it is uid 0. `Z:` maps to the chroot's `/` (line 42), which alone does not reach the unit's `/etc`, but `run.sh` mounts `proc` and binds the whole `/dev` into the chroot (lines 13-15), so `/proc/1/root/etc/arca-update-pubkey.pem` and `arca-update.conf` are the unit's own files and `test -w` passes on them, and the raw root partition `/dev/mmcblk0p3` is there too. A Windows program reaching them as `Z:\proc\1\root\etc\…` is **inferred** (not opened through `wine`). Root in a chroot cannot be confined by mounts alone; the candidates are running Wine as a non-root user (the users-other-than-root feature) plus binding only the `/dev` nodes it needs. Operator decision 2026-12-17: measure and document; no fix made. **Done when** Wine runs without uid 0 and is shown unable to write those files, or the operator records the risk as accepted.

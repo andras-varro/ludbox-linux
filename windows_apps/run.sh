@@ -45,10 +45,16 @@ if [ -d "$P/drive_c" ]; then
     # A bottle made before the component's registry defaults changed (or restored from a backup) imports
     # them once; the copy beside the prefix records which defaults it holds.
     REG=$R/usr/local/share/winlab/prefix.reg
+    # The import waits (wineserver -w) until the registry is on disk, but only when no wineserver was up
+    # before it: inside a running session the programs keep the server up, -w never returns and every
+    # call hangs. A live server holds the registry and saves it when it exits, so there the import is
+    # recorded without the wait. The check runs before the import, which starts a server of its own.
+    WAITARG="&& wineserver -w"
+    if cat /proc/[0-9]*/comm 2>/dev/null | grep -qx wineserver; then WAITARG=""; fi
     if [ -f "$REG" ] && ! cmp -s "$REG" "$P/.arca-prefix.reg"; then
         chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 WINEDEBUG=-all \
             PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            /bin/sh -c "wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' && wineserver -w" \
+            /bin/sh -c "wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' $WAITARG" \
             && cp "$REG" "$P/.arca-prefix.reg"
     fi
     # 16-bit programs: otvdm in C:\otvdm and its winevdm.exe stand-in over Wine's in system32. Wine starts
