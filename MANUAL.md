@@ -631,7 +631,7 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 **Search.** The field above the list narrows the current view to games whose title contains what you type (capitals do not matter). It stays when you change view and is cleared when the Retro list starts again. Touch: tap the field, type on the on-screen keyboard, OK; X clears it. USB keyboard: just type; Backspace deletes (on an empty search it leaves, as before), and Esc clears the search first. Typing searches, so W/A/S/D and Space do not act as pad buttons in this list: use the arrows and Enter. Pad: Up from the first row goes to the field, Up again opens the drop-down, A on the field opens the keyboard, Right then A clears. "NO MATCHES" shows when nothing fits.
 
-![Retro search for "run" narrowing the list](docs/manual/retro-search.png)
+![Retro search for "nov" narrowing the list](docs/manual/retro-search.png)
 
 | Control | What it does | Only with |
 |---|---|---|
@@ -643,11 +643,13 @@ Every option of every emulator, and a settings file for all games of one emulato
 | Enter, A, X | Start the game (on release); hold to add or remove a favourite | keyboard, pad |
 | Esc, Backspace, B, Start, Select | Close the drop-down, else leave | keyboard, pad |
 
-![Retro pause menu](docs/manual/retro-pause.png)
+![Retro pause menu with Game options, over the DOS prompt](docs/manual/retro-pause.png)
 
 The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, "Game options" and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
 
-**Game options (Dreamcast).** "Game options" in the pause menu changes a few emulator settings for the game you are playing; the change is kept for that game. For Crazy Taxi and Sega Rally 2 on a Raspberry Pi 400 set "Frame skipping" to 1: the picture is drawn every other frame and the games run smoothly, with the sound no longer breaking up. Other games do not need it. Details: [retro/README.md](retro/README.md#dreamcast-flycast). Game options also exists for DOS games (DOSBox Pure): CPU speed, CPU type, memory, graphics chip and sound card.
+**Game options.** "Game options" appears for Dreamcast and DOS (DOSBox Pure: CPU speed, CPU type, memory, graphics chip, sound card). It opens a page of rows; Left/Right or OK cycles a value (picture below, DOS). The change is kept for the game you are playing. For Crazy Taxi and Sega Rally 2 on a Raspberry Pi 400 set "Frame skipping" to 1: the picture is drawn every other frame and the games run smoothly, with the sound no longer breaking up. Other games do not need it. Details: [retro/README.md](retro/README.md#dreamcast-flycast).
+
+![Retro Game options page for a DOS game](docs/manual/retro-game-options.png)
 
 **Amiga on a pad.** A is joystick fire and B the second fire button. X, Y or LT is the left mouse button and RT the right one, so a title screen that asks for a mouse click takes a face button. The right stick moves the mouse arrow; Start switches the d-pad to the arrow (B left click, A right click) and back; Select opens the Amiga on-screen keyboard.
 

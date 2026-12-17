@@ -162,13 +162,6 @@ Recorded so they are not lost; none has an owner or a design.
 
 ## Structural and cleanup
 
-### D20. MANUAL.md: re-take the retro screenshots and re-read the Retro section — open, operator request 2026-12-14
-
-`docs/manual/retro-pause.png` (last changed 2026-12-01) predates the pause menu's "Game options" line, so the picture and
-the text beside it (`MANUAL.md`, Retro section) disagree. **Done when** every retro picture under `docs/manual/` is re-taken
-from the current build (pause menu with Game options open on a core that has rows, e.g. Flycast or DOSBox Pure, plus the
-Game options page itself), and the Retro section's text matches what the pictures show.
-
 ---
 
 ## Out of Scope
