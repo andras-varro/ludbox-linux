@@ -1356,7 +1356,8 @@ int main(int argc, char *argv[]) {
             break;
         }
 
-    int lock_fd = acquire_instance_lock("control_panel");
+    /* A grid page started from the Control Panel itself (Wine Cellar TILES...) must not meet its parent's lock. */
+    int lock_fd = acquire_instance_lock(grid_mode ? "control_panel_grid" : "control_panel");
     if (lock_fd < 0) return 1;
 
     signal(SIGINT, signal_handler);

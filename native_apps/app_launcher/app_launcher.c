@@ -249,15 +249,15 @@ static int scan_apps(Launcher *l) {
     /* The hidden-apps list (hidden_apps.h), the same on the home and in a folder: the
      * tiles hidden with the tile menu or the Control Panel's Apps page.  Read on every
      * scan, so a change made in a child shows when it exits (launch_app rescans) with
-     * no restart.  Pass 1 runs only when pass 0 left nothing to show and the Control
-     * Panel is listed hidden: it is shown anyway (grid_force_control_panel), the list
+     * no restart.  Pass 1 runs only when pass 0 left nothing to show: the hidden tiles
+     * whose manifest says keep=yes are shown anyway (grid_force_keep), the list
      * untouched. */
     char *hidden = hidden_apps_load(grid_list);
     int over = 0;
 
     for (int pass = 0; pass < 2; pass++) {
     if (pass) {
-        if (!grid_force_control_panel(hidden, l->app_count, !folder_title)) break;
+        if (l->app_count != 0) break;
         rewinddir(dir);
     }
     struct dirent *ent;
@@ -270,8 +270,8 @@ static int scan_apps(Launcher *l) {
         if (!hidden_apps_stem(name, stem, sizeof stem)) {
             stem[0] = '\0';
             if (pass) continue;
-        } else if (pass ? strcmp(stem, HIDDEN_APPS_CP) != 0 : hidden_apps_has(hidden, stem)) {
-            if (!pass) LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
+        } else if (!pass && hidden_apps_has(hidden, stem)) {
+            LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
             continue;
         }
         if (l->app_count == MAX_APPS) {
@@ -285,6 +285,7 @@ static int scan_apps(Launcher *l) {
         AppEntry app;
         memset(&app, 0, sizeof app);
         if (app_manifest_load(path, &app.m) == 0) {
+            if (pass && !grid_force_keep(hidden, 0, app.m.keep, stem)) continue;
             if (!app_usable(&app.m, touch_present(&l->touch))) {
                 LOG_INFO(&l->logger, "Hidden (needs touch): %s", app.m.name);
                 continue;

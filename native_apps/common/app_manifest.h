@@ -2,7 +2,7 @@
  * tiles) and control_panel's Apps page (the rows), so the two cannot disagree about
  * which manifest is usable.  Header-only: no new object for vnc_client or ScummVM to link.
  *
- * Keys: name, exec, icon, args (fb,touch|none), requires=touch, pinned=yes, cpu=max.
+ * Keys: name, exec, icon, args (fb,touch|none), requires=touch, pinned=yes, cpu=max, keep=yes.
  * A manifest needs a name and an exec that is a runnable file.
  */
 #ifndef APP_MANIFEST_H
@@ -23,6 +23,7 @@ typedef struct {
     bool    needs_touch;   /* requires=touch: no place on a unit without a touchscreen */
     bool    pinned;        /* pinned=yes: before the other tiles, never hidden */
     bool    cpu_max;       /* cpu=max */
+    bool    keep;          /* keep=yes: shown anyway when its grid would show no tile (grid_menu.h) */
 } AppManifest;
 
 static inline void app_manifest__trim(char *s) {
@@ -61,6 +62,7 @@ static inline int app_manifest_load(const char *path, AppManifest *m) {
         else if (strcmp(key, "requires") == 0) m->needs_touch = strstr(val, "touch") != NULL;
         else if (strcmp(key, "pinned") == 0)   m->pinned = strcmp(val, "yes") == 0;
         else if (strcmp(key, "cpu") == 0)      m->cpu_max = strcmp(val, "max") == 0;
+        else if (strcmp(key, "keep") == 0)     m->keep = strcmp(val, "yes") == 0;
     }
     fclose(f);
     if (!m->name[0] || !m->exec_path[0]) return -1;

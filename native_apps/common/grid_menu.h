@@ -47,16 +47,17 @@ static inline GridKeyEv grid_key_step(GridKey *k, bool pressed, bool held, uint3
 
 /* HIDE is offered on a tile that has a stem and is not pinned.  A folder keeps its last tile,
  * because the tile menu is the only way to its Apps page; the home may hide everything
- * (grid_force_control_panel brings the Control Panel back). */
+ * (grid_force_keep brings the keep=yes tiles back). */
 static inline bool grid_menu_can_hide(int shown, bool has_stem, bool pinned, bool is_home) {
     return has_stem && !pinned && (is_home || shown > 1);
 }
 
-/* Decided at DISPLAY time, every scan, never when hiding: the home would show no tile at all
- * and the Control Panel is in the hidden list, so it is shown anyway.  The list is not changed;
- * unhiding any other app puts it back to hidden. */
-static inline bool grid_force_control_panel(const char *list, int shown, bool is_home) {
-    return is_home && shown == 0 && hidden_apps_has(list, HIDDEN_APPS_CP);
+/* Decided at DISPLAY time, every scan, never when hiding: a grid (home or folder) that would show
+ * no tile shows each manifest with keep=yes anyway (`keep`), when the list hides it.  `shown` is
+ * the count after the first pass.  The list is not changed; unhiding any other app puts the
+ * keeper back to hidden. */
+static inline bool grid_force_keep(const char *list, int shown, bool keep, const char *stem) {
+    return shown == 0 && keep && list && hidden_apps_has(list, stem);
 }
 
 /* ── Move mode ──────────────────────────────────────────────────────────────── */

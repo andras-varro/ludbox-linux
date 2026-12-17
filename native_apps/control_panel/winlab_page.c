@@ -24,6 +24,8 @@
 #include "../common/keyboard.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -72,7 +74,7 @@ static char     job_msg[WL_MSG_MAX];
 static uint32_t job_poll;
 
 /* What input() queued for run_fullscreen(), and the target of a confirm. */
-enum { E_NONE, E_NEW, E_COPY, E_IMPORT };
+enum { E_NONE, E_NEW, E_COPY, E_IMPORT, E_TILES };
 static int  entry;
 static char target[WL_NAME_MAX + 1];
 static char import_dir[200];
@@ -83,7 +85,7 @@ static int    hdr_y, text_y, list_y, list_h, btn_top;
 static int    layout_key = -1;
 
 enum { A_INSTALL, A_UPDATE, A_RESET, A_REMOVE, A_SWITCH, A_NEW, A_COPY, A_IMPORT, A_DELETE,
-       A_IMP_GO, A_IMP_CANCEL };
+       A_IMP_GO, A_IMP_CANCEL, A_TILES };
 
 static bool probed, probe_ok = true;
 
@@ -358,6 +360,36 @@ static int mode_key(void) {
     return st.update ? 4 : 5;
 }
 
+
+/* The Wine Cellar's launcher folder: the lab directory (WINLAB, as every windows_apps script reads it)
+ * + /root/ludbox/apps.  Its absence means the Wine Cellar has never opened a folder, so no TILES button. */
+#define WINLAB_DEFAULT "/home/root/winlab"
+static bool tiles_dir(char *dir, size_t n, char *list, size_t ln) {
+    const char *lab = getenv("WINLAB");
+    struct stat sb;
+    snprintf(dir, n, "%s/root/ludbox/apps", lab && lab[0] == '/' ? lab : WINLAB_DEFAULT);
+    snprintf(list, ln, "%s/hidden_apps.list", dir);
+    return stat(dir, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+/* TILES...: the Apps page of the folder grid, as the tile menu's SHOW/HIDE... runs it, in a child. */
+static void run_tiles_page(Framebuffer *fb, TouchInput *touch) {
+    char dir[300], list[320];
+    if (!tiles_dir(dir, sizeof dir, list, sizeof list)) { cp_status("NO WINE CELLAR TILES YET", false); return; }
+    fb_clear(fb, COLOR_BLACK);
+    fb_swap(fb);
+    pid_t pid = fork();
+    if (pid < 0) { cp_status("FORK FAILED", false); return; }
+    if (pid == 0) {
+        execl("/opt/games/control_panel", "control_panel", "apps", "--grid", dir, list, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    fb_set_bpp(FB_DEVICE, 32);
+    touch_drain_events(touch);
+}
 typedef struct { int act; const char *label; uint32_t col; bool span; } BtnDef;
 
 static void setup_buttons(void) {
@@ -374,6 +406,7 @@ static void setup_buttons(void) {
         r[n++] = (BtnDef){ A_RESET, "CLEAR THIS BOTTLE", red, true };
         if (key == 4) r[n++] = (BtnDef){ A_UPDATE, "UPDATE", green, false };
         r[n++] = (BtnDef){ A_REMOVE, "REMOVE", grey, false };
+        { char d[300], l[320]; if (tiles_dir(d, sizeof d, l, sizeof l)) r[n++] = (BtnDef){ A_TILES, "TILES...", blue, false }; }
     }
     if (key == 7) {
         r[n++] = (BtnDef){ A_IMP_GO, "IMPORT", green, false };
@@ -656,6 +689,7 @@ static CpPageResult winlab_input(Config *cfg, int tx, int ty, bool touching, uin
             }
             break;
         case A_NEW: entry = E_NEW; return CP_PAGE_FULLSCREEN;
+        case A_TILES: entry = E_TILES; return CP_PAGE_FULLSCREEN;
         case A_COPY: entry = E_COPY; return CP_PAGE_FULLSCREEN;
         case A_IMPORT:
             scan_imports();
@@ -683,6 +717,7 @@ static void winlab_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     char buf[WL_NAME_MAX + 8] = "", name[WL_NAME_MAX + 1];
     int what = entry, ai = active_index();
     entry = E_NONE;
+    if (what == E_TILES) { run_tiles_page(fb, touch); return; }
     if (what == E_COPY && ai >= 0) { char t[64]; snprintf(t, sizeof t, "%s 2", bottles[ai].name); wl_name_clean(t, buf, sizeof buf); }
     if (what == E_IMPORT) {
         const char *b = strrchr(import_dir, '/');

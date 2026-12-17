@@ -10,8 +10,8 @@
  *
  * Header-only, so both programs and a host test (tests/hidden_apps_test.c)
  * share the one implementation without a new object to link.  The Control
- * Panel may be hidden like any tile; the home then shows it anyway when
- * nothing else would be left (grid_menu.h grid_force_control_panel).
+ * Panel may be hidden like any tile; a grid then shows its keep=yes tiles anyway when
+ * nothing else would be left (grid_menu.h grid_force_keep, manifest key keep=yes).
  * The same file also holds the order list (app_order_* at the end): see there.
  */
 #ifndef HIDDEN_APPS_H
@@ -25,7 +25,6 @@
 #include <unistd.h>
 
 #define HIDDEN_APPS_PATH "/opt/games/hidden_apps.list"
-#define HIDDEN_APPS_CP   "control_panel"   /* the stem that is never hidden */
 
 static inline bool hidden_apps__blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 

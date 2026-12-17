@@ -35,7 +35,10 @@
 # `requires` is optional and written only when set: `touch` hides the app on a unit
 # with no touchscreen.
 #
-# One record per line below: basename|name|exec|icon|args[|requires]
+# `keep` is optional: `yes` shows the tile even when the hidden-apps list hides it, but only
+# while its grid would show no tile at all (common/grid_menu.h).
+#
+# One record per line below: basename|name|exec|icon|args[|requires[|keep]]
 # The separator is `|` because a display name legitimately contains a space
 # ("Brick Breaker", "Office Runner") and must not be split on it.
 
@@ -56,7 +59,7 @@ ludkino|Ludkino|/opt/games/ludkino|/opt/arca/icons/ludkino.ppm|fb,touch
 retro_picker|Retro|/opt/games/retro_picker|/opt/arca/icons/retro_picker.ppm|fb,touch
 frame|Pictures|/opt/games/frame|/opt/arca/icons/frame.ppm|fb,touch
 clock|Clock|/opt/games/clock|/opt/arca/icons/clock.ppm|fb,touch
-control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|
+control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|||yes
 '
 
 # Manifests this component used to install and no longer does.  Swept on deploy
@@ -83,11 +86,11 @@ ARCA_APP_MANIFESTS_RETIRED='hardware_test hardware_config calibrate usb_test har
 # DECLARED in the bundle manifest and applied by whoever installs them.
 # ---------------------------------------------------------------------------
 arca_write_app_manifests() {
-    local dir="$1" line base name exec icon args requires
+    local dir="$1" line base name exec icon args requires keep
     [ -n "$dir" ] || { echo "arca_write_app_manifests: no directory given" >&2; return 1; }
     mkdir -p "$dir" || return 1
 
-    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS="|" read -r base name exec icon args requires; do
+    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS="|" read -r base name exec icon args requires keep; do
         [ -n "$base" ] || continue
         {
             printf 'name=%s\n' "$name"
@@ -95,6 +98,7 @@ arca_write_app_manifests() {
             printf 'icon=%s\n' "$icon"
             printf 'args=%s\n' "$args"
             [ -z "$requires" ] || printf 'requires=%s\n' "$requires"
+            [ -z "$keep" ] || printf 'keep=%s\n' "$keep"
         } > "$dir/$base.app"
     done
 

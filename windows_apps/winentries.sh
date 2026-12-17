@@ -221,6 +221,7 @@ make_folder() {
         chmod 755 "$APPS/${t%%:*}.sh"
         printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \
             "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
+        [ "${t%%:*}" != files ] || echo keep=yes >> "$APPS/files.app"   # Files stays when every other tile is hidden
     done
     # Add program: the Control Panel's page that copies a program without an installer in (winadd.sh).
     printf '#!/bin/sh\nexec /opt/games/control_panel --wine-add %s\n' "$LAB" > "$APPS/add.sh"

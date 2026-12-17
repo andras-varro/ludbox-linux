@@ -122,7 +122,7 @@ int main(void)
     write_app("i", "Install", "pinned=yes\n");
     write_app("a", "Alpha", "");
     write_app("b", "Bravo", "");
-    write_app("control_panel", "Control Panel", "");
+    write_app("control_panel", "Control Panel", "keep=yes\n");
     write_list("gone\n");
     check(scan_apps(&L) == 4, "D1 a stem with no manifest hides nothing");
     write_list("gone\nb\n");
@@ -137,10 +137,10 @@ int main(void)
     write_list("i\na\nb\n");
     check(scan_apps(&L) == 1 && !strcmp(L.apps[0].stem, "control_panel"), "D5 only the CP left shows");
     write_list("a\nb\ncontrol_panel\n");
-    check(scan_apps(&L) == 1 && !strcmp(L.apps[0].stem, "i"), "D6 something visible: CP stays hidden");
+    check(scan_apps(&L) == 1 && !strcmp(L.apps[0].stem, "i"), "D6 something visible: keep tile stays hidden");
     folder_title = "Folder";
     write_list("i\na\nb\ncontrol_panel\n");
-    check(scan_apps(&L) == 0, "D7 a folder forces nothing");
+    check(scan_apps(&L) == 1 && !strcmp(L.apps[0].stem, "control_panel"), "D7 a folder forces its keep=yes tile too");
 
     /* E: the menu, in a folder */
     write_list("b\n");
