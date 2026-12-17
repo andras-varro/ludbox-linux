@@ -91,8 +91,8 @@ The component installs and runs on a Pi 400; these were written but **not verifi
 Panel page cannot install from a USB stick: `arca-update component ... winlab --from DIR` takes a directory, the page passes none.
 (2) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
 import, the game ran again, its drive links re-made at start), not across a re-flash. (3) IMPORT was measured through `arca-winlab bottle
-import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (4) The install's download dialog (MB progress, CANCEL, page locked) is
-host-tested only (`arca_update_component_test.sh`, `winlab_parse_test.c`): no `ludbox-update-winlab-rpi4.id` was published to download.
+import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (4) The install's download dialog (MB progress, CANCEL, page locked) was not watched on the panel: the download and install through the
+page's own CLI call (`arca-update component start install winlab`) was measured on a Pi 400 on 2026-12-16 (a signed `ludbox-update-winlab-rpi4` asset is published since v3.4.0; status ended `installed=yes`, `done`), the dialog is host-tested (`arca_update_component_test.sh`, `winlab_parse_test.c`).
 **Done when** each is run on a unit and the result is recorded in the commit message.
 
 ### F176. Wine Cellar on the RoomWizard (RW20): try Win 3.1-era programs for fun — open, low priority, idea 2026-12-09
@@ -110,6 +110,14 @@ stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
 Inside a running session `wineserver -w` never returns (the session's programs keep it up), so every `run.sh` call hangs; the import
 itself had landed in `system.reg`. Reached by updating the component while a session runs. **Done when** the re-import neither
 waits on a live wineserver nor is skipped, and an update during a session is tried.
+
+### B106. Wine Cellar: can a Windows program rewrite the update config and the signing public keys? — open, unverified
+
+Units have only root, and SSH is key-only (`rootfs/board/arca/overlay/etc/ssh/sshd_config`: `PasswordAuthentication no`, `PermitRootLogin prohibit-password`, enforced by `rootfs/check-rootfs.sh`). `device-files/arca-update` sources `/etc/arca-update.conf` as shell (line 89; it sets `UPDATE_REPO`, the base URL is line 91) and verifies every download against `/etc/arca-update-pubkey.pem` and `/etc/arca-update-pubkey-mldsa.pem` (lines 58-59). If Wine runs Windows programs as root with its `Z:` drive mapped to `/`, any Windows program can rewrite those files, which is the power of an SSH login. **Not measured:** which user Wine runs as, and whether `Z:` is mapped (read the winlab run scripts, then a live unit). **Done when** it is measured and either confined (a non-root user, or no `Z:` to `/`) or the risk is written down as accepted by the operator.
+
+### B107. Update page: the space dialogs were never seen on a screen — open
+
+The Update page has a NO ROOM FOR ROLLBACK yes/no dialog and FREE UP <N> MB titles (`native_apps/control_panel/update_page.c`, parsed and host-tested by the `update_parse` test), shown when `arca-update preflight` reports `short_mb>0` or `shadow_ok=no`. Neither was rendered on a unit: does the title fit, does the 4-line message fit on a Pi, do pad and keyboard work. Preflight takes free space from `df` of the work directory unless `ARCA_UPDATE_FREE_MB` is set (`sp_free`, `device-files/arca-update:219`), so that hook, set in the environment of the process that spawns `arca-update`, can force `short_mb>0`; the shadow size has `ARCA_UPDATE_EST_SHADOW_MB`. Likely scriptable with `arca_tap` and `fbshot.sh`, so possibly no human needed. **Done when** both dialogs are screenshotted on an RW20 and a Pi and pad and keyboard are confirmed.
 
 ### F180. Wine Cellar: a 32-bit setup's 16-bit stage and DOS programs through otvdm — open, operator decision 2026-12-15
 
