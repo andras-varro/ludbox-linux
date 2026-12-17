@@ -87,15 +87,6 @@ import` (what the page's job runs) from a folder under `/media`, not by tapping 
 page's own CLI call (`arca-update component start install winlab`) was measured on a Pi 400 on 2026-12-16 (a signed `ludbox-update-winlab-rpi4` asset is published since v3.4.0; status ended `installed=yes`, `done`), the dialog is host-tested (`arca_update_component_test.sh`, `winlab_parse_test.c`).
 **Done when** each is run on a unit and the result is recorded in the commit message.
 
-### F176. Wine Cellar on the RoomWizard (RW20): try Win 3.1-era programs for fun — open, low priority, idea 2026-12-09
-
-box86 needs ARMv7 with NEON; the RW20's Cortex-A8 has NEON but is one 600 MHz core with 234 MB RAM, no GPU and no hardware integer divide.
-box86's dynarec and the Debian armhf runtime would each have to be built without an `sdiv`/`udiv` instruction
-(`native_apps/check-arm-safe.sh`), and whether the Wine of the day starts at all in that memory is **unmeasured**: nothing here says it
-works or that it is too slow. **Done when** box86 and a Wine build pass the `idiv` check, one Win 3.1 or Win 9x program (Minesweeper,
-Notepad) is started on a unit, and the memory use and start time are written down, or the attempt is closed with the measurement that
-stopped it. The Pi 4/400 component is the reference: `windows_apps/README.md`.
-
 ### B106. Wine Cellar: a Windows program can rewrite the update config and the signing public keys — open, measured 2026-12-17 on the Pi 400
 
 Units have only root, and SSH is key-only (`rootfs/board/arca/overlay/etc/ssh/sshd_config`: `PasswordAuthentication no`, `PermitRootLogin prohibit-password`, enforced by `rootfs/check-rootfs.sh`). `device-files/arca-update` sources `/etc/arca-update.conf` as shell (line 89; it sets `UPDATE_REPO`, the base URL is line 91) and verifies every download against `/etc/arca-update-pubkey.pem` and `/etc/arca-update-pubkey-mldsa.pem` (lines 58-59). **Measured** from a shell in the chroot, started the way `windows_apps/run.sh` starts Wine (`chroot` with no user change, lines 49 and 71): it is uid 0. `Z:` maps to the chroot's `/` (line 42), which alone does not reach the unit's `/etc`, but `run.sh` mounts `proc` and binds the whole `/dev` into the chroot (lines 13-15), so `/proc/1/root/etc/arca-update-pubkey.pem` and `arca-update.conf` are the unit's own files and `test -w` passes on them, and the raw root partition `/dev/mmcblk0p3` is there too. A Windows program reaching them as `Z:\proc\1\root\etc\…` is **inferred** (not opened through `wine`). Root in a chroot cannot be confined by mounts alone; the candidates are running Wine as a non-root user (the users-other-than-root feature) plus binding only the `/dev` nodes it needs. Operator decision 2026-12-17: measure and document; no fix made. **Done when** Wine runs without uid 0 and is shown unable to write those files, or the operator records the risk as accepted.
