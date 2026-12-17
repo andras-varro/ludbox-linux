@@ -614,6 +614,7 @@ screenshot's); `stop` restores the link and restarts the app. Test-only: gated b
 started on demand, never left running, no boot service. It needs the uinput device (`uinput.ko` ships
 with the `bluetooth` component). Only apps that read `/dev/input/touchscreen0` follow it, the real
 panel is not read while it runs, and it refuses portrait. A plain evdev write reports success, delivers nothing.
+`brick_breaker --level N` starts a new game at level N (indestructible bricks from level 5; `--test` is the other flag): test-only, reachable over SSH, never from the launcher, which passes no arguments; a non-numeric value is ignored with a stderr line.
 
 **Host tests.** `gamepad.c`'s state machine is testable on the host (`tests/gamepad_latch_test.c`):
 `gamepad_poll()` takes the touch coordinate as a plain argument and its evdev sources are `read(2)` on

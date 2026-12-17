@@ -2266,9 +2266,15 @@ int main(int argc, char *argv[]) {
             test_mode = true;
             printf("TEST MODE ENABLED\n");
         } else if (strcmp(argv[i], "--level") == 0 && i + 1 < argc) {
-            int n = atoi(argv[++i]);
-            start_level = n < 1 ? 1 : n;
-            printf("START LEVEL %d\n", start_level);
+            const char *arg = argv[++i];
+            char *end = NULL;
+            long n = strtol(arg, &end, 10);
+            if (end == arg || *end != '\0') {
+                fprintf(stderr, "brick_breaker: --level needs a number, got '%s'; ignored\n", arg);
+            } else {
+                start_level = n < 1 ? 1 : (n > 1000000 ? 1000000 : (int)n);
+                printf("START LEVEL %d\n", start_level);
+            }
         } else if (npath == 0) {
             fb_device = argv[i]; npath++;
         } else if (npath == 1) {

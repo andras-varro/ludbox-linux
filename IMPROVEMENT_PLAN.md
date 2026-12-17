@@ -184,18 +184,6 @@ the text beside it (`MANUAL.md`, Retro section) disagree. **Done when** every re
 from the current build (pause menu with Game options open on a core that has rows, e.g. Flycast or DOSBox Pure, plus the
 Game options page itself), and the Retro section's text matches what the pictures show.
 
-### C10. Make a deep game state reachable without playing to it — open
-
-`brick_breaker`'s indestructible bricks only exist from **level 5 up**, so verifying them costs a full
-play session of somebody's time. A `--level N` argument or a debug entry in the pause dialog turns it into
-one launch, and would serve any future level-dependent bug; generalise to the other games where a state is
-expensive to reach. **Operator ruling: a test-only command-line switch is acceptable** — the launcher
-passes no arguments, so such a flag is reachable over SSH and deliberately not from the panel, which is
-what a test entry point wants. `brick_breaker` already has both halves (`--test` and a pause toggle), so
-its level-5 problem is open on the level number, not on the mechanism. A pause-dialog toggle (the shape
-Office Runner's TRAINING toggle in `platformer.c` uses) is reachable by `arca_tap` taps, so a mode
-with no CLI entry is still script-checkable; a CLI switch only makes the deep state cheaper to reach.
-
 ---
 
 ## Out of Scope
