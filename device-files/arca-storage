@@ -70,12 +70,48 @@ next_index() {
   echo "$n"
 }
 
+# Succeeds when a mounted partition no longer belongs to the medium in its reader slot: the slot is
+# empty (disk size 0), the partition runs past the end of the disk, or the MBR entry for that number
+# disagrees with the kernel's start/size. The kernel notices a media change (disk event polling) but
+# cannot re-read the partition table while an old partition is mounted, so the stale mount has to go
+# before the new card shows up. A table it cannot read (GPT, logical partition, no MBR) is "not stale".
+part_stale() {
+  p=${1##*/}
+  d=${p%%[0-9]*}
+  sys=${ARCA_SYS_BLOCK:-/sys/class/block}
+  dsz=$(cat "$sys/$d/size" 2>/dev/null) || return 1
+  [ "$dsz" = 0 ] && return 0
+  [ "$p" = "$d" ] && return 1
+  ps=$(cat "$sys/$p/start" 2>/dev/null) || return 1
+  pz=$(cat "$sys/$p/size" 2>/dev/null) || return 1
+  [ $((ps + pz)) -gt "$dsz" ] && return 0
+  n=${p#"$d"}
+  [ "$n" -le 4 ] 2>/dev/null || return 1
+  disk="${ARCA_DEV_DIR:-/dev}/$d"
+  sig=$(dd if="$disk" bs=1 skip=510 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  [ "$sig" = 55aa ] || return 1
+  off=$((446 + 16 * (n - 1)))
+  typ=$(dd if="$disk" bs=1 skip=$((off + 4)) count=1 2>/dev/null | od -An -tu1 | tr -d ' \n')
+  case $typ in ''|0|238) return 1 ;; esac
+  # shellcheck disable=SC2046  # two numbers, split on purpose
+  set -- $(dd if="$disk" bs=1 skip=$((off + 8)) count=8 2>/dev/null | od -An -tu4)
+  [ -n "${2:-}" ] || return 1
+  [ "$1" != "$ps" ] || [ "$2" != "$pz" ]
+}
+
 prune() {
   usb_mounts | while read -r src tgt; do
     if [ ! -b "$src" ]; then
       umount -l "$tgt" 2>/dev/null
       rmdir "$tgt" 2>/dev/null
       echo "GONE $tgt"
+    elif part_stale "$src"; then
+      # the card was swapped under a mounted partition: drop it, then make the kernel re-read the table
+      umount -l "$tgt" 2>/dev/null
+      rmdir "$tgt" 2>/dev/null
+      echo "GONE $tgt"
+      disk=${src%%[0-9]*}
+      command -v partprobe >/dev/null 2>&1 && partprobe "$disk" >/dev/null 2>&1
     fi
   done
 }
@@ -87,13 +123,22 @@ has_partitions() {
   return 1
 }
 
+# Succeeds when a whole disk has a medium. A multi-slot card reader exposes one node per slot, and an
+# empty slot is a block device of size 0 whose boot sector cannot be read (measured on a Pi 400: sdc of
+# a two-slot reader, "No medium found"), which would be reported as FAILED for as long as the reader
+# is plugged in. An unreadable size file counts as a medium.
+has_medium() {
+  sz=$(cat "${ARCA_SYS_BLOCK:-/sys/class/block}/${1##*/}/size" 2>/dev/null) || return 0
+  [ "$sz" != 0 ]
+}
+
 stick_devices() {
   for d in /dev/sd[a-z][0-9]*; do
     [ -b "$d" ] && echo "$d"
   done
   for d in /dev/sd[a-z]; do
     [ -b "$d" ] || continue
-    has_partitions "$d" || echo "$d"
+    has_medium "$d" && ! has_partitions "$d" && echo "$d"
   done
 }
 

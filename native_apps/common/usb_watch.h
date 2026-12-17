@@ -1,5 +1,5 @@
-/* usb_watch.h — has a USB disk appeared or gone?  One readdir of /dev, no fork,
- * cheap enough for once a second.  Shared by file_manager and control_panel's
+/* usb_watch.h — has a USB disk appeared, gone or changed?  One readdir of /dev
+ * and a size read per disk node, no fork, cheap enough for once a second.  Shared by file_manager and control_panel's
  * Backup page, which both mount (`arca-storage mount`) only when it changes.
  * usb_is_disk_name() is pure; host test tests/usb_watch_test.c.
  */
@@ -13,8 +13,12 @@
  * "sdcard", "mmcblk0". */
 bool usb_is_disk_name(const char *name);
 
-/* A number for the disk nodes in /dev: 0 = none, and it changes when one
- * appears, goes or is replaced by another. */
+/* A number for the disk nodes in /dev and their sizes: 0 = none, and it
+ * changes when one appears, goes, is replaced by another, or changes size
+ * (a card taken out of or put into a reader slot whose node stays). */
 unsigned usb_disk_sig(void);
+
+/* usb_disk_sig() over another /dev and /sys/class/block (host tests). */
+unsigned usb_disk_sig_at(const char *devdir, const char *sysblock);
 
 #endif
