@@ -68,7 +68,7 @@
  * code path: a tile held LONG_PRESS_MS (finger, mouse button, or the launch key, which
  * acts on release) opens the tile menu (common/grid_menu.h), and the hidden-apps list
  * (hidden_apps.h) is grid_list: HIDDEN_APPS_PATH on the home, DIR/hidden_apps.list in a
- * folder.  SHOW/HIDE APPS... runs the Control Panel's Apps page for that grid. */
+ * folder.  SHOW/HIDE... runs the Control Panel's Apps page for that grid. */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
 static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
@@ -101,7 +101,7 @@ static IconGrid grid;
  * had set in the meantime.  One writer removes both problems.
  *
  * ⚠️ **Do not put them back here, and do not put them in a game's pause modal
- * either.** `MODAL_MAX_BUTTONS` is 4 and brick_breaker already uses all four;
+ * either.** `MODAL_MAX_BUTTONS` is 5 and the tile menu and brick_breaker use four or more;
  * `ModalDialog` has no widget slot; and a toggle that takes effect mid-run needs
  * a live setter for `Audio.music_on` (read once by `audio_init()`), a bed
  * stop/resume in the middle of a run, and seven writers of one key.
@@ -120,9 +120,10 @@ enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
 static ModalDialog bl_dialog;
 static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when it is answered */
 static int  power_press = -1;    /* dialog button the current touch went down on */
-/* The tile menu: START, HIDE, SHOW/HIDE APPS... and CANCEL, HIDE present
+/* The tile menu: START, HIDE THIS, MOVE, SHOW/HIDE... and CANCEL, HIDE present
  * only when it applies, so the action of a button is looked up. */
-enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL };
+enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE };
+static int  move_tile = -1;    /* move mode: the tile being moved, -1 when off */
 static ModalDialog hide_dialog;
 static int  hide_action[MODAL_MAX_BUTTONS];
 static int  hide_tile = -1;    /* the tile it was opened on */
@@ -304,7 +305,7 @@ static int scan_apps(Launcher *l) {
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", over, apps_dir, MAX_APPS);
     }
 
-    /* Pinned tiles first, then by display name */
+    /* Pinned tiles first, then by display name (the default order) */
     for (int i = 0; i < l->app_count - 1; i++)
         for (int j = i + 1; j < l->app_count; j++)
             if (app_before(&l->apps[j], &l->apps[i])) {
@@ -312,6 +313,15 @@ static int scan_apps(Launcher *l) {
                 l->apps[i]  = l->apps[j];
                 l->apps[j]  = tmp;
             }
+
+    /* The grid's order list (hidden_apps.h app_order_*) puts the tiles it names first. */
+    char order_path[512];
+    if (app_order_path(grid_list, order_path, sizeof order_path)) {
+        char *order = hidden_apps_load(order_path);
+        if (order) app_order_sort(l->apps, (size_t)l->app_count, sizeof l->apps[0],
+                                  offsetof(AppEntry, stem), order);
+        free(order);
+    }
 
     l->total_pages = icon_grid_pages(&grid, l->app_count);
     if (l->current_page >= l->total_pages) l->current_page = l->total_pages - 1;
@@ -364,6 +374,13 @@ static void draw_launcher(Launcher *l) {
         draw_tile(&l->fb, &l->apps[abs_idx], tx, ty);
         if (l->focus.shown && abs_idx == l->focus.sel)
             icon_grid_draw_selection(&l->fb, &grid, tx, ty);
+        if (abs_idx == move_tile) {   /* the tile being moved: a yellow frame, 3 px, over the ring */
+            int fx = tx - 4, fy = ty - 4, fw = grid.tile_w + 8, fh = grid.tile_h + 8;
+            fb_draw_rect(&l->fb, fx, fy, fw, 3, COLOR_YELLOW);
+            fb_draw_rect(&l->fb, fx, fy + fh - 3, fw, 3, COLOR_YELLOW);
+            fb_draw_rect(&l->fb, fx, fy, 3, fh, COLOR_YELLOW);
+            fb_draw_rect(&l->fb, fx + fw - 3, fy, 3, fh, COLOR_YELLOW);
+        }
     }
 
     /* Empty-state message */
@@ -462,7 +479,7 @@ static void leave_home(void) {
 }
 
 /* The tile menu, one for the home and every folder: START, HIDE (grid_menu.h says when),
- * SHOW/HIDE APPS... and CANCEL; the action of a button is looked up. */
+ * SHOW/HIDE... and CANCEL; the action of a button is looked up. */
 static bool tile_hideable(const Launcher *l, int idx) {
     return grid_menu_can_hide(l->app_count, l->apps[idx].stem[0] != '\0',
                               l->apps[idx].m.pinned, folder_title == NULL);
@@ -474,18 +491,23 @@ static bool open_hide_dialog(Launcher *l, int idx) {
         return false;
     }
     bool can_hide = tile_hideable(l, idx);
-    char msg[48];
-    snprintf(msg, sizeof msg, "%.40s", l->apps[idx].m.name);
-    modal_dialog_init(&hide_dialog, "TILE", msg, can_hide ? 4 : 3);
+    char title[24];   /* the app's name is the title; the dialog's title row fits about 20 characters */
+    snprintf(title, sizeof title, "%.20s", l->apps[idx].m.name);
+    bool can_move = l->app_count > 1;
+    modal_dialog_init(&hide_dialog, title, "", 3 + (can_hide ? 1 : 0) + (can_move ? 1 : 0));
     int b = 0;
     hide_action[b] = HD_START;
     modal_dialog_set_button(&hide_dialog, b++, "START", BTN_COLOR_PRIMARY, COLOR_WHITE);
     if (can_hide) {
         hide_action[b] = HD_HIDE;
-        modal_dialog_set_button(&hide_dialog, b++, "HIDE", BTN_COLOR_INFO, COLOR_WHITE);
+        modal_dialog_set_button(&hide_dialog, b++, "HIDE THIS", BTN_COLOR_INFO, COLOR_WHITE);
+    }
+    if (can_move) {
+        hide_action[b] = HD_MOVE;
+        modal_dialog_set_button(&hide_dialog, b++, "MOVE", BTN_COLOR_INFO, COLOR_WHITE);
     }
     hide_action[b] = HD_APPS;
-    modal_dialog_set_button(&hide_dialog, b++, "SHOW/HIDE APPS...", BTN_COLOR_INFO, COLOR_WHITE);
+    modal_dialog_set_button(&hide_dialog, b++, "SHOW/HIDE...", BTN_COLOR_INFO, COLOR_WHITE);
     hide_action[b] = HD_CANCEL;
     modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
     modal_dialog_set_focus(&hide_dialog, b);
@@ -875,7 +897,7 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
         choose_power(l, power_dialog.focus);
 }
 
-/* START launches the tile, HIDE adds its stem to grid_list, SHOW/HIDE APPS... runs the
+/* START launches the tile, HIDE THIS adds its stem to grid_list, SHOW/HIDE... runs the
  * Control Panel's Apps page for this grid as a child; the last two rescan.  A shorter list
  * re-anchors the ring itself (IconGridFocus). */
 static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *touch_dev) {
@@ -885,7 +907,11 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
     if (act == HD_CANCEL) {
         return;
     }
-    if (act == HD_START) {
+    if (act == HD_MOVE) {
+        move_tile = hide_tile;
+        icon_grid_focus_land(&grid, &l->focus, &l->current_page, move_tile);
+        l->focus.shown = true;
+    } else if (act == HD_START) {
         icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
         launch_app(l, &l->apps[hide_tile].m, NULL, fb_dev, touch_dev);
     } else if (act == HD_APPS) {
@@ -943,6 +969,54 @@ static void handle_hide_dialog(Launcher *l, const TouchState *ts, const char *fb
     } else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
         choose_hide(l, hide_dialog.focus, fb_dev, touch_dev);
     }
+}
+
+/* Move mode (MOVE in the tile menu): the arrows (or pad D-pad) move the tile one place in
+ * reading order, a row up or down; a tap on another tile moves it there; Enter, the pad's A, a
+ * tap on the moved tile, Esc or B end it and write the whole order (app_order_*, temp + rename). */
+static void end_move_mode(Launcher *l) {
+    move_tile = -1;
+    char order_path[512];
+    if (!app_order_path(grid_list, order_path, sizeof order_path)) return;
+    char *old = hidden_apps_load(order_path);
+    char *text = app_order_text(l->apps, (size_t)l->app_count, sizeof l->apps[0],
+                                offsetof(AppEntry, stem), old);
+    if (!text || hidden_apps_save(order_path, text) != 0)
+        LOG_ERROR(&l->logger, "could not write %s", order_path);
+    free(text);
+    free(old);
+    l->needs_redraw = true;
+}
+
+static void move_tile_to(Launcher *l, int to) {
+    if (!app_order_move(l->apps, (size_t)l->app_count, sizeof l->apps[0], (size_t)move_tile, (size_t)to))
+        return;
+    move_tile = to;
+    icon_grid_focus_land(&grid, &l->focus, &l->current_page, to);
+    l->focus.shown = true;
+    l->needs_redraw = true;
+}
+
+static void handle_move_mode(Launcher *l, const TouchState *ts) {
+    int r = icon_grid_touch(&home_touch, &grid, l->app_count, &l->current_page, ts,
+                            top_bar_grid_target(&l->bar.L, ts->x, ts->y));
+    if (r == move_tile) {
+        end_move_mode(l);
+        return;
+    }
+    if (r >= 0 && r < l->app_count) move_tile_to(l, r);
+
+    const ButtonState *b = l->input.buttons;
+    int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                  btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
+    if (dir == UI_DIR_LEFT)       move_tile_to(l, grid_menu_move_to(move_tile, l->app_count, -1));
+    else if (dir == UI_DIR_RIGHT) move_tile_to(l, grid_menu_move_to(move_tile, l->app_count, 1));
+    else if (dir == UI_DIR_UP)    move_tile_to(l, grid_menu_move_to(move_tile, l->app_count, -grid.cols));
+    else if (dir == UI_DIR_DOWN)  move_tile_to(l, grid_menu_move_to(move_tile, l->app_count, grid.cols));
+
+    if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed || b[BTN_ID_BACK].pressed ||
+        b[BTN_ID_PAUSE].pressed || b[BTN_ID_CANCEL].pressed)
+        end_move_mode(l);
 }
 
 /* ════════════════════════════════════════════════════════════════════════ */
@@ -1166,6 +1240,8 @@ int main(int argc, char *argv[]) {
             handle_power_dialog(&launcher, &ts);
         } else if (modal_dialog_is_active(&hide_dialog)) {
             handle_hide_dialog(&launcher, &ts, fb_dev, touch_dev);
+        } else if (move_tile >= 0) {
+            handle_move_mode(&launcher, &ts);
         } else {
             /* Touch first: a page it flips this frame is the page the focus
              * model then re-anchors the selection onto.  A mouse click is in

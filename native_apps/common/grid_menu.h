@@ -59,6 +59,15 @@ static inline bool grid_force_control_panel(const char *list, int shown, bool is
     return is_home && shown == 0 && hidden_apps_has(list, HIDDEN_APPS_CP);
 }
 
+/* ── Move mode ──────────────────────────────────────────────────────────────── */
+
+/* The tile index after moving idx by delta places (-1 / +1 in reading order, -cols / +cols a row);
+ * idx itself when that would leave 0..count-1, so a key at an edge does nothing. */
+static inline int grid_menu_move_to(int idx, int count, int delta) {
+    int to = idx + delta;
+    return (idx < 0 || idx >= count || to < 0 || to >= count) ? idx : to;
+}
+
 /* ── Command line: `control_panel apps --grid DIR LIST` ────────────────────── */
 
 /* Finds "--grid DIR LIST" anywhere in argv.  true with *dir and *list set; false when absent

@@ -1,6 +1,6 @@
 /* Host-side regression for the ModalDialog layout (modal_dialog_layout).
  *
- * For 1..4 buttons and a one-line and a three-line message, with and without
+ * For 1..MODAL_MAX_BUTTONS buttons and a one-line and a three-line message, with and without
  * screen insets: no button or title sits on the message text, buttons clear
  * the title and each other, and the dialog and its buttons stay inside
  * SCREEN_SAFE.  It also pins the 1- and 2-button geometry of a one-line
@@ -61,7 +61,7 @@ int main(void) {
                            SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT };
 
         for (int mi = 0; mi < 2; mi++) {
-            for (int n = 1; n <= 4; n++) {
+            for (int n = 1; n <= MODAL_MAX_BUTTONS; n++) {
                 ModalDialog d;
                 modal_dialog_init(&d, "QUEUE", msgs[mi], n);
                 for (int i = 0; i < n; i++)
@@ -165,6 +165,26 @@ int main(void) {
                 check(inside(lay.button[i], lay.dialog), "narrow: button inside dialog", n, 12);
         }
         screen_base_width = save_w; screen_base_height = save_h;
+    }
+
+    /* The five-button column (the tile menu) on the bare 800x480 screen: the box and every
+     * button lie inside the screen at 100 %, with a one-line and a three-line message. */
+    screen_touch_inset_top = screen_touch_inset_left =
+    screen_touch_inset_right = screen_touch_inset_bottom = 0;
+    for (int mi = 0; mi < 2; mi++) {
+        ModalDialog d;
+        modal_dialog_init(&d, "QUEUE", mi ? three_lines : "", 5);
+        check(d.button_count == 5 && MODAL_MAX_BUTTONS >= 5, "five buttons are kept", 5, 0);
+        for (int i = 0; i < 5; i++) modal_dialog_set_button(&d, i, "OK", 0, 0);
+        ModalDialogLayout lay;
+        modal_dialog_layout(&d, 800, 480, &lay);
+        ModalRect screen = { 0, 0, 800, 480 };
+        check(inside(lay.dialog, screen), "5 buttons: dialog inside 800x480", 5, 0);
+        for (int i = 0; i < 5; i++) {
+            check(inside(lay.button[i], lay.dialog), "5 buttons: button inside dialog", 5, 0);
+            check(inside(lay.button[i], screen), "5 buttons: button inside 800x480", 5, 0);
+            check(lay.button[i].h > 0, "5 buttons: button rect present", 5, 0);
+        }
     }
 
     if (fails) {

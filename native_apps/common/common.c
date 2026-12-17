@@ -620,8 +620,10 @@ void modal_dialog_init(ModalDialog *dlg, const char *title, const char *message,
         dlg->dialog_height = 200;
     else if (button_count == 3)
         dlg->dialog_height = 260;
-    else
+    else if (button_count == 4)
         dlg->dialog_height = 310;
+    else
+        dlg->dialog_height = 360;
 }
 
 void modal_dialog_set_button(ModalDialog *dlg, int index, const char *text,

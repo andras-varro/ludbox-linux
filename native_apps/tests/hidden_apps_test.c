@@ -9,8 +9,10 @@
  *   F  hidden_apps_listed: the Apps page omits the panel and capability-hidden apps
  *   G  the file: missing reads as empty, save/load round trip past the first
  *      read buffer, an empty save deletes the file, no .tmp left behind
+ *   H  the order list: its path, rank, stable sort (listed first, the rest in default order, unknown stems ignored), file round trip
  */
 #include "hidden_apps.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <sys/stat.h>
 
@@ -139,6 +141,62 @@ int main(void) {
         CHECK(!exists(path) && !exists(tmp));
         free(l);
         rmdir(dir);
+    }
+
+    /* H  the order list: path beside the hidden list, rank, stable sort, file round trip */
+    {
+        typedef struct { int tag; char stem[16]; } T;
+        char p[64];
+        CHECK(app_order_path("/opt/games/hidden_apps.list", p, sizeof p));  SAME(p, "/opt/games/app_order.list");
+        CHECK(app_order_path("/d/x/hidden_apps.list", p, sizeof p));        SAME(p, "/d/x/app_order.list");
+        CHECK(!app_order_path("/opt/games/hidden_apps.list", p, 20));
+        CHECK(app_order_rank("c\na\n", "a") == 1 && app_order_rank("c\na\n", "c") == 0);
+        CHECK(app_order_rank("c\na\n", "ab") == -1 && app_order_rank("", "a") == -1);
+
+        T t[] = { {0, "a"}, {1, "b"}, {2, "c"}, {3, "d"}, {4, "e"} };
+        app_order_sort(t, 5, sizeof t[0], offsetof(T, stem), "d\nzzz\nb\n");   /* zzz matches nothing */
+        CHECK(t[0].tag == 3 && t[1].tag == 1);                                  /* listed, in list order */
+        CHECK(t[2].tag == 0 && t[3].tag == 2 && t[4].tag == 4);                 /* rest keep default order */
+        app_order_sort(t, 5, sizeof t[0], offsetof(T, stem), "");
+        CHECK(t[0].tag == 3 && t[4].tag == 4);                                  /* empty order: untouched */
+        app_order_sort(t, 1, sizeof t[0], offsetof(T, stem), "a\n");
+
+        char dir[] = "/tmp/app_order_test.XXXXXX", path[128];
+        CHECK(mkdtemp(dir) != NULL);
+        snprintf(path, sizeof path, "%s/app_order.list", dir);
+        CHECK(hidden_apps_save(path, "b\na\n") == 0);
+        char *o = hidden_apps_load(path);
+        SAME(o, "b\na\n");
+        CHECK(app_order_rank(o, "a") == 1);
+        free(o);
+        CHECK(hidden_apps_save(path, "") == 0 && !exists(path));
+        rmdir(dir);
+    }
+
+    /* I  move one tile and write the order list: the tile lands on its place, the ones between
+     *    shift, a hidden stem of the old file is kept after the tiles, a stemless tile is skipped */
+    {
+        typedef struct { int tag; char stem[16]; } T;
+        T t[4] = { {0, "a"}, {1, "b"}, {2, "c"}, {3, "d"} };
+        CHECK(app_order_move(t, 4, sizeof t[0], 0, 2));
+        CHECK(t[0].tag == 1 && t[1].tag == 2 && t[2].tag == 0 && t[3].tag == 3);    /* b c a d */
+        CHECK(app_order_move(t, 4, sizeof t[0], 3, 0));
+        CHECK(t[0].tag == 3 && t[1].tag == 1 && t[2].tag == 2 && t[3].tag == 0);    /* d b c a */
+        CHECK(!app_order_move(t, 4, sizeof t[0], 1, 1) && !app_order_move(t, 4, sizeof t[0], 1, 4));
+        CHECK(!app_order_move(t, 4, sizeof t[0], 4, 0) && t[0].tag == 3 && t[3].tag == 0);
+        char *txt = app_order_text(t, 4, sizeof t[0], offsetof(T, stem), "zz\nb\nq\n");
+        SAME(txt, "d\nb\nc\na\nzz\nq\n");
+        free(txt);
+        t[1].stem[0] = '\0';
+        txt = app_order_text(t, 4, sizeof t[0], offsetof(T, stem), NULL);
+        SAME(txt, "d\nc\na\n");
+        free(txt);
+        /* the text sorts the tiles back into the order it was written from */
+        T u[4] = { {0, "a"}, {1, "b"}, {2, "c"}, {3, "d"} };
+        char *o = app_order_text(t, 4, sizeof t[0], offsetof(T, stem), NULL);
+        app_order_sort(u, 4, sizeof u[0], offsetof(T, stem), o);
+        CHECK(u[0].tag == 3 && u[1].tag == 2 && u[2].tag == 0 && u[3].tag == 1);    /* d c a b */
+        free(o);
     }
 
     if (fails) { printf("hidden_apps_test: %d FAILED\n", fails); return 1; }

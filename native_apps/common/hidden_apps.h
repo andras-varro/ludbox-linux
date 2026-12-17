@@ -12,6 +12,7 @@
  * share the one implementation without a new object to link.  The Control
  * Panel may be hidden like any tile; the home then shows it anyway when
  * nothing else would be left (grid_menu.h grid_force_control_panel).
+ * The same file also holds the order list (app_order_* at the end): see there.
  */
 #ifndef HIDDEN_APPS_H
 #define HIDDEN_APPS_H
@@ -157,6 +158,110 @@ static inline bool hidden_apps_stem(const char *filename, char *out, size_t cap)
 static inline bool hidden_apps_listed(const char *stem, bool needs_touch, bool has_touch) {
     if (!stem || !*stem) return false;
     return !needs_touch || has_touch;
+}
+
+/* ── The order list ─────────────────────────────────────────────────────────
+ * Beside each grid's hidden list sits an order list in the same format and with the same
+ * load/save/with functions above (one stem per line, temp file + rename, empty deletes the
+ * file): APP_ORDER_FILE in the directory of the hidden list.  Stems it names come first in
+ * list order; every other tile follows in the order it already had.  A stem in the file
+ * that matches no tile is ignored and stays in the file. */
+#define APP_ORDER_FILE "app_order.list"
+
+/* The order list's path for the hidden list at list_path (same directory); false when it does not fit. */
+static inline bool app_order_path(const char *list_path, char *out, size_t cap) {
+    const char *slash = list_path ? strrchr(list_path, '/') : NULL;
+    size_t dir = slash ? (size_t)(slash - list_path) + 1 : 0;
+    if (dir + sizeof APP_ORDER_FILE > cap) return false;
+    memcpy(out, list_path, dir);
+    memcpy(out + dir, APP_ORDER_FILE, sizeof APP_ORDER_FILE);
+    return true;
+}
+
+/* Position of stem in order (0 first), or -1. */
+static inline int app_order_rank(const char *order, const char *stem) {
+    size_t pos = 0, n, len = stem ? strlen(stem) : 0;
+    const char *s;
+    for (int i = 0; len && hidden_apps__next(order, &pos, &s, &n); i++)
+        if (n == len && memcmp(s, stem, len) == 0) return i;
+    return -1;
+}
+
+/* Stable-sorts the n elements of size bytes at base: those whose stem (a NUL-terminated
+ * string at byte offset stem_off) is in order come first by position in order, the rest
+ * after them in their present order.  An empty order leaves the array as it is. */
+static inline void app_order_sort(void *base, size_t n, size_t size, size_t stem_off, const char *order) {
+    if (n < 2 || hidden_apps_empty(order)) return;
+    char *a = (char *)base;
+    int *rank = (int *)malloc(n * sizeof *rank);
+    char *tmp = (char *)malloc(n * size);
+    size_t *idx = (size_t *)malloc(n * sizeof *idx);
+    if (rank && tmp && idx) {
+        for (size_t i = 0; i < n; i++) {
+            int r = app_order_rank(order, a + i * size + stem_off);
+            rank[i] = r < 0 ? 0x7fffffff : r;
+            idx[i] = i;
+        }
+        for (size_t i = 1; i < n; i++) {            /* insertion sort on the index: stable */
+            size_t k = idx[i], j = i;
+            for (; j > 0 && rank[idx[j - 1]] > rank[k]; j--) idx[j] = idx[j - 1];
+            idx[j] = k;
+        }
+        for (size_t i = 0; i < n; i++) memcpy(tmp + i * size, a + idx[i] * size, size);
+        memcpy(a, tmp, n * size);
+    }
+    free(rank); free(tmp); free(idx);
+}
+
+/* Moves the element at index from to index to (both below n), the ones between shifting by one
+ * place; false (nothing changed) when either is out of range or they are equal. */
+static inline bool app_order_move(void *base, size_t n, size_t size, size_t from, size_t to) {
+    if (from >= n || to >= n || from == to) return false;
+    char *a = (char *)base;
+    char *tmp = (char *)malloc(size);
+    if (!tmp) return false;
+    memcpy(tmp, a + from * size, size);
+    if (from < to) memmove(a + from * size, a + (from + 1) * size, (to - from) * size);
+    else           memmove(a + (to + 1) * size, a + to * size, (from - to) * size);
+    memcpy(a + to * size, tmp, size);
+    free(tmp);
+    return true;
+}
+
+/* The order list that puts the n tiles (stem at byte offset stem_off, a tile with an empty stem is
+ * skipped) in their present order, then every stem of old (the file as it was, may be NULL) that
+ * matches no tile, so a hidden app keeps its place.  Heap string for hidden_apps_save(); NULL when
+ * out of memory. */
+static inline char *app_order_text(const void *base, size_t n, size_t size, size_t stem_off, const char *old) {
+    const char *a = (const char *)base;
+    size_t cap = 1 + (old ? strlen(old) + 1 : 0);
+    for (size_t i = 0; i < n; i++) cap += strlen(a + i * size + stem_off) + 1;
+    char *out = (char *)malloc(cap);
+    if (!out) return NULL;
+    size_t len = 0;
+    for (size_t i = 0; i < n; i++) {
+        const char *s = a + i * size + stem_off;
+        size_t l = strlen(s);
+        if (!l) continue;
+        memcpy(out + len, s, l);
+        out[len + l] = '\n';
+        len += l + 1;
+    }
+    size_t pos = 0, k;
+    const char *s;
+    while (old && hidden_apps__next(old, &pos, &s, &k)) {
+        bool tile = false;
+        for (size_t i = 0; i < n && !tile; i++) {
+            const char *t = a + i * size + stem_off;
+            tile = strlen(t) == k && memcmp(t, s, k) == 0;
+        }
+        if (tile) continue;
+        memcpy(out + len, s, k);
+        out[len + k] = '\n';
+        len += k + 1;
+    }
+    out[len] = '\0';
+    return out;
 }
 
 #endif

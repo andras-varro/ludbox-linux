@@ -11,8 +11,8 @@
  *   C  scan_apps() loads more manifests than one screen of pages used to hold
  *   D  the hidden list applies on the home and in a folder; the Control Panel is shown when
  *      nothing else would be (display time, list untouched)
- *   E  open_hide_dialog(): START, HIDE, SHOW/HIDE APPS..., CANCEL; no HIDE on a pinned tile or a
- *      folder's last tile; the home may hide its last tile
+ *   E  open_hide_dialog(): START, HIDE THIS, MOVE, SHOW/HIDE..., CANCEL; no HIDE on a pinned tile or a
+ *      folder's last tile; no MOVE on a one-tile grid; the home may hide its last tile
  */
 #include <stdio.h>
 
@@ -145,30 +145,33 @@ int main(void)
     /* E: the menu, in a folder */
     write_list("b\n");
     scan_apps(&L);   /* Install (pinned), Alpha, Control Panel */
-    check(open_hide_dialog(&L, 0) && hide_dialog.button_count == 3 && hide_action[0] == HD_START &&
-          hide_action[1] == HD_APPS && hide_action[2] == HD_CANCEL,
-          "E1 pinned tile: START, SHOW/HIDE APPS..., CANCEL, no HIDE");
+    check(open_hide_dialog(&L, 0) && hide_dialog.button_count == 4 && hide_action[0] == HD_START &&
+          hide_action[1] == HD_MOVE && hide_action[2] == HD_APPS && hide_action[3] == HD_CANCEL,
+          "E1 pinned tile: START, MOVE, SHOW/HIDE..., CANCEL, no HIDE THIS");
     modal_dialog_hide(&hide_dialog);
-    check(open_hide_dialog(&L, 1) && hide_dialog.button_count == 4 && hide_action[0] == HD_START &&
-          hide_action[1] == HD_HIDE && hide_action[2] == HD_APPS && hide_action[3] == HD_CANCEL,
-          "E2 other tile: START, HIDE, SHOW/HIDE APPS..., CANCEL");
+    check(open_hide_dialog(&L, 1) && hide_dialog.button_count == 5 && hide_action[0] == HD_START &&
+          hide_action[1] == HD_HIDE && hide_action[2] == HD_MOVE && hide_action[3] == HD_APPS &&
+          hide_action[4] == HD_CANCEL,
+          "E2 other tile: START, HIDE THIS, MOVE, SHOW/HIDE..., CANCEL");
     modal_dialog_hide(&hide_dialog);
     check(!open_hide_dialog(&L, -1) && !open_hide_dialog(&L, L.app_count), "E3 no tile, no menu");
     write_list("a\nb\ncontrol_panel\n");
     scan_apps(&L);   /* the pinned tile only */
-    check(L.app_count == 1 && open_hide_dialog(&L, 0) && hide_dialog.button_count == 3,
-          "E4 folder, last tile (pinned): no HIDE");
+    check(L.app_count == 1 && open_hide_dialog(&L, 0) && hide_dialog.button_count == 3 &&
+          hide_action[1] == HD_APPS,
+          "E4 folder, last tile (pinned): no HIDE THIS, no MOVE");
     modal_dialog_hide(&hide_dialog);
     write_list("i\na\n");
     scan_apps(&L);   /* Bravo, Control Panel */
     write_list("i\na\ncontrol_panel\n");
     scan_apps(&L);   /* Bravo alone */
     check(L.app_count == 1 && open_hide_dialog(&L, 0) && hide_dialog.button_count == 3 &&
-          hide_action[1] == HD_APPS, "E5 folder, last tile: no HIDE");
+          hide_action[1] == HD_APPS, "E5 folder, last tile: no HIDE THIS, no MOVE");
     modal_dialog_hide(&hide_dialog);
     folder_title = NULL;
-    check(open_hide_dialog(&L, 0) && hide_dialog.button_count == 4 && hide_action[1] == HD_HIDE,
-          "E6 home, last tile: HIDE offered (the Control Panel is forced back)");
+    check(open_hide_dialog(&L, 0) && hide_dialog.button_count == 4 &&
+          hide_action[1] == HD_HIDE && hide_action[2] == HD_APPS,
+          "E6 home, last tile: HIDE offered, no MOVE (the Control Panel is forced back)");
     modal_dialog_hide(&hide_dialog);
     clear_dir();
     rmdir(dir);

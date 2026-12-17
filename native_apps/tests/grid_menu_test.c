@@ -3,6 +3,7 @@
  *   B  grid_menu_can_hide: pinned/stemless never; last tile only on the home
  *   C  grid_force_control_panel: the hide-CP, hide-last-other, unhide sequence, at display time
  *   D  grid_args_parse: --grid DIR LIST
+ *   E  grid_menu_move_to: move mode steps
  */
 #include <stdio.h>
 #include "grid_menu.h"
@@ -39,6 +40,12 @@ int main(void) {
     d = 0;
     CHECK(!grid_args_parse(4, a2, &d, &l) && !d);
     CHECK(!grid_args_parse(2, a2, &d, &l));
+    /* E  grid_menu_move_to: a step in reading order or by a row, nothing past either end */
+    CHECK(grid_menu_move_to(2, 5, 1) == 3 && grid_menu_move_to(2, 5, -1) == 1);
+    CHECK(grid_menu_move_to(1, 9, 4) == 5 && grid_menu_move_to(5, 9, -4) == 1);
+    CHECK(grid_menu_move_to(0, 5, -1) == 0 && grid_menu_move_to(4, 5, 1) == 4);
+    CHECK(grid_menu_move_to(3, 5, 4) == 3 && grid_menu_move_to(1, 5, -4) == 1);
+    CHECK(grid_menu_move_to(-1, 5, 1) == -1 && grid_menu_move_to(5, 5, -1) == 5);
     printf(fails ? "grid_menu_test: %d FAILED\n" : "grid_menu_test: PASS\n", fails);
     return fails != 0;
 }

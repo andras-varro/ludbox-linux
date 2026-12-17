@@ -585,18 +585,19 @@ void gameover_draw(GameOverScreen *gos, Framebuffer *fb);
 
 // ============================================================================
 // MODAL DIALOG
-// Reusable modal overlay with title, message, and 1–4 configurable buttons.
+// Reusable modal overlay with title, message, and 1–5 configurable buttons.
 // Follows the GameOverScreen lifecycle pattern (init/update/draw).
 // ============================================================================
 
-#define MODAL_MAX_BUTTONS 4
+#define MODAL_MAX_BUTTONS 5
 
 typedef enum {
     MODAL_ACTION_NONE = -1,   /* No button pressed */
     MODAL_ACTION_BTN0 = 0,    /* First button pressed */
     MODAL_ACTION_BTN1 = 1,    /* Second button pressed */
     MODAL_ACTION_BTN2 = 2,    /* Third button pressed */
-    MODAL_ACTION_BTN3 = 3     /* Fourth button pressed */
+    MODAL_ACTION_BTN3 = 3,    /* Fourth button pressed */
+    MODAL_ACTION_BTN4 = 4     /* Fifth button pressed */
 } ModalDialogAction;
 
 typedef struct {
