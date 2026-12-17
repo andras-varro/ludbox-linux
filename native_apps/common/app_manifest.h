@@ -21,7 +21,7 @@ typedef struct {
     char    icon_path[256];
     ArgMode args;
     bool    needs_touch;   /* requires=touch: no place on a unit without a touchscreen */
-    bool    pinned;        /* pinned=yes: before the other tiles, never hidden */
+    bool    pinned;        /* pinned=yes: before the other tiles (order only, see tile_set.h) */
     bool    cpu_max;       /* cpu=max */
     bool    keep;          /* keep=yes: shown anyway when its grid would show no tile (grid_menu.h) */
 } AppManifest;

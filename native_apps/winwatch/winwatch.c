@@ -3,7 +3,7 @@
  *
  *   winwatch [<id>.pad]
  *
- * 1. Ends the session on Ctrl+Alt+Del, a 2 s hold of the top-left touch corner, of both mouse buttons, or of
+ * 1. Ends the session on a 2 s hold of the top-left touch corner, of both mouse buttons, or of
  *    a pad's Select+Start. "Ends" is what Ctrl+Alt+Backspace does: Xorg is stopped, which winsession notices
  *    (it stops Wine) and win.sh then returns to the launcher. The unit is never rebooted.
  * 2. Unless the .pad file says pad_mouse=0, turns a game pad into a virtual mouse and keyboard (uinput):
@@ -40,7 +40,7 @@ typedef struct {
     int fd;
     char path[40];
     bool kbd, mouse, pad, touch;
-    bool ctrl, alt, bl, br;          /* held */
+    bool bl, br;                    /* held */
     bool touching;
     int tx, ty;
     int lo[ABS_CNT], hi[ABS_CNT];
@@ -346,14 +346,6 @@ static void handle(Dev *d, const struct input_event *e)
         bool down = e->value != 0;
         if (e->value == 2)
             return;
-        if (d->kbd) {
-            if (e->code == KEY_LEFTCTRL || e->code == KEY_RIGHTCTRL)
-                d->ctrl = down;
-            else if (e->code == KEY_LEFTALT || e->code == KEY_RIGHTALT)
-                d->alt = down;
-            else if (e->code == KEY_DELETE && down && d->ctrl && d->alt)
-                end_session(now_ms());
-        }
         if (d->mouse && e->code == BTN_LEFT)
             d->bl = down;
         if (d->mouse && e->code == BTN_RIGHT)

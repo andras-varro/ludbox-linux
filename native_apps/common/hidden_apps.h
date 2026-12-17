@@ -10,8 +10,7 @@
  *
  * Header-only, so both programs and a host test (tests/hidden_apps_test.c)
  * share the one implementation without a new object to link.  The Control
- * Panel may be hidden like any tile; a grid then shows its keep=yes tiles anyway when
- * nothing else would be left (grid_menu.h grid_force_keep, manifest key keep=yes).
+ * Panel may be hidden like any tile; the rules (fallback, pinned) are in tile_set.h.
  * The same file also holds the order list (app_order_* at the end): see there.
  */
 #ifndef HIDDEN_APPS_H

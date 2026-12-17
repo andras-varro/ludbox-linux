@@ -1,0 +1,225 @@
+/* tile_set.h — one tile set for every grid: the composition and the rules, no drawing.
+ *
+ * A grid (the home launcher, a folder such as Wine Cellar, the Control Panel's Apps page, later the
+ * Control Panel's own page grid) is a TileSet.  Fill it from a directory of .app manifests
+ * (tile_set_scan) or from tiles the caller supplies (tile_set_add), then tile_set_compose() applies
+ * the grid's hidden list, the default order and the grid's order list, and picks the fallback.
+ *
+ * THE RULES (the one home; other documents point here):
+ *  - Any tile can be hidden.  `pinned` (manifest pinned=yes) is ORDER ONLY: pinned tiles come first in
+ *    the default order (then by name, case-insensitive), and it never blocks a hide anywhere.
+ *  - The only guard against an empty grid is the FALLBACK: when no tile would be shown, every tile
+ *    with `keep` (manifest keep=yes) is shown anyway.  Decided at compose time, never when hiding; the
+ *    hidden list is not changed, so unhiding any other tile puts the keeper back to hidden.  A grid
+ *    with no keep tile and everything hidden shows nothing.
+ *  - A fallback tile has its full tile menu; its "Show/hide apps..." is the way back in.
+ *  - The hidden list (hidden_apps.h, one stem per line) and the order list beside it (app_order.list)
+ *    keep their formats and paths.  Stems the order list names come first, in its order.
+ *  - "Visible" = shown on the grid: not in the hidden list, or forced by the fallback.  Visible tiles
+ *    keep the relative order of the whole set, so the launcher and the Apps page agree.
+ *
+ * The tile menu (tile_set_menu): START, HIDE THIS (a tile with a stem that the list does not hide),
+ * MOVE (more than one visible tile), SHOW/HIDE..., CANCEL.  Move mode: tile_set_move_visible() then
+ * tile_set_save_order().
+ *
+ * Header-only and free of framebuffer calls, so a host test (tests/tile_set_test.c) and every
+ * program share the one implementation without a new object to link.
+ */
+#ifndef TILE_SET_H
+#define TILE_SET_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <dirent.h>
+
+#include "app_manifest.h"
+#include "hidden_apps.h"
+
+#define TILE_SET_MAX 64
+
+typedef struct {
+    char        stem[64];   /* the manifest file name without ".app"; "" = cannot be hidden or ordered */
+    AppManifest m;          /* name, icon_path, pinned, keep (a caller-supplied tile fills just these) */
+    bool        hidden;     /* in the hidden list */
+    bool        forced;     /* hidden, but shown by the fallback */
+} Tile;
+
+typedef struct {
+    Tile  t[TILE_SET_MAX];  /* every usable tile, in the grid's order, hidden ones included */
+    int   n;
+    int   over;             /* manifests left out because the set was full */
+    char  list_path[512];   /* the hidden list; the order list sits beside it */
+    char *hidden;           /* the hidden list as last read (heap) */
+} TileSet;
+
+static inline void tile_set_init(TileSet *s, const char *list_path) {
+    memset(s, 0, sizeof *s);
+    snprintf(s->list_path, sizeof s->list_path, "%s", list_path ? list_path : "");
+}
+
+static inline void tile_set_free(TileSet *s) {
+    free(s->hidden);
+    s->hidden = NULL;
+}
+
+/* Adds a caller-supplied tile (name, icon, pinned, keep taken from *m; stem may be ""); false when full. */
+static inline bool tile_set_add(TileSet *s, const char *stem, const AppManifest *m) {
+    if (s->n >= TILE_SET_MAX) { s->over++; return false; }
+    Tile *t = &s->t[s->n++];
+    memset(t, 0, sizeof *t);
+    snprintf(t->stem, sizeof t->stem, "%s", stem ? stem : "");
+    t->m = *m;
+    return true;
+}
+
+/* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
+ * false (an absent option is removed, not greyed).  Returns the number added. */
+static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int added = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char stem[64], path[512];
+        size_t len = strlen(e->d_name);
+        if (len < 5 || strcmp(e->d_name + len - 4, ".app") != 0) continue;
+        if (!hidden_apps_stem(e->d_name, stem, sizeof stem)) stem[0] = '\0';
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        AppManifest m;
+        if (app_manifest_load(path, &m) != 0) continue;
+        if (!hidden_apps_listed(stem[0] ? stem : "-", m.needs_touch, has_touch)) continue;
+        if (tile_set_add(s, stem, &m)) added++;
+    }
+    closedir(d);
+    return added;
+}
+
+static inline bool tile_set__before(const Tile *a, const Tile *b) {
+    if (a->m.pinned != b->m.pinned) return a->m.pinned;
+    return strcasecmp(a->m.name, b->m.name) < 0;
+}
+
+/* Reads the hidden list and the order list, sorts (pinned first, then name, then the order list) and
+ * marks hidden and forced.  Call after filling the set and again to pick up a change on disk. */
+static inline void tile_set_compose(TileSet *s) {
+    for (int i = 1; i < s->n; i++)                  /* stable insertion sort: the default order */
+        for (int j = i; j > 0 && tile_set__before(&s->t[j], &s->t[j - 1]); j--) {
+            Tile tmp = s->t[j]; s->t[j] = s->t[j - 1]; s->t[j - 1] = tmp;
+        }
+    char order_path[512];
+    if (app_order_path(s->list_path, order_path, sizeof order_path)) {
+        char *order = hidden_apps_load(order_path);
+        if (order) app_order_sort(s->t, (size_t)s->n, sizeof s->t[0], offsetof(Tile, stem), order);
+        free(order);
+    }
+    free(s->hidden);
+    s->hidden = hidden_apps_load(s->list_path);     /* NULL (no memory) reads as the empty list */
+    int shown = 0;
+    for (int i = 0; i < s->n; i++) {
+        Tile *t = &s->t[i];
+        t->hidden = t->stem[0] && hidden_apps_has(s->hidden, t->stem);
+        t->forced = false;
+        if (!t->hidden) shown++;
+    }
+    if (shown == 0)                                 /* the fallback: the keep tiles, list untouched */
+        for (int i = 0; i < s->n; i++)
+            if (s->t[i].hidden && s->t[i].m.keep) s->t[i].forced = true;
+}
+
+static inline bool tile_set_visible(const TileSet *s, int i) {
+    return i >= 0 && i < s->n && (!s->t[i].hidden || s->t[i].forced);
+}
+
+static inline int tile_set_visible_count(const TileSet *s) {
+    int c = 0;
+    for (int i = 0; i < s->n; i++) c += tile_set_visible(s, i);
+    return c;
+}
+
+/* Index into t[] of the v-th visible tile, or -1. */
+static inline int tile_set_visible_at(const TileSet *s, int v) {
+    for (int i = 0; i < s->n; i++)
+        if (tile_set_visible(s, i) && v-- == 0) return i;
+    return -1;
+}
+
+/* May tile i be hidden now: it has a stem and the list does not already hide it. */
+static inline bool tile_set_can_hide(const TileSet *s, int i) {
+    return i >= 0 && i < s->n && s->t[i].stem[0] && !s->t[i].hidden;
+}
+
+/* Hides (or shows) tile i: the list is re-read first so an entry another writer added is kept, saved,
+ * and the set recomposed (the tile indices may change only through the order list: they do not).
+ * 0 on success, -1 on failure (list untouched). */
+static inline int tile_set_hide(TileSet *s, int i, bool hide) {
+    if (i < 0 || i >= s->n || !s->t[i].stem[0]) return -1;
+    char *disk = hidden_apps_load(s->list_path);
+    char *next = disk ? hidden_apps_with(disk, s->t[i].stem, hide) : NULL;
+    int rc = next ? hidden_apps_save(s->list_path, next) : -1;
+    free(next);
+    free(disk);
+    char stem[64];
+    snprintf(stem, sizeof stem, "%s", s->t[i].stem);
+    tile_set_compose(s);
+    return rc;
+}
+
+/* Clears both lists (every tile comes back, in the default order). */
+static inline int tile_set_reset(TileSet *s) {
+    char order_path[512];
+    int rc = hidden_apps_save(s->list_path, "");
+    if (app_order_path(s->list_path, order_path, sizeof order_path) && hidden_apps_save(order_path, "") != 0) rc = -1;
+    return rc;
+}
+
+/* Moves the tile at t[] index from to index to (hidden ones between shift by one). */
+static inline bool tile_set_move(TileSet *s, int from, int to) {
+    return app_order_move(s->t, (size_t)s->n, sizeof s->t[0], (size_t)from, (size_t)to);
+}
+
+/* Swaps the tiles at t[] indices a and b; tiles between them keep their place (the Apps page's MOVE UP/DOWN). */
+static inline bool tile_set_swap(TileSet *s, int a, int b) {
+    if (a < 0 || b < 0 || a >= s->n || b >= s->n) return false;
+    Tile tmp = s->t[a]; s->t[a] = s->t[b]; s->t[b] = tmp;
+    return true;
+}
+
+/* Move mode on the visible tiles: the v-th goes to place w among them.  False when out of range. */
+static inline bool tile_set_move_visible(TileSet *s, int vfrom, int vto) {
+    int a = tile_set_visible_at(s, vfrom), b = tile_set_visible_at(s, vto);
+    return a >= 0 && b >= 0 && tile_set_move(s, a, b);
+}
+
+/* Writes the whole order (every tile, hidden ones in place, then stems of the old file that match no
+ * tile).  0 on success, -1 on failure. */
+static inline int tile_set_save_order(const TileSet *s) {
+    char order_path[512];
+    if (!app_order_path(s->list_path, order_path, sizeof order_path)) return -1;
+    char *old = hidden_apps_load(order_path);
+    char *text = app_order_text(s->t, (size_t)s->n, sizeof s->t[0], offsetof(Tile, stem), old);
+    int rc = text ? hidden_apps_save(order_path, text) : -1;
+    free(text);
+    free(old);
+    return rc;
+}
+
+/* ── The tile menu ──────────────────────────────────────────────────────────── */
+
+typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_APPS, TILE_ACT_CANCEL } TileAct;
+
+/* The buttons of the tile menu for tile i, in order, into out[5]; returns how many. */
+static inline int tile_set_menu(const TileSet *s, int i, TileAct out[5]) {
+    int n = 0;
+    out[n++] = TILE_ACT_START;
+    if (tile_set_can_hide(s, i)) out[n++] = TILE_ACT_HIDE;
+    if (tile_set_visible_count(s) > 1) out[n++] = TILE_ACT_MOVE;
+    out[n++] = TILE_ACT_APPS;
+    out[n++] = TILE_ACT_CANCEL;
+    return n;
+}
+
+#endif

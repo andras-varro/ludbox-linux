@@ -1,58 +1,49 @@
 /* apps_page.c — control_panel's Apps page: which launcher tiles are shown.
  *
- * One row per launcher manifest in the grid's directory, read when the page opens (no list
- * of apps lives here).  A tap, Enter or the pad's A toggles SHOWN / HIDDEN and the grid's
- * hidden-apps file (common/hidden_apps.h, no length limit) is written at once; the launcher
- * reads it on every rescan, which happens when this panel exits.  Which grid: the home
+ * One row per tile of the grid's TileSet (common/tile_set.h: the manifests of the grid's directory,
+ * read when the page opens; the rules, pinned rows hideable included, are in that header).  A tap,
+ * Enter or the pad's A toggles SHOWN / HIDDEN and the grid's hidden-apps file is written at once;
+ * the launcher reads it on every rescan, which happens when this panel exits.  Which grid: the home
  * (APPS_DIR and HIDDEN_APPS_PATH) unless cp_apps_set_grid() named another, as
  * `control_panel apps --grid DIR LIST` does for a folder.  Every manifest is a row, the
  * Control Panel's own included; an app the launcher omits for lack of a touchscreen is not
- * listed.  Rows are in the grid's tile order (hidden_apps.h app_order_*: the order list beside the
- * hidden list, else pinned then name); MOVE UP / MOVE DOWN swap the cursor row with its neighbour and
- * write the whole order at once.  HIDE HIDDEN (key apps_hide_hidden) leaves hidden rows out of the
- * list, so a move acts on the rows shown and hidden rows keep their place.  The global RESET DEFAULTS
- * empties the hidden list and deletes the order list, so every app comes back in the default order.
+ * listed.  Rows are in the grid's tile order; MOVE UP / MOVE DOWN swap the cursor row with its
+ * neighbour and write the whole order at once.  HIDE HIDDEN (key apps_hide_hidden) leaves hidden
+ * rows out of the list, so a move acts on the rows shown and hidden rows keep their place.  The
+ * global RESET DEFAULTS empties the hidden list and the order list, so every app comes back in the
+ * default order.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "../common/common.h"
 #include "../common/list_view.h"
-#include "../common/hidden_apps.h"
-#include "../common/app_manifest.h"
+#include "../common/tile_set.h"
 
-#include <dirent.h>
-#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 #define APPS_DIR   "/opt/arca/apps"
-#define MAX_ROWS   48
+#define MAX_ROWS   TILE_SET_MAX
 #define ROW_H      36
 #define BTN_H      40
 #define TOG_H      32
 #define HIDE_KEY   "apps_hide_hidden"
 
-typedef struct { char stem[64]; char name[64]; bool pinned; } AppRow;
-
-static AppRow  rows[MAX_ROWS];
-static int     n_rows;
-static int     vis[MAX_ROWS];            /* the rows the list shows: indices into rows[] */
+static TileSet ts_set;                   /* every tile of the grid, hidden ones included */
+static bool    ts_ready;
+static int     vis[MAX_ROWS];            /* the rows the list shows: indices into ts_set.t[] */
 static int     n_vis;
 static bool    hide_hidden;
 static ToggleSwitch hide_tog;
 static Button  btn_up, btn_down;
 static int     tog_y, btn_y;
-static char   *hidden;                   /* the saved list, as last read or written (heap) */
 static const char *grid_dir  = APPS_DIR;
 static const char *grid_list = HIDDEN_APPS_PATH;
-static char order_file[512] = "/opt/games/" APP_ORDER_FILE;
 
 void cp_apps_set_grid(const char *dir, const char *list) {
     grid_dir = dir;
     grid_list = list;
-    if (!app_order_path(list, order_file, sizeof order_file)) order_file[0] = '\0';
 }
 
 static ListView lv;
@@ -62,48 +53,21 @@ static UiRect   list_rect;
 static int      hdr_y;
 static bool     prev_touch;
 
-/* ── The manifests ──────────────────────────────────────────────────────── */
-
-static void load_hidden(void) {
-    free(hidden);
-    hidden = hidden_apps_load(grid_list);   /* NULL (no memory) reads as the empty list */
-}
+/* ── The tiles ──────────────────────────────────────────────────────────── */
 
 static void scan_rows(void) {
-    n_rows = 0;
-    bool has_touch = cp_caps().touch;
-    DIR *d = opendir(grid_dir);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL && n_rows < MAX_ROWS) {
-        AppRow r;
-        AppManifest m;
-        char path[512];
-        if (!hidden_apps_stem(e->d_name, r.stem, sizeof r.stem)) continue;
-        snprintf(path, sizeof path, "%s/%s", grid_dir, e->d_name);
-        if (app_manifest_load(path, &m) != 0 || !hidden_apps_listed(r.stem, m.needs_touch, has_touch)) continue;
-        snprintf(r.name, sizeof r.name, "%s", m.name);
-        r.pinned = m.pinned;
-        rows[n_rows++] = r;
-    }
-    closedir(d);
-    for (int i = 1; i < n_rows; i++)            /* the launcher's default: pinned first, then by display name */
-        for (int j = i; j > 0; j--) {
-            const AppRow *p = &rows[j - 1], *q = &rows[j];
-            bool before = q->pinned != p->pinned ? q->pinned : strcasecmp(q->name, p->name) < 0;
-            if (!before) break;
-            AppRow t = rows[j]; rows[j] = rows[j - 1]; rows[j - 1] = t;
-        }
-    char *order = hidden_apps_load(order_file);   /* then the order list's stems first, as the launcher does */
-    if (order) app_order_sort(rows, (size_t)n_rows, sizeof rows[0], offsetof(AppRow, stem), order);
-    free(order);
+    if (ts_ready) tile_set_free(&ts_set);
+    tile_set_init(&ts_set, grid_list);
+    ts_ready = true;
+    tile_set_scan(&ts_set, grid_dir, cp_caps().touch);
+    tile_set_compose(&ts_set);
 }
 
 /* The rows the list shows: all of them, or without the hidden ones. */
 static void build_vis(void) {
     n_vis = 0;
-    for (int i = 0; i < n_rows; i++)
-        if (!hide_hidden || !hidden_apps_has(hidden, rows[i].stem)) vis[n_vis++] = i;
+    for (int i = 0; i < ts_set.n; i++)
+        if (!hide_hidden || !ts_set.t[i].hidden) vis[n_vis++] = i;
 }
 
 /* ── The list source ────────────────────────────────────────────────────── */
@@ -113,12 +77,11 @@ static int src_count(void *ctx) { (void)ctx; return n_vis; }
 static void src_row(void *ctx, int i, LvRow *out) {
     (void)ctx;
     if (i < 0 || i >= n_vis) return;
-    const AppRow *r = &rows[vis[i]];
-    bool h = hidden_apps_has(hidden, r->stem);
-    out->title = r->name;
-    out->detail = h ? "HIDDEN" : "SHOWN";
+    const Tile *r = &ts_set.t[vis[i]];
+    out->title = r->m.name;
+    out->detail = r->hidden ? "HIDDEN" : "SHOWN";
     out->glyph = LV_GLYPH_BLANK;
-    out->flags = h ? LV_ROW_DIM : 0;
+    out->flags = r->hidden ? LV_ROW_DIM : 0;
 }
 
 /* ── Page contract ──────────────────────────────────────────────────────── */
@@ -149,7 +112,6 @@ static void apps_layout(void) {
 }
 
 static void apps_enter(void) {
-    load_hidden();
     scan_rows();
     build_vis();
     if (lv_ready) lv_reset(&lv);
@@ -171,21 +133,15 @@ static void apps_draw(Framebuffer *fb) {
     button_draw(fb, &btn_down);
 }
 
-/* Flips row i (an index into rows[]) and saves.  The file is re-read first so an entry another
- * writer added is kept. */
+/* Flips row i (an index into ts_set.t[]) and saves.  tile_set_hide re-reads the file first so an
+ * entry another writer added is kept. */
 static CpPageResult toggle(Config *cfg, int i) {
     (void)cfg;
-    char *disk = hidden_apps_load(grid_list);
-    char *list = disk ? hidden_apps_with(disk, rows[i].stem, !hidden_apps_has(disk, rows[i].stem)) : NULL;
-    free(disk);
-    if (!list || hidden_apps_save(grid_list, list) != 0) {
+    if (tile_set_hide(&ts_set, i, !ts_set.t[i].hidden) != 0) {
         fprintf(stderr, "control_panel: %s save failed\n", grid_list);
-        free(list);
         cp_status("APPS SAVE FAILED", false);
         return CP_PAGE_REDRAW;
     }
-    free(hidden);
-    hidden = list;
     int keep = lv.cursor;
     build_vis();                                /* a row just hidden leaves a HIDE HIDDEN list */
     lv_sync(&lv);
@@ -211,30 +167,11 @@ static CpPageResult move_row(int dir) {
     row_armed = true;
     int c = lv.cursor, d = c + dir;
     if (c < 0 || c >= n_vis || d < 0 || d >= n_vis) return CP_PAGE_IDLE;
-    AppRow t = rows[vis[c]]; rows[vis[c]] = rows[vis[d]]; rows[vis[d]] = t;
-    char *disk = hidden_apps_load(order_file);
-    char *list = calloc(1, 1);
-    for (int i = 0; list && i < n_rows; i++) {
-        char *n = hidden_apps_with(list, rows[i].stem, true);
-        free(list);
-        list = n;
-    }
-    size_t pos = 0, n;
-    const char *s;
-    while (list && disk && hidden_apps__next(disk, &pos, &s, &n)) {
-        char stem[128];
-        if (n >= sizeof stem) continue;
-        memcpy(stem, s, n);
-        stem[n] = '\0';
-        char *g = hidden_apps_with(list, stem, true);   /* a duplicate is dropped */
-        if (g) { free(list); list = g; }
-    }
-    free(disk);
-    if (!list || hidden_apps_save(order_file, list) != 0) {
-        fprintf(stderr, "control_panel: %s save failed\n", order_file);
+    tile_set_swap(&ts_set, vis[c], vis[d]);
+    if (tile_set_save_order(&ts_set) != 0) {
+        fprintf(stderr, "control_panel: order save failed\n");
         cp_status("ORDER SAVE FAILED", false);
     }
-    free(list);
     lv_move_to(&lv, d);
     return CP_PAGE_REDRAW;
 }
@@ -244,12 +181,10 @@ static CpPageResult move_row(int dir) {
  * carried by that file. */
 static void apps_reset_defaults(Config *cfg) {
     hide_hidden = config_get_bool(cfg, HIDE_KEY, false);
-    if (hidden_apps_save(grid_list, "") != 0)
-        fprintf(stderr, "control_panel: cannot remove %s\n", grid_list);
-    if (hidden_apps_save(order_file, "") != 0)
-        fprintf(stderr, "control_panel: cannot remove %s\n", order_file);
-    free(hidden);
-    hidden = NULL;
+    if (!ts_ready) { tile_set_init(&ts_set, grid_list); ts_ready = true; }
+    if (tile_set_reset(&ts_set) != 0)
+        fprintf(stderr, "control_panel: cannot remove %s or its order list\n", grid_list);
+    tile_set_compose(&ts_set);
 }
 
 static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {

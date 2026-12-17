@@ -311,9 +311,11 @@ FWLIST="$PI_DIR/firmware.list"
 README="$PI_DIR/README.md"
 RULES="$REPO_DIR/device-files/provision-rules.conf"
 
-# inittab_ok ARCA PI: the Pi's inittab is the image's with ttyO1 on ttyS0, comments aside.
+# inittab_ok ARCA PI: the Pi's inittab is the image's with ttyO1 on ttyS0 and the ctrlaltdel line
+# on arca-ctrlaltdel (Ctrl+Alt+Del ends a Wine session on the Pi, else reboots), comments aside.
+# Only those two substitutions are expected; any other difference fails the diff.
 inittab_ok() {
-    diff <(grep -v '^#' "$1" | sed 's/ttyO1/ttyS0/g') <(grep -v '^#' "$2") > /dev/null \
+    diff <(grep -v '^#' "$1" | sed -e 's/ttyO1/ttyS0/g' -e 's|^::ctrlaltdel:/sbin/reboot$|::ctrlaltdel:/usr/sbin/arca-ctrlaltdel|') <(grep -v '^#' "$2") > /dev/null \
         && grep -q '^ttyS0::respawn:/sbin/getty ' "$2" && ! grep -q ttyO1 "$2"
 }
 inittab_ok "$ARCA_INITTAB" "$PI_INITTAB"; chk "E the Pi inittab is the image's with the getty on ttyS0"

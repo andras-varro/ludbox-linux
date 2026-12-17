@@ -51,6 +51,7 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <dirent.h>
+#include "../common/tile_set.h"
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -212,8 +213,9 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
 /* ════════════════════════════════════════════════════════════════════════ */
 
 
-/* An app that needs a touchscreen has no place on a unit without one. */
-static bool app_usable(const AppManifest *m, bool has_touch) {
+/* An app that needs a touchscreen has no place on a unit without one.  tile_set_scan applies the same
+ * rule; this copy stays because launcher_requires_test.c pins it. */
+__attribute__((unused)) static bool app_usable(const AppManifest *m, bool has_touch) {
     return has_touch || !m->needs_touch;
 }
 
@@ -228,100 +230,37 @@ static void free_icons(Launcher *l) {
     }
 }
 
-static bool app_before(const AppEntry *a, const AppEntry *b) {
-    if (a->m.pinned != b->m.pinned) {
-        return a->m.pinned;
-    }
-    return strcasecmp(a->m.name, b->m.name) < 0;
-}
+/* The grid's tiles (common/tile_set.h owns the rules: hide, fallback, order).  apps[] is the
+ * visible tiles in order, each with its icon; scanned on every call so a change made by a child
+ * shows when it exits. */
+static TileSet tiles;
 
 static int scan_apps(Launcher *l) {
     free_icons(l);
     l->app_count = 0;
 
-    DIR *dir = opendir(apps_dir);
-    if (!dir) {
+    tile_set_free(&tiles);
+    tile_set_init(&tiles, grid_list);
+    if (access(apps_dir, R_OK) != 0) {
         LOG_WARN(&l->logger, "Cannot open %s", apps_dir);
         l->total_pages = 1;
         return 0;
     }
+    tile_set_scan(&tiles, apps_dir, touch_present(&l->touch));
+    tile_set_compose(&tiles);
+    if (tiles.over > 0)
+        LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
 
-    /* The hidden-apps list (hidden_apps.h), the same on the home and in a folder: the
-     * tiles hidden with the tile menu or the Control Panel's Apps page.  Read on every
-     * scan, so a change made in a child shows when it exits (launch_app rescans) with
-     * no restart.  Pass 1 runs only when pass 0 left nothing to show: the hidden tiles
-     * whose manifest says keep=yes are shown anyway (grid_force_keep), the list
-     * untouched. */
-    char *hidden = hidden_apps_load(grid_list);
-    int over = 0;
-
-    for (int pass = 0; pass < 2; pass++) {
-    if (pass) {
-        if (l->app_count != 0) break;
-        rewinddir(dir);
-    }
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL) {
-        const char *name = ent->d_name;
-        int len = (int)strlen(name);
-        if (len < 5 || strcmp(name + len - 4, ".app") != 0) continue;
-
-        char stem[64];
-        if (!hidden_apps_stem(name, stem, sizeof stem)) {
-            stem[0] = '\0';
-            if (pass) continue;
-        } else if (!pass && hidden_apps_has(hidden, stem)) {
-            LOG_INFO(&l->logger, "Hidden (hidden-apps list): %s", stem);
-            continue;
-        }
-        if (l->app_count == MAX_APPS) {
-            over++;
-            continue;
-        }
-
-        char path[512];
-        snprintf(path, sizeof(path), "%s/%s", apps_dir, name);
-
+    for (int i = 0; i < tiles.n && l->app_count < MAX_APPS; i++) {
+        if (!tile_set_visible(&tiles, i)) continue;
         AppEntry app;
         memset(&app, 0, sizeof app);
-        if (app_manifest_load(path, &app.m) == 0) {
-            if (pass && !grid_force_keep(hidden, 0, app.m.keep, stem)) continue;
-            if (!app_usable(&app.m, touch_present(&l->touch))) {
-                LOG_INFO(&l->logger, "Hidden (needs touch): %s", app.m.name);
-                continue;
-            }
-            app.icon_pixels = icon_grid_load_icon(app.m.icon_path);
-            app.icon_color = icon_grid_letter_color(app.m.name);
-            snprintf(app.stem, sizeof app.stem, "%s", stem);
-            l->apps[l->app_count++] = app;
-            LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.m.name, app.m.exec_path);
-        } else {
-            LOG_WARN(&l->logger, "Skipped: %s", path);
-        }
-    }
-    }   /* pass */
-    closedir(dir);
-    free(hidden);
-    if (over > 0) {
-        LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", over, apps_dir, MAX_APPS);
-    }
-
-    /* Pinned tiles first, then by display name (the default order) */
-    for (int i = 0; i < l->app_count - 1; i++)
-        for (int j = i + 1; j < l->app_count; j++)
-            if (app_before(&l->apps[j], &l->apps[i])) {
-                AppEntry tmp = l->apps[i];
-                l->apps[i]  = l->apps[j];
-                l->apps[j]  = tmp;
-            }
-
-    /* The grid's order list (hidden_apps.h app_order_*) puts the tiles it names first. */
-    char order_path[512];
-    if (app_order_path(grid_list, order_path, sizeof order_path)) {
-        char *order = hidden_apps_load(order_path);
-        if (order) app_order_sort(l->apps, (size_t)l->app_count, sizeof l->apps[0],
-                                  offsetof(AppEntry, stem), order);
-        free(order);
+        app.m = tiles.t[i].m;
+        snprintf(app.stem, sizeof app.stem, "%s", tiles.t[i].stem);
+        app.icon_pixels = icon_grid_load_icon(app.m.icon_path);
+        app.icon_color = icon_grid_letter_color(app.m.name);
+        l->apps[l->app_count++] = app;
+        LOG_INFO(&l->logger, "Loaded: %-16s -> %s", app.m.name, app.m.exec_path);
     }
 
     l->total_pages = icon_grid_pages(&grid, l->app_count);
@@ -481,37 +420,42 @@ static void leave_home(void) {
 
 /* The tile menu, one for the home and every folder: START, HIDE (grid_menu.h says when),
  * SHOW/HIDE... and CANCEL; the action of a button is looked up. */
-static bool tile_hideable(const Launcher *l, int idx) {
-    return grid_menu_can_hide(l->app_count, l->apps[idx].stem[0] != '\0',
-                              l->apps[idx].m.pinned, folder_title == NULL);
-}
-
 /* The tile menu on tile idx, focus on CANCEL; false when idx is no tile. */
 static bool open_hide_dialog(Launcher *l, int idx) {
     if (idx < 0 || idx >= l->app_count) {
         return false;
     }
-    bool can_hide = tile_hideable(l, idx);
     char title[24];   /* the app's name is the title; the dialog's title row fits about 20 characters */
     snprintf(title, sizeof title, "%.20s", l->apps[idx].m.name);
-    bool can_move = l->app_count > 1;
-    modal_dialog_init(&hide_dialog, title, "", 3 + (can_hide ? 1 : 0) + (can_move ? 1 : 0));
+    TileAct acts[5];
+    int n = tile_set_menu(&tiles, tile_set_visible_at(&tiles, idx), acts);
+    modal_dialog_init(&hide_dialog, title, "", n);
     int b = 0;
-    hide_action[b] = HD_START;
-    modal_dialog_set_button(&hide_dialog, b++, "START", BTN_COLOR_PRIMARY, COLOR_WHITE);
-    if (can_hide) {
-        hide_action[b] = HD_HIDE;
-        modal_dialog_set_button(&hide_dialog, b++, "HIDE THIS", BTN_COLOR_INFO, COLOR_WHITE);
+    for (int k = 0; k < n; k++, b++) {
+        switch (acts[k]) {
+        case TILE_ACT_START:
+            hide_action[b] = HD_START;
+            modal_dialog_set_button(&hide_dialog, b, "START", BTN_COLOR_PRIMARY, COLOR_WHITE);
+            break;
+        case TILE_ACT_HIDE:
+            hide_action[b] = HD_HIDE;
+            modal_dialog_set_button(&hide_dialog, b, "HIDE THIS", BTN_COLOR_INFO, COLOR_WHITE);
+            break;
+        case TILE_ACT_MOVE:
+            hide_action[b] = HD_MOVE;
+            modal_dialog_set_button(&hide_dialog, b, "MOVE", BTN_COLOR_INFO, COLOR_WHITE);
+            break;
+        case TILE_ACT_APPS:
+            hide_action[b] = HD_APPS;
+            modal_dialog_set_button(&hide_dialog, b, "SHOW/HIDE...", BTN_COLOR_INFO, COLOR_WHITE);
+            break;
+        default:
+            hide_action[b] = HD_CANCEL;
+            modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
+            break;
+        }
     }
-    if (can_move) {
-        hide_action[b] = HD_MOVE;
-        modal_dialog_set_button(&hide_dialog, b++, "MOVE", BTN_COLOR_INFO, COLOR_WHITE);
-    }
-    hide_action[b] = HD_APPS;
-    modal_dialog_set_button(&hide_dialog, b++, "SHOW/HIDE...", BTN_COLOR_INFO, COLOR_WHITE);
-    hide_action[b] = HD_CANCEL;
-    modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
-    modal_dialog_set_focus(&hide_dialog, b);
+    modal_dialog_set_focus(&hide_dialog, n - 1);
     hide_tile = idx;
     hide_press = -1;
     modal_dialog_show(&hide_dialog);
@@ -929,14 +873,9 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             launch_app(l, &cp, extra, fb_dev, touch_dev);
         }
     } else {
-        const char *stem = l->apps[hide_tile].stem;
-        char *list = hidden_apps_load(grid_list);
-        char *next = list ? hidden_apps_with(list, stem, true) : NULL;
-        int rc = next ? hidden_apps_save(grid_list, next) : -1;
-        free(next);
-        free(list);
-        LOG_INFO(&l->logger, "Hid tile: %s", stem);
-        if (rc != 0) {
+        int si = tile_set_visible_at(&tiles, hide_tile);
+        LOG_INFO(&l->logger, "Hid tile: %s", l->apps[hide_tile].stem);
+        if (tile_set_hide(&tiles, si, true) != 0) {
             LOG_ERROR(&l->logger, "could not write %s", grid_list);
         }
         scan_apps(l);
@@ -977,21 +916,14 @@ static void handle_hide_dialog(Launcher *l, const TouchState *ts, const char *fb
  * tap on the moved tile, Esc or B end it and write the whole order (app_order_*, temp + rename). */
 static void end_move_mode(Launcher *l) {
     move_tile = -1;
-    char order_path[512];
-    if (!app_order_path(grid_list, order_path, sizeof order_path)) return;
-    char *old = hidden_apps_load(order_path);
-    char *text = app_order_text(l->apps, (size_t)l->app_count, sizeof l->apps[0],
-                                offsetof(AppEntry, stem), old);
-    if (!text || hidden_apps_save(order_path, text) != 0)
-        LOG_ERROR(&l->logger, "could not write %s", order_path);
-    free(text);
-    free(old);
+    if (tile_set_save_order(&tiles) != 0)
+        LOG_ERROR(&l->logger, "could not write the order list beside %s", grid_list);
     l->needs_redraw = true;
 }
 
 static void move_tile_to(Launcher *l, int to) {
-    if (!app_order_move(l->apps, (size_t)l->app_count, sizeof l->apps[0], (size_t)move_tile, (size_t)to))
-        return;
+    if (!tile_set_move_visible(&tiles, move_tile, to)) return;
+    app_order_move(l->apps, (size_t)l->app_count, sizeof l->apps[0], (size_t)move_tile, (size_t)to);
     move_tile = to;
     icon_grid_focus_land(&grid, &l->focus, &l->current_page, to);
     l->focus.shown = true;
