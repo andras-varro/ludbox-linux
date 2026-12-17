@@ -297,26 +297,55 @@ static void add_import(const char *dir, const char *label) {
     n_imp++;
 }
 
-static void scan_imports(void) {
-    n_imp = 0;
+/* The one listing of mounted sticks: /media/usb*, calling fn(root, name) for each. */
+static void each_usb_root(void (*fn)(const char *root, const char *name)) {
     DIR *m = opendir("/media");
     struct dirent *e;
     while (m && (e = readdir(m))) {
         if (strncmp(e->d_name, "usb", 3) != 0) continue;
         char root[272];
         snprintf(root, sizeof root, "/media/%s", e->d_name);
-        add_import(root, e->d_name);
-        DIR *d = opendir(root);
-        struct dirent *f;
-        while (d && (f = readdir(d))) {
-            if (f->d_name[0] == '.' || strlen(root) + strlen(f->d_name) + 2 > sizeof imp_path[0]) continue;
-            char sub[544];
-            snprintf(sub, sizeof sub, "%s/%s", root, f->d_name);
-            add_import(sub, f->d_name);
-        }
-        if (d) closedir(d);
+        fn(root, e->d_name);
     }
     if (m) closedir(m);
+}
+
+static void scan_root(const char *root, const char *name) {
+    add_import(root, name);
+    DIR *d = opendir(root);
+    struct dirent *f;
+    while (d && (f = readdir(d))) {
+        if (f->d_name[0] == '.' || strlen(root) + strlen(f->d_name) + 2 > sizeof imp_path[0]) continue;
+        char sub[544];
+        snprintf(sub, sizeof sub, "%s/%s", root, f->d_name);
+        add_import(sub, f->d_name);
+    }
+    if (d) closedir(d);
+}
+
+static void scan_imports(void) {
+    n_imp = 0;
+    each_usb_root(scan_root);
+}
+
+/* A stick that holds the Wine Cellar asset with both signatures: its root, else "". */
+static char stick_dir[272];
+
+static void find_asset(const char *root, const char *name) {
+    (void)name;
+    if (stick_dir[0]) return;
+    DIR *d = opendir(root);
+    struct dirent *f;
+    while (d && (f = readdir(d))) {
+        char a[560], s1[570], s2[570];
+        struct stat sb;
+        if (!wl_is_stick_asset(f->d_name)) continue;
+        snprintf(a, sizeof a, "%s/%s", root, f->d_name);
+        snprintf(s1, sizeof s1, "%s.sig", a);
+        snprintf(s2, sizeof s2, "%s.sig2", a);
+        if (stat(a, &sb) == 0 && stat(s1, &sb) == 0 && stat(s2, &sb) == 0) { snprintf(stick_dir, sizeof stick_dir, "%s", root); break; }
+    }
+    if (d) closedir(d);
 }
 
 /* ---- buttons ---- */
@@ -522,7 +551,12 @@ static void winlab_draw(Framebuffer *fb) {
 
 /* ---- actions ---- */
 static void start_action(const char *verb) {
-    char *argv[] = { (char *)UPDATE_CLI, (char *)"component", (char *)"start", (char *)verb, (char *)"winlab", NULL };
+    char *argv[8] = { (char *)UPDATE_CLI, (char *)"component", (char *)"start", (char *)verb, (char *)"winlab", NULL };
+    stick_dir[0] = '\0';
+    if (strcmp(verb, "install") == 0) {      /* a stick that holds the signed asset beats the network */
+        each_usb_root(find_asset);
+        if (stick_dir[0]) { argv[5] = (char *)"--from"; argv[6] = stick_dir; argv[7] = NULL; }
+    }
     int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
     if (rc != 0) cp_status(rc == 4 ? "ALREADY RUNNING" : "COULD NOT START", false);
     poll_now = true;

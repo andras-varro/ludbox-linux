@@ -88,6 +88,10 @@ bool wl_name_valid(const char *name);
  * "" when nothing is left. */
 void wl_name_clean(const char *in, char *out, size_t n);
 
+/* A file name that is the Wine Cellar asset on a stick: "<stem>-winlab-rpi4.tar.gz"
+ * with a non-empty stem (its .sig and .sig2 are checked by the caller). */
+bool wl_is_stick_asset(const char *name);
+
 /* Text after "arca-winlab: " on the LAST such line (CR/newline cut); false
  * and "" when none.  Wine's own output around it is ignored. */
 bool wl_last_message(const char *text, char *out, size_t n);

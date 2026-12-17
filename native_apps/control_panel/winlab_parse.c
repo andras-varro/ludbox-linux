@@ -190,3 +190,9 @@ void wl_format_mb(long kb, char *out, size_t n) {
     long mb = kb > 0 ? (kb + 1023) / 1024 : 0;
     snprintf(out, n, "%ld MB", mb);
 }
+
+bool wl_is_stick_asset(const char *name) {
+    static const char suffix[] = "-winlab-rpi4.tar.gz";
+    size_t n = name ? strlen(name) : 0, s = sizeof suffix - 1;
+    return n > s && strcmp(name + n - s, suffix) == 0;
+}

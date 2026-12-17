@@ -146,6 +146,10 @@ int main(void) {
     for (int i = WL_UNKNOWN; i <= WL_FAILED; i++)    /* the page is locked exactly while the run is active */
         CHECK((wl_dialog_for((WlState)i, false) != WL_DLG_NONE) == wl_state_active((WlState)i));
 
+    CHECK(wl_is_stick_asset("ludbox-update-winlab-rpi4.tar.gz"));
+    CHECK(!wl_is_stick_asset("ludbox-update-winlab-rpi4.tar.gz.sig") && !wl_is_stick_asset("-winlab-rpi4.tar.gz"));
+    CHECK(!wl_is_stick_asset("ludbox-update-winlab-rpi4.id") && !wl_is_stick_asset("ludbox-update-rpi4.tar.gz") && !wl_is_stick_asset(NULL));
+
     printf("%d checks, %d failed\n", total, fails);
     return fails ? 1 : 0;
 }

@@ -731,8 +731,39 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
     int n = focus_collect(state, r, &ctx, &n_tiles);
     bool fire = false;
     bool new_view = ctx != focus_ctx;
+    /* A page's modal borrows focus_idx for its own CANCEL: remember the page's
+     * focus when the modal comes up and give it back when it goes, so the ring
+     * is where it was (and not on BACK) after CANCEL. */
+    static const void *lock_page;
+    static int         lock_saved_idx;
+    static bool        lock_saved_shown;
+    static int         lock_saved_n;
+    static UiRect      lock_saved_rect;
+    if (new_view && ctx == &page_lock_ctx && focus_ctx == state->page) {
+        lock_page = state->page; lock_saved_idx = focus_idx; lock_saved_shown = focus_shown;
+        lock_saved_n = focus_n; lock_saved_rect = focus_rect;
+    }
+    /* Back on the page: the page may still be re-laying out for a few frames
+     * (the buttons come back once its status is read), so wait for the saved
+     * widget count before handing the focus back. */
+    static int lock_wait;
+    if (new_view && focus_ctx == &page_lock_ctx && ctx == state->page && lock_page == state->page) lock_wait = 60;
     focus_ctx = ctx;
-
+    if (lock_wait > 0 && ctx == state->page && lock_page == state->page) {
+        lock_wait--;
+        new_view = false;
+        if (n == lock_saved_n && lock_saved_idx < n) {
+            lock_page = NULL; lock_wait = 0;
+            focus_idx = lock_saved_idx;
+            focus_shown = lock_saved_shown;
+            focus_rect = lock_saved_rect;
+            focus_n = n;
+        } else {
+            focus_idx = -1;
+            focus_n = n;
+        }
+        if (lock_wait == 0) lock_page = NULL;
+    }
     if (ctx == &home_grid) {
         /* The launcher's model: it keeps the selection across a visit to a
          * page (handle_home_input lands it on the tile used), re-anchors it

@@ -77,15 +77,9 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
 
-### F175. Wine Cellar: finish what was built but not exercised — open, 2026-12-09
+### F175. Wine Cellar: two things still unexercised — open, 2026-12-09
 
-The component installs and runs on a Pi 400; these were written but **not verified** and are not done until each is. (1) The Control
-Panel page cannot install from a USB stick: `arca-update component ... winlab --from DIR` takes a directory, the page passes none.
-(2) The bottles backup was measured on the same unit (export 571 MB in 17 s, bottle moved away,
-import, the game ran again, its drive links re-made at start), not across a re-flash. (3) IMPORT was measured through `arca-winlab bottle
-import` (what the page's job runs) from a folder under `/media`, not by tapping the page with a real stick. (4) The install's download dialog (MB progress, CANCEL, page locked) was not watched on the panel: the download and install through the
-page's own CLI call (`arca-update component start install winlab`) was measured on a Pi 400 on 2026-12-16 (a signed `ludbox-update-winlab-rpi4` asset is published since v3.4.0; status ended `installed=yes`, `done`), the dialog is host-tested (`arca_update_component_test.sh`, `winlab_parse_test.c`).
-**Done when** each is run on a unit and the result is recorded in the commit message.
+The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Not yet run: (1) a restored bottle's game starting after the import; (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
 
 ### B106. Wine Cellar: a Windows program can rewrite the update config and the signing public keys — open, measured 2026-12-17 on the Pi 400
 
