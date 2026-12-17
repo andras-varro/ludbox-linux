@@ -45,7 +45,7 @@ SRCS = vnc_client.c \
 OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
 # Compiler flags
-CFLAGS = -O2 \
+CFLAGS = -O2 -MMD -MP \
          -ffunction-sections \
          -march=armv7-a \
          -mfpu=neon \
@@ -119,7 +119,7 @@ deploy: $(TARGET)
 # Clean build artifacts
 clean:
 	@echo "Cleaning..."
-	@rm -rf $(BUILD_DIR)
+	@rm -rf $(BUILD_DIR) native_apps
 	@rm -f $(TARGET) $(TARGET_STRIPPED)
 	@echo "Clean complete"
 
@@ -150,3 +150,8 @@ help:
 	@echo "Environment Variables:"
 	@echo "  CROSS_COMPILE - Toolchain prefix (default: arm-linux-gnueabihf-)"
 	@echo "  DEVICE_IP     - Arca IP address for deployment"
+
+# Header dependencies: the common/ objects land in ./native_apps/common (BUILD_DIR/../native_apps),
+# outside BUILD_DIR, and without these a header change (a Config or Framebuffer struct) left stale
+# objects that "make clean" did not remove, mixing two layouts in one binary.
+-include $(OBJS:.o=.d)

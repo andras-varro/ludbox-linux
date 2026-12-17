@@ -1,6 +1,7 @@
 # Build artifacts
 build/
 *.o
+*.d
 *.a
 *.so
 vnc_client
