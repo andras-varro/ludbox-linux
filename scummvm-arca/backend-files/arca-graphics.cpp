@@ -373,6 +373,7 @@ void ArcaGraphicsManager::copyRectToScreen(const void *buf, int pitch, int x, in
 	}
 
 	copyRectToSurface(_gameSurface, buf, pitch, x, y, w, h, _screenFormat);
+	_gameHeld = false;
 	_screenDirty = true;
 }
 
@@ -381,6 +382,7 @@ Graphics::Surface *ArcaGraphicsManager::lockScreen() {
 }
 
 void ArcaGraphicsManager::unlockScreen() {
+	_gameHeld = false;
 	_screenDirty = true;
 }
 
@@ -409,6 +411,7 @@ void ArcaGraphicsManager::fillScreen(uint32 col) {
 		}
 	}
 
+	_gameHeld = false;
 	_screenDirty = true;
 }
 
@@ -439,6 +442,7 @@ void ArcaGraphicsManager::fillScreen(const Common::Rect &r, uint32 col) {
 		}
 	}
 
+	_gameHeld = false;
 	_screenDirty = true;
 }
 
@@ -689,6 +693,9 @@ void ArcaGraphicsManager::updateScreen() {
 		return;
 	}
 
+	if (_gameHeld && !_overlayVisible)
+		return;   // keep the last frame on the panel (see _gameHeld)
+
 	// Fix 2: Restructured update loop.  The cursor moves independently of
 	// game content, so we must never skip drawCursor() or fb_swap().
 	// We still rate-limit to ~30 fps, but check whether the cursor moved
@@ -810,12 +817,14 @@ void ArcaGraphicsManager::clearFocusRectangle() {
 // Overlay methods
 void ArcaGraphicsManager::showOverlay(bool inGUI) {
 	_overlayVisible = true;
+	_gameHeld = false;
 	_overlayDirty = true;      // first frame with the overlay up must composite
 }
 
 void ArcaGraphicsManager::hideOverlay() {
 	_overlayVisible = false;
 	_screenDirty = true;
+	_gameHeld = true;
 }
 
 bool ArcaGraphicsManager::isOverlayVisible() const {

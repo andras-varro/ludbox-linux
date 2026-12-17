@@ -102,6 +102,11 @@ private:
 	Graphics::PixelFormat _screenFormat;
 	Graphics::Surface _gameSurface;
 	bool _screenDirty;
+	// The overlay was hidden and the game surface has not been written since: it still holds
+	// black (the launcher quitting, or a game that has not drawn yet). Presenting it would
+	// replace the last frame on the panel with black, so updateScreen() keeps that frame
+	// until the game writes something or the overlay comes back.
+	bool _gameHeld = false;
 
 	// The framebuffer's LOGICAL size — the visible rectangle inside the bezel.
 	// fb_init() sizes it and fb_swap() places it on the panel, so everything

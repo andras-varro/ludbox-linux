@@ -1349,8 +1349,13 @@ int main(int argc, char *argv[]) {
     logger_close(&launcher.logger);
     free_icons(&launcher);
     top_marks_close(&launcher.bar);
-    fb_clear(&launcher.fb, COLOR_BLACK);
-    fb_swap(&launcher.fb);
+    /* The home's exit is a shutdown or a restart, so it blanks the panel. A folder's exit hands the
+     * screen back to the home launcher that started it, which draws next: blanking here would show
+     * a black screen between the two. */
+    if (!folder_title) {
+        fb_clear(&launcher.fb, COLOR_BLACK);
+        fb_swap(&launcher.fb);
+    }
     gamepad_close(&launcher.gamepad);
     touch_close(&launcher.touch);
     fb_close(&launcher.fb);
