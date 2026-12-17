@@ -2506,8 +2506,6 @@ int main(int argc, char *argv[]) {
     hw_leds_off();
     hw_set_backlight(100);
     audio_close(&audio);
-    fb_clear(&fb, COLOR_BLACK);
-    fb_swap(&fb);
     fb_close(&fb);
 
     printf("Brick Breaker ended.\n");

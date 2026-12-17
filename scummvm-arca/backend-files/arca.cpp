@@ -319,8 +319,9 @@ void OSystem_Arca::getTimeAndDate(TimeDate &td, bool skipRecord) const {
 
 void OSystem_Arca::quit() {
 	// Restore framebuffer to 32bpp before exiting so the app launcher (or any
-	// respawned app) finds a clean 32bpp framebuffer.  closeFramebuffer() blanks
-	// the screen, unmaps the fb, and calls fb_set_bpp("/dev/fb0", 32).
+	// respawned app) finds a clean 32bpp framebuffer.  closeFramebuffer() leaves
+	// the last frame up, unmaps the fb, and calls fb_set_bpp("/dev/fb0", 32), which
+	// re-draws that frame in 32bpp.
 	//
 	// The exit(0) is deliberate and is NOT what made leaving a game terminate
 	// ScummVM — do not replace it with a _quit flag.  OSystem_SDL::quit() does

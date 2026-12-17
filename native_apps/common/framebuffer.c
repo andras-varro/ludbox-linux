@@ -389,6 +389,32 @@ static void fb_black_panel(Framebuffer *fb) {
         memset(fb->buffer, 0, fb->screen_size);
 }
 
+void fb_black_surround(Framebuffer *fb) {
+    if (fb->buffer == MAP_FAILED || fb->buffer == NULL) return;
+    if (fb->sw_rotate || fb->rotation != ROT_0) {
+        fb_black_panel(fb);
+        return;
+    }
+    uint8_t *base = (uint8_t *)fb->buffer;
+    size_t line = fb->line_length;
+    size_t bpp = fb->bytes_per_pixel;
+    int rows = (int)fb->phys_height;
+    int top = fb->view_y;
+    int bottom = fb->view_y + (int)fb->height;
+    if (top < 0) top = 0;
+    if (bottom > rows) bottom = rows;
+    if (top > 0) memset(base, 0, line * (size_t)top);
+    if (bottom < rows) memset(base + line * (size_t)bottom, 0, line * (size_t)(rows - bottom));
+    size_t left_bytes = (size_t)(fb->view_x > 0 ? fb->view_x : 0) * bpp;
+    size_t right_start = (size_t)(fb->view_x + (int)fb->width) * bpp;
+    size_t row_bytes = (size_t)fb->phys_width * bpp;
+    for (int y = top; y < bottom; y++) {
+        uint8_t *row = base + line * (size_t)y;
+        if (left_bytes) memset(row, 0, left_bytes);
+        if (right_start < row_bytes) memset(row + right_start, 0, row_bytes - right_start);
+    }
+}
+
 int fb_set_bezel(Framebuffer *fb, int top, int bottom, int left, int right) {
     int old_t = screen_bezel_top,  old_b = screen_bezel_bottom;
     int old_l = screen_bezel_left, old_r = screen_bezel_right;
@@ -426,12 +452,39 @@ int fb_set_bezel(Framebuffer *fb, int top, int bottom, int left, int right) {
         fb->back_buffer_size = new_size;
     }
     memset(fb->back_buffer, 0, fb->back_buffer_size);
-    fb_black_panel(fb);
+    // Bands only: the rectangle inside keeps the frame on screen until the caller presents.
+    fb_black_surround(fb);
     return 0;
 }
 
 bool fb_is_portrait_mode(void) {
     return rotation_is_tall(rotation_from_degrees(config_rotation_stored()));
+}
+
+// A bpp change reinterprets whatever the panel memory holds: 32bpp pixels read as 16bpp
+// (or the reverse) are garbage. fb_set_bpp() therefore carries the frame on screen across
+// the change, so the last frame of the previous app stays visible until the next draws.
+static void fb_convert_rows(const uint8_t *src, size_t sstride, int sbpp,
+                            uint8_t *dst, size_t dstride, int dbpp, int w, int h) {
+    for (int y = 0; y < h; y++) {
+        const uint8_t *s = src + sstride * (size_t)y;
+        uint8_t *d = dst + dstride * (size_t)y;
+        for (int x = 0; x < w; x++) {
+            uint32_t r, g, b;
+            if (sbpp == 32) {
+                uint32_t v = ((const uint32_t *)s)[x];
+                r = (v >> 16) & 0xFF; g = (v >> 8) & 0xFF; b = v & 0xFF;
+            } else {
+                uint16_t v = ((const uint16_t *)s)[x];
+                r = (v >> 8) & 0xF8; g = (v >> 3) & 0xFC; b = (v << 3) & 0xF8;
+                r |= r >> 5; g |= g >> 6; b |= b >> 5;
+            }
+            if (dbpp == 32)
+                ((uint32_t *)d)[x] = (r << 16) | (g << 8) | b;
+            else
+                ((uint16_t *)d)[x] = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        }
+    }
 }
 
 int fb_set_bpp(const char *device, int bpp) {
@@ -444,6 +497,22 @@ int fb_set_bpp(const char *device, int bpp) {
         return -1;
     }
 
+    // Snapshot the visible frame in its old format, to be re-drawn in the new one.
+    uint8_t *snap = NULL;
+    size_t snap_stride = 0;
+    int old_bpp = (int)vinfo.bits_per_pixel, old_w = (int)vinfo.xres, old_h = (int)vinfo.yres;
+    struct fb_fix_screeninfo fix;
+    if (old_bpp != bpp && (old_bpp == 16 || old_bpp == 32) && (bpp == 16 || bpp == 32) &&
+        ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0) {
+        size_t len = (size_t)fix.line_length * (size_t)old_h;
+        void *m = mmap(0, len, PROT_READ, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            snap = (uint8_t *)malloc(len);
+            if (snap != NULL) { memcpy(snap, m, len); snap_stride = fix.line_length; }
+            munmap(m, len);
+        }
+    }
+
     vinfo.bits_per_pixel = bpp;
     // rpi4: the same PUT also heals a size a crashed native-mode app left behind
     // (fb_init does it too; this one runs first in ScummVM and VNC).
@@ -453,6 +522,18 @@ int fb_set_bpp(const char *device, int bpp) {
         vinfo.xoffset = vinfo.yoffset = 0;
     }
     int ret = ioctl(fd, FBIOPUT_VSCREENINFO, &vinfo);
+    if (ret == 0 && snap != NULL && ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 &&
+        (int)vinfo.bits_per_pixel == bpp && ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0) {
+        size_t len = (size_t)fix.line_length * (size_t)vinfo.yres;
+        void *m = mmap(0, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            int w = old_w < (int)vinfo.xres ? old_w : (int)vinfo.xres;
+            int h = old_h < (int)vinfo.yres ? old_h : (int)vinfo.yres;
+            fb_convert_rows(snap, snap_stride, old_bpp, (uint8_t *)m, fix.line_length, bpp, w, h);
+            munmap(m, len);
+        }
+    }
+    free(snap);
     close(fd);
     return ret;
 }
@@ -642,8 +723,9 @@ static int fb_surface_setup(Framebuffer *fb, const struct fb_var_screeninfo *vin
     fb->draw_offset_x = 0;
     fb->draw_offset_y = 0;
 
-    // Black the whole panel once: clears the bezel bands and any leftovers.
-    fb_black_panel(fb);
+    // Black the bezel bands only: the logical rectangle keeps the previous app's last
+    // frame until this process presents its own, so a switch is not a black flash.
+    fb_black_surround(fb);
 
     LIB_LOG(fb_note, "Framebuffer initialized: %dx%d logical at (%d,%d) on a %dx%d panel%s, %d bpp",
            fb->width, fb->height, fb->view_x, fb->view_y, panel_w, panel_h,

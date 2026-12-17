@@ -1991,8 +1991,6 @@ int main(int argc, char *argv[]) {
     audio_close(&audio);
     gamepad_close(&gamepad);
     touch_close(&touch);
-    fb_clear(&fb, COLOR_BLACK);
-    fb_swap(&fb);
     fb_close(&fb);
 
     printf("SameGame ended. Final score: %d\n", game.score);

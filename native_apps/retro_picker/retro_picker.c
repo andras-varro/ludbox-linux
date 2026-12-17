@@ -1332,8 +1332,6 @@ int main(int argc, char **argv)
     hw_leds_off();
     hw_reload_config();
     hw_set_backlight(100);
-    fb_clear(&dev.fb, COLOR_BLACK);
-    fb_swap(&dev.fb);
     dev_close(&dev);
     return 0;
 }

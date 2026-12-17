@@ -539,8 +539,6 @@ int main(int argc, char *argv[])
     jf_ui_free(&ui);
     jf_login_wipe(&app.login);
     hw_leds_off();
-    fb_clear(&fb, COLOR_BLACK);
-    fb_swap(&fb);
     avrcp_player_close(avrcp);
     gamepad_close(&gp);
     touch_close(&touch);

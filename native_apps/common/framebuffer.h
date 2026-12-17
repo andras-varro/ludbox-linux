@@ -329,6 +329,13 @@ void fb_present_indexed(Framebuffer *fb, const uint8_t *src, int sw, int sh,
 // Clear screen with color
 void fb_clear(Framebuffer *fb, uint32_t color);
 
+// Paint black only what is OUTSIDE the logical surface (the bezel bands), leaving the
+// logical rectangle as the previous app left it. fb_init uses this so that the last
+// frame stays on the panel until the new process presents its first one; a full
+// black panel there showed as a black flash on every switch between apps. A rotated
+// surface (VRFB or software) has no simple band geometry and is blacked whole.
+void fb_black_surround(Framebuffer *fb);
+
 // Set draw offset — applied automatically to all drawing primitives
 void fb_set_draw_offset(Framebuffer *fb, int dx, int dy);
 

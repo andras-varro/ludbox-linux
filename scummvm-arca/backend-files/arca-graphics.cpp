@@ -115,7 +115,8 @@ void ArcaGraphicsManager::initFramebuffer() {
 
 void ArcaGraphicsManager::closeFramebuffer() {
 	if (_fbInitialized && _fb) {
-		blankScreen();
+		// No blanking here: the last frame stays on the panel until the next app draws,
+		// so leaving a game is not a black flash (fb_set_bpp below re-draws it in 32bpp).
 		fb_close(_fb);
 		free(_fb);
 		_fb = nullptr;
@@ -123,14 +124,6 @@ void ArcaGraphicsManager::closeFramebuffer() {
 		// (O8) Restore 32bpp for native games / game selector
 		fb_set_bpp("/dev/fb0", 32);
 	}
-}
-
-void ArcaGraphicsManager::blankScreen() {
-	if (!_fbInitialized || !_fb)
-		return;
-	// memset works at any bpp (fb_clear assumes uint32 per pixel)
-	memset(_fb->back_buffer, 0, _fb->back_buffer_size);
-	fb_swap(_fb);
 }
 
 void ArcaGraphicsManager::getSafeRect(int &x, int &y, int &w, int &h) const {

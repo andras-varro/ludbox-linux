@@ -873,8 +873,6 @@ int main(int argc, char *argv[])
     ring_silence();
     hw_blank_set_enabled(true);
     hw_set_backlight((uint8_t)g_max_bl);
-    fb_clear(&g_dev.fb, COLOR_BLACK);
-    fb_swap(&g_dev.fb);
     gamepad_close(&g_dev.gp);
     touch_close(&g_dev.touch);
     fb_close(&g_dev.fb);

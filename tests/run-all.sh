@@ -196,6 +196,7 @@ CTEST_ROWS=(
     "mon_graph_test|-I.|control_panel/mon_graph.c"
     "evdev_resync_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
     "fb_rotate_test|-O2 -I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c"
+    "framebuffer_surround_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "framebuffer_present_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "framebuffer_bpp_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "font_pixel_diff_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"

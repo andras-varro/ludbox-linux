@@ -953,8 +953,6 @@ int main(int argc, char *argv[]) {
     hw_set_backlight(100);
     gamepad_close(&gp);
     touch_close(&touch);
-    fb_clear(&fb, COLOR_BLACK);
-    fb_swap(&fb);
     fb_close(&fb);
     close(lock_fd);
     return g_exit_code;

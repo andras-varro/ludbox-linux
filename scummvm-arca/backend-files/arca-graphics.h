@@ -203,9 +203,6 @@ public:
 
 	// Framebuffer teardown (used on exit from OSystem_Arca::quit)
 	void closeFramebuffer();
-
-	// Blank screen (used on exit)
-	void blankScreen();
 };
 
 #endif

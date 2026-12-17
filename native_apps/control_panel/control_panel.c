@@ -1676,8 +1676,6 @@ int main(int argc, char *argv[]) {
     hw_leds_off();
     hw_reload_config();
     hw_set_backlight(100);
-    fb_clear(&fb, COLOR_BLACK);
-    fb_swap(&fb);
     top_marks_close(&bar);
     gamepad_close(&g_pad);
     touch_close(&touch);
