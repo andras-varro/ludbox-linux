@@ -127,15 +127,16 @@ Reported on a Pi 400: tap the Bluetooth mark in the top bar (it opens the Contro
 
 Reported on a Pi 400: opening the Backup page, also by accident, freezes the screen for 5-15 s, and BACK does not answer until the freeze ends. **Not measured.** Hypothesis (unverified): the page runs `arca-backup items` and a USB-stick probe synchronously on open, through `load_items()` → `run_engine()` → `cp_exec()` and `find_stick()` in `native_apps/control_panel/backup_page.c` (about lines 161-216), and `device-files/arca-backup` does the sizing. Not checked: whether the time is the item sizing, the stick probe or a mount. Fix direction: sizing on a helper thread or child process, showing "measuring…" with BACK live. **Done when** the cause is measured, and on a Pi 400 with a large library the page is interactive within one frame of opening and BACK works at once.
 
-### F180. Wine Cellar: a 32-bit setup's 16-bit stage and DOS programs through otvdm — open, operator decision 2026-12-15
+### F180. Wine Cellar: a 32-bit setup's 16-bit stage and the InstallShield 3 installer through otvdm — open, operator decision 2026-12-15
 
-16-bit (NE) programs run through otvdm and `windows_apps/winevdm-shim.c` (`windows_apps/README.md`, 16-bit programs). Two cases are not
+16-bit (NE) programs run through otvdm and `windows_apps/winevdm-shim.c` (`windows_apps/README.md`, 16-bit programs). Two installers are not
 taken to the end. A 32-bit setup whose Install button starts a 16-bit stage was driven to its Welcome page only: it needs its language DLL
 in `C:\windows\system32` (it starts itself again from `Temp` and deletes the DLLs it unpacked there) and the global Windows 98 version.
-And `winevdm-shim.c` starts `otvdm.exe` for DOS programs and `.com` files, which no test has run. Also open: the 16-bit InstallShield 3
-installer with our build past its licence dialog (it ran to its end with otvdm's prebuilt release).
-**Done when** the 32-bit setup's 16-bit stage runs in an install session (or the measurement that stops it is in `windows_apps/README.md`
-Findings), and a DOS program started by `wine <program>.exe` through the shim either runs or has its stopping measurement there.
+And the 16-bit InstallShield 3 installer with our build stops past its licence dialog (it ran to its end with otvdm's prebuilt release).
+DOS programs through the shim stop in otvdm's first-megabyte setup (README Findings). **Blocked 2026-12-17:** neither installer is on the
+Pi 400 any more (its data folder is empty); the operator has to put both back.
+**Done when** the 32-bit setup's 16-bit stage runs in an install session and the InstallShield 3 installer runs to its end with our build
+(or the measurement that stops each is in `windows_apps/README.md` Findings).
 
 ### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, 2026-12-15
 
