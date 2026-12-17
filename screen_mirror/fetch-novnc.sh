@@ -50,12 +50,16 @@ for name in _sendEncodings _handleRect _handleMouse _sendMouse _convertButtonMas
         exit 1
     fi
 done
-for name in _extendedPointerEventSupported _rfbConnectionState _viewOnly _mouseButtonMask _FBU _canvas _sock; do
+for name in _extendedPointerEventSupported _rfbConnectionState _viewOnly _mouseButtonMask _FBU _canvas _sock _display; do
     if ! grep -q "this\.${name}\b" "$WORK/x/core/rfb.js"; then
         echo "fetch-novnc: core/rfb.js has no $name, which relative-mouse.js reads" >&2
         exit 1
     fi
 done
+if ! grep -qE '^    get scale\(\)' "$WORK/x/core/display.js"; then
+    echo "fetch-novnc: core/display.js has no scale getter, which relative-mouse.js reads" >&2
+    exit 1
+fi
 if ! grep -qE '^    showStatus\(' "$WORK/x/app/ui.js"; then
     echo "fetch-novnc: app/ui.js has no showStatus, which relative-mouse.js calls" >&2
     exit 1

@@ -2,8 +2,8 @@
 //
 // A control-bar button locks the pointer to the canvas and asks the server for the RFB QEMU
 // Pointer Motion Change pseudo-encoding. Once the server confirms with its rectangle, the
-// movement of the locked pointer goes out as offsets from 0x7FFF; buttons and wheel keep
-// noVNC's handling. Esc leaves the lock and returns to absolute positions.
+// movement of the locked pointer, in framebuffer pixels, goes out as offsets from 0x7FFF;
+// buttons and wheel keep noVNC's handling. Esc leaves the lock and returns to absolute positions.
 //
 // fetch-novnc.sh copies this file to www/ and checks that every noVNC name used here exists.
 import RFB from "./core/rfb.js";
@@ -73,8 +73,14 @@ function sendRel(rfb, dx, dy, mask) {
 }
 
 function sendMotion(rfb, st, ev) {
-    st.rx += ev.movementX;
-    st.ry += ev.movementY;
+    // movementX/Y are page pixels; the viewer shows each framebuffer pixel `scale` page pixels wide.
+    const scale = rfb._display.scale;
+
+    if (!(scale > 0)) {
+        return;
+    }
+    st.rx += ev.movementX / scale;
+    st.ry += ev.movementY / scale;
     let dx = Math.trunc(st.rx);
     let dy = Math.trunc(st.ry);
 
