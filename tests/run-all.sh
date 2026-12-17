@@ -224,6 +224,7 @@ CTEST_ROWS=(
     "http_fetch_test|-I common -fsanitize=undefined|common/http_fetch.c common/http.c|-lssl -lcrypto"
     "input_config_test|-I common|common/input_scan.c"
     "input_scan_test|-I common|common/input_scan.c"
+    "bt_ping_test|-I common -Wl,--wrap=clock_gettime -Wl,--wrap=open|common/input_scan.c"
     "input_slots_test|-I common|common/input_slots.c"
     "retro_slots_test|-I common -I retro|common/input_slots.c"
     "retro_input_drop_test|-I common -I retro|common/input_scan.c common/input_slots.c common/input_nodes.c|-lpthread"

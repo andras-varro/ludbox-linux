@@ -46,6 +46,9 @@
 // Device classification and the /dev/input/event* walk are common/input_scan.c's.
 extern "C" {
 #include "input_scan.h"
+
+// The gamepad node is a Bluetooth pad (bt_ping, input_scan.h); set where it is adopted.
+static bool s_padBt = false;
 }
 
 // =========================================================================
@@ -225,6 +228,7 @@ void ArcaEventSource::scanInputDevices() {
 		int mouseSlot = -1;
 		if (nd.kind == INPUT_KIND_PAD) {
 			_gamepadFd = nd.fd;
+			s_padBt = bt_ping_fd_is_bt(nd.fd);
 			_gamepadLayout = nd.pad_layout;
 			loadGamepadAxisCalibration();
 			warning("Arca: Detected gamepad '%s' at %s", nd.name, nd.path);
@@ -612,6 +616,7 @@ bool ArcaEventSource::pollKeyboardFd(int slot, Common::Event &event) {
 	struct input_event ev;
 	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd[slot], &ev)) continue;
+		bt_ping_input(false);   // a keyboard event: a silent Bluetooth pad is reported from here
 		if (ev.type != EV_KEY) continue;
 
 		// value: 0=release, 1=press, 2=auto-repeat (ignored — ScummVM repeats internally)
@@ -734,6 +739,7 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 
 	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd, &ev)) continue;
+		bt_ping_input(false);   // a mouse event
 		if (ev.type == EV_REL) {
 			if (ev.code == REL_X) accumDx += ev.value;
 			else if (ev.code == REL_Y) accumDy += ev.value;
@@ -999,6 +1005,7 @@ bool ArcaEventSource::pollGamepad(Common::Event &event) {
 
 	while (read(_gamepadFd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd, &ev)) continue;
+		bt_ping_input(s_padBt);   // a pad event; a Bluetooth pad is what bt_ping watches
 		if (ev.type == EV_ABS) {
 			if (ev.code == _gamepadMap.stickXAxis)      _gamepadAxisX = ev.value;
 			else if (ev.code == _gamepadMap.stickYAxis)  _gamepadAxisY = ev.value;
@@ -1017,6 +1024,8 @@ bool ArcaEventSource::pollGamepad(Common::Event &event) {
 
 	if (errno == ENODEV || errno == EBADF) {
 		debug("Arca: gamepad disconnected");
+		if (s_padBt) bt_ping_pad_gone();
+		s_padBt = false;
 		close(_gamepadFd);
 		_gamepadFd = -1;
 		_gamepadLayout = INPUT_PAD_NATIVE;
@@ -1224,6 +1233,7 @@ bool ArcaEventSource::pollTouch(Common::Event &event) {
 	// Poll touch input (non-blocking)
 	touch_poll(_touchInput);
 	TouchState state = touch_get_state(_touchInput);
+	if (state.held || state.pressed) bt_ping_input(false);   // touch is another device
 
 	// A second finger cancels a tap that has not sent its button down yet; a held
 	// button is released by the normal path (the reader now shows no touch).

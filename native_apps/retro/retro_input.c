@@ -22,6 +22,7 @@
 #define MAXN 32   /* every /dev/input node input_scan visits (INPUT_SCAN_MAX_NODES) */
 static InputNode nodes[MAXN]; static int nn;
 static int pad_of[MAXN];                 /* node -> pad port; keyboards -1, mice -3, a pad past the served ports -2 */
+static bool nbt[MAXN];                   /* node -> a Bluetooth pad (bt_ping), shifted with pad_of on a drop */
 static int kport[MAXN];                  /* keyboard node -> the port its keys-as-pad bits go to, -1 none */
 static InputSlotTable slots;             /* the Input page's P1..P4 (slot_p1..p4), the port numbers; loaded at open */
 static bool slots_on, assigned_computer; /* pins loaded; the in_computer the ports were assigned under */
@@ -112,6 +113,7 @@ static void scan_adopt(int old)
 {
     for (int i = old; i < nn; i++) {
         pad_of[i] = nodes[i].kind == INPUT_KIND_MOUSE && !nodes[i].keys ? -3 : -1;
+        nbt[i] = nodes[i].kind == INPUT_KIND_PAD && bt_ping_fd_is_bt(nodes[i].fd);
         kport[i] = -1;
         if (nodes[i].kind == INPUT_KIND_PAD) {
             for (int a = 0; a < 8; a++) {
@@ -227,7 +229,9 @@ void in_poll(void)
     for (int i = 0; i < nn; i++) {
         struct input_event ev[32];
         ssize_t r;
+        bool got = false;
         while ((r = read(nodes[i].fd, ev, sizeof ev)) > 0) {
+            got = true;
             for (int e = 0; e < (int)(r / (ssize_t)sizeof ev[0]); e++) {
                 struct input_event *x = &ev[e];
                 int p = pad_of[i];
@@ -304,11 +308,13 @@ void in_poll(void)
                 }
             }
         }
+        if (got) bt_ping_input(nbt[i]);
         if (r < 0 && errno == ENODEV) {
+            if (nbt[i]) bt_ping_pad_gone();
             fprintf(stderr, "retro: input %s gone\n", nodes[i].path);
             if (pad_of[i] >= 0) joy[pad_of[i]] = 0;
             if (pad_of[i] == -1 && kport[i] >= 0) kjoy[kport[i]] = 0;
-            for (int j = i; j + 1 < nn; j++) { pad_of[j] = pad_of[j + 1]; kport[j] = kport[j + 1];
+            for (int j = i; j + 1 < nn; j++) { pad_of[j] = pad_of[j + 1]; kport[j] = kport[j + 1]; nbt[j] = nbt[j + 1];
                 memcpy(amin[j], amin[j + 1], sizeof amin[j]); memcpy(amax[j], amax[j + 1], sizeof amax[j]); }
             node_drop(i); i--;
         }

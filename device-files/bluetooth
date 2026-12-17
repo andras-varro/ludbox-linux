@@ -330,13 +330,21 @@ reconnecting() {
 probe_loop() {
   lastp=0
   while read -r line; do
-    case "$line" in *error_name=org.bluez.Error.Failed*) ;; *) continue ;; esac
+    case "$line" in
+      *error_name=org.bluez.Error.Failed*) why="bluez error" ;;
+      pad-silent) why="pad-silent" ;;   # written by an app (probe.fifo): a BT pad went quiet while another device is in use
+      *) continue ;;
+    esac
     now=$(date +%s)
     [ $((now - lastp)) -ge "$PROBE_GAP" ] || continue
-    sleep "${BT_PROBE_SETTLE:-2}"   # the reply that ends a reconnect pass is read before the pass records its end
+    [ "$why" = pad-silent ] || sleep "${BT_PROBE_SETTLE:-2}"   # the reply that ends a reconnect pass is read before the pass records its end
     reconnecting && continue
     lastp=$now
-    log "probe: bluez error, sending one scan to test the controller"
+    if [ "$why" = pad-silent ]; then
+      log "probe: pad went silent while another input is in use, sending one scan to test the controller"
+    else
+      log "probe: bluez error, sending one scan to test the controller"
+    fi
     ${BT_PROBE_CMD:-bluetoothctl --timeout 5 scan on} </dev/null >/dev/null 2>&1
   done
 }
@@ -348,7 +356,7 @@ probe_watch() {
   fi
   echo $$ > "$PROBEPID"
   mkdir -p "$RSTATE"
-  fifo=$RSTATE/dbus.fifo
+  fifo=$RSTATE/probe.fifo   # dbus-monitor and the apps (native_apps/common/input_scan.c, "pad-silent") both write here
   cpid=
   trap '[ -z "$cpid" ] || kill "$cpid" 2>/dev/null; rm -f "$fifo"; exit 0' TERM
   while :; do

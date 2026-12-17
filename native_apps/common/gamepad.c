@@ -934,10 +934,12 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
     bool *down_ev = gm->held_down_ev[b];
     int *axis = gm->bucket_axis[b];
     InputSynDrop sd = { false, false };
+    bool got = false;
 
     ssize_t r;
     while ((r = read(gm->pad_fds[p], &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
         if (input_syn_drop_skip(&sd, &ev)) continue;
+        got = true;
 
         if (ev.type == EV_ABS) {
             int code = ev.code;
@@ -1007,7 +1009,9 @@ static bool poll_gamepad(GamepadManager *gm, int p) {
                 set_latch(latched, down_ev, BTN_ID_STICK_CLICK, down);
         }
     }
+    if (got) bt_ping_input(gm->pad_ident[p].bus == BUS_BLUETOOTH);
     if (read_gone(r)) {
+        if (gm->pad_ident[p].bus == BUS_BLUETOOTH) bt_ping_pad_gone();
         drop_gone_fd(gm, &gm->pad_fds[p]);   /* axes zero on the next poll */
         return false;
     }
@@ -1234,9 +1238,11 @@ static void keyboard_key_event(GamepadManager *gm, bool *latched, bool *down_ev,
 static bool poll_keyboard_fd(GamepadManager *gm, int *fd, bool *latched, bool *down_ev) {
     struct input_event ev;
     InputSynDrop sd = { false, false };
+    bool got = false;
     ssize_t r;
     while ((r = read(*fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
         if (input_syn_drop_skip(&sd, &ev)) continue;
+        got = true;
         if (ev.type == EV_KEY) {
             if (ev.value == 1 && hw_blank_note_activity()) {
                 /* the waking press is swallowed, except a media key (it still acts) */
@@ -1247,6 +1253,7 @@ static bool poll_keyboard_fd(GamepadManager *gm, int *fd, bool *latched, bool *d
             keyboard_key_event(gm, latched, down_ev, ev.code, ev.value);
         }
     }
+    if (got) bt_ping_input(false);
     if (read_gone(r)) {
         drop_gone_fd(gm, fd);
         return false;
@@ -1294,8 +1301,10 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
         InputSynDrop sd = { false, false };
 
         ssize_t r = 0;
+        bool got = false;
         while (fd >= 0 && (r = read(fd, &ev, sizeof(ev))) == (ssize_t)sizeof(ev)) {
             if (input_syn_drop_skip(&sd, &ev)) continue;
+            got = true;
             if (ev.type == EV_REL || (ev.type == EV_KEY && ev.value == 1)) {
                 if (hw_blank_note_activity()) continue;   /* woke a dark panel */
             } else if (ev.type == EV_KEY) {
@@ -1340,6 +1349,7 @@ static bool poll_mouse(GamepadManager *gm, InputState *state) {
             }
             /* SYN_REPORT ignored — we batch all events in the read loop */
         }
+        if (got) bt_ping_input(false);
         if (fd >= 0 && read_gone(r)) {
             drop_gone_fd(gm, &gm->mouse_fds[k]);
             btn[0] = btn[1] = btn[2] = false;   /* no release will arrive */
@@ -1606,6 +1616,7 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
      * gm->held_latched[] because a key-up may be many frames away. */
     bool derived[BTN_ID_COUNT];
     memset(derived, 0, sizeof(derived));
+    if (touch_active) bt_ping_input(false);
     poll_touch(gm, derived, touch_x, touch_y, touch_active);
 
     /* Any device: every bucket's latches and stick, each stick merged into

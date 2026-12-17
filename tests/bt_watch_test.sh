@@ -273,5 +273,23 @@ np=$(npass)
 kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "N stop" $?
 W=
 
+# P: probe-watch also reads "pad-silent" lines from probe.fifo (apps write them): one probe, none within PROBE_GAP
+: > "$T/probes"; : > "$T/log"; : > "$T/events"; rm -rf "$T/run/"*
+printf '#!/bin/sh\necho x >> %s/probes\n' "$T" > "$T/probecmd"; chmod +x "$T/probecmd"
+PATH="$T/bin:$PATH" BT_RECOVER_STATE="$T/run" BT_PROBE_CMD="$T/probecmd" BT_PROBE_GAP=60 BT_PROBE_SETTLE=0 \
+    sh "$BT" probe-watch </dev/null >/dev/null 2>&1 &
+W=$!
+until_t 50 '[ -p "$T/run/probe.fifo" ]'; ok "P probe.fifo exists" $?
+sleep 0.5
+printf '\npad-silent\n' > "$T/run/probe.fifo" 2>/dev/null
+until_t 30 '[ "$(wc -l < "$T/probes")" -ge 1 ]'; ok "P pad-silent sends one probe" $?
+grep -q 'probe: pad' "$T/log"; ok "P distinct log line" $?
+printf '\npad-silent\n' > "$T/run/probe.fifo" 2>/dev/null; sleep 1
+[ "$(wc -l < "$T/probes")" = 1 ]; ok "P a second pad-silent within PROBE_GAP sends none" $?
+printf '\n\n' > "$T/run/probe.fifo" 2>/dev/null; sleep 0.5
+[ "$(wc -l < "$T/probes")" = 1 ]; ok "P blank lines ignored" $?
+kill "$W" 2>/dev/null; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "P stop" $?
+W=
+
 echo "bt_watch_test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <time.h>
 
 void input_caps_set(unsigned long *bits, int bit) {
     bits[bit / INPUT_SCAN_LONG_BITS] |= 1UL << (bit % INPUT_SCAN_LONG_BITS);
@@ -390,3 +391,58 @@ void input_abs_seed(int fd, int *x, int *y) {
         *y = ai.value;
     }
 }
+
+/* ── bt_ping: ask the Bluetooth watcher to test a silent controller (input_scan.h) ── */
+
+void bt_ping_note_pad(BtPingState *s, uint32_t now_ms) {
+    s->pad_ms = now_ms;
+    s->armed = true;
+}
+
+void bt_ping_note_gone(BtPingState *s) {
+    s->armed = false;   /* a pad switched off is silent too, and is not a hang */
+}
+
+bool bt_ping_note_other(BtPingState *s, uint32_t now_ms) {
+    if (!s->armed) return false;
+    uint32_t quiet = now_ms - s->pad_ms;           /* unsigned: survives the 49-day wrap */
+    if (quiet < BT_PING_SILENT_MS) return false;   /* both in use, or just put down */
+    s->armed = false;                              /* one request per silence */
+    if (quiet > BT_PING_ACTIVE_MS) return false;   /* idle long before: not one the user was using */
+    if (s->sent && now_ms - s->req_ms < BT_PING_GAP_MS) return false;
+    s->sent = true;
+    s->req_ms = now_ms;
+    return true;
+}
+
+bool bt_ping_fd_is_bt(int fd) {
+    struct input_id id;
+    return fd >= 0 && ioctl(fd, EVIOCGID, &id) == 0 && id.bustype == BUS_BLUETOOTH;
+}
+
+bool bt_ping_request(const char *path) {
+    int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;   /* ENOENT: no watcher installed; ENXIO: none reading */
+    ssize_t w = write(fd, BT_PING_LINE, sizeof(BT_PING_LINE) - 1);   /* < PIPE_BUF: atomic */
+    close(fd);
+    return w == (ssize_t)(sizeof(BT_PING_LINE) - 1);
+}
+
+static BtPingState bt_ping_state;
+
+static uint32_t bt_ping_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
+}
+
+void bt_ping_input(bool bt_pad) {
+    if (bt_pad) { bt_ping_note_pad(&bt_ping_state, bt_ping_now_ms()); return; }
+    if (!bt_ping_state.armed) return;              /* no BT pad heard: no clock read */
+    if (!bt_ping_note_other(&bt_ping_state, bt_ping_now_ms())) return;
+    bool ok = bt_ping_request(BT_PING_FIFO);
+    fprintf(stderr, "bt_ping: Bluetooth pad silent while other input arrives: %s\n",
+            ok ? "asked the Bluetooth watcher to test the controller" : "no Bluetooth watcher to ask");
+}
+
+void bt_ping_pad_gone(void) { bt_ping_note_gone(&bt_ping_state); }

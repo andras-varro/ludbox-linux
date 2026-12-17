@@ -376,6 +376,52 @@ static inline bool input_syn_drop_skip(InputSynDrop *s, const struct input_event
     return false;
 }
 
+/*
+ * Asking the Bluetooth watcher to test a silent controller (bt_ping).
+ *
+ * A Bluetooth controller can hang during play with no kernel error, links still "connected": the
+ * hang shows only when the host sends the chip a command, and with only a pad connected nothing
+ * does (measured on a Pi 400, BCM4345C5 on the UART).  The input clients see the symptom: a BT pad
+ * that was in use goes silent while the user reaches for another device.  They report events here,
+ * from where they already read them; on that pattern one line goes to the probe fifo of the root-run
+ * device-files/bluetooth probe-watch, which sends the controller one scan (its tx-timeout recovery
+ * rebinds a hung chip).  Never blocks: open with O_NONBLOCK fails at once when no watcher reads
+ * (ENXIO) or none is installed (ENOENT), and a full pipe drops the line (EAGAIN).  Lives here, not
+ * in its own file, because every input client (gamepad.c, retro, ScummVM) already links this one.
+ *
+ * Decision: a request when another device delivers an event while a BT pad that delivered one in the
+ * last BT_PING_ACTIVE_MS has been quiet for BT_PING_SILENT_MS or more; one request per silence (the
+ * pad's next event re-arms), and at most one per BT_PING_GAP_MS per process.  probe-watch adds its
+ * own gap.  On a board with no BT pad nothing is ever armed and bt_ping_input() returns at once.
+ */
+#define BT_PING_FIFO       "/var/run/bluetooth-recover/probe.fifo"
+#define BT_PING_LINE       "\npad-silent\n"   /* leading \n: never glued to a dbus-monitor line */
+#define BT_PING_SILENT_MS  4000u
+#define BT_PING_ACTIVE_MS  120000u
+#define BT_PING_GAP_MS     30000u
+
+typedef struct {
+    uint32_t pad_ms;   /* last event from a BT pad */
+    uint32_t req_ms;   /* last request (valid when sent) */
+    bool armed;        /* a BT pad was heard and its silence has not been reported yet */
+    bool sent;
+} BtPingState;
+
+/* The pure decision (host-tested): a BT pad event, a BT pad gone, another device's event.
+ * bt_ping_note_other() returns true when a request is due now. */
+void bt_ping_note_pad(BtPingState *s, uint32_t now_ms);
+void bt_ping_note_gone(BtPingState *s);
+bool bt_ping_note_other(BtPingState *s, uint32_t now_ms);
+
+/* True: the evdev node on fd is a Bluetooth device (EVIOCGID bustype BUS_BLUETOOTH). Call once at open. */
+bool bt_ping_fd_is_bt(int fd);
+/* Write one request line to the fifo at path; true when written.  Never blocks. */
+bool bt_ping_request(const char *path);
+/* The clients' calls, on the process-wide state: once per device that delivered events this
+ * poll (bt_pad: it is a BT pad), and when a BT pad's node goes away. */
+void bt_ping_input(bool bt_pad);
+void bt_ping_pad_gone(void);
+
 #ifdef __cplusplus
 }
 #endif
