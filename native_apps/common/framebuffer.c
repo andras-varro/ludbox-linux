@@ -1405,21 +1405,15 @@ void fb_fill_rect_gradient(Framebuffer *fb, int x, int y, int w, int h,
     }
 }
 
+/* App switching is not a fade (operator: "fluent switching, not a fade"). The
+ * old body stepped the backlight 100 -> 0 over ~630 ms (a bare sleep on a board
+ * with no backlight node), cleared to black and restored the backlight. That
+ * was the dominant cost of every switch, so this is now a no-op kept for the
+ * callers: the backlight stays as set, and the next app draws over the last
+ * frame, which stays on screen until it does. The launcher's re-init after a
+ * child exits needs no cleared frame either. */
 void fb_fade_out(Framebuffer *fb) {
-    // Fade out backlight smoothly, then clear screen
-    #include "../common/hardware.h"
-    
-    for (int i = 100; i >= 0; i -= 5) {
-        hw_set_backlight(i);
-        usleep(30000);  // 30ms per step = 600ms total
-    }
-    
-    // Clear screen to black
-    fb_clear(fb, COLOR_BLACK);
-    fb_swap(fb);
-    
-    // Restore backlight for next app
-    hw_set_backlight(100);
+    (void)fb;
 }
 
 void fb_fade_in(Framebuffer *fb) {
