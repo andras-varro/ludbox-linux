@@ -7,11 +7,13 @@
 # there is none yet; the launcher puts the unit's size back when it takes the framebuffer again. An install,
 # uninstall or files session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
+# /opt/games/winwatch runs for the session (exit gestures; a pad as mouse and keys).
 # Usage: win.sh play <tile id> | win.sh install | win.sh uninstall | win.sh files
 LAB="${WINLAB:-/home/root/winlab}"
 R=$LAB/root
 PROBE_SCREEN=1280x768
 screen=
+pad=
 
 case ${1:-} in
 play)
@@ -22,6 +24,7 @@ play)
         ;;
     esac
     cmd="winsession play $2"
+    pad="$R/ludbox/apps/$2.pad"
     screen=$(cat "$R/ludbox/apps/$2.screen" 2>/dev/null) || screen=
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
         screen=$PROBE_SCREEN
@@ -43,7 +46,9 @@ files)
 esac
 
 binds=
+watcher=
 restore() {
+    [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
     "$LAB/run.sh" "winsession stop"
     for m in $binds; do
         umount "$R$m" 2>/dev/null || umount -l "$R$m"
@@ -81,6 +86,12 @@ case $AUDIO_PCM in
 "" | *[!A-Za-z0-9:,=._-]*) ;;
 *) printf 'pcm.!default {\n    type plug\n    slave.pcm "%s"\n}\n' "$AUDIO_PCM" > "$R/etc/asound.conf" ;;
 esac
+# winwatch ends the session on an exit gesture and maps a pad to mouse and keys (<tile id>.pad); it starts before Xorg
+# so its virtual devices are there when Xorg looks for keyboards and mice.
+if [ -x /opt/games/winwatch ]; then
+    /opt/games/winwatch "$pad" > /dev/null 2>&1 &
+    watcher=$!
+fi
 if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "${screen#*x}" 32; then
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1

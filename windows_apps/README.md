@@ -140,6 +140,12 @@ An 8-bit DirectDraw program that runs with a black screen on V3D (Findings):
 /home/root/winlab/run.sh "wine reg add 'HKCU\Software\Wine\AppDefaults\<program>.exe\Direct3D' /v renderer /d gdi /f"
 ```
 
+### Leaving a session, and a pad
+
+`winwatch` (native_apps/winwatch, `/opt/games/winwatch`) runs for the life of each session (win.sh starts and stops it) and reads evdev. Any of these held for 2 s ends the session the way Ctrl+Alt+Backspace does (it stops Xorg, so Wine stops and the launcher returns; the unit is not rebooted): the top-left 48 px touch corner, both mouse buttons, a pad's Select+Start. Ctrl+Alt+Del ends it at once, since a press that reaches the kernel after X lets go would reboot the unit.
+
+A pad becomes a mouse and keyboard through uinput (the pad is grabbed, so Wine does not see it twice; X ignores pads): right stick the pointer, RT or R3 left button, LT right button, D-pad and left stick arrows, A Enter, B Esc, X Space, Y Tab, LB PgUp, RB PgDn, a short Start Enter and a short Select Esc (sent on release, and not at all when the exit chord was made). `<tile id>.pad` beside `<tile id>.screen` overrides it, one `key=value` per line: `pad_mouse=0` (leave the pad alone), `pointer_speed=10..400` (percent), and `a b x y lb rb start select up down left right lt rt l3 r3` set to a key name (`enter`, `KEY_F1`, `BTN_LEFT`) or `none`. An absent file, key or bad value keeps the default.
+
 ## 16-bit programs
 
 Wine's own Win16 support needs LDT entries for 16-bit segments, and box86 refuses them (Findings), so a 16-bit (NE) program cannot run on Wine's `krnl386`. The component runs them on [otvdm](https://github.com/otya128/winevdm) (a fork of winevdm, **GPL-2.0**; licences in `LICENSE.md`), a 32-bit Windows program with its own x86 CPU emulator and a software LDT, so it needs no `modify_ldt`. Programs this was run on are described in Findings; a DOS program through it stops in otvdm's DOS memory setup (Findings).
