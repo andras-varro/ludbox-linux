@@ -119,6 +119,14 @@ Units have only root, and SSH is key-only (`rootfs/board/arca/overlay/etc/ssh/ss
 
 The Update page has a NO ROOM FOR ROLLBACK yes/no dialog and FREE UP <N> MB titles (`native_apps/control_panel/update_page.c`, parsed and host-tested by the `update_parse` test), shown when `arca-update preflight` reports `short_mb>0` or `shadow_ok=no`. Neither was rendered on a unit: does the title fit, does the 4-line message fit on a Pi, do pad and keyboard work. Preflight takes free space from `df` of the work directory unless `ARCA_UPDATE_FREE_MB` is set (`sp_free`, `device-files/arca-update:219`), so that hook, set in the environment of the process that spawns `arca-update`, can force `short_mb>0`; the shadow size has `ARCA_UPDATE_EST_SHADOW_MB`. Likely scriptable with `arca_tap` and `fbshot.sh`, so possibly no human needed. **Done when** both dialogs are screenshotted on an RW20 and a Pi and pad and keyboard are confirmed.
 
+### B108. Control Panel: BACK stays highlighted (yellow) after leaving Bluetooth settings opened from the top bar — open, operator report 2026-12-16
+
+Reported on a Pi 400: tap the Bluetooth mark in the top bar (it opens the Control Panel's Bluetooth page), leave with the back arrow, and the Control Panel's BACK button stays yellow; it still works. **Not measured.** Hypothesis (unverified): a focus or pressed state on the top bar's BACK ring survives the page change (`native_apps/control_panel/control_panel.c`, the top-bar focus list near line 689 and `top_bar_press_step` near line 484; `native_apps/common/top_bar.c`; `native_apps/common/ui_focus.c`). **Done when** it reproduces, the cause is read from those files, and the highlight clears after return by pad, keyboard and touch.
+
+### B109. Control Panel Backup page: opening it freezes the UI for 5-15 s before BACK works — open, operator report 2026-12-16
+
+Reported on a Pi 400: opening the Backup page, also by accident, freezes the screen for 5-15 s, and BACK does not answer until the freeze ends. **Not measured.** Hypothesis (unverified): the page runs `arca-backup items` and a USB-stick probe synchronously on open, through `load_items()` → `run_engine()` → `cp_exec()` and `find_stick()` in `native_apps/control_panel/backup_page.c` (about lines 161-216), and `device-files/arca-backup` does the sizing. Not checked: whether the time is the item sizing, the stick probe or a mount. Fix direction: sizing on a helper thread or child process, showing "measuring…" with BACK live. **Done when** the cause is measured, and on a Pi 400 with a large library the page is interactive within one frame of opening and BACK works at once.
+
 ### F180. Wine Cellar: a 32-bit setup's 16-bit stage and DOS programs through otvdm — open, operator decision 2026-12-15
 
 16-bit (NE) programs run through otvdm and `windows_apps/winevdm-shim.c` (`windows_apps/README.md`, 16-bit programs). Two cases are not
@@ -139,6 +147,10 @@ RW20 (it checks `/proc/filesystems` and the modules). The Pi kernel's fragment s
 
 `device-files/arca-storage` mounts vfat only (`mount -t vfat`, line 155). `probe_fstype` already recognises exfat, ntfs and ext (0xEF53 at byte 1080) and reports them UNSUPPORTED, so Files never offers such a stick. ext4 is built into both kernels (`CONFIG_EXT4_FS=y` in `kernel/config-7.3.4` and `kernel/rpi4/arca.config`), so ext needs only the mount path and eject's sync; the script's header gives no reason ext was left out. exFAT is unset in `kernel/config-7.3.4` (`CONFIG_EXFAT_FS`), so the RW20 needs that option; the Pi kernel config was not checked [unverified]. exFAT is the default format for sticks over 32 GB. NTFS is out of scope unless asked. Operator view: a Linux device that cannot read an ext stick is a faux pas.
 **Done when** an ext4 stick and an exFAT stick each mount on an RW20 and a Pi, Files lists and copies from them, eject unmounts cleanly, and `arca-storage`'s header comment and its host test are updated.
+
+### F183. Fluent app switching: no black screen between launcher, Control Panel and apps on the Pi 4/400 — open, operator request 2026-12-16
+
+Reported on a Pi 400: opening Brick Breaker shows about 2 s of black before its start screen, and going back to the launcher takes about as long; ScummVM, Snake, SameGame and Control Panel <-> launcher are similar. The RW20 feels faster. The operator asks for fluent switching, not a fade. **Not measured:** where the time goes, among process exit, the respawn loop (`device-files/arca-app`, `/opt/arca/respawn.sh`), app start-up such as asset loading, framebuffer mode set and clear (`native_apps/common/framebuffer.c`) and audio open (`native_apps/common/audio.c`). **First step:** timestamp each stage on both boards before changing anything. Ideas to evaluate after measuring: keep the last frame on screen instead of clearing to black; start the next app earlier. **Done when** the stages are measured on both boards and the black gap on a Pi 400 is under a target the operator agrees (e.g. 0.5 s), or the remaining cost is explained.
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
