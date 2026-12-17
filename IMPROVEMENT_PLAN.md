@@ -127,11 +127,14 @@ Pi 400 any more (its data folder is empty); the operator has to put both back.
 **Done when** the 32-bit setup's 16-bit stage runs in an install session and the InstallShield 3 installer runs to its end with our build
 (or the measurement that stops each is in `windows_apps/README.md` Findings).
 
-### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, 2026-12-15
+### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, config done 2026-12-17
 
-`kernel/config-7.3.4` leaves `CONFIG_ISO9660_FS` and `CONFIG_UDF_FS` unset, so the Files app does not offer to mount an image on the
-RW20 (it checks `/proc/filesystems` and the modules). The Pi kernel's fragment says nothing (`bcm2711_defconfig`) [unverified there].
-**Done when** both are modules in the RW20 image and Files mounts an image on a unit.
+`kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (with Joliet and zisofs) and `CONFIG_UDF_FS` as modules (`udf` needs `crc-itu-t`). Measured
+on the RW20: the three modules, built for its running `7.3.4-arca4` and copied in by hand, load, `/proc/filesystems` lists both, and a
+small ISO mounts loop read-only; a UDF mount and the Files app's own offer (`native_apps/file_manager/file_manager.c`, the
+`/proc/filesystems` check) were not run. `kernel/ARCA_KERNEL_N` reads 1 while that unit runs `arca4`, so a plain rebuild's modules
+would not load there. The Pi kernel config (`kernel/rpi4/arca.config`) names neither option; `bcm2711_defconfig` was not checked [unverified].
+**Done when** the next RW20 image carries both modules and Files mounts an ISO and a UDF image on a unit.
 
 ### F182. USB storage: mount ext and exFAT sticks, not only FAT — open, operator request 2026-12-16
 
