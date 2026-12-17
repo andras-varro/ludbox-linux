@@ -31,7 +31,7 @@ if [ ! -e "$R/etc/debian_version" ] || [ -e "$R/debootstrap" ]; then
 fi
 cp "$HERE/run.sh" "$WINLAB/run.sh"
 chmod 755 "$WINLAB/run.sh"
-for f in play.sh win.sh folder.sh; do
+for f in play.sh win.sh folder.sh winadd.sh; do
     cp "$HERE/$f" "$WINLAB/$f"
     chmod 755 "$WINLAB/$f"
 done

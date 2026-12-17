@@ -93,7 +93,10 @@ control "decoy hard-codes vfat" t_mountuse "$DECOY"
 echo "D  an empty reader slot is no stick"
 check "has_medium refuses size 0, accepts a size or no size file" t_medium "$STORE"
 check "stick_devices asks has_medium" t_mediumuse "$STORE"
-OLD="$TMP/old"; git -C "$REPO_DIR" show HEAD:device-files/arca-storage > "$OLD" 2>/dev/null && control "pre-fix script has no has_medium" t_medium "$OLD"
+# Decoys: the script with each new check switched off (has_medium accepts all, part_stale finds nothing).
+NOMED="$TMP/nomed"; sed '/^has_medium() {$/a return 0' "$STORE" > "$NOMED"
+NOSTALE="$TMP/nostale"; sed '/^part_stale() {$/a return 1' "$STORE" > "$NOSTALE"
+control "a has_medium that accepts all fails" t_medium "$NOMED"
 
 
 echo "E  a swapped card drops the stale mounted partition"
@@ -118,7 +121,7 @@ t_stale() {
 t_pruneuse() { fn "$1" prune | grep -q 'part_stale' && fn "$1" prune | grep -q 'partprobe'; }
 check "part_stale: empty slot, short disk, MBR mismatch are stale; same card is not" t_stale "$STORE"
 check "prune drops a stale partition and re-reads the table" t_pruneuse "$STORE"
-control "pre-fix script has no part_stale" t_stale "$OLD"
+control "a part_stale that finds nothing fails" t_stale "$NOSTALE"
 
 echo "pass $PASS fail $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1,6 +1,6 @@
 #!/bin/sh
 # winentries.sh - installed as /usr/local/bin/winentries in the lab chroot: make the Wine Cellar folder
-# of the unit's launcher, /ludbox/apps. It holds the Install and Uninstall tiles (pinned first), one tile per
+# of the unit's launcher, /ludbox/apps. It holds the Install, Uninstall, Files and Add program tiles (pinned first), one tile per
 # program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
 # (/ludbox/added). A tile is the
 # manifest <id>.app, the script <id>.sh that the launcher starts (win.sh play <id> on the unit), the run
@@ -168,7 +168,7 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install, Uninstall and Files tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
+# Drawn icons for the Install, Uninstall, Files and Add program tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
@@ -187,6 +187,13 @@ static_icons() {
             -fill '#e0b848' -draw 'polygon 8,30 36,30 42,20 8,20' -draw 'roundrectangle 8,32 88,80 6,6' \
             -fill '#fff0c0' -draw 'rectangle 20,44 76,48' -draw 'rectangle 20,56 76,60' -draw 'rectangle 20,68 56,72' \
             -depth 8 "ppm:$APPS/files.ppm"
+    fi
+    if [ ! -s "$APPS/add.ppm" ]; then
+        # The Files folder with a green plus: a program put in from a folder.
+        convert -size 96x96 "xc:$TILE_BG" -fill '#c89a30' -draw 'roundrectangle 8,22 88,80 6,6' \
+            -fill '#e0b848' -draw 'polygon 8,30 36,30 42,20 8,20' -draw 'roundrectangle 8,32 88,80 6,6' \
+            -fill '#60c060' -draw 'rectangle 42,40 54,74' -draw 'rectangle 31,51 65,63' \
+            -depth 8 "ppm:$APPS/add.ppm"
     fi
     if [ ! -s /ludbox/windows_games.ppm ]; then
         # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
@@ -215,6 +222,11 @@ make_folder() {
         printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \
             "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
     done
+    # Add program: the Control Panel's page that copies a program without an installer in (winadd.sh).
+    printf '#!/bin/sh\nexec /opt/games/control_panel --wine-add %s\n' "$LAB" > "$APPS/add.sh"
+    chmod 755 "$APPS/add.sh"
+    printf 'name=Add program\nexec=%s/add.sh\nicon=%s/add.ppm\nargs=none\npinned=yes\n' "$HOST_APPS" "$HOST_APPS" \
+        > "$APPS/add.app"
     printf '%s\n' "$MENUS" | while IFS= read -r m; do
         shortcuts "$m" "$XDG_APPS"
     done

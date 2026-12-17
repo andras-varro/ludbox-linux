@@ -1,0 +1,137 @@
+#!/bin/sh
+# winadd.sh - add a program that has no installer to the Wine Cellar folder: copy its folder (or the
+# program alone) from a USB stick or anywhere on the unit into the bottle's C: drive, then make its tile
+# (winentries add in the lab chroot). A program already on C: is only given its tile. The Control Panel's
+# Add program page (control_panel --wine-add) runs it; setup.sh and arca-winlab install it as
+# <lab>/winadd.sh. WINLAB names the lab directory (default /home/root/winlab).
+#   winadd.sh size [--file-only] <program.exe>
+#       prints "need <KB> free <KB> copy yes|no": what a copy takes and what C: has free; copy no when the
+#       program is on C: already
+#   winadd.sh add [--file-only] <program.exe> [<name>]
+#       copies, printing "progress <done KB> <total KB>" about once a second, then "added <name>"
+# The folder copied is the program's own folder; --file-only copies the program alone into a folder of
+# its name, for a single-file program that sits in a folder of other things (a stick's root, a downloads
+# folder). The copy is made beside the target under a hidden name and renamed when complete, so an
+# interrupted copy never becomes a tile. A target that exists already gets a free name (-2, -3, ...).
+LAB="${WINLAB:-/home/root/winlab}"
+DRIVE_C=$LAB/root/root/.wine/drive_c
+# Kept free on C: beyond the copy: the bottle's registry and the program's own first writes.
+SPARE_KB=20480
+
+die() {
+    echo "winadd: $*" >&2
+    exit 1
+}
+
+usage() {
+    echo "usage: winadd.sh size [--file-only] <program.exe> | winadd.sh add [--file-only] <program.exe> [<name>]" >&2
+    exit 2
+}
+
+# The real path of an existing directory (BusyBox has no realpath -m).
+real_dir() {
+    (cd -P "$1" 2>/dev/null && pwd)
+}
+
+cmd=${1:-}
+[ $# -ge 2 ] || usage
+shift
+file_only=false
+if [ "$1" = --file-only ]; then
+    file_only=true
+    shift
+fi
+[ $# -ge 1 ] || usage
+exe=$1
+name=${2:-}
+case $cmd in
+size | add) ;;
+*) usage ;;
+esac
+case $exe in
+*.[eE][xX][eE]) ;;
+*) die "$exe is not a .exe" ;;
+esac
+[ -f "$exe" ] || die "no program $exe"
+dc=$(real_dir "$DRIVE_C") || die "no C: drive at $DRIVE_C"
+src_dir=$(real_dir "$(dirname "$exe")") || die "cannot read the folder of $exe"
+base=$(basename "$exe")
+[ -n "$name" ] || name=$(printf '%s' "$base" | sed 's/\.[eE][xX][eE]$//')
+
+# On C: already: the chroot sees C: as /root/.wine/drive_c.
+on_c=false
+case $src_dir/ in
+"$dc"/*) on_c=true ;;
+esac
+
+if $file_only; then
+    need=$(du -sk "$exe" | cut -f1)
+else
+    need=$(du -sk "$src_dir" | cut -f1)
+fi
+free=$(df -kP "$dc" | awk 'NR == 2 { print $4 }')
+
+if [ "$cmd" = size ]; then
+    if $on_c; then
+        echo "need 0 free $free copy no"
+    else
+        echo "need $need free $free copy yes"
+    fi
+    exit 0
+fi
+
+# The chroot path of the program; quoted for the chroot's shell like play.sh does.
+q() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+if $on_c; then
+    target=$src_dir/$base
+else
+    [ "$free" -ge $((need + SPARE_KB)) ] ||
+        die "not enough space on C: ($((need / 1024)) MB needed, $((free / 1024)) MB free)"
+    if $file_only; then
+        stem=$(printf '%s' "$base" | sed 's/\.[eE][xX][eE]$//')
+    else
+        stem=$(basename "$src_dir")
+    fi
+    case $stem in
+    "" | / | . | ..) stem=$(printf '%s' "$base" | sed 's/\.[eE][xX][eE]$//') ;;
+    esac
+    dest=$dc/$stem
+    n=2
+    while [ -e "$dest" ]; do
+        dest=$dc/$stem-$n
+        n=$((n + 1))
+    done
+    tmp=$dc/.arca-add-$$
+    rm -rf "$tmp"
+    if $file_only; then
+        mkdir -p "$tmp" || die "cannot write to C:"
+        cp "$exe" "$tmp/" &
+    else
+        cp -R "$src_dir" "$tmp" &
+    fi
+    cpid=$!
+    trap 'kill $cpid 2>/dev/null; rm -rf "$tmp"; exit 130' INT TERM HUP
+    while kill -0 "$cpid" 2>/dev/null; do
+        echo "progress $(du -sk "$tmp" 2>/dev/null | cut -f1) $need"
+        sleep 1
+    done
+    if ! wait "$cpid"; then
+        rm -rf "$tmp"
+        die "the copy failed (is the stick still in?)"
+    fi
+    trap - INT TERM HUP
+    echo "progress $need $need"
+    mv "$tmp" "$dest" || {
+        rm -rf "$tmp"
+        die "cannot rename the copy to $dest"
+    }
+    target=$dest/$base
+fi
+
+rel=${target#"$dc"/}
+"$LAB/run.sh" "winentries add $(q "/root/.wine/drive_c/$rel") $(q "$name")" >&2 ||
+    die "winentries could not add $rel"
+echo "added $name"

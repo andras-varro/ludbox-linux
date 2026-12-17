@@ -335,7 +335,7 @@ cmd_install() {
     R=$NEW/root
     [ -f "$R$SHARE/component.id" ] || die "$TAR is not a winlab component (no component.id)"
     say "installing the unit scripts"
-    for f in run.sh play.sh win.sh folder.sh; do
+    for f in run.sh play.sh win.sh folder.sh winadd.sh; do
         cp "$R$SHARE/unit/$f" "$NEW/$f"
         chmod 755 "$NEW/$f"
     done

@@ -249,6 +249,9 @@ static CpConfirmFn  confirm_on_ok;   /* CONFIRM_PAGE: run on OK, then NULL */
 static CpChoiceFn   confirm_on_pick;   /* cp_choice(): run with the button index, then NULL */
 static const CpPage *return_to;        /* cp_goto_page(): where BACK from the page it opened lands */
 static bool grid_mode;                 /* --grid: the Apps page for a launcher grid; leaving it exits */
+static bool winadd_mode;                /* --wine-add: the Add program page, not in home_pages[], so rebuild_ui() lays it out itself */
+
+void cp_quit(void) { running = false; }
 
 static void confirm_open(AppState *state, ConfirmAction action, const char *title,
                          const char *message, const char *ok_text, CpConfirmFn on_ok) {
@@ -1256,6 +1259,7 @@ static void rebuild_ui(AppState *state) {
     /* Each prints its "control_panel: <page> stack …" receipt. */
     for (int i = 0; i < HOME_PAGE_COUNT; i++)
         home_pages[i]->layout();
+    if (winadd_mode) cp_winadd_page.layout();
     /* Prints the "control_panel home: safe …" receipt — see icon_grid_layout(). */
     icon_grid_layout(&home_grid, g_fb, TOP_BAR_GRID_RESERVE, "control_panel home");
 }
@@ -1311,7 +1315,8 @@ int main(int argc, char *argv[]) {
     const CpPage *start_page = NULL;
     const char *page_arg = NULL;
     for (int a = 1; a < argc; a++)
-        if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
+        if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
+        else if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
     if (page_arg) {
         const char *names[HOME_PAGE_MAX];
         for (int i = 0; i < HOME_PAGE_COUNT; i++) names[i] = home_pages[i]->name;
@@ -1340,6 +1345,16 @@ int main(int argc, char *argv[]) {
         cp_apps_set_grid(grid_dir, grid_list);
         start_page = &cp_apps_page;
     }
+
+    /* `control_panel --wine-add LABDIR`: the Wine Cellar's Add program page; like --grid, leaving it exits. */
+    for (int a = 1; a + 1 < argc; a++)
+        if (!strcmp(argv[a], "--wine-add")) {
+            grid_mode = true;
+            winadd_mode = true;
+            cp_winadd_set(argv[a + 1]);
+            start_page = &cp_winadd_page;
+            break;
+        }
 
     int lock_fd = acquire_instance_lock("control_panel");
     if (lock_fd < 0) return 1;

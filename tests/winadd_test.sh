@@ -1,0 +1,152 @@
+#!/bin/bash
+#
+# winadd_test.sh — regression for windows_apps/winadd.sh (Wine Cellar: add a program that has no installer)
+#
+# Host-only, no device, no root. Run it:
+#
+#   ./tests/winadd_test.sh   (from the repo root, in WSL)
+#
+# Each case runs the script under dash against a throwaway lab: <lab>/root/root/.wine is a symlink to a
+# bottle elsewhere, as on a unit, and <lab>/run.sh is a fake that runs the command it is given with a
+# `winentries` function that records its arguments, so the quoting into the chroot's shell is checked by
+# executing it, not by reading it.
+#
+#   A  size: a program on a stick reports "copy yes" and its folder's size; one on C: reports "copy no"
+#   B  add: the whole folder is copied under its own name, winentries gets the chroot path and the name,
+#      progress lines and "added" are printed, and no hidden copy is left behind
+#   C  add --file-only: only the program is copied, into a folder of its name
+#   D  a target that exists already gets the next free name
+#   E  a program on C: is not copied; winentries gets its path
+#   F  refusals: not a .exe, no such file, not enough space, a failing copy — nonzero, no winentries call,
+#      nothing left on C:
+#   G  a name with spaces and an apostrophe reaches winentries intact
+
+# The checks are single-quoted conditions that check() evaluates, OUT, RC and ERR are read only there, and
+# ls lists fixture names this suite chose.
+# shellcheck disable=SC2012,SC2016,SC2034
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+WINADD="${WINADD:-$REPO_DIR/windows_apps/winadd.sh}"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+SH=$(command -v dash || echo sh)
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
+pass=0; fail=0
+ok()  { pass=$((pass+1)); echo -e "  ${GREEN}PASS${NC}  $*"; }
+bad() { fail=$((fail+1)); echo -e "  ${RED}FAIL${NC}  $*"; }
+check() { # what | condition (evaluated)
+    if eval "$2"; then ok "$1"; else bad "$1"; fi
+}
+
+# fixture: a fresh lab, bottle and stick; sets L (lab), DC (the bottle's drive_c), S (stick), LOG
+fixture() {
+    local d; d="$(mktemp -d "$T/f.XXXXXX")"
+    L=$d/lab; DC=$d/cellar/bottles/Default/drive_c; S=$d/media/usb4; LOG=$d/winentries.log
+    mkdir -p "$L/root/root" "$DC/windows" "$S/Windows" "$S/Game/data" "$d/bin"
+    ln -s "$d/cellar/bottles/Default" "$L/root/root/.wine"
+    printf 'MZ one' > "$S/Windows/one.exe"
+    printf 'MZ two' > "$S/Windows/two.EXE"
+    printf 'notes' > "$S/Windows/readme.txt"
+    printf 'MZ game' > "$S/Game/game.exe"
+    head -c 300000 /dev/zero > "$S/Game/data/level.dat"
+    cat > "$L/run.sh" <<EOF
+#!/bin/sh
+winentries() { printf '%s\n' "\$@" > '$LOG'; }
+eval "\$*"
+EOF
+    chmod +x "$L/run.sh"
+    BIN=$d/bin
+}
+
+run() { # args... -> stdout in $OUT, stderr in $ERR, status in $RC
+    OUT=$(WINLAB=$L PATH="$BIN:$PATH" "$SH" "$WINADD" "$@" 2>"$T/err"); RC=$?
+    ERR=$(cat "$T/err")
+}
+
+echo "A  size"
+fixture
+run size "$S/Game/game.exe"
+want=$(du -sk "$S/Game" | cut -f1)
+check "stick program: copy yes, need is the folder's size ($want KB)" \
+    '[ "$RC" = 0 ] && printf "%s" "$OUT" | grep -qxE "need $want free [0-9]+ copy yes"'
+run size --file-only "$S/Game/game.exe"
+want=$(du -sk "$S/Game/game.exe" | cut -f1)
+check "--file-only: need is the program's size ($want KB)" \
+    'printf "%s" "$OUT" | grep -qxE "need $want free [0-9]+ copy yes"'
+mkdir -p "$DC/Tools"; printf 'MZ' > "$DC/Tools/tool.exe"
+run size "$L/root/root/.wine/drive_c/Tools/tool.exe"
+check "program on C: (through the lab's link): copy no" \
+    'printf "%s" "$OUT" | grep -qxE "need 0 free [0-9]+ copy no"'
+
+echo "B  add a folder"
+fixture
+run add "$S/Game/game.exe"
+check "exit 0 and \"added game\" last" '[ "$RC" = 0 ] && [ "$(printf "%s\n" "$OUT" | tail -1)" = "added game" ]'
+check "the folder is copied whole" 'cmp -s "$S/Game/data/level.dat" "$DC/Game/data/level.dat" && cmp -s "$S/Game/game.exe" "$DC/Game/game.exe"'
+check "winentries add gets the chroot path and the default name" \
+    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n/root/.wine/drive_c/Game/game.exe\ngame")" ]'
+check "a progress line ends at the total" 'printf "%s\n" "$OUT" | grep -qE "^progress ([0-9]+) \1$"'
+check "no hidden copy left on C:" '[ -z "$(ls -A "$DC" | grep "^\.arca-add")" ]'
+
+echo "C  add --file-only"
+fixture
+run add --file-only "$S/Windows/two.EXE"
+check "only the program is copied, into a folder of its name" \
+    '[ "$RC" = 0 ] && [ "$(ls -A "$DC/two")" = "two.EXE" ] && [ ! -e "$DC/Windows" ]'
+check "winentries add gets <name>/<program>" \
+    '[ "$(sed -n 2p "$LOG")" = "/root/.wine/drive_c/two/two.EXE" ] && [ "$(sed -n 3p "$LOG")" = "two" ]'
+
+echo "D  a target that exists"
+fixture
+mkdir -p "$DC/Game"; printf 'keep' > "$DC/Game/mine.txt"
+run add "$S/Game/game.exe"
+check "the copy goes to Game-2; the existing folder is untouched" \
+    '[ "$RC" = 0 ] && [ -f "$DC/Game-2/game.exe" ] && [ "$(ls -A "$DC/Game")" = "mine.txt" ]'
+check "winentries add gets Game-2" '[ "$(sed -n 2p "$LOG")" = "/root/.wine/drive_c/Game-2/game.exe" ]'
+
+echo "E  a program on C:"
+fixture
+mkdir -p "$DC/Tools"; printf 'MZ' > "$DC/Tools/tool.exe"
+before=$(ls -A "$DC" | sort | tr '\n' ' ')
+run add "$L/root/root/.wine/drive_c/Tools/tool.exe" "My tool"
+check "nothing copied" '[ "$RC" = 0 ] && [ "$(ls -A "$DC" | sort | tr "\n" " ")" = "$before" ]'
+check "winentries add gets its path and the name" \
+    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n/root/.wine/drive_c/Tools/tool.exe\nMy tool")" ]'
+
+echo "F  refusals"
+fixture
+run add "$S/Windows/readme.txt"
+check "not a .exe: refused, no winentries call" '[ "$RC" != 0 ] && [ ! -e "$LOG" ]'
+run add "$S/Windows/none.exe"
+check "no such program: refused, no winentries call" '[ "$RC" != 0 ] && [ ! -e "$LOG" ]'
+printf '#!/bin/sh\necho "Filesystem 1024-blocks Used Available Capacity Mounted"\necho "x 100000 99990 10 99%% /"\n' > "$BIN/df"
+chmod +x "$BIN/df"
+run add "$S/Game/game.exe"
+check "not enough space: refused with a message, nothing copied" \
+    '[ "$RC" != 0 ] && [ ! -e "$LOG" ] && printf "%s" "$ERR" | grep -q "not enough space" && [ "$(ls -A "$DC")" = "windows" ]'
+rm -f "$BIN/df"
+printf '#!/bin/sh\nexit 1\n' > "$BIN/cp"; chmod +x "$BIN/cp"
+run add "$S/Game/game.exe"
+check "a failing copy: refused, no winentries call, nothing left on C:" \
+    '[ "$RC" != 0 ] && [ ! -e "$LOG" ] && [ "$(ls -A "$DC")" = "windows" ]'
+rm -f "$BIN/cp"
+
+echo "G  quoting"
+fixture
+run add "$S/Game/game.exe" "Bob's big game"
+check "a name with spaces and an apostrophe arrives intact" '[ "$RC" = 0 ] && [ "$(sed -n 3p "$LOG")" = "Bob'"'"'s big game" ]'
+mkdir -p "$S/It's here"; printf 'MZ' > "$S/It's here/x.exe"
+run add "$S/It's here/x.exe"
+check "a folder with an apostrophe arrives intact" "[ \"\$RC\" = 0 ] && [ \"\$(sed -n 2p \"\$LOG\")\" = \"/root/.wine/drive_c/It's here/x.exe\" ]"
+
+echo
+total=$((pass + fail))
+if [ "$total" -lt 20 ]; then
+    echo -e "${RED}FAIL${NC}: only $total checks ran (floor 20)"
+    exit 1
+fi
+echo "winadd_test: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
