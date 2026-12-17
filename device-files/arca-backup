@@ -70,9 +70,31 @@ mktmp() {
   mkdir -p "$TMP" || die "cannot create $TMP"
 }
 
-# getkey <file> <key>: first value of key=value
+# CR: one carriage return, for getkey (a POSIX pattern cannot spell \r). Set once here: a
+# $(printf) inside getkey would fork on every call.
+CR=$(printf '\r')
+
+# getkey_set <file> <key>: sets GK_V (and GK_HIT=1 when found) to the value of key=value: the rest
+# of the first line that starts with "key=", with every CR removed. A shell loop, not sed | head |
+# tr: three forks per call made items take 11 s on the RW20 (2026-12-17).
+getkey_set() {
+  GK_V=
+  GK_HIT=
+  while IFS= read -r GK_LINE || [ -n "$GK_LINE" ]; do
+    case $GK_LINE in
+      "$2="*) GK_V=${GK_LINE#"$2="}; GK_HIT=1; break ;;
+    esac
+  done < "$1"
+  while case $GK_V in *"$CR"*) true ;; *) false ;; esac; do
+    GK_V=${GK_V%%"$CR"*}${GK_V#*"$CR"}
+  done
+}
+
+# getkey <file> <key>: prints the value of key=value (getkey_set's), nothing when there is no such line.
 getkey() {
-  sed -n "s/^$2=//p" "$1" | head -n 1 | tr -d '\r'
+  getkey_set "$1" "$2"
+  [ -n "$GK_HIT" ] && printf '%s\n' "$GK_V"
+  return 0
 }
 
 valid_id() {
@@ -88,10 +110,6 @@ item_file() {
   echo "$ITEMDIR/$1.item"
 }
 
-yesno() {
-  [ "$1" = yes ] && echo yes || echo no
-}
-
 # this_board: the board id this unit runs on, or nothing when it cannot be read (then nothing is
 # recorded on export and nothing is skipped on import). The lib is /usr/lib/arca/arca-board.sh;
 # ARCA_BOARD_LIB and ARCA_BOARD_COMPAT (its own override) stand in for it and the device tree in the host test.
@@ -105,12 +123,16 @@ this_board() {
 # item_line <id>: the "item" contract line
 item_line() {
   f="$ITEMDIR/$1.item"
-  n=$(getkey "$f" name)
+  # getkey_set leaves its value in GK_V: a $(...) around each call would fork a subshell per value.
+  getkey_set "$f" name; n=$GK_V
   # default=no (an item that starts unmarked in the export view) is printed only when set, so a
   # caller that predates the key reads every other line unchanged.
   d=
-  [ "$(getkey "$f" default)" = no ] && d="default=no "
-  echo "item $1 unit=$(yesno "$(getkey "$f" unit)") secret=$(yesno "$(getkey "$f" secret)") reboot=$(yesno "$(getkey "$f" reboot)") ${d}${n:-$1}"
+  getkey_set "$f" default; [ "$GK_V" = no ] && d="default=no "
+  getkey_set "$f" unit; if [ "$GK_V" = yes ]; then u=yes; else u=no; fi
+  getkey_set "$f" secret; if [ "$GK_V" = yes ]; then s=yes; else s=no; fi
+  getkey_set "$f" reboot; if [ "$GK_V" = yes ]; then r=yes; else r=no; fi
+  echo "item $1 unit=$u secret=$s reboot=$r ${d}${n:-$1}"
 }
 
 cmd_items() {
@@ -120,7 +142,7 @@ cmd_items() {
     id=${id%.item}
     valid_id "$id" || continue
     item_line "$id"
-    nt=$(getkey "$ITEMDIR/$id.item" note)
+    getkey_set "$ITEMDIR/$id.item" note; nt=$GK_V
     if [ -n "$nt" ]; then echo "note $id $nt"; fi
   done
 }

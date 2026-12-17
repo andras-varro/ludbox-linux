@@ -185,4 +185,18 @@ static inline int tapk_chord_events(const TapChord *c, int *code, bool *pad, int
     return n;
 }
 
+/* A pad's d-pad as the library reads it: gamepad.c tracks ABS_HAT0X/ABS_HAT0Y
+ * (what the xpad driver sends) and no BTN_DPAD_* key, so a BTN_DPAD_* key
+ * event moves no focus in any app. Returns true and the hat axis and the
+ * press value (-1 up/left, +1 down/right) for such a code; a release is 0. */
+static inline bool tapk_dpad_hat(int code, int *axis, int *press_val) {
+    switch (code) {
+    case BTN_DPAD_UP:    *axis = ABS_HAT0Y; *press_val = -1; return true;
+    case BTN_DPAD_DOWN:  *axis = ABS_HAT0Y; *press_val = 1;  return true;
+    case BTN_DPAD_LEFT:  *axis = ABS_HAT0X; *press_val = -1; return true;
+    case BTN_DPAD_RIGHT: *axis = ABS_HAT0X; *press_val = 1;  return true;
+    default: return false;
+    }
+}
+
 #endif

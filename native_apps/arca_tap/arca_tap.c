@@ -286,7 +286,11 @@ static int send_seq(const TapSeq *s, const char *usage) {
         int ne = tapk_chord_events(&s->c[i], code, pad, val);
         for (int e = 0; e < ne; e++) {
             int fd = pad[e] ? pd : kb;
-            emit(fd, EV_KEY, code[e], val[e]);
+            int axis, pv;
+            if (pad[e] && tapk_dpad_hat(code[e], &axis, &pv))
+                emit(fd, EV_ABS, axis, val[e] ? pv : 0);   /* the d-pad is a hat axis to the library */
+            else
+                emit(fd, EV_KEY, code[e], val[e]);
             emit(fd, EV_SYN, SYN_REPORT, 0);
             if (e == s->c[i].n - 1) usleep((useconds_t)s->c[i].ms * 1000);   /* all down: hold */
         }

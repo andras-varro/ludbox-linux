@@ -97,6 +97,16 @@ int main(void) {
     memset(&s, 0, sizeof(s));
     CHECK(tapk_type("a\x01", 0, &s, err, sizeof(err)) == -1);
 
+    /* D: BTN_DPAD_* reaches apps as a hat axis (gamepad.c reads no BTN_DPAD_*) */
+    {
+        int axis = -1, pv = 0;
+        CHECK(tapk_dpad_hat(BTN_DPAD_LEFT, &axis, &pv) && axis == ABS_HAT0X && pv == -1);
+        CHECK(tapk_dpad_hat(BTN_DPAD_RIGHT, &axis, &pv) && axis == ABS_HAT0X && pv == 1);
+        CHECK(tapk_dpad_hat(BTN_DPAD_UP, &axis, &pv) && axis == ABS_HAT0Y && pv == -1);
+        CHECK(tapk_dpad_hat(BTN_DPAD_DOWN, &axis, &pv) && axis == ABS_HAT0Y && pv == 1);
+        CHECK(!tapk_dpad_hat(BTN_SOUTH, &axis, &pv));
+    }
+
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

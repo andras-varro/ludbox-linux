@@ -81,14 +81,6 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Not yet run: (1) a restored bottle's game starting after the import; (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
 
-### B110. `arca-backup items` takes 9.5 s on the RW20 — open, measured 2026-12-17
-
-Measured on the RW20 (30 items, mostly sys time): the cost is the `sed`/`head`/`tr` forks per item in `getkey()` in `device-files/arca-backup`. The Control Panel Backup page now reads the list in a child process with BACK live and "READING..." shown, so it no longer freezes, but the list still takes about 14 s to appear there. The stick probe with no stick takes 0.06 s; a mount with a stick in is not measured. A shell-builtin `getkey()` (one read loop per item file) is the candidate. Reaches a unit only by `provision.sh`. **Done when** `arca-backup items` takes under 1 s on the RW20 with the same items and its output is byte-identical.
-
-### B111. `arca_tap tap` does not register in the Control Panel; `arca_tap key BTN_DPAD_LEFT` moves no focus there — open, reported by a worker 2026-12-17
-
-Seen on the RW20 while screenshotting the Update page dialogs: taps through `arca_tap` (with `remote_tap` on) did nothing in `control_panel`, reproduced; keyboard arrows and pad A/B through `arca_tap` did work. Not known whether this is the tool, the Control Panel's touch node choice, or the D-pad mapping. **Done when** the cause is found and a scripted tap and a scripted D-pad press move the Control Panel, or the limit is written into `native_apps/CLAUDE.md` → *Scripting touch*.
-
 ### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, config done 2026-12-17
 
 `kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (with Joliet and zisofs) and `CONFIG_UDF_FS` as modules (`udf` needs `crc-itu-t`). Measured
