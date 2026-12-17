@@ -441,6 +441,9 @@ static void set_view(AppState *state, const CpPage *page) {
     state->page = page;
     bar.press = TB_NONE;
     bar_configure(page);
+    /* BACK was last pressed on the page just left; home never updates this button, so a PRESSED
+     * look would stay on screen (yellow) until another page opened.  A no-touch update clears it. */
+    button_update(&bar.back, -1, -1, false, 0);
     state->page_fullscreen = false;
     if (page && page != prev_page) {
         if (page->enter) page->enter();
