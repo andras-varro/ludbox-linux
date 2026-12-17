@@ -384,7 +384,8 @@ start_daemon() {
 #   InterfacesAdded for /org/bluez/hci0: bluetoothd announces the adapter -- hci0 re-created
 #     (the dongle re-enumerated, or a recovery rebind) AND bluetoothd restarted over an
 #     unchanged hci0. Both start a reconnect pass; the pass skips connected devices, so a
-#     pass that was not needed costs a few D-Bus calls.
+#     pass that was not needed costs a few D-Bus calls. One re-creation arrives as two signals;
+#     only the one carrying org.bluez.Adapter1 counts.
 #   NameOwnerChanged for org.bluez with no new owner: bluetoothd died; restart it, at most 3
 #     times in 10 minutes, then give up with one log line.
 #   Device1 PropertiesChanged with Connected=true: a device with BlueZ's Input1 interface (a pad)
@@ -477,8 +478,15 @@ watch_loop() {
         case "$line" in *'string "Connected"'*) cn=1 ;; esac
       fi
     elif [ -n "$ia" ]; then
-      ia=
-      case "$line" in *"\"/org/bluez/$HCI\""*) adapter_up ;; esac
+      # ia=1: the path line; ia=2: hci0's signal, waiting for its Adapter1 interface. bluetoothd
+      # announces one re-created adapter in two signals ~1 ms apart (measured: the second carries
+      # LEAdvertisingManager1 and not Adapter1), so only the signal naming Adapter1 starts a pass.
+      if [ "$ia" = 1 ]; then
+        ia=
+        case "$line" in *"\"/org/bluez/$HCI\""*) ia=2 ;; esac
+      else
+        case "$line" in *'string "org.bluez.Adapter1"'*) ia=; adapter_up ;; esac
+      fi
     elif [ "$no" -gt 0 ]; then
       # strings 1..3 = name, old owner, new owner; the third empty = the name was released
       no=$((no + 1))

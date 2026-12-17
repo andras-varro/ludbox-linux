@@ -254,5 +254,24 @@ sleep 1; np=$(npass); nz=$(zombies)
 kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "M stop" $?
 W=
 
+# N: bluetoothd announces one re-created adapter in TWO InterfacesAdded signals (measured on a Pi 400:
+# 1 ms apart, the second without org.bluez.Adapter1): one line and one pass per re-creation.
+ev_added2() { # the second signal: same path, no Adapter1
+    printf 'signal time=1.1 sender=:1.2 -> destination=(null destination) serial=4 path=/; interface=org.freedesktop.DBus.ObjectManager; member=InterfacesAdded\n   object path "%s"\n   array [\n      dict entry(\n         string "org.bluez.LEAdvertisingManager1"\n' "$1" >> "$T/events"
+}
+rm -f "$T/mon.pids"; : > "$T/log"; : > "$T/events"; : > "$T/connects"; rm -rf "$T/run/"*; hci_new
+: > "$T/devnodes"; : > "$T/connected"; : > "$T/inputdevs"
+start_watch
+want_pass 1 30; ok "N start catch-up logged one pass" $?
+until_t 50 '[ -s "$T/mon.pids" ]'; sleep 0.5
+for i in 1 2 3; do
+    hci_new; ev_added /org/bluez/hci0; ev_added2 /org/bluez/hci0
+    until_t 20 "[ \"\$(npass)\" -ge $((i + 1)) ]"; sleep 1.5
+done
+np=$(npass)
+[ "$np" = 4 ]; ok "N three re-creations, two signals each: $np lines, expected 4" $?
+kill "$W"; until_t 30 '! kill -0 "$W" 2>/dev/null'; ok "N stop" $?
+W=
+
 echo "bt_watch_test: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
