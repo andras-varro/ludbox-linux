@@ -115,3 +115,62 @@ fail_pipes:
     }
     return -1;
 }
+
+/* ── Non-blocking child ──────────────────────────────────────────────────── */
+
+int cp_proc_start(CpProc *p, char *const argv[], char *out, size_t out_n) {
+    p->pid = 0; p->fd = -1; p->out = out; p->out_n = out_n; p->len = 0;
+    if (!out || !out_n) return -1;
+    out[0] = '\0';
+    int po[2];
+    if (pipe(po) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) { close(po[0]); close(po[1]); return -1; }
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        dup2(nul, 0);
+        dup2(po[1], 1);
+        dup2(nul, 2);
+        for (int fd = 3; fd < 1024; fd++) close(fd);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    close(po[1]);
+    fcntl(po[0], F_SETFL, fcntl(po[0], F_GETFL) | O_NONBLOCK);
+    p->pid = pid;
+    p->fd = po[0];
+    return 0;
+}
+
+int cp_proc_poll(CpProc *p) {
+    if (p->pid <= 0) return -1;
+    Sink s = { p->fd, p->out, p->out_n, p->len };
+    while (s.fd >= 0) {
+        struct pollfd pf = { s.fd, POLLIN, 0 };
+        if (poll(&pf, 1, 0) <= 0 || !pf.revents) break;
+        size_t before = s.len;
+        int was = s.fd;
+        sink_read(&s);
+        if (s.fd == was && s.len == before) break;   /* EAGAIN */
+    }
+    p->fd = s.fd;
+    p->len = s.len;
+    p->out[p->len] = '\0';
+    if (p->fd >= 0) return -2;                       /* stdout still open: still running */
+    int st = 0;
+    pid_t r = waitpid(p->pid, &st, WNOHANG);
+    if (r == 0) return -2;                           /* closed its stdout but not exited yet */
+    p->pid = 0;
+    if (r < 0) return -1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+void cp_proc_cancel(CpProc *p) {
+    if (p->pid <= 0) return;
+    kill(p->pid, SIGKILL);
+    if (p->fd >= 0) close(p->fd);
+    p->fd = -1;
+    while (waitpid(p->pid, NULL, 0) < 0 && errno == EINTR)
+        ;
+    p->pid = 0;
+}

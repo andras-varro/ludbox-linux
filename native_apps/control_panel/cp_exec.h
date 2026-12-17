@@ -23,4 +23,25 @@
 int cp_exec(char *const argv[], const char *in, char *out, size_t out_n,
             char *err, size_t err_n);
 
+/* A child that does not block the caller: the page starts it, polls it from its frame
+ * loop and goes on drawing and answering BACK.  stdin and stderr are /dev/null; stdout
+ * is collected (at most out_n - 1 bytes kept, the rest dropped). */
+typedef struct {
+    int   pid;            /* 0 when none is running */
+    int   fd;             /* stdout read end, -1 once at EOF */
+    char *out;
+    size_t out_n, len;
+} CpProc;
+
+/* Starts argv.  Returns 0, or -1 when it could not be started (p stays idle). */
+int  cp_proc_start(CpProc *p, char *const argv[], char *out, size_t out_n);
+
+/* Reads what is ready, never blocks.  Returns -2 while the child still runs, else its
+ * exit status as cp_exec() gives it (0..255, 127 exec failed, -1 killed by a signal);
+ * the child is reaped and p is idle again.  An idle p returns -1. */
+int  cp_proc_poll(CpProc *p);
+
+/* Kills and reaps a running child (a page leaving mid-run); harmless on an idle p. */
+void cp_proc_cancel(CpProc *p);
+
 #endif

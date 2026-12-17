@@ -51,12 +51,15 @@
 #define OUT_BYTES     16384
 
 typedef enum { V_HOME, V_ARCHIVES, V_IMPORT, V_DONE } View;
-typedef enum { OP_NONE, OP_LOAD, OP_STICK, OP_EXPORT, OP_ARCHIVES, OP_CONTENTS, OP_IMPORT } Op;
+typedef enum { OP_NONE, OP_FIND, OP_STICK, OP_EXPORT, OP_ARCHIVES, OP_CONTENTS, OP_IMPORT } Op;
 
 /* ── State ──────────────────────────────────────────────────────────────── */
 
 static View   view;
 static Op     pending;
+static CpProc  items_proc;            /* the running "arca-backup items": the listing takes seconds on a slow unit, so it never blocks the page */
+static char   items_buf[OUT_BYTES];
+static bool   loading;                /* items_proc is running */
 static bool   have_engine;
 
 static BkItem home_items[MAX_ITEMS];  static int n_home;
@@ -177,14 +180,29 @@ static void line_item_home(const char *l) {
             if (!strcmp(home_items[i].id, id)) snprintf(home_items[i].note, sizeof home_items[i].note, "%s", nt);
 }
 
-static void load_items(void) {
+
+/* The item listing runs in a child (it takes seconds on a slow unit: the engine forks several
+ * processes per item), polled from backup_input(), so the page draws and BACK answers at once. */
+static int start_items(void) {
     n_home = 0;
     have_engine = access(ENGINE, X_OK) == 0;
-    if (!have_engine) return;
+    if (!have_engine) return -1;
     char *const argv[] = { (char *)ENGINE, "items", NULL };
+    return cp_proc_start(&items_proc, argv, items_buf, sizeof items_buf);
+}
+
+/* items_proc ended with rc: parse it, or say why not. */
+static void finish_items(int rc) {
+    loading = false;
+    if (rc == 0) {
+        each_line(items_buf, line_item_home);
+        return;
+    }
     char why[64];
-    if (run_engine(argv, why, sizeof why) == 0) each_line(out_buf, line_item_home);
-    else cp_status(why, false);
+    if (!bk_last_error(items_buf, why, sizeof why))
+        snprintf(why, sizeof why, rc == 127 ? "NO ENGINE" : "ENGINE FAILED");
+    for (char *p = why; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+    cp_status(why, false);
 }
 
 /* Mounts (if needed) and finds the first stick: stick_ok / stick_mp / stick_note. */
@@ -336,22 +354,29 @@ static void backup_layout(void) {
 }
 
 static void backup_enter(void) {
-    /* The slow part (items, mount) runs on the next input(), after a frame that
-     * says READING... has been painted. */
-    have_engine = access(ENGINE, X_OK) == 0;
-    n_home = 0;
+    /* The item listing runs in a child (polled by input()); the stick is looked for on the
+     * frame after it ends, behind a "READING USB..." frame.  BACK answers throughout. */
+    cp_proc_cancel(&items_proc);
+    loading = false;
     go_view(V_HOME);
-    pending = OP_LOAD;
     prev_touch = false;
-    cp_status("READING...", true);
+    if (start_items() == 0) {
+        loading = true;
+        cp_status("READING...", true);
+    } else {
+        pending = OP_FIND;               /* no engine: only the stick */
+        cp_status("READING USB...", true);
+    }
 }
 
 static void backup_leave(void) {
+    cp_proc_cancel(&items_proc);
+    loading = false;
     pending = OP_NONE;
     view = V_HOME;
 }
 
-static bool backup_busy(void) { return pending != OP_NONE; }
+static bool backup_busy(void) { return pending != OP_NONE || loading; }
 
 /* ── Draw ───────────────────────────────────────────────────────────────── */
 
@@ -366,7 +391,7 @@ static void backup_draw(Framebuffer *fb) {
     switch (view) {
     case V_HOME:
         draw_section_header(fb, hdr_y, "BACK UP THIS UNIT");
-        if (pending == OP_LOAD) {
+        if (loading) {
             info_line(fb, 0, "READING...", COLOR_LABEL);
             break;
         }
@@ -414,7 +439,7 @@ static void backup_draw(Framebuffer *fb) {
     }
     if (view != V_DONE) {
         lv_sync(&lv);
-        lv_draw(fb, &lv, pending == OP_LOAD ? "READING..."
+        lv_draw(fb, &lv, loading ? "READING..."
                        : view == V_ARCHIVES ? "NO BACKUPS ON THE STICK"
                        : have_engine ? "NOTHING TO LIST" : "NO BACKUP SUPPORT");
     }
@@ -563,8 +588,7 @@ static void run_pending(void) {
     Op op = pending;
     pending = OP_NONE;
     switch (op) {
-    case OP_LOAD:
-        load_items();
+    case OP_FIND:
         find_stick();
         go_view(V_HOME);
         next_poll_ms = 0;
@@ -625,6 +649,16 @@ static bool backup_back(void) {
 
 static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     (void)cfg;
+    if (loading) {
+        int rc = cp_proc_poll(&items_proc);
+        if (rc != -2) {                /* the listing ended: parse it, stick on the next frame */
+            finish_items(rc);
+            pending = OP_FIND;
+            if (rc == 0) cp_status("READING USB...", true);
+            prev_touch = false;
+            return CP_PAGE_REDRAW;
+        }
+    }
     if (pending != OP_NONE) {          /* the status line is on screen: do the slow part */
         run_pending();
         prev_touch = false;
@@ -634,7 +668,7 @@ static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uin
     /* HOME shows the stick: look at /dev once a second.  A new disk node is
      * mounted on the next call (status first); a vanished one clears the stick
      * at once.  The list, cursor and marks are not touched. */
-    if (view == V_HOME && (int32_t)(now - next_poll_ms) >= 0) {
+    if (view == V_HOME && !loading && (int32_t)(now - next_poll_ms) >= 0) {
         next_poll_ms = now + 1000;
         unsigned sig = usb_disk_sig();
         if (sig != stick_sig) {

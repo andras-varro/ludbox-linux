@@ -109,6 +109,22 @@ int main(void) {
           close(fd_extra);
       } }
 
+    int fds_before = count_fds();
+    /* F  the non-blocking child: start returns at once, poll never blocks, cancel reaps */
+    { char *const a[] = { "sh", "-c", "sleep 1; echo late; exit 4", NULL };
+      CpProc p;
+      CHECK(cp_proc_start(&p, a, out, sizeof(out)) == 0, "F1 started");
+      int r = cp_proc_poll(&p);
+      CHECK(r == -2, "F2 still running right after start: %d", r);
+      for (int i = 0; i < 100 && r == -2; i++) { usleep(100000); r = cp_proc_poll(&p); }
+      CHECK(r == 4 && strcmp(out, "late\n") == 0, "F3 exit status and output: %d [%s]", r, out);
+      CHECK(cp_proc_poll(&p) == -1, "F4 idle after reaping"); }
+    { char *const a[] = { "sh", "-c", "sleep 30", NULL };
+      CpProc p;
+      cp_proc_start(&p, a, out, sizeof(out));
+      cp_proc_cancel(&p);
+      CHECK(p.pid == 0 && cp_proc_poll(&p) == -1, "F5 cancel reaps a running child");
+      CHECK(count_fds() == fds_before, "F6 cancel closes the pipe"); }
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("cp_exec_test: all passed\n");
     return 0;
