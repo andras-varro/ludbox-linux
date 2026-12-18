@@ -111,7 +111,7 @@ static inline GridViewDims grid_view_dims(GridView v, bool portrait, int safe_w,
         d.icon = GRID_VIEW_SMALL_ICON;
         d.gap_x = d.gap_y = 12;
         d.tile_w = 112;
-        d.tile_h = 92;          /* 8 + icon + 4 + two label lines (29) + 3 */
+        d.tile_h = 94;          /* 6 + icon + 8 + two label lines (30) */
     } else {
         d.icon = GRID_VIEW_LIST_ICON;
         d.gap_x = 0;

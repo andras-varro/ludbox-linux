@@ -71,7 +71,7 @@
  * code path: a tile held LONG_PRESS_MS (finger, mouse button, or the launch key, which
  * acts on release) opens the tile menu (common/grid_menu.h), and the hidden-apps list
  * (hidden_apps.h) is grid_list: HIDDEN_APPS_PATH on the home, DIR/hidden_apps.list in a
- * folder.  SHOW/HIDE... runs the Control Panel's Apps page for that grid; GAME SETTINGS... runs the
+ * folder.  TILES... runs the Control Panel's Apps page for that grid; GAME SETTINGS... runs the
  * manifest's settings= command (format: DEVELOPING.md, plug-in file formats). */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
@@ -125,7 +125,7 @@ enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
 static ModalDialog bl_dialog;
 static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when it is answered */
 static int  power_press = -1;    /* dialog button the current touch went down on */
-/* The tile menu: START, HIDE THIS, MOVE, GAME SETTINGS... and SHOW/HIDE..., each present
+/* The tile menu: START, HIDE THIS, MOVE, GAME SETTINGS... and TILES..., each present
  * only when it applies, so the action of a button is looked up. */
 enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE, HD_SETTINGS, HD_ADDHOME, HD_REMOVE };   /* HD_CANCEL: no button; a tap outside, B or Esc */
 static int  move_tile = -1;    /* move mode: the tile being moved, -1 when off */
@@ -497,7 +497,7 @@ static void leave_home(void) {
 }
 
 /* The tile menu, one for the home and every folder: START, HIDE (grid_menu.h says when),
- * MOVE, GAME SETTINGS... (the manifest has settings=) and SHOW/HIDE...; no CANCEL: a tap outside closes it. */
+ * MOVE, GAME SETTINGS... (the manifest has settings=) and TILES...; no CANCEL: a tap outside closes it. */
 /* The tile menu on tile idx, focus on START; false when idx is no tile. */
 static bool open_hide_dialog(Launcher *l, int idx) {
     if (idx < 0 || idx >= l->app_count) {
@@ -533,7 +533,7 @@ static bool open_hide_dialog(Launcher *l, int idx) {
             break;
         case TILE_ACT_APPS:
             hide_action[b] = HD_APPS;
-            modal_dialog_set_button(&hide_dialog, b, "SHOW/HIDE...", BTN_COLOR_INFO, COLOR_WHITE);
+            modal_dialog_set_button(&hide_dialog, b, "TILES...", BTN_COLOR_INFO, COLOR_WHITE);
             break;
         case TILE_ACT_SETTINGS:
             hide_action[b] = HD_SETTINGS;
@@ -929,7 +929,7 @@ static void handle_power_dialog(Launcher *l, const TouchState *ts) {
         choose_power(l, power_dialog.focus);
 }
 
-/* START launches the tile, HIDE THIS adds its stem to grid_list, SHOW/HIDE... runs the
+/* START launches the tile, HIDE THIS adds its stem to grid_list, TILES... runs the
  * Control Panel's Apps page for this grid as a child; the last two rescan.  A shorter list
  * re-anchors the ring itself (IconGridFocus). */
 static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *touch_dev) {

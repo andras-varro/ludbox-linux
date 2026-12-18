@@ -20,7 +20,7 @@
  *
  * The tile menu (tile_set_menu): START, HIDE THIS (a tile with a stem that the list does not hide),
  * MOVE (more than one visible tile), GAME SETTINGS... (the manifest has settings=), ADD TO HOME (same
- * condition: a Wine Cellar game, shortcut.h), REMOVE (a shortcut only), SHOW/HIDE...; no
+ * condition: a Wine Cellar game, shortcut.h), REMOVE (a shortcut only), TILES...; no
  * CANCEL button (a tap outside closes it).  Move mode: tile_set_move_visible() then
  * tile_set_save_order().
  *

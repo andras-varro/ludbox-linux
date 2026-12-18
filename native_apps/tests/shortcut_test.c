@@ -11,6 +11,15 @@
  *   N  negative controls: an ordinary manifest is not removable; a live target loads
  */
 #include "shortcut.h"
+#ifdef SHORTCUT_EDIT_STUB   /* the failing first run: the editing calls do nothing */
+#define EDIT_RENAME(d, s, n) ((void)(d), (void)(s), (void)(n), -1)
+#define EDIT_ICON(d, s, i) ((void)(d), (void)(s), (void)(i), -1)
+#define EDIT_LIST(a, b, o, m) ((void)(a), (void)(b), (void)(o), (void)(m), 0)
+#else
+#define EDIT_RENAME shortcut_rename
+#define EDIT_ICON shortcut_set_icon
+#define EDIT_LIST shortcut_icon_list
+#endif
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -216,6 +225,44 @@ int main(void) {
     CHECK(unlink(src) == 0);
     CHECK(app_manifest_load(p, &sm) == -1);
 
+
+    /* H: RENAME, ICON..., the icon list */
+    fresh();
+    CHECK(shortcut_write_retro(home, "My Game", "c64", rom, pic, icon_sys, icon_fb, stem, sizeof stem) == 0);
+    CHECK(EDIT_RENAME(home, stem, "  New Name  ") == 0);
+    snprintf(p, sizeof p, "%s/%s.app", home, stem);
+    CHECK(app_manifest_load(p, &m) == 0);
+    SAME(m.name, "New Name");
+    CHECK(m.shortcut);                                /* the other keys survive */
+    CHECK(m.exec_path[0] != '\0');
+    CHECK(EDIT_RENAME(home, stem, "   ") != 0);       /* empty keeps the old name */
+    CHECK(EDIT_RENAME(home, stem, "a\nb") != 0);
+    CHECK(app_manifest_load(p, &m) == 0);
+    SAME(m.name, "New Name");
+    char icon_new[320];
+    snprintf(icon_new, sizeof icon_new, "%s/other.ppm", root);
+    put(icon_new, "P6\n1 1\n255\n\11\12\13");
+    CHECK(EDIT_ICON(home, stem, icon_new) == 0);
+    CHECK(app_manifest_load(p, &m) == 0);
+    snprintf(p, sizeof p, "%s/%s.ppm", home, stem);
+    SAME(m.icon_path, p);
+    txt = slurp(p);
+    CHECK(txt && strstr(txt, "\11\12\13") != NULL);
+    free(txt);
+    CHECK(EDIT_ICON(home, stem, "") == 0);            /* the generic window icon */
+    CHECK(size_of(p) > 1000);
+    CHECK(EDIT_ICON(home, stem, "/nonexistent.ppm") != 0);
+    CHECK(size_of(p) > 1000);                          /* a failed copy leaves the icon alone */
+    ShortcutIcon ic[SHORTCUT_ICON_MAX];
+    int ni = EDIT_LIST(root, home, ic, SHORTCUT_ICON_MAX);
+    CHECK(ni >= 4);                                    /* WINDOW, c64, retro_picker, other, the shortcut's own */
+    SAME(ic[0].label, "WINDOW");
+    bool has_c64 = false;
+    for (int i = 0; i < ni; i++) if (strcmp(ic[i].label, "C64") == 0 && strcmp(ic[i].path, icon_sys) == 0) has_c64 = true;
+    CHECK(has_c64);
+    bool has_own = false;
+    for (int i = 0; i < ni; i++) if (strcmp(ic[i].label, "New Name") == 0) has_own = true;
+    CHECK(has_own);
     snprintf(p, sizeof p, "rm -rf '%s'", root);
     if (system(p) != 0) printf("cleanup failed\n");
     if (fails) { printf("%d FAILED\n", fails); return 1; }

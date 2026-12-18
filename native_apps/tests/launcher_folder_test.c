@@ -11,7 +11,7 @@
  *   C  scan_apps() loads more manifests than one screen of pages used to hold
  *   D  the hidden list applies on the home and in a folder; the Control Panel is shown when
  *      nothing else would be (display time, list untouched)
- *   E  open_hide_dialog(): START, HIDE THIS, MOVE, SHOW/HIDE... (tile_set.h says which); a pinned
+ *   E  open_hide_dialog(): START, HIDE THIS, MOVE, TILES... (tile_set.h says which); a pinned
  *      tile and a folder's last tile can be hidden; no MOVE on a one-tile grid; the fallback tile has no HIDE
  */
 #include <stdio.h>
@@ -147,11 +147,11 @@ int main(void)
     scan_apps(&L);   /* Install (pinned), Alpha, Control Panel */
     check(open_hide_dialog(&L, 0) && hide_dialog.button_count == 4 && hide_action[0] == HD_START &&
           hide_action[1] == HD_HIDE && hide_action[2] == HD_MOVE && hide_action[3] == HD_APPS,
-          "E1 pinned tile: START, HIDE THIS (pinned is order only), MOVE, SHOW/HIDE...");
+          "E1 pinned tile: START, HIDE THIS (pinned is order only), MOVE, TILES...");
     modal_dialog_hide(&hide_dialog);
     check(open_hide_dialog(&L, 1) && hide_dialog.button_count == 4 && hide_action[0] == HD_START &&
           hide_action[1] == HD_HIDE && hide_action[2] == HD_MOVE && hide_action[3] == HD_APPS,
-          "E2 other tile: START, HIDE THIS, MOVE, SHOW/HIDE...");
+          "E2 other tile: START, HIDE THIS, MOVE, TILES...");
     modal_dialog_hide(&hide_dialog);
     check(!open_hide_dialog(&L, -1) && !open_hide_dialog(&L, L.app_count), "E3 no tile, no menu");
     write_list("a\nb\ncontrol_panel\n");
@@ -175,7 +175,7 @@ int main(void)
     write_list("i\na\nb\ncontrol_panel\n");
     scan_apps(&L);   /* nothing else shows: the keep tile is forced */
     check(L.app_count == 1 && open_hide_dialog(&L, 0) && hide_dialog.button_count == 2 &&
-          hide_action[1] == HD_APPS, "E7 the fallback tile has SHOW/HIDE... and no HIDE THIS");
+          hide_action[1] == HD_APPS, "E7 the fallback tile has TILES... and no HIDE THIS");
     modal_dialog_hide(&hide_dialog);
     clear_dir();
     rmdir(dir);

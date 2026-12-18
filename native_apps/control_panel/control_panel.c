@@ -40,6 +40,7 @@
 #include "cp_page.h"
 #include "cp_list_nav.h"
 #include "cp_back.h"
+#include "cp_pane.h"
 #include "touch_wizard.h"
 
 #include <stdio.h>
@@ -818,7 +819,17 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
             focus_idx = ui_focus_nearest(r, n, &focus_rect);
         }
         bool in_bar = focus_idx >= 0 && focus_idx < bar_n;
-        if ((pane != 0 || (bar_back && in_bar)) && n > 0) {
+        int split = state->page->pane_split ? state->page->pane_split() : -1;
+        static int pane_mem[3] = { -1, -1, -1 };
+        if (new_view) pane_mem[0] = pane_mem[1] = pane_mem[2] = -1;
+        if (pane != 0 && split >= 0 && focus_idx >= 0 && has_body) {
+            /* two body panes: bar -> list -> controls -> bar (cp_pane.h) */
+            int to = cp_pane_step(focus_idx, bar_n, bar_n + split, n, pane, pane_mem);
+            if (!in_bar) page_body_from = focus_idx;
+            focus_idx = to;
+            if (to >= bar_n) page_body_from = to;
+            focus_shown = true;
+        } else if ((pane != 0 || (bar_back && in_bar)) && n > 0) {
             if (in_bar && has_body) {        /* bar -> where the body was left */
                 focus_idx = page_body_from >= bar_n && page_body_from < n
                           ? page_body_from : page_body_first(r, n, bar_n);

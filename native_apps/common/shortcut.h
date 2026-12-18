@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
 
 #define SHORTCUT_ICON_PX 96
 
@@ -134,6 +135,104 @@ static inline int shortcut_write_wine(const char *dir, const AppManifest *src, c
     if (shortcut__manifest(dir, stem, text) != 0) return -1;
     if (stem_out) snprintf(stem_out, stem_cap, "%s", stem);
     return 0;
+}
+
+
+/* ── Editing a shortcut (the Apps page's RENAME and ICON...) ───────────────── */
+
+/* Sets key=val in the manifest at `path` (replaces the first `key=` line, else appends one), by temp file and
+ * rename.  val must be one clean line.  0 on success. */
+static inline int shortcut_set_key(const char *path, const char *key, const char *val) {
+    if (!shortcut__clean(val) || access(path, F_OK) != 0) return -1;
+    char *old = hidden_apps_load(path);
+    if (!old) return -1;
+    char tmp[700];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    size_t kl = strlen(key);
+    int rc = -1, found = 0;
+    FILE *f = fopen(tmp, "w");
+    if (f) {
+        rc = 0;
+        for (const char *p = old; *p; ) {
+            const char *e = strchr(p, '\n');
+            size_t len = e ? (size_t)(e - p) : strlen(p);
+            if (!found && len > kl && strncmp(p, key, kl) == 0 && p[kl] == '=') {
+                found = 1;
+                if (fprintf(f, "%s=%s\n", key, val) < 0) rc = -1;
+            } else if (fwrite(p, 1, len, f) != len || fputc('\n', f) == EOF) {
+                rc = -1;
+            }
+            p += len + (e ? 1 : 0);
+        }
+        if (!found && fprintf(f, "%s=%s\n", key, val) < 0) rc = -1;
+        if (fclose(f) != 0) rc = -1;
+        if (rc == 0 && rename(tmp, path) != 0) rc = -1;
+        if (rc != 0) unlink(tmp);
+    }
+    free(old);
+    return rc;
+}
+
+/* RENAME: the tile's name= becomes `name` (spaces trimmed at both ends).  An empty name keeps the old one (-1). */
+static inline int shortcut_rename(const char *dir, const char *stem, const char *name) {
+    char n[64], path[640];
+    while (*name == ' ') name++;
+    snprintf(n, sizeof n, "%s", name);
+    for (size_t l = strlen(n); l > 0 && n[l - 1] == ' '; ) n[--l] = '\0';
+    if (!n[0] || !stem[0]) return -1;
+    snprintf(path, sizeof path, "%s/%s.app", dir, stem);
+    return shortcut_set_key(path, "name", n);
+}
+
+/* ICON...: the shortcut's own icon file <dir>/<stem>.ppm becomes a copy of `src` ("" = the generic window icon),
+ * replaced by rename, and icon= names it. */
+static inline int shortcut_set_icon(const char *dir, const char *stem, const char *src) {
+    char icon[640], tmp[660], path[640];
+    snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
+    snprintf(tmp, sizeof tmp, "%s.tmp", icon);
+    snprintf(path, sizeof path, "%s/%s.app", dir, stem);
+    if (src[0] && strcmp(src, icon) == 0) return 0;
+    int rc = src[0] ? shortcut__copy(src, tmp) : shortcut__window_icon(tmp);
+    if (rc == 0 && rename(tmp, icon) != 0) rc = -1;
+    if (rc != 0) { unlink(tmp); return -1; }
+    return shortcut_set_key(path, "icon", icon);
+}
+
+/* The pickable icons: the console icons of icon_dir (the .ppm files of icon_dir), the icons of the shortcuts already in
+ * `dir` (labelled by their tile's name) and the generic window icon (path ""). */
+typedef struct { char label[48]; char path[512]; } ShortcutIcon;
+#define SHORTCUT_ICON_MAX 96
+
+static inline int shortcut_icon_list(const char *icon_dir, const char *dir, ShortcutIcon *out, int max) {
+    int n = 0;
+    if (n < max) { snprintf(out[n].label, sizeof out[n].label, "WINDOW"); out[n].path[0] = '\0'; n++; }
+    DIR *d = opendir(icon_dir);
+    for (struct dirent *e; d && (e = readdir(d)) && n < max; ) {
+        size_t l = strlen(e->d_name);
+        if (l < 5 || strcmp(e->d_name + l - 4, ".ppm") != 0 || e->d_name[0] == '.') continue;
+        snprintf(out[n].path, sizeof out[n].path, "%s/%s", icon_dir, e->d_name);
+        snprintf(out[n].label, sizeof out[n].label, "%.*s", (int)(l - 4 > 40 ? 40 : l - 4), e->d_name);
+        for (char *c = out[n].label; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        n++;
+    }
+    if (d) closedir(d);
+    d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d)) && n < max; ) {
+        size_t l = strlen(e->d_name);
+        if (strncmp(e->d_name, "sc-", 3) != 0 || l < 8 || strcmp(e->d_name + l - 4, ".app") != 0) continue;
+        char app[700];
+        AppManifest m;
+        snprintf(app, sizeof app, "%s/%s", dir, e->d_name);
+        if (app_manifest_load(app, &m) != 0 || !m.icon_path[0] || access(m.icon_path, R_OK) != 0) continue;
+        bool dup = false;
+        for (int i = 0; i < n; i++) if (strcmp(out[i].path, m.icon_path) == 0) dup = true;
+        if (dup) continue;
+        snprintf(out[n].path, sizeof out[n].path, "%s", m.icon_path);
+        snprintf(out[n].label, sizeof out[n].label, "%.47s", m.name);
+        n++;
+    }
+    if (d) closedir(d);
+    return n;
 }
 
 #endif

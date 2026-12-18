@@ -104,6 +104,10 @@ typedef struct CpPage {
      * list.  Return NULL while the list is not among the focusables. */
     ListView *(*list)(int *idx);
 
+    /* Optional.  Where the page's second body pane starts (an index into focusables()'s output; -1 or
+     * NULL: one body pane).  Tab / RB then cycle bar, the widgets before it, the widgets from it on (cp_pane.h). */
+    int (*pane_split)(void);
+
     /* Optional.  The page's title is a drop-down (common/top_pick.h): returns
      * its TopPick and writes the title to show into *title (the current
      * choice) — also setting the pick's sel to that choice, which the popup

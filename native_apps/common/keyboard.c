@@ -532,6 +532,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
         memset(&in, 0, sizeof(in));
         bool nav_key = false;
         if (gm) {
+            gamepad_tick(gm, now);   /* hot-plug: a keyboard plugged in while this screen is up types here */
             gamepad_poll(gm, &in, 0, 0, false);
             for (int b = 0; b < BTN_ID_COUNT; b++)
                 if (in.buttons[b].pressed) nav_key = true;

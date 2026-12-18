@@ -226,7 +226,7 @@ int main(void) {
         tile_set_add(&s, "x", &m);
         tile_set_compose(&s);
         n = tile_set_menu(&s, 0, acts);
-        CHECK(n == 3 && acts[1] == TILE_ACT_MOVE);             /* START, MOVE, SHOW/HIDE: no HIDE */
+        CHECK(n == 3 && acts[1] == TILE_ACT_MOVE);             /* START, MOVE, TILES...: no HIDE */
         tile_set_free(&s);
     }
 

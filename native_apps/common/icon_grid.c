@@ -149,7 +149,7 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
 
     /* Icon — centred horizontally, 8 px from top of tile */
     int icon_x = tx + (g->tile_w - px) / 2;
-    int icon_y = ty + 8;
+    int icon_y = ty + (g->view == GRID_VIEW_SMALL ? 6 : 8);
     if (icon) draw_ppm_icon(fb, icon_x, icon_y, px, icon);
     else draw_letter_icon(fb, icon_x, icon_y, px, letter, letter_color);
 
@@ -159,7 +159,7 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
         /* two lines, so a name like "Control Panel" reads in full */
         char l2[128];
         icon_grid_wrap_label(fit, l2, sizeof fit, label, g->tile_w);
-        int ly = icon_y + px + 4;
+        int ly = icon_y + px + 8;   /* clear of the icon, and both lines inside the 94 px tile */
         text_draw_centered(fb, tx + g->tile_w / 2, ly, fit, LABEL_COLOR, LABEL_SCALE);
         if (l2[0]) text_draw_centered(fb, tx + g->tile_w / 2, ly + 7 * LABEL_SCALE + 2, l2, LABEL_COLOR, LABEL_SCALE);
         return;

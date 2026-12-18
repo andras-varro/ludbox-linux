@@ -11,7 +11,9 @@
  * neighbour and write the whole order at once.  HIDE HIDDEN (key apps_hide_hidden) leaves hidden
  * rows out of the list, so a move acts on the rows shown and hidden rows keep their place.  The
  * global RESET DEFAULTS empties the hidden list and the order list, so every app comes back in the
- * default order.  REMOVE deletes a shortcut (shortcut.h: manifest shortcut=yes) and is disabled on a built-in tile.
+ * default order.  REMOVE deletes a shortcut (shortcut.h: manifest shortcut=yes) and is disabled on a built-in tile;
+ * RENAME (keyboard) and ICON... (full-screen icon picker) edit one and show only on a shortcut row.
+ * Tab / RB walk the bar, the list and the controls (CpPage.pane_split, cp_pane.h).
  */
 #include "cp_page.h"
 #include "cp_ui.h"
@@ -19,6 +21,10 @@
 #include "../common/list_view.h"
 #include "../common/tile_set.h"
 #include "../common/grid_view.h"
+#include "../common/shortcut.h"
+#include "../common/keyboard.h"
+#include "../common/icon_grid.h"
+#include "../common/top_bar.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +36,7 @@
 #define BTN_H      40
 #define TOG_H      32
 #define HIDE_KEY   "apps_hide_hidden"
+#define ICON_DIR   "/opt/arca/icons/retro"
 
 static TileSet ts_set;                   /* every tile of the grid, hidden ones included */
 static bool    ts_ready;
@@ -39,6 +46,8 @@ static bool    hide_hidden;
 static ToggleSwitch hide_tog;
 static Button  btn_up, btn_down, btn_rm;
 static Button  btn_view;                 /* VIEW: the grid's NORMAL / SMALL / LIST (grid_view.h), written at once */
+static Button  btn_ren, btn_icon;       /* RENAME and ICON...: a shortcut row only (shortcut.h), neither shown on a built-in tile */
+static bool    rename_queued, icon_queued;   /* input() asked for the keyboard / the icon picker: run_fullscreen takes it */
 static GridView view_now;
 static int     tog_y, btn_y;
 static const char *grid_dir  = APPS_DIR;
@@ -114,6 +123,9 @@ static void apps_layout(void) {
     toggle_init(&hide_tog, CONTENT_LEFT + 5, tog_y + 2, 60, 28, "HIDE HIDDEN", hide_hidden);
     button_init_full(&btn_view, CONTENT_LEFT + CONTENT_WIDTH - 230, tog_y + 1, 230 - fb_ui_pc(LV_ARROW_COL), TOG_H - 2,
                      "VIEW", RGB(0, 90, 150), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    int vx = CONTENT_LEFT + CONTENT_WIDTH - 230, bx = CONTENT_LEFT + 170, bw2 = (vx - bx - 10) / 2;
+    button_init_full(&btn_ren, bx, tog_y + 1, bw2, TOG_H - 2, "RENAME", RGB(0, 90, 150), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    button_init_full(&btn_icon, bx + bw2 + 10, tog_y + 1, bw2, TOG_H - 2, "ICON...", RGB(0, 90, 150), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",
            list_rect.w, list_rect.h, n_vis, lv_visible_rows(&lv));
 }
@@ -125,6 +137,107 @@ static void apps_enter(void) {
     if (lv_ready) lv_reset(&lv);
     prev_touch = false;
     row_armed = false;
+}
+
+/* RENAME and ICON... belong to a shortcut row (the REMOVE rule); a built-in tile shows neither. */
+static bool cursor_is_shortcut(void) {
+    int c = lv_ready ? lv.cursor : -1;
+    return c >= 0 && c < n_vis && tile_set_can_remove(&ts_set, vis[c]);
+}
+
+/* Re-reads the tiles after a manifest edit and keeps the cursor on the same row. */
+static void rescan_keep(void) {
+    int keep = lv.cursor;
+    scan_rows();
+    build_vis();
+    lv_sync(&lv);
+    lv_move_to(&lv, keep < n_vis ? keep : n_vis - 1);
+}
+
+/* ICON...: a full-screen picker on the shared icon grid (icon_grid.h).  One tile per pickable icon
+ * (shortcut_icon_list), its preview above its label.  Tap, Enter or pad A picks and writes it at
+ * once; Esc, pad B, the CANCEL button or Back leave the icon as it was. */
+static int pick_icon(Framebuffer *fb, TouchInput *touch, const ShortcutIcon *ic, int n, int cur) {
+    static uint32_t *prev[SHORTCUT_ICON_MAX];
+    IconGrid g;
+    icon_grid_layout(&g, fb, 48, "control_panel icon picker");
+    for (int i = 0; i < n; i++) prev[i] = ic[i].path[0] ? icon_grid_load_icon(ic[i].path) : NULL;
+    Button cancel;
+    button_init_full(&cancel, SCREEN_SAFE_RIGHT - 150, SCREEN_SAFE_TOP + 4, 150, 36, "CANCEL", RGB(160, 90, 0),
+                     COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    IconGridTouch it;
+    memset(&it, 0, sizeof it);
+    GamepadManager *gm = cp_gamepad();
+    int sel = cur >= 0 ? cur : 0, page = sel / g.per_page, result = -1;
+    bool shown = false, held[BTN_ID_COUNT] = { false };
+    for (bool done = false; !done; ) {
+        int pages = icon_grid_pages(&g, n);
+        fb_clear(fb, COLOR_BLACK);
+        fb_draw_text(fb, SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP + 10, "PICK AN ICON", COLOR_WHITE, 3);
+        button_draw(fb, &cancel);
+        int start = page * g.per_page, on = n - start > g.per_page ? g.per_page : n - start;
+        for (int i = 0; i < on; i++) {
+            int x, y;
+            icon_grid_tile_xy(&g, i, &x, &y);
+            icon_grid_draw_tile(fb, &g, x, y, ic[start + i].label, prev[start + i],
+                                icon_grid_letter_color(ic[start + i].label), shown && start + i == sel);
+        }
+        icon_grid_draw_paging(fb, &g, page, pages);
+        fb_swap(fb);
+        ui_frame_service();
+        touch_poll(touch);
+        TouchState ts = touch_get_state(touch);
+        InputState in;
+        memset(&in, 0, sizeof in);
+        if (gm) { gamepad_tick(gm, get_time_ms()); gamepad_poll(gm, &in, 0, 0, false); }   /* hot-plug, as keyboard.c */
+        bool edge[BTN_ID_COUNT];
+        for (int b = 0; b < BTN_ID_COUNT; b++) {
+            bool h = in.buttons[b].held || in.buttons[b].pressed;
+            edge[b] = h && !held[b];
+            held[b] = h;
+        }
+        if (ts.pressed && button_is_touched(&cancel, ts.x, ts.y)) break;
+        int r = icon_grid_touch(&it, &g, n, &page, &ts, -1);
+        if (r >= 0 && r < n) { result = r; break; }
+        int dir = icon_grid_focus_dir(edge[BTN_ID_UP], edge[BTN_ID_DOWN], edge[BTN_ID_LEFT], edge[BTN_ID_RIGHT]);
+        if (edge[BTN_ID_BACK]) break;
+        if (dir >= 0) {
+            if (!shown) shown = true;        /* the first arrow only shows the ring */
+            else {
+                int next = icon_grid_nav(&g, n, sel, (UiDir)dir, false);
+                if (next >= 0 && next < n) { sel = next; page = sel / g.per_page; }
+            }
+        } else if (edge[BTN_ID_JUMP] || edge[BTN_ID_ACTION] || edge[BTN_ID_PAUSE]) {
+            result = sel;
+            break;
+        }
+        usleep(FRAME_DELAY_ACTIVE_US);
+    }
+    for (int i = 0; i < n; i++) free(prev[i]);
+    return result;
+}
+
+static void apps_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
+    bool ren = rename_queued, ico = icon_queued;
+    rename_queued = icon_queued = false;
+    if ((!ren && !ico) || !cursor_is_shortcut()) return;
+    const Tile *t = &ts_set.t[vis[lv.cursor]];
+    char buf[40], stem[64];
+    snprintf(buf, sizeof buf, "%.39s", t->m.name);
+    snprintf(stem, sizeof stem, "%s", t->stem);
+    if (ico) {
+        static ShortcutIcon ic[SHORTCUT_ICON_MAX];
+        int n = shortcut_icon_list(ICON_DIR, grid_dir, ic, SHORTCUT_ICON_MAX), cur = -1;
+        for (int i = 0; i < n; i++) if (ic[i].path[0] && strcmp(ic[i].path, t->m.icon_path) == 0) cur = i;
+        int pick = pick_icon(fb, touch, ic, n, cur);
+        if (pick < 0) return;
+        if (shortcut_set_icon(grid_dir, stem, ic[pick].path) != 0) { cp_status("ICON NOT CHANGED", false); return; }
+        rescan_keep();
+        return;
+    }
+    if (keyboard_enter(fb, touch, cp_gamepad(), "TILE NAME", buf, 39, KB_LAYOUT_FULL) != KB_RESULT_OK) return;
+    if (shortcut_rename(grid_dir, stem, buf) != 0) { cp_status("NAME KEPT", false); return; }
+    rescan_keep();
 }
 
 static void apps_draw(Framebuffer *fb) {
@@ -144,6 +257,7 @@ static void apps_draw(Framebuffer *fb) {
     button_draw(fb, &btn_up);
     button_draw(fb, &btn_down);
     button_draw(fb, &btn_rm);
+    if (cursor_is_shortcut()) { button_draw(fb, &btn_ren); button_draw(fb, &btn_icon); }
 }
 
 /* Flips row i (an index into ts_set.t[]) and saves.  tile_set_hide re-reads the file first so an
@@ -242,6 +356,10 @@ static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint3
         }
         return CP_PAGE_REDRAW;
     }
+    if (cursor_is_shortcut()) {
+        if (button_update(&btn_ren, tx, ty, touching, now)) { row_armed = true; rename_queued = true; return CP_PAGE_FULLSCREEN; }
+        if (button_update(&btn_icon, tx, ty, touching, now)) { row_armed = true; icon_queued = true; return CP_PAGE_FULLSCREEN; }
+    }
     if (button_update(&btn_up, tx, ty, touching, now)) return move_row(-1);
     if (button_update(&btn_down, tx, ty, touching, now)) return move_row(1);
     if (button_update(&btn_rm, tx, ty, touching, now)) return remove_row();
@@ -267,6 +385,10 @@ static int apps_focusables(UiRect *out, int max) {
     int n = 0;
     if (lv.count > 0 && max >= 1) out[n++] = list_rect;
     n = focus_add_toggle(out, n, max, &hide_tog);
+    if (cursor_is_shortcut()) {
+        n = focus_add_button(out, n, max, &btn_ren);
+        n = focus_add_button(out, n, max, &btn_icon);
+    }
     n = focus_add_button(out, n, max, &btn_view);
     if (lv.count > 0) {
         n = focus_add_button(out, n, max, &btn_up);
@@ -276,6 +398,9 @@ static int apps_focusables(UiRect *out, int max) {
     return n;
 }
 
+/* Tab / RB panes: the list, then the controls under it (HIDE HIDDEN, RENAME, ICON..., VIEW, MOVE, REMOVE). */
+static int apps_pane_split(void) { return lv_ready && lv.count > 0 ? 1 : 0; }
+
 static ListView *apps_list(int *idx) {
     if (!lv_ready || lv.count <= 0) return NULL;
     *idx = 0;
@@ -284,6 +409,8 @@ static ListView *apps_list(int *idx) {
 
 const CpPage cp_apps_page = {
     .list       = apps_list,
+    .pane_split = apps_pane_split,
+    .run_fullscreen = apps_run_fullscreen,
     .name       = "Apps",
     .icon       = "cp_apps",
     .load       = apps_load,
