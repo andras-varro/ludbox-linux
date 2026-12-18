@@ -1,5 +1,6 @@
 name=Ludfin login (server, user, token)
-paths=opt/ludfin/ludfin.conf
+paths=~/.config/arca/ludfin/ludfin.conf
+legacy=opt/ludfin/ludfin.conf>~/.config/arca/ludfin/ludfin.conf
 unit=no
 secret=yes
 reboot=no

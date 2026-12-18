@@ -727,6 +727,17 @@ cmd_import() {
       case " $SYSIDS " in *" $id "*) ;; *) SYSIDS="$SYSIDS $id" ;; esac
     done
   done
+  # legacy=<old>>~/<new>: a single file an archive made before the user model carries at a system path
+  # (opt/ludfin/ludfin.conf) and this unit keeps in the user's home; restored to <new> under the home.
+  : > "$TMP/moves"
+  for id in "$@"; do
+    for le in $(getkey "$ITEMDIR/$id.item" legacy); do
+      case "$le" in *">~/"*) ;; *) continue ;; esac
+      old=${le%%>*}
+      grep -qx "$old" "$TMP/members" || continue
+      echo "$old ${le#*>~/}" >> "$TMP/moves"
+    done
+  done
   SYSIDS=${SYSIDS# }
   if [ -n "$SYSIDS" ] && ! sys_direct && [ ! -x "$PRIV" ]; then
     die "system settings need the admin helper, which is missing"
@@ -794,6 +805,16 @@ cmd_import() {
       fi
     fi
   fi
+  while read -r old new; do
+    [ -n "$old" ] || continue
+    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP" "$old" || die "tar failed"
+    mkdir -p "$ROOT/$HOMEREL/${new%/*}" || die "cannot write $HOMEREL/$new"
+    cp "$TMP/$old" "$ROOT/$HOMEREL/$new" || die "cannot write $HOMEREL/$new"
+    if [ "$(id -u)" = 0 ]; then
+      own=$(stat -c %u:%g "$ROOT/$HOMEREL" 2> /dev/null)
+      [ -n "$own" ] && [ "$own" != 0:0 ] && chown -R "$own" "$ROOT/$HOMEREL/${new%%/*}" 2> /dev/null
+    fi
+  done < "$TMP/moves"
   if [ -s "$TMP/sel.s" ]; then
     sort -u "$TMP/sel.s" | prune_covered > "$TMP/sel.sp"
     if sys_direct; then

@@ -1,5 +1,6 @@
 name=ScummVM configuration
-paths=opt/games/scummvm.ini
+paths=~/.config/arca/scummvm.ini
+legacy=opt/games/scummvm.ini>~/.config/arca/scummvm.ini
 unit=no
 secret=no
 reboot=no

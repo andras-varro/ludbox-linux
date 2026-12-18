@@ -431,6 +431,21 @@ done reboot=yes" "$(urun "$W/u1" 1 import "$W/legacy.tar.gz" scores ludfin-queue
 check "legacy data lands in the user's home" "77 q" "$(cat "$W/u1/home/arca/data/snake.hig") $(cat "$W/u1/home/arca/data/ludfin/queue.txt")"
 check "legacy import leaves /home/root alone" "no" "$([ -e "$W/u1/home/root" ] && echo yes || echo no)"
 check "no restore stage is left in the home" "" "$(find "$W/u1/home/arca" -name '.arca-restore*')"
+# Settings an archive made before the user model carries at system paths (a login under /opt, the ScummVM ini
+# beside the binary, the VNC client file) are restored into the user's .config/arca, one case per mapping.
+L2="$W/legacy2"
+mkdir -p "$L2/opt/ludfin" "$L2/opt/ludkino" "$L2/opt/vnc_client" "$L2/opt/games" "$L2/tmp"
+echo fin > "$L2/opt/ludfin/ludfin.conf"; echo kino > "$L2/opt/ludkino/ludkino.conf"
+echo vnc > "$L2/opt/vnc_client/vnc_client.conf"; echo ini > "$L2/opt/games/scummvm.ini"
+printf 'host=oldhost\nversion=3.4.0\ndate=20261201-1200\nids=ludfin ludkino vnc scummvm-config\n' > "$L2/tmp/ludbox-backup.info"
+(cd "$L2" && tar -cf - tmp/ludbox-backup.info opt | gzip -c > "$W/legacy2.tar.gz")
+mkunit "$W/u9" /home/arca
+cp "$HERE"/vnc_client/backup.d/*.item "$HERE"/scummvm-arca/backup.d/*.item "$W/u9/opt/arca/backup.d/"
+urun "$W/u9" 1 import "$W/legacy2.tar.gz" ludfin ludkino vnc scummvm-config > "$W/legacy2.out"
+check "legacy Ludfin login lands under the user's config" "fin" "$(cat "$W/u9/home/arca/.config/arca/ludfin/ludfin.conf" 2> /dev/null)"
+check "legacy Ludkino login lands under the user's config" "kino" "$(cat "$W/u9/home/arca/.config/arca/ludkino/ludkino.conf" 2> /dev/null)"
+check "legacy VNC client file lands under the user's config" "vnc" "$(cat "$W/u9/home/arca/.config/arca/vnc_client.conf" 2> /dev/null)"
+check "legacy ScummVM ini lands under the user's config" "ini" "$(cat "$W/u9/home/arca/.config/arca/scummvm.ini" 2> /dev/null)"
 check "user keys go to the user config, merged" "audio_enabled=1
 rotation=1
 volume_step=5
