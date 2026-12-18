@@ -55,8 +55,10 @@ run() { # <dir> <script>
 snap() { (cd "$1/r" && find . | sort | while read -r f; do echo "$f $(stat -c %a "$f")"; done); }
 
 # decoys: each breaks one rule of the script
+# shellcheck disable=SC2016  # sed script text: the $ are literal patterns of the decoy edit
 sed 's|"\$SU" -s /bin/sh "\$ARCA_USER" -c .mkdir -p "\$@". sh|mkdir -p|' "$PERMS" > "$TMP/d-nosu.sh"
 sed 's|\[ ! -L "\$p" \] && ||; s|if \[ ! -L "\$R/var/log/arca" \]; then|if true; then|; s| && \[ ! -L "\$R/opt/games/arca_priv" \]||' "$PERMS" > "$TMP/d-follow.sh"
+# shellcheck disable=SC2016  # sed script text: the $ are literal patterns of the decoy edit
 sed 's|^\[ -n "\$ARCA_HOME" \] \|\| exit 0|ARCA_HOME=${ARCA_HOME:-/home/arca}|' "$PERMS" > "$TMP/d-nouser.sh"
 
 A="$TMP/a"; mkfix "$A"; run "$A" "$PERMS"; RC=$?

@@ -206,6 +206,7 @@ check "group tty is gid 5 (devpts gid=5)" $?
 
 # The default user (name from device-files/arca-user.sh, the one home of it) is made by the users
 # table, after post-build.sh, so only the finished tar can show it.
+# shellcheck disable=SC2016  # sed script text: the ${} is the literal text matched in arca-user.sh
 ARCA_USER=$(sed -n 's/^ARCA_USER=\${ARCA_USER:-\(.*\)}$/\1/p' "$(dirname "$0")/../device-files/arca-user.sh")
 u_line=$(member etc/passwd | awk -F: -v u="$ARCA_USER" '$1 == u')
 u_uid=$(echo "$u_line" | cut -d: -f3); u_gid=$(echo "$u_line" | cut -d: -f4); u_home=$(echo "$u_line" | cut -d: -f6)

@@ -914,7 +914,7 @@ if grep -qF -e "--image $IMG" "$OFFLOG"; then ok "E11b the image reaches the off
 # one tag, and the offer was not asked for a development build
 reset_logs
 run_e "$PTREE" --tag v1.2 --out "$TMP/e12" --source-offer --source-out "$TMP/srcout12" --image "$IMG" --component native_apps
-assert_eq "0" "$ST" "E12 a publish with --source-offer and --image succeeds"
+assert_eq "0" "$ST" "E12 a publish with --source-offer and --image succeeds: $OUT_TXT"
 assert_eq "1" "$(grep -c '^release create v1.2 ' "$GHLOG")" "E12b one 'gh release create v1.2'"
 for want in "${PRODUCT_STEM}-apps-v1.2.tar.gz" "$TMP/srcout12/${PRODUCT_STEM}-source-v1.2.tar " "$TMP/srcout12/${PRODUCT_STEM}-source-v1.2.tar.sha256" "$IMG"; do
     if grep '^release create' "$GHLOG" | grep -qF -e "$want"; then ok "E12c the release carries $(basename "$want")"; else bad "E12c the release does not carry '$want': $(cat "$GHLOG")"; fi
