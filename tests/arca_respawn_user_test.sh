@@ -42,6 +42,7 @@ SECS=$((100000 + $$))
 # named by the pidfile; it never matches a command line.
 cleanup() {
     "$T/arca-app" stop >/dev/null 2>&1
+    # shellcheck disable=SC2013  # one pid per line, written by this test: word splitting is the intent
     for p in $(cat "$T/pids" 2>/dev/null); do kill -9 "$p" 2>/dev/null; done
     [ -f "$T/var/run/arca-app.pid" ] && kill -9 "$(cat "$T/var/run/arca-app.pid")" 2>/dev/null
     rm -rf "$T"
@@ -94,6 +95,7 @@ export ARCA_ROOT="$T"
 # the default user is named in one place (user.sh); the test follows it, never spells it
 U=$(sh -c '. "$1"; printf %s "$ARCA_USER"' x "$REPO_DIR/device-files/arca-user.sh")
 
+# shellcheck disable=SC2016  # sed pattern: the $((..)) is literal text to match in arca-app
 sed -e "s#/opt/#$T/opt/#g" -e "s#/var/#$T/var/#g" -e "s#/usr/lib/arca/#$T/usr/lib/arca/#g" \
     -e "s#/proc/device-tree/compatible#$T/compat#g" \
     -e "s#^PATH=#PATH=$T/bin:#" \
