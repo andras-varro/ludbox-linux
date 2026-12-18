@@ -751,8 +751,15 @@ static ListView *backup_list(int *idx) {
     return &lv;
 }
 
+/* Tab / RB panes: the list, then the action buttons (cp_pane.h). */
+static int backup_pane_split(void) {
+    int idx;
+    return backup_list(&idx) ? 1 : 0;
+}
+
 const CpPage cp_backup_page = {
     .list       = backup_list,
+    .pane_split = backup_pane_split,
     .name       = "Backup",
     .icon       = "cp_backup",
     .load       = backup_load,

@@ -613,8 +613,16 @@ static ListView *wifi_list(int *idx) {
     return &lv;
 }
 
+/* Tab / RB panes: the switch, SCAN and the list, then CONNECT, DISCONNECT, FORGET (cp_pane.h). */
+static int wifi_pane_split(void) {
+    int idx;
+    if (!wifi_list(&idx)) return 0;
+    return idx + 1;     /* the widgets before the list, and the list */
+}
+
 const CpPage cp_wifi_page = {
     .list   = wifi_list,
+    .pane_split = wifi_pane_split,
     .name   = "Wi-Fi",
     .icon   = "cp_wifi",
     .load   = wifi_load,

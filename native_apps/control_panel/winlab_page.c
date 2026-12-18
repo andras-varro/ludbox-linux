@@ -752,7 +752,14 @@ static ListView *winlab_list(int *idx) {
     return &lv;
 }
 
+/* Tab / RB panes: the bottle list, then the buttons under it (cp_pane.h).  A modal shows no list. */
+static int winlab_pane_split(void) {
+    int idx;
+    return !modal_state() && winlab_list(&idx) ? 1 : 0;
+}
+
 const CpPage cp_winlab_page = {
+    .pane_split     = winlab_pane_split,
     .name           = "Wine Cellar",
     .icon           = "cp_winlab",
     .load           = winlab_load,
