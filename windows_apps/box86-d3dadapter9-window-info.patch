@@ -1,0 +1,11 @@
+--- a/src/wrapped/wrappedd3dadapter9.c	2026-12-18 02:41:32.173343000 +0100
++++ b/src/wrapped/wrappedd3dadapter9.c	2026-12-18 02:41:32.412517400 +0100
+@@ -266,7 +266,7 @@
+         X2(ns, int, SetCursorPos, "pp", void*, void*) \
+         X4(ns, int, SetCursor, "pppi", void*, void*, void*, int) \
+         X3(ns, int, SetGammaRamp, "ppp", void*, const void*, void*) \
+-        X5(ns, int, GetWindowInfo, "pppp", void*, void*, void*, void*, void*) \
++        X5(ns, int, GetWindowInfo, "ppppp", void*, void*, void*, void*, void*) \
+         X1(ns, int, GetWindowOccluded, "p", void*) \
+         X1(ns, int, ResolutionMismatch, "p", void*) \
+         X3(ns, void*, CreateThread, "ppp", void*, void*, void*) \

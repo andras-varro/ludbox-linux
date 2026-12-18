@@ -18,6 +18,15 @@ BOX86_PATCHES=(
     # Reports a read of a page without access as a read, not a write, to the x86 side, so a program that
     # loads files into reserved memory from its access-violation handler sees the right access.
     "$SRC/box86-fault-read-write.patch"
+    # Wraps the x86 memcpy import: 64-byte NEON blocks for copies of 256 bytes and more. glibc's armhf memcpy
+    # copies with 8-byte VFP loads, about three times slower on V3D's write-combined buffer mappings.
+    "$SRC/box86-neon-memcpy.patch"
+    # Passes all five arguments of the d3dadapter9 present callback GetWindowInfo to the x86 side; with
+    # four, the x86 code writes the colour depth over its caller's saved frame pointer on every Present.
+    "$SRC/box86-d3dadapter9-window-info.patch"
+    # BOX86_PERFMAP=1 writes one perf JIT-map line per dynarec block to /tmp/perf-<pid>.map, so perf names
+    # the emulated code instead of showing anonymous memory.
+    "$SRC/box86-perfmap.patch"
 )
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl
