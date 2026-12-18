@@ -157,6 +157,7 @@ extern const CpPage cp_backup_page;    /* backup_page.c */
 extern const CpPage cp_wifi_page;      /* wifi_page.c */
 void cp_apps_set_grid(const char *dir, const char *list);   /* apps_page.c: the grid it edits */
 void cp_winadd_set(const char *dir);   /* winadd_page.c: the lab directory for --wine-add */
+void cp_winset_set(const char *apps_dir, const char *tile);   /* winset_page.c: the apps dir and tile stem for --game-settings */
 void cp_quit(void);                    /* control_panel.c: leave the process (the caller resumes) */
 extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_update_page;    /* update_page.c */
@@ -164,6 +165,7 @@ extern const CpPage cp_customization_page; /* customization_page.c */
 extern const CpPage cp_mirror_page;    /* mirror_page.c */
 extern const CpPage cp_winlab_page;    /* winlab_page.c */
 extern const CpPage cp_winadd_page;    /* winadd_page.c: opened by --wine-add only, not in home_pages[] */
+extern const CpPage cp_winset_page;    /* winset_page.c: opened by --game-settings only, not in home_pages[] */
 
 /* False only when the updater says this board cannot run the Windows-programs
  * component (board=unsupported); an old or silent updater counts as true, the

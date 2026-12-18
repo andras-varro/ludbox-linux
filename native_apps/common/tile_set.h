@@ -19,7 +19,8 @@
  *    keep the relative order of the whole set, so the launcher and the Apps page agree.
  *
  * The tile menu (tile_set_menu): START, HIDE THIS (a tile with a stem that the list does not hide),
- * MOVE (more than one visible tile), SHOW/HIDE..., CANCEL.  Move mode: tile_set_move_visible() then
+ * MOVE (more than one visible tile), GAME SETTINGS... (the manifest has settings=), SHOW/HIDE...; no
+ * CANCEL button (a tap outside closes it).  Move mode: tile_set_move_visible() then
  * tile_set_save_order().
  *
  * Header-only and free of framebuffer calls, so a host test (tests/tile_set_test.c) and every
@@ -209,16 +210,17 @@ static inline int tile_set_save_order(const TileSet *s) {
 
 /* ── The tile menu ──────────────────────────────────────────────────────────── */
 
-typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_APPS, TILE_ACT_CANCEL } TileAct;
+typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_SETTINGS, TILE_ACT_APPS } TileAct;
 
-/* The buttons of the tile menu for tile i, in order, into out[5]; returns how many. */
+/* The buttons of the tile menu for tile i, in order, into out[5]; returns how many.  No CANCEL button:
+ * the menu closes on a tap outside it, B and Esc (ModalDialog.close_outside). */
 static inline int tile_set_menu(const TileSet *s, int i, TileAct out[5]) {
     int n = 0;
     out[n++] = TILE_ACT_START;
     if (tile_set_can_hide(s, i)) out[n++] = TILE_ACT_HIDE;
     if (tile_set_visible_count(s) > 1) out[n++] = TILE_ACT_MOVE;
+    if (i >= 0 && i < s->n && s->t[i].m.settings[0]) out[n++] = TILE_ACT_SETTINGS;
     out[n++] = TILE_ACT_APPS;
-    out[n++] = TILE_ACT_CANCEL;
     return n;
 }
 

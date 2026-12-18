@@ -620,6 +620,7 @@ typedef struct {
     bool no_buttons;          /* draw and hit-test no buttons (button_count is then ignored) */
     bool show_progress;       /* a bar under the message */
     int  progress_pct;        /* 0..100 fills the bar; -1 draws it empty and unfilled, "unknown" */
+    bool close_outside;       /* a tap outside the dialog closes it (modal_dialog_tapped_outside): the caller hides it; no CANCEL needed */
 } ModalDialog;
 
 // Initialize modal dialog with title, message, and button count (1–4).
@@ -683,6 +684,10 @@ void modal_dialog_draw(ModalDialog *dlg, Framebuffer *fb);
 
 // Process touch input; returns MODAL_ACTION_NONE (-1) if no button pressed,
 // or the button index (0–3) if pressed.  Auto-hides the dialog on press unless keep_open.
+// True when the dialog is up, close_outside is on and (x, y) is outside the dialog's rectangle on a fb_w x fb_h screen.
+// Pure; the caller acts on it (hides the dialog) on a touch release.
+bool modal_dialog_tapped_outside(const ModalDialog *dlg, int fb_w, int fb_h, int x, int y);
+
 ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y,
                                        bool touch_active, uint32_t now_ms);
 

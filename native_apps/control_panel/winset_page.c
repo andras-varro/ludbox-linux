@@ -1,0 +1,136 @@
+/* winset_page.c — the Wine Cellar's "Game settings" page, opened only by
+ * `control_panel --game-settings <apps dir> <tile stem>` (the tile menu's GAME SETTINGS...
+ * button, a `settings=` manifest key), never from the home grid.  Like --grid, leaving it
+ * exits the process so the launcher resumes.
+ *
+ * One list: the screen size of that game (Auto or a fixed size, <stem>.size) and whether
+ * the pad drives the mouse (<stem>.pad, `pad_mouse=`).  Activating a row writes at once.
+ * The files and their rules are winset_logic.c, host-tested.
+ *
+ * Room for later: per-button mapping rows (the other keys of <stem>.pad, which
+ * ws_pad_set already keeps) go below PAD AS MOUSE as more rows of this list.
+ */
+#include "cp_page.h"
+#include "cp_ui.h"
+#include "winset_logic.h"
+#include "../common/common.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define ROW_H 30
+
+enum { ROW_PAD = WS_SCREEN_COUNT, ROW_COUNT };
+
+static char dir[400], stem[64];
+static bool args_ok;
+static int  screen_sel;
+static bool pad_on;
+
+static ListView lv;
+static bool     lv_ready, prev_touch;
+static UiRect   list_rect;
+static int      hdr_y, text_y;
+
+void cp_winset_set(const char *apps_dir, const char *tile) {
+    snprintf(dir, sizeof dir, "%s", apps_dir);
+    snprintf(stem, sizeof stem, "%s", tile);
+    args_ok = ws_stem_valid(tile) && strlen(tile) < sizeof stem;
+}
+
+static void reread(void) {
+    screen_sel = args_ok ? ws_read_screen(dir, stem) : 0;
+    pad_on = args_ok ? ws_read_pad(dir, stem) : true;
+}
+
+static int src_count(void *ctx) { (void)ctx; return ROW_COUNT; }
+
+static void src_row(void *ctx, int i, LvRow *out) {
+    (void)ctx;
+    static char title[WS_SCREEN_COUNT][24];
+    if (i == ROW_PAD) {
+        out->title = "PAD AS MOUSE";
+        out->detail = pad_on ? "ON" : "OFF";
+        return;
+    }
+    if (i < 0 || i >= WS_SCREEN_COUNT) return;
+    snprintf(title[i], sizeof title[i], "%s", ws_screen_label(i));
+    out->title = title[i];
+    out->detail = i == screen_sel ? "SELECTED" : "";
+    out->glyph = i == screen_sel ? LV_GLYPH_PLAYING : LV_GLYPH_NONE;
+}
+
+static void winset_load(const Config *cfg) { (void)cfg; }
+
+static void winset_layout(void) {
+    hdr_y = CONTENT_Y + CONTENT_TOP_GAP;
+    text_y = hdr_y + 34;
+    int top = text_y + 6, h = SCREEN_SAFE_BOTTOM - top - 2;
+    list_rect = (UiRect){ CONTENT_LEFT, top, CONTENT_WIDTH - fb_ui_pc(LV_ARROW_COL), h < ROW_H ? ROW_H : h };
+    if (lv_ready) lv_free(&lv);
+    lv_ready = false;
+    lv_init(&lv, (LvSource){ src_count, src_row, NULL }, list_rect, ROW_H);
+    lv.page_arrows = true;
+    lv.active = true;
+    lv_ready = true;
+}
+
+static void winset_enter(void) {
+    reread();
+    if (lv_ready) lv_reset(&lv);
+}
+
+static void winset_draw(Framebuffer *fb) {
+    char fit[160];
+    draw_section_header(fb, hdr_y, "GAME SETTINGS");
+    fit_value(args_ok ? "SCREEN SIZE AND PAD, FOR THIS GAME" : "NO GAME GIVEN", CONTENT_LEFT, 1, fit, sizeof fit);
+    fb_draw_text(fb, CONTENT_LEFT, text_y - 8, fit, COLOR_LABEL, 1);
+    lv_sync(&lv);
+    lv_draw(fb, &lv, "NOTHING HERE");
+}
+
+static void activate(int row) {
+    if (!args_ok) { cp_status("NO GAME GIVEN", false); return; }
+    bool ok;
+    if (row == ROW_PAD) ok = ws_write_pad(dir, stem, !pad_on);
+    else if (row >= 0 && row < WS_SCREEN_COUNT) ok = ws_write_screen(dir, stem, row);
+    else return;
+    reread();
+    if (!ok) cp_status("COULD NOT SAVE", false);
+}
+
+static CpPageResult winset_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
+    (void)cfg;
+    TouchState ts = { tx, ty, touching && !prev_touch, !touching && prev_touch, touching };
+    prev_touch = touching;
+    int ev = lv_input(&lv, &ts, cp_list_keys(), now);
+    if (ev == LV_EV_TAP || ev == LV_EV_ACTIVATE) activate(lv.cursor);
+    return ev != LV_EV_NONE ? CP_PAGE_REDRAW : CP_PAGE_IDLE;
+}
+
+static int winset_focusables(UiRect *out, int max) {
+    if (max < 1 || !lv_ready) return 0;
+    out[0] = list_rect;
+    return 1;
+}
+
+static ListView *winset_list(int *idx) {
+    if (!lv_ready) return NULL;
+    *idx = 0;
+    return &lv;
+}
+
+static bool winset_back(void) { return false; }      /* leave the page: the process exits */
+
+const CpPage cp_winset_page = {
+    .name       = "Game settings",
+    .icon       = NULL,
+    .load       = winset_load,
+    .layout     = winset_layout,
+    .enter      = winset_enter,
+    .draw       = winset_draw,
+    .input      = winset_input,
+    .focusables = winset_focusables,
+    .list       = winset_list,
+    .back       = winset_back,
+};

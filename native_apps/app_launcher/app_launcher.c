@@ -69,7 +69,8 @@
  * code path: a tile held LONG_PRESS_MS (finger, mouse button, or the launch key, which
  * acts on release) opens the tile menu (common/grid_menu.h), and the hidden-apps list
  * (hidden_apps.h) is grid_list: HIDDEN_APPS_PATH on the home, DIR/hidden_apps.list in a
- * folder.  SHOW/HIDE... runs the Control Panel's Apps page for that grid. */
+ * folder.  SHOW/HIDE... runs the Control Panel's Apps page for that grid; GAME SETTINGS... runs the
+ * manifest's settings= command (format: DEVELOPING.md, plug-in file formats). */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
 static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
@@ -121,9 +122,9 @@ enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
 static ModalDialog bl_dialog;
 static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when it is answered */
 static int  power_press = -1;    /* dialog button the current touch went down on */
-/* The tile menu: START, HIDE THIS, MOVE, SHOW/HIDE... and CANCEL, HIDE present
+/* The tile menu: START, HIDE THIS, MOVE, GAME SETTINGS... and SHOW/HIDE..., each present
  * only when it applies, so the action of a button is looked up. */
-enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE };
+enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE, HD_SETTINGS };   /* HD_CANCEL: no button; a tap outside, B or Esc */
 static int  move_tile = -1;    /* move mode: the tile being moved, -1 when off */
 static ModalDialog hide_dialog;
 static int  hide_action[MODAL_MAX_BUTTONS];
@@ -419,8 +420,8 @@ static void leave_home(void) {
 }
 
 /* The tile menu, one for the home and every folder: START, HIDE (grid_menu.h says when),
- * SHOW/HIDE... and CANCEL; the action of a button is looked up. */
-/* The tile menu on tile idx, focus on CANCEL; false when idx is no tile. */
+ * MOVE, GAME SETTINGS... (the manifest has settings=) and SHOW/HIDE...; no CANCEL: a tap outside closes it. */
+/* The tile menu on tile idx, focus on START; false when idx is no tile. */
 static bool open_hide_dialog(Launcher *l, int idx) {
     if (idx < 0 || idx >= l->app_count) {
         return false;
@@ -449,13 +450,14 @@ static bool open_hide_dialog(Launcher *l, int idx) {
             hide_action[b] = HD_APPS;
             modal_dialog_set_button(&hide_dialog, b, "SHOW/HIDE...", BTN_COLOR_INFO, COLOR_WHITE);
             break;
-        default:
-            hide_action[b] = HD_CANCEL;
-            modal_dialog_set_button(&hide_dialog, b, "CANCEL", RGB(100, 100, 100), COLOR_WHITE);
+        case TILE_ACT_SETTINGS:
+            hide_action[b] = HD_SETTINGS;
+            modal_dialog_set_button(&hide_dialog, b, "GAME SETTINGS...", BTN_COLOR_INFO, COLOR_WHITE);
             break;
         }
     }
-    modal_dialog_set_focus(&hide_dialog, n - 1);
+    modal_dialog_set_focus(&hide_dialog, 0);
+    hide_dialog.close_outside = true;
     hide_tile = idx;
     hide_press = -1;
     modal_dialog_show(&hide_dialog);
@@ -859,6 +861,29 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
     } else if (act == HD_START) {
         icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
         launch_app(l, &l->apps[hide_tile].m, NULL, fb_dev, touch_dev);
+    } else if (act == HD_SETTINGS) {
+        /* settings=<command> [args]: run as the tile's exec is, then `[args] <apps dir> <stem>`; back to the grid after. */
+        AppManifest sm = l->apps[hide_tile].m;
+        char cmd[sizeof sm.settings];
+        snprintf(cmd, sizeof cmd, "%s", sm.settings);
+        char *words[3] = { NULL, NULL, NULL };
+        int nw = 0;
+        for (char *p = strtok(cmd, " \t"); p && nw < 3; p = strtok(NULL, " \t")) words[nw++] = p;
+        struct stat st;
+        if (nw == 0 || stat(words[0], &st) != 0 || !(st.st_mode & S_IXUSR)) {
+            LOG_WARN(&l->logger, "settings command not runnable for %s: %s", l->apps[hide_tile].stem, sm.settings);
+        } else {
+            snprintf(sm.exec_path, sizeof sm.exec_path, "%s", words[0]);
+            snprintf(sm.name, sizeof sm.name, "%.40s settings", l->apps[hide_tile].m.name);
+            sm.cpu_max = false;
+            const char *extra[6];
+            int ne = 0;
+            for (int w = 1; w < nw; w++) extra[ne++] = words[w];
+            extra[ne++] = apps_dir;
+            extra[ne++] = l->apps[hide_tile].stem;
+            extra[ne] = NULL;
+            launch_app(l, &sm, extra, fb_dev, touch_dev);
+        }
     } else if (act == HD_APPS) {
         AppManifest cp;
         memset(&cp, 0, sizeof cp);
@@ -888,6 +913,15 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
 static void handle_hide_dialog(Launcher *l, const TouchState *ts, const char *fb_dev, const char *touch_dev) {
     if (ts->pressed) {
         hide_press = dialog_button_at(&hide_dialog, ts->x, ts->y);
+        if (hide_press < 0 && modal_dialog_tapped_outside(&hide_dialog, l->fb.width, l->fb.height, ts->x, ts->y))
+            hide_press = -2;   /* went down outside: closes on release outside too (the long press's own finger never counts) */
+    }
+    if (ts->released && hide_press == -2) {
+        hide_press = -1;
+        if (modal_dialog_tapped_outside(&hide_dialog, l->fb.width, l->fb.height, ts->x, ts->y)) {
+            choose_hide(l, -1, fb_dev, touch_dev);
+            return;
+        }
     }
     if (ts->released && hide_press >= 0) {
         int p = hide_press;

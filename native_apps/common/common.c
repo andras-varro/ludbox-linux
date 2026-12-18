@@ -1365,3 +1365,11 @@ void gameover_draw(GameOverScreen *gos, Framebuffer *fb) {
     if (gos->hs_qualifies)
         text_draw_centered(fb, center_x, info_y + 20, "NEW HIGH SCORE!", COLOR_GREEN, 3);
 }
+
+bool modal_dialog_tapped_outside(const ModalDialog *dlg, int fb_w, int fb_h, int x, int y) {
+    if (!dlg->active || !dlg->close_outside) return false;
+    ModalDialogLayout lay;
+    modal_dialog_layout(dlg, fb_w, fb_h, &lay);
+    const ModalRect *r = &lay.dialog;
+    return x < r->x || y < r->y || x >= r->x + r->w || y >= r->y + r->h;
+}

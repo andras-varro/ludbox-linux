@@ -140,6 +140,7 @@ tile() {
             echo "icon=$HOST_APPS/$id.ppm"
         fi
         echo "args=none"
+        echo "settings=/opt/games/control_panel --game-settings"   # GAME SETTINGS... in the tile menu: screen size, pad
     } > "$APPS/$id.app"
 }
 
@@ -242,8 +243,8 @@ make_folder() {
             fi
         fi
     done
-    # Icons, screen sizes (winsession) and disc lists of tiles that are gone.
-    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.cd; do
+    # Icons, screen sizes (winsession, the settings page) and disc lists of tiles that are gone.
+    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.size "$APPS"/w-*.cd; do
         if [ -f "$p" ] && [ ! -f "${p%.*}.app" ]; then
             rm -f "$p"
         fi

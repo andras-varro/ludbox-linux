@@ -8,6 +8,7 @@
  *   E  order list + hidden list + pinned together
  *   F  the launcher's visible order equals the Apps page's row order from the same inputs
  *   G  tile_set_menu: hideable, one visible tile has no MOVE, the fallback tile has no HIDE, a stemless tile has no HIDE
+ *   G2 GAME SETTINGS... only for a tile with settings=; no menu has a CANCEL button
  *   H  move_visible + save_order round trip through a fresh set; a hidden tile keeps its place; swap
  *   I  file formats are those of hidden_apps.h; tile_set_reset empties both
  */
@@ -206,15 +207,15 @@ int main(void) {
     load(&s);
     TileAct acts[5];
     int n = tile_set_menu(&s, idx(&s, "add"), acts);
-    CHECK(n == 5 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
-          acts[3] == TILE_ACT_APPS && acts[4] == TILE_ACT_CANCEL);
+    CHECK(n == 4 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
+          acts[3] == TILE_ACT_APPS);                           /* no CANCEL: a tap outside, B and Esc close it */
     for (int k = 0; k < 4; k++) tile_set_hide(&s, idx(&s, all[k + 1]), true);   /* leaves only add */
     CHECK(tile_set_visible_count(&s) == 1);
     n = tile_set_menu(&s, idx(&s, "add"), acts);
-    CHECK(n == 4 && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_APPS);     /* one visible: no MOVE */
+    CHECK(n == 3 && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_APPS);     /* one visible: no MOVE */
     tile_set_hide(&s, idx(&s, "add"), true);                   /* now the fallback shows files alone */
     n = tile_set_menu(&s, idx(&s, "files"), acts);
-    CHECK(n == 3 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_APPS && acts[2] == TILE_ACT_CANCEL);
+    CHECK(n == 2 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_APPS);
     tile_set_free(&s);
     {
         AppManifest m;
@@ -225,9 +226,30 @@ int main(void) {
         tile_set_add(&s, "x", &m);
         tile_set_compose(&s);
         n = tile_set_menu(&s, 0, acts);
-        CHECK(n == 4 && acts[1] == TILE_ACT_MOVE);             /* START, MOVE, SHOW/HIDE, CANCEL: no HIDE */
+        CHECK(n == 3 && acts[1] == TILE_ACT_MOVE);             /* START, MOVE, SHOW/HIDE: no HIDE */
         tile_set_free(&s);
     }
+
+    /* G2: GAME SETTINGS... appears only for a tile whose manifest has settings=, and is the one place it is offered */
+    fresh();
+    put(list, "");
+    put(order_path, "");
+    {
+        char p[640];
+        snprintf(p, sizeof p, "%s/game.app", dir);
+        put(p, "name=Game\nexec=/bin/sh\nsettings=/bin/sh --game-settings\n");
+    }
+    load(&s);
+    n = tile_set_menu(&s, idx(&s, "game"), acts);
+    CHECK(n == 5 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
+          acts[3] == TILE_ACT_SETTINGS && acts[4] == TILE_ACT_APPS);
+    CHECK(!strcmp(s.t[idx(&s, "game")].m.settings, "/bin/sh --game-settings"));
+    n = tile_set_menu(&s, idx(&s, "zed"), acts);                /* no settings= key: no item */
+    CHECK(n == 4);
+    for (int k = 0; k < n; k++) CHECK(acts[k] != TILE_ACT_SETTINGS);
+    n = tile_set_menu(&s, idx(&s, "files"), acts);
+    for (int k = 0; k < n; k++) CHECK(acts[k] != TILE_ACT_SETTINGS);
+    tile_set_free(&s);
 
     /* H: move_visible + save_order round trip; swap */
     fresh();

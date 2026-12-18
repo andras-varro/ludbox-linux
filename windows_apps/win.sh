@@ -3,8 +3,8 @@
 # started from a tile of the folder (folder.sh). The launcher waits for it and has released the
 # framebuffer and the input devices. USB sticks are mounted (arca-storage) and bound into the chroot,
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session
-# runs on a framebuffer of the size in its <id>.screen (winsession records it), and on PROBE_SCREEN when
-# there is none yet; the launcher puts the unit's size back when it takes the framebuffer again. An install,
+# runs on a framebuffer of the size in its <id>.size (the user's choice, the Game settings page), else in its
+# <id>.screen (winsession records it), and on PROBE_SCREEN when there is neither; the launcher puts the unit's size back when it takes the framebuffer again. An install,
 # uninstall or files session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
 # /opt/games/winwatch runs for the session (exit gestures; a pad as mouse and keys).
@@ -25,7 +25,10 @@ play)
     esac
     cmd="winsession play $2"
     pad="$R/ludbox/apps/$2.pad"
-    screen=$(cat "$R/ludbox/apps/$2.screen" 2>/dev/null) || screen=
+    screen=$(cat "$R/ludbox/apps/$2.size" 2>/dev/null) || screen=
+    if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
+        screen=$(cat "$R/ludbox/apps/$2.screen" 2>/dev/null) || screen=
+    fi
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
         screen=$PROBE_SCREEN
     fi

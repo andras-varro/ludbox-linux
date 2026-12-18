@@ -3,6 +3,9 @@
  * which manifest is usable.  Header-only: no new object for vnc_client or ScummVM to link.
  *
  * Keys: name, exec, icon, args (fb,touch|none), requires=touch, pinned=yes, cpu=max, keep=yes.
+ * settings=<command> [args]: the tile's "GAME SETTINGS..." menu item (tile_set.h).  The launcher runs it in
+ * the foreground like exec (same args= device paths), then `[args] <the grid's apps dir> <tile stem>`, and
+ * returns to the grid.  At most three words; no key, no item.
  * A manifest needs a name and an exec that is a runnable file.
  */
 #ifndef APP_MANIFEST_H
@@ -24,6 +27,7 @@ typedef struct {
     bool    pinned;        /* pinned=yes: before the other tiles (order only, see tile_set.h) */
     bool    cpu_max;       /* cpu=max */
     bool    keep;          /* keep=yes: shown anyway when its grid would show no tile (grid_menu.h) */
+    char    settings[160]; /* settings=: "<command> [args]" of the tile's settings screen; "" = none */
 } AppManifest;
 
 static inline void app_manifest__trim(char *s) {
@@ -63,6 +67,7 @@ static inline int app_manifest_load(const char *path, AppManifest *m) {
         else if (strcmp(key, "pinned") == 0)   m->pinned = strcmp(val, "yes") == 0;
         else if (strcmp(key, "cpu") == 0)      m->cpu_max = strcmp(val, "max") == 0;
         else if (strcmp(key, "keep") == 0)     m->keep = strcmp(val, "yes") == 0;
+        else if (strcmp(key, "settings") == 0) strncpy(m->settings, val, sizeof m->settings - 1);
     }
     fclose(f);
     if (!m->name[0] || !m->exec_path[0]) return -1;

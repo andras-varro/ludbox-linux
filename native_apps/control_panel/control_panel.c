@@ -250,6 +250,7 @@ static CpChoiceFn   confirm_on_pick;   /* cp_choice(): run with the button index
 static const CpPage *return_to;        /* cp_goto_page(): where BACK from the page it opened lands */
 static bool grid_mode;                 /* --grid: the Apps page for a launcher grid; leaving it exits */
 static bool winadd_mode;                /* --wine-add: the Add program page, not in home_pages[], so rebuild_ui() lays it out itself */
+static bool winset_mode;                /* --game-settings: the Game settings page, laid out by rebuild_ui() like winadd */
 
 void cp_quit(void) { running = false; }
 
@@ -1260,6 +1261,7 @@ static void rebuild_ui(AppState *state) {
     for (int i = 0; i < HOME_PAGE_COUNT; i++)
         home_pages[i]->layout();
     if (winadd_mode) cp_winadd_page.layout();
+    if (winset_mode) cp_winset_page.layout();
     /* Prints the "control_panel home: safe …" receipt — see icon_grid_layout(). */
     icon_grid_layout(&home_grid, g_fb, TOP_BAR_GRID_RESERVE, "control_panel home");
 }
@@ -1316,6 +1318,8 @@ int main(int argc, char *argv[]) {
     const char *page_arg = NULL;
     for (int a = 1; a < argc; a++)
         if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
+        else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
+        else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
         else if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
     if (page_arg) {
         const char *names[HOME_PAGE_MAX];
@@ -1353,6 +1357,16 @@ int main(int argc, char *argv[]) {
             winadd_mode = true;
             cp_winadd_set(argv[a + 1]);
             start_page = &cp_winadd_page;
+            break;
+        }
+
+    /* `control_panel --game-settings APPSDIR STEM`: one Wine tile's settings page (a manifest `settings=` key); leaving it exits. */
+    for (int a = 1; a + 2 < argc; a++)
+        if (!strcmp(argv[a], "--game-settings")) {
+            grid_mode = true;
+            winset_mode = true;
+            cp_winset_set(argv[a + 1], argv[a + 2]);
+            start_page = &cp_winset_page;
             break;
         }
 

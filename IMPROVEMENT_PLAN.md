@@ -116,6 +116,23 @@ A shortcut is an ordinary `.app` manifest, so it needs no registry and the Apps 
 
 The home grid now holds enough tiles that a denser view would help. There are three grid/list widgets in `native_apps/common/`: `icon_grid` (the launcher, Wine Cellar, the Control Panel home; paged, one size, no list mode), `tile_grid` (scrolling art tiles with captions: Ludkino's poster grid, Pictures) and `list_view` (rows: Files, the retro picker, Ludfin, the Control Panel pages). **Wanted:** a view switch per grid (normal icons, small icons, list), stored next to the grid's hidden list, reusing `tile_grid`/`list_view` rather than adding a fourth widget, with touch rectangles and pad focus following the layout. Open: smaller icon sizes from the existing PPM icons (scaled or a second size). **Done when** the launcher and Wine Cellar can each switch between the three views, the choice survives a restart, and every view works on touch, pad and keyboard on both boards.
 
+### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
+
+The operator's test: a mid-1990s CD's 16-bit `SETUP.EXE`, run through otvdm (`windows_apps/winevdm-shim.c`), stopped with an error
+naming a BMP file it could not find. Add program on the game's own `.exe` worked instead. Not yet known: the exact path in the error,
+and whether the file is on the disc under another case or short name, behind a CD drive letter the installer assumes, or inside a
+compressed archive the setup unpacks first. **Next:** rerun with `WINEDEBUG=+file` and read which path it opened.
+**Done when** that setup completes, or the cause is shown to be outside otvdm and Wine and is written down in `windows_apps/README.md`.
+
+### B113. Wine Cellar: a game freezes while the pointer still moves — open, operator report 2026-12-17 (Pi 400)
+
+The operator saw the same game freeze more than once: the picture stopped and the mouse pointer kept moving. A moving pointer only
+shows that Xorg is alive. It says nothing about the game, so the hang is in the game, Wine, box86 or the read-back. No measurement
+was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1` (which process spins or sleeps), the
+`/proc/<pid>/wchan` and `stat` of each `wine`/`box86` thread, and a short `WINEDEBUG=+seh,+timestamp` log of the session. The
+pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
+**Done when** the state during a freeze is measured and its cause is filed or fixed.
+
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
 On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is

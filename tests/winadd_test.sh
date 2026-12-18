@@ -142,6 +142,13 @@ mkdir -p "$S/It's here"; printf 'MZ' > "$S/It's here/x.exe"
 run add "$S/It's here/x.exe"
 check "a folder with an apostrophe arrives intact" "[ \"\$RC\" = 0 ] && [ \"\$(sed -n 2p \"\$LOG\")\" = \"/root/.wine/drive_c/It's here/x.exe\" ]"
 
+echo "H  settings= key: game tiles only"
+WE=$REPO_DIR/windows_apps/winentries.sh
+check "tile() (a game tile) writes the settings= line" \
+    'awk "/^tile\(\)/,/^}/" "$WE" | grep -qF "settings=/opt/games/control_panel --game-settings"'
+check "the Install/Uninstall/Files and Add program manifests carry none" \
+    '[ "$(grep -c "settings=" "$WE")" = 1 ]'
+
 echo
 total=$((pass + fail))
 if [ "$total" -lt 20 ]; then

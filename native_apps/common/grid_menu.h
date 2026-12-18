@@ -2,7 +2,8 @@
  * every folder (Wine Cellar).  Pure and header-only so a host test (tests/grid_menu_test.c)
  * sees what the device runs.
  *
- * The menu: Start, Hide, "Show/hide apps...", Cancel.  Touch or mouse held on a tile
+ * The menu: Start, Hide, Move, "Game settings..." (a manifest with settings=), "Show/hide apps...";
+ * no Cancel (a tap outside closes it).  Touch or mouse held on a tile
  * opens it; on the pad or keyboard the launch key acts on RELEASE and held
  * GRID_HOLD_MS opens it.  "Show/hide apps..." runs the Control Panel's Apps page for
  * this grid as a child (`control_panel apps --grid DIR LIST`) and the grid rescans when
