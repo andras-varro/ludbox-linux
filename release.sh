@@ -99,6 +99,9 @@ cd "$SCRIPT_DIR"
 . "$SCRIPT_DIR/lib/arca-release.sh"
 # shellcheck source=lib/product.sh
 . "$SCRIPT_DIR/lib/product.sh"
+# shellcheck source=lib/arca-model.sh
+# The user-model generation of this tree (rootfs/board/arca/model-gen): stamped into every update asset, and a later generation needs notes that name the flash.
+. "$SCRIPT_DIR/lib/arca-model.sh"
 # shellcheck source=lib/arca-provision.sh
 # The plan compiler provision.sh uses: the update asset carries its plan, compiled here.
 . "$SCRIPT_DIR/lib/arca-provision.sh"
@@ -280,6 +283,13 @@ done
 # before anything is built. --stage-only publishes nothing and is not affected.
 if [[ -n "$TAG" && $SOURCE_OFFER -eq 0 ]]; then
     err "--tag needs --source-offer: a release is not published without the source of what it ships. Nothing was built."
+fi
+# The user-model generation: a release of a later generation than the units' is reached only by a flash, so
+# its notes must say so. Refused here, before anything is built, for notes given with --notes; the notes the
+# script generates carry the line themselves, and the check is repeated just before the publish.
+MODEL_GEN=$(arca_model_gen "$SCRIPT_DIR") || err "rootfs/board/arca/model-gen is unreadable. Nothing was built."
+if [[ -n "$TAG" && -n "$NOTES_FILE" ]] && ! arca_notes_switch_ok "$NOTES_FILE" "$MODEL_GEN"; then
+    err "this release is user-model generation $MODEL_GEN: units reach it only by a flash, and the notes must say so (back up, flash and restore). Nothing was built."
 fi
 # The Wine Cellar component ships Wine, box86 and Debian packages: LGPL/GPL binaries whose source has to go out with them.
 [[ -z "$WINLAB_SRC" || -n "$WINLAB_DIR" ]] || err "--winlab-sources needs --winlab: it is the source of that component. Nothing was built."
@@ -963,6 +973,7 @@ ok "Tarball: $(du -h "$TARBALL" | cut -f1)"
 #   update/plan          TSV `kind mode target src`, compiled by lib/arca-provision.sh —
 #                        the compiler provision.sh uses, so there is no second installer
 #   update/executor.sh   arca_provision_online_script: the live executor, run on the unit
+#   update/MODEL_GEN     the user-model generation (lib/arca-model.sh); a unit takes only its own, a flash moves it
 #   update/MANIFEST.md5  md5sum -c format, paths relative to the asset root, covering
 #                        root/** and update/plan + update/executor.sh
 #   root/<device path>   the bytes: the bundle's artifacts plus every file the rules install
@@ -1067,6 +1078,7 @@ build_update_asset() {
     info "Update asset: $ua"
     mkdir -p "$uw/a/update" "$uw/a/root"
     echo "$ub" > "$uw/a/update/BOARD"
+    echo "$MODEL_GEN" > "$uw/a/update/MODEL_GEN"   # arca-update refuses an asset whose generation differs from the unit's: a flash moves between them
 
     # plan: the rules' unlinks and installs, then the bundle's installs, then the rules' links
     local groups
@@ -1167,7 +1179,7 @@ build_update_asset() {
     fi
     # deterministic file modes in the archive: the checkout's own are DrvFs's 0777
     chmod -R u+rwX,go+rX,go-w "$uw/a"
-    ( cd "$uw/a" && { find root update/kernel-* -type f -print0 2>/dev/null; printf 'update/plan\0update/executor.sh\0update/BOARD\0update/selftest.sh\0'; } \
+    ( cd "$uw/a" && { find root update/kernel-* -type f -print0 2>/dev/null; printf 'update/plan\0update/executor.sh\0update/BOARD\0update/MODEL_GEN\0update/selftest.sh\0'; } \
         | LC_ALL=C sort -z | xargs -0 md5sum > update/MANIFEST.md5 ) \
         || err "update asset: cannot write MANIFEST.md5"
     [[ -s "$uw/a/update/MANIFEST.md5" ]] || err "update asset: MANIFEST.md5 is empty"
@@ -1298,6 +1310,10 @@ else
             arca_bundle_components "$OUT_ABS" | sed 's/^/- /'
             echo ""
             echo "See NOTICE inside the tarball for licence obligations (ScummVM is GPLv3+)."
+            if [[ "$MODEL_GEN" -gt 1 ]]; then
+                echo ""
+                echo "**This release changes the user model and cannot be installed as an update.** Back up your settings and data, flash the new image, then restore the backup."
+            fi
             if [[ $SOURCE_OFFER -eq 1 ]]; then
                 echo ""
                 echo "Corresponding source (GPLv2 section 3(a)): \`$SOURCE_FILE\`, attached to this"
@@ -1307,6 +1323,8 @@ else
         } > "$NOTES_FILE"
     fi
 
+    arca_notes_switch_ok "$NOTES_FILE" "$MODEL_GEN" \
+        || err "the release notes do not say backup, flash and restore, which a user-model generation $MODEL_GEN release needs. The tarball is already built: $TARBALL"
     ASSETS=("$TARBALL"); for ub in $UPDATE_BOARDS; do ASSETS+=("$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig" "$SCRIPT_DIR/build/${PRODUCT_STEM}-update-${ub}.tar.gz.sig2"); done   # --tag refuses --unsigned-update, so the .sig and .sig2 exist
     for wl_f in ${WINLAB_EXTRA[@]+"${WINLAB_EXTRA[@]}"}; do ASSETS+=("$wl_f" "$wl_f.sig" "$wl_f.sig2"); done
     [[ -z "$WINLAB_SRC_TAR" ]] || ASSETS+=("$WINLAB_SRC_TAR" "$WINLAB_SRC_TAR.sha256")

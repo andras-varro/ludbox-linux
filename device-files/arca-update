@@ -61,6 +61,7 @@ REBOOT="${ARCA_UPDATE_REBOOT:-reboot}"
 TRYBOOT="${ARCA_UPDATE_TRYBOOT:-/opt/games/arca_tryboot}"   # rpi driver: restart with the firmware tryboot flag (BusyBox reboot cannot)
 STORAGE="${ARCA_UPDATE_STORAGE:-/usr/sbin/arca-storage}"
 APPLIED="${ARCA_UPDATE_APPLIED:-/opt/arca/update-applied.sig}"
+MODEL_MARK="$ROOT/usr/lib/arca/model"   # the image's user-model generation (one integer); an image without the file is generation 1
 OS_RELEASE="${ARCA_UPDATE_OS_RELEASE:-/etc/os-release}"   # VERSION_ID="v3.3.0" (quoted); the running release tag
 STATUS="$STATE_DIR/status"
 TIMESYNC="${ARCA_UPDATE_TIMESYNC:-/etc/init.d/time-sync}"   # `once` = one synchronous sync attempt
@@ -116,6 +117,21 @@ ck_setstate() {   # ck_setstate STATE MESSAGE
 }
 
 fail() { setstate failed "$1"; echo "arca-update: $1" >&2; rm -rf "$WORK/stage"; rm -f "$WORK/asset.sig" "$WORK/asset.sig2" "$WORK/asset.tar.gz" "$WORK/comp-asset.tar.gz" "$WORK/comp-asset.sig" "$WORK/comp-asset.sig2" "$WORK/comp-id" "$WORK/comp-id.sig" "$WORK/comp-id.sig2"; exit "${2:-1}"; }
+
+# Model generation gate. A unit changes user model only by a flash: an update never does. The unit's generation is its marker file
+# (absent = 1, every image before the marker); the asset's is update/MODEL_GEN, inside the signed and md5-checked asset (absent = 1).
+# gen_read FILE: print the integer in FILE, 1 when it does not exist; returns 1 (prints nothing) when it holds anything else.
+gen_read() {
+    [ -f "$1" ] || { echo 1; return 0; }
+    g=$(head -n 1 "$1" | tr -d ' \r')
+    case "$g" in ''|*[!0-9]*|0*) return 1 ;; esac
+    echo "$g"
+}
+# gen_load: sets UGEN and AGEN; a marker or manifest field that is present and unreadable is refused in both directions (exit 14).
+gen_load() {
+    UGEN=$(gen_read "$MODEL_MARK") || fail "refused: this unit's model marker is unreadable, nothing installed" 14
+    AGEN=$(gen_read "$WORK/stage/update/MODEL_GEN") || fail "refused: the asset's model field is unreadable, nothing installed" 14
+}
 
 SRC_DIR=""      # set by --from: the asset is copied from here instead of downloaded
 
@@ -904,6 +920,10 @@ cmd_run() {
 
     # Hand over: everything above is the RUNNING script's job (its keys, its code). What is applied is decided by the asset's own copy of
     # this script when it declares the capability and differs from the running one (an old installed updater must not decide for a new asset).
+    # Reverse check: an asset of an older model generation than the unit's (a 3.x release on a new-model unit) is a downgrade, which
+    # needs a flash. Decided here by the installed script, because the older asset's own script cannot know about the marker.
+    gen_load
+    if [ "$AGEN" -lt "$UGEN" ]; then fail "refused: this release is for an older user model than this unit has. A downgrade needs a new flash: back up, flash the older image, restore" 15; fi
     nx="$WORK/stage/root/usr/sbin/arca-update"
     if [ -z "${ARCA_UPDATE_HANDOFF:-}" ] && [ -f "$nx" ] && ! cmp -s "$nx" "$0" && grep -q '^# arca-update-handoff: 1$' "$nx"; then
         setstate applying "handing over to the update's own installer"
@@ -931,6 +951,11 @@ apply_undo() { [ -n "$NOROLL" ] && return 0; kernel_revert; trial_restore; trial
 apply_failmsg() { if [ -n "$NOROLL" ]; then echo "the install failed part-way and had no rollback copy, so some files may be new and some old: re-run the update"; else echo "$1"; fi; }
 
 apply_stage() {
+    # Forward check, the first statements, before any write and before the shadow directory exists: an asset of a later user-model
+    # generation than the unit's is refused. An old unit reaches this through the handoff (it execs this script as `apply`), and a
+    # side-load (`--from`) goes through the same `run`, so one test covers every entry path.
+    gen_load
+    if [ "$AGEN" -gt "$UGEN" ]; then fail "This release needs a new flash. Back up, flash the new image, restore. Nothing was installed" 14; fi
     # kernel part: only this model's part counts; the other parts' modules are never installed. The part is applied when its release
     # differs from the running one OR its boot files (kernel, dtbs, overlays, command line, config.txt) differ from the committed
     # ones (kdrv_<drv>_same); it is dropped (apps-only update) only when both are the same, or when the boot chain's driver refuses it.

@@ -174,6 +174,8 @@ build_tree() {
     cp "$REPO_DIR/lib/product.sh"      "$t/lib/product.sh"
     mkdir -p "$t/rootfs/board/arca"
     cp "$REPO_DIR/rootfs/board/arca/os-release" "$t/rootfs/board/arca/os-release"
+    cp "$REPO_DIR/rootfs/board/arca/model-gen" "$t/rootfs/board/arca/model-gen"
+    cp "$REPO_DIR/lib/arca-model.sh" "$t/lib/arca-model.sh"
     # the Pi config.txt the --update-kernel-rpi3/-rpi4 parts carry (the card image's own file)
     mkdir -p "$t/rootfs/board/rpi4/boot"
     cp "$REPO_DIR/rootfs/board/rpi4/boot/config.txt" "$t/rootfs/board/rpi4/boot/config.txt"
@@ -808,6 +810,35 @@ else
 fi
 assert_eq "0000" "$(grep -c . "$GATE_MARK")$(grep -c . "$OFFLOG")$(grep -c . "$GHLOG")$([ -e "$TMP/e7b" ] && echo 1 || echo 0)" \
     "E7c and nothing ran: no gate, no offer, no gh call, no staging directory"
+
+# E7g: a release of a later user-model generation is reached only by a flash, so a publish whose --notes lack
+# the backup / flash / restore line is refused before anything runs; notes that carry it are not refused for that.
+printf 'Fixes some things.\n' > "$TMP/notes-plain.md"
+printf 'Back up first, flash the new image, then restore the backup.\n' > "$TMP/notes-flash.md"
+echo 2 > "$PTREE/rootfs/board/arca/model-gen"
+reset_logs
+run_e "$PTREE" --tag v1.4 --source-offer --notes "$TMP/notes-plain.md" --out "$TMP/e7d1" --component native_apps
+if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF -e "units reach it only by a flash" \
+   && [ "$(grep -c . "$GATE_MARK")$(grep -c . "$OFFLOG")$(grep -c . "$GHLOG")" = "000" ]; then
+    ok "E7g a generation-2 publish whose notes lack backup/flash/restore is refused, nothing ran"
+else
+    bad "E7g a generation-2 publish with plain notes must be refused before anything runs — exit $ST"
+fi
+reset_logs
+run_e "$PTREE" --tag v1.4 --source-offer --notes "$TMP/notes-flash.md" --out "$TMP/e7d2" --component native_apps
+if printf '%s\n' "$OUT_TXT" | grep -qF -e "units reach it only by a flash"; then
+    bad "E7h notes that name backup, flash and restore must pass the generation check"
+else
+    ok "E7h notes that name backup, flash and restore pass the generation check"
+fi
+echo 1 > "$PTREE/rootfs/board/arca/model-gen"
+reset_logs
+run_e "$PTREE" --tag v1.4 --source-offer --notes "$TMP/notes-plain.md" --out "$TMP/e7d3" --component native_apps
+if printf '%s\n' "$OUT_TXT" | grep -qF -e "units reach it only by a flash"; then
+    bad "E7i generation 1 must publish with any notes: no flash line is needed"
+else
+    ok "E7i generation 1 needs no flash line in the notes"
+fi
 
 # E7d: each offer input (--rootfs-build, --uboot-src, --cache) without --source-offer is refused
 # before anything runs, as --image is. E7e: and nothing ran for any of the three.
