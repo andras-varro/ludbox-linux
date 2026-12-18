@@ -48,6 +48,10 @@ int main(void) {
     CHECK(remote_tap_parse("drag 1 2 3 4 700", &c) && c.kind == RTAP_CMD_DRAG && c.x2 == 3 && c.y2 == 4 &&
           c.hold_ms == 700 && c.ms == RTAP_SWIPE_MS, "drag default ms");
     CHECK(remote_tap_parse("drag 1 2 3 4 700 900", &c) && c.hold_ms == 700 && c.ms == 900, "drag ms");
+    CHECK(remote_tap_parse("drag 1 2 3 4 700 900 5 6 800", &c) && c.via && c.vx == 5 && c.vy == 6 && c.dwell_ms == 800 && c.ms == 900, "drag via");
+    CHECK(remote_tap_parse("mdrag 1 2 3 4 50", &c) && c.kind == RTAP_CMD_MDRAG && !c.via, "mdrag");
+    CHECK(!remote_tap_parse("drag 1 2 3 4 700 900 5", &c), "drag via needs all three");
+    CHECK(!remote_tap_parse("drag 1 2 3 4 700 900 5000 6 800", &c), "drag via off range");
     CHECK(!remote_tap_parse("drag 1 2 3 4", &c), "drag missing hold");
     CHECK(!remote_tap_parse("drag 1 2 3 4 0", &c), "drag zero hold");
     CHECK(!remote_tap_parse("drag 1 2 3 4 20000", &c), "drag hold too long");

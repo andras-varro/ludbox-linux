@@ -120,7 +120,7 @@ static void apps_enter(void) {
 }
 
 static void apps_draw(Framebuffer *fb) {
-    draw_section_header(fb, hdr_y, "LAUNCHER TILES");
+    draw_section_header(fb, hdr_y, "TILE MANAGEMENT");
     if (!lv_ready) return;
     lv_sync(&lv);
     lv_draw(fb, &lv, "NO APPS");

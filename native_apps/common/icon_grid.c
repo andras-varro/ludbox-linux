@@ -490,3 +490,62 @@ int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, u
     s->gest.armed = false;   /* the release opens nothing */
     return s->gest.tile;
 }
+
+/* ── Dragging the tile being moved (MOVE mode) ──────────────────────────────── */
+void icon_grid_drag_press(IconGridDrag *d, int x, int y, int tx, int ty) {
+    memset(d, 0, sizeof *d);
+    d->armed = true;
+    d->x0 = d->x = x;
+    d->y0 = d->y = y;
+    d->off_x = x - tx;
+    d->off_y = y - ty;
+}
+
+bool icon_grid_drag_move(IconGridDrag *d, int x, int y) {
+    if (!d->armed) return false;
+    d->x = x;
+    d->y = y;
+    if (!d->active) {
+        int z = icon_grid_gesture_deadzone();
+        int dx = x - d->x0, dy = y - d->y0;
+        if (dx > z || dx < -z || dy > z || dy < -z) d->active = true;   /* once up, it stays up */
+    }
+    return d->active;
+}
+
+void icon_grid_drag_pos(const IconGridDrag *d, int *tx, int *ty) {
+    *tx = d->x - d->off_x;
+    *ty = d->y - d->off_y;
+}
+
+int icon_grid_drag_slot(const IconGrid *g, int count, int page, int x, int y) {
+    int start = page * g->per_page;
+    int on = count - start;
+    if (on > g->per_page) on = g->per_page;
+    if (on <= 0) return -1;
+    int ti = icon_grid_hit(g, on, x, y);
+    return ti >= 0 ? start + ti : -1;
+}
+
+int icon_grid_drag_edge(IconGridDrag *d, int page, int pages, uint32_t now) {
+    int band = (d->armed && d->active) ? icon_grid_page_hit(d->x, page, pages) : 0;
+    if (band != d->edge) {            /* entered, left or changed band: the dwell starts here */
+        d->edge = band;
+        d->edge_ms = now;
+        return 0;
+    }
+    if (!band || now - d->edge_ms < ICON_GRID_DRAG_DWELL_MS) return 0;
+    d->edge_ms = now;                 /* one flip per dwell */
+    return band;
+}
+
+int icon_grid_drag_release(IconGridDrag *d, const IconGrid *g, int count, int page, int x, int y) {
+    if (!d->armed) return ICON_GRID_DRAG_NONE;
+    icon_grid_drag_move(d, x, y);
+    bool was_active = d->active;
+    d->armed = d->active = false;
+    d->edge = 0;
+    if (!was_active) return ICON_GRID_DRAG_TAP;
+    int s = icon_grid_drag_slot(g, count, page, x, y);
+    return s >= 0 ? s : ICON_GRID_DRAG_NONE;
+}

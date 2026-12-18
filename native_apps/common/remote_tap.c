@@ -31,13 +31,13 @@ bool remote_tap_parse(const char *line, RemoteTapCmd *c) {
     memset(c, 0, sizeof(*c));
     while (*line == ' ' || *line == '\t') line++;
 
-    const char *verb[] = { "tap", "hold", "swipe", "drag" };
-    const RemoteTapKind kind[] = { RTAP_CMD_TAP, RTAP_CMD_HOLD, RTAP_CMD_SWIPE, RTAP_CMD_DRAG };
-    const int need[] = { 2, 3, 4, 5 };   /* mandatory numbers */
-    const int allow[] = { 2, 3, 5, 6 };  /* swipe and drag take an optional travel time */
+    const char *verb[] = { "tap", "hold", "swipe", "drag", "mdrag" };
+    const RemoteTapKind kind[] = { RTAP_CMD_TAP, RTAP_CMD_HOLD, RTAP_CMD_SWIPE, RTAP_CMD_DRAG, RTAP_CMD_MDRAG };
+    const int need[] = { 2, 3, 4, 5, 5 };   /* mandatory numbers */
+    const int allow[] = { 2, 3, 5, 9, 9 };  /* swipe and drag: an optional travel time; drag: then a via point */
     int k = -1;
     const char *rest = line;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         size_t n = strlen(verb[i]);
         if (strncmp(line, verb[i], n) == 0 &&
             (line[n] == ' ' || line[n] == '\t')) {
@@ -48,11 +48,11 @@ bool remote_tap_parse(const char *line, RemoteTapCmd *c) {
     }
     if (k < 0) return false;
 
-    int v[6];
+    int v[9];
     int n = read_ints(rest, v, allow[k]);
-    if (n < need[k]) return false;
+    if (n < need[k] || (k >= 3 && (n == 7 || n == 8))) return false;
 
-    for (int i = 0; i < (k <= 1 ? 2 : 4); i++)
+    for (int i = 0; i < (k <= 1 ? 2 : n == 9 ? 8 : 4); i++)
         if (v[i] > RTAP_MAX_COORD) return false;
 
     c->kind = kind[k];
@@ -70,7 +70,8 @@ bool remote_tap_parse(const char *line, RemoteTapCmd *c) {
         c->x2 = v[2];
         c->y2 = v[3];
         c->hold_ms = v[4];
-        c->ms = (n == 6) ? v[5] : RTAP_SWIPE_MS;
+        c->ms = (n >= 6) ? v[5] : RTAP_SWIPE_MS;
+        if (n == 9) { c->via = true; c->vx = v[6]; c->vy = v[7]; c->dwell_ms = v[8]; }
         if (c->hold_ms < 1 || c->hold_ms > RTAP_MAX_MS) {
             memset(c, 0, sizeof(*c));
             return false;

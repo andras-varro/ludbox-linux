@@ -293,6 +293,71 @@ static void refresh_title(Launcher *l) {
     l->needs_redraw = true;
 }
 
+/* The drag of the moved tile (icon_grid_drag_*): while it is picked up, draw_launcher()
+ * leaves the tile out, keeps a copy of the frame without it (drag_bg) and paints it at
+ * the point; each motion afterwards puts back only the rectangle the tile left, paints
+ * it again and presents the two rectangles, not the grid. */
+static IconGridDrag drag;
+static uint8_t *drag_bg;          /* the frame without the dragged tile, back-buffer layout */
+static size_t   drag_bg_size;
+static bool     drag_moved;       /* the point moved since the overlay was painted */
+static int      drag_ox, drag_oy; /* where the overlay was last painted */
+
+static void drag_tile_pos(const Launcher *l, int *tx, int *ty) {
+    icon_grid_drag_pos(&drag, tx, ty);
+    int mx = (int)l->fb.width - grid.tile_w - 4, my = (int)l->fb.height - grid.tile_h - 4;
+    if (*tx > mx) *tx = mx;
+    if (*ty > my) *ty = my;
+    if (*tx < 4) *tx = 4;
+    if (*ty < 4) *ty = 4;
+}
+
+static void drag_paint_overlay(Launcher *l) {
+    drag_tile_pos(l, &drag_ox, &drag_oy);
+    draw_tile(&l->fb, &l->apps[move_tile], drag_ox, drag_oy);
+    int fx = drag_ox - 4, fy = drag_oy - 4, fw = grid.tile_w + 8, fh = grid.tile_h + 8;
+    fb_draw_rect(&l->fb, fx, fy, fw, 3, COLOR_YELLOW);
+    fb_draw_rect(&l->fb, fx, fy + fh - 3, fw, 3, COLOR_YELLOW);
+    fb_draw_rect(&l->fb, fx, fy, 3, fh, COLOR_YELLOW);
+    fb_draw_rect(&l->fb, fx + fw - 3, fy, 3, fh, COLOR_YELLOW);
+    drag_moved = false;
+}
+
+/* Called by draw_launcher() with the grid drawn, before the frame is presented. */
+static void drag_keep_frame(Launcher *l) {
+    size_t n = l->fb.back_buffer_size;
+    if (!l->fb.back_buffer || !n) return;
+    if (drag_bg_size != n) {
+        free(drag_bg);
+        drag_bg = malloc(n);
+        drag_bg_size = drag_bg ? n : 0;
+    }
+    if (drag_bg) memcpy(drag_bg, l->fb.back_buffer, n);
+    drag_paint_overlay(l);
+}
+
+/* A motion: restore what the tile covered from the copy, paint it anew, present both. */
+static void drag_follow(Launcher *l) {
+    if (!drag_bg) { l->needs_redraw = true; return; }
+    int ox = drag_ox, oy = drag_oy;
+    int bpp = (int)l->fb.bytes_per_pixel, w = grid.tile_w + 8, h = grid.tile_h + 8;
+    int rx = ox - 4, ry = oy - 4;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    if (rx + w > (int)l->fb.width) w = (int)l->fb.width - rx;
+    if (ry + h > (int)l->fb.height) h = (int)l->fb.height - ry;
+    for (int y = ry; y < ry + h; y++) {
+        size_t off = ((size_t)y * l->fb.width + (size_t)rx) * (size_t)bpp;
+        memcpy((uint8_t *)l->fb.back_buffer + off, drag_bg + off, (size_t)w * (size_t)bpp);
+    }
+    drag_paint_overlay(l);
+    int ux = rx < drag_ox - 4 ? rx : drag_ox - 4, uy = ry < drag_oy - 4 ? ry : drag_oy - 4;
+    int ex = rx + w > drag_ox + grid.tile_w + 4 ? rx + w : drag_ox + grid.tile_w + 4;
+    int ey = ry + h > drag_oy + grid.tile_h + 4 ? ry + h : drag_oy + grid.tile_h + 4;
+    fb_swap_rect(&l->fb, ux, uy, ex - ux, ey - uy);
+    pointer_repaint(&l->pointer);
+}
+
 static void draw_launcher(Launcher *l) {
     fb_clear(&l->fb, BG_COLOR);
 
@@ -312,6 +377,7 @@ static void draw_launcher(Launcher *l) {
         int tx, ty;
         icon_grid_tile_xy(&grid, i, &tx, &ty);
         int abs_idx = start + i;
+        if (drag.active && abs_idx == move_tile) continue;   /* it is under the finger: drag_keep_frame() */
         draw_tile(&l->fb, &l->apps[abs_idx], tx, ty);
         if (l->focus.shown && abs_idx == l->focus.sel)
             icon_grid_draw_selection(&l->fb, &grid, tx, ty);
@@ -353,6 +419,7 @@ static void draw_launcher(Launcher *l) {
     modal_dialog_draw(&bl_dialog, &l->fb);
     modal_dialog_draw(&notice_dialog, &l->fb);
 
+    if (drag.active && move_tile >= 0 && move_tile < l->app_count) drag_keep_frame(l);
     fb_swap(&l->fb);
 }
 
@@ -950,6 +1017,7 @@ static void handle_hide_dialog(Launcher *l, const TouchState *ts, const char *fb
  * tap on the moved tile, Esc or B end it and write the whole order (app_order_*, temp + rename). */
 static void end_move_mode(Launcher *l) {
     move_tile = -1;
+    drag.armed = drag.active = false;
     if (tile_set_save_order(&tiles) != 0)
         LOG_ERROR(&l->logger, "could not write the order list beside %s", grid_list);
     l->needs_redraw = true;
@@ -964,7 +1032,49 @@ static void move_tile_to(Launcher *l, int to) {
     l->needs_redraw = true;
 }
 
-static void handle_move_mode(Launcher *l, const TouchState *ts) {
+/* The drag of the framed tile (icon_grid_drag_*): a press on it arms the drag, a move past the
+ * dead zone picks it up, holding it at a screen edge flips the page, the release drops it on the
+ * tile under it, or changes nothing.  Returns true when it took this frame's touch. */
+static bool handle_move_drag(Launcher *l, const TouchState *ts, uint32_t now) {
+    if (ts->pressed) {
+        drag.armed = drag.active = false;
+        if (icon_grid_drag_slot(&grid, l->app_count, l->current_page, ts->x, ts->y) == move_tile) {
+            int tx, ty;
+            icon_grid_tile_xy(&grid, move_tile - l->current_page * grid.per_page, &tx, &ty);
+            icon_grid_drag_press(&drag, ts->x, ts->y, tx, ty);
+        }
+    }
+    if (!drag.armed) return false;
+    bool was_active = drag.active;
+    if (ts->released) {
+        int r = icon_grid_drag_release(&drag, &grid, l->app_count, l->current_page, ts->x, ts->y);
+        if (r == ICON_GRID_DRAG_TAP) {
+            end_move_mode(l);
+        } else {
+            if (r >= 0 && r != move_tile) move_tile_to(l, r);
+            icon_grid_focus_land(&grid, &l->focus, &l->current_page, move_tile);   /* back to its page */
+            l->needs_redraw = true;
+        }
+        return true;
+    }
+    if (!ts->held) return true;
+    icon_grid_drag_move(&drag, ts->x, ts->y);
+    if (!drag.active) return true;
+    if (!was_active) l->needs_redraw = true;   /* the tile leaves its slot */
+    int flip = icon_grid_drag_edge(&drag, l->current_page, icon_grid_pages(&grid, l->app_count), now);
+    if (flip) {
+        l->current_page += flip;
+        l->needs_redraw = true;
+    } else {
+        int tx, ty;
+        drag_tile_pos(l, &tx, &ty);
+        if (tx != drag_ox || ty != drag_oy) drag_moved = true;
+    }
+    return true;
+}
+
+static void handle_move_mode(Launcher *l, const TouchState *ts, uint32_t now) {
+    if (handle_move_drag(l, ts, now)) return;
     int r = icon_grid_touch(&home_touch, &grid, l->app_count, &l->current_page, ts,
                             top_bar_grid_target(&l->bar.L, ts->x, ts->y));
     if (r == move_tile) {
@@ -1208,7 +1318,7 @@ int main(int argc, char *argv[]) {
         } else if (modal_dialog_is_active(&hide_dialog)) {
             handle_hide_dialog(&launcher, &ts, fb_dev, touch_dev);
         } else if (move_tile >= 0) {
-            handle_move_mode(&launcher, &ts);
+            handle_move_mode(&launcher, &ts, now);
         } else {
             /* Touch first: a page it flips this frame is the page the focus
              * model then re-anchors the selection onto.  A mouse click is in
@@ -1300,6 +1410,9 @@ int main(int argc, char *argv[]) {
             launcher.needs_redraw = false;
             drew_frame = true;
             pointer_invalidate(&launcher.pointer);   /* the frame lacks it */
+        } else if (drag.active && drag_moved && move_tile >= 0) {
+            drag_follow(&launcher);   /* only the tile's old and new rectangles */
+            drew_frame = true;
         }
         /* The arrow alone, with fb_swap_rect(): a still mouse draws nothing,
          * a moving one keeps the loop at the active rate. */

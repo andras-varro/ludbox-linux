@@ -131,6 +131,42 @@ int icon_grid_touch(IconGridTouch *s, const IconGrid *g, int count, int *page,
  * release then opens nothing; else -1. */
 int icon_grid_touch_hold(IconGridTouch *s, const TouchState *ts, uint32_t now, uint32_t hold_ms);
 
+/* ── Dragging the tile being moved (MOVE mode) ───────────────────────────────
+ * ONE rule for the launcher and Wine Cellar, pure like the gesture above: a press
+ * on the framed tile arms it; once the finger or mouse has left the dead zone the
+ * tile is picked up and follows the point (grab offset kept); held in the
+ * page-flip band at either screen edge for ICON_GRID_DRAG_DWELL_MS it asks for
+ * the neighbouring page, once per dwell; the release over a tile is the slot to
+ * drop on, over nothing (a gap, the bar, the margin) there is none and the order
+ * stays.  A release before pick-up is a plain tap on the tile. */
+#define ICON_GRID_DRAG_DWELL_MS 600
+typedef struct {
+    bool armed;         /* a press began on the moved tile */
+    bool active;        /* picked up: the tile follows the point */
+    int  x0, y0;        /* the press */
+    int  x, y;          /* the point now */
+    int  off_x, off_y;  /* press minus the tile's top-left */
+    int  edge;          /* the band the point is in: -1 left, +1 right, 0 none */
+    uint32_t edge_ms;   /* when it entered the band */
+} IconGridDrag;
+
+/* The press at (x,y) on the tile whose top-left is (tx,ty). */
+void icon_grid_drag_press(IconGridDrag *d, int x, int y, int tx, int ty);
+/* Every frame the button is down.  True while the tile is picked up. */
+bool icon_grid_drag_move(IconGridDrag *d, int x, int y);
+/* Top-left the dragged tile is drawn at. */
+void icon_grid_drag_pos(const IconGridDrag *d, int *tx, int *ty);
+/* Absolute index of the tile under (x,y) on `page`, -1 over none. */
+int  icon_grid_drag_slot(const IconGrid *g, int count, int page, int x, int y);
+/* Edge dwell: -1 or +1 when the point has stayed in that edge band for the dwell
+ * (once per dwell: the timer starts again), else 0; no page beyond the ends. */
+int  icon_grid_drag_edge(IconGridDrag *d, int page, int pages, uint32_t now);
+/* The release at (x,y).  Disarms.  Returns the slot to drop on (>= 0), or
+ * ICON_GRID_DRAG_TAP (no pick-up happened: a tap), or ICON_GRID_DRAG_NONE. */
+#define ICON_GRID_DRAG_NONE (-1)
+#define ICON_GRID_DRAG_TAP  (-2)
+int  icon_grid_drag_release(IconGridDrag *d, const IconGrid *g, int count, int page, int x, int y);
+
 /* Keyboard/pad movement over ABSOLUTE item indices, the launcher's model:
  * Left/Right step -1/+1 in reading order (off the end of a row onto the next,
  * off the end of a page onto the next page, wrapping last <-> first); Up/Down

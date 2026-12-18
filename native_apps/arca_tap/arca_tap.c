@@ -6,7 +6,9 @@
  *   arca_tap tap X Y          X Y are LOGICAL screen pixels (a screenshot's)
  *   arca_tap hold X Y MS
  *   arca_tap swipe X1 Y1 X2 Y2 [MS]
- *   arca_tap drag X1 Y1 X2 Y2 HOLD [MS]   press, stay still HOLD ms, then travel
+ *   arca_tap drag X1 Y1 X2 Y2 HOLD [MS]   press, stay still HOLD ms, then travel  (a trailing VX VY DWELL: via that point, stay
+ *                             DWELL ms)
+ *   arca_tap mdrag X1 Y1 X2 Y2 HOLD [MS [VX VY DWELL]]   the same by a throwaway uinput mouse (Pi: no touch panel)
  *   arca_tap key CHORD[:MS][,CHORD...]  kernel key names, any case: KEY_* = keyboard, BTN_* = pad
  *                             (KEY_DOWN, KEY_A+KEY_LEFTCTRL:500, BTN_SOUTH); no daemon;
  *                             a throwaway uinput keyboard/pad, shown to the app for ~2.5 s first
@@ -345,12 +347,18 @@ static void run_cmd(int fd, const Geo *g, const RemoteTapCmd *c) {
         int n = remote_tap_swipe_steps(c->ms);
         press(fd, rx, ry);
         if (c->kind == RTAP_CMD_DRAG) usleep((useconds_t)c->hold_ms * 1000);   /* still, so the app sees a hold */
-        for (int i = 1; i <= n; i++) {
-            int lx = remote_tap_lerp(c->x1, c->x2, i, n);
-            int ly = remote_tap_lerp(c->y1, c->y2, i, n);
-            int mx, my;
-            if (to_raw(g, lx, ly, &mx, &my, NULL) == 0) move(fd, mx, my);
-            usleep(RTAP_STEP_MS * 1000);
+        int ax = c->x1, ay = c->y1;
+        for (int leg = 0; leg < (c->via ? 2 : 1); leg++) {
+            int bx = (c->via && leg == 0) ? c->vx : c->x2, by = (c->via && leg == 0) ? c->vy : c->y2;
+            for (int i = 1; i <= n; i++) {
+                int lx = remote_tap_lerp(ax, bx, i, n);
+                int ly = remote_tap_lerp(ay, by, i, n);
+                int mx, my;
+                if (to_raw(g, lx, ly, &mx, &my, NULL) == 0) move(fd, mx, my);
+                usleep(RTAP_STEP_MS * 1000);
+            }
+            if (c->via && leg == 0) usleep((useconds_t)c->dwell_ms * 1000);   /* stay: a page-edge dwell */
+            ax = bx; ay = by;
         }
         lift(fd);
     } else {
@@ -532,6 +540,68 @@ static int cmd_stop(void) {
     return 0;
 }
 
+/* arca_tap mdrag X1 Y1 X2 Y2 HOLD [MS [VX VY DWELL]]: the drag by a throwaway relative mouse (no daemon; the
+ * app sees the new node on its 1 s device check). The pointer is parked in the top-left corner first, so the
+ * logical coordinates are exact where the pointer is 1:1 (a Pi at the boot size). */
+static void mrel(int fd, int dx, int dy) {
+    if (dx) emit(fd, EV_REL, REL_X, dx);
+    if (dy) emit(fd, EV_REL, REL_Y, dy);
+    emit(fd, EV_SYN, SYN_REPORT, 0);
+}
+
+static int cmd_mdrag(int argc, char **argv) {
+    char line[160];
+    int n = 0;
+    for (int i = 1; i < argc; i++)
+        n += snprintf(line + n, sizeof(line) - (size_t)n, "%s%s", i > 1 ? " " : "", argv[i]);
+    RemoteTapCmd c;
+    if (n >= (int)sizeof(line) - 2 || !remote_tap_parse(line, &c) || c.kind != RTAP_CMD_MDRAG)
+        return fail("usage: arca_tap mdrag X1 Y1 X2 Y2 HOLD [MS [VX VY DWELL]]");
+    if (!enabled_now()) return fail("REMOTE TAP is off: switch it on in Control Panel > Input");
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) return fail("cannot open /dev/uinput");
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_EVBIT, EV_REL);
+    ioctl(fd, UI_SET_EVBIT, EV_SYN);
+    ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+    ioctl(fd, UI_SET_RELBIT, REL_X);
+    ioctl(fd, UI_SET_RELBIT, REL_Y);
+    struct uinput_user_dev ud;
+    memset(&ud, 0, sizeof(ud));
+    snprintf(ud.name, sizeof(ud.name), "arca-tap virtual mouse");
+    ud.id.bustype = BUS_VIRTUAL;
+    if (write(fd, &ud, sizeof(ud)) != (ssize_t)sizeof(ud) || ioctl(fd, UI_DEV_CREATE) < 0) {
+        close(fd);
+        return fail("cannot create the virtual mouse");
+    }
+    usleep(2500000);
+    mrel(fd, -4000, -4000);
+    usleep(100000);
+    mrel(fd, c.x1, c.y1);
+    usleep(150000);
+    emit(fd, EV_KEY, BTN_LEFT, 1);
+    emit(fd, EV_SYN, SYN_REPORT, 0);
+    usleep((useconds_t)c.hold_ms * 1000);
+    int steps = remote_tap_swipe_steps(c.ms), ax = c.x1, ay = c.y1;
+    for (int leg = 0; leg < (c.via ? 2 : 1); leg++) {
+        int bx = (c.via && leg == 0) ? c.vx : c.x2, by = (c.via && leg == 0) ? c.vy : c.y2;
+        for (int i = 1; i <= steps; i++) {
+            int px = remote_tap_lerp(ax, bx, i - 1, steps), py = remote_tap_lerp(ay, by, i - 1, steps);
+            mrel(fd, remote_tap_lerp(ax, bx, i, steps) - px, remote_tap_lerp(ay, by, i, steps) - py);
+            usleep(RTAP_STEP_MS * 1000);
+        }
+        if (c.via && leg == 0) usleep((useconds_t)c.dwell_ms * 1000);
+        ax = bx; ay = by;
+    }
+    emit(fd, EV_KEY, BTN_LEFT, 0);
+    emit(fd, EV_SYN, SYN_REPORT, 0);
+    usleep(300000);
+    ioctl(fd, UI_DEV_DESTROY);
+    close(fd);
+    return 0;
+}
+
 static int cmd_send(int argc, char **argv) {
     char line[160];
     int n = 0;
@@ -572,6 +642,7 @@ int main(int argc, char **argv) {
     if (strcmp(v, "daemon") == 0) return daemon_main();
     if (strcmp(v, "key") == 0) return cmd_key(argc, argv);
     if (strcmp(v, "type") == 0) return cmd_type(argc, argv);
+    if (strcmp(v, "mdrag") == 0) return cmd_mdrag(argc, argv);
     if ((strcmp(v, "start") == 0 || strcmp(v, "stop") == 0) && !running_from_copy()) {
         if (strcmp(v, "start") == 0) {
             if (!enabled_now()) return fail("REMOTE TAP is off: switch it on in Control Panel > Input first");
