@@ -62,7 +62,7 @@
  *   # ...                                                  header / summary
  *
  * Landscape only.  Nothing is written outside /tmp unless you press APPLY on
- * the summary screen, which backs up the calibration first.
+ * the summary screen, which saves through the privilege helper (it keeps the old file as .bakN).
  *
  * Build: linked against native_apps/common (see build-and-deploy.sh).
  */
@@ -83,9 +83,9 @@
 #include "../common/touch_calib.h"
 #include "../common/common.h"
 #include "../common/focus_ring.h"
+#include "../common/priv_ui.h"
 
 #define LOG_PATH    "/tmp/touch_raw.tsv"
-#define CALIB_PATH  "/etc/touch_calibration.conf"
 #define TRAIL_MAX   6000
 #define TAPS_PER_TARGET TOUCH_CALIB_TAPS
 
@@ -797,29 +797,28 @@ int main(int argc, char *argv[]) {
             /* Pad / keyboard answers it too; Esc / B means CANCEL (button 1). */
             if (a == MODAL_ACTION_NONE) a = modal_dialog_input(&dlg, &in, 1);
             if (a == MODAL_ACTION_BTN0) {
-                char bak[256] = "";
-                if (touch_calib_backup(CALIB_PATH, bak, sizeof(bak)) == 0) {
-                    /* Save the fitted CURVE (interior line between the knots,
-                     * outer segments landing on the emittable raw extremes), then
-                     * put the tool straight back to uncalibrated so what it
-                     * displays never silently changes. */
-                    touch.calib.bezel_top    = file_bez_t;
-                    touch.calib.bezel_bottom = file_bez_b;
-                    touch.calib.bezel_left   = file_bez_l;
-                    touch.calib.bezel_right  = file_bez_r;
-                    touch_set_raw_curve(&touch,
-                                        summary.cx.v0, summary.cx.k_lo,
-                                        summary.cx.k_hi, summary.cx.v1,
-                                        summary.cy.v0, summary.cy.k_lo,
-                                        summary.cy.k_hi, summary.cy.v1);
-                    int rc = touch_save_calibration(&touch, CALIB_PATH);
-                    touch_set_raw_range(&touch, hw_min_x, hw_max_x, hw_min_y, hw_max_y);
-                    snprintf(apply_msg, sizeof(apply_msg),
-                             rc == 0 ? "APPLIED - backup %s" : "SAVE FAILED - backup %s",
-                             bak);
-                } else {
-                    snprintf(apply_msg, sizeof(apply_msg), "BACKUP FAILED - nothing written");
-                }
+                /* Save the fitted CURVE (interior line between the knots,
+                 * outer segments landing on the emittable raw extremes), then
+                 * put the tool straight back to uncalibrated so what it
+                 * displays never silently changes.  /etc belongs to root: the
+                 * privilege helper writes it (and keeps the old file as .bakN). */
+                touch.calib.bezel_top    = file_bez_t;
+                touch.calib.bezel_bottom = file_bez_b;
+                touch.calib.bezel_left   = file_bez_l;
+                touch.calib.bezel_right  = file_bez_r;
+                touch_set_raw_curve(&touch,
+                                    summary.cx.v0, summary.cx.k_lo,
+                                    summary.cx.k_hi, summary.cx.v1,
+                                    summary.cy.v0, summary.cy.k_lo,
+                                    summary.cy.k_hi, summary.cy.v1);
+                char ctext[4096];
+                int clen = touch_format_calibration(&touch, ctext, sizeof ctext);
+                touch_set_raw_range(&touch, hw_min_x, hw_max_x, hw_min_y, hw_max_y);
+                const char *const cargv[] = { "calib-save", NULL };
+                PrivState ps = clen < 0 ? PRIV_FAILED
+                             : priv_call(&fb, &touch, NULL, cargv, ctext, (size_t)clen, NULL, 0);
+                snprintf(apply_msg, sizeof(apply_msg), "%s",
+                         ps == PRIV_OK ? "APPLIED - old file kept as .bak" : priv_state_text(ps));
                 if (g_log) { fprintf(g_log, "# %s\n", apply_msg); fflush(g_log); }
                 printf("%s\n", apply_msg);
             }

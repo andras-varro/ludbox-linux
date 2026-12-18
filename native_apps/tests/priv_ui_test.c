@@ -42,6 +42,9 @@ int main(void) {
         "#!/bin/sh\n"
         "case \"$1\" in\n"
         "open) exit 0;;\n"
+        "fdecho) pw=$(cat <&3 2>/dev/null); d=$(cat); echo \"junk-$d\"\n"
+        "  if [ \"$pw\" = pw ]; then echo \"ok-$d\"; exit 0; fi\n"
+        "  exit 2;;\n"
         "refuse) exit 1;;\n"
         "fail) exit 3;;\n"
         "noadmin) echo 'arca_priv: no admin password set' >&2; exit 2;;\n"
@@ -88,6 +91,27 @@ int main(void) {
     CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_BAD_PASSWORD && prompts == 1);
     kb_result = KB_RESULT_CANCEL; prompts = 0;
     CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_CANCEL && prompts == 1);
+
+    /* D  priv_call_fds(): the retry after the prompt sees the whole stdin again and an empty stdout. */
+    {
+        char inp[] = "/tmp/priv_ui_in_XXXXXX", outp[] = "/tmp/priv_ui_out_XXXXXX";
+        int in_fd = mkstemp(inp), out_fd = mkstemp(outp);
+        CHECK(write(in_fd, "DATA", 4) == 4);
+        lseek(in_fd, 0, SEEK_SET);
+        const char *const v_fd[] = { "fdecho", NULL };
+        kb_result = KB_RESULT_OK; kb_text = "pw"; prompts = 0;
+        CHECK(priv_call_fds(NULL, NULL, NULL, v_fd, in_fd, out_fd) == PRIV_OK && prompts == 1);
+        char got[64] = "";
+        lseek(out_fd, 0, SEEK_SET);
+        ssize_t n = read(out_fd, got, sizeof got - 1);
+        got[n > 0 ? n : 0] = '\0';
+        CHECK(strcmp(got, "junk-DATA\nok-DATA\n") == 0);
+        kb_text = "bad"; prompts = 0;
+        CHECK(priv_call_fds(NULL, NULL, NULL, v_fd, in_fd, out_fd) == PRIV_BAD_PASSWORD && prompts == 1);
+        kb_result = KB_RESULT_CANCEL; prompts = 0;
+        CHECK(priv_call_fds(NULL, NULL, NULL, v_fd, in_fd, out_fd) == PRIV_CANCEL && prompts == 1);
+        close(in_fd); close(out_fd); unlink(inp); unlink(outp);
+    }
 
     priv_client_set_helper_path("/nonexistent/helper");
     CHECK(priv_call(NULL, NULL, NULL, v_open, NULL, 0, out, sizeof out) == PRIV_NO_HELPER);

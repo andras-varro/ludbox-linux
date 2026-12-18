@@ -168,3 +168,48 @@ bool bk_parse_note(const char *line, char *id, size_t idn, char *note, size_t nn
     note[nn - 1] = '\0';
     return true;
 }
+
+bool bk_parse_system(const char *line, char *id, size_t n) {
+    const char *p;
+    if (!keyword(line, "system", &p)) return false;
+    char w[BK_ID_MAX];
+    if (!word(&p, w, sizeof w) || !bk_name_ok(w) || !strcmp(w, "skipped") || strlen(w) >= n) return false;
+    strcpy(id, w);
+    return true;
+}
+
+/* Reads up to max further ids from p; returns the count, or -1 when a word is bad or there are more. */
+static int id_words(const char *p, char ids[][BK_ID_MAX], int max) {
+    int k = 0;
+    char w[BK_ID_MAX];
+    for (;;) {
+        const char *q = p;
+        while (*q == ' ') q++;
+        if (!*q || *q == '\n' || *q == '\r') return k;
+        if (!word(&p, w, sizeof w) || !bk_name_ok(w) || k >= max) return -1;
+        if (ids) strcpy(ids[k], w);
+        k++;
+    }
+}
+
+int bk_parse_systemtar(const char *line, char *file, size_t fn, char ids[][BK_ID_MAX]) {
+    const char *p;
+    if (!keyword(line, "systemtar", &p)) return 0;
+    char w[BK_FILE_MAX + 64];
+    if (!word(&p, w, sizeof w) || w[0] != '/' || strlen(w) >= fn) return 0;
+    for (const char *s = w; (s = strstr(s, "..")); s += 2)
+        if ((s == w || s[-1] == '/') && (s[2] == '\0' || s[2] == '/')) return 0;
+    int k = id_words(p, ids, BK_SYS_IDS);
+    if (k <= 0) return 0;
+    strcpy(file, w);
+    return k;
+}
+
+int bk_parse_system_skipped(const char *line) {
+    const char *p;
+    if (!keyword(line, "system", &p)) return 0;
+    char w[BK_ID_MAX];
+    if (!word(&p, w, sizeof w) || strcmp(w, "skipped")) return 0;
+    int k = id_words(p, NULL, 1 << 20);
+    return k > 0 ? k : 0;
+}

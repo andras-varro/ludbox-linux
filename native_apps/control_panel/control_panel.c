@@ -760,6 +760,13 @@ bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out,
     return s == PRIV_OK;
 }
 
+/* Like cp_priv for a verb that streams through files: in_fd is its stdin and out_fd its stdout (-1 = none).
+ * Posts nothing: the caller decides what a refusal means (the backup page carries on without the system
+ * part).  Returns the state; priv_client_last_error() holds the helper's line. */
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd) {
+    return priv_call_fds(g_fb, g_touch, &g_pad, argv, in_fd, out_fd);
+}
+
 /* Saves the touch calibration (curve, bezel, reach) through the helper, which owns /etc and keeps the previous
  * file as .bakN.  true = written. */
 bool cp_save_calibration(TouchInput *touch) {
