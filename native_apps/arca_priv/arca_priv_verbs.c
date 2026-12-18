@@ -203,6 +203,10 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
             out->kind = PRIV_UPDATE_KEEP;
             return 0;
         }
+        if (strcmp(argv[2], "notice-ack") == 0 && argc == 3) {
+            out->kind = PRIV_UPDATE_NOTICE_ACK; out->cls = PRIV_OPEN;
+            return 0;
+        }
         if (strcmp(argv[2], "apply") == 0) return plan_apply(argc, argv, out);
         return refuse(out);
     }
@@ -341,6 +345,11 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-backup", restore ? "restore-system-stream" : "export-system-stream", argv[2]) != 0) return -1;
         out->kind = restore ? PRIV_RESTORE_SYSTEM : PRIV_BACKUP_SYSTEM;
         for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
+        return 0;
+    }
+    if (strcmp(verb, "calib-save") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_CALIB_SAVE; out->cls = PRIV_OPEN; out->needs_stdin = 1;
         return 0;
     }
     if (strcmp(verb, "mirror-password") == 0) {

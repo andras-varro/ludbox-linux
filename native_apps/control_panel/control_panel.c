@@ -759,6 +759,16 @@ bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out,
     if (s != PRIV_OK && s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
     return s == PRIV_OK;
 }
+
+/* Saves the touch calibration (curve, bezel, reach) through the helper, which owns /etc and keeps the previous
+ * file as .bakN.  true = written. */
+bool cp_save_calibration(TouchInput *touch) {
+    char text[4096];
+    int len = touch_format_calibration(touch, text, sizeof text);
+    if (len < 0) return false;
+    const char *const argv[] = { "calib-save", NULL };
+    return cp_priv(argv, text, (size_t)len, NULL, 0);
+}
 static bool           focus_shown;       /* the ring is up */
 static int            focus_idx = -1;    /* into this frame's focusables */
 static UiRect         focus_rect;        /* where it was: re-pick, and the ring */
@@ -1349,8 +1359,6 @@ static void rebuild_ui(AppState *state);
 void cp_reset_touch_geometry(void) {
     TouchInput *touch = g_touch;
     if (!touch || !g_state) return;
-    char bak[256] = "";
-    touch_calib_backup(CALIB_FILE, bak, sizeof(bak));
 
     int hx0, hx1, hy0, hy1;
     touch_calib_hw_range(touch, &hx0, &hx1, &hy0, &hy1);
@@ -1361,13 +1369,13 @@ void cp_reset_touch_geometry(void) {
     touch->calib.bezel_left   = FB_BEZEL_LEFT_DEFAULT;
     touch->calib.bezel_right  = FB_BEZEL_RIGHT_DEFAULT;
 
-    bool ok = (touch_save_calibration(touch, CALIB_FILE) == 0);
+    bool ok = cp_save_calibration(touch);
     if (ok && g_fb) {
         fb_set_bezel(g_fb, FB_BEZEL_TOP_DEFAULT, FB_BEZEL_BOTTOM_DEFAULT,
                      FB_BEZEL_LEFT_DEFAULT, FB_BEZEL_RIGHT_DEFAULT);
         touch_set_screen_size(touch, (int)g_fb->width, (int)g_fb->height);
     }
-    cp_status(ok ? "SCREEN GEOMETRY RESET" : "RESET FAILED - RUN AS ROOT", ok);
+    cp_status(ok ? "SCREEN GEOMETRY RESET" : "RESET FAILED", ok);
     rebuild_ui(g_state);   /* the bezel just changed the logical size */
 }
 

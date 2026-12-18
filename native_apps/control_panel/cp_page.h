@@ -238,6 +238,9 @@ void cp_status_keep(const char *msg, bool ok);
  * cp_status() (nothing for a cancel) and returns false; true = exit 0. */
 bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap);
 
+/* Saves the touch calibration through the helper (calib-save), which keeps the previous file as .bakN. */
+bool cp_save_calibration(TouchInput *touch);
+
 /* Asks before doing something: the panel's one confirmation dialog, ok_text
  * and CANCEL side by side, drawn
  * over the whole screen.  While it is up it takes all input — the title bar's

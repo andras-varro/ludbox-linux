@@ -715,12 +715,9 @@ int touch_fit_axis_range(const int *raw, const int *scr, int n, int dim,
     return 0;
 }
 
-int touch_save_calibration(TouchInput *touch, const char *filename) {
-    FILE *f = fopen(filename, "w");
-    if (!f) {
-        perror("Failed to open calibration file for writing");
-        return -1;
-    }
+int touch_format_calibration(TouchInput *touch, char *buf, size_t n) {
+    FILE *f = n > 1 ? fmemopen(buf, n, "w") : NULL;
+    if (!f) return -1;
 
     fprintf(f, "# Screen configuration\n");
     fprintf(f, "# Line 1: touch calibration — the raw→panel curve, per axis the raw\n");
@@ -754,6 +751,23 @@ int touch_save_calibration(TouchInput *touch, const char *filename) {
             touch->reach_min_x, touch->reach_max_x,
             touch->reach_min_y, touch->reach_max_y);
 
+    long used = ftell(f);
+    int bad = ferror(f) || used < 0 || (size_t)used >= n - 1;   /* a full buffer means the text was cut */
+    fclose(f);
+    if (bad) { buf[0] = '\0'; return -1; }
+    return (int)strlen(buf);
+}
+
+int touch_save_calibration(TouchInput *touch, const char *filename) {
+    char buf[4096];
+    int len = touch_format_calibration(touch, buf, sizeof buf);
+    if (len < 0) return -1;
+    FILE *f = fopen(filename, "w");
+    if (!f) {
+        perror("Failed to open calibration file for writing");
+        return -1;
+    }
+    fwrite(buf, 1, (size_t)len, f);
     fclose(f);
     LIB_LOG(LOG_LEVEL_INFO, "Calibration saved to: %s  (X[%d %d %d %d] Y[%d %d %d %d] reach X[%d..%d] Y[%d..%d])",
            filename,
