@@ -90,6 +90,9 @@ NINE_PATCHES=(
     # Matches the current display mode without its refresh rate while Wine reports 0 or 1 Hz, so
     # GetAdapterDisplayMode succeeds before the virtual desktop is up.
     "$SRC/nine-current-mode.patch"
+    # A present that shows the previous frame: a copy thread moves the current frame's dma-buf into one of two
+    # MIT-SHM stages while the program renders on, and the next present puts that stage. Applies after the two above.
+    "$SRC/nine-shm-defer.patch"
 )
 
 # Needed only while compiling. The shipped lab omits all of it.

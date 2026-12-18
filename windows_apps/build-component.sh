@@ -391,6 +391,8 @@ LIST
     install -m 644 /x86/d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0"
     ln -sf d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1"
     install -m 644 /x86/d3d9-nine.dll.so "$RT/usr/local/lib/wine-nine/d3d9-nine.dll.so"
+    # Mesa reads driver options from /etc/drirc
+    install -m 644 "$SRC/drirc" "$RT/etc/drirc"
     # The prefix is made on the unit; this is the registry file it imports.
     mkdir -p "$RT/usr/local/share/winlab"
     install -m 644 "$SRC/prefix.reg" "$RT/usr/local/share/winlab/prefix.reg"
@@ -475,7 +477,7 @@ LIST
     (
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
-            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf prefix.reg \
+            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf drirc prefix.reg \
             winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
                  "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}"; do

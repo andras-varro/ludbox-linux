@@ -1,0 +1,10 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- Gallium Nine presents without waiting for a vertical blank: the fbdev X server has no real one,
+     and the server copies each frame to the screen when the request arrives. -->
+<driconf>
+    <device driver="nine">
+        <application name="all">
+            <option name="vblank_mode" value="0" />
+        </application>
+    </device>
+</driconf>
