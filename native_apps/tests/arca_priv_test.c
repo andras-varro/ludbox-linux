@@ -334,7 +334,9 @@ int main(void) {
       CHECK(strstr(get("/argvdump2"), "restore-system settings") && strstr(get("/argvdump2"), "fd3=hunter2"), "priv_run_fds: password on fd 3");
       { char *a2 = get("/argvdump2"); char *nl = strchr(a2, '\n'); CHECK(nl && !memmem(a2, (size_t)(nl - a2), "hunter2", 7), "priv_run_fds: password absent from argv"); }
       CHECK(priv_run_fds(av2, -1, -1, NULL) == 3, "priv_run_fds with -1 fds uses /dev/null");
-      CHECK(priv_run_fds(av2, 0, -1, NULL) == 3, "priv_run_fds: stdin fd 0 does not break the dup");
+      { int sv = dup(0), z; close(0); z = open(P("/fds_in"), O_RDONLY);
+        CHECK(z == 0 && priv_run_fds(av2, z, -1, NULL) == 3, "priv_run_fds: stdin fd 0 does not break the dup");
+        dup2(sv, 0); close(sv); }
       priv_client_set_helper_path("/nonexistent/helper");
       CHECK(priv_run_fds(av2, -1, -1, NULL) == -1, "priv_run_fds: missing helper -1");
       priv_client_set_helper_path(fake);
