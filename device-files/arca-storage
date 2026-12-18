@@ -160,11 +160,13 @@ probe_fstype() {
 
 # "<mount -t type> <options>" for a type probe_fstype returns, or fails for one we do not mount.
 # probe_fstype says "ext" for ext2/3/4 alike; the ext4 driver mounts all three.
+# nosuid,nodev: nothing on a stick may carry a setuid bit or act as a device node. noexec is left
+# off on purpose: programs on a stick are runnable.
 mount_spec() {
   case $1 in
-    vfat) echo "vfat noatime,utf8,shortname=mixed,flush" ;;
-    exfat) echo "exfat noatime" ;;
-    ext) echo "ext4 noatime" ;;
+    vfat) echo "vfat noatime,utf8,shortname=mixed,flush,nosuid,nodev" ;;
+    exfat) echo "exfat noatime,nosuid,nodev" ;;
+    ext) echo "ext4 noatime,nosuid,nodev" ;;
     *) return 1 ;;
   esac
 }
