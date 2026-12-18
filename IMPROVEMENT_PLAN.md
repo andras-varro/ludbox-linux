@@ -54,7 +54,7 @@ A2DP produces; with only a pad connected nothing fails on the bus, so nothing pr
 Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs; the
 probe would be a `bt_ping` (one HCI command) called from `native_apps/common/gamepad.c`, `native_apps/retro/retro_input.c`,
 ScummVM `arca-events.cpp` and `app_launcher`.
-**State 2026-12-17:** trigger built. `bt_ping_input`/`bt_ping_pad_gone` in `native_apps/common/input_scan.c` (called from `gamepad.c`, `retro_input.c`, `arca-events.cpp`) write `pad-silent` to the watcher's `probe.fifo` when a BT pad that was heard goes quiet while another input is used; `probe_loop` scans once per gap. Measured on a Pi 400 with a simulated BT pad: one probe logged. **Left:** a real hang recovered this way; retro and ScummVM hooks not exercised on a unit.
+**State 2026-12-17:** trigger built. `bt_ping_input`/`bt_ping_pad_gone` in `native_apps/common/input_scan.c` (called from `gamepad.c`, `retro_input.c`, `arca-events.cpp`) write `pad-silent` to the watcher's `probe.fifo` when a BT pad that was heard goes quiet while another input is used; `probe_loop` scans once per gap. Measured on a Pi 400 with a simulated BT pad (uinput, bus Bluetooth), from a native app, the retro frontend and ScummVM alike: pad heard, then silent while a keyboard is used, one probe logged per gap, none while the pad keeps sending. **Left:** a real hang recovered this way.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
 ---
