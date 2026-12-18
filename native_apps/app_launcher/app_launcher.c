@@ -52,6 +52,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include "../common/tile_set.h"
+#include "../common/shortcut.h"
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -103,7 +104,7 @@ static IconGrid grid;
  * had set in the meantime.  One writer removes both problems.
  *
  * ⚠️ **Do not put them back here, and do not put them in a game's pause modal
- * either.** `MODAL_MAX_BUTTONS` is 5 and the tile menu and brick_breaker use four or more;
+ * either.** `MODAL_MAX_BUTTONS` is 6 and the tile menu and brick_breaker use four or more;
  * `ModalDialog` has no widget slot; and a toggle that takes effect mid-run needs
  * a live setter for `Audio.music_on` (read once by `audio_init()`), a bed
  * stop/resume in the middle of a run, and seven writers of one key.
@@ -124,7 +125,7 @@ static bool reboot_after_notice;   /* Keep succeeded with a warning: reboot when
 static int  power_press = -1;    /* dialog button the current touch went down on */
 /* The tile menu: START, HIDE THIS, MOVE, GAME SETTINGS... and SHOW/HIDE..., each present
  * only when it applies, so the action of a button is looked up. */
-enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE, HD_SETTINGS };   /* HD_CANCEL: no button; a tap outside, B or Esc */
+enum { HD_START, HD_HIDE, HD_APPS, HD_CANCEL, HD_MOVE, HD_SETTINGS, HD_ADDHOME, HD_REMOVE };   /* HD_CANCEL: no button; a tap outside, B or Esc */
 static int  move_tile = -1;    /* move mode: the tile being moved, -1 when off */
 static ModalDialog hide_dialog;
 static int  hide_action[MODAL_MAX_BUTTONS];
@@ -495,7 +496,7 @@ static bool open_hide_dialog(Launcher *l, int idx) {
     }
     char title[24];   /* the app's name is the title; the dialog's title row fits about 20 characters */
     snprintf(title, sizeof title, "%.20s", l->apps[idx].m.name);
-    TileAct acts[5];
+    TileAct acts[6];
     int n = tile_set_menu(&tiles, tile_set_visible_at(&tiles, idx), acts);
     modal_dialog_init(&hide_dialog, title, "", n);
     int b = 0;
@@ -512,6 +513,14 @@ static bool open_hide_dialog(Launcher *l, int idx) {
         case TILE_ACT_MOVE:
             hide_action[b] = HD_MOVE;
             modal_dialog_set_button(&hide_dialog, b, "MOVE", BTN_COLOR_INFO, COLOR_WHITE);
+            break;
+        case TILE_ACT_ADDHOME:
+            hide_action[b] = HD_ADDHOME;
+            modal_dialog_set_button(&hide_dialog, b, "ADD TO HOME", BTN_COLOR_INFO, COLOR_WHITE);
+            break;
+        case TILE_ACT_REMOVE:
+            hide_action[b] = HD_REMOVE;
+            modal_dialog_set_button(&hide_dialog, b, "REMOVE", BTN_COLOR_WARNING, COLOR_BLACK);
             break;
         case TILE_ACT_APPS:
             hide_action[b] = HD_APPS;
@@ -951,6 +960,19 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             extra[ne] = NULL;
             launch_app(l, &sm, extra, fb_dev, touch_dev);
         }
+    } else if (act == HD_ADDHOME) {
+        /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
+        int si = tile_set_visible_at(&tiles, hide_tile);
+        char sstem[64];
+        if (si < 0 || shortcut_write_wine(APPS_DIR, &tiles.t[si].m, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+            LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
+        else
+            LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
+    } else if (act == HD_REMOVE) {
+        int si = tile_set_visible_at(&tiles, hide_tile);
+        if (tile_set_remove(&tiles, si) != 0) LOG_ERROR(&l->logger, "could not remove shortcut %s", l->apps[hide_tile].stem);
+        else LOG_INFO(&l->logger, "Removed shortcut: %s", l->apps[hide_tile].stem);
+        scan_apps(l);
     } else if (act == HD_APPS) {
         AppManifest cp;
         memset(&cp, 0, sizeof cp);

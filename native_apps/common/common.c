@@ -731,6 +731,7 @@ void modal_dialog_layout(const ModalDialog *dlg, int fb_w, int fb_h,
     } else {
         btn_w = fb_ui_pc(dlg->button_width > 0 ? dlg->button_width : 200);
         btn_h = fb_ui_pc(44); btn_gap = fb_ui_pc(8);
+        if (n >= 6) { btn_h = fb_ui_pc(38); btn_gap = fb_ui_pc(6); }   /* six at 44+8 do not fit 480 under a 3-line message */
         block_h = n * btn_h + (n - 1) * btn_gap;
         bottom_pad = fb_ui_pc(20);
     }

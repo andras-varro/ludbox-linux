@@ -625,7 +625,7 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 ![Retro game list: All games, with the empty search field above the list](docs/manual/retro-list.png)
 
-**Favourites and Recent.** The title drop-down lists Favourites and Recent (each only once it has a game), All games, then each system. Hold a game row for about half a second (touch), or hold Enter or A (or X), to add it to Favourites or take it off again; a message strip says which. A short press starts the game. Favourites are sorted by title; Recent holds the last 20 games you started, newest first. A favourite shows a `*` in the row (`* <System>` in All games and Recent). The list reopens on the view you left. Developer detail: [retro/README.md](retro/README.md).
+**Favourites and Recent.** The title drop-down lists Favourites and Recent (each only once it has a game), All games, then each system. Hold a game row for about half a second (touch), or hold Enter or A (or X), to open a menu: FAVOURITE (or UNFAVOURITE), ADD TO HOME (a tile for that game on the main launcher screen; REMOVE on it takes it off again) and CANCEL, and in Recent also REMOVE and CLEAR ALL; a message strip says what happened. A short press starts the game. Favourites are sorted by title; Recent holds the last 20 games you started, newest first. A favourite shows a `*` in the row (`* <System>` in All games and Recent). The list reopens on the view you left. Developer detail: [retro/README.md](retro/README.md).
 
 ![Retro Favourites view with one game](docs/manual/retro-favourites.png)
 
@@ -635,7 +635,7 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 | Control | What it does | Only with |
 |---|---|---|
-| Game row | Tap (or tap the cursor row again) to start; hold to add or remove a favourite; drag scrolls | |
+| Game row | Tap (or tap the cursor row again) to start; hold for the menu (favourite, add to home); drag scrolls | |
 | Title | View drop-down | |
 | Search field | Tap for the keyboard; X clears | |
 | Up / Down, Left/Right or PgUp/PgDn | Cursor; page | keyboard, pad |

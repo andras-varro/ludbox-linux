@@ -1,0 +1,206 @@
+/* Host test for common/shortcut.h and the shortcut rules of common/tile_set.h / app_manifest.h.
+ *   cd native_apps && gcc -Wall -Wextra -I common -o /tmp/shortcut_test tests/shortcut_test.c && /tmp/shortcut_test
+ *
+ *   A  retro manifest: name, exec (the wrapper), icon, marker, target; the wrapper execs the picker with the game
+ *   B  retro icon: the system's icon is copied; a missing one falls back to the picker's icon
+ *   C  wine manifest: the same exec and args as the Wine tile, the game's name, the marker, no settings=
+ *   D  wine icon: copied from the tile; a tile with none gets a generated one
+ *   E  removable rule: only a shortcut can be removed; removing deletes manifest, wrapper and icon, nothing else
+ *   F  dead target: a shortcut whose ROM or start script is gone is not a tile; a plain manifest is unaffected
+ *   G  the tile menu: ADD TO HOME on a tile with settings= (not on a shortcut), REMOVE only on a shortcut
+ *   N  negative controls: an ordinary manifest is not removable; a live target loads
+ */
+#include "shortcut.h"
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+#define SAME(a, b) do { const char *a_ = (a); if (!a_ || strcmp(a_, (b)) != 0) { printf("FAIL line %d: \"%s\" != \"%s\"\n", __LINE__, a_ ? a_ : "(null)", (b)); fails++; } } while (0)
+
+static char root[256], home[300], cellar[300], list[320], pic[320], rom[320], icon_sys[320], icon_fb[320];
+
+static void put(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+}
+static bool exists(const char *p) { return access(p, F_OK) == 0; }
+static long size_of(const char *p) { struct stat st; return stat(p, &st) == 0 ? (long)st.st_size : -1; }
+static char *slurp(const char *p) { return hidden_apps_load(p); }
+
+static void fresh(void) {
+    char cmd[1000];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s' '%s'", root, home, cellar);
+    if (system(cmd) != 0) printf("setup failed\n");
+    snprintf(list, sizeof list, "%s/hidden_apps.list", home);
+    snprintf(pic, sizeof pic, "%s/retro_picker", root);
+    put(pic, "#!/bin/sh\n"); chmod(pic, 0755);
+    snprintf(rom, sizeof rom, "%s/it's a game.d64", root);     /* a quote and spaces: the wrapper must survive them */
+    put(rom, "rom");
+    snprintf(icon_sys, sizeof icon_sys, "%s/c64.ppm", root);
+    put(icon_sys, "P6\n1 1\n255\n\1\2\3");
+    snprintf(icon_fb, sizeof icon_fb, "%s/retro_picker.ppm", root);
+    put(icon_fb, "P6\n1 1\n255\n\7\7\7");
+}
+
+/* A Wine Cellar tile as winentries.sh writes it: <id>.app, <id>.sh, <id>.ppm. */
+static void wine_tile(const char *id, bool with_icon) {
+    char p[400], t[800];
+    snprintf(p, sizeof p, "%s/%s.sh", cellar, id);
+    put(p, "#!/bin/sh\n"); chmod(p, 0755);
+    snprintf(p, sizeof p, "%s/%s.ppm", cellar, id);
+    if (with_icon) put(p, "P6\n1 1\n255\n\4\5\6");
+    snprintf(p, sizeof p, "%s/%s.app", cellar, id);
+    snprintf(t, sizeof t, "name=Some Game\nexec=%s/%s.sh\n%sargs=none\nsettings=/opt/games/control_panel --game-settings\n",
+             cellar, id, with_icon ? "icon=" : "");
+    if (with_icon) snprintf(t, sizeof t, "name=Some Game\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\nsettings=/opt/games/control_panel --game-settings\n",
+                            cellar, id, cellar, id);
+    put(p, t);
+}
+
+static int load_tiles(TileSet *s, const char *dir) {
+    tile_set_init(s, list);
+    tile_set_scan(s, dir, true);
+    tile_set_compose(s);
+    return s->n;
+}
+
+int main(void) {
+    snprintf(root, sizeof root, "/tmp/shortcut_test_%d", (int)getpid());
+    snprintf(home, sizeof home, "%s/home", root);
+    snprintf(cellar, sizeof cellar, "%s/cellar", root);
+    char stem[64], p[700], *txt;
+    AppManifest m;
+
+    /* A, B: retro */
+    fresh();
+    CHECK(shortcut_write_retro(home, "My Game", "c64", rom, pic, icon_sys, icon_fb, stem, sizeof stem) == 0);
+    snprintf(p, sizeof p, "%s/%s.app", home, stem);
+    CHECK(app_manifest_load(p, &m) == 0);
+    SAME(m.name, "My Game");
+    CHECK(m.shortcut);
+    SAME(m.target, rom);
+    snprintf(p, sizeof p, "%s/%s.sh", home, stem);
+    SAME(m.exec_path, p);
+    txt = slurp(p);
+    CHECK(txt && strstr(txt, pic) && strstr(txt, "--play") && strstr(txt, "'c64'") && strstr(txt, "it'\\''s a game.d64"));
+    free(txt);
+    snprintf(p, sizeof p, "%s/%s.ppm", home, stem);
+    SAME(m.icon_path, p);
+    CHECK(size_of(p) == size_of(icon_sys));
+    char stem2[64];
+    CHECK(shortcut_write_retro(home, "My Game", "c64", rom, pic, "/nonexistent.ppm", icon_fb, stem2, sizeof stem2) == 0);
+    SAME(stem2, stem);                                          /* same game: same shortcut, overwritten */
+    CHECK(size_of(p) == size_of(icon_fb));                      /* B: the fallback icon */
+    TileSet s;
+    CHECK(load_tiles(&s, home) == 1);
+    tile_set_free(&s);
+
+    /* C, D: wine */
+    fresh();
+    wine_tile("w-abc", true);
+    wine_tile("w-noicon", false);
+    char src[700];
+    snprintf(src, sizeof src, "%s/w-abc.app", cellar);
+    AppManifest wm;
+    CHECK(app_manifest_load(src, &wm) == 0);
+    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem, sizeof stem) == 0);
+    snprintf(p, sizeof p, "%s/%s.app", home, stem);
+    AppManifest sm;
+    CHECK(app_manifest_load(p, &sm) == 0);
+    SAME(sm.name, "Some Game");
+    SAME(sm.exec_path, wm.exec_path);
+    CHECK(sm.args == ARG_NONE && sm.shortcut && !sm.settings[0]);
+    snprintf(p, sizeof p, "%s/%s.ppm", home, stem);
+    SAME(sm.icon_path, p);
+    CHECK(size_of(p) == size_of(wm.icon_path));
+    snprintf(src, sizeof src, "%s/w-noicon.app", cellar);
+    CHECK(app_manifest_load(src, &wm) == 0);
+    CHECK(shortcut_write_wine(home, &wm, "w-noicon", stem2, sizeof stem2) == 0);
+    snprintf(p, sizeof p, "%s/%s.ppm", home, stem2);
+    CHECK(size_of(p) > 96 * 96 * 3);                            /* D: generated, a 96x96 P6 */
+    CHECK(strcmp(stem, stem2) != 0);
+
+    /* E: removable rule */
+    CHECK(load_tiles(&s, home) == 2);
+    CHECK(tile_set_can_remove(&s, 0) && tile_set_can_remove(&s, 1));
+    char keep[700];
+    snprintf(keep, sizeof keep, "%s/other.txt", home);
+    put(keep, "x");
+    snprintf(p, sizeof p, "%s/%s.sh", home, stem);
+    put(p, "#!/bin/sh\n");
+    int i0 = s.t[0].stem[0] && !strcmp(s.t[0].stem, stem) ? 0 : 1;
+    CHECK(tile_set_remove(&s, i0) == 0);
+    CHECK(s.n == 1);
+    snprintf(p, sizeof p, "%s/%s.app", home, stem);
+    CHECK(!exists(p));
+    snprintf(p, sizeof p, "%s/%s.ppm", home, stem);
+    CHECK(!exists(p));
+    snprintf(p, sizeof p, "%s/%s.sh", home, stem);
+    CHECK(!exists(p));
+    CHECK(exists(keep));
+    snprintf(p, sizeof p, "%s/%s.app", home, stem2);
+    CHECK(exists(p));                                            /* the other shortcut stays */
+    tile_set_free(&s);
+
+    /* N: an ordinary manifest is not removable and tile_set_remove refuses it */
+    fresh();
+    snprintf(p, sizeof p, "%s/plain.app", home);
+    put(p, "name=Plain\nexec=/bin/sh\n");
+    CHECK(load_tiles(&s, home) == 1);
+    CHECK(!s.t[0].m.shortcut && !tile_set_can_remove(&s, 0));
+    CHECK(tile_set_remove(&s, 0) != 0 && exists(p) && s.n == 1);
+    CHECK(!tile_set_can_remove(&s, 5) && !tile_set_can_remove(&s, -1));
+    tile_set_free(&s);
+
+    /* F: dead target */
+    fresh();
+    CHECK(shortcut_write_retro(home, "My Game", "c64", rom, pic, icon_sys, icon_fb, stem, sizeof stem) == 0);
+    wine_tile("w-abc", true);
+    snprintf(src, sizeof src, "%s/w-abc.app", cellar);
+    CHECK(app_manifest_load(src, &wm) == 0);
+    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem2, sizeof stem2) == 0);
+    CHECK(load_tiles(&s, home) == 2);                            /* N: both targets live */
+    tile_set_free(&s);
+    unlink(rom);                                                 /* the USB stick is out */
+    CHECK(load_tiles(&s, home) == 1);
+    tile_set_free(&s);
+    snprintf(p, sizeof p, "%s/w-abc.sh", cellar);                /* the game is uninstalled */
+    unlink(p);
+    CHECK(load_tiles(&s, home) == 0);
+    tile_set_free(&s);
+    put(rom, "rom");                                             /* the stick is back: the tile is back */
+    CHECK(load_tiles(&s, home) == 1);
+    tile_set_free(&s);
+
+    /* G: the tile menu */
+    fresh();
+    wine_tile("w-abc", true);
+    snprintf(src, sizeof src, "%s/w-abc.app", cellar);
+    CHECK(app_manifest_load(src, &wm) == 0);
+    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem, sizeof stem) == 0);
+    snprintf(p, sizeof p, "%s/plain.app", home);
+    put(p, "name=Plain\nexec=/bin/sh\n");
+    CHECK(load_tiles(&s, cellar) == 1);
+    TileAct acts[6];
+    int n = tile_set_menu(&s, 0, acts), has_add = 0, has_rm = 0;
+    for (int k = 0; k < n; k++) { has_add += acts[k] == TILE_ACT_ADDHOME; has_rm += acts[k] == TILE_ACT_REMOVE; }
+    CHECK(has_add == 1 && has_rm == 0 && acts[n - 1] == TILE_ACT_APPS && n <= 6);
+    tile_set_free(&s);
+    CHECK(load_tiles(&s, home) == 2);
+    for (int i = 0; i < s.n; i++) {
+        n = tile_set_menu(&s, i, acts);
+        has_add = has_rm = 0;
+        for (int k = 0; k < n; k++) { has_add += acts[k] == TILE_ACT_ADDHOME; has_rm += acts[k] == TILE_ACT_REMOVE; }
+        CHECK(has_add == 0);
+        CHECK(has_rm == (s.t[i].m.shortcut ? 1 : 0));
+    }
+    tile_set_free(&s);
+
+    snprintf(p, sizeof p, "rm -rf '%s'", root);
+    if (system(p) != 0) printf("cleanup failed\n");
+    if (fails) { printf("%d FAILED\n", fails); return 1; }
+    printf("shortcut_test: all passed\n");
+    return 0;
+}

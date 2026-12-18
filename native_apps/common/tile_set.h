@@ -19,7 +19,8 @@
  *    keep the relative order of the whole set, so the launcher and the Apps page agree.
  *
  * The tile menu (tile_set_menu): START, HIDE THIS (a tile with a stem that the list does not hide),
- * MOVE (more than one visible tile), GAME SETTINGS... (the manifest has settings=), SHOW/HIDE...; no
+ * MOVE (more than one visible tile), GAME SETTINGS... (the manifest has settings=), ADD TO HOME (same
+ * condition: a Wine Cellar game, shortcut.h), REMOVE (a shortcut only), SHOW/HIDE...; no
  * CANCEL button (a tap outside closes it).  Move mode: tile_set_move_visible() then
  * tile_set_save_order().
  *
@@ -36,6 +37,7 @@
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
+#include <unistd.h>
 
 #include "app_manifest.h"
 #include "hidden_apps.h"
@@ -55,6 +57,7 @@ typedef struct {
     int   over;             /* manifests left out because the set was full */
     char  list_path[512];   /* the hidden list; the order list sits beside it */
     char *hidden;           /* the hidden list as last read (heap) */
+    char  dir[512];         /* the directory tile_set_scan read (a shortcut's files are removed from it) */
 } TileSet;
 
 static inline void tile_set_init(TileSet *s, const char *list_path) {
@@ -80,6 +83,7 @@ static inline bool tile_set_add(TileSet *s, const char *stem, const AppManifest 
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
  * false (an absent option is removed, not greyed).  Returns the number added. */
 static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
+    snprintf(s->dir, sizeof s->dir, "%s", dir);
     DIR *d = opendir(dir);
     if (!d) return 0;
     int added = 0;
@@ -208,18 +212,49 @@ static inline int tile_set_save_order(const TileSet *s) {
     return rc;
 }
 
+/* THE REMOVABLE RULE (the one home): only a shortcut (manifest shortcut=yes) with a stem can be removed;
+ * a built-in tile can only be hidden. */
+static inline bool tile_set_can_remove(const TileSet *s, int i) {
+    return i >= 0 && i < s->n && s->t[i].m.shortcut && s->t[i].stem[0] && s->dir[0];
+}
+
+/* Removes shortcut i: its <stem>.app, and the <stem>.sh (wrapper) and <stem>.ppm (icon) it may own, from
+ * the scanned directory; the stem leaves the hidden list and the set.  0 on success, -1 when the tile
+ * is not removable or its manifest could not be deleted. */
+static inline int tile_set_remove(TileSet *s, int i) {
+    if (!tile_set_can_remove(s, i)) return -1;
+    char p[640];
+    snprintf(p, sizeof p, "%s/%s.app", s->dir, s->t[i].stem);
+    if (unlink(p) != 0) return -1;
+    snprintf(p, sizeof p, "%s/%s.sh", s->dir, s->t[i].stem);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/%s.ppm", s->dir, s->t[i].stem);
+    unlink(p);
+    char *disk = hidden_apps_load(s->list_path);
+    char *next = disk ? hidden_apps_with(disk, s->t[i].stem, false) : NULL;
+    if (next) hidden_apps_save(s->list_path, next);
+    free(next);
+    free(disk);
+    for (int j = i; j < s->n - 1; j++) s->t[j] = s->t[j + 1];
+    s->n--;
+    tile_set_compose(s);
+    return 0;
+}
+
 /* ── The tile menu ──────────────────────────────────────────────────────────── */
 
-typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_SETTINGS, TILE_ACT_APPS } TileAct;
+typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_SETTINGS, TILE_ACT_ADDHOME, TILE_ACT_REMOVE, TILE_ACT_APPS } TileAct;
 
-/* The buttons of the tile menu for tile i, in order, into out[5]; returns how many.  No CANCEL button:
+/* The buttons of the tile menu for tile i, in order, into out[6]; returns how many.  No CANCEL button:
  * the menu closes on a tap outside it, B and Esc (ModalDialog.close_outside). */
-static inline int tile_set_menu(const TileSet *s, int i, TileAct out[5]) {
+static inline int tile_set_menu(const TileSet *s, int i, TileAct out[6]) {
     int n = 0;
     out[n++] = TILE_ACT_START;
     if (tile_set_can_hide(s, i)) out[n++] = TILE_ACT_HIDE;
     if (tile_set_visible_count(s) > 1) out[n++] = TILE_ACT_MOVE;
     if (i >= 0 && i < s->n && s->t[i].m.settings[0]) out[n++] = TILE_ACT_SETTINGS;
+    if (i >= 0 && i < s->n && s->t[i].m.settings[0] && !s->t[i].m.shortcut) out[n++] = TILE_ACT_ADDHOME;
+    if (tile_set_can_remove(s, i)) out[n++] = TILE_ACT_REMOVE;
     out[n++] = TILE_ACT_APPS;
     return n;
 }

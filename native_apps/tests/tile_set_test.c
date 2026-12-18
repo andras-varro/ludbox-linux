@@ -205,7 +205,7 @@ int main(void) {
     put(list, "");
     put(order_path, "");
     load(&s);
-    TileAct acts[5];
+    TileAct acts[6];
     int n = tile_set_menu(&s, idx(&s, "add"), acts);
     CHECK(n == 4 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
           acts[3] == TILE_ACT_APPS);                           /* no CANCEL: a tap outside, B and Esc close it */
@@ -241,8 +241,8 @@ int main(void) {
     }
     load(&s);
     n = tile_set_menu(&s, idx(&s, "game"), acts);
-    CHECK(n == 5 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
-          acts[3] == TILE_ACT_SETTINGS && acts[4] == TILE_ACT_APPS);
+    CHECK(n == 6 && acts[0] == TILE_ACT_START && acts[1] == TILE_ACT_HIDE && acts[2] == TILE_ACT_MOVE &&
+          acts[3] == TILE_ACT_SETTINGS && acts[4] == TILE_ACT_ADDHOME && acts[5] == TILE_ACT_APPS);
     CHECK(!strcmp(s.t[idx(&s, "game")].m.settings, "/bin/sh --game-settings"));
     n = tile_set_menu(&s, idx(&s, "zed"), acts);                /* no settings= key: no item */
     CHECK(n == 4);

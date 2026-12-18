@@ -589,7 +589,7 @@ void gameover_draw(GameOverScreen *gos, Framebuffer *fb);
 // Follows the GameOverScreen lifecycle pattern (init/update/draw).
 // ============================================================================
 
-#define MODAL_MAX_BUTTONS 5
+#define MODAL_MAX_BUTTONS 6
 
 typedef enum {
     MODAL_ACTION_NONE = -1,   /* No button pressed */

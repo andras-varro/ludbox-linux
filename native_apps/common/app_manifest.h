@@ -6,6 +6,8 @@
  * settings=<command> [args]: the tile's "GAME SETTINGS..." menu item (tile_set.h).  The launcher runs it in
  * the foreground like exec (same args= device paths), then `[args] <the grid's apps dir> <tile stem>`, and
  * returns to the grid.  At most three words; no key, no item.
+ * shortcut=yes: a tile the user added from a game's menu (shortcut.h); the only kind tile_set.h can remove.
+ * target=<path>: the file a shortcut starts (a ROM); no file, no tile (the rule is in app_manifest_load).
  * A manifest needs a name and an exec that is a runnable file.
  */
 #ifndef APP_MANIFEST_H
@@ -28,6 +30,8 @@ typedef struct {
     bool    cpu_max;       /* cpu=max */
     bool    keep;          /* keep=yes: shown anyway when its grid would show no tile (grid_menu.h) */
     char    settings[160]; /* settings=: "<command> [args]" of the tile's settings screen; "" = none */
+    bool    shortcut;      /* shortcut=yes: a tile the user added (removable), see shortcut.h */
+    char    target[256];   /* target=<path>: a shortcut is no tile while this file is missing */
 } AppManifest;
 
 static inline void app_manifest__trim(char *s) {
@@ -68,11 +72,14 @@ static inline int app_manifest_load(const char *path, AppManifest *m) {
         else if (strcmp(key, "cpu") == 0)      m->cpu_max = strcmp(val, "max") == 0;
         else if (strcmp(key, "keep") == 0)     m->keep = strcmp(val, "yes") == 0;
         else if (strcmp(key, "settings") == 0) strncpy(m->settings, val, sizeof m->settings - 1);
+        else if (strcmp(key, "shortcut") == 0) m->shortcut = strcmp(val, "yes") == 0;
+        else if (strcmp(key, "target") == 0)   strncpy(m->target, val, sizeof m->target - 1);
     }
     fclose(f);
     if (!m->name[0] || !m->exec_path[0]) return -1;
     struct stat st;
     if (stat(m->exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return -1;
+    if (m->shortcut && m->target[0] && stat(m->target, &st) != 0) return -1;   /* the game is gone: no dead tile */
     return 0;
 }
 

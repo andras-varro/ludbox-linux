@@ -471,6 +471,10 @@ for ppm in *//*.ppm control_panel/icons/*.ppm jellyfin/icons/*.ppm; do
     ICON_COUNT=$((ICON_COUNT + 1))
 done
 [ $ICON_COUNT -gt 0 ] && echo "  Collected $ICON_COUNT icon(s) → build/icons/"
+# Per-system icons of the Retro "Add to home" shortcut: retro_picker/icons/<system id>.ppm -> /opt/arca/icons/retro/.
+mkdir -p build/icons/retro
+rm -f build/icons/retro/*.ppm
+for ppm in retro_picker/icons/*.ppm; do [ -f "$ppm" ] && cp "$ppm" build/icons/retro/; done
 
 # Write the .app manifests locally, from app-manifests.sh's data.  Both the
 # deploy path and --bundle copy these exact files, which is the point of having
@@ -609,6 +613,12 @@ if [[ -n "$BUNDLE_DIR" ]]; then
             || err "staging failed: $f"
     done
 
+    for f in build/icons/retro/*.ppm; do
+        [ -f "$f" ] || continue
+        arca_bundle_add "$BUNDLE_DIR" native_apps 0644 "$f" "/opt/arca/icons/retro/$(basename "$f")" \
+            || err "staging failed: $f"
+    done
+
     # The per-game sound sets.  ⚠️ Without these the games have NO MUSIC — the set
     # file is the only home for a bed path, so a bundle that omits them installs
     # seven games that play their effects in silence and log one line each.
@@ -744,6 +754,10 @@ if ls build/icons/*.ppm &>/dev/null; then
     ssh "$DEVICE" "mkdir -p /opt/arca/icons"
     scp build/icons/*.ppm "$DEVICE:/opt/arca/icons/"
     ok "Icons uploaded ($(ls build/icons/*.ppm | wc -l) file(s))"
+    if ls build/icons/retro/*.ppm &>/dev/null; then
+        ssh "$DEVICE" "mkdir -p /opt/arca/icons/retro"
+        scp build/icons/retro/*.ppm "$DEVICE:/opt/arca/icons/retro/"
+    fi
 fi
 
 # Upload the generated effect clips → /opt/sound/

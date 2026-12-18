@@ -11,7 +11,7 @@
  * neighbour and write the whole order at once.  HIDE HIDDEN (key apps_hide_hidden) leaves hidden
  * rows out of the list, so a move acts on the rows shown and hidden rows keep their place.  The
  * global RESET DEFAULTS empties the hidden list and the order list, so every app comes back in the
- * default order.
+ * default order.  REMOVE deletes a shortcut (shortcut.h: manifest shortcut=yes) and is disabled on a built-in tile.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
@@ -36,7 +36,7 @@ static int     vis[MAX_ROWS];            /* the rows the list shows: indices int
 static int     n_vis;
 static bool    hide_hidden;
 static ToggleSwitch hide_tog;
-static Button  btn_up, btn_down;
+static Button  btn_up, btn_down, btn_rm;
 static int     tog_y, btn_y;
 static const char *grid_dir  = APPS_DIR;
 static const char *grid_list = HIDDEN_APPS_PATH;
@@ -101,10 +101,12 @@ static void apps_layout(void) {
     lv.page_arrows = true;
     lv.active = true;   /* until the panel says otherwise (list_look) */
     lv_ready = true;
-    int bw = (CONTENT_WIDTH - 10) / 2;
+    int bw = (CONTENT_WIDTH - 20) / 3;
     button_init_full(&btn_up, CONTENT_LEFT, btn_y, bw, BTN_H, "MOVE UP", RGB(0, 90, 150), COLOR_WHITE,
                      BTN_COLOR_HIGHLIGHT, 2);
     button_init_full(&btn_down, CONTENT_LEFT + bw + 10, btn_y, bw, BTN_H, "MOVE DOWN", RGB(0, 90, 150),
+                     COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    button_init_full(&btn_rm, CONTENT_LEFT + 2 * (bw + 10), btn_y, bw, BTN_H, "REMOVE", RGB(160, 90, 0),
                      COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     toggle_init(&hide_tog, CONTENT_LEFT + 5, tog_y + 2, 60, 28, "HIDE HIDDEN", hide_hidden);
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",
@@ -129,8 +131,10 @@ static void apps_draw(Framebuffer *fb) {
     int c = lv.cursor;
     btn_up.disabled = c <= 0 || c >= n_vis;
     btn_down.disabled = c < 0 || c >= n_vis - 1;
+    btn_rm.disabled = c < 0 || c >= n_vis || !tile_set_can_remove(&ts_set, vis[c]);   /* built-in tiles: hide only */
     button_draw(fb, &btn_up);
     button_draw(fb, &btn_down);
+    button_draw(fb, &btn_rm);
 }
 
 /* Flips row i (an index into ts_set.t[]) and saves.  tile_set_hide re-reads the file first so an
@@ -176,6 +180,22 @@ static CpPageResult move_row(int dir) {
     return CP_PAGE_REDRAW;
 }
 
+/* REMOVE: deletes the cursor row's shortcut (manifest, wrapper, icon); only a shortcut can go, a
+ * built-in tile is hidden instead (tile_set_can_remove is the rule; the button is disabled otherwise). */
+static CpPageResult remove_row(void) {
+    row_armed = true;
+    int c = lv.cursor;
+    if (c < 0 || c >= n_vis || !tile_set_can_remove(&ts_set, vis[c])) return CP_PAGE_IDLE;
+    if (tile_set_remove(&ts_set, vis[c]) != 0) {
+        cp_status("REMOVE FAILED", false);
+        return CP_PAGE_REDRAW;
+    }
+    build_vis();
+    lv_sync(&lv);
+    lv_move_to(&lv, c < n_vis ? c : n_vis - 1);
+    return CP_PAGE_REDRAW;
+}
+
 /* RESET DEFAULTS: every app comes back, in the default order, and HIDE HIDDEN is off (the cleared
  * arca_config.conf carries the key's removal).  Each list is its own file, so neither is
  * carried by that file. */
@@ -203,6 +223,7 @@ static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint3
     }
     if (button_update(&btn_up, tx, ty, touching, now)) return move_row(-1);
     if (button_update(&btn_down, tx, ty, touching, now)) return move_row(1);
+    if (button_update(&btn_rm, tx, ty, touching, now)) return remove_row();
     /* The list owns its cursor, scroll, drag, fling and the pad's keys (cp_list_keys()). */
     LvEvent e = lv_input(&lv, &ts, cp_list_keys(), now);
     if (e != LV_EV_NONE) act = CP_PAGE_REDRAW;
@@ -228,6 +249,7 @@ static int apps_focusables(UiRect *out, int max) {
     if (lv.count > 0) {
         n = focus_add_button(out, n, max, &btn_up);
         n = focus_add_button(out, n, max, &btn_down);
+        n = focus_add_button(out, n, max, &btn_rm);
     }
     return n;
 }

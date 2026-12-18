@@ -41,10 +41,10 @@
  * Left/Right and PgUp/PgDn page, RB/LB or Tab/Shift+Tab cycle the views,
  * Enter/Space/A/X launch on release, Esc/Backspace/B/Start/Select close the
  * drop-down if open, else exit.  B never launches.  A row held LONG_PRESS_MS
- * (finger or mouse button still on it, or Enter/Space/A/X held) adds the game to
- * Favourites or takes it out, and launches nothing.  In the Recent view that hold
- * opens a menu instead (FAVOURITE, REMOVE from Recent, CLEAR ALL after a confirm,
- * CANCEL), driven by touch, mouse, keyboard and pad alike.
+ * (finger or mouse button still on it, or Enter/Space/A/X held) opens a menu and launches
+ * nothing: FAVOURITE (UNFAVOURITE on a favourite), ADD TO HOME (a home-grid shortcut tile that
+ * starts the game, `--play`), CANCEL, and in the Recent view also REMOVE and CLEAR ALL (after a
+ * confirm); driven by touch, mouse, keyboard and pad alike.
  *
  * Launch model mirrors app_launcher: release pad, touch and framebuffer, fork +
  * exec, waitpid, restore 32bpp, re-open everything, swallow the keys still held.
@@ -58,6 +58,7 @@
 #include "../common/common.h"
 #include "../common/gamepad.h"
 #include "../common/pointer.h"
+#include "../common/shortcut.h"
 #include "../common/list_view.h"
 #include "../common/top_bar.h"
 #include "../common/top_pick.h"
@@ -936,26 +937,16 @@ static void lists_changed(Dev *d, int at)
     layout();
 }
 
-static void toggle_fav(Dev *d, int i)
-{
-    const Game *g = &g_games[i];
-    int r = rl_toggle(&g_fav, g_sys[g->sys].id, list_file(g));
-    char p[260];
-    list_path(p, sizeof p, "favourites");
-    if (r < 0 || rl_save(&g_fav, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE FAVOURITES");
-    else snprintf(g_msg, sizeof g_msg, r ? "ADDED TO FAVOURITES" : "REMOVED FROM FAVOURITES");
-    g_msg_ms = get_time_ms();
-    lists_changed(d, i);
-}
-
-/* Recent's row menu (a held row there, instead of the bare favourite toggle):
- * a ModalDialog every input kind drives -- touch and mouse tap a button, the
+/* The row menu (a held row, in every view): FAVOURITE, ADD TO HOME, and in Recent also REMOVE and CLEAR ALL,
+ * then CANCEL.  A ModalDialog every input kind drives -- touch and mouse tap a button, the
  * D-pad / arrows move the focus, A / Enter / Space press it, Back closes. */
 enum { DLG_NONE, DLG_ROW, DLG_CLEAR };
+enum { RA_FAV, RA_HOME, RA_REMOVE, RA_CLEAR, RA_CANCEL };
 static ModalDialog g_dlg;
 static int  g_dlg_kind;
+static int  g_dlg_act[MODAL_MAX_BUTTONS];                      /* the action of each button of the row menu */
 static bool g_dlg_touch;      /* false until the finger that opened the dialog has lifted, so its release presses nothing */
-static char g_dlg_sys[RL_SYS_MAX], g_dlg_file[RL_FILE_MAX];   /* the game the row menu is about */
+static char g_dlg_sys[RL_SYS_MAX], g_dlg_file[RL_FILE_MAX], g_dlg_title[64];   /* the game the row menu is about */
 
 static void save_recent(void)
 {
@@ -967,17 +958,49 @@ static void save_recent(void)
 static void open_row_menu(int i)
 {
     const Game *g = &g_games[i];
+    bool recent = g_views[g_view].kind == VK_RECENT;
     copy_str(g_dlg_sys, sizeof g_dlg_sys, g_sys[g->sys].id);
     copy_str(g_dlg_file, sizeof g_dlg_file, list_file(g));
-    modal_dialog_init(&g_dlg, g->title, "RECENT GAMES", 4);
-    modal_dialog_set_button(&g_dlg, 0, is_fav(g) ? "UNFAVOURITE" : "FAVOURITE", BTN_COLOR_INFO, COLOR_WHITE);
-    modal_dialog_set_button(&g_dlg, 1, "REMOVE", BTN_COLOR_WARNING, COLOR_BLACK);
-    modal_dialog_set_button(&g_dlg, 2, "CLEAR ALL", BTN_COLOR_DANGER, COLOR_WHITE);
-    modal_dialog_set_button(&g_dlg, 3, "CANCEL", BTN_COLOR_SECONDARY, COLOR_WHITE);
-    modal_dialog_set_focus(&g_dlg, 3);
+    copy_str(g_dlg_title, sizeof g_dlg_title, g->title);
+    int n = 0;
+    g_dlg_act[n++] = RA_FAV;
+    g_dlg_act[n++] = RA_HOME;
+    if (recent) { g_dlg_act[n++] = RA_REMOVE; g_dlg_act[n++] = RA_CLEAR; }
+    g_dlg_act[n++] = RA_CANCEL;
+    modal_dialog_init(&g_dlg, g->title, recent ? "RECENT GAMES" : "", n);
+    for (int b = 0; b < n; b++) {
+        switch (g_dlg_act[b]) {
+        case RA_FAV:    modal_dialog_set_button(&g_dlg, b, is_fav(g) ? "UNFAVOURITE" : "FAVOURITE", BTN_COLOR_INFO, COLOR_WHITE); break;
+        case RA_HOME:   modal_dialog_set_button(&g_dlg, b, "ADD TO HOME", BTN_COLOR_INFO, COLOR_WHITE); break;
+        case RA_REMOVE: modal_dialog_set_button(&g_dlg, b, "REMOVE", BTN_COLOR_WARNING, COLOR_BLACK); break;
+        case RA_CLEAR:  modal_dialog_set_button(&g_dlg, b, "CLEAR ALL", BTN_COLOR_DANGER, COLOR_WHITE); break;
+        default:        modal_dialog_set_button(&g_dlg, b, "CANCEL", BTN_COLOR_SECONDARY, COLOR_WHITE); break;
+        }
+    }
+    modal_dialog_set_focus(&g_dlg, n - 1);
     modal_dialog_show(&g_dlg);
     g_dlg_kind = DLG_ROW;
     g_dlg_touch = false;
+}
+
+/* ADD TO HOME: a home-grid tile that starts this game (common/shortcut.h).  The icon is the system's
+ * <SHORTCUT_ICON_DIR>/<system id>.ppm, else the Retro tile's own. */
+#define SHORTCUT_APPS_DIR  "/opt/arca/apps"
+#define SHORTCUT_ICON_DIR  "/opt/arca/icons/retro"
+#define SHORTCUT_ICON_FALL "/opt/arca/icons/retro_picker.ppm"
+static void add_to_home(void)
+{
+    char icon[160], self[260], stem[64];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n <= 0) { snprintf(self, sizeof self, "/opt/games/retro_picker"); n = (ssize_t)strlen(self); }
+    self[n] = '\0';
+    snprintf(icon, sizeof icon, SHORTCUT_ICON_DIR "/%s.ppm", g_dlg_sys);
+    if (!strcmp(g_dlg_file, "-") ||
+        shortcut_write_retro(SHORTCUT_APPS_DIR, g_dlg_title, g_dlg_sys, g_dlg_file, self, icon, SHORTCUT_ICON_FALL,
+                             stem, sizeof stem) != 0)
+        snprintf(g_msg, sizeof g_msg, "COULD NOT ADD TO HOME");
+    else snprintf(g_msg, sizeof g_msg, "ADDED TO HOME");
+    g_msg_ms = get_time_ms();
 }
 
 static void open_clear_confirm(void)
@@ -1004,7 +1027,8 @@ static void dialog_answered(Dev *d, int a)
         g_msg_ms = get_time_ms();
         lists_changed(d, 0);
     } else if (kind == DLG_ROW) {
-        if (a == 0) {
+        int act = (a >= 0 && a < MODAL_MAX_BUTTONS) ? g_dlg_act[a] : RA_CANCEL;
+        if (act == RA_FAV) {
             int r = rl_toggle(&g_fav, g_dlg_sys, g_dlg_file);
             char p[260];
             list_path(p, sizeof p, "favourites");
@@ -1012,14 +1036,16 @@ static void dialog_answered(Dev *d, int a)
             else snprintf(g_msg, sizeof g_msg, r ? "ADDED TO FAVOURITES" : "REMOVED FROM FAVOURITES");
             g_msg_ms = get_time_ms();
             lists_changed(d, g_lv.cursor);
-        } else if (a == 1) {
+        } else if (act == RA_HOME) {
+            add_to_home();
+        } else if (act == RA_REMOVE) {
             int at = g_lv.cursor;
             rl_remove(&g_recent, rl_find(&g_recent, g_dlg_sys, g_dlg_file));
             save_recent();
             snprintf(g_msg, sizeof g_msg, "REMOVED FROM RECENT");
             g_msg_ms = get_time_ms();
             lists_changed(d, at);
-        } else if (a == 2) {
+        } else if (act == RA_CLEAR) {
             open_clear_confirm();
         }
     }
@@ -1094,6 +1120,26 @@ int main(int argc, char **argv)
     rl_load(&g_fav, lp);
     list_path(lp, sizeof lp, "recent");
     rl_load(&g_recent, lp);
+    /* A home-grid shortcut (common/shortcut.h): `retro_picker <fb> <touch> --play <system id> <content>` starts that
+     * system's configured core on that file, then exits, which returns to the launcher's grid. */
+    if (argc > 5 && !strcmp(argv[3], "--play")) {
+        int si = -1;
+        for (int k = 0; k < g_nsys; k++) if (!strcmp(g_sys[k].id, argv[4])) si = k;
+        if (si < 0 || strlen(argv[5]) >= sizeof(((Game *)0)->file)) {
+            fprintf(stderr, "retro_picker: --play: system %s is not installed or the path is too long\n", argv[4]);
+            dev_close(&dev);
+            return 1;
+        }
+        Game pg;
+        memset(&pg, 0, sizeof pg);
+        pg.sys = si;
+        copy_str(pg.file, sizeof pg.file, argv[5]);
+        copy_str(pg.title, sizeof pg.title, argv[5]);
+        record_recent(&pg);
+        run_game(&dev, &g_sys[si], &pg);
+        dev_close(&dev);
+        return 0;
+    }
     build_views();
     g_view = load_view();
     build_view(g_view);
@@ -1294,8 +1340,7 @@ int main(int argc, char **argv)
             top_bar_info_invalidate(&g_bar);
             redraw = true;
         } else if (!g_dlg.active && fav_row >= 0 && fav_row < g_ngames) {
-            if (g_views[g_view].kind == VK_RECENT) open_row_menu(fav_row);
-            else toggle_fav(&dev, fav_row);
+            open_row_menu(fav_row);
             redraw = true;
         } else if (open && g_lv.count > 0) {
             int i = g_lv.cursor;
