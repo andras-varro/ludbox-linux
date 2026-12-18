@@ -1,0 +1,445 @@
+--- a/d3d9-nine/shm.c	2026-12-18 12:06:34.127042000 +0100
++++ b/d3d9-nine/shm.c	2026-12-18 13:04:39.309613700 +0100
+@@ -15,8 +15,12 @@
+ #include <sys/shm.h>
+ #include <errno.h>
+ #include <fcntl.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <unistd.h>
+ 
+ #include "../common/debug.h"
+@@ -24,14 +28,45 @@
+ #include "xcb_present.h"
+ 
+ #define SHM_RENDER_NODE "/dev/dri/renderD128"
++#define SHM_PAUSE_US 100000
++
++struct shm_pixmap_priv;
++
++/* shm segment the copy thread fills, attached to the server */
++struct shm_stage {
++    xcb_shm_seg_t seg;
++    void *shm;
++    size_t size;
++};
+ 
+ struct shm_priv {
+     Display *dpy;
+     int screen;
+     int fd;
++    BOOL defer;
++    BOOL worker;
++    BOOL stats;
++    struct shm_pixmap_priv *last;
++    xcb_connection_t *conn;
++    struct shm_stage stage[2];
++    pthread_mutex_t lock;
++    pthread_cond_t cond;
++    pthread_t thread;
++    BOOL thread_started;
++    BOOL quit;
++    struct shm_pixmap_priv *job; /* buffer the thread copies, NULL when idle */
++    int job_slot;
++    struct shm_pixmap_priv *done; /* buffer whose content is in stage[done_slot] */
++    int done_slot;
++    unsigned frames;
++    uint64_t t_wait, t_copy, t_put, t_pace;
++    unsigned frame_us; /* shortest frame interval, 0 for no limit */
++    uint64_t next_us;
++    uint64_t last_us; /* the previous present */
+ };
+ 
+ struct shm_pixmap_priv {
++    PRESENTpriv *present;
+     xcb_connection_t *conn;
+     xcb_gcontext_t gc;
+     xcb_shm_seg_t seg;
+@@ -54,6 +89,108 @@
+         ;
+ }
+ 
++static uint64_t shm_now_us(void)
++{
++    struct timespec ts;
++
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
++}
++
++/* The copy thread makes no Win32 or X calls. */
++static void *shm_worker_main(void *arg)
++{
++    struct shm_priv *p = arg;
++    struct shm_pixmap_priv *src;
++    uint64_t t0, t1;
++    void *dst;
++
++    pthread_mutex_lock(&p->lock);
++    for (;;)
++    {
++        while (!p->job && !p->quit)
++            pthread_cond_wait(&p->cond, &p->lock);
++        if (p->quit)
++            break;
++        src = p->job;
++        dst = p->stage[p->job_slot].shm;
++        pthread_mutex_unlock(&p->lock);
++
++        shm_dmabuf_sync(src->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
++        t0 = shm_now_us();
++        memcpy(dst, src->map, src->size);
++        t1 = shm_now_us();
++        shm_dmabuf_sync(src->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
++
++        pthread_mutex_lock(&p->lock);
++        p->t_copy += t1 - t0;
++        p->done = src;
++        p->done_slot = p->job_slot;
++        p->job = NULL;
++        pthread_cond_broadcast(&p->cond);
++    }
++    pthread_mutex_unlock(&p->lock);
++    return NULL;
++}
++
++static void shm_worker_idle(struct shm_priv *p)
++{
++    pthread_mutex_lock(&p->lock);
++    while (p->job)
++        pthread_cond_wait(&p->cond, &p->lock);
++    pthread_mutex_unlock(&p->lock);
++}
++
++/* only called while the thread is idle */
++static void shm_stage_free(struct shm_priv *p, struct shm_stage *s)
++{
++    if (s->seg)
++        xcb_shm_detach(p->conn, s->seg);
++    if (s->shm)
++        shmdt(s->shm);
++    memset(s, 0, sizeof(*s));
++}
++
++/* both stages hold one buffer size; only called while the thread is idle */
++static BOOL shm_stage_ensure(struct shm_priv *p, size_t size)
++{
++    xcb_generic_error_t *error;
++    struct shm_stage *s;
++    int i, shmid;
++
++    if (p->stage[0].size == size && p->stage[1].size == size)
++        return TRUE;
++
++    p->done = NULL;
++    for (i = 0; i < 2; i++)
++    {
++        s = &p->stage[i];
++        shm_stage_free(p, s);
++        shmid = shmget(IPC_PRIVATE, size, IPC_CREAT | 0600);
++        if (shmid < 0)
++            return FALSE;
++        s->shm = shmat(shmid, NULL, 0);
++        if (s->shm == (void *)-1)
++        {
++            s->shm = NULL;
++            shmctl(shmid, IPC_RMID, NULL);
++            return FALSE;
++        }
++        s->seg = xcb_generate_id(p->conn);
++        error = xcb_request_check(p->conn, xcb_shm_attach_checked(p->conn, s->seg, shmid, 0));
++        shmctl(shmid, IPC_RMID, NULL);
++        if (error)
++        {
++            free(error);
++            s->seg = 0;
++            shm_stage_free(p, s);
++            return FALSE;
++        }
++        s->size = size;
++    }
++    return TRUE;
++}
++
+ /* the server reads the shm image with its own scanline layout for the depth */
+ static BOOL shm_format_ok(xcb_connection_t *conn, int depth, int bpp)
+ {
+@@ -71,7 +208,8 @@
+ static BOOL shm_create(Display *dpy, int screen, struct dri_backend_priv **priv)
+ {
+     struct shm_priv *p;
+-    int fd;
++    const char *env;
++    int fd, fps;
+ 
+     fd = open(SHM_RENDER_NODE, O_RDWR | O_CLOEXEC);
+     if (fd < 0)
+@@ -90,6 +228,19 @@
+     p->dpy = dpy;
+     p->screen = screen;
+     p->fd = fd;
++    p->conn = XGetXCBConnection(dpy);
++    env = getenv("D3D_SHM_DEFER");
++    p->defer = !env || strcmp(env, "0");
++    env = getenv("D3D_SHM_THREAD");
++    p->worker = p->defer && (!env || strcmp(env, "0"));
++    env = getenv("D3D_SHM_STATS");
++    p->stats = env && strcmp(env, "0");
++    env = getenv("D3D_FPS_LIMIT");
++    fps = env ? atoi(env) : 60;
++    p->frame_us = fps > 0 ? 1000000 / fps : 0;
++    pthread_mutex_init(&p->lock, NULL);
++    pthread_cond_init(&p->cond, NULL);
++    TRACE("deferred copy: %d, copy thread: %d\n", p->defer, p->worker);
+ 
+     *priv = (struct dri_backend_priv *)p;
+ 
+@@ -100,6 +251,19 @@
+ {
+     struct shm_priv *p = (struct shm_priv *)priv;
+ 
++    if (p->thread_started)
++    {
++        pthread_mutex_lock(&p->lock);
++        p->quit = TRUE;
++        pthread_cond_broadcast(&p->cond);
++        pthread_mutex_unlock(&p->lock);
++        pthread_join(p->thread, NULL);
++    }
++    shm_stage_free(p, &p->stage[0]);
++    shm_stage_free(p, &p->stage[1]);
++    xcb_flush(p->conn);
++    pthread_cond_destroy(&p->cond);
++    pthread_mutex_destroy(&p->lock);
+     close(p->fd);
+ 
+     HeapFree(GetProcessHeap(), 0, p);
+@@ -124,10 +288,10 @@
+ /* the pixmap itself belongs to the PRESENT code */
+ static void shm_free_pixmap_priv(struct shm_pixmap_priv *pp)
+ {
+-    if (pp->seg)
+-        xcb_shm_detach(pp->conn, pp->seg);
+     if (pp->gc)
+         xcb_free_gc(pp->conn, pp->gc);
++    if (pp->seg)
++        xcb_shm_detach(pp->conn, pp->seg);
+     xcb_flush(pp->conn);
+ 
+     if (pp->shm)
+@@ -170,6 +334,7 @@
+         return FALSE;
+     }
+ 
++    pp->present = present_priv;
+     pp->conn = conn;
+     pp->fd = fd;
+     pp->width = width;
+@@ -252,21 +417,21 @@
+     return FALSE;
+ }
+ 
+-static BOOL shm_present_pixmap(struct dri_backend_priv *priv, struct buffer_priv *buffer_priv)
++static BOOL shm_same_layout(const struct shm_pixmap_priv *a, const struct shm_pixmap_priv *b)
+ {
+-    struct shm_pixmap_priv *pp = (struct shm_pixmap_priv *)buffer_priv;
+-    xcb_generic_error_t *error;
++    return a->present == b->present && a->size == b->size && a->stride == b->stride;
++}
+ 
+-    /* the start sync also waits for the rendering into the buffer */
+-    shm_dmabuf_sync(pp->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+-    memcpy(pp->shm, pp->map, pp->size);
+-    shm_dmabuf_sync(pp->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
++/* checked: once it returns, the server has read the segment */
++static BOOL shm_put(struct shm_priv *p, struct shm_pixmap_priv *pp, xcb_shm_seg_t seg)
++{
++    xcb_generic_error_t *error;
++    uint64_t t0 = shm_now_us();
+ 
+-    /* checked, so that the pixmap is complete before the present request
+-     * is sent on another connection */
+     error = xcb_request_check(pp->conn, xcb_shm_put_image_checked(pp->conn,
+             pp->pixmap, pp->gc, pp->stride / 4, pp->height, 0, 0, pp->width, pp->height,
+-            0, 0, pp->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, pp->seg, 0));
++            0, 0, pp->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, seg, 0));
++    p->t_put += shm_now_us() - t0;
+     if (error)
+     {
+         free(error);
+@@ -277,9 +442,170 @@
+     return TRUE;
+ }
+ 
++static void shm_copy_now(struct shm_priv *p, void *dst, const struct shm_pixmap_priv *src)
++{
++    uint64_t t0, t1, t2;
++
++    t0 = shm_now_us();
++    /* the start sync also waits for the rendering into the buffer */
++    shm_dmabuf_sync(src->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
++    t1 = shm_now_us();
++    memcpy(dst, src->map, src->size);
++    t2 = shm_now_us();
++    shm_dmabuf_sync(src->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
++    p->t_wait += t1 - t0;
++    pthread_mutex_lock(&p->lock);
++    p->t_copy += t2 - t1;
++    pthread_mutex_unlock(&p->lock);
++}
++
++static void shm_stats(struct shm_priv *p)
++{
++    uint64_t copy;
++
++    if (!p->stats || ++p->frames < 256)
++        return;
++    pthread_mutex_lock(&p->lock);
++    copy = p->t_copy;
++    p->t_copy = 0;
++    pthread_mutex_unlock(&p->lock);
++    fprintf(stderr, "shm: per frame wait %u us, copy %u us, put %u us, pace %u us (thread %d)\n",
++            (unsigned)(p->t_wait / p->frames), (unsigned)(copy / p->frames),
++            (unsigned)(p->t_put / p->frames), (unsigned)(p->t_pace / p->frames), p->worker);
++    p->frames = 0;
++    p->t_wait = 0;
++    p->t_put = 0;
++    p->t_pace = 0;
++}
++
++/* Frames beyond the display refresh only take CPU time from the program's
++ * other threads; the fbdev server has no vertical blank to wait for. */
++static void shm_pace(struct shm_priv *p)
++{
++    struct timespec ts;
++    uint64_t now;
++
++    if (!p->frame_us)
++    {
++        return;
++    }
++    now = shm_now_us();
++    if (p->next_us > now)
++    {
++        ts.tv_sec = (p->next_us - now) / 1000000;
++        ts.tv_nsec = (p->next_us - now) % 1000000 * 1000;
++        nanosleep(&ts, NULL);
++        p->t_pace += p->next_us - now;
++        now = p->next_us;
++    }
++    p->next_us = now + p->frame_us;
++}
++
++/* The pixmap gets the frame presented before, which the copy thread read
++ * after its rendering. A buffer that alternates with another one is not
++ * rendered into again before the next present. */
++static BOOL shm_present_threaded(struct shm_priv *p, struct shm_pixmap_priv *pp)
++{
++    int slot = -1;
++    BOOL ret;
++
++    if (p->done && p->done != pp && shm_same_layout(p->done, pp))
++    {
++        slot = p->done_slot;
++        ret = shm_put(p, pp, p->stage[slot].seg);
++    }
++    else
++    {
++        shm_copy_now(p, pp->shm, pp);
++        ret = shm_put(p, pp, pp->seg);
++    }
++    p->done = NULL;
++
++    if (ret && p->last != pp)
++    {
++        if (!p->thread_started)
++        {
++            if (pthread_create(&p->thread, NULL, shm_worker_main, p))
++            {
++                ERR("Failed to start the copy thread\n");
++                p->worker = FALSE;
++                p->last = pp;
++                return ret;
++            }
++            p->thread_started = TRUE;
++        }
++        slot = slot < 0 ? 0 : slot ^ 1;
++        pthread_mutex_lock(&p->lock);
++        p->job = pp;
++        p->job_slot = slot;
++        pthread_cond_broadcast(&p->cond);
++        pthread_mutex_unlock(&p->lock);
++    }
++    p->last = pp;
++
++    return ret;
++}
++
++static BOOL shm_present_pixmap(struct dri_backend_priv *priv, struct buffer_priv *buffer_priv)
++{
++    struct shm_priv *p = (struct shm_priv *)priv;
++    struct shm_pixmap_priv *pp = (struct shm_pixmap_priv *)buffer_priv;
++    struct shm_pixmap_priv *src = pp;
++    uint64_t t0;
++    BOOL late;
++    BOOL ret;
++
++    shm_pace(p);
++    /* After a pause the frame shows at once: a program that presents only on
++     * changes would otherwise show each change one present late. */
++    t0 = shm_now_us();
++    late = t0 - p->last_us > SHM_PAUSE_US;
++    p->last_us = t0;
++    if (p->worker)
++    {
++        t0 = shm_now_us();
++        shm_worker_idle(p);
++        p->t_wait += shm_now_us() - t0;
++        if (shm_stage_ensure(p, pp->size))
++        {
++            if (late)
++            {
++                p->done = NULL;
++            }
++            ret = shm_present_threaded(p, pp);
++            shm_stats(p);
++            return ret;
++        }
++        ERR("No copy stage, copying on the caller's thread\n");
++        p->worker = FALSE;
++        p->done = NULL;
++    }
++
++    /* Deferred: the pixmap gets the frame presented before, which the GPU has
++     * long finished, so the caller does not wait for the rendering of this one.
++     * The buffer of that frame is not rendered into again before this present. */
++    if (p->defer && !late && p->last && p->last != pp && shm_same_layout(p->last, pp))
++        src = p->last;
++    p->last = pp;
++
++    shm_copy_now(p, pp->shm, src);
++    ret = shm_put(p, pp, pp->seg);
++    shm_stats(p);
++
++    return ret;
++}
++
+ static void shm_destroy_pixmap(struct dri_backend_priv *priv, struct buffer_priv *buffer_priv)
+ {
+-    shm_free_pixmap_priv((struct shm_pixmap_priv *)buffer_priv);
++    struct shm_priv *p = (struct shm_priv *)priv;
++    struct shm_pixmap_priv *pp = (struct shm_pixmap_priv *)buffer_priv;
++
++    shm_worker_idle(p);
++    if (p->last == pp)
++        p->last = NULL;
++    if (p->done == pp)
++        p->done = NULL;
++    shm_free_pixmap_priv(pp);
+ }
+ 
+ static BOOL shm_probe(Display *dpy)

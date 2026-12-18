@@ -131,13 +131,14 @@ that key and restarts the service) makes a viewer's keyboard and mouse act on th
   ScummVM puts it until the first pointer event. The retro frontend reads only relative mouse motion
   (`../retro/README.md`), so the absolute pointer does not move inside a core; the relative mode is
   the one that does (inferred); X apps are not checked.
-  In relative mode (measured 2026-12-08 with headless Chrome, whose real pointer lock is refused, so the
-  page's lock was stubbed) the locked moves arrive on the mouse device as `REL_X` and `REL_Y` summing to
-  the page's `movementX` and `movementY`, a button as its two edges, and after the lock is left only
-  absolute events follow. In desktop Edge the real lock engages and the unit's arrow follows the motion
-  (operator, 2026-12-08), faster than the browser cursor: the browser's motion already carries the
-  desktop's pointer acceleration (inferred), and `gamepad.c` applies the unit's mouse sensitivity and acceleration
-  (`input_config_defaults`) on top, as for a physical mouse.
+  In relative mode (measured with headless Chrome, whose real pointer lock is refused, so the page's
+  lock was stubbed) the locked moves arrive on the mouse device as `REL_X` and `REL_Y` summing to the
+  page's `movementX` and `movementY` divided by noVNC's display scale (page pixels per framebuffer pixel),
+  a button as its two edges, and after the lock is left only absolute events follow. In desktop Edge the
+  real lock engages and the unit's arrow follows the motion (operator, 2026-12-08); above
+  `mouse_low_threshold` counts per poll it moves faster than the hand: the browser's motion already carries
+  the desktop's pointer acceleration (inferred), and `gamepad.c` applies the unit's mouse sensitivity and
+  acceleration (`input_config_defaults`) on top, as for a physical mouse.
   The Control Panel input tester reads only `EV_REL` and shows the pointer's buttons but no motion. A
   viewer without the cursor pseudo-encoding draws LibVNCServer's X cursor into the picture. The virtual
   keyboard takes a player slot (P1 to P4, `native_apps/common/input_slots.h`) for as long as control is on.

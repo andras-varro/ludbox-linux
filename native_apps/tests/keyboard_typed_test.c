@@ -85,6 +85,13 @@ int main(void) {
         CHECK(ts.x == 5 && ts.y == 6 && !p.m.shown);
     }
 
+    /* Esc (PAUSE) and pad B (CANCEL) cancel, Backspace/Select (BACK) delete. */
+    CHECK(kb_edge_action(true,  false, false) == KA_CANCEL);
+    CHECK(kb_edge_action(false, true,  false) == KA_CANCEL);
+    CHECK(kb_edge_action(false, false, true)  == KA_DEL);
+    CHECK(kb_edge_action(false, false, false) == -1);
+    CHECK(kb_edge_action(true,  false, true)  == KA_CANCEL);
+
     printf("keyboard_typed_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

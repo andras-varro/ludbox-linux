@@ -257,6 +257,15 @@ static bool kb_apply_key(KeyboardLayout layout, char *work, int *cursor, int max
 
 enum { KA_DEL, KA_CLEAR, KA_SHIFT, KA_SYM, KA_SPACE, KA_CANCEL, KA_OK, KA_ORDER, KA_EYE };
 
+/* What a pad / keyboard button edge means on the keyboard screen: PAUSE
+ * (Esc, pad Start) and CANCEL (pad B alone) cancel, BACK (Backspace, pad
+ * Select) deletes; -1 is none of them.  Enter is OK in the typed-key path. */
+static int kb_edge_action(bool pause, bool cancel, bool back) {
+    if (pause || cancel) return KA_CANCEL;
+    if (back) return KA_DEL;
+    return -1;
+}
+
 static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                   const char *title, char *buf, int max_len, KeyboardLayout layout,
                   bool mask) {
@@ -504,7 +513,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                 int hy = action_y + btn_h + 8;
                 if (hy + 10 <= SCREEN_VISIBLE_BOTTOM)
                     fb_draw_text(fb, safe_l, hy,
-                                 "TYPE OR ARROWS+ENTER  BKSP DEL  ENTER/ESC OK",
+                                 "TYPE OR ARROWS+ENTER  BKSP DEL  ENTER OK  ESC CANCEL",
                                  RGB(120, 120, 120), 1);
             }
 
@@ -590,10 +599,9 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                     : edge[BTN_ID_LEFT] ? BTN_ID_LEFT : edge[BTN_ID_RIGHT] ? BTN_ID_RIGHT : -1;
             bool act = edge[BTN_ID_JUMP] || edge[BTN_ID_ACTION];
 
-            if (edge[BTN_ID_PAUSE]) {
-                pick_a = KA_OK;
-            } else if (edge[BTN_ID_BACK]) {
-                pick_a = KA_DEL;
+            int edge_a = kb_edge_action(edge[BTN_ID_PAUSE], edge[BTN_ID_CANCEL], edge[BTN_ID_BACK]);
+            if (edge_a >= 0) {
+                pick_a = edge_a;
             } else if ((dir >= 0 || act) && !focus_shown) {
                 focus_shown = true;           /* the first key only shows it */
                 dirty = true;

@@ -112,7 +112,9 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
     fputc('\n', f);
     if (fclose(f) != 0) return -1;
     chmod(wrap, 0755);
-    snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nshortcut=yes\ntarget=%s\n", name, wrap, icon, file);
+    /* A cut manifest would lose its target line, so refuse one that does not fit. */
+    int tn = snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nshortcut=yes\ntarget=%s\n", name, wrap, icon, file);
+    if (tn < 0 || (size_t)tn >= sizeof text) return -1;
     if (shortcut__manifest(dir, stem, text) != 0) return -1;
     if (stem_out) snprintf(stem_out, stem_cap, "%s", stem);
     return 0;
@@ -130,9 +132,9 @@ static inline int shortcut_write_wine(const char *dir, const AppManifest *src, c
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(src->icon_path[0] && shortcut__copy(src->icon_path, icon) == 0) && shortcut__window_icon(icon) != 0) return -1;
     const char *am = src->args == ARG_NONE ? "none" : src->args == ARG_FB ? "fb" : src->args == ARG_TOUCH ? "touch" : "fb,touch";
-    snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%s%sshortcut=yes\ntarget=%s/%s.app\n", src->name, src->exec_path, icon, am,
-             src->privileged ? "privileged=yes\n" : "",
-             src->cpu_max ? "cpu=max\n" : "", src_dir, src_stem);
+    int tn = snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%s%sshortcut=yes\ntarget=%s/%s.app\n", src->name, src->exec_path,
+                      icon, am, src->privileged ? "privileged=yes\n" : "", src->cpu_max ? "cpu=max\n" : "", src_dir, src_stem);
+    if (tn < 0 || (size_t)tn >= sizeof text) return -1;   /* same rule as the retro shortcut */
     if (shortcut__manifest(dir, stem, text) != 0) return -1;
     if (stem_out) snprintf(stem_out, stem_cap, "%s", stem);
     return 0;

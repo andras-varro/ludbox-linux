@@ -31,7 +31,7 @@ typedef enum {
  * @param gm       Pad / keyboard input, or NULL for touch only.  With it:
  *                 UP/DOWN/LEFT/RIGHT move a focus frame over the keys (the
  *                 action row included), JUMP / ACTION press the focused key,
- *                 BACK deletes a character, PAUSE is OK.  The frame starts on
+ *                 BACK deletes a character, PAUSE and CANCEL (Esc, Start, pad B) cancel.  The frame starts on
  *                 the first key; a touch hides it and the next key shows it
  *                 again.  Buttons already down on entry need a fresh press.
  * @return         KB_RESULT_OK or KB_RESULT_CANCEL
