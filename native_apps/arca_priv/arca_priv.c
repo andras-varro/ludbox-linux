@@ -283,9 +283,25 @@ static void first_boot_mark(void) {
     if (fd >= 0) close(fd);
 }
 
+/* yes when root's authorized_keys holds a line that is neither blank nor a '#' comment.  The file and
+ * the read cap are the ones ssh-key-add uses; read_all's O_NOFOLLOW makes a symlink count as no key. */
+static int root_keys_present(void) {
+    static char keys[65536];
+    if (read_all(rp("/home/root/.ssh/authorized_keys"), keys, sizeof keys) < 0) return 0;
+    for (const char *p = keys; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t l = e ? (size_t)(e - p) : strlen(p), i = 0;
+        while (i < l && (p[i] == ' ' || p[i] == '\t' || p[i] == '\r')) i++;
+        if (i < l && p[i] != '#') return 1;
+        if (!e) break;
+        p += l + 1;
+    }
+    return 0;
+}
+
 static int users_status(void) {
-    printf("root=%s user=%s admin=%s firstboot=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
-           admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no");
+    printf("root=%s user=%s admin=%s firstboot=%s keys=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
+           admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no", root_keys_present() ? "yes" : "no");
     return fflush(stdout) == 0 ? 0 : 3;
 }
 
