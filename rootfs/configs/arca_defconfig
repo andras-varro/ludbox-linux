@@ -31,7 +31,9 @@ BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_ARCA_PATH)/board/arca/
 BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
 # No serial console is reachable on the unit.
 # BR2_TARGET_GENERIC_GETTY is not set
-# Empty here; post-build.sh locks the account (key-only login).
+# Empty here; post-build.sh locks the account (key-only login). The arca and wine accounts and their
+# groups come from board/arca/users.table.
+BR2_ROOTFS_USERS_TABLES="$(BR2_EXTERNAL_ARCA_PATH)/board/arca/users.table"
 BR2_TARGET_GENERIC_ROOT_PASSWD=""
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_ARCA_PATH)/board/arca/overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_ARCA_PATH)/board/arca/post-build.sh"

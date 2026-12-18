@@ -1,29 +1,28 @@
 #!/bin/bash
 #
-# arca_perms_test.sh — regression for device-files/arca-perms, the boot script that creates the
-# unprivileged app user and moves the settings into /var/lib/arca.
+# arca_perms_test.sh — regression for device-files/arca-perms, the boot preparation for the unprivileged user.
 #
-#   A  a unit that has none of it: the user and groups are made, the four state files move (a symlink stays
-#      only for the two shell readers), ownership and modes are asserted, the stale lock goes
-#   B  a second run changes nothing: no adduser/addgroup call, same files, same links
-#   C  no user can be made (adduser fails): the state still moves, nothing is chowned to arca, exit 0
-#   D  a state file that already exists is not overwritten by an old copy in /opt/games
+#   A  a unit with the user (as the image makes it): data, log and .config/arca appear, made through su as that
+#      user; /var/log/arca is root 0755; the sysfs files get the user's group and g+w; the helper is root:arcapriv 4750;
+#      root chowns nothing below the user's home
+#   B  a second run changes nothing (same tree, same modes)
+#   C  a unit with no such user (the old model): exit 0 and nothing created, no su, no chgrp
+#   D  never follows a link: a sysfs node, /var/log/arca and the helper that are links are left alone
 #
-# Every group has a negative control: the same assertion against a decoy script that breaks the rule must FAIL.
+# Every group has a negative control: the same assertion against a decoy copy of the script that breaks the rule must FAIL.
+# ARCA_PERMS_SRC names a different script (used to count the failures against the pre-change one).
 #
-# Host-only, no device, no root (chown/chgrp/adduser/addgroup are stubs that record their calls).
-# What it cannot see: that BusyBox adduser accepts those flags and that the sysfs files are writable by
-# the group afterwards; only a unit shows that.
+# Host-only, no device, no root: su, chown and chgrp are stubs that record their calls.
+# What it cannot see: that BusyBox su keeps the groups and that the sysfs files are group-writable afterwards.
 
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PERMS="$REPO_DIR/device-files/arca-perms"
+PERMS="${ARCA_PERMS_SRC:-$REPO_DIR/device-files/arca-perms}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
-PASS=0
-FAIL=0
+PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo -e "  ${GREEN}pass${NC}  $1"; }
 bad() { FAIL=$((FAIL + 1)); echo -e "  ${RED}FAIL${NC}  $1"; }
 check() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
@@ -32,122 +31,75 @@ control() { local d="$1"; shift; if "$@"; then bad "$d (the assertion passed aga
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-# stub <dir> <name> <body>: an executable in <dir>/bin
-stub() { printf '#!/bin/sh\n%s\n' "$3" > "$1/bin/$2"; chmod +x "$1/bin/$2"; }
-
-# mkfix <dir> [adduser-works]: an old unit, as a root tree
+# mkfix <dir> [user]: a root tree; with user=0 the passwd file has no app user
 # shellcheck disable=SC2016  # the stub bodies are script text, expanded when the stub runs
 mkfix() {
     local d="$1"
-    rm -rf "$d"; mkdir -p "$d/bin" "$d/r/etc" "$d/r/opt/games" "$d/r/opt/arca/apps" "$d/r/tmp" \
+    rm -rf "$d"; mkdir -p "$d/bin" "$d/r/etc" "$d/r/opt/games" "$d/r/home/arca" \
         "$d/r/sys/class/leds/backlight" "$d/r/sys/devices/system/cpu/cpu0/cpufreq"
     printf 'root:x:0:0:root:/home/root:/bin/sh\n' > "$d/r/etc/passwd"
-    printf 'root:x:0:\nvideo:x:44:\ninput:x:104:\naudio:x:29:\n' > "$d/r/etc/group"
-    printf 'wifi=off\n' > "$d/r/opt/games/arca_config.conf"
-    printf 'game_a\n' > "$d/r/opt/games/hidden_apps.list"
-    printf 'game_b\ngame_c\n' > "$d/r/opt/games/app_order.list"
-    printf 'list\n' > "$d/r/opt/games/grid_view"
-    : > "$d/r/opt/games/scummvm.ini"; : > "$d/r/opt/games/arca_priv"
-    : > "$d/r/sys/class/leds/backlight/brightness"
-    : > "$d/r/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
-    : > "$d/r/tmp/.app_launcher.lock"; : > "$d/r/tmp/.other_keep"
+    printf 'root:x:0:\narca:x:1000:arca\narcapriv:x:100:arca\n' > "$d/r/etc/group"
+    [ "${2:-1}" = 1 ] && echo "arca:x:1000:1000::/home/arca:/bin/sh" >> "$d/r/etc/passwd"
+    : > "$d/r/opt/games/arca_priv"
+    : > "$d/r/sys/class/leds/backlight/brightness"; : > "$d/r/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"
     chmod 0644 "$d/r/sys/class/leds/backlight/brightness"
-    stub "$d" chown 'echo "chown $*" >> "$0.calls"'
-    stub "$d" chgrp 'echo "chgrp $*" >> "$0.calls"'
-    # addgroup -g GID NAME is the only form the script uses; membership it edits in the group file itself
-    stub "$d" addgroup 'echo "addgroup $*" >> "$0.calls"; [ "$1" = -g ] && echo "$3:x:$2:" >> "$ROOT/etc/group"; exit 0'
-    if [ "${2:-1}" = 1 ]; then
-        stub "$d" adduser 'echo "adduser $*" >> "$0.calls"; echo "arca:x:1000:1000::/home/arca:/bin/sh" >> "$ROOT/etc/passwd"'
-    else
-        stub "$d" adduser 'echo "adduser $*" >> "$0.calls"; exit 1'
-    fi
+    printf '#!/bin/sh\necho "su $*" >> "%s/calls"\nshift 3; exec sh "$@"\n' "$d" > "$d/bin/su"
+    printf '#!/bin/sh\necho "chown $*" >> "%s/calls"\n' "$d" > "$d/bin/chown"
+    printf '#!/bin/sh\necho "chgrp $*" >> "%s/calls"\n' "$d" > "$d/bin/chgrp"
+    chmod +x "$d/bin/su" "$d/bin/chown" "$d/bin/chgrp"
+    : > "$d/calls"
 }
-# run <dir> [script]
-run() {
-    local d="$1" s="${2:-$PERMS}"
-    ROOT="$d/r" ARCA_ROOT="$d/r" ARCA_CHOWN="$d/bin/chown" ARCA_CHGRP="$d/bin/chgrp" \
-        ARCA_ADDUSER="$d/bin/adduser" ARCA_ADDGROUP="$d/bin/addgroup" ARCA_LOCKOWNER="$(id -un)" \
-        dash "$s" start > "$d/out" 2> "$d/err"
-    echo $? > "$d/rc"
+run() { # <dir> <script>
+    ARCA_ROOT="$1/r" ARCA_SU="$1/bin/su" ARCA_CHOWN="$1/bin/chown" ARCA_CHGRP="$1/bin/chgrp" sh "$2" > "$1/out" 2>&1
 }
-calls() { cat "$1/bin"/*.calls 2> /dev/null; }
-ncall() { calls "$1" | grep -c "^$2" ; }
+snap() { (cd "$1/r" && find . | sort | while read -r f; do echo "$f $(stat -c %a "$f")"; done); }
 
-# decoys: the rule broken in one place each
-# shellcheck disable=SC2016  # the dollar signs are the script text being edited
-sed 's/ && rm -f "\$GAMES\/\$f"$//' "$PERMS" > "$TMP/keep.sh"                                 # copies, never removes the old file
-# shellcheck disable=SC2016
-sed 's/ \&\& \[ ! -e "\$STATE\/\$f" \]; then/; then/' "$PERMS" > "$TMP/overwrite.sh"           # state file overwritten
-# shellcheck disable=SC2016
-sed 's/in_group "\$g" arca || //' "$PERMS" > "$TMP/regroup.sh"                                  # no membership check
-# shellcheck disable=SC2016
-sed 's/^        "\$CHGRP" arca "\$R\/opt\/arca\/apps"$/        :/' "$PERMS" > "$TMP/nogrp.sh"       # apps dir group not set
-for f in keep overwrite regroup nogrp; do cmp -s "$PERMS" "$TMP/$f.sh" && { echo "decoy $f did not change the script"; exit 1; }; done
+# decoys: each breaks one rule of the script
+sed 's|"\$SU" -s /bin/sh "\$ARCA_USER" -c .mkdir -p "\$@". sh|mkdir -p|' "$PERMS" > "$TMP/d-nosu.sh"
+sed 's|\[ ! -L "\$p" \] && ||; s|if \[ ! -L "\$R/var/log/arca" \]; then|if true; then|; s| && \[ ! -L "\$R/opt/games/arca_priv" \]||' "$PERMS" > "$TMP/d-follow.sh"
+sed 's|^\[ -n "\$ARCA_HOME" \] \|\| exit 0|ARCA_HOME=${ARCA_HOME:-/home/arca}|' "$PERMS" > "$TMP/d-nouser.sh"
 
-echo "A  an old unit"
-mkfix "$TMP/a"; run "$TMP/a"
-R=$TMP/a/r
-a1() { [ "$(cat "$TMP/a/rc")" = 0 ] && grep -q '^arca:' "$R/etc/passwd" && grep -q '^arcapriv:x:1001' "$R/etc/group"; }
-check "A1 exit 0, user arca and group arcapriv (gid 1001) exist" a1
-a2() { local g; for g in video input audio arcapriv; do grep "^$g:" "$R/etc/group" | grep -q '[:,]arca\(,\|$\)' || return 1; done; }
-check "A2 arca is a member of video, input, audio and arcapriv" a2
-a3() { [ -f "$R/var/lib/arca/arca_config.conf" ] && [ "$(cat "$R/var/lib/arca/arca_config.conf")" = "wifi=off" ] \
-    && [ -f "$R/var/lib/arca/hidden_apps.list" ] && [ -f "$R/var/lib/arca/app_order.list" ] && [ -f "$R/var/lib/arca/grid_view" ]; }
-check "A3 the four state files moved into the state directory with their content" a3
-a4() { [ -L "$R/opt/games/arca_config.conf" ] && [ -L "$R/opt/games/hidden_apps.list" ] \
-    && [ ! -e "$R/opt/games/app_order.list" ] && [ ! -e "$R/opt/games/grid_view" ] \
-    && [ "$(readlink "$R/opt/games/arca_config.conf")" = /var/lib/arca/arca_config.conf ]; }
-check "A4 a symlink stays for the config and the hidden list only; the other two leave no trace" a4
-control "A4c a script that copies without removing leaves a plain file at the old path" bash -c "
-    d=$TMP/a4c; $(declare -f mkfix stub); $(declare -f run); TMP=$TMP PERMS=$PERMS; mkfix \$d; run \$d $TMP/keep.sh
-    [ -L \$d/r/opt/games/arca_config.conf ]"
-a5() { [ "$(stat -c %a "$R/var/lib/arca")" = 775 ] && [ "$(stat -c %a "$R/opt/arca/apps")" = 775 ] && [ "$(stat -c %a "$R/opt/games")" = 755 ]; }
-check "A5 state dir 0775, apps dir 0775, /opt/games 0755" a5
-a6() { calls "$TMP/a" | grep -qx "chown arca:arca $R/var/lib/arca" && calls "$TMP/a" | grep -qx "chown arca:arca $R/var/lib/arca/arca_config.conf" \
-    && calls "$TMP/a" | grep -qx "chown arca:arca $R/opt/games/scummvm.ini" && calls "$TMP/a" | grep -qx "chown root:arcapriv $R/opt/games/arca_priv" \
-    && calls "$TMP/a" | grep -qx "chgrp arca $R/opt/arca/apps" && calls "$TMP/a" | grep -qx "chgrp arca $R/sys/class/leds/backlight/brightness" \
-    && calls "$TMP/a" | grep -qx "chgrp arca $R/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"; }
-check "A6 ownership calls: state dir and files, scummvm.ini, the helper, apps dir group, backlight, governor" a6
-a7() { [ "$(stat -c %a "$R/sys/class/leds/backlight/brightness")" = 664 ] && [ "$(stat -c %a "$R/opt/games/arca_priv")" = 4750 ]; }
-check "A7 sysfs file g+w (0664) and the helper 4750" a7
-a8() { [ ! -e "$R/tmp/.app_launcher.lock" ] && [ -e "$R/tmp/.other_keep" ]; }
-check "A8 the stale instance lock is removed, a file that is not a lock stays" a8
-a9() { ! calls "$TMP/a" | grep -q 'home/root'; }
-check "A9 nothing under /home/root is touched" a9
-control "A9c the apps-dir group assertion fails against a decoy that skips it" bash -c "
-    d=$TMP/a9c; $(declare -f mkfix stub); $(declare -f run calls); TMP=$TMP PERMS=$PERMS; mkfix \$d; run \$d $TMP/nogrp.sh
-    calls \$d | grep -qx \"chgrp arca \$d/r/opt/arca/apps\""
+A="$TMP/a"; mkfix "$A"; run "$A" "$PERMS"; RC=$?
+a_dirs() { [ -d "$A/r/home/arca/data" ] && [ -d "$A/r/home/arca/log" ] && [ -d "$A/r/home/arca/.config/arca" ]; }
+a_su() { grep -q '^su -s /bin/sh arca -c' "$A/calls"; }
+a_noroothome() { ! grep -q '^chown .*/home/arca' "$A/calls"; }
+a_logdir() { [ "$(stat -c %a "$A/r/var/log/arca")" = 755 ] && grep -q 'chown root:root .*/var/log/arca' "$A/calls"; }
+a_sysfs() { grep -q "chgrp arca .*leds/backlight/brightness" "$A/calls" && grep -q "chgrp arca .*scaling_governor" "$A/calls" && [ "$(stat -c %a "$A/r/sys/class/leds/backlight/brightness")" = 664 ]; }
+a_helper() { grep -q 'chown root:arcapriv .*arca_priv' "$A/calls" && [ "$(stat -c %a "$A/r/opt/games/arca_priv")" = 4750 ]; }
+check "A exit 0" test "$RC" = 0
+check "A the user's directories exist" a_dirs
+check "A they were made through su as the user" a_su
+check "A root chowns nothing below the user's home" a_noroothome
+check "A /var/log/arca is root 0755" a_logdir
+check "A sysfs files carry the user's group and g+w" a_sysfs
+check "A the helper is root:arcapriv 4750" a_helper
+DN="$TMP/dn"; mkfix "$DN"; run "$DN" "$TMP/d-nosu.sh"
+control "A control: a decoy that skips su makes no su call" grep -q '^su ' "$DN/calls"
 
-echo "B  second run"
-cp -a "$TMP/a/r" "$TMP/a/snap"
-: > "$TMP/a/bin/chown.calls"; : > "$TMP/a/bin/addgroup.calls"; : > "$TMP/a/bin/adduser.calls"
-run "$TMP/a"
-b1() { [ "$(cat "$TMP/a/rc")" = 0 ] && [ "$(ncall "$TMP/a" adduser)" = 0 ] && [ "$(ncall "$TMP/a" addgroup)" = 0 ]; }
-check "B1 exit 0 and no adduser or addgroup call" b1
-b2() { diff -r --no-dereference "$TMP/a/snap" "$R" > /dev/null; }
-check "B2 the tree is unchanged (same files, links and content)" b2
-b3() { [ "$(grep -o arca "$R/etc/group" | wc -l)" = 5 ]; }   # the arcapriv name, plus one member entry in each of the four groups
-check "B3 arca is listed once in each of the four groups after two runs" b3
-control "B1c a decoy with no membership check lists arca twice in a group" bash -c "
-    d=$TMP/b1c; $(declare -f mkfix stub); $(declare -f run calls ncall); TMP=$TMP PERMS=$PERMS; mkfix \$d; run \$d; run \$d $TMP/regroup.sh
-    [ \"\$(grep ^video: \$d/r/etc/group | grep -o arca | wc -l)\" = 1 ]"
+S1=$(snap "$A"); run "$A" "$PERMS"; S2=$(snap "$A")
+check "B a second run changes nothing" test "$S1" = "$S2"
 
-echo "C  no user can be made"
-mkfix "$TMP/c" 0; run "$TMP/c"
-R=$TMP/c/r
-c1() { [ "$(cat "$TMP/c/rc")" = 0 ] && ! grep -q '^arca:' "$R/etc/passwd" && ! calls "$TMP/c" | grep -q 'chown arca'; }
-check "C1 exit 0, no arca user, nothing chowned to arca" c1
-c2() { [ -f "$R/var/lib/arca/arca_config.conf" ] && [ "$(stat -c %a "$R/opt/arca/apps")" != 775 ]; }
-check "C2 the state still moves and the apps dir is not opened to a group" c2
+C="$TMP/c"; mkfix "$C" 0; run "$C" "$PERMS"; RCC=$?
+c_none() { [ ! -e "$C/r/home/arca/data" ] && [ ! -s "$C/calls" ] && [ ! -d "$C/r/var/log/arca" ]; }
+check "C no user: exit 0" test "$RCC" = 0
+check "C no user: nothing created, no su, no chgrp" c_none
+CD="$TMP/cd"; mkfix "$CD" 0; run "$CD" "$TMP/d-nouser.sh"
+control "C control: a decoy that ignores the missing user acts" test ! -s "$CD/calls"
 
-echo "D  an existing state file wins"
-mkfix "$TMP/d"; mkdir -p "$TMP/d/r/var/lib/arca"; printf 'wifi=on\n' > "$TMP/d/r/var/lib/arca/arca_config.conf"; run "$TMP/d"
-d1() { [ "$(cat "$TMP/d/r/var/lib/arca/arca_config.conf")" = "wifi=on" ]; }
-check "D1 the config already in /var/lib/arca is not overwritten" d1
-control "D1c a decoy that overwrites replaces it" bash -c "
-    d=$TMP/d1c; $(declare -f mkfix stub); $(declare -f run); TMP=$TMP PERMS=$PERMS; mkfix \$d; mkdir -p \$d/r/var/lib/arca; printf 'wifi=on\n' > \$d/r/var/lib/arca/arca_config.conf; run \$d $TMP/overwrite.sh
-    [ \"\$(cat \$d/r/var/lib/arca/arca_config.conf)\" = wifi=on ]"
+D="$TMP/d"; mkfix "$D"
+rm "$D/r/opt/games/arca_priv" "$D/r/sys/class/leds/backlight/brightness"
+mkdir -p "$D/r/elsewhere"; : > "$D/r/elsewhere/x"
+ln -s ../elsewhere/x "$D/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$D/r/sys/class/leds/backlight/brightness"
+mkdir -p "$D/r/var/log"; ln -s ../../elsewhere "$D/r/var/log/arca"
+run "$D" "$PERMS"
+d_links() { ! grep -q 'arca_priv\|leds/backlight\|var/log/arca' "$D/calls" && [ "$(stat -c %a "$D/r/elsewhere/x")" = 644 ] && [ "$(stat -c %a "$D/r/elsewhere")" = 755 ]; }
+check "D links are not followed (no chown/chgrp/chmod through them)" d_links
+DF="$TMP/df"; mkfix "$DF"
+rm "$DF/r/opt/games/arca_priv" "$DF/r/sys/class/leds/backlight/brightness"; mkdir -p "$DF/r/elsewhere" "$DF/r/var/log"; : > "$DF/r/elsewhere/x"
+ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
+run "$DF" "$TMP/d-follow.sh"
+control "D control: a decoy that follows links reaches the targets" test "$(stat -c %a "$DF/r/elsewhere")" = 755 -a "$(stat -c %a "$DF/r/elsewhere/x")" = 644
 
-echo
-echo "passed $PASS, failed $FAIL"
+echo ""
+echo "arca_perms_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

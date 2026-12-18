@@ -142,11 +142,18 @@ chmod 0644 "$TARGET/usr/lib/arca/model"
 # The board helper, at the path the board-gated boot scripts source it from (hwclock.sh here, the
 # RoomWizard-only device files from the provision rules).
 install -D -m 0644 "$REPO_ROOT/lib/arca-board.sh" "$TARGET/usr/lib/arca/arca-board.sh"
+# The default user's name, for every shell script that needs it (device-files/arca-user.sh).
+install -D -m 0644 "$REPO_ROOT/device-files/arca-user.sh" "$TARGET/usr/lib/arca/user.sh"
 
 # Root: home on the card's tree, bash as the login shell (the skeleton gives BusyBox
 # ash via /bin/sh), password locked (key-only login).
 sed -i 's|^root:\([^:]*\):0:0:root:[^:]*:[^:]*$|root:\1:0:0:root:/home/root:/bin/bash|' "$TARGET/etc/passwd"
 grep -q '^root:[^:]*:0:0:root:/home/root:/bin/bash$' "$TARGET/etc/passwd" || { echo "post-build: root passwd line not rewritten" >&2; exit 1; }
 sed -i 's|^root:[^:]*:|root:*:|' "$TARGET/etc/shadow"
+grep -q "^root:\*:" "$TARGET/etc/shadow" || { echo "post-build: root is not locked" >&2; exit 1; }
+# The users table must have made the app user, with a hash and its home
+grep -q "^arca:[^:]\{20,\}:" "$TARGET/etc/shadow" || { echo "post-build: arca user has no password hash" >&2; exit 1; }
+[ -d "$TARGET/home/arca" ] || { echo "post-build: /home/arca missing" >&2; exit 1; }
+mkdir -p "$TARGET/var/log/arca"; chmod 0755 "$TARGET/var/log/arca"
 
 exit 0

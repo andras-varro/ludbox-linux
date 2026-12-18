@@ -1,93 +1,51 @@
 #!/bin/sh
-# Boot-time account and permission setup for the unprivileged app user.
-#
-# The respawn loop (arca-app) runs the launcher and every game as the user "arca" when that user
-# exists; this script is what makes the user exist and gives it the few things it must write:
-#   - the user "arca" (uid 1000, home /home/arca, groups video input audio arcapriv) and the group
-#     "arcapriv" (gid 1001, the only group that may run /opt/games/arca_priv), created when absent;
-#   - /var/lib/arca (arca:arca 0775), the home of the settings and tile lists. The files that older
-#     units kept in /opt/games move there once; arca_config.conf and hidden_apps.list leave a symlink
-#     at the old path because the Wi-Fi, screen-mirror and file-manager shell scripts still read them;
-#   - /opt/arca/apps group arca and group-writable (manifests the launcher edits), /opt/games stays
-#     root 0755 and owner-only (the helper refuses a group-writable parent);
-#   - group arca + g+w on the LED, backlight and cpufreq governor files;
-#   - /var/log/arca, scummvm.ini and portrait.mode owned by arca;
-#   - /opt/games/arca_priv re-asserted root:arcapriv 4750;
-#   - a root-owned instance lock left in /tmp by a launcher that ran as root, which the user could not open.
-# It is idempotent: a second run changes nothing. It never touches /home/root (the SSH host keys live
-# there). It never fails the boot: with no arca user the loop simply keeps running as root.
-# ARCA_ROOT prefixes every path, ARCA_LOCKOWNER names whose lock files go, and ARCA_CHOWN, ARCA_CHGRP, ARCA_ADDUSER and
-# ARCA_ADDGROUP replace the commands, so the host test can run it against a fixture; on the unit they are unset.
+# Boot preparation for the unprivileged app user. The user, its groups and its home directory
+# are made by the image (the Buildroot users table), so nothing here creates an account. What an
+# image cannot hold is run-time state, and that is all this does, once per boot:
+#   - $ARCA_HOME/{data,log,.config/arca}, created as the user (via su, so the kernel enforces what
+#     it may touch) when absent. Root never creates, chowns or lists anything below the user's home;
+#     there is no loop over user directories and no migration of older layouts;
+#   - /var/log/arca, root 0755: the only place root opens log files (respawn.log, priv.log);
+#   - the user's group on the LED, backlight and cpufreq governor files in sysfs, which the kernel
+#     recreates owned by root at every boot, and group-writable;
+#   - /opt/games/arca_priv re-asserted root:arcapriv 4750 (the helper refuses a group-writable parent).
+# It never follows a link: a sysfs node that is a link is skipped, and the helper is touched only
+# when it is a plain file. It is idempotent and never fails the boot. A unit with no such user (the
+# old model) is left alone: arca-app then keeps running everything as root.
+# ARCA_ROOT prefixes every path and ARCA_SU, ARCA_CHOWN, ARCA_CHGRP replace the commands, so the host
+# test can run it against a fixture; on the unit they are unset.
 R=${ARCA_ROOT:-}
+SU=${ARCA_SU:-su}
 CHOWN=${ARCA_CHOWN:-chown}
 CHGRP=${ARCA_CHGRP:-chgrp}
-ADDUSER=${ARCA_ADDUSER:-adduser}
-ADDGROUP=${ARCA_ADDGROUP:-addgroup}
-STATE=$R/var/lib/arca
-GAMES=$R/opt/games
 
-in_group() { # <group> <user>: is the user a member of the group
-    grep "^$1:" "$R/etc/group" 2> /dev/null | grep -q "[:,]$2\(,\|\$\)"
-}
+# the one home of the default user's name (a unit without the file gets the same default)
+if [ -r "$R/usr/lib/arca/user.sh" ]; then
+    . "$R/usr/lib/arca/user.sh"
+else
+    ARCA_USER=${ARCA_USER:-arca}
+    ARCA_HOME=$(awk -F: -v u="$ARCA_USER" '$1 == u { print $6; exit }' "$R/etc/passwd" 2> /dev/null)
+fi
+[ -n "$ARCA_HOME" ] || exit 0
 
-# add_member <group> <user>: append to the group's member list in place. BusyBox "addgroup USER GROUP"
-# refuses with "group 'arca' in use" on the unit's BusyBox, so the file is edited directly.
-add_member() {
-    sed -i -e "/^$1:/{s/:\$/:$2/;t" -e "s/\$/,$2/}" "$R/etc/group"
-}
+# the user's primary group (the one that owns the sysfs files below), from the passwd and group files
+GID=$(awk -F: -v u="$ARCA_USER" '$1 == u { print $4; exit }' "$R/etc/passwd" 2> /dev/null)
+GROUP=$(awk -F: -v g="$GID" '$3 == g { print $1; exit }' "$R/etc/group" 2> /dev/null)
 
-make_user() {
-    grep -q '^arcapriv:' "$R/etc/group" || "$ADDGROUP" -g 1001 arcapriv > /dev/null 2>&1
-    grep -q '^arca:' "$R/etc/passwd" || "$ADDUSER" -D -u 1000 -h /home/arca -s /bin/sh arca > /dev/null 2>&1
-    grep -q '^arca:' "$R/etc/passwd" || return 1
-    for g in video input audio arcapriv; do
-        grep -q "^$g:" "$R/etc/group" || continue
-        in_group "$g" arca || add_member "$g" arca
-    done
-    mkdir -p "$R/home/arca"
-    "$CHOWN" arca:arca "$R/home/arca"
-    return 0
-}
+# <dir>... as the user; mkdir -p is a no-op on what exists
+"$SU" -s /bin/sh "$ARCA_USER" -c 'mkdir -p "$@"' sh \
+    "$R$ARCA_HOME/data" "$R$ARCA_HOME/log" "$R$ARCA_HOME/.config/arca" > /dev/null 2>&1
 
-# own <owner> <path>...: chown what exists, never fail
-own() { o=$1; shift; for p in "$@"; do [ -e "$p" ] && "$CHOWN" "$o" "$p"; done; return 0; }
-# grp_w <path>...: group arca, group-writable, for what exists (sysfs files)
-grp_w() { for p in "$@"; do [ -e "$p" ] && "$CHGRP" arca "$p" && chmod g+w "$p"; done; return 0; }
-
-make_state() {
-    mkdir -p "$STATE"
-    chmod 0775 "$STATE"
-    for f in arca_config.conf hidden_apps.list app_order.list grid_view; do
-        # move once: only a plain file, and never over one already in the state directory
-        if [ -f "$GAMES/$f" ] && [ ! -L "$GAMES/$f" ] && [ ! -e "$STATE/$f" ]; then
-            cp -p "$GAMES/$f" "$STATE/$f" && rm -f "$GAMES/$f"
-        fi
-        case "$f" in
-            arca_config.conf|hidden_apps.list)
-                [ -e "$STATE/$f" ] && [ ! -e "$GAMES/$f" ] && ln -s "/var/lib/arca/$f" "$GAMES/$f" ;;
-        esac
-    done
-    if [ "$HAVE_USER" = 1 ]; then
-        "$CHOWN" arca:arca "$STATE"
-        for f in "$STATE"/*; do [ -f "$f" ] && "$CHOWN" arca:arca "$f"; done
-    fi
-    return 0
-}
-
-HAVE_USER=0
-make_user && HAVE_USER=1
-make_state
-
-# /opt/games stays root-owned and not group-writable; the helper checks it
-[ -d "$GAMES" ] && chmod 0755 "$GAMES"
-if [ "$HAVE_USER" = 1 ]; then
-    own arca:arca "$GAMES/scummvm.ini" "$GAMES/portrait.mode"
+# root-owned log directory; chmod and chown on the path only when it is a real directory
+if [ ! -L "$R/var/log/arca" ]; then
     mkdir -p "$R/var/log/arca"
-    "$CHOWN" arca:arca "$R/var/log/arca"
-    if [ -d "$R/opt/arca/apps" ]; then
-        "$CHGRP" arca "$R/opt/arca/apps"
-        chmod 0775 "$R/opt/arca/apps"
-    fi
+    "$CHOWN" root:root "$R/var/log/arca"
+    chmod 0755 "$R/var/log/arca"
+fi
+
+# grp_w <path>...: the user's group and g+w on a plain sysfs file, skipping a link and what is absent
+grp_w() { for p in "$@"; do [ -f "$p" ] && [ ! -L "$p" ] && "$CHGRP" "$GROUP" "$p" && chmod g+w "$p"; done; return 0; }
+if [ -n "$GROUP" ]; then
     for n in backlight green_led red_led; do grp_w "$R/sys/class/leds/$n/brightness"; done
     for n in "$R"/sys/class/backlight/*; do grp_w "$n/brightness"; done
     for n in "$R"/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor "$R"/sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do grp_w "$n"; done
@@ -95,12 +53,9 @@ if [ "$HAVE_USER" = 1 ]; then
 fi
 
 # the helper: only members of arcapriv run it, and it runs as root
-if [ -f "$GAMES/arca_priv" ] && grep -q '^arcapriv:' "$R/etc/group"; then
-    "$CHOWN" root:arcapriv "$GAMES/arca_priv"
-    chmod 4750 "$GAMES/arca_priv"
+if [ -f "$R/opt/games/arca_priv" ] && [ ! -L "$R/opt/games/arca_priv" ] && grep -q '^arcapriv:' "$R/etc/group" 2> /dev/null; then
+    "$CHOWN" root:arcapriv "$R/opt/games/arca_priv"
+    chmod 4750 "$R/opt/games/arca_priv"
 fi
-
-# a root-owned lock from a launcher that ran as root: the user cannot open it, so it would start as root again
-[ "$HAVE_USER" = 1 ] && find "$R/tmp" -maxdepth 1 -name ".*.lock" -user "${ARCA_LOCKOWNER:-root}" -exec rm -f {} + 2> /dev/null
 
 exit 0
