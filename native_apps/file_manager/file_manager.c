@@ -56,13 +56,14 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "../common/arca_user.h"
 
 #define STORAGE_HELPER  "/usr/sbin/arca-storage"
 #define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
 #define CD_MP           "/media/cd0"                /* the one mounted CD image */
-#define CD_CACHE        "/home/root/data/winecellar/cdcache"   /* windows_apps/wincd.sh cooks into the same directory */
-#define DATA_DIR        "/home/root/data"
-#define GAMES_DIR       "/home/root/data/games"     /* where scummvm-arca/README.md tells users to put game folders */
+#define CD_CACHE        arca_data_path("winecellar/cdcache")   /* a call (common/arca_user.h); windows_apps/wincd.sh cooks into the same directory */
+#define DATA_DIR        arca_data_path("")   /* the user's data directory */
+#define GAMES_DIR       arca_data_path("games")     /* where scummvm-arca/README.md tells users to put game folders */
 #define AUDIO_DIR       "/opt/sound"                /* the effect clips and music beds (native_apps/build-and-deploy.sh) */
 #define SYSTEM_DIR      "/"                         /* the expert-mode root: the whole filesystem */
 #define KEY_EXPERT_CFG  "file_manager_expert"
@@ -155,7 +156,7 @@ static int refresh_roots(void) {
     usb_sig = usb_disk_sig();          /* before the mount: a node arriving during it is seen next */
     n_roots = 0;
     if (is_dir_path(DATA_DIR)) root_add("DATA", DATA_DIR, false, false, NULL);
-    if (!is_dir_path(GAMES_DIR)) (void)mkdir(GAMES_DIR, 0755);
+    if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
     if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
     if (is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
     if (expert) root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
@@ -1000,7 +1001,7 @@ static void cd_open(Pane *p, const FmEntry *e) {
         if (cd_mount_image(cook_iso, label)) cd_enter(p);
         return;
     }
-    (void)mkdir(DATA_DIR "/winecellar", 0755);
+    (void)arca_mkdirs(arca_data_path("winecellar"));
     (void)mkdir(CD_CACHE, 0755);
     long long fr = 0;
     cook_est = fm_cd_cook_bytes(bsz);

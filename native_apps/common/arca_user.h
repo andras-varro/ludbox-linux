@@ -7,8 +7,10 @@
  * unit, a daemon) resolves to root's home, /home/root, which is where those files always were. */
 #ifndef ARCA_USER_H
 #define ARCA_USER_H
+#include <errno.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
@@ -78,4 +80,27 @@ static inline const char *arca_data_path(const char *name)     { return arca_use
 static inline const char *arca_log_path(const char *name)      { return arca_user_path("log", name); }
 static inline const char *arca_config_path(const char *name)   { return arca_user_path(".config/arca", name); }
 static inline const char *arca_launcher_path(const char *name) { return arca_user_path(".config/arca/launcher", name); }
+
+/* Create `path` and any missing parent, as mkdir -p (existing directories are fine). 0, or -1 on the first failure. */
+static inline int arca_mkdirs(const char *path)
+{
+    char buf[512];
+    if (!path || !*path || snprintf(buf, sizeof buf, "%s", path) >= (int)sizeof buf) return -1;
+    for (char *p = buf + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+/* Copy new_path into out, or old_path when new_path is not readable and old_path is (a unit that signed in before
+ * the user model keeps its file there until the next save).  Both paths are read before the copy. */
+static inline void arca_pick_readable(char *out, size_t cap, const char *new_path, const char *old_path)
+{
+    const char *p = (access(new_path, R_OK) != 0 && access(old_path, R_OK) == 0) ? old_path : new_path;
+    snprintf(out, cap, "%s", p);
+}
 #endif

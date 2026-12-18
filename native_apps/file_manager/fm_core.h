@@ -210,7 +210,7 @@ bool fm_edit_ok(FmType type, const char *name);
 /* The first `n` bytes of a file of `size` bytes: text when size < FM_TEXT_MAX and
  * none of the bytes is NUL.  An empty file is text. */
 bool fm_sniff_text(const unsigned char *buf, size_t n, long long size);
-/* May `path` be edited?  Below /home/root/data, or below one of the `n` removable
+/* May `path` be edited?  Below the user's data directory, or below one of the `n` removable
  * mount points in `media`; whole-component test.  Everything else is view only. */
 bool fm_open_editable(const char *path, const char *const *media, int n);
 

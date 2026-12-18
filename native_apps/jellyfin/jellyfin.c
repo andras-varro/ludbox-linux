@@ -328,6 +328,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     logger_init(&logger, JF_APP_BIN, LOG_LEVEL_INFO, false);
+    arca_mkdirs(JF_DATA_DIR);   /* the user's data and config dirs: created before the first write */
+    arca_mkdirs(JF_CONF_DIR);
     api.log = &logger;
     jf_ui_init(&ui, &fb, &touch, &gp, &app);
     ui.eq_gains_fn = eq_now;
@@ -338,7 +340,9 @@ int main(int argc, char *argv[])
         JfEvent *e = &evq[0];
         memset(e, 0, sizeof *e);
         e->type = JF_EV_START;
-        jf_login_load(&e->login, JF_CONF_PATH, "");
+        char login_path[256];
+        arca_pick_readable(login_path, sizeof login_path, JF_CONF_PATH, JF_CONF_OLD_PATH);
+        jf_login_load(&e->login, login_path, "");
         jf_settings_load(&e->login, JF_SETTINGS_PATH);
         evq_n = 1;
     }

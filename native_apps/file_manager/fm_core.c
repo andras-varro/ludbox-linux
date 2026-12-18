@@ -1,6 +1,7 @@
 /* fm_core.c — see fm_core.h. */
 #define _GNU_SOURCE
 #include "fm_core.h"
+#include "../common/arca_user.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -673,7 +674,7 @@ bool fm_sniff_text(const unsigned char *buf, size_t n, long long size) {
 }
 
 bool fm_open_editable(const char *path, const char *const *media, int n) {
-    if (fm_path_within("/home/root/data", path)) return true;
+    if (fm_path_within(arca_data_path(""), path)) return true;
     for (int i = 0; i < n; i++)
         if (media[i] && fm_path_within(media[i], path)) return true;
     return false;
