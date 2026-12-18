@@ -235,6 +235,14 @@ static inline int tile_set_remove(TileSet *s, int i) {
     if (next) hidden_apps_save(s->list_path, next);
     free(next);
     free(disk);
+    char order_path[512];                       /* and from the order list, so no dead stem lingers there */
+    if (app_order_path(s->list_path, order_path, sizeof order_path)) {
+        disk = hidden_apps_load(order_path);
+        next = disk ? hidden_apps_with(disk, s->t[i].stem, false) : NULL;
+        if (next) hidden_apps_save(order_path, next);
+        free(next);
+        free(disk);
+    }
     for (int j = i; j < s->n - 1; j++) s->t[j] = s->t[j + 1];
     s->n--;
     tile_set_compose(s);

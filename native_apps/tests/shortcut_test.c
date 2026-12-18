@@ -105,7 +105,7 @@ int main(void) {
     snprintf(src, sizeof src, "%s/w-abc.app", cellar);
     AppManifest wm;
     CHECK(app_manifest_load(src, &wm) == 0);
-    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem, sizeof stem) == 0);
+    CHECK(shortcut_write_wine(home, &wm, cellar, "w-abc", stem, sizeof stem) == 0);
     snprintf(p, sizeof p, "%s/%s.app", home, stem);
     AppManifest sm;
     CHECK(app_manifest_load(p, &sm) == 0);
@@ -117,7 +117,7 @@ int main(void) {
     CHECK(size_of(p) == size_of(wm.icon_path));
     snprintf(src, sizeof src, "%s/w-noicon.app", cellar);
     CHECK(app_manifest_load(src, &wm) == 0);
-    CHECK(shortcut_write_wine(home, &wm, "w-noicon", stem2, sizeof stem2) == 0);
+    CHECK(shortcut_write_wine(home, &wm, cellar, "w-noicon", stem2, sizeof stem2) == 0);
     snprintf(p, sizeof p, "%s/%s.ppm", home, stem2);
     CHECK(size_of(p) > 96 * 96 * 3);                            /* D: generated, a 96x96 P6 */
     CHECK(strcmp(stem, stem2) != 0);
@@ -130,6 +130,10 @@ int main(void) {
     put(keep, "x");
     snprintf(p, sizeof p, "%s/%s.sh", home, stem);
     put(p, "#!/bin/sh\n");
+    char ordp[700], *otxt;
+    snprintf(ordp, sizeof ordp, "%s/%s", home, APP_ORDER_FILE);
+    snprintf(p, sizeof p, "%s\n%s\n", stem, stem2);
+    put(ordp, p);
     int i0 = s.t[0].stem[0] && !strcmp(s.t[0].stem, stem) ? 0 : 1;
     CHECK(tile_set_remove(&s, i0) == 0);
     CHECK(s.n == 1);
@@ -142,6 +146,9 @@ int main(void) {
     CHECK(exists(keep));
     snprintf(p, sizeof p, "%s/%s.app", home, stem2);
     CHECK(exists(p));                                            /* the other shortcut stays */
+    otxt = slurp(ordp);                                          /* the order file no longer lists the removed stem */
+    CHECK(otxt && !strstr(otxt, stem) && strstr(otxt, stem2));
+    free(otxt);
     tile_set_free(&s);
 
     /* N: an ordinary manifest is not removable and tile_set_remove refuses it */
@@ -160,7 +167,7 @@ int main(void) {
     wine_tile("w-abc", true);
     snprintf(src, sizeof src, "%s/w-abc.app", cellar);
     CHECK(app_manifest_load(src, &wm) == 0);
-    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem2, sizeof stem2) == 0);
+    CHECK(shortcut_write_wine(home, &wm, cellar, "w-abc", stem2, sizeof stem2) == 0);
     CHECK(load_tiles(&s, home) == 2);                            /* N: both targets live */
     tile_set_free(&s);
     unlink(rom);                                                 /* the USB stick is out */
@@ -179,7 +186,7 @@ int main(void) {
     wine_tile("w-abc", true);
     snprintf(src, sizeof src, "%s/w-abc.app", cellar);
     CHECK(app_manifest_load(src, &wm) == 0);
-    CHECK(shortcut_write_wine(home, &wm, "w-abc", stem, sizeof stem) == 0);
+    CHECK(shortcut_write_wine(home, &wm, cellar, "w-abc", stem, sizeof stem) == 0);
     snprintf(p, sizeof p, "%s/plain.app", home);
     put(p, "name=Plain\nexec=/bin/sh\n");
     CHECK(load_tiles(&s, cellar) == 1);
@@ -197,6 +204,17 @@ int main(void) {
         CHECK(has_rm == (s.t[i].m.shortcut ? 1 : 0));
     }
     tile_set_free(&s);
+
+    /* W: a Wine shortcut names its source tile; deleting that (the game uninstalled) hides the shortcut */
+    fresh();
+    wine_tile("w-abc", true);
+    snprintf(src, sizeof src, "%s/w-abc.app", cellar);
+    CHECK(app_manifest_load(src, &wm) == 0);
+    CHECK(shortcut_write_wine(home, &wm, cellar, "w-abc", stem, sizeof stem) == 0);
+    snprintf(p, sizeof p, "%s/%s.app", home, stem);
+    CHECK(app_manifest_load(p, &sm) == 0);
+    CHECK(unlink(src) == 0);
+    CHECK(app_manifest_load(p, &sm) == -1);
 
     snprintf(p, sizeof p, "rm -rf '%s'", root);
     if (system(p) != 0) printf("cleanup failed\n");

@@ -117,18 +117,20 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
     return 0;
 }
 
-/* A Wine Cellar game: `src` is the tile's manifest, src_stem its stem.  The shortcut runs the same exec. */
-static inline int shortcut_write_wine(const char *dir, const AppManifest *src, const char *src_stem,
+/* A Wine Cellar game: `src` is the tile's manifest, src_stem its stem, src_dir the folder it was scanned from.  The shortcut
+ * runs the same exec and names that manifest as its target (winentries.sh regenerates it under the same stem on every folder
+ * open, and removes it with the game), so the shortcut dies with the game. */
+static inline int shortcut_write_wine(const char *dir, const AppManifest *src, const char *src_dir, const char *src_stem,
                                       char *stem_out, size_t stem_cap) {
-    if (!shortcut__clean(src->name) || !shortcut__clean(src->exec_path) || !shortcut__clean(src_stem)) return -1;
-    char seed[400], stem[64], icon[640], text[1500];
+    if (!shortcut__clean(src->name) || !shortcut__clean(src->exec_path) || !shortcut__clean(src_stem) || !shortcut__clean(src_dir)) return -1;
+    char seed[400], stem[64], icon[640], text[1900];
     snprintf(seed, sizeof seed, "%s", src->exec_path);
     shortcut_stem(stem, sizeof stem, "wine", seed);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(src->icon_path[0] && shortcut__copy(src->icon_path, icon) == 0) && shortcut__window_icon(icon) != 0) return -1;
     const char *am = src->args == ARG_NONE ? "none" : src->args == ARG_FB ? "fb" : src->args == ARG_TOUCH ? "touch" : "fb,touch";
-    snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%sshortcut=yes\n", src->name, src->exec_path, icon, am,
-             src->cpu_max ? "cpu=max\n" : "");
+    snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%sshortcut=yes\ntarget=%s/%s.app\n", src->name, src->exec_path, icon, am,
+             src->cpu_max ? "cpu=max\n" : "", src_dir, src_stem);
     if (shortcut__manifest(dir, stem, text) != 0) return -1;
     if (stem_out) snprintf(stem_out, stem_cap, "%s", stem);
     return 0;

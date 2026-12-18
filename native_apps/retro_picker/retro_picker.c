@@ -967,7 +967,9 @@ static void open_row_menu(int i)
     g_dlg_act[n++] = RA_HOME;
     if (recent) { g_dlg_act[n++] = RA_REMOVE; g_dlg_act[n++] = RA_CLEAR; }
     g_dlg_act[n++] = RA_CANCEL;
-    modal_dialog_init(&g_dlg, g->title, recent ? "RECENT GAMES" : "", n);
+    char dlg_title[64];                        /* the dialog's title row fits about 20 characters; g_dlg_title keeps the full name */
+    text_fit_mid(dlg_title, sizeof dlg_title, g->title, fb_ui_pc(360), fb_ui_text(3));
+    modal_dialog_init(&g_dlg, dlg_title, recent ? "RECENT GAMES" : "", n);
     for (int b = 0; b < n; b++) {
         switch (g_dlg_act[b]) {
         case RA_FAV:    modal_dialog_set_button(&g_dlg, b, is_fav(g) ? "UNFAVOURITE" : "FAVOURITE", BTN_COLOR_INFO, COLOR_WHITE); break;

@@ -964,7 +964,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
         char sstem[64];
-        if (si < 0 || shortcut_write_wine(APPS_DIR, &tiles.t[si].m, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+        if (si < 0 || shortcut_write_wine(APPS_DIR, &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
             LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
         else
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
