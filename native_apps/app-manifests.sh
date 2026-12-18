@@ -38,7 +38,10 @@
 # `keep` is optional: `yes` shows the tile even when the hidden-apps list hides it, but only
 # while its grid would show no tile at all (common/grid_menu.h).
 #
-# One record per line below: basename|name|exec|icon|args[|requires[|keep]]
+# `privileged` is optional (`yes`): the app needs root, so the launcher, when it is
+# not itself root, starts it through the setuid helper rather than by exec.
+#
+# One record per line below: basename|name|exec|icon|args[|requires[|keep[|privileged]]]
 # The separator is `|` because a display name legitimately contains a space
 # ("Brick Breaker", "Office Runner") and must not be split on it.
 
@@ -52,14 +55,14 @@ samegame|SameGame|/opt/games/samegame|/opt/arca/icons/samegame.ppm|fb,touch
 frogger|Frogger|/opt/games/frogger|/opt/arca/icons/frogger.ppm|fb,touch
 platformer|Office Runner|/opt/games/platformer|/opt/arca/icons/platformer.ppm|fb,touch
 theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch
-terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch
-file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch
+terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch|||yes
+file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch|||yes
 ludfin|Ludfin|/opt/games/ludfin|/opt/arca/icons/ludfin.ppm|fb,touch
 ludkino|Ludkino|/opt/games/ludkino|/opt/arca/icons/ludkino.ppm|fb,touch
 retro_picker|Retro|/opt/games/retro_picker|/opt/arca/icons/retro_picker.ppm|fb,touch
-frame|Pictures|/opt/games/frame|/opt/arca/icons/frame.ppm|fb,touch
+frame|Pictures|/opt/games/frame|/opt/arca/icons/frame.ppm|fb,touch|||yes
 clock|Clock|/opt/games/clock|/opt/arca/icons/clock.ppm|fb,touch
-control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|||yes
+control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|||yes|yes
 '
 
 # Manifests this component used to install and no longer does.  Swept on deploy
@@ -86,11 +89,11 @@ ARCA_APP_MANIFESTS_RETIRED='hardware_test hardware_config calibrate usb_test har
 # DECLARED in the bundle manifest and applied by whoever installs them.
 # ---------------------------------------------------------------------------
 arca_write_app_manifests() {
-    local dir="$1" line base name exec icon args requires keep
+    local dir="$1" line base name exec icon args requires keep privileged
     [ -n "$dir" ] || { echo "arca_write_app_manifests: no directory given" >&2; return 1; }
     mkdir -p "$dir" || return 1
 
-    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS="|" read -r base name exec icon args requires keep; do
+    printf '%s\n' "$ARCA_APP_MANIFESTS" | while IFS="|" read -r base name exec icon args requires keep privileged; do
         [ -n "$base" ] || continue
         {
             printf 'name=%s\n' "$name"
@@ -99,6 +102,7 @@ arca_write_app_manifests() {
             printf 'args=%s\n' "$args"
             [ -z "$requires" ] || printf 'requires=%s\n' "$requires"
             [ -z "$keep" ] || printf 'keep=%s\n' "$keep"
+            [ -z "$privileged" ] || printf 'privileged=%s\n' "$privileged"
         } > "$dir/$base.app"
     done
 

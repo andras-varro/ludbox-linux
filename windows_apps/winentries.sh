@@ -141,6 +141,7 @@ tile() {
         fi
         echo "args=none"
         echo "settings=/opt/games/control_panel --game-settings"   # GAME SETTINGS... in the tile menu: screen size, pad
+        echo "privileged=yes"
     } > "$APPS/$id.app"
 }
 
@@ -220,7 +221,7 @@ make_folder() {
     for t in install:Install uninstall:Uninstall files:Files; do
         printf '#!/bin/sh\nexec %s/win.sh %s\n' "$LAB" "${t%%:*}" > "$APPS/${t%%:*}.sh"
         chmod 755 "$APPS/${t%%:*}.sh"
-        printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\n' "${t#*:}" \
+        printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\nprivileged=yes\n' "${t#*:}" \
             "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
         [ "${t%%:*}" != files ] || echo keep=yes >> "$APPS/files.app"   # Files stays when every other tile is hidden
     done

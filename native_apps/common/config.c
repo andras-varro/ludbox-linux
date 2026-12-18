@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -57,6 +58,15 @@ int file_write_atomic_commit(FILE *f, const char *tmp_path, const char *path) {
         fclose(f);
         unlink(tmp_path);
         return -1;
+    }
+    /* A root writer (the Control Panel, started through the helper) must not turn a file the
+     * unprivileged launcher also writes into a root-owned one: keep the owner of the file it
+     * replaces, or of the directory for a new file. */
+    if (geteuid() == 0) {
+        struct stat st;
+        char dir[256];
+        parent_dir(path, dir, sizeof(dir));
+        if (stat(path, &st) == 0 || stat(dir, &st) == 0) (void)fchown(fileno(f), st.st_uid, st.st_gid);
     }
     if (fclose(f) != 0) {
         unlink(tmp_path);
@@ -142,6 +152,11 @@ int config_load(Config *cfg) {
     cfg->count = 0;
 
     FILE *f = fopen(cfg->filepath, "r");
+    /* The settings file moved off /opt/games: a unit that has not migrated yet
+     * still has it at the old path.  Only that file falls back, and only when
+     * the new one does not exist (not when it is unreadable). */
+    if (!f && errno == ENOENT && strcmp(cfg->filepath, CONFIG_FILE_PATH) == 0)
+        f = fopen(CONFIG_LEGACY_PATH, "r");
     if (!f) return -1;
 
     char line[CONFIG_KEY_LEN + CONFIG_VAL_LEN + 16];
@@ -183,6 +198,9 @@ int config_load(Config *cfg) {
 
 int config_save(const Config *cfg) {
     char tmp_path[160];
+    /* Group-writable so the app user and the root tools share the directory. */
+    if (strcmp(cfg->filepath, CONFIG_FILE_PATH) == 0)
+        mkdir(CONFIG_DIR, 0775);   /* EEXIST is fine */
     FILE *f = file_write_atomic_open(cfg->filepath, tmp_path, sizeof(tmp_path));
     if (!f) return -1;
 

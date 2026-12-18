@@ -21,9 +21,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-#define HIDDEN_APPS_PATH "/opt/games/hidden_apps.list"
+#define HIDDEN_APPS_DIR         "/var/lib/arca"
+#define HIDDEN_APPS_PATH        HIDDEN_APPS_DIR "/hidden_apps.list"
+/* The pre-move home (not writable by the app user): read when HIDDEN_APPS_PATH is absent. */
+#define HIDDEN_APPS_LEGACY_PATH "/opt/games/hidden_apps.list"
 
 static inline bool hidden_apps__blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 
@@ -108,6 +113,10 @@ static inline char *hidden_apps_load(const char *path) {
     char *buf = (char *)malloc(cap);
     if (!buf) return NULL;
     FILE *f = fopen(path, "r");
+    /* An unmigrated unit keeps the list at the old path: only the default list
+     * falls back, and only when the new file is absent. */
+    if (!f && errno == ENOENT && strcmp(path, HIDDEN_APPS_PATH) == 0)
+        f = fopen(HIDDEN_APPS_LEGACY_PATH, "r");
     if (f) {
         size_t got;
         while ((got = fread(buf + len, 1, cap - 1 - len, f)) > 0) {
@@ -131,6 +140,7 @@ static inline char *hidden_apps_load(const char *path) {
 static inline int hidden_apps_save(const char *path, const char *list) {
     if (hidden_apps_empty(list)) return (unlink(path) == 0 || access(path, F_OK) != 0) ? 0 : -1;
     char tmp[512];
+    if (strcmp(path, HIDDEN_APPS_PATH) == 0) mkdir(HIDDEN_APPS_DIR, 0775);   /* EEXIST is fine */
     if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp) return -1;
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;

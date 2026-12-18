@@ -247,9 +247,21 @@ while true; do
 
     log "Starting $APP"
     START_TS=$(date +%s)
-    "$APP" >> "$APPLOG" 2>&1 &
+    # Apps run as the unprivileged user arca when the image has it; the loop itself stays root
+    # (it kills, heals the framebuffer and falls back).  su keeps the supplementary groups
+    # (video, input, audio) and execs in place, so $! is the app.  The user cannot set the console
+    # to graphics mode itself (no controlling tty), so the helper does it first.  ROOT_ONLY is the
+    # way back: set below when apps keep dying as the user, so a unit never boots to a black screen.
+    if [ "$ROOT_ONLY" != 1 ] && id arca >/dev/null 2>&1; then
+        RUN_AS=arca
+        /opt/games/arca_priv console-graphics 2>/dev/null
+        su -s /bin/sh arca -c 'exec "$0"' "$APP" >> "$APPLOG" 2>&1 &
+    else
+        RUN_AS=root
+        "$APP" >> "$APPLOG" 2>&1 &
+    fi
     CHILD_PID=$!
-    log "$APP running as PID $CHILD_PID"
+    log "$APP running as PID $CHILD_PID (user $RUN_AS)"
 
     # Robust wait that also keeps the child's real exit status.  BusyBox ash
     # 'wait' can return early on a signal, so the kill -0 guard decides whether
@@ -280,7 +292,12 @@ while true; do
         DELAY=$((2 * FAIL_COUNT))
         [ "$DELAY" -gt "$MAX_BACKOFF_SECS" ] && DELAY=$MAX_BACKOFF_SECS
         log "  exited within ${FAST_EXIT_SECS}s — treating as a crash [failure $FAIL_COUNT/$MAX_FAILURES]"
-        if [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ]; then
+        if [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ] && [ "$RUN_AS" = arca ]; then
+            log "*** apps keep failing as user arca — running them as root from now on ***"
+            ROOT_ONLY=1
+            FAIL_COUNT=0
+            DELAY=2
+        elif [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ]; then
             try_fallback && DELAY=2
         fi
     else

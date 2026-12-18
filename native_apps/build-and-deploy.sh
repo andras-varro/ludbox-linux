@@ -396,6 +396,9 @@ $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_l
 # wifi_country: the Wi-Fi boot script reads wpa_supplicant's country from the
 # timezone with it; libc only (links nothing from common/).
 $CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
+# arca_priv: the setuid-root helper of the unprivileged app user; its whole whitelist is
+# arca_priv/arca_priv_verbs.c (host test tests/arca_priv_test.c). libc only.
+$CC "${WARN[@]}" -O2 -I arca_priv arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c -o build/arca_priv
 
 # The on-device updater tools (no UI, links no framebuffer): arca_fetch downloads one https URL
 # with bounded redirects; arca_sigtool is verify-only here (its signing half is -DARCA_SIGNER,
@@ -501,7 +504,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv)
 
 echo ""
 echo "Build sizes:"
@@ -829,6 +832,13 @@ info "Setting permissions..."
 ssh "$DEVICE" bash -s -- "${#DEPLOYED_EXECUTABLES[@]}" "${DEPLOYED_EXECUTABLES[@]}" <<'REMOTE'
 nexe="$1"; shift
 chmod +x "${@:1:$nexe}"
+# The helper is setuid root and runnable only by the app user's helper group.  A unit whose
+# image predates that group keeps it root-only (mode 0700), which the launcher never needs there.
+if grep -q '^arcapriv:' /etc/group; then
+    chown root:arcapriv /opt/games/arca_priv && chmod 4750 /opt/games/arca_priv
+else
+    chown root:root /opt/games/arca_priv && chmod 0700 /opt/games/arca_priv
+fi
 shift "$nexe"
 
 # Retired names: the binary that was folded into control_panel's Display tab,

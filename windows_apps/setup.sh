@@ -50,5 +50,6 @@ name=Wine Cellar
 exec=$WINLAB/folder.sh
 icon=$R/ludbox/windows_games.ppm
 args=fb,touch
+privileged=yes
 EOF
 echo "setup.sh: lab ready in $WINLAB"

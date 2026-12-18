@@ -107,3 +107,17 @@ UpdateKeepAction update_keep_outcome(int exit_code) {
     if (exit_code == 12) return KEEP_REBOOT_WARN;
     return KEEP_FAILED;
 }
+
+int update_keep_priv_argv(bool pending, UpdateBlChoice choice, const char *av[6]) {
+    int n = 0;
+    av[n++] = "arca_priv";   /* argv[0]; the caller execs ARCA_PRIV_PATH */
+    av[n++] = "update";
+    av[n++] = "keep";
+    if (pending) {
+        if (choice == BLC_YES)      av[n++] = "--bootloader=yes";
+        else if (choice == BLC_NO)  av[n++] = "--bootloader=no";
+        else                        return -1;   /* cancelled: nothing kept */
+    }
+    av[n] = NULL;
+    return n;
+}

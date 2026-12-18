@@ -4,7 +4,7 @@
  * Provides persistent settings via a plain-text file at CONFIG_FILE_PATH.
  * Format: one "key=value\n" per line.  Lines starting with '#' are comments.
  *
- * File: /opt/games/arca_config.conf
+ * File: /var/lib/arca/arca_config.conf
  */
 
 #ifndef ARCA_COMMON_CONFIG_H
@@ -14,7 +14,14 @@
 #include <stdio.h>      /* FILE — file_write_atomic_* */
 #include <stddef.h>     /* size_t */
 
-#define CONFIG_FILE_PATH  "/opt/games/arca_config.conf"
+/* Writable state lives off /opt/games: an atomic write renames <path>.tmp onto
+ * <path> and so needs write on the directory, which must not be granted on the
+ * directory that holds the binaries a privileged helper runs. */
+#define CONFIG_DIR        "/var/lib/arca"
+#define CONFIG_FILE_PATH  CONFIG_DIR "/arca_config.conf"
+/* Where units that predate the move kept it: read only when the new file is
+ * absent (shell readers still open this name, a link to the new file). */
+#define CONFIG_LEGACY_PATH "/opt/games/arca_config.conf"
 
 /* Where a game's SOUND SET lives: one file per game, <tag>.sound, read by
  * config_load_sound_set() below.  Shaped after /opt/arca/apps/<name>.app
