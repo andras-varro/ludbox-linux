@@ -1,8 +1,14 @@
 #!/bin/sh
-# Apply /etc/sysctl.conf, which commissioning installs.
+# Apply /etc/sysctl.conf, which commissioning installs, and the one kernel knob that lives in sysfs.
+#
+# rcu_expedited: closing an evdev node waits for an RCU grace period, and on a multi-core
+# board an idle one takes ~100 ms, so an app holding six input nodes spent ~0.7 s closing them,
+# at every launch and again at every exit. Expedited grace periods take about a millisecond.
+# Both kernels have the knob (TREE_RCU); one without it is left alone.
 case "$1" in
     start|reload|restart)
         [ -f /etc/sysctl.conf ] && sysctl -q -p /etc/sysctl.conf
+        if [ -w /sys/kernel/rcu_expedited ]; then echo 1 > /sys/kernel/rcu_expedited; fi
         ;;
     stop) ;;
     *) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 1 ;;
