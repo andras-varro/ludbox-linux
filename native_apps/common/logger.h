@@ -32,6 +32,7 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include "arca_user.h"
 
 /* ── Log levels ─────────────────────────────────────────────────────── */
 
@@ -44,7 +45,7 @@ typedef enum {
 
 /* ── Logger state ───────────────────────────────────────────────────── */
 
-#define LOG_DIR         "/var/log/arca"
+#define LOG_DIR         arca_log_path("")   /* the user's log directory: a call, not a constant */
 #define LOG_MAX_SIZE    (256 * 1024)   /* 256 KB per log file              */
 #define LOG_APP_NAME_MAX 32
 #define LOG_PATH_MAX     128

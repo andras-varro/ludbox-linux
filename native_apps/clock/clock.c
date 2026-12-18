@@ -20,8 +20,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "../common/arca_user.h"
 #include "../common/framebuffer.h"
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
@@ -35,7 +37,7 @@
 #include "clock_core.h"
 #include "seg7.h"
 
-#define SETTINGS_PATH "/home/root/data/clock.conf"
+#define SETTINGS_NAME "clock.conf"   /* in the user's data directory, arca_data_path() */
 #define TONE_HZ       880
 #define TONE_MS       350
 
@@ -82,7 +84,7 @@ static void settings_load(void)
 {
     char buf[1024];
     clock_settings_defaults(&g_set);
-    FILE *f = fopen(SETTINGS_PATH, "r");
+    FILE *f = fopen(arca_data_path(SETTINGS_NAME), "r");
     if (!f) return;
     size_t n = fread(buf, 1, sizeof buf - 1, f);
     fclose(f);
@@ -92,14 +94,16 @@ static void settings_load(void)
 
 static void settings_save(void)
 {
-    char buf[1024], tmp[] = SETTINGS_PATH ".tmp";
+    char buf[1024], tmp[512];
+    (void)mkdir(arca_data_path(""), 0755);
+    snprintf(tmp, sizeof tmp, "%s.tmp", arca_data_path(SETTINGS_NAME));
     int n = clock_settings_serialise(&g_set, buf, sizeof buf);
     if (n < 0) return;
     FILE *f = fopen(tmp, "w");
     if (!f) return;
     bool ok = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
     ok = (fclose(f) == 0) && ok;
-    if (ok) rename(tmp, SETTINGS_PATH); else remove(tmp);
+    if (ok) rename(tmp, arca_data_path(SETTINGS_NAME)); else remove(tmp);
 }
 
 /* ── ring and backlight service, called from every loop ─────────────────── */

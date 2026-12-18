@@ -1,6 +1,6 @@
 /**
  * customization.h — the operator's look-and-feel choices, kept in
- * /home/root/data/customization.conf as `key=value` lines (one per setting).
+ * customization.conf in the user's data directory (arca_data_path) as `key=value` lines (one per setting).
  *
  * First key: launcher_title, the text of the launcher's title bar.  The file is
  * never /etc/os-release: product_name() stays the product's name (the Update page
@@ -15,8 +15,9 @@
 #define CUSTOMIZATION_H
 
 #include <stddef.h>
+#include "arca_user.h"
 
-#define CUSTOM_CONF_PATH   "/home/root/data/customization.conf"
+#define CUSTOM_CONF_PATH   arca_data_path("customization.conf")   /* the user's data directory */
 #define CUSTOM_KEY_TITLE   "launcher_title"
 
 /* The longest launcher title, in characters.  The launcher's top bar tries the

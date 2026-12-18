@@ -11,7 +11,13 @@
 #define RS_MAGIC "ARSV"
 #define RS_GAME_MAX 16
 
-static char g_dir[128] = HS_DATA_DIR;
+static char g_dir[128];   /* empty until first use: HS_DATA_DIR is a call into arca_user.h */
+
+static const char *rs_dir(void)
+{
+    if (!g_dir[0]) snprintf(g_dir, sizeof(g_dir), "%s", HS_DATA_DIR);
+    return g_dir;
+}
 
 void round_save_set_dir(const char *dir)
 {
@@ -25,8 +31,8 @@ int round_save_path(const char *game, int slot, char *out, size_t out_sz)
     for (const char *p = game; *p; p++)
         if (*p == '/' || *p == '.' || *p == '\\') return -1;   /* a name, not a path */
     int n = slot == RS_SLOT_LAST
-        ? snprintf(out, out_sz, "%s/%s.sav", g_dir, game)
-        : snprintf(out, out_sz, "%s/%s.s%d", g_dir, game, slot);
+        ? snprintf(out, out_sz, "%s/%s.sav", rs_dir(), game)
+        : snprintf(out, out_sz, "%s/%s.s%d", rs_dir(), game, slot);
     return (n > 0 && (size_t)n < out_sz) ? 0 : -1;
 }
 

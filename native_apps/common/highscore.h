@@ -4,19 +4,20 @@
  * Provides persistent top-5 leaderboards per game, touch-driven name entry
  * with an on-screen keyboard, and gold/silver/bronze ranking display.
  *
- * Files: /home/root/data/<game_name>.hig  (plain text, one "NAME SCORE\n" per line)
+ * Files: <user data dir>/<game_name>.hig  (plain text, one "NAME SCORE\n" per line)
  */
 
 #ifndef HIGHSCORE_H
 #define HIGHSCORE_H
 
+#include "arca_user.h"
 #include "framebuffer.h"
 #include "touch_input.h"
 #include "gamepad.h"
 
 #define HS_MAX_ENTRIES  5
 #define HS_NAME_LEN     11     /* 10 visible chars + '\0' */
-#define HS_DATA_DIR     "/home/root/data"
+#define HS_DATA_DIR     arca_data_path("")   /* the user's data directory; a call, so not in a static initialiser */
 
 typedef struct {
     char name[HS_NAME_LEN];
