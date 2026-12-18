@@ -80,6 +80,17 @@ MESA_PATCHES=(
     # v3d in Nine's driver list, clip_halfz, persistent-coherent maps, two NULL faults, constants as user buffers.
     "$SRC/mesa-nine-v3d.patch"
 )
+# wine-nine-standalone: the d3d9.dll that hands Direct3D 9 to the adapter, built as a 32-bit winelib.
+NINE_VER=0.10
+NINE_URL=https://github.com/iXit/wine-nine-standalone/archive/refs/tags/v0.10.tar.gz
+NINE_SHA=911c64f62e99bdcbcbec86ac37c9d366bf7f468f50fdf86c6a6135568623b146
+NINE_PATCHES=(
+    # A present path for an X server without DRI3: dma-buf sync, copy into MIT-SHM, Present.
+    "$SRC/nine-shm-backend.patch"
+    # Matches the current display mode without its refresh rate while Wine reports 0 or 1 Hz, so
+    # GetAdapterDisplayMode succeeds before the virtual desktop is up.
+    "$SRC/nine-current-mode.patch"
+)
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
@@ -103,7 +114,8 @@ RUNTIME_PACKAGES=(
     libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
     libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
     libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
-    # the libraries Mesa's Nine adapter links
+    # the native libraries box86 wraps for the Nine bridge, and the ones the Nine adapter links
+    libx11-xcb1 libxcb1 libxcb-dri3-0 libxcb-present0 libxcb-shm0 libxcb-xfixes0
     libdrm2 libexpat1 zlib1g libzstd1
     # the ALSA plugin for a Bluetooth headset (win.sh points the default PCM at it when the unit's audio routing says so)
     libasound2-plugin-bluez

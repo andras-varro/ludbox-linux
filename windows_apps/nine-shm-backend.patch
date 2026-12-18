@@ -1,0 +1,404 @@
+diff -ruN a/README.rst b/README.rst
+--- a/README.rst	2026-12-17 21:40:27.954630500 +0100
++++ b/README.rst	2026-12-17 21:40:28.482388000 +0100
+@@ -64,7 +64,9 @@
+ 
+ Backends
+ --------
+-The DRI3 backend is the preferred one and has the lowest CPU and memory overhead.
++The SHM backend is for systems with a render-only DRM node (``/dev/dri/renderD128``) and an X server without DRI3 or DRI2. It maps the dma-buf of every presented frame, copies it into a MIT-SHM segment and uploads it into the X pixmap, which is then handed to the Present extension. It is tried first.
++
++The DRI3 backend is the preferred one on all other systems and has the lowest CPU and memory overhead.
+ 
+ As fallback for legacy platforms the DRI2 backend can be used, which has more CPU overhead and a bigger memory footprint.
+ The DRI2 fallback relies on mesa's EGL which provides EGLImages.
+@@ -81,8 +83,9 @@
+ ---------
+ You can use the environment variable ``D3D_BACKEND`` to force one of the supported backends:
+ 
++* shm
+ * dri3
+ * dri2
+ 
+-If not specified it prefers DRI3 over DRI2 if available.
++If not specified it tries them in this order: SHM, DRI3, DRI2.
+ 
+diff -ruN a/d3d9-nine/backend.c b/d3d9-nine/backend.c
+--- a/d3d9-nine/backend.c	2026-12-17 21:40:27.992667600 +0100
++++ b/d3d9-nine/backend.c	2026-12-17 21:40:28.393146800 +0100
+@@ -16,12 +16,14 @@
+ #include "backend.h"
+ #include "xcb_present.h"
+ 
++extern const struct dri_backend_funcs shm_funcs;
+ extern const struct dri_backend_funcs dri3_funcs;
+ #ifdef D3D9NINE_DRI2
+ extern const struct dri_backend_funcs dri2_funcs;
+ #endif
+ 
+ static const struct dri_backend_funcs *backends[] = {
++    &shm_funcs,
+     &dri3_funcs,
+ #ifdef D3D9NINE_DRI2
+     &dri2_funcs,
+diff -ruN a/d3d9-nine/meson.build b/d3d9-nine/meson.build
+--- a/d3d9-nine/meson.build	2026-12-17 21:40:28.037890000 +0100
++++ b/d3d9-nine/meson.build	2026-12-17 21:40:28.388149000 +0100
+@@ -18,6 +18,7 @@
+     'dri3.c',
+     'present.c',
+     'shader_validator.c',
++    'shm.c',
+     'wndproc.c',
+     'xcb_present.c',
+     d3d9_res,
+@@ -35,6 +36,7 @@
+                      dep_xcb_dri2,
+                      dep_xcb_dri3,
+                      dep_xcb_present,
++                     dep_xcb_shm,
+                      dep_xcb_xfixes,
+                      dep_gl,
+                      dep_egl,
+diff -ruN a/d3d9-nine/shm.c b/d3d9-nine/shm.c
+--- a/d3d9-nine/shm.c	1970-01-01 01:00:00.000000000 +0100
++++ b/d3d9-nine/shm.c	2026-12-17 21:40:28.399666300 +0100
+@@ -0,0 +1,327 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++/*
++ * Wine SHM interface
++ *
++ * Reads the dma-buf of a render-only DRM node with the CPU and uploads it
++ * into an X pixmap with MIT-SHM
++ */
++
++#include <windows.h>
++#include <X11/Xlib-xcb.h>
++#include <xcb/shm.h>
++#include <linux/dma-buf.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/shm.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "../common/debug.h"
++#include "backend.h"
++#include "xcb_present.h"
++
++#define SHM_RENDER_NODE "/dev/dri/renderD128"
++
++struct shm_priv {
++    Display *dpy;
++    int screen;
++    int fd;
++};
++
++struct shm_pixmap_priv {
++    xcb_connection_t *conn;
++    xcb_gcontext_t gc;
++    xcb_shm_seg_t seg;
++    Pixmap pixmap;
++    int fd; /* dma-buf, owned */
++    int width;
++    int height;
++    int stride;
++    int depth;
++    size_t size;
++    void *map;
++    void *shm;
++};
++
++static void shm_dmabuf_sync(int fd, __u64 flags)
++{
++    struct dma_buf_sync sync = { .flags = flags };
++
++    while (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) < 0 && errno == EINTR)
++        ;
++}
++
++/* the server reads the shm image with its own scanline layout for the depth */
++static BOOL shm_format_ok(xcb_connection_t *conn, int depth, int bpp)
++{
++    xcb_format_iterator_t it = xcb_setup_pixmap_formats_iterator(xcb_get_setup(conn));
++
++    for (; it.rem; xcb_format_next(&it))
++    {
++        if (it.data->depth == depth)
++            return it.data->bits_per_pixel == bpp;
++    }
++
++    return FALSE;
++}
++
++static BOOL shm_create(Display *dpy, int screen, struct dri_backend_priv **priv)
++{
++    struct shm_priv *p;
++    int fd;
++
++    fd = open(SHM_RENDER_NODE, O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++    {
++        WARN("Failed to open %s\n", SHM_RENDER_NODE);
++        return FALSE;
++    }
++
++    p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct shm_priv));
++    if (!p)
++    {
++        close(fd);
++        return FALSE;
++    }
++
++    p->dpy = dpy;
++    p->screen = screen;
++    p->fd = fd;
++
++    *priv = (struct dri_backend_priv *)p;
++
++    return TRUE;
++}
++
++static void shm_destroy(struct dri_backend_priv *priv)
++{
++    struct shm_priv *p = (struct shm_priv *)priv;
++
++    close(p->fd);
++
++    HeapFree(GetProcessHeap(), 0, p);
++}
++
++static BOOL shm_init(struct dri_backend_priv *priv)
++{
++    return TRUE;
++}
++
++static void shm_deinit(struct dri_backend_priv *priv)
++{
++}
++
++static int shm_get_fd(struct dri_backend_priv *priv)
++{
++    struct shm_priv *p = (struct shm_priv *)priv;
++
++    return p->fd;
++}
++
++/* the pixmap itself belongs to the PRESENT code */
++static void shm_free_pixmap_priv(struct shm_pixmap_priv *pp)
++{
++    if (pp->seg)
++        xcb_shm_detach(pp->conn, pp->seg);
++    if (pp->gc)
++        xcb_free_gc(pp->conn, pp->gc);
++    xcb_flush(pp->conn);
++
++    if (pp->shm)
++        shmdt(pp->shm);
++    if (pp->map)
++        munmap(pp->map, pp->size);
++    close(pp->fd);
++
++    HeapFree(GetProcessHeap(), 0, pp);
++}
++
++static BOOL shm_window_buffer_from_dmabuf(struct dri_backend_priv *priv,
++    PRESENTpriv *present_priv, int fd, int width, int height,
++    int stride, int depth, int bpp, struct D3DWindowBuffer **out)
++{
++    struct shm_priv *p = (struct shm_priv *)priv;
++    xcb_connection_t *conn = XGetXCBConnection(p->dpy);
++    struct D3DWindowBuffer *buffer;
++    struct shm_pixmap_priv *pp;
++    xcb_generic_error_t *error;
++    xcb_shm_seg_t seg;
++    void *addr;
++    int shmid;
++
++    TRACE("present_priv=%p dmaBufFd=%d\n", present_priv, fd);
++
++    if (!out)
++    {
++        close(fd);
++        return FALSE;
++    }
++
++    buffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct D3DWindowBuffer));
++    pp = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct shm_pixmap_priv));
++    if (!buffer || !pp)
++    {
++        HeapFree(GetProcessHeap(), 0, buffer);
++        HeapFree(GetProcessHeap(), 0, pp);
++        close(fd);
++        return FALSE;
++    }
++
++    pp->conn = conn;
++    pp->fd = fd;
++    pp->width = width;
++    pp->height = height;
++    pp->stride = stride;
++    pp->depth = depth;
++    pp->size = (size_t)stride * height;
++
++    if (bpp != 32 || stride % 4 || !shm_format_ok(conn, depth, bpp))
++    {
++        ERR("Unsupported buffer: depth=%d bpp=%d stride=%d\n", depth, bpp, stride);
++        goto err;
++    }
++
++    addr = mmap(NULL, pp->size, PROT_READ, MAP_SHARED, fd, 0);
++    if (addr == MAP_FAILED)
++    {
++        ERR("Failed to map the dma-buf\n");
++        goto err;
++    }
++    pp->map = addr;
++
++    shmid = shmget(IPC_PRIVATE, pp->size, IPC_CREAT | 0600);
++    if (shmid < 0)
++    {
++        ERR("shmget failed\n");
++        goto err;
++    }
++
++    addr = shmat(shmid, NULL, 0);
++    if (addr == (void *)-1)
++    {
++        shmctl(shmid, IPC_RMID, NULL);
++        ERR("shmat failed\n");
++        goto err;
++    }
++    pp->shm = addr;
++
++    seg = xcb_generate_id(conn);
++    error = xcb_request_check(conn, xcb_shm_attach_checked(conn, seg, shmid, 0));
++    shmctl(shmid, IPC_RMID, NULL);
++    if (error)
++    {
++        free(error);
++        ERR("The X server failed to attach the shm segment\n");
++        goto err;
++    }
++    pp->seg = seg;
++
++    if (!PRESENTPixmapCreate(present_priv, p->screen, &pp->pixmap,
++            width, height, stride, depth, bpp))
++    {
++        ERR("Failed to create pixmap\n");
++        goto err;
++    }
++
++    pp->gc = xcb_generate_id(conn);
++    xcb_create_gc(conn, pp->gc, pp->pixmap, 0, NULL);
++
++    if (!PRESENTPixmapInit(present_priv, pp->pixmap, &buffer->present_pixmap_priv))
++    {
++        ERR("PRESENTPixmapInit failed\n");
++        xcb_free_pixmap(conn, pp->pixmap);
++        goto err;
++    }
++
++    buffer->priv = (struct buffer_priv *)pp;
++    *out = buffer;
++
++    return TRUE;
++
++err:
++    shm_free_pixmap_priv(pp);
++    HeapFree(GetProcessHeap(), 0, buffer);
++    return FALSE;
++}
++
++static BOOL shm_copy_front(PRESENTPixmapPriv *present_pixmap_priv)
++{
++    return FALSE;
++}
++
++static BOOL shm_present_pixmap(struct dri_backend_priv *priv, struct buffer_priv *buffer_priv)
++{
++    struct shm_pixmap_priv *pp = (struct shm_pixmap_priv *)buffer_priv;
++    xcb_generic_error_t *error;
++
++    /* the start sync also waits for the rendering into the buffer */
++    shm_dmabuf_sync(pp->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
++    memcpy(pp->shm, pp->map, pp->size);
++    shm_dmabuf_sync(pp->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
++
++    /* checked, so that the pixmap is complete before the present request
++     * is sent on another connection */
++    error = xcb_request_check(pp->conn, xcb_shm_put_image_checked(pp->conn,
++            pp->pixmap, pp->gc, pp->stride / 4, pp->height, 0, 0, pp->width, pp->height,
++            0, 0, pp->depth, XCB_IMAGE_FORMAT_Z_PIXMAP, 0, pp->seg, 0));
++    if (error)
++    {
++        free(error);
++        ERR("xcb_shm_put_image failed\n");
++        return FALSE;
++    }
++
++    return TRUE;
++}
++
++static void shm_destroy_pixmap(struct dri_backend_priv *priv, struct buffer_priv *buffer_priv)
++{
++    shm_free_pixmap_priv((struct shm_pixmap_priv *)buffer_priv);
++}
++
++static BOOL shm_probe(Display *dpy)
++{
++    xcb_connection_t *conn = XGetXCBConnection(dpy);
++    xcb_shm_query_version_reply_t *reply;
++    xcb_generic_error_t *error;
++    const xcb_query_extension_reply_t *extension;
++
++    xcb_prefetch_extension_data(conn, &xcb_shm_id);
++
++    extension = xcb_get_extension_data(conn, &xcb_shm_id);
++    if (!(extension && extension->present))
++    {
++        WARN("MIT-SHM extension is not present\n");
++        return FALSE;
++    }
++
++    reply = xcb_shm_query_version_reply(conn, xcb_shm_query_version(conn), &error);
++    if (!reply)
++    {
++        free(error);
++        WARN("Issue getting the version of MIT-SHM\n");
++        return FALSE;
++    }
++
++    TRACE("MIT-SHM v%d.%d found\n", (int)reply->major_version, (int)reply->minor_version);
++    free(reply);
++
++    return TRUE;
++}
++
++const struct dri_backend_funcs shm_funcs = {
++    .name = "shm",
++    .probe = shm_probe,
++    .create = shm_create,
++    .destroy = shm_destroy,
++    .init = shm_init,
++    .deinit = shm_deinit,
++    .get_fd = shm_get_fd,
++    .window_buffer_from_dmabuf = shm_window_buffer_from_dmabuf,
++    .copy_front = shm_copy_front,
++    .present_pixmap = shm_present_pixmap,
++    .destroy_pixmap = shm_destroy_pixmap,
++};
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build	2026-12-17 21:40:28.076942000 +0100
++++ b/meson.build	2026-12-17 21:40:28.487400600 +0100
+@@ -80,6 +80,7 @@
+ dep_xcb = dependency('xcb')
+ dep_xcb_dri3 = dependency('xcb-dri3')
+ dep_xcb_present = dependency('xcb-present')
++dep_xcb_shm = dependency('xcb-shm')
+ dep_xcb_xfixes = dependency('xcb-xfixes')
+ 
+ dep_gl = null_dep

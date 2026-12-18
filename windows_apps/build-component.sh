@@ -5,15 +5,16 @@
 #   1. two amd64 containers build the Windows (PE) files: one the patched Wine DLLs and wincd-define.exe, the
 #      other otvdm (a 16-bit Windows emulator, MinGW) and our winevdm.exe stand-in; a PE file
 #      does not depend on the machine that compiled it, so native speed is free here;
-#   1c. an amd64 container cross-builds Mesa's d3dadapter9 (Gallium Nine, with the V3D driver) for armhf,
-#      which needs no qemu either;
+#   1c. an amd64 container cross-builds Mesa's d3dadapter9 (Gallium Nine, with the V3D driver) for armhf, and
+#   1d. an i386 container (through linux32) builds the Nine bridge, the d3d9.dll that hands Direct3D 9 to it,
+#      as a 32-bit winelib: box86 runs it as x86 code, so neither needs qemu;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
 #      directory with DESTDIR, so everything their install steps write is captured, then debootstraps a
 #      clean minbase tree, installs only RUNTIME_PACKAGES, copies the staged outputs and Wine in, checks
 #      with ldd that nothing is missing and that no build tool came along, and packs the tree. With
 #      --sources the same container then fetches the Debian source of every installed package, and the
-#      pinned box86, VirtualGL, Wine and Mesa sources are saved beside it: the licence source offer has to
-#      correspond to the binaries, so it comes from the same run (otvdm: its source at the pinned commit).
+#      pinned box86, VirtualGL, Wine, Mesa and Nine sources are saved beside it: the licence source offer has
+#      to correspond to the binaries, so it comes from the same run (otvdm: its source at the pinned commit).
 # The pins and package lists are in pins.sh. No Wine prefix is made: that happens on the unit.
 # Output in --out: winlab-rpi4.tar (the root filesystem tree, numeric owners; it holds winlab/component.id too),
 # winlab.id (a hash of every
@@ -227,7 +228,70 @@ CROSS
 }
 
 # ---------------------------------------------------------------------------------------------------------
-# stage 2, inside the armhf container: /src is this folder, /x86 holds stages 1 to 1c, /out the results,
+# stage 1d, inside an i386 container (started through linux32): wine-nine-standalone as a 32-bit winelib
+# against Debian's Wine tools and headers, with Mesa's d3dadapter9 headers from stage 1c. /src is this folder,
+# /x86 receives the Nine source archive and /x86/d3d9-nine.dll.so.
+inside_nine() {
+    export SRC=/src DEBIAN_FRONTEND=noninteractive
+    # shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
+    . "$SRC/pins.sh"
+    # Debian keeps winegcc and the other Wine tools in /usr/lib/wine
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends ca-certificates curl git wine32-tools libwine-dev gcc g++ \
+        libc6-dev make xz-utils meson ninja-build pkg-config binutils libx11-dev libx11-xcb-dev libxcb1-dev \
+        libxcb-dri3-dev libxcb-present-dev libxcb-xfixes0-dev libxcb-shm0-dev libdrm-dev
+    echo "$MESA_SHA  /x86/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
+    install -d /usr/include/d3dadapter
+    tar -xJf "/x86/mesa-$MESA_VER.tar.xz" -C /usr/include/d3dadapter --strip-components=3 \
+        "mesa-$MESA_VER/include/d3dadapter"
+    # moduledir is where box86 finds the native armhf d3dadapter9.so.1; the Nine source compiles it in
+    cat > /usr/share/pkgconfig/d3d.pc <<PC
+moduledir=/usr/lib/arm-linux-gnueabihf/d3d
+
+Name: d3d
+Description: Native D3D driver modules
+Version: $MESA_VER
+PC
+    curl -fsSL -o "/x86/wine-nine-standalone-$NINE_VER.tar.gz" "$NINE_URL"
+    echo "$NINE_SHA  /x86/wine-nine-standalone-$NINE_VER.tar.gz" | sha256sum -c --quiet
+    mkdir -p /build/nine
+    tar -xzf "/x86/wine-nine-standalone-$NINE_VER.tar.gz" -C /build/nine --strip-components=1
+    git -C /build/nine apply "${NINE_PATCHES[@]}"
+    local wine_libdir=/usr/lib/i386-linux-gnu/wine/i386-unix
+    test -e "$wine_libdir/libuser32.a"
+    cat > /build/cross-wine32.txt <<CROSS
+[binaries]
+c = 'winegcc'
+ar = 'ar'
+strip = 'strip'
+pkgconfig = 'pkg-config'
+
+[properties]
+c_args = ['-m32']
+c_link_args = ['-m32', '-mwindows', '-L$wine_libdir']
+needs_exe_wrapper = true
+
+[host_machine]
+system = 'linux'
+cpu_family = 'x86'
+cpu = 'i686'
+endian = 'little'
+CROSS
+    (PATH=/usr/lib/wine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        && cd /build/nine \
+        && meson setup build --cross-file /build/cross-wine32.txt --buildtype release --prefix /build/inst \
+            --bindir bin32 --libdir lib32 -Ddri2=false \
+        && ninja -C build && ninja -C build install)
+    cp /build/inst/lib32/d3d9-nine.dll.so /x86/d3d9-nine.dll.so
+    if ! readelf -h /x86/d3d9-nine.dll.so | grep -q 'Machine:.*Intel 80386' \
+            || ! grep -aq /usr/lib/arm-linux-gnueabihf/d3d /x86/d3d9-nine.dll.so; then
+        echo "build-component.sh: d3d9-nine.dll.so is not an i386 module with the adapter path" >&2
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# stage 2, inside the armhf container: /src is this folder, /x86 holds stages 1 to 1d, /out the results,
 # /sources (only with --sources) the source offer.
 inside_armhf() {
     export SRC=/src DEBIAN_FRONTEND=noninteractive
@@ -319,11 +383,14 @@ LIST
     install -m 755 "$SRC/winsession.sh" "$RT/usr/local/bin/winsession"
     install -m 755 "$SRC/winentries.sh" "$RT/usr/local/bin/winentries"
     install -m 755 "$SRC/wincd.sh" "$RT/usr/local/bin/wincd"
+    install -m 755 "$SRC/winnine.sh" "$RT/usr/local/bin/winnine"
     install -m 644 "$SRC/xorg-fbdev.conf" "$RT/etc/X11/xorg-fbdev.conf"
-    # Gallium Nine: box86 loads the native adapter from exactly this path.
-    install -d "$RT/usr/lib/arm-linux-gnueabihf/d3d"
+    # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge into a
+    # program's folder.
+    install -d "$RT/usr/lib/arm-linux-gnueabihf/d3d" "$RT/usr/local/lib/wine-nine"
     install -m 644 /x86/d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0"
     ln -sf d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1"
+    install -m 644 /x86/d3d9-nine.dll.so "$RT/usr/local/lib/wine-nine/d3d9-nine.dll.so"
     # The prefix is made on the unit; this is the registry file it imports.
     mkdir -p "$RT/usr/local/share/winlab"
     install -m 644 "$SRC/prefix.reg" "$RT/usr/local/share/winlab/prefix.reg"
@@ -408,10 +475,10 @@ LIST
     (
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
-            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh xorg-fbdev.conf prefix.reg winevdm-shim.c \
-            run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
+            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf prefix.reg \
+            winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
-                 "${MESA_PATCHES[@]}"; do
+                 "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
         done
         sha256sum /out/packages.list | cut -d' ' -f1
@@ -428,9 +495,10 @@ LIST
         (cd /sources && cut -f3,4 /out/packages.list | sort -u | tr '\t' '=' | while read -r s; do
             apt-get source --download-only -q -o APT::Sandbox::User=root "$s"
         done)
-        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz "/x86/mesa-$MESA_VER.tar.xz" /sources/
+        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz "/x86/mesa-$MESA_VER.tar.xz" \
+            "/x86/wine-nine-standalone-$NINE_VER.tar.gz" /sources/
         cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
-            "${MESA_PATCHES[@]}" /sources/
+            "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" /sources/
     fi
 }
 
@@ -439,6 +507,7 @@ case "${1:-}" in
     --inside-x86) inside_x86; exit ;;
     --inside-otvdm) inside_otvdm; exit ;;
     --inside-mesa) inside_mesa; exit ;;
+    --inside-nine) inside_nine; exit ;;
     --inside-armhf) inside_armhf; exit ;;
 esac
 
@@ -486,6 +555,9 @@ docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(ho
 echo "build-component.sh: stage 1c (amd64: Mesa d3dadapter9 for armhf)"
 docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm bash /src/build-component.sh --inside-mesa
+echo "build-component.sh: stage 1d (i386: Nine bridge)"
+docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
+    debian:bookworm linux32 bash /src/build-component.sh --inside-nine
 echo "build-component.sh: stage 2 (armhf: box86, VirtualGL, runtime tree)"
 docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/src:ro" \
     -v "$(hostpath "$X86"):/x86:ro" -v "$(hostpath "$OUT"):/out" "${MOUNT_SRC[@]}" \

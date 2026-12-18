@@ -1,0 +1,13 @@
+--- a/d3d9-nine/d3dadapter9.c	2026-12-18 02:26:23.366034600 +0100
++++ b/d3d9-nine/d3dadapter9.c	2026-12-18 02:26:30.620141100 +0100
+@@ -118,7 +118,9 @@
+         if (ADAPTER_OUTPUT.modes[i].Height != m.dmPelsHeight)
+             continue;
+ 
+-        if (ADAPTER_OUTPUT.modes[i].RefreshRate != m.dmDisplayFrequency)
++        /* 0 and 1 mean the hardware's default rate; Wine reports 0 for an X mode without timings while its
++         * mode list (a virtual desktop's) carries 60 */
++        if (m.dmDisplayFrequency > 1 && ADAPTER_OUTPUT.modes[i].RefreshRate != m.dmDisplayFrequency)
+             continue;
+ 
+         if (ADAPTER_OUTPUT.modes[i].Format != f)
