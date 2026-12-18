@@ -16,5 +16,8 @@ const char *priv_client_last_error(void);
 /* Makes config_set_system_writer() run `setting-set key value` through priv_run.  Safe to call twice. */
 void priv_client_register(void);
 /* Test seam: another helper path (host tests only). */
+/* The helper binary this client runs, for a caller that must give it a session of its own (bt_ctl keeps
+ * bluetoothctl running under it with pipes it owns, which priv_run cannot do). */
+const char *priv_client_helper_path(void);
 void priv_client_set_helper_path(const char *path);
 #endif

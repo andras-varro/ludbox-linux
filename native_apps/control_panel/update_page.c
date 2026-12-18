@@ -239,24 +239,48 @@ static void update_draw(Framebuffer *fb) {
 static UpPreflight pf;
 static bool        noroll;     /* the operator chose a final update, no rollback copy */
 
+static const char *bl_word = "none";   /* the boot-loader answer for this run: none, yes or no */
+
 static void start_run(void) {
-    /* Installing is an admin verb: cp_priv() asks for the password.  The boot-loader answer is "none"
-     * here (keep then follows the plain path); the page does not ask the question yet. */
+    /* Installing is an admin verb: cp_priv() asks for the password.  The helper relays the updater's stderr, so
+     * a refusal keeps its own line ("Free up N MB storage to update", already running). */
     const char *argv[6];
     int n = 0;
     argv[n++] = "update";
     argv[n++] = "apply";
-    argv[n++] = "none";
+    argv[n++] = bl_word;
     if (noroll) argv[n++] = "--no-rollback";
     argv[n] = NULL;
-    if (!cp_priv(argv, NULL, 0, NULL, 0)) { poll_now = true; return; }
+    if (!cp_priv(argv, NULL, 0, NULL, 0)) {
+        char m[96];
+        if (up_apply_fail_text(priv_client_last_error(), m, sizeof m)) cp_status_keep(m, false);
+        poll_now = true;
+        return;
+    }
     poll_now = true;
+}
+
+/* Writing a boot loader has no undo short of re-flashing the card, so the question is asked before the
+ * install and recorded; `keep` then follows the record.  Only a board whose updater can write one asks. */
+static void on_bl_choice(Config *cfg, int choice) {
+    (void)cfg;
+    bl_word = up_bootloader_word(true, choice == 0);
+    start_run();
+}
+
+static void ask_bootloader(void) {
+    if (board_profile() != BOARD_RW20) { bl_word = up_bootloader_word(false, false); start_run(); return; }
+    static const char *const labels[] = { "YES, WRITE IT", "NO, KEEP THE CURRENT ONE" };
+    static const uint32_t colors[] = { RGB(160, 50, 50), RGB(40, 130, 60) };
+    cp_choice("BOOT LOADER",
+              "IF THIS UPDATE CARRIES A NEW\nBOOT LOADER, WRITE IT? IT CANNOT\nBE UNDONE WITHOUT RE-FLASHING.",
+              2, labels, colors, 340, 1, on_bl_choice);
 }
 
 static void on_backup_choice(Config *cfg, int choice) {
     (void)cfg;
     if (choice == 1) cp_goto_page(&cp_backup_page);   /* BACK from it returns here */
-    else start_run();                                 /* 0 have one, 2 go without: both are --backup-done */
+    else ask_bootloader();                            /* 0 have one, 2 go without: both are --backup-done */
 }
 
 static void ask_backup(void) {

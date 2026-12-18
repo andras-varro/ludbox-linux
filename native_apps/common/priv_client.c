@@ -17,6 +17,8 @@ static char last_err[160];
 
 const char *priv_client_last_error(void) { return last_err; }
 
+const char *priv_client_helper_path(void) { return helper_path; }
+
 void priv_client_set_helper_path(const char *path) { helper_path = path && *path ? path : "/opt/games/arca_priv"; }
 
 static void wipe(void *p, size_t n) { volatile char *v = p; while (n--) *v++ = 0; }

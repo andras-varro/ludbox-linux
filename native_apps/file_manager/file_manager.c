@@ -39,6 +39,7 @@
 #include "../common/ui_zone.h"
 #include "../common/ui_flow.h"
 #include "../common/usb_watch.h"
+#include "../common/priv_client.h"
 #include "fm_core.h"
 
 #include <errno.h>
@@ -57,7 +58,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define STORAGE_HELPER  "/usr/sbin/arca-storage"
 #define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
 #define CD_MP           "/media/cd0"                /* the one mounted CD image */
 #define CD_CACHE        "/home/root/data/winecellar/cdcache"   /* windows_apps/wincd.sh cooks into the same directory */
@@ -132,21 +132,26 @@ static bool is_dir_path(const char *p) {
     return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-/* Run `arca-storage <verb> [arg]` and parse its stdout.  -1: no helper. */
+/* Run `arca-storage <mount|eject> [arg]` through the privileged helper (verbs usb-mount, usb-eject: open
+ * class, no password) and parse its stdout.  -1: the helper could not be run. */
 static int run_storage(const char *verb, const char *arg, FmStLine *out, int max) {
-    if (access(STORAGE_HELPER, X_OK) != 0) return -1;
-    char cmd[256];
-    if (arg) snprintf(cmd, sizeof cmd, "%s %s %s 2>/dev/null", STORAGE_HELPER, verb, arg);
-    else     snprintf(cmd, sizeof cmd, "%s %s 2>/dev/null", STORAGE_HELPER, verb);
-    FILE *f = popen(cmd, "r");
-    if (!f) return -1;
-    char line[256];
+    const char *av[4];
+    int ac = 0;
+    av[ac++] = !strcmp(verb, "eject") ? "usb-eject" : "usb-mount";
+    if (arg) av[ac++] = arg;
+    av[ac] = NULL;
+    static char buf[4096];
+    int rc = priv_run(av, NULL, 0, NULL, buf, sizeof buf);
+    if (rc < 0) return -1;
     int n = 0;
-    while (fgets(line, sizeof line, f)) {
-        FmStLine l = fm_parse_storage_line(line);
-        if (l.kind != FM_ST_NONE && n < max) out[n++] = l;
+    for (char *p = buf; *p && n < max;) {
+        char *e = strchr(p, '\n');
+        if (e) *e = '\0';
+        FmStLine l = fm_parse_storage_line(p);
+        if (l.kind != FM_ST_NONE) out[n++] = l;
+        if (!e) break;
+        p = e + 1;
     }
-    pclose(f);
     return n;
 }
 

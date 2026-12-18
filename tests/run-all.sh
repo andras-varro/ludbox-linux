@@ -162,7 +162,7 @@ CTEST_ROWS=(
     "audio_music_stereo_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
     "audio_stream_fd_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
     "audio_tone_test|-I.|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
-    "bt_ctl_test|-I.|control_panel/bt_ctl.c"
+    "bt_ctl_test|-I.|control_panel/bt_ctl.c common/priv_client.c common/config.c"
     "wifi_logic_test|-I.|control_panel/wifi_logic.c"
     "net_mark_test|-I.|common/net_mark.c common/bt_mark.c control_panel/wifi_ctl.c control_panel/wifi_logic.c"
     "bt_mark_test|-I.|common/bt_mark.c"
