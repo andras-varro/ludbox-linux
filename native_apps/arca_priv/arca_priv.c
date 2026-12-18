@@ -451,28 +451,43 @@ static int mirror_password(char *frame, size_t len) {
     return rc;
 }
 
-static int restore_system(const char **argv, char *frame, size_t len) {   /* stdin archive -> private temp file -> arca-backup import */
-    char tmp[300];
-    mkdir(rp("/run/arca-priv"), 0700);
-    snprintf(tmp, sizeof tmp, "%s/restore.XXXXXX", rp("/run/arca-priv"));
-    int fd = mkstemp(tmp);
-    if (fd < 0) return 3;
-    int ok = write(fd, frame, len) == (ssize_t)len && fsync(fd) == 0;
-    close(fd);
-    int rc = 3;
-    if (ok) {
-        const char *av[PRIV_MAX_ARGS + 2];
-        int n = 0;
-        for (; argv[n]; n++) av[n] = argv[n];
-        av[2] = tmp;
-        av[n] = NULL;
-        pid_t pid = fork();
-        if (pid == 0) { execve(rp(av[0]), (char *const *)av, PRIV_ENV); _exit(127); }
-        int st = 0;
-        if (pid > 0 && waitpid(pid, &st, 0) > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) rc = 0;
+/* restore-system: the caller's stdin (an uncompressed tar stream) is relayed to arca-backup's stdin through a pipe,
+ * never held in memory, and cut at PRIV_STREAM_CAP: past it the child is killed and the verb fails (exit 3). */
+static int restore_system(const char **argv) {
+    int p[2];
+    if (pipe(p) != 0) return 3;
+    pid_t pid = fork();
+    if (pid < 0) { close(p[0]); close(p[1]); return 3; }
+    if (pid == 0) {
+        signal(SIGPIPE, SIG_DFL);   /* the parent ignores it; an ignored signal would survive the exec */
+        dup2(p[0], 0);
+        close(p[0]); close(p[1]);
+        execve(rp(argv[0]), (char *const *)argv, PRIV_ENV);
+        _exit(127);
     }
-    unlink(tmp);
-    return rc;
+    close(p[0]);
+    signal(SIGPIPE, SIG_IGN);
+    static char buf[65536];
+    long total = 0;
+    int over = 0, werr = 0;
+    ssize_t r;
+    while ((r = read(0, buf, sizeof buf)) != 0) {
+        if (r < 0) { if (errno == EINTR) continue; werr = 1; break; }
+        total += r;
+        if (total > PRIV_STREAM_CAP) { over = 1; break; }
+        for (ssize_t o = 0; o < r;) {
+            ssize_t w = write(p[1], buf + o, (size_t)(r - o));
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) { werr = 1; break; }   /* the child stopped reading: its exit status decides */
+            o += w;
+        }
+        if (werr) break;
+    }
+    close(p[1]);
+    if (over) { kill(pid, SIGKILL); fprintf(stderr, "arca_priv: stream over the cap\n"); }
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return 3;
+    return !over && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 3;
 }
 
 int main(int argc, char *argv[]) {
@@ -549,7 +564,7 @@ int main(int argc, char *argv[]) {
     case PRIV_TIMEZONE_SET: rc = timezone_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
     case PRIV_USB_REBIND: rc = usb_rebind(); return done(rc, rc ? "failed" : "ok");
     case PRIV_BOOT_TARGET_SET: rc = boot_target_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
-    case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv, frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv); return done(rc, rc ? "failed" : "ok");
     case PRIV_MIRROR_PASSWORD: rc = mirror_password(frame, flen); return done(rc, rc ? "failed" : "ok");
     case PRIV_UPDATE_KEEP: {
         const char *bl = read_bootloader_record();

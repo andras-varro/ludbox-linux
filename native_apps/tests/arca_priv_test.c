@@ -37,6 +37,7 @@ static void put(const char *rel, const char *s, int mode) { FILE *f = fopen(P(re
 static char *get(const char *rel) { static char b[8][70000]; static int i; char *o = b[i++ & 7]; o[0] = 0; FILE *f = fopen(P(rel), "r"); if (f) { size_t n = fread(o, 1, 69999, f); o[n] = 0; fclose(f); } return o; }
 
 /* Runs the helper's real main in a child.  hook: 1 closes fd 2 and sets RLIMIT_FSIZE 0 first. */
+static size_t in_len_override;   /* nonzero: feed this many bytes of `in` (it may hold no NUL) */
 static int call(const char *pw, const char *in, int hook, const char *args) {
     int ip[2], pp[2];
     char *av[16];
@@ -61,7 +62,7 @@ static int call(const char *pw, const char *in, int hook, const char *args) {
     signal(SIGPIPE, SIG_IGN);
     if (pw && write(pp[1], pw, strlen(pw)) < 0) { }
     close(pp[1]);
-    if (in) { size_t l = strlen(in), s = 0; while (s < l) { ssize_t w = write(ip[1], in + s, l - s); if (w <= 0) break; s += (size_t)w; } }
+    if (in) { size_t l = in_len_override ? in_len_override : strlen(in), s = 0; while (s < l) { ssize_t w = write(ip[1], in + s, l - s); if (w <= 0) break; s += (size_t)w; } }
     close(ip[1]);
     int st = 0;
     waitpid(pid, &st, 0);
@@ -205,9 +206,26 @@ int main(void) {
     CHECK(plan(&p, "bt-session") == 0 && p.no_setsid && strcmp(p.path, "/usr/bin/bluetoothctl") == 0 && strcmp(p.argv[2], "DisplayYesNo") == 0, "bt-session fixed argv, keeps the tty"); refused("bt-session --evil", "bt-session extra word");
     CHECK(plan(&p, "terminal-root") == 0 && p.cls == PRIV_DEBUG && p.no_setsid && strcmp(p.path, "/bin/login") == 0, "terminal-root debug"); refused("terminal-root bash", "terminal-root word");
     cls("boot-target-set app_launcher", PRIV_ADMIN, "boot-target-set"); refused("boot-target-set ../x", "boot-target dotdot"); refused("boot-target-set -x", "boot-target dash"); refused("boot-target-set a/b", "boot-target slash");
-    CHECK(plan(&p, "restore-system settings scores") == 0 && p.kind == PRIV_RESTORE_SYSTEM && p.cls == PRIV_ADMIN && p.needs_stdin && p.argv[2] && !*p.argv[2] && strcmp(p.argv[3], "settings") == 0, "restore-system argv shape");
-    refused("restore-system", "restore-system without ids"); refused("restore-system -x", "restore-system option id"); refused("restore-system A", "restore-system upper case id"); refused("restore-system a/b", "restore-system slash id");
-    refused("restore-system a b c d e f g h i j", "restore-system too many ids");
+    CHECK(plan(&p, "restore-system settings scores") == 0 && p.kind == PRIV_RESTORE_SYSTEM && p.cls == PRIV_ADMIN && !p.needs_stdin && strcmp(p.path, "/usr/sbin/arca-backup") == 0
+          && strcmp(p.argv[1], "restore-system-stream") == 0 && strcmp(p.argv[2], "settings") == 0 && strcmp(p.argv[3], "scores") == 0 && !p.argv[4], "restore-system argv shape");
+    CHECK(plan(&p, "backup-system settings scores") == 0 && p.kind == PRIV_BACKUP_SYSTEM && p.cls == PRIV_ADMIN && !p.needs_stdin && strcmp(p.path, "/usr/sbin/arca-backup") == 0
+          && strcmp(p.argv[1], "export-system-stream") == 0 && strcmp(p.argv[2], "settings") == 0 && strcmp(p.argv[3], "scores") == 0 && !p.argv[4], "backup-system argv shape");
+    CHECK(plan(&p, "backup-system a b c d e f g h i") == 0 && strcmp(p.argv[10], "i") == 0 && !p.argv[11], "nine ids accepted");
+    { static const char *const verbs[] = { "restore-system", "backup-system" };
+      char big[64], hostile[16][80];
+      memset(big, 'a', 33); big[33] = 0;
+      snprintf(hostile[0], 80, "%s", "-x"); snprintf(hostile[1], 80, "%s", "A"); snprintf(hostile[2], 80, "%s", "../etc"); snprintf(hostile[3], 80, "%s", big);
+      snprintf(hostile[4], 80, "%s", "a;b"); snprintf(hostile[5], 80, "%s", "a$b"); snprintf(hostile[6], 80, "%s", "a|b"); snprintf(hostile[7], 80, "%s", "--help");
+      snprintf(hostile[8], 80, "%s", "a_b"); snprintf(hostile[9], 80, "%s", "a/b"); snprintf(hostile[10], 80, "%s", "a`b`"); snprintf(hostile[11], 80, "%s", "");
+      snprintf(hostile[12], 80, "%s", "a b"); snprintf(hostile[13], 80, "%s", "a\nb"); snprintf(hostile[14], 80, "%s", "--"); snprintf(hostile[15], 80, "%s", "a.b");
+      for (int v = 0; v < 2; v++) {
+          char *none[] = { "arca_priv", (char *)verbs[v], NULL };
+          CHECK(priv_plan(2, none, &p) == -1, "backup/restore verb without ids refused");
+          for (int h = 0; h < 16; h++) { char *av[] = { "arca_priv", (char *)verbs[v], hostile[h], NULL }; CHECK(priv_plan(3, av, &p) == -1, "backup/restore hostile id refused"); }
+          { char *av[] = { "arca_priv", (char *)verbs[v], "ok", "-x", NULL }; CHECK(priv_plan(4, av, &p) == -1, "hostile second id refused"); }
+          { char *av[] = { "arca_priv", (char *)verbs[v], "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", NULL }; CHECK(priv_plan(12, av, &p) == -1, "ten ids refused"); }
+      }
+      char ok32[40]; memset(ok32, 'z', 32); ok32[32] = 0; char *av[] = { "arca_priv", "backup-system", ok32, NULL }; CHECK(priv_plan(3, av, &p) == 0, "32-character id accepted"); }
     CHECK(plan(&p, "mirror-password") == 0 && p.cls == PRIV_DEBUG && p.needs_stdin, "mirror-password debug"); refused("mirror-password x", "mirror-password word");
     cls("hostname-set rw-09", PRIV_ADMIN, "hostname-set"); refused("hostname-set -h", "hostname leading dash"); refused("hostname-set A", "hostname upper"); refused("hostname-set a.b", "hostname dot");
     cls("usb-eject /media/usb1", PRIV_OPEN, "usb-eject"); refused("usb-eject /media/usb1/../../etc", "usb-eject dotdot"); cls("usb-mount", PRIV_OPEN, "usb-mount"); cls("kill-foreground", PRIV_OPEN, "kill-foreground");
@@ -222,7 +240,7 @@ int main(void) {
     { char s[800]; snprintf(s, sizeof s, "#!/bin/sh\necho \"$@\" >> %s/initlog\nexit 0\n", root); put("/etc/init.d/sshd", s, 0755);
       snprintf(s, sizeof s, "#!/bin/sh\necho \"date $@\" >> %s/initlog\nexit 0\n", root); put("/bin/date", s, 0755);
       snprintf(s, sizeof s, "#!/bin/sh\necho \"hwclock $@\" >> %s/initlog\nexit 0\n", root); put("/sbin/hwclock", s, 0755);
-      snprintf(s, sizeof s, "#!/bin/sh\necho \"import $@\" >> %s/initlog\ncat \"$2\" > %s/archive_seen\nexit 0\n", root, root); put("/usr/sbin/arca-backup", s, 0755); }
+      snprintf(s, sizeof s, "#!/bin/sh\necho \"$@\" > %s/backup_argv\ncase \"$1\" in\nrestore-system-stream) cksum > %s/stream_sum; [ -f %s/backup_fail ] && exit 1; exit 0;;\nexport-system-stream) printf TARBYTES; exit 0;;\nesac\nexit 9\n", root, root, root); put("/usr/sbin/arca-backup", s, 0755); }
     CHECK(call(NULL, NULL, 0, "ssh-apply key prohibit-password") == 0 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication no") && strstr(get("/etc/ssh/sshd_config"), "PermitRootLogin prohibit-password"), "ssh-apply key: config rewritten");
     CHECK(strstr(get("/initlog"), "reload") && access(P("/etc/ssh/sshd_off"), F_OK) != 0 && access(P("/etc/ssh/sshd_config.new"), F_OK) != 0, "ssh-apply key: reloaded, no marker, no temp left");
     CHECK(call(NULL, NULL, 0, "ssh-apply off keep") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) == 0 && strstr(get("/initlog"), "stop"), "ssh-apply off: marker and stop");
@@ -252,8 +270,34 @@ int main(void) {
     CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-set nothere") == 1, "boot target outside /opt or without a manifest refused");
     CHECK(call(NULL, "pw-secret\n", 0, "mirror-password") == 0 && strcmp(get("/opt/screen_mirror/password"), "pw-secret\n") == 0, "mirror-password written");
     { static char big[80]; memset(big, 'p', 70); CHECK(call(NULL, big, 0, "mirror-password") == 1, "mirror-password over 64 refused"); }
-    CHECK(call(NULL, "ARCHIVE-BYTES", 0, "restore-system settings scores") == 0 && strstr(get("/initlog"), "import ") && strstr(get("/initlog"), "settings scores") && strcmp(get("/archive_seen"), "ARCHIVE-BYTES") == 0, "restore-system hands the stdin archive to arca-backup import");
-    CHECK(call(NULL, "x", 0, "restore-system ../etc") == 1, "restore-system hostile id refused");
+    /* --- backup streaming verbs: admin class, stdin relayed unbuffered past the 64 KB frame cap, stdout is the tar only --- */
+    unlink(P("/etc/arca/admin-mode"));
+    CHECK(call(NULL, "x", 0, "restore-system settings") == 2 && access(P("/stream_sum"), F_OK) != 0, "restore-system refused without auth (exit 2), nothing run");
+    CHECK(call(NULL, NULL, 0, "backup-system settings") == 2 && access(P("/backup_argv"), F_OK) != 0, "backup-system refused without auth (exit 2), nothing run");
+    { size_t n = 300000; char *pl = malloc(n + 1);
+      for (size_t i = 0; i < n; i++) pl[i] = (char)('a' + (i * 7 + i / 251) % 26);
+      pl[n] = 0;
+      FILE *f = fopen(P("/payload"), "w"); fwrite(pl, 1, n, f); fclose(f);
+      char cmd2[600], want[80] = "", got[80]; snprintf(cmd2, sizeof cmd2, "cksum < %s", P("/payload"));
+      FILE *pp = popen(cmd2, "r"); if (pp) { if (!fgets(want, sizeof want, pp)) want[0] = 0; pclose(pp); }
+      CHECK(call("newpw\n", pl, 0, "restore-system settings scores") == 0, "restore-system with password: exit 0");
+      snprintf(got, sizeof got, "%s", get("/stream_sum"));
+      CHECK(want[0] && strcmp(got, want) == 0, "restore-system: a 300 KB stream (over the 64 KB frame cap) reaches arca-backup intact");
+      CHECK(strcmp(get("/backup_argv"), "restore-system-stream settings scores\n") == 0 && !strstr(get("/backup_argv"), "newpw"), "restore-system argv exact, password absent from argv");
+      free(pl); }
+    CHECK(call("newpw\n", NULL, 0, "backup-system settings") == 0 && strcmp(get("/stdout"), "TARBYTES") == 0, "backup-system: stdout is the tar and nothing else");
+    CHECK(strcmp(get("/backup_argv"), "export-system-stream settings\n") == 0 && !strstr(get("/backup_argv"), "newpw") && !strstr(get("/var/log/arca/priv.log"), "newpw"), "backup-system argv exact, no password in argv or audit");
+    put("/etc/arca/admin-mode", "", 0644);
+    CHECK(call(NULL, "x", 0, "restore-system ../etc") == 1 && call(NULL, NULL, 0, "backup-system -x") == 1, "restore/backup hostile id refused (exit 1)");
+    put("/backup_fail", "", 0644);
+    CHECK(call(NULL, "data", 0, "restore-system settings") == 3, "arca-backup failing: exit 3");
+    unlink(P("/backup_fail"));
+    { size_t n = (size_t)PRIV_STREAM_CAP + 1; char *pl = malloc(n); memset(pl, 'a', n);
+      in_len_override = n;
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 3, "stream over the 64 MB cap: child killed, exit 3");
+      in_len_override = n - 1;
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 0, "stream of exactly 64 MB accepted");
+      in_len_override = 0; free(pl); }
     /* --- the client: a password goes to fd 3, never argv --- */
     char fake[512], argvdump[512];
     snprintf(fake, sizeof fake, "%s/fakehelper", root);
@@ -273,6 +317,28 @@ int main(void) {
     priv_client_set_helper_path(fake);
     priv_run(av, "0123456789abcdef", 16, NULL, tiny, sizeof tiny);
     CHECK(strlen(tiny) == 7, "output truncated at out_cap-1");
+    /* --- priv_run_fds: stdin/stdout are the caller's fds, no memory buffer --- */
+    { snprintf(script, sizeof script, "#!/bin/sh\necho \"$@\" > %s/argvdump2\nread l <&3; echo \"fd3=$l\" >> %s/argvdump2\ncat\nexit 3\n", root, root);
+      put("/fakehelper", script, 0755);
+      priv_client_set_helper_path(fake);
+      size_t n = 500000; char *pl = malloc(n);
+      for (size_t i = 0; i < n; i++) pl[i] = (char)('a' + i % 23);
+      FILE *f = fopen(P("/fds_in"), "w"); fwrite(pl, 1, n, f); fclose(f);
+      int in = open(P("/fds_in"), O_RDONLY), o = open(P("/fds_out"), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      const char *const av2[] = { "restore-system", "settings", NULL };
+      CHECK(priv_run_fds(av2, in, o, "hunter2\n") == 3, "priv_run_fds returns the helper's exit code");
+      close(in); close(o);
+      char *res = get("/fds_out"); (void)res;
+      FILE *g = fopen(P("/fds_out"), "r"); size_t got = 0; char *rb = malloc(n + 1); if (g) { got = fread(rb, 1, n + 1, g); fclose(g); }
+      CHECK(got == n && memcmp(rb, pl, n) == 0, "priv_run_fds: 500 KB stdin arrives intact on stdout");
+      CHECK(strstr(get("/argvdump2"), "restore-system settings") && strstr(get("/argvdump2"), "fd3=hunter2"), "priv_run_fds: password on fd 3");
+      { char *a2 = get("/argvdump2"); char *nl = strchr(a2, '\n'); CHECK(nl && !memmem(a2, (size_t)(nl - a2), "hunter2", 7), "priv_run_fds: password absent from argv"); }
+      CHECK(priv_run_fds(av2, -1, -1, NULL) == 3, "priv_run_fds with -1 fds uses /dev/null");
+      CHECK(priv_run_fds(av2, 0, -1, NULL) == 3, "priv_run_fds: stdin fd 0 does not break the dup");
+      priv_client_set_helper_path("/nonexistent/helper");
+      CHECK(priv_run_fds(av2, -1, -1, NULL) == -1, "priv_run_fds: missing helper -1");
+      priv_client_set_helper_path(fake);
+      free(pl); free(rb); }
     priv_client_register(); priv_client_register();
     CHECK(captured_writer != NULL, "priv_client_register installs the system writer");
 

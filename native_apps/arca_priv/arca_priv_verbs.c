@@ -325,17 +325,17 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->kind = PRIV_BOOT_TARGET_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
         return 0;
     }
-    if (strcmp(verb, "restore-system") == 0) {   /* ids [a-z0-9_-]{1,32}, 1..9 of them */
+    if (strcmp(verb, "restore-system") == 0 || strcmp(verb, "backup-system") == 0) {   /* ids [a-z0-9-]{1,32}, 1..9 of them */
+        int restore = strcmp(verb, "restore-system") == 0;
         if (argc < 3 || argc - 2 > PRIV_MAX_ARGS - 3) return refuse(out);
         for (int i = 2; i < argc; i++) {
             size_t n = strlen(argv[i]);
-            if (n < 1 || n > 32) return refuse(out);
-            for (size_t k = 0; k < n; k++) if (!((argv[i][k] >= 'a' && argv[i][k] <= 'z') || (argv[i][k] >= '0' && argv[i][k] <= '9') || argv[i][k] == '_' || argv[i][k] == '-')) return refuse(out);
-            if (argv[i][0] == '-') return refuse(out);
+            if (n < 1 || n > 32 || argv[i][0] == '-') return refuse(out);
+            for (size_t k = 0; k < n; k++) if (!((argv[i][k] >= 'a' && argv[i][k] <= 'z') || (argv[i][k] >= '0' && argv[i][k] <= '9') || argv[i][k] == '-')) return refuse(out);
         }
-        if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-backup", "import", "") != 0) return -1;
-        out->kind = PRIV_RESTORE_SYSTEM; out->needs_stdin = 1;
-        for (int i = 2; i < argc; i++) out->argv[i + 1] = argv[i];   /* argv[2] is a placeholder the helper replaces with the archive path */
+        if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-backup", restore ? "restore-system-stream" : "export-system-stream", argv[2]) != 0) return -1;
+        out->kind = restore ? PRIV_RESTORE_SYSTEM : PRIV_BACKUP_SYSTEM;
+        for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
         return 0;
     }
     if (strcmp(verb, "mirror-password") == 0) {

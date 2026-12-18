@@ -14,6 +14,7 @@
 #define PRIV_MAX_ARGS 12
 #define PRIV_PATH_LEN 256
 #define PRIV_STDIN_CAP 65536   /* one stdin frame, larger is refused */
+#define PRIV_STREAM_CAP (64L * 1024 * 1024)   /* restore-system: the relayed archive stream, more is refused */
 
 typedef enum { PRIV_OPEN = 0, PRIV_ADMIN, PRIV_DEBUG, PRIV_LAUNCH_CLASS } PrivClass;
 
@@ -36,7 +37,8 @@ typedef enum {
     PRIV_TIMEZONE_SET,     /* a[0]=Area/City, shape-checked; the helper checks the zone file exists */
     PRIV_USB_REBIND,
     PRIV_BOOT_TARGET_SET,  /* a[0]=stem, checked against /opt/arca/apps/<stem>.app by the helper */
-    PRIV_RESTORE_SYSTEM,   /* argv = arca-backup import <archive> <ids...>; the helper fills the archive path from stdin */
+    PRIV_RESTORE_SYSTEM,   /* argv = arca-backup restore-system-stream <ids...>; the caller's stdin is relayed to it, capped at PRIV_STREAM_CAP */
+    PRIV_BACKUP_SYSTEM,    /* argv = arca-backup export-system-stream <ids...>; its stdout (a tar) is the caller's stdout */
     PRIV_MIRROR_PASSWORD   /* stdin = the password, one line, at most 64 characters */
 } PrivKind;
 
