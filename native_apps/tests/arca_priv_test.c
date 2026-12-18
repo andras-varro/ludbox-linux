@@ -188,6 +188,72 @@ int main(void) {
     CHECK(call(NULL, NULL, 0, "bogus verb") == 1 && strstr(get("/var/log/arca/priv.log"), "verb=bogus") && strstr(get("/var/log/arca/priv.log"), "result=refused"), "audit line for a refusal");
     CHECK(strstr(get("/var/log/arca/priv.log"), "uid=") && !strstr(get("/var/log/arca/priv.log"), "newpw") && !strstr(get("/var/log/arca/priv.log"), "rootpw"), "audit lines carry uid and no password");
 
+    /* --- second-pass verbs: pure table --- */
+    cls("ssh-apply key keep", PRIV_ADMIN, "ssh-apply admin"); cls("ssh-apply off prohibit-password", PRIV_ADMIN, "ssh-apply off");
+    refused("ssh-apply key no", "ssh-apply root 'no' is not offered"); refused("ssh-apply on keep", "ssh-apply bad mode");
+    refused("ssh-apply key", "ssh-apply arity"); refused("ssh-apply key yes extra", "ssh-apply extra word");
+    cls("ssh-key-add", PRIV_ADMIN, "ssh-key-add admin"); refused("ssh-key-add x", "ssh-key-add word"); cls("ssh-key-clear", PRIV_ADMIN, "ssh-key-clear admin");
+    CHECK(plan(&p, "time-set 2026-12-18 10:05") == -1, "time-set split by the test's space tokenizer is refused (needs one argv)");
+    { char *av[] = { "arca_priv", "time-set", "2026-12-18 10:05:09", NULL }; CHECK(priv_plan(3, av, &p) == 0 && p.cls == PRIV_OPEN && p.kind == PRIV_TIME_SET, "time-set stamp with seconds"); }
+    { char *av[] = { "arca_priv", "time-set", "2026-12-18 10:05", NULL }; CHECK(priv_plan(3, av, &p) == 0, "time-set stamp"); }
+    { char *bad[] = { "2026-12-18;reboot 10:05", "2026-12-18 10:05\n", "-s 2026-12-18 10:05", "2026-12-1x 10:05", "2026-12-18T10:05", "2026-12-18 10:05:0", "", "$(id)-12-18 10:05" };
+      for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) { char *av[] = { "arca_priv", "time-set", bad[i], NULL }; CHECK(priv_plan(3, av, &p) == -1, "time-set hostile stamp refused"); } }
+    cls("timezone-set Europe/Berlin", PRIV_OPEN, "timezone-set"); cls("timezone-set Etc/GMT-5", PRIV_OPEN, "timezone-set GMT-5"); cls("timezone-set America/Argentina/Buenos_Aires", PRIV_OPEN, "timezone-set three parts");
+    refused("timezone-set ../etc/passwd", "timezone dotdot"); refused("timezone-set /etc/passwd", "timezone absolute"); refused("timezone-set Europe//Berlin", "timezone empty part");
+    refused("timezone-set Europe/", "timezone trailing slash"); refused("timezone-set -x/y", "timezone leading dash"); refused("timezone-set a;b", "timezone metachar"); refused("timezone-set a/b/c/d/e", "timezone depth");
+    cls("usb-rebind", PRIV_OPEN, "usb-rebind open"); refused("usb-rebind now", "usb-rebind word");
+    CHECK(plan(&p, "bt-session") == 0 && p.no_setsid && strcmp(p.path, "/usr/bin/bluetoothctl") == 0 && strcmp(p.argv[2], "DisplayYesNo") == 0, "bt-session fixed argv, keeps the tty"); refused("bt-session --evil", "bt-session extra word");
+    CHECK(plan(&p, "terminal-root") == 0 && p.cls == PRIV_DEBUG && p.no_setsid && strcmp(p.path, "/bin/login") == 0, "terminal-root debug"); refused("terminal-root bash", "terminal-root word");
+    cls("boot-target-set app_launcher", PRIV_ADMIN, "boot-target-set"); refused("boot-target-set ../x", "boot-target dotdot"); refused("boot-target-set -x", "boot-target dash"); refused("boot-target-set a/b", "boot-target slash");
+    CHECK(plan(&p, "restore-system settings scores") == 0 && p.kind == PRIV_RESTORE_SYSTEM && p.cls == PRIV_ADMIN && p.needs_stdin && p.argv[2] && !*p.argv[2] && strcmp(p.argv[3], "settings") == 0, "restore-system argv shape");
+    refused("restore-system", "restore-system without ids"); refused("restore-system -x", "restore-system option id"); refused("restore-system A", "restore-system upper case id"); refused("restore-system a/b", "restore-system slash id");
+    refused("restore-system a b c d e f g h i j", "restore-system too many ids");
+    CHECK(plan(&p, "mirror-password") == 0 && p.cls == PRIV_DEBUG && p.needs_stdin, "mirror-password debug"); refused("mirror-password x", "mirror-password word");
+    cls("hostname-set rw-09", PRIV_ADMIN, "hostname-set"); refused("hostname-set -h", "hostname leading dash"); refused("hostname-set A", "hostname upper"); refused("hostname-set a.b", "hostname dot");
+    cls("usb-eject /media/usb1", PRIV_OPEN, "usb-eject"); refused("usb-eject /media/usb1/../../etc", "usb-eject dotdot"); cls("usb-mount", PRIV_OPEN, "usb-mount"); cls("kill-foreground", PRIV_OPEN, "kill-foreground");
+    cls("wine-install", PRIV_ADMIN, "wine-install"); cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall");
+
+    /* --- second-pass verbs: real main against the fixture --- */
+    { const char *d[] = { "/etc/ssh", "/etc/init.d", "/bin", "/sbin", "/usr/share", "/usr/share/zoneinfo", "/usr/share/zoneinfo/Europe", "/opt/arca/apps", "/opt/screen_mirror",
+                          "/sys/bus", "/sys/bus/platform", "/sys/bus/platform/drivers", "/sys/bus/platform/drivers/musb-hdrc", "/home", "/home/root", "/tmp" };
+      for (size_t i = 0; i < sizeof d / sizeof *d; i++) mkdir(P(d[i]), 0755); }
+    put("/etc/ssh/sshd_config", "Port 22\nPasswordAuthentication yes\nPermitRootLogin yes\n", 0644);
+    put("/usr/sbin/sshd", "#!/bin/sh\n[ \"$1\" = -t ] && grep -q SABOTAGE \"$3\" && exit 1\nexit 0\n", 0755);
+    { char s[800]; snprintf(s, sizeof s, "#!/bin/sh\necho \"$@\" >> %s/initlog\nexit 0\n", root); put("/etc/init.d/sshd", s, 0755);
+      snprintf(s, sizeof s, "#!/bin/sh\necho \"date $@\" >> %s/initlog\nexit 0\n", root); put("/bin/date", s, 0755);
+      snprintf(s, sizeof s, "#!/bin/sh\necho \"hwclock $@\" >> %s/initlog\nexit 0\n", root); put("/sbin/hwclock", s, 0755);
+      snprintf(s, sizeof s, "#!/bin/sh\necho \"import $@\" >> %s/initlog\ncat \"$2\" > %s/archive_seen\nexit 0\n", root, root); put("/usr/sbin/arca-backup", s, 0755); }
+    CHECK(call(NULL, NULL, 0, "ssh-apply key prohibit-password") == 0 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication no") && strstr(get("/etc/ssh/sshd_config"), "PermitRootLogin prohibit-password"), "ssh-apply key: config rewritten");
+    CHECK(strstr(get("/initlog"), "reload") && access(P("/etc/ssh/sshd_off"), F_OK) != 0 && access(P("/etc/ssh/sshd_config.new"), F_OK) != 0, "ssh-apply key: reloaded, no marker, no temp left");
+    CHECK(call(NULL, NULL, 0, "ssh-apply off keep") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) == 0 && strstr(get("/initlog"), "stop"), "ssh-apply off: marker and stop");
+    CHECK(call(NULL, NULL, 0, "ssh-apply keep yes") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) == 0 && strstr(get("/etc/ssh/sshd_config"), "PermitRootLogin yes"), "root-login change while off writes the file only");
+    CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) != 0, "turning on removes the marker");
+    put("/usr/sbin/sshd", "#!/bin/sh\nexit 1\n", 0755);
+    { char *before = strdup(get("/etc/ssh/sshd_config")); CHECK(call(NULL, NULL, 0, "ssh-apply key keep") == 3 && strcmp(get("/etc/ssh/sshd_config"), before) == 0 && access(P("/etc/ssh/sshd_config.new"), F_OK) != 0, "sshd -t refusal: config untouched, exit 3"); free(before); }
+    const char *key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa me@host\n";
+    CHECK(call(NULL, key, 0, "ssh-key-add") == 0 && strstr(get("/home/root/.ssh/authorized_keys"), "me@host"), "ssh-key-add appends");
+    { char *k = get("/home/root/.ssh/authorized_keys"); int c = 0; for (char *q = k; (q = strstr(q, "me@host")); q++) c++; CHECK(c == 1, "ssh-key-add dedups"); }
+    struct stat ks; CHECK(stat(P("/home/root/.ssh/authorized_keys"), &ks) == 0 && (ks.st_mode & 0777) == 0600, "authorized_keys mode 0600");
+    CHECK(call(NULL, "command=\"rm -rf /\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOaaaaaaaaaaaaaaaa x\n", 0, "ssh-key-add") == 1, "key line with options refused");
+    CHECK(call(NULL, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOaaaaaaaaaaaaaaaa x\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCaaaaaaaaaaaaaaaa y\n", 0, "ssh-key-add") == 1, "two key lines refused");
+    CHECK(call(NULL, "ssh-ed25519 AAAA short\n", 0, "ssh-key-add") == 1, "short blob refused");
+    CHECK(call(NULL, NULL, 0, "ssh-key-clear") == 0 && strlen(get("/home/root/.ssh/authorized_keys")) == 0, "ssh-key-clear empties the file");
+    put("/initlog", "", 0644);
+    CHECK(call(NULL, NULL, 0, "kill-foreground") != 99, "kill-foreground runs");
+    put("/usr/share/zoneinfo/Europe/Berlin", "TZif", 0644);
+    CHECK(call(NULL, NULL, 0, "timezone-set Europe/Berlin") == 0 && strcmp(get("/etc/timezone"), "Europe/Berlin\n") == 0, "timezone-set writes /etc/timezone");
+    { char l[400]; ssize_t n = readlink(P("/etc/localtime"), l, sizeof l - 1); l[n > 0 ? n : 0] = 0; CHECK(n > 0 && strstr(l, "/usr/share/zoneinfo/Europe/Berlin"), "localtime symlinks to the zone file"); }
+    CHECK(call(NULL, NULL, 0, "timezone-set Europe/Nowhere") == 1, "absent zone refused");
+    symlink("/etc/passwd", P("/usr/share/zoneinfo/Evil")); CHECK(call(NULL, NULL, 0, "timezone-set Evil") == 1, "zone symlink leaving the zoneinfo tree refused");
+    put("/sys/bus/platform/drivers/musb-hdrc/unbind", "", 0644); put("/sys/bus/platform/drivers/musb-hdrc/bind", "", 0644);
+    CHECK(call(NULL, NULL, 0, "usb-rebind") == 0 && strcmp(get("/sys/bus/platform/drivers/musb-hdrc/bind"), "musb-hdrc.0.auto") == 0, "usb-rebind writes the device name");
+    put("/opt/arca/apps/games.app", "name=Games\nexec=/opt/games/app_launcher\n", 0644); put("/opt/arca/apps/evil.app", "exec=/etc/x\n", 0644);
+    CHECK(call(NULL, NULL, 0, "boot-target-set games") == 0 && strcmp(get("/opt/arca/default-app"), "/opt/games/app_launcher\n") == 0, "boot-target-set writes the manifest's exec path");
+    CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-set nothere") == 1, "boot target outside /opt or without a manifest refused");
+    CHECK(call(NULL, "pw-secret\n", 0, "mirror-password") == 0 && strcmp(get("/opt/screen_mirror/password"), "pw-secret\n") == 0, "mirror-password written");
+    { static char big[80]; memset(big, 'p', 70); CHECK(call(NULL, big, 0, "mirror-password") == 1, "mirror-password over 64 refused"); }
+    CHECK(call(NULL, "ARCHIVE-BYTES", 0, "restore-system settings scores") == 0 && strstr(get("/initlog"), "import ") && strstr(get("/initlog"), "settings scores") && strcmp(get("/archive_seen"), "ARCHIVE-BYTES") == 0, "restore-system hands the stdin archive to arca-backup import");
+    CHECK(call(NULL, "x", 0, "restore-system ../etc") == 1, "restore-system hostile id refused");
     /* --- the client: a password goes to fd 3, never argv --- */
     char fake[512], argvdump[512];
     snprintf(fake, sizeof fake, "%s/fakehelper", root);

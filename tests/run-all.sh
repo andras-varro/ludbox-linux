@@ -302,7 +302,7 @@ CTEST_ROWS=(
     "tile_grid_test|-I common|common/list_view.c common/tile_grid.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "top_pick_test|-I common|common/top_pick.c common/icons.c common/list_view.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "status_line_test|-I.|common/status_line.c control_panel/cpu_load.c"
-    "arca_priv_test|-I arca_priv -I common -DARCA_PRIV_TESTING|arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c common/priv_client.c"
+    "arca_priv_test|-I arca_priv -I common -DARCA_PRIV_TESTING|arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c common/priv_client.c"
     "update_trial_test|-I.|common/update_trial.c"
     "update_keep_test|-I.|common/update_trial.c"
     "board_test|-I common|common/board.c"

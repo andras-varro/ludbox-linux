@@ -398,7 +398,7 @@ $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_l
 $CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
 # arca_priv: the setuid-root helper of the unprivileged app user; its whole whitelist is
 # arca_priv/arca_priv_verbs.c (host test tests/arca_priv_test.c). libc only.
-$CC "${WARN[@]}" -O2 -static -I arca_priv arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c -o build/arca_priv
+$CC "${WARN[@]}" -O2 -static -I arca_priv arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c -o build/arca_priv
 
 # The on-device updater tools (no UI, links no framebuffer): arca_fetch downloads one https URL
 # with bounded redirects; arca_sigtool is verify-only here (its signing half is -DARCA_SIGNER,

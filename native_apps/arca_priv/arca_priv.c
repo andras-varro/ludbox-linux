@@ -11,6 +11,7 @@
 #include "sha512crypt.h"
 #include "../common/arca_user.h"
 #include "../common/safe_write.h"
+#include "../control_panel/sys_settings.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -25,6 +26,8 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <limits.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -43,6 +46,7 @@ static const char *rp(const char *path) {
     return path;
 }
 
+#define IS_B64(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9') || (c) == '+' || (c) == '/' || (c) == '=')
 #define IS_VERB_CHAR(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9') || (c) == '-' || (c) == '_')
 static uid_t caller_uid;
 static char verb_log[40] = "?";
@@ -297,6 +301,180 @@ static int in_media(const char *dir) {   /* --from, realpath-checked to stay bel
     return strncmp(rpth, rp("/media/"), strlen(rp("/media/"))) == 0;
 }
 
+/* ---- verbs added in the second pass: fixed argv children and small in-process writers ---- */
+static char *const PRIV_ENV[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL };
+
+static int run_fixed(const char *a0, const char *a1, const char *a2, const char *a3) {   /* fork, exec, wait: 0 on exit 0 */
+    const char *av[5] = { a0, a1, a2, a3, NULL };
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) { execve(rp(a0), (char *const *)av, PRIV_ENV); _exit(127); }
+    int st = 0;
+    if (waitpid(pid, &st, 0) < 0) return -1;
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
+}
+
+static int ssh_apply(const char *mode, const char *root) {
+    static char cur[32768], a[32768 + 128], b[32768 + 256];
+    const char *cfg = rp("/etc/ssh/sshd_config"), *marker = rp("/etc/ssh/sshd_off");
+    char tmp[300];
+    struct stat st;
+    snprintf(tmp, sizeof tmp, "%s.new", cfg);
+    if (stat(cfg, &st) != 0 || read_all(cfg, cur, sizeof cur) < 0) return 3;
+    const char *src = cur;
+    if (strcmp(mode, "key") == 0 || strcmp(mode, "password") == 0) {
+        if (sys_ssh_set_mode(src, strcmp(mode, "key") == 0 ? SSH_MODE_KEY_ONLY : SSH_MODE_PASSWORD, a, sizeof a) < 0) return 3;
+        src = a;
+    }
+    if (strcmp(root, "keep") != 0) {
+        if (sys_ssh_set_root_login(src, strcmp(root, "yes") == 0 ? SSH_ROOT_PASSWORD : SSH_ROOT_KEY, b, sizeof b) < 0) return 3;
+        src = b;
+    }
+    if (strcmp(src, cur) != 0) {
+        unlink(tmp);
+        if (safe_write_file(tmp, src, strlen(src), st.st_mode & 0777, SAFE_WRITE_NOFOLLOW_DIR) != 0) return 3;
+        if (run_fixed("/usr/sbin/sshd", "-t", "-f", tmp) != 0 || rename(tmp, cfg) != 0) { unlink(tmp); return 3; }
+    }
+    if (strcmp(mode, "off") == 0) {   /* the marker first: a failed stop still leaves sshd off after a reboot */
+        int fd = open(marker, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+        if (fd < 0 || fsync(fd) != 0) { if (fd >= 0) close(fd); return 3; }
+        close(fd);
+        run_fixed("/etc/init.d/sshd", "stop", NULL, NULL);
+        return 0;
+    }
+    if (strcmp(mode, "keep") == 0 && access(marker, F_OK) == 0) return 0;   /* off: the file is written, nothing runs */
+    if (unlink(marker) != 0 && errno != ENOENT) return 3;
+    if (run_fixed("/etc/init.d/sshd", "reload", NULL, NULL) != 0 && run_fixed("/etc/init.d/sshd", "start", NULL, NULL) != 0) return 3;
+    return 0;
+}
+
+static int ssh_key_ok(const char *k) {   /* one line: known key type, base64 blob of 20+, optional printable comment */
+    static const char *const T[] = { "ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ", "ecdsa-sha2-nistp521 ", "sk-ssh-ed25519@openssh.com " };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        size_t l = strlen(T[i]);
+        if (strncmp(k, T[i], l) != 0) continue;
+        size_t n = 0;
+        const char *p = k + l;
+        while (IS_B64(p[n])) n++;
+        if (n < 20 || (p[n] != '\0' && p[n] != ' ')) return 0;
+        for (const char *c = p + n; *c; c++) if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e) return 0;
+        return 1;
+    }
+    return 0;
+}
+
+static int ssh_key_add(char *frame, size_t len) {
+    static char keys[65536 + 1024];
+    while (len && (frame[len - 1] == '\n' || frame[len - 1] == '\r')) len--;
+    frame[len] = '\0';
+    if (len < 30 || len > 1024 || strchr(frame, '\n') || !ssh_key_ok(frame)) { fprintf(stderr, "arca_priv: not a plain public key line\n"); return 1; }
+    const char *path = rp("/home/root/.ssh/authorized_keys");
+    char dir[300];
+    snprintf(dir, sizeof dir, "%s", path);
+    *strrchr(dir, '/') = '\0';
+    mkdir(dir, 0700);
+    int n = read_all(path, keys, 65536);
+    if (n < 0) { keys[0] = '\0'; n = 0; }
+    for (const char *p = keys; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == len && strncmp(p, frame, len) == 0) return 0;   /* already there */
+        p += l + (e ? 1 : 0);
+        if (!e) break;
+    }
+    size_t o = (size_t)n;
+    if (o && keys[o - 1] != '\n') keys[o++] = '\n';
+    memcpy(keys + o, frame, len); o += len; keys[o++] = '\n';
+    return safe_write_file(path, keys, o, 0600, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+}
+
+static int timezone_set(const char *z) {
+    char want[400], real[PATH_MAX], tmp[300], root[PATH_MAX], zl[400];
+    snprintf(want, sizeof want, "/usr/share/zoneinfo/%s", z);
+    snprintf(zl, sizeof zl, "%s/", rp("/usr/share/zoneinfo"));
+    struct stat st;
+    if (!realpath(rp("/usr/share/zoneinfo"), root) || !realpath(rp(want), real) || strncmp(real, root, strlen(root)) != 0 || real[strlen(root)] != '/'
+        || stat(real, &st) != 0 || !S_ISREG(st.st_mode)) { fprintf(stderr, "arca_priv: no such zone\n"); return 1; }
+    snprintf(tmp, sizeof tmp, "%s.new", rp("/etc/localtime"));
+    unlink(tmp);
+    if (symlink(rp(want), tmp) != 0 || rename(tmp, rp("/etc/localtime")) != 0) { unlink(tmp); return 3; }
+    char line[100];
+    int n = snprintf(line, sizeof line, "%s\n", z);
+    return safe_write_file(rp("/etc/timezone"), line, (size_t)n, 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+}
+
+static int usb_rebind(void) {
+    static const char *const nodes[] = { "/sys/bus/platform/drivers/musb-hdrc/unbind", "/sys/bus/platform/drivers/musb-hdrc/bind" };
+    for (int i = 0; i < 2; i++) {
+        int fd = open(rp(nodes[i]), O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) { if (write(fd, "musb-hdrc.0.auto", 16) < 0) { /* unbound already: not an error */ } close(fd); }
+        else if (i == 1) return 3;
+        if (i == 0) { struct timespec ts = { 0, 300000000L }; nanosleep(&ts, NULL); }
+    }
+    return 0;
+}
+
+static int boot_target_set(const char *stem) {
+    static char m[4096], target[300];
+    char path[300];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/%s.app", rp("/opt/arca/apps"), stem);
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_uid != 0 && geteuid() == 0) || (st.st_mode & (S_IWGRP | S_IWOTH)) || read_all(path, m, sizeof m) < 0) {
+        fprintf(stderr, "arca_priv: no such app\n"); return 1;
+    }
+    for (const char *p = m; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l > 6 && strncmp(p, "exec=", 5) == 0) {
+            if (l - 5 >= sizeof target) return 1;
+            memcpy(target, p + 5, l - 5); target[l - 5] = '\0';
+            for (size_t k = 0; target[k]; k++) if ((unsigned char)target[k] <= 0x20 || (unsigned char)target[k] > 0x7e) return 1;
+            if (strncmp(target, "/opt/", 5) != 0 || strstr(target, "..")) return 1;
+            strcat(target, "\n");
+            return safe_write_file(rp("/opt/arca/default-app"), target, strlen(target), 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+        }
+        p += l + (e ? 1 : 0);
+        if (!e) break;
+    }
+    fprintf(stderr, "arca_priv: manifest has no exec line\n");
+    return 1;
+}
+
+static int mirror_password(char *frame, size_t len) {
+    while (len && (frame[len - 1] == '\n' || frame[len - 1] == '\r')) len--;
+    if (len < 1 || len > 64) { fprintf(stderr, "arca_priv: password length\n"); return 1; }
+    for (size_t i = 0; i < len; i++) if ((unsigned char)frame[i] < 0x20 || frame[i] == 0x7f) return 1;
+    char line[72];
+    memcpy(line, frame, len); line[len] = '\n';
+    int rc = safe_write_file(rp("/opt/screen_mirror/password"), line, len + 1, 0600, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+    explicit_bzero(line, sizeof line);
+    return rc;
+}
+
+static int restore_system(const char **argv, char *frame, size_t len) {   /* stdin archive -> private temp file -> arca-backup import */
+    char tmp[300];
+    mkdir(rp("/run/arca-priv"), 0700);
+    snprintf(tmp, sizeof tmp, "%s/restore.XXXXXX", rp("/run/arca-priv"));
+    int fd = mkstemp(tmp);
+    if (fd < 0) return 3;
+    int ok = write(fd, frame, len) == (ssize_t)len && fsync(fd) == 0;
+    close(fd);
+    int rc = 3;
+    if (ok) {
+        const char *av[PRIV_MAX_ARGS + 2];
+        int n = 0;
+        for (; argv[n]; n++) av[n] = argv[n];
+        av[2] = tmp;
+        av[n] = NULL;
+        pid_t pid = fork();
+        if (pid == 0) { execve(rp(av[0]), (char *const *)av, PRIV_ENV); _exit(127); }
+        int st = 0;
+        if (pid > 0 && waitpid(pid, &st, 0) > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0) rc = 0;
+    }
+    unlink(tmp);
+    return rc;
+}
+
 int main(int argc, char *argv[]) {
     PrivPlan plan;
     char *const envp[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL };
@@ -361,6 +539,18 @@ int main(int argc, char *argv[]) {
         else rc = unlink(f) == 0 || errno == ENOENT ? 0 : 3;
         return done(rc, rc ? "failed" : "ok");
     }
+    case PRIV_SSH_APPLY: rc = ssh_apply(plan.a[0], plan.a[1]); return done(rc, rc ? "failed" : "ok");
+    case PRIV_SSH_KEY_ADD: rc = ssh_key_add(frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_SSH_KEY_CLEAR: rc = safe_write_file(rp("/home/root/.ssh/authorized_keys"), "", 0, 0600, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3; return done(rc, rc ? "failed" : "ok");
+    case PRIV_TIME_SET:
+        if (run_fixed("/bin/date", "-s", plan.a[0], NULL) != 0) return done(3, "failed");
+        rc = run_fixed("/sbin/hwclock", "-w", "-u", NULL) == 0 ? 0 : 3;   /* RTC holds UTC */
+        return done(rc, rc ? "failed" : "ok");
+    case PRIV_TIMEZONE_SET: rc = timezone_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
+    case PRIV_USB_REBIND: rc = usb_rebind(); return done(rc, rc ? "failed" : "ok");
+    case PRIV_BOOT_TARGET_SET: rc = boot_target_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
+    case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv, frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_MIRROR_PASSWORD: rc = mirror_password(frame, flen); return done(rc, rc ? "failed" : "ok");
     case PRIV_UPDATE_KEEP: {
         const char *bl = read_bootloader_record();
         if (bl) { static char opt[32]; snprintf(opt, sizeof opt, "--bootloader=%s", bl); plan.argv[2] = opt; }
@@ -382,7 +572,7 @@ int main(int argc, char *argv[]) {
     default: break;
     }
     audit("exec");
-    setsid();
+    if (!plan.no_setsid) setsid();
     execve(rp(plan.path), (char *const *)plan.argv, envp);
     perror("arca_priv: exec");
     return 3;

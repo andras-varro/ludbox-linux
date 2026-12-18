@@ -11,7 +11,7 @@
 
 #include <stddef.h>
 
-#define PRIV_MAX_ARGS 8
+#define PRIV_MAX_ARGS 12
 #define PRIV_PATH_LEN 256
 #define PRIV_STDIN_CAP 65536   /* one stdin frame, larger is refused */
 
@@ -28,7 +28,16 @@ typedef enum {
     PRIV_LED,              /* a[0]=0..100 */
     PRIV_ADMIN_MODE_SET,   /* a[0]="on"|"off" */
     PRIV_UPDATE_KEEP,      /* argv is arca-update keep; the helper adds --bootloader=yes|no from the install record */
-    PRIV_UPDATE_APPLY      /* a[0]=yes|no|none: written to the record first, then argv (start --backup-done ...) is exec'd */
+    PRIV_UPDATE_APPLY,     /* a[0]=yes|no|none: written to the record first, then argv (start --backup-done ...) is exec'd */
+    PRIV_SSH_APPLY,        /* a[0]=off|key|password, a[1]=prohibit-password|yes|keep */
+    PRIV_SSH_KEY_ADD,      /* stdin = one authorized_keys line */
+    PRIV_SSH_KEY_CLEAR,
+    PRIV_TIME_SET,         /* a[0]=validated stamp "YYYY-MM-DD HH:MM[:SS]" */
+    PRIV_TIMEZONE_SET,     /* a[0]=Area/City, shape-checked; the helper checks the zone file exists */
+    PRIV_USB_REBIND,
+    PRIV_BOOT_TARGET_SET,  /* a[0]=stem, checked against /opt/arca/apps/<stem>.app by the helper */
+    PRIV_RESTORE_SYSTEM,   /* argv = arca-backup import <archive> <ids...>; the helper fills the archive path from stdin */
+    PRIV_MIRROR_PASSWORD   /* stdin = the password, one line, at most 64 characters */
 } PrivKind;
 
 typedef struct {
@@ -37,6 +46,7 @@ typedef struct {
     int needs_stdin;                          /* the helper reads one capped frame from stdin */
     char path[PRIV_PATH_LEN];                 /* what is exec'd (PRIV_EXEC, PRIV_LAUNCH, PRIV_UPDATE_*) */
     const char *argv[PRIV_MAX_ARGS + 1];      /* NULL-terminated; argv[0] is path */
+    int no_setsid;                            /* bt-session, terminal-root: the caller's tty stays the controlling terminal */
     const char *a[2];                         /* validated words for the in-process kinds (point into the caller's argv) */
 } PrivPlan;
 

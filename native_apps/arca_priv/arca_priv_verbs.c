@@ -266,9 +266,82 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         }
         const char *h = argv[2];
         size_t n = strlen(h);
-        if (n < 1 || n > 63) return refuse(out);
+        if (n < 1 || n > 63 || h[0] == '-') return refuse(out);
         for (size_t k = 0; k < n; k++) if (!((h[k] >= 'a' && h[k] <= 'z') || (h[k] >= '0' && h[k] <= '9') || h[k] == '-')) return refuse(out);
         return set_exec(out, PRIV_ADMIN, "/usr/sbin/set-hostname", h, NULL);
+    }
+    if (strcmp(verb, "ssh-apply") == 0) {
+        if (argc != 4 || !(strcmp(argv[2], "off") == 0 || strcmp(argv[2], "key") == 0 || strcmp(argv[2], "password") == 0 || strcmp(argv[2], "keep") == 0)) return refuse(out);
+        if (!(strcmp(argv[3], "prohibit-password") == 0 || strcmp(argv[3], "yes") == 0 || strcmp(argv[3], "keep") == 0)) return refuse(out);
+        out->kind = PRIV_SSH_APPLY; out->cls = PRIV_ADMIN; out->a[0] = argv[2]; out->a[1] = argv[3];
+        return 0;
+    }
+    if (strcmp(verb, "ssh-key-add") == 0 || strcmp(verb, "ssh-key-clear") == 0) {
+        int add = strcmp(verb, "ssh-key-add") == 0;
+        if (argc != 2) return refuse(out);
+        out->kind = add ? PRIV_SSH_KEY_ADD : PRIV_SSH_KEY_CLEAR; out->cls = PRIV_ADMIN; out->needs_stdin = add;
+        return 0;
+    }
+    if (strcmp(verb, "time-set") == 0) {   /* one argument "YYYY-MM-DD HH:MM[:SS]", digits fixed by position */
+        const char *s = argc == 3 ? argv[2] : "";
+        size_t n = strlen(s);
+        static const char *const SH_16 = "dddd-dd-dd dd:dd", *const SH_19 = "dddd-dd-dd dd:dd:dd";
+        const char *shape = n == 16 ? SH_16 : n == 19 ? SH_19 : NULL;
+        if (!shape) return refuse(out);
+        for (size_t k = 0; k < n; k++) if (shape[k] == 'd' ? !(s[k] >= '0' && s[k] <= '9') : s[k] != shape[k]) return refuse(out);
+        out->kind = PRIV_TIME_SET; out->cls = PRIV_OPEN; out->a[0] = s;
+        return 0;
+    }
+    if (strcmp(verb, "timezone-set") == 0) {   /* components of [A-Za-z0-9_+-], no empty one, no leading '-' or '.', at most 4 */
+        const char *z = argc == 3 ? argv[2] : "";
+        size_t n = strlen(z), comps = 1, run = 0;
+        if (n < 1 || n > 64 || z[0] == '-') return refuse(out);
+        for (size_t k = 0; k < n; k++) {
+            if (z[k] == '/') { if (!run || ++comps > 4) return refuse(out); run = 0; }
+            else if (IS_ALNUM(z[k]) || z[k] == '_' || z[k] == '+' || z[k] == '-') run++;
+            else return refuse(out);
+        }
+        if (!run) return refuse(out);
+        out->kind = PRIV_TIMEZONE_SET; out->cls = PRIV_OPEN; out->a[0] = z;
+        return 0;
+    }
+    if (strcmp(verb, "usb-rebind") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_USB_REBIND; out->cls = PRIV_OPEN;
+        return 0;
+    }
+    if (strcmp(verb, "bt-session") == 0) {
+        if (argc != 2 || set_exec(out, PRIV_OPEN, "/usr/bin/bluetoothctl", "--agent", "DisplayYesNo") != 0) return refuse(out);
+        out->no_setsid = 1;
+        return 0;
+    }
+    if (strcmp(verb, "terminal-root") == 0) {
+        if (argc != 2 || set_exec(out, PRIV_DEBUG, "/bin/login", "-f", "root") != 0) return refuse(out);
+        out->no_setsid = 1;
+        return 0;
+    }
+    if (strcmp(verb, "boot-target-set") == 0) {
+        if (argc != 3 || !priv_stem_ok(argv[2])) return refuse(out);
+        out->kind = PRIV_BOOT_TARGET_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "restore-system") == 0) {   /* ids [a-z0-9_-]{1,32}, 1..9 of them */
+        if (argc < 3 || argc - 2 > PRIV_MAX_ARGS - 3) return refuse(out);
+        for (int i = 2; i < argc; i++) {
+            size_t n = strlen(argv[i]);
+            if (n < 1 || n > 32) return refuse(out);
+            for (size_t k = 0; k < n; k++) if (!((argv[i][k] >= 'a' && argv[i][k] <= 'z') || (argv[i][k] >= '0' && argv[i][k] <= '9') || argv[i][k] == '_' || argv[i][k] == '-')) return refuse(out);
+            if (argv[i][0] == '-') return refuse(out);
+        }
+        if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-backup", "import", "") != 0) return -1;
+        out->kind = PRIV_RESTORE_SYSTEM; out->needs_stdin = 1;
+        for (int i = 2; i < argc; i++) out->argv[i + 1] = argv[i];   /* argv[2] is a placeholder the helper replaces with the archive path */
+        return 0;
+    }
+    if (strcmp(verb, "mirror-password") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_MIRROR_PASSWORD; out->cls = PRIV_DEBUG; out->needs_stdin = 1;
+        return 0;
     }
     return refuse(out);
 }
