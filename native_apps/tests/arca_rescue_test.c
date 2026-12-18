@@ -1,0 +1,121 @@
+/* arca_rescue_test.c - the rescue screen's pure parts: the log tail sanitiser, the exit-code map,
+ * the root password check and the order of the launcher-settings reset (drop to the user before any
+ * path is touched). */
+#include "rescue_core.h"
+#include <stdio.h>
+#include <string.h>
+
+static int fails = 0, passes = 0;
+#define CHECK(c, msg) do { if (c) passes++; else { fails++; printf("FAIL: %s\n", msg); } } while (0)
+
+/* ---- the recorded reset ---- */
+static char trace[16][64];
+static int ntrace;
+static int drop_rc, exists_rc, rename_rc;
+static struct passwd g_pw;
+static void rec(const char *s) { if (ntrace < 16) snprintf(trace[ntrace++], 64, "%s", s); }
+static struct passwd *h_lookup(const char *u) { rec("lookup"); return strcmp(u, "nobody-here") == 0 ? NULL : &g_pw; }
+static int h_drop(const struct passwd *pw) { (void)pw; rec("drop"); return drop_rc; }
+static int h_exists(const char *p) { char b[64]; snprintf(b, sizeof b, "exists %s", p); rec(b); return exists_rc; }
+static int h_rename(const char *a, const char *b) { char t[64]; snprintf(t, sizeof t, "rename %s", b); (void)a; rec(t); return rename_rc; }
+
+static int has_path_touch_before_drop(void)
+{
+    int dropped = 0;
+    for (int i = 0; i < ntrace; i++) {
+        if (strcmp(trace[i], "drop") == 0) dropped = 1;
+        else if (!dropped && (strncmp(trace[i], "exists", 6) == 0 || strncmp(trace[i], "rename", 6) == 0)) return 1;
+    }
+    return 0;
+}
+
+static const char *fake_crypt(const char *pw, const char *salt)
+{
+    static char buf[64];
+    (void)salt;
+    snprintf(buf, sizeof buf, "$6$s$%s", pw);
+    return buf;
+}
+
+int main(void)
+{
+    char out[RESCUE_TAIL_LINES][RESCUE_LINE_MAX];
+
+    /* tail: last N lines, control chars and high bytes stripped, long lines cut */
+    {
+        char raw[4096] = "";
+        for (int i = 0; i < 40; i++) { char l[32]; snprintf(l, sizeof l, "line %d\n", i); strcat(raw, l); }
+        int n = rescue_tail(raw, strlen(raw), RESCUE_TAIL_LINES, out);
+        CHECK(n == 15, "tail: 15 lines of 40");
+        CHECK(strcmp(out[0], "line 25") == 0 && strcmp(out[14], "line 39") == 0, "tail: the LAST lines, in order");
+        n = rescue_tail("a\nb", 3, 15, out);
+        CHECK(n == 2 && strcmp(out[1], "b") == 0, "tail: no trailing newline, fewer lines than asked");
+        n = rescue_tail("a\n\n\r\nb\n\n", 8, 15, out);
+        CHECK(n == 2, "tail: empty lines skipped");
+        CHECK(rescue_tail("", 0, 15, out) == 0, "tail: empty input");
+        const char evil[] = "ok\x1b[31mred\x07 tab\there \xc3\xa9\x7f\x01 end\n";
+        n = rescue_tail(evil, sizeof evil - 1, 15, out);
+        int bad = 0;
+        for (const char *p = out[0]; *p; p++) if ((unsigned char)*p < 0x20 || (unsigned char)*p >= 0x7f) bad = 1;
+        CHECK(n == 1 && !bad, "tail: no control character or high byte survives");
+        CHECK(strstr(out[0], "\x1b") == NULL && strstr(out[0], "tab here") != NULL, "tail: ESC gone, tab becomes a space");
+        char longl[1024];
+        memset(longl, 'x', sizeof longl - 2); longl[sizeof longl - 2] = '\n'; longl[sizeof longl - 1] = 0;
+        n = rescue_tail(longl, strlen(longl), 15, out);
+        CHECK(n == 1 && strlen(out[0]) == RESCUE_LINE_MAX - 1, "tail: a long line is cut to the buffer");
+        char many[RESCUE_TAIL_LINES][RESCUE_LINE_MAX];
+        CHECK(rescue_tail("x\ny\n", 4, 1, many) == 1 && strcmp(many[0], "y") == 0, "tail: max_lines 1");
+    }
+
+    /* exit codes */
+    CHECK(rescue_exit_for(RESCUE_RETRY, 1) == 0, "exit: retry is 0");
+    CHECK(rescue_exit_for(RESCUE_REBOOT, 1) == 10 && rescue_exit_for(RESCUE_POWEROFF, 1) == 11, "exit: reboot 10, poweroff 11");
+    CHECK(rescue_exit_for(RESCUE_ROLLBACK, 1) == 12, "exit: rollback 12");
+    CHECK(rescue_exit_for(RESCUE_REBOOT, 0) == -1 && rescue_exit_for(RESCUE_ROLLBACK, 0) == -1, "exit: a failed action keeps the screen up");
+    CHECK(rescue_exit_for(RESCUE_WHY, 1) == -1 && rescue_exit_for(RESCUE_RESET, 1) == -1 && rescue_exit_for(RESCUE_SSH, 1) == -1,
+          "exit: why, reset and ssh keep the screen up");
+
+    /* password check */
+    {
+        const char shadow[] = "daemon:*:1:0::::::\nroot:$6$s$secret:19000:0:99999:7:::\narca:$6$s$arca::::\n";
+        char f[128];
+        CHECK(rescue_shadow_field(shadow, "root", f, sizeof f) == 0 && strcmp(f, "$6$s$secret") == 0, "shadow: root field");
+        CHECK(rescue_shadow_field(shadow, "roo", f, sizeof f) == -1, "shadow: a prefix of a name is not the name");
+        CHECK(rescue_shadow_field(shadow, "nobody", f, sizeof f) == -1, "shadow: absent user");
+        CHECK(rescue_password_ok("$6$s$secret", "secret", fake_crypt) == 1, "password: right one");
+        CHECK(rescue_password_ok("$6$s$secret", "wrong", fake_crypt) == 0, "password: wrong one");
+        CHECK(rescue_password_ok("!", "!", fake_crypt) == 0 && rescue_password_ok("", "", fake_crypt) == 0 &&
+              rescue_password_ok("*", "x", fake_crypt) == 0, "password: a locked or empty field never matches");
+        CHECK(rescue_password_ok("$6$s$secret", NULL, fake_crypt) == 0, "password: none given");
+    }
+
+    /* reset: drop first, then paths */
+    RescueOps ops = { h_lookup, h_drop, h_exists, h_rename, NULL };
+    memset(&g_pw, 0, sizeof g_pw);
+    g_pw.pw_dir = "/home/u1";
+    drop_rc = 0; exists_rc = 1; rename_rc = 0; ntrace = 0;
+    CHECK(rescue_reset_launcher(&ops, "u1", "20261218-101500") == RESCUE_RESET_OK, "reset: ok");
+    CHECK(!has_path_touch_before_drop(), "reset: no path touched before the drop");
+    CHECK(ntrace == 4 && strcmp(trace[1], "drop") == 0, "reset: lookup, drop, exists, rename in that order");
+    CHECK(strcmp(trace[3], "rename /home/u1/.config/arca/launcher.bad-20261218-101500") == 0, "reset: renamed beside the original, from the passwd home");
+
+    drop_rc = -1; ntrace = 0;
+    CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_DROP_FAIL, "reset: failed drop is reported");
+    CHECK(ntrace == 2 && !has_path_touch_before_drop(), "reset: a failed drop touches no path at all");
+
+    drop_rc = 0; ntrace = 0;
+    CHECK(rescue_reset_launcher(&ops, "nobody-here", "x") == RESCUE_RESET_NO_USER && ntrace == 1, "reset: unknown user: nothing done");
+
+    exists_rc = 0; ntrace = 0;
+    CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_NOTHING && strncmp(trace[ntrace - 1], "rename", 6) != 0, "reset: nothing to move aside");
+
+    exists_rc = 1; rename_rc = -1;
+    CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_FAIL, "reset: failed rename");
+
+    g_pw.pw_dir = "relative";
+    ntrace = 0; rename_rc = 0;
+    CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_NO_USER && ntrace == 1, "reset: a non-absolute home is refused before the drop");
+
+    printf("%d passed, %d failed\n", passes, fails);
+    return fails ? 1 : 0;
+}

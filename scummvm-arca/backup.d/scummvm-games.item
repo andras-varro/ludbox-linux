@@ -1,8 +1,8 @@
 name=ScummVM games (large)
-paths=home/root/data/games
+paths=~/data/games
 unit=no
 secret=no
 reboot=no
 default=no
 files=yes
-note=Only games in /home/root/data/games are backed up. Move other games there and add them again in ScummVM.
+note=Only games in the data/games folder of your home are backed up. Move other games there and add them again in ScummVM.

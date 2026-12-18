@@ -1,5 +1,5 @@
 name=Ludfin queue (saved play queue)
-paths=home/root/data/ludfin/queue.txt
+paths=~/data/ludfin/queue.txt
 unit=no
 secret=no
 reboot=no

@@ -1,5 +1,5 @@
 name=Customization
-paths=home/root/data/customization.conf
+paths=~/data/customization.conf
 unit=no
 secret=no
 reboot=no

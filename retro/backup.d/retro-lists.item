@@ -1,5 +1,5 @@
 name=Retro favourites and recent games
-paths=home/root/data/retro/favourites home/root/data/retro/recent
+paths=~/data/retro/favourites ~/data/retro/recent
 unit=no
 secret=no
 reboot=no

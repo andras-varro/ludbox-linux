@@ -1,5 +1,5 @@
 name=High scores
-paths=home/root/data/*.hig
+paths=~/data/*.hig
 unit=no
 secret=no
 reboot=no
