@@ -153,3 +153,24 @@ long up_plan_mb(const UpPreflight *p) {
 void up_free_msg(char *buf, size_t len, long mb) {
     snprintf(buf, len, "FREE UP %ld MB STORAGE TO UPDATE", mb);
 }
+
+const char *up_bootloader_word(bool capable, bool answer_yes) {
+    if (!capable) return "none";
+    return answer_yes ? "yes" : "no";
+}
+
+bool up_apply_fail_text(const char *err, char *out, size_t len) {
+    static const char pre[] = "arca-update: ";
+    if (!err || !out || len == 0 || strncmp(err, pre, sizeof pre - 1) != 0) return false;
+    const char *m = err + sizeof pre - 1;
+    size_t n = strcspn(m, "\r\n");
+    if ((n >= 15 && strncmp(m, "already running", 15) == 0) || (n >= 6 && strncmp(m, "locked", 6) == 0)) {
+        snprintf(out, len, "ALREADY RUNNING");
+        return true;
+    }
+    if (n == 0) return false;
+    if (n >= len) n = len - 1;
+    memcpy(out, m, n);
+    out[n] = '\0';
+    return true;
+}

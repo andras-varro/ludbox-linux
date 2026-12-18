@@ -81,4 +81,17 @@ long up_plan_mb(const UpPreflight *p);
 /* "FREE UP <mb> MB STORAGE TO UPDATE" (at most 32 chars for a 5-digit number). */
 void up_free_msg(char *buf, size_t len, long mb);
 
+
+
+/* The boot-loader word for `update apply`.  capable: the board's updater can write a boot loader at all
+ * (the RW20; a Pi never) - without that the question is not asked and the record says "none".  Otherwise
+ * answer_yes picks "yes" or "no". */
+const char *up_bootloader_word(bool capable, bool answer_yes);
+
+/* The page line for a failed `update apply` from the helper's relayed stderr: the updater's own first line
+ * without its "arca-update: " prefix ("Free up 40 MB storage to update"), "ALREADY RUNNING" for its
+ * already-running / locked refusals.  false (out untouched) when err holds no updater line, e.g. a refusal by
+ * the helper itself or nothing. */
+bool up_apply_fail_text(const char *err, char *out, size_t len);
+
 #endif

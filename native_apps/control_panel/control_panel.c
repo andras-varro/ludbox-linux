@@ -62,6 +62,8 @@
 #include <linux/input.h>
 #include <poll.h>
 #include "cp_page_name.h"
+#include "../common/priv_ui.h"
+#include "../common/priv_client.h"
 
 /* SCREEN_W / SCREEN_H removed — use screen_base_width / screen_base_height
    runtime globals (from framebuffer.h) or fb->width / fb->height instead. */
@@ -751,6 +753,12 @@ static GamepadManager g_pad;
 static InputState     g_pad_in;
 
 GamepadManager *cp_gamepad(void) { return &g_pad; }
+
+bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap) {
+    PrivState s = priv_call(g_fb, g_touch, &g_pad, argv, in, in_len, out, out_cap);
+    if (s != PRIV_OK && s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
+    return s == PRIV_OK;
+}
 static bool           focus_shown;       /* the ring is up */
 static int            focus_idx = -1;    /* into this frame's focusables */
 static UiRect         focus_rect;        /* where it was: re-pick, and the ring */
@@ -1591,6 +1599,7 @@ int main(int argc, char *argv[]) {
     memset(&state, 0, sizeof(state));
     g_state = &state;
     config_init(&state.cfg);
+    priv_client_register();
     config_load(&state.cfg);
 
     /* state.page is NULL: the home grid is the startup view. */

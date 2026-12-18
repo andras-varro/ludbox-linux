@@ -16,7 +16,7 @@
  */
 #include "cp_page.h"
 #include "cp_ui.h"
-#include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "sys_settings.h"
 #include "../common/common.h"
 #include "../common/hour12.h"
@@ -40,8 +40,6 @@ static uint32_t rtc_color = COLOR_WHITE;
 static uint32_t sampled_ms;
 
 #define LOCALTIME_PATH   "/etc/localtime"
-#define TIMEZONE_PATH    "/etc/timezone"
-#define ZONEINFO_DIR     "/usr/share/zoneinfo/"
 
 static char    zone_abbr[12];       /* "EDT", from strftime %Z */
 static int     tz_cur = -1;         /* list index of the zone in force, -1 = not listed */
@@ -320,47 +318,19 @@ static void system_page_draw(Framebuffer *fb) {
 
 /* ── Setting the clock ──────────────────────────────────────────────────── */
 
-/* Runs argv (no shell) with output discarded; true if it exited 0. */
-static bool run_cmd(char *const argv[]) {
-    return cp_exec(argv, NULL, NULL, 0, NULL, 0) == 0;
-}
 
-/* Repoint /etc/localtime and rewrite /etc/timezone, each through a temp name
- * and rename() so a reader never sees a half-written file; then tzset(). */
+/* The zone is set by the helper (it owns /etc/localtime and /etc/timezone); this page then re-reads it. */
 static void apply_zone(Config *cfg) {
     (void)cfg;
     const char *zn = sys_tz_name(tz_pending);
     if (!zn) { cp_status("ZONE INVALID, NOT SET", false); return; }
 
-    char zpath[96];
-    snprintf(zpath, sizeof(zpath), ZONEINFO_DIR "%s", zn);
-    if (access(zpath, R_OK) != 0) { cp_status("ZONE FILE MISSING", false); return; }
-
-    const char *ltmp = LOCALTIME_PATH ".new";
-    unlink(ltmp);
-    if (symlink(zpath, ltmp) != 0 || rename(ltmp, LOCALTIME_PATH) != 0) {
-        unlink(ltmp);
-        cp_status("ZONE SET FAILED", false);
-        return;
-    }
-    const char *ttmp = TIMEZONE_PATH ".new";
-    FILE *f = fopen(ttmp, "w");
-    bool ok = f != NULL;
-    if (f) {
-        ok = fprintf(f, "%s\n", zn) > 0;
-        ok = (fclose(f) == 0) && ok;
-    }
-    if (!ok || rename(ttmp, TIMEZONE_PATH) != 0) {
-        unlink(ttmp);
-        cp_status("ZONE SET, TIMEZONE FILE FAILED", false);
-    } else {
-        cp_status("TIMEZONE SET", true);
-        /* The Wi-Fi regulatory domain follows the zone; the script is a no-op with Wi-Fi off. */
-        if (access("/etc/init.d/wifi", X_OK) == 0) {
-            char *const wargv[] = { "/etc/init.d/wifi", "country", NULL };
-            (void)run_cmd(wargv);
-        }
-    }
+    const char *const zargv[] = { "timezone-set", zn, NULL };
+    if (!cp_priv(zargv, NULL, 0, NULL, 0)) return;
+    cp_status("TIMEZONE SET", true);
+    /* The Wi-Fi regulatory domain follows the zone; the verb is a no-op with Wi-Fi off. */
+    const char *const wargv[] = { "wifi-country", NULL };
+    (void)priv_run(wargv, NULL, 0, NULL, NULL, 0);
     unsetenv("TZ");
     tzset();
     read_zone();
@@ -373,11 +343,8 @@ static void apply_clock(Config *cfg) {
     char stamp[24];
     sys_dt_format(&pending, stamp, sizeof(stamp));
     if (!stamp[0]) { cp_status("DATE INVALID, NOT SET", false); return; }
-    char *const date_argv[] = { "date", "-s", stamp, NULL };
-    char *const hwc_argv[]  = { "hwclock", "-w", "-u", NULL };   /* RTC holds UTC (rcS UTC=yes) */
-    if (!run_cmd(date_argv))      { cp_status("DATE SET FAILED", false); return; }
-    if (!run_cmd(hwc_argv))       { cp_status("CLOCK SET, RTC WRITE FAILED", false); }
-    else                          cp_status("DATE AND RTC SET", true);
+    const char *const targv[] = { "time-set", stamp, NULL };   /* the helper sets the clock and writes the RTC (UTC) */
+    if (cp_priv(targv, NULL, 0, NULL, 0)) cp_status("DATE AND RTC SET", true);
     read_clock();
 }
 

@@ -233,6 +233,11 @@ void cp_status(const char *msg, bool ok);
  * on BACK), or the page is left (BACK or another view clears every message). */
 void cp_status_keep(const char *msg, bool ok);
 
+/* Runs one privileged-helper verb (words in argv, NULL-terminated; stdin data and stdout capture optional),
+ * asking for the admin password on the keyboard when it is needed.  On any failure it posts the reason with
+ * cp_status() (nothing for a cancel) and returns false; true = exit 0. */
+bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap);
+
 /* Asks before doing something: the panel's one confirmation dialog, ok_text
  * and CANCEL side by side, drawn
  * over the whole screen.  While it is up it takes all input — the title bar's

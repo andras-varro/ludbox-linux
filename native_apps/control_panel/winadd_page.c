@@ -12,6 +12,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "winadd_logic.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
@@ -123,8 +124,8 @@ static void read_dir(const char *path) {
 }
 
 static void scan_roots(void) {
-    char *argv[] = { (char *)STORAGE_CLI, (char *)"mount", NULL };
-    (void)cp_exec(argv, NULL, NULL, 0, NULL, 0);          /* best effort: mounts the sticks */
+    const char *const argv[] = { "usb-mount", NULL };
+    (void)priv_run(argv, NULL, 0, NULL, NULL, 0);          /* best effort: mounts the sticks */
     n_roots = 0;
     snprintf(roots[0], sizeof roots[0], "%.400s/root/root/.wine/drive_c", lab);
     snprintf(root_labels[0], sizeof root_labels[0], "C: drive");

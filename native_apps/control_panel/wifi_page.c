@@ -15,7 +15,7 @@
  */
 #include "cp_page.h"
 #include "cp_ui.h"
-#include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "wifi_ctl.h"
 #include "wifi_logic.h"
 #include "../common/common.h"
@@ -32,7 +32,6 @@
 #define WIFI_CTRL_DIR   "/var/run/wpa_supplicant"
 #define WIFI_DHCP_PID   "/var/run/udhcpc-%s.pid"   /* written by the wifi init script */
 #define WIFI_SYS_NET    "/sys/class/net"
-#define WIFI_INIT       "/etc/init.d/wifi"
 #define WIFI_NETS_MAX   24
 #define WIFI_SCAN_MS    15000
 #define WIFI_CONNECT_MS 30000
@@ -386,8 +385,8 @@ static void wifi_reset_defaults(Config *cfg) {
     mark_on = topbar_net_enabled(cfg);
     mark_tg.state = mark_on;
     if (wifi_on) {
-        char *const argv[] = { WIFI_INIT, "stop", NULL };
-        cp_exec(argv, NULL, NULL, 0, NULL, 0);
+        const char *const argv[] = { "wifi-down", NULL };
+        (void)priv_run(argv, NULL, 0, NULL, NULL, 0);
     }
     wifi_on = false;
     close_ctl();
@@ -486,9 +485,9 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
         pending_sw = 0;
         config_set(cfg, "wifi", on ? "on" : "off");
         if (config_save(cfg) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
-        char *const argv[] = { WIFI_INIT, on ? "start" : "stop", NULL };
+        const char *const argv[] = { on ? "wifi-up" : "wifi-down", NULL };
         if (!on) close_ctl();
-        if (cp_exec(argv, NULL, NULL, 0, NULL, 0) != 0) cp_status("WI-FI SERVICE FAILED", false);
+        (void)cp_priv(argv, NULL, 0, NULL, 0);
         retry_ms = now + WIFI_RETRY_MS;
         return CP_PAGE_REDRAW;
     }
