@@ -32,6 +32,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "backup_parse.h"
 #include "../common/common.h"
 #include "../common/list_view.h"
@@ -215,10 +216,11 @@ static void find_stick(void) {
         snprintf(stick_note, sizeof stick_note, "NO USB SUPPORT ON THIS SYSTEM");
         return;
     }
-    char *const argv[] = { (char *)STORAGE, "mount", NULL };
+    const char *const argv[] = { "usb-mount", NULL };
     char err[64];
     out_buf[0] = '\0';
-    if (cp_exec(argv, NULL, out_buf, sizeof out_buf, err, sizeof err) < 0) return;
+    (void)err;
+    if (priv_run(argv, NULL, 0, NULL, out_buf, sizeof out_buf) < 0) return;
     for (char *l = out_buf; l && *l; ) {
         char *nl = strchr(l, '\n');
         if (nl) *nl = '\0';
@@ -614,8 +616,8 @@ static void confirmed_import(Config *cfg) { (void)cfg; queue(OP_IMPORT, "IMPORTI
 
 static void confirmed_reboot(Config *cfg) {
     (void)cfg;
-    char *const argv[] = { "reboot", NULL };
-    if (cp_exec(argv, NULL, NULL, 0, NULL, 0) != 0) cp_status("REBOOT FAILED", false);
+    const char *const argv[] = { "power", "reboot", NULL };
+    (void)cp_priv(argv, NULL, 0, NULL, 0);
 }
 
 /* ── Input ──────────────────────────────────────────────────────────────── */

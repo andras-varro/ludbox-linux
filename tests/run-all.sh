@@ -305,6 +305,7 @@ CTEST_ROWS=(
     "status_line_test|-I.|common/status_line.c control_panel/cpu_load.c"
     "arca_rescue_test|-I arca_rescue|arca_rescue/rescue_core.c"
     "arca_priv_test|-I arca_priv -I common -DARCA_PRIV_TESTING|arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c common/priv_client.c"
+    "priv_ui_test|-I. -Icommon|common/priv_ui.c common/priv_client.c"
     "update_trial_test|-I.|common/update_trial.c"
     "update_keep_test|-I.|common/update_trial.c"
     "board_test|-I common|common/board.c"

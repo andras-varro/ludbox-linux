@@ -51,8 +51,13 @@ static bool          pw_queued;
 static int           note_y, addr_y, pw_y, vx;
 
 static int run_init(const char *verb) {
-    char *const argv[] = { MIRROR_INIT, (char *)verb, NULL };
-    return cp_exec(argv, NULL, NULL, 0, NULL, 0);
+    if (strcmp(verb, "status") == 0) {          /* read-only: the init script runs as the user */
+        char *const sargv[] = { MIRROR_INIT, (char *)verb, NULL };
+        return cp_exec(sargv, NULL, NULL, 0, NULL, 0);
+    }
+    const char *word = strcmp(verb, "start") == 0 ? "on" : strcmp(verb, "stop") == 0 ? "off" : "restart";
+    const char *const argv[] = { "mirror-enable", word, NULL };
+    return cp_priv(argv, NULL, 0, NULL, 0) ? 0 : 1;
 }
 
 static void read_address(void) {
@@ -224,25 +229,10 @@ static CpPageResult mirror_input(Config *cfg, int tx, int ty, bool touching, uin
     return dirty ? CP_PAGE_REDRAW : CP_PAGE_IDLE;
 }
 
-/* Temp file in the same directory, fsync, rename: a reader never sees a half-written password. */
+/* The helper writes the file (root-owned dir); the password travels on stdin, never argv. */
 static bool write_password(const char *pw) {
-    char tmp[sizeof MIRROR_PW_FILE + 8], line[MIRROR_PW_MAX + 2];
-    snprintf(tmp, sizeof tmp, "%s.new", MIRROR_PW_FILE);
-    int n = snprintf(line, sizeof line, "%s\n", pw);
-    unlink(tmp);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0) {
-        wipe(line, sizeof line);
-        return false;
-    }
-    bool ok = write(fd, line, (size_t)n) == n && fchmod(fd, 0600) == 0 && fsync(fd) == 0;
-    ok = close(fd) == 0 && ok;
-    ok = ok && rename(tmp, MIRROR_PW_FILE) == 0;
-    if (!ok) {
-        unlink(tmp);
-    }
-    wipe(line, sizeof line);
-    return ok;
+    const char *const argv[] = { "mirror-password", NULL };
+    return cp_priv(argv, pw, strlen(pw), NULL, 0);
 }
 
 static void run_password(Framebuffer *fb, TouchInput *touch) {

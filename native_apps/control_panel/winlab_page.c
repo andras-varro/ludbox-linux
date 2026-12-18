@@ -19,6 +19,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "winlab_parse.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
@@ -33,7 +34,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define UPDATE_CLI "/usr/sbin/arca-update"
 #define WINLAB_CLI "/usr/sbin/arca-winlab"
 #define JOB_OUT    "/tmp/winlab-job.txt"
 #define POLL_MS    1000
@@ -91,9 +91,9 @@ static bool probed, probe_ok = true;
 
 static bool read_status(WlStatus *out) {
     char text[768];
-    char *argv[] = { (char *)UPDATE_CLI, (char *)"component", (char *)"status", (char *)"winlab", NULL };
+    const char *const argv[] = { "wine-status", NULL };
     text[0] = '\0';
-    if (cp_exec(argv, NULL, text, sizeof text, NULL, 0) != 0) { wl_parse_status(NULL, out); return false; }
+    if (priv_run(argv, NULL, 0, NULL, text, sizeof text) != 0) { wl_parse_status(NULL, out); return false; }
     return wl_parse_status(text, out);
 }
 
@@ -584,14 +584,13 @@ static void winlab_draw(Framebuffer *fb) {
 
 /* ---- actions ---- */
 static void start_action(const char *verb) {
-    char *argv[8] = { (char *)UPDATE_CLI, (char *)"component", (char *)"start", (char *)verb, (char *)"winlab", NULL };
+    const char *argv[4] = { strcmp(verb, "install") == 0 ? "wine-install" : strcmp(verb, "remove") == 0 ? "wine-uninstall" : "wine-reset", NULL, NULL, NULL };
     stick_dir[0] = '\0';
     if (strcmp(verb, "install") == 0) {      /* a stick that holds the signed asset beats the network */
         each_usb_root(find_asset);
-        if (stick_dir[0]) { argv[5] = (char *)"--from"; argv[6] = stick_dir; argv[7] = NULL; }
+        if (stick_dir[0]) { argv[1] = "--from"; argv[2] = stick_dir; }
     }
-    int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
-    if (rc != 0) cp_status(rc == 4 ? "ALREADY RUNNING" : "COULD NOT START", false);
+    if (!cp_priv(argv, NULL, 0, NULL, 0)) { poll_now = true; return; }
     poll_now = true;
 }
 
@@ -640,8 +639,8 @@ static CpPageResult winlab_input(Config *cfg, int tx, int ty, bool touching, uin
         /* Under the modal only CANCEL takes input; the page's buttons and list sleep. */
         prev_touch = touching;
         if (cancel_run) {            /* CANCELLING is on screen now: ask the CLI (it may block a few s) */
-            char *argv[] = { (char *)UPDATE_CLI, (char *)"component", (char *)"cancel", (char *)"winlab", NULL };
-            int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
+            const char *const argv[] = { "wine-cancel", NULL };
+            int rc = priv_run(argv, NULL, 0, NULL, NULL, 0);
             cancel_run = false;
             poll_status(now);
             if (rc != 0 && st.state == WL_DOWNLOADING) cancelling = false;   /* it did not stop: allow another try */

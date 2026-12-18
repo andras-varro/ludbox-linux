@@ -10,6 +10,9 @@ int priv_run(const char *const argv[], const void *in, size_t in_len, const char
 /* Like priv_run, but the helper gets in_fd as stdin and out_fd as stdout (either -1 = /dev/null), so a stream of
  * any size passes without being held in memory.  The fds stay open and owned by the caller.  Returns 0..3 or -1. */
 int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *password);
+/* The helper's stderr text from the last priv_run (one short line, "" when none): how a caller tells "no admin
+ * password set" and "locked" from "wrong password", which all exit 2. */
+const char *priv_client_last_error(void);
 /* Makes config_set_system_writer() run `setting-set key value` through priv_run.  Safe to call twice. */
 void priv_client_register(void);
 /* Test seam: another helper path (host tests only). */

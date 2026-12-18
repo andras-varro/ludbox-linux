@@ -1,7 +1,7 @@
 /* update_page.c — control_panel's Update page: check for and install a new image.
  *
  * Drives device-files/arca-update (the CLI, installed by provision): `check`
- * runs in a forked child that cp_exec()s it, its output read back through a
+ * runs in a forked child that runs it through the privileged helper, its output read back through a
  * non-blocking pipe, so the render loop never waits on the network; `start`
  * returns at once and the run continues detached; `status` (a file read, fast)
  * is polled about once a second while a check or a run is active, never every
@@ -11,7 +11,7 @@
  */
 #include "cp_page.h"
 #include "cp_ui.h"
-#include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "update_parse.h"
 #include "../common/board.h"
 #include "../common/common.h"
@@ -25,7 +25,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define UPDATE_CLI  "/usr/sbin/arca-update"
 #define POLL_MS     1000
 #define BTN_H       56
 
@@ -120,11 +119,11 @@ static bool update_back(void) {
 
 static void poll_status(uint32_t now) {
     char out[512];
-    char *argv[] = { (char *)UPDATE_CLI, (char *)"status", NULL };
+    const char *const argv[] = { "update", "status", NULL };
     last_poll = now;
     poll_now = false;
     out[0] = '\0';
-    if (cp_exec(argv, NULL, out, sizeof out, NULL, 0) < 0) return;
+    if (priv_run(argv, NULL, 0, NULL, out, sizeof out) < 0) return;
     UpStatus n;
     if (up_parse_status(out, &n)) {
         st = n;
@@ -241,24 +240,16 @@ static UpPreflight pf;
 static bool        noroll;     /* the operator chose a final update, no rollback copy */
 
 static void start_run(void) {
-    char *argv[6];
+    /* Installing is an admin verb: cp_priv() asks for the password.  The boot-loader answer is "none"
+     * here (keep then follows the plain path); the page does not ask the question yet. */
+    const char *argv[6];
     int n = 0;
-    char err[160];
-    argv[n++] = (char *)UPDATE_CLI;
-    argv[n++] = (char *)"start";
-    argv[n++] = (char *)"--backup-done";
-    if (noroll) argv[n++] = (char *)"--no-rollback";
+    argv[n++] = "update";
+    argv[n++] = "apply";
+    argv[n++] = "none";
+    if (noroll) argv[n++] = "--no-rollback";
     argv[n] = NULL;
-    err[0] = '\0';
-    int rc = cp_exec(argv, NULL, NULL, 0, err, sizeof err);
-    if (rc == 13 || (rc != 0 && rc != 4 && err[0])) {
-        /* the CLI's own line ("Free up N MB storage to update", ...), as it is */
-        char *e = err + strcspn(err, "\r\n");
-        *e = '\0';
-        const char *m = strncmp(err, "arca-update: ", 13) == 0 ? err + 13 : err;
-        cp_status_keep(m[0] ? m : "NOT ENOUGH STORAGE TO UPDATE", false);
-    } else if (rc == 4) cp_status("ALREADY RUNNING", false);
-    else if (rc != 0) cp_status("COULD NOT START UPDATE", false);
+    if (!cp_priv(argv, NULL, 0, NULL, 0)) { poll_now = true; return; }
     poll_now = true;
 }
 
@@ -319,10 +310,10 @@ static void spawn_cli(const char *verb, bool pre) {
     if (pid < 0) { close(p[0]); close(p[1]); cp_status("CHECK FAILED TO START", false); return; }
     if (pid == 0) {
         char out[384];
-        char *argv[] = { (char *)UPDATE_CLI, (char *)verb, NULL };
+        const char *const argv[] = { "update", verb, NULL };
         close(p[0]);
         out[0] = '\0';
-        int rc = cp_exec(argv, NULL, out, sizeof out, NULL, 0);
+        int rc = priv_run(argv, NULL, 0, NULL, out, sizeof out);
         if (rc == 0) { ssize_t r = write(p[1], out, strlen(out)); (void)r; }
         _exit(rc == 0 ? 0 : 1);
     }
@@ -394,8 +385,8 @@ static CpPageResult update_input(Config *cfg, int tx, int ty, bool touching, uin
     if (modal_state()) {
         /* Under the modal only CANCEL takes input; the page's buttons sleep. */
         if (cancel_run) {            /* CANCELLING is on screen now: ask the CLI (it may block a few s) */
-            char *argv[] = { (char *)UPDATE_CLI, (char *)"cancel", NULL };
-            int rc = cp_exec(argv, NULL, NULL, 0, NULL, 0);
+            const char *const argv[] = { "update", "cancel", NULL };
+            int rc = priv_run(argv, NULL, 0, NULL, NULL, 0);
             cancel_run = false;
             poll_status(now);
             if (rc != 0 && st.state == UP_DOWNLOADING) cancelling = false;   /* it did not stop: allow another try */
