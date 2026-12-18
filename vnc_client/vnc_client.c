@@ -37,6 +37,7 @@
 #include "../native_apps/common/touch_input.h"
 #include "../native_apps/common/hardware.h"
 #include "../native_apps/common/logger.h"
+#include "../native_apps/common/arca_user.h"
 #include "../native_apps/common/product.h"
 
 static Logger g_logger;
@@ -1072,14 +1073,23 @@ int main(int argc, char *argv[]) {
     g_config.content_full   = VNC_DEFAULT_CONTENT_FULL;
 
     /* 2. Config file overrides */
-    const char *config_path = VNC_CONFIG_FILE;
+    char default_buf[256];
+    snprintf(default_buf, sizeof default_buf, "%s", VNC_CONFIG_FILE);
+    const char *default_path = default_buf;
+    const char *config_path = default_path;
     for (int i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "--config") == 0) {
             config_path = argv[i + 1];
             break;
         }
     }
-    load_config_file(&g_config, config_path);
+    char read_path[256];   /* the new path, else the file saved before the user model; every save goes to config_path */
+    snprintf(read_path, sizeof read_path, "%s", config_path);
+    if (config_path == default_path) {
+        arca_mkdirs(arca_config_path(""));
+        arca_pick_readable(read_path, sizeof read_path, config_path, VNC_CONFIG_OLD_FILE);
+    }
+    load_config_file(&g_config, read_path);
     g_config_path = config_path;
 
     /* Publish the content-area choice to the renderer.  Only the remote

@@ -49,6 +49,7 @@ void jv_core_init(JvCore *c, const char *conf_path, const char *reuse_path, cons
 {
     memset(c, 0, sizeof *c);
     copy(c->conf_path, sizeof c->conf_path, conf_path);
+    copy(c->read_path, sizeof c->read_path, conf_path);
     copy(c->reuse_path, sizeof c->reuse_path, reuse_path);
     copy(c->id_suffix, sizeof c->id_suffix, id_suffix);
     jv_list_init(&c->lists[0], c->store_main, JV_CAP_LIST);
@@ -684,11 +685,13 @@ static void on_result(JvCore *c, const JfResult *r, JvCmds *out)
     }
 }
 
+void jv_core_set_read_path(JvCore *c, const char *path) { copy(c->read_path, sizeof c->read_path, path); }
+
 /* ── intents ───────────────────────────────────────────────────────────── */
 
 static void on_start(JvCore *c, JvCmds *out)
 {
-    jf_login_load(&c->login, c->conf_path, c->id_suffix);
+    jf_login_load(&c->login, c->read_path, c->id_suffix);
     JfLogin other;
     memset(&other, 0, sizeof other);
     if (c->reuse_path[0] && jf_login_load(&other, c->reuse_path, "") == 0 && other.server[0] && other.user[0]) {

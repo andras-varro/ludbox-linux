@@ -471,6 +471,9 @@ int main(int argc, char *argv[])
     char reuse_path[256];
     arca_pick_readable(reuse_path, sizeof reuse_path, JV_REUSE_LOGIN_PATH, JV_REUSE_LOGIN_OLD_PATH);
     jv_core_init(&core, JF_CONF_PATH, reuse_path, JV_DEVICE_ID_SUFFIX);
+    char login_path[256];   /* the login is read from the new path, else from where it was saved before the user model; saved to the new path only */
+    arca_pick_readable(login_path, sizeof login_path, JF_CONF_PATH, JF_CONF_OLD_PATH);
+    jv_core_set_read_path(&core, login_path);
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate keeps the core default */
