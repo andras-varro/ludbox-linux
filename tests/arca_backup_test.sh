@@ -404,7 +404,7 @@ mkunit() {
 }
 urun() { # urun <root> <direct 0|1> args...
   ur_r=$1; ur_d=$2; shift 2
-  PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$ur_r" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT="$ur_d" ARCA_BACKUP_PRIV="${PRIV_FAKE:-/nonexistent}" dash "$ENGINE" "$@" 2>&1
+  PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$ur_r" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT="$ur_d" dash "$ENGINE" "$@" 2>&1
 }
 # A legacy archive, as a unit before the user model wrote it: data under /home/root, one shared config
 LG="$W/legacy"
@@ -456,46 +456,85 @@ wifi=on
 something_new=7" "$(cat "$W/u1/etc/arca/system.conf")"
 check "the legacy config file itself is not written back" "no" "$([ -e "$W/u1/opt/games/arca_config.conf" ] && echo yes || echo no)"
 check "boot app and host name restored as system members" "ludfin oldhost" "$(cat "$W/u1/opt/arca/default-app") $(cat "$W/u1/etc/hostname")"
-# the same archive through the privilege helper: the user part is written here, the system part is a stream
-cat > "$W/fakepriv" <<PRIV
-#!/bin/sh
-[ "\$1" = restore-system ] || exit 1
-shift
-echo "\$*" > "$W/priv.args"
-cat > "$W/priv.stream"
-ARCA_ROOT="$W/u2" TMPDIR="$W/tmp" dash "$ENGINE" restore-system-stream "\$@" < "$W/priv.stream"
-PRIV
-chmod +x "$W/fakepriv"
+# the same archive as the user: the engine never runs the helper, it hands the system part back as tar files
+# (one per nine ids) in a directory the caller names, and the page runs the helper verb on each
 mkunit "$W/u2" /home/arca
 echo 'ssh_mode=off' > "$W/u2/etc/arca/system.conf"
-PRIV_FAKE="$W/fakepriv"
-check "legacy import as the user: items and reboot flag" "imported scores
+rm -rf "$W/so1"
+check "legacy import as the user: items, reboot flag, and the system tar handed back" "systemtar $W/so1/sys-1.tar settings hostname
+imported scores
 imported ludfin-queue
 imported settings
 imported hostname
-done reboot=yes" "$(urun "$W/u2" 0 import "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
-check "the helper got the verb arguments: the ids with a system part" "settings hostname" "$(cat "$W/priv.args")"
-check "user part written directly, system part through the helper" "77 oldhost ludfin" "$(cat "$W/u2/home/arca/data/snake.hig") $(cat "$W/u2/etc/hostname") $(cat "$W/u2/opt/arca/default-app")"
-check "system keys reached the system config through the stream" "ssh_mode=on
+done reboot=yes" "$(urun "$W/u2" 0 import --system-out "$W/so1" "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
+cat > "$W/applyst" <<'APPLY'
+#!/bin/sh
+# applyst <root> <tarfile> <id>...: what the helper does with one tar (restore-system-stream, as root)
+r=$1; t=$2; shift 2
+ARCA_ROOT="$r" TMPDIR="$W_TMP" dash "$W_ENGINE" restore-system-stream "$@" < "$t"
+APPLY
+chmod +x "$W/applyst"
+W_TMP="$W/tmp" W_ENGINE="$ENGINE" PATH="${SHIM:+$SHIM:}$PATH" "$W/applyst" "$W/u2" "$W/so1/sys-1.tar" settings hostname > /dev/null
+check "user part written directly, system part from the tar" "77 oldhost ludfin" "$(cat "$W/u2/home/arca/data/snake.hig") $(cat "$W/u2/etc/hostname") $(cat "$W/u2/opt/arca/default-app")"
+check "system keys reached the system config through the tar" "ssh_mode=on
 wifi=on
 something_new=7" "$(cat "$W/u2/etc/arca/system.conf")"
 check "no system key in the user config, no user key in the system config" "0
 0" "$(grep -c 'wifi\|ssh_mode' "$W/u2/home/arca/.config/arca/arca_config.conf"; grep -c 'rotation\|volume_step' "$W/u2/etc/arca/system.conf" | tr -d '\n')"
-check "the stream holds no member under the home" "0" "$(tar -tf "$W/priv.stream" | grep -c 'home/')"
+check "the tar holds no member under the home" "0" "$(tar -tf "$W/so1/sys-1.tar" | grep -c 'home/')"
 rm -rf "$W/u3"; mkunit "$W/u3" /home/arca
-PRIV_FAKE=""
-check "no helper: refused, and nothing is written" "error system settings need the admin helper, which is missing
-0" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" scores hostname; find "$W/u3/home" -type f | grep -c .)"
-PRIV_FAKE="$W/fakepriv"
-cat > "$W/failpriv" <<PRIV
-#!/bin/sh
-cat > /dev/null
-exit 2
-PRIV
-chmod +x "$W/failpriv"
-PRIV_FAKE="$W/failpriv"
-check "helper exit 2 (admin password) is reported" "error the admin password is needed for the system settings" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" hostname)"
-PRIV_FAKE=""
+check "no --system-out as the user: the system items are reported skipped, the user part is written" "system skipped hostname
+imported scores
+imported hostname
+done reboot=yes
+77" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" scores hostname; cat "$W/u3/home/arca/data/snake.hig")"
+# export as the user: ask which items have a system part, add the helper's tar as one nested member
+check "export-system-ids names the items with a system part" "system hostname" "$(mkunit "$W/u1" /home/arca; urun "$W/u1" 1 export-system-ids hostname scores)"
+mkunit "$W/u7" /home/arca
+mkdir -p "$W/u7/home/arca/data" "$W/st7" "$W/sx7/etc"
+echo 55 > "$W/u7/home/arca/data/snake.hig"; echo sysval > "$W/sx7/etc/hostname"
+tar -cf "$W/st7/sys-1.tar" -C "$W/sx7" etc
+chmod 000 "$W/u7/etc/hostname" 2> /dev/null
+check "export with --system-tars adds the nested member and reports nothing unreadable" "0" "$(urun "$W/u7" 0 export --system-tars "$W/st7" "$W/stick7" hostname scores | grep -c 'unreadable')"
+chmod 644 "$W/u7/etc/hostname"
+check "the archive carries the system part as one member" "1" "$(tar -tzf "$W/stick7"/ludbox-backup-*.tar.gz | grep -c '^tmp/ludbox-system.tar$')"
+check "the nested member is the helper's tar" "etc/hostname" "$(tar -xzOf "$W/stick7"/ludbox-backup-*.tar.gz tmp/ludbox-system.tar | tar -tf - | sed 's,^\./,,' | grep -v '/$\|^$')"
+check "no stage is left in the unit's tmp" "0" "$(find "$W/u7/tmp" -name 'ludbox-*' | grep -c .)"
+# restore of that archive: as the user the nested part comes back as a tar for the helper; as root it is written
+mkunit "$W/u8" /home/arca
+rm -rf "$W/so8"
+check "restore as the user hands the nested system part back" "systemtar $W/so8/sys-1.tar hostname
+imported scores
+imported hostname
+done reboot=yes" "$(urun "$W/u8" 0 import --system-out "$W/so8" "$W/stick7"/ludbox-backup-*.tar.gz scores hostname)"
+check "that tar holds the nested member and the user part is written" "etc/hostname 55" "$(tar -tf "$W/so8/sys-1.tar" | sed 's,^\./,,' | grep -v '/$\|^$') $(cat "$W/u8/home/arca/data/snake.hig")"
+mkunit "$W/u10" /home/arca
+urun "$W/u10" 1 import "$W/stick7"/ludbox-backup-*.tar.gz hostname > /dev/null
+check "restore as root writes the nested system part" "sysval" "$(cat "$W/u10/etc/hostname")"
+# a link in the system part is refused when it is added, and again when an archive that carries one is restored
+mkdir -p "$W/sx11/etc" "$W/st11"
+ln -s /etc/passwd "$W/sx11/etc/hostname"
+tar -cf "$W/st11/sys-1.tar" -C "$W/sx11" etc
+mkunit "$W/u11" /home/arca
+check "export refuses a link in a system tar" "error unsafe member etc/hostname" "$(urun "$W/u11" 0 export --system-tars "$W/st11" "$W/stick11" hostname)"
+mkdir -p "$W/ev/tmp"
+tar -xzOf "$W/stick7"/ludbox-backup-*.tar.gz tmp/ludbox-backup.info > "$W/ev/tmp/ludbox-backup.info"
+cp "$W/st11/sys-1.tar" "$W/ev/tmp/ludbox-system.tar"
+mkdir -p "$W/stick12"
+(cd "$W/ev" && tar -cf - tmp/ludbox-backup.info tmp/ludbox-system.tar | gzip -c > "$W/stick12/ludbox-backup-evil-1.tar.gz")
+mkunit "$W/u12" /home/arca
+check "restore refuses a link in the nested tar and writes nothing" "error unsafe member etc/hostname
+newhost" "$(urun "$W/u12" 1 import "$W/stick12"/ludbox-backup-evil-1.tar.gz hostname; cat "$W/u12/etc/hostname")"
+# more than nine system items go back as several tars
+mkunit "$W/u13" /home/arca
+for n in 1 2 3 4 5 6 7 8 9 10 11; do printf "name=X\npaths=etc/x%s\nunit=yes\n" "$n" > "$W/u13/opt/arca/backup.d/x$n.item"; done
+check "export-system-ids lists every item with a system part" "11" "$(urun "$W/u13" 1 export-system-ids x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 | grep -c '^system ')"
+for n in 1 2 3 4 5 6 7 8 9 10 11; do echo "v$n" > "$W/u13/etc/x$n"; done
+urun "$W/u13" 1 export "$W/stick13" x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 > /dev/null
+mkunit "$W/u14" /home/arca
+cp "$W/u13"/opt/arca/backup.d/x*.item "$W/u14/opt/arca/backup.d/"
+check "eleven system items come back as a tar of nine ids and a tar of two" "systemtar $W/so14/sys-1.tar x1 x2 x3 x4 x5 x6 x7 x8 x9
+systemtar $W/so14/sys-2.tar x10 x11" "$(urun "$W/u14" 0 import --system-out "$W/so14" "$W/stick13"/ludbox-backup-*.tar.gz x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 | grep '^systemtar')"
 # a unit without the default user behaves as before: root's home, same names
 mkunit "$W/u4"
 check "no default user: legacy data stays under /home/root" "77" "$(urun "$W/u4" 1 import "$W/legacy.tar.gz" scores > /dev/null; cat "$W/u4/home/root/data/snake.hig")"
