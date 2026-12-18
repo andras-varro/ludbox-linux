@@ -369,6 +369,42 @@ int main(void) {
       in_len_override = n - 1;
       CHECK(call(NULL, pl, 0, "restore-system settings") == 0, "stream of exactly 64 MB accepted");
       in_len_override = 0; free(pl); }
+    /* --- first boot: root locked, no admin-mode, no first-boot-done --- */
+    {
+        char *shsave = strdup(get("/etc/shadow")), lk[600], fld[200];
+        snprintf(lk, sizeof lk, "daemon:*:1:1\nroot:!:19000:0:99999:7:::\narca:!:19000:0:99999:7:::\nwine:!:1\n");
+        refused("users-status extra", "users-status takes no words");
+        cls("users-status", PRIV_OPEN, "users-status is open");
+        unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
+        put("/etc/shadow", lk, 0640);
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes\n") == 0, "users-status on a fresh image");
+        CHECK(call(NULL, NULL, 0, "setting-set wifi on") == 2, "first boot: other admin verbs still need auth");
+        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 2, "first boot: users-passwd user still needs auth");
+        CHECK(call(NULL, NULL, 0, "mirror-enable on") == 2, "first boot: debug verbs still need auth");
+        CHECK(call("a\nb\n", NULL, 0, "users-passwd root") == 1 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "first boot: mismatched pair changes nothing, state kept");
+        put("/etc/arca/admin-mode", "", 0644);
+        CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode-set off refused while root is locked");
+        unlink(P("/etc/arca/admin-mode"));
+        CHECK(call("fb1\nfb1\n", NULL, 0, "users-passwd root") == 0 && shadow_field(get("/etc/shadow"), "root", fld, sizeof fld) == 0 && sha512crypt_verify("fb1", fld), "first boot: root password set without auth");
+        CHECK(access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: marker written");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=set user=locked admin=off firstboot=no\n") == 0, "users-status after the choice");
+        CHECK(call("zz\nzz\n", NULL, 0, "users-passwd root") == 2, "after first boot users-passwd root needs the password again");
+        CHECK(call("fb1\nzz\nzz\n", NULL, 0, "users-passwd root") == 0, "with the current password it works");
+        /* second choice: user is admin */
+        unlink(P("/etc/arca/first-boot-done")); put("/etc/shadow", lk, 0640);
+        CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 0 && access(P("/etc/arca/admin-mode"), F_OK) == 0 && access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: admin-mode-set on without auth, marker written");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=on firstboot=no\n") == 0, "users-status with admin-mode");
+        CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode stays on while root is locked");
+        /* never re-entered */
+        unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));
+        CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "marker present: no unauthenticated admin-mode-set on");
+        CHECK(call("q\nq\n", NULL, 0, "users-passwd root") == 2, "marker present: no unauthenticated users-passwd root");
+        /* off works once root has a password */
+        put("/etc/shadow", shsave, 0640); put("/etc/arca/admin-mode", "", 0644);
+        CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 0 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "admin-mode-set off works when root has a password");
+        put("/etc/arca/admin-mode", "", 0644);
+        free(shsave);
+    }
     /* --- the client: a password goes to fd 3, never argv --- */
     char fake[512], argvdump[512];
     snprintf(fake, sizeof fake, "%s/fakehelper", root);

@@ -257,6 +257,38 @@ static int users_passwd(const char *who, const char *lines, int nlines) {
     return 0;
 }
 
+/* --- first boot and users-status ---------------------------------------------------------------
+ * A fresh image has root locked and no admin-mode, so every admin verb would refuse and the owner
+ * could never choose how the unit is administered.  That state (and no first-boot-done marker) is
+ * the one in which setting root's password or turning admin-mode on needs no authentication; either
+ * writes the marker, so the state is never re-entered, and nothing in the helper locks root again. */
+static int account_state(const char *user) {   /* 1 = a password hash, 0 = locked or empty, -1 = no shadow or no such account */
+    static char sh[16384];
+    char field[400];
+    if (read_all(rp("/etc/shadow"), sh, sizeof sh) < 0 || shadow_field(sh, user, field, sizeof field) != 0) return -1;
+    return !(field[0] == '\0' || field[0] == '!' || field[0] == '*');
+}
+
+static int first_boot_done(void) {
+    struct stat st;
+    return lstat(rp("/etc/arca/first-boot-done"), &st) == 0;
+}
+
+static int first_boot_state(void) {
+    return account_state("root") == 0 && !admin_mode() && !first_boot_done();
+}
+
+static void first_boot_mark(void) {
+    int fd = open(rp("/etc/arca/first-boot-done"), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd >= 0) close(fd);
+}
+
+static int users_status(void) {
+    printf("root=%s user=%s admin=%s firstboot=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
+           admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no");
+    return fflush(stdout) == 0 ? 0 : 3;
+}
+
 static int wifi_ctl(const char *iface, char *cmd, size_t len) {
     while (len && (cmd[len - 1] == '\n' || cmd[len - 1] == '\r')) len--;
     cmd[len] = '\0';
@@ -618,7 +650,8 @@ int main(int argc, char *argv[]) {
         pwbuf[pwlen] = '\0';
         /* users-passwd: [current\n]new\nnew\n; every other verb: current\n */
         int has_current = plan.kind == PRIV_USERS_PASSWD ? nlines >= 3 : nlines >= 1;
-        if (!admin_mode()) {
+        int fb_open = first_boot_state() && ((plan.kind == PRIV_USERS_PASSWD && strcmp(plan.a[0], "root") == 0) || (plan.kind == PRIV_ADMIN_MODE_SET && strcmp(plan.a[0], "on") == 0));
+        if (!admin_mode() && !fb_open) {
             char cur[SHA512CRYPT_MAX_PW + 2] = "";
             if (has_current) { snprintf(cur, sizeof cur, "%.*s", (int)strcspn(pwbuf, "\n"), pwbuf); }
             if (authenticate(has_current ? cur : NULL) != 0) return done(2, "auth");
@@ -633,11 +666,14 @@ int main(int argc, char *argv[]) {
         if (fd >= 0) close(fd);
         return done(rc, rc ? "failed" : "ok");
     }
+    case PRIV_USERS_STATUS: rc = users_status(); return done(rc, rc ? "failed" : "ok");
     case PRIV_SETTING_SET: rc = setting_set(plan.a[0], plan.a[1]); return done(rc, rc ? "failed" : "ok");
     case PRIV_USERS_PASSWD: {
         int nlines = 0;
         for (size_t i = 0; i < pwlen; i++) if (pwbuf[i] == '\n') nlines++;
+        int fb_choice = strcmp(plan.a[0], "root") == 0 && first_boot_state();
         rc = users_passwd(plan.a[0], pwbuf, nlines);
+        if (rc == 0 && fb_choice) first_boot_mark();
         return done(rc, rc ? "failed" : "ok");
     }
     case PRIV_WIFI_CTL: rc = wifi_ctl(plan.a[0], frame, flen); return done(rc, rc ? "failed" : "ok");
@@ -655,7 +691,16 @@ int main(int argc, char *argv[]) {
     }
     case PRIV_ADMIN_MODE_SET: {
         const char *f = rp("/etc/arca/admin-mode");
-        if (strcmp(plan.a[0], "on") == 0) { int fd = open(f, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644); rc = fd < 0 ? 3 : 0; if (fd >= 0) close(fd); }
+        if (strcmp(plan.a[0], "on") == 0) {
+            int fb_choice = first_boot_state();
+            int fd = open(f, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+            rc = fd < 0 ? 3 : 0;
+            if (fd >= 0) close(fd);
+            if (rc == 0 && fb_choice) first_boot_mark();
+        } else if (account_state("root") != 1) {   /* switching it off would leave nobody able to administer the unit */
+            fprintf(stderr, "arca_priv: set an admin password first\n");
+            return done(1, "refused");
+        }
         else rc = unlink(f) == 0 || errno == ENOENT ? 0 : 3;
         return done(rc, rc ? "failed" : "ok");
     }

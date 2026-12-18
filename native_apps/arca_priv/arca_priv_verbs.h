@@ -41,7 +41,8 @@ typedef enum {
     PRIV_BOOT_TARGET_SET,  /* a[0]=stem, checked against /opt/arca/apps/<stem>.app by the helper */
     PRIV_RESTORE_SYSTEM,   /* argv = arca-backup restore-system-stream <ids...>; the caller's stdin is relayed to it, capped at PRIV_STREAM_CAP */
     PRIV_BACKUP_SYSTEM,    /* argv = arca-backup export-system-stream <ids...>; its stdout (a tar) is the caller's stdout */
-    PRIV_MIRROR_PASSWORD   /* stdin = the password, one line, at most 64 characters */
+    PRIV_MIRROR_PASSWORD,  /* stdin = the password, one line, at most 64 characters */
+    PRIV_USERS_STATUS      /* prints one line: root, user, admin mode and first-boot state; no hashes */
 } PrivKind;
 
 typedef struct {

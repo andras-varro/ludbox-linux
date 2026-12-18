@@ -60,6 +60,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <time.h>
+#include "../common/priv_client.h"
 
 /* ── Limits ─────────────────────────────────────────────────────────────── */
 
@@ -818,7 +819,7 @@ static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touc
         return;
     }
     const char *const extra[] = { page, NULL };
-    app.privileged = true;   /* the helper starts it as root; the page word goes through its allow-list */
+    app.privileged = false;   /* the Control Panel runs as the user; its root steps go through helper verbs */
     launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
@@ -1062,7 +1063,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             LOG_WARN(&l->logger, "Apps page not runnable: %s", cp.exec_path);
         } else {
             const char *const extra[] = { "apps", "--grid", apps_dir, grid_list, NULL };
-            cp.privileged = true;   /* as for a mark; the helper accepts only the two known grids */
+            cp.privileged = false;   /* as for a mark: the Control Panel runs as the user */
             launch_app(l, &cp, "control_panel", extra, fb_dev, touch_dev);
         }
     } else {
@@ -1204,6 +1205,24 @@ static void handle_move_mode(Launcher *l, const TouchState *ts, uint32_t now) {
 /* Graceful SIGTERM handling for clean shutdown from init script */
 static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
 
+/* A fresh image has no administrator chosen yet: the helper says so (users-status), and the Control Panel's Users
+ * page asks.  Without the helper, or when it answers anything else, nothing is shown. */
+static void first_boot_check(Launcher *l, const char *fb_dev, const char *touch_dev) {
+    char out[160] = "";
+    const char *const av[] = { "users-status", NULL };
+    if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !strstr(out, "firstboot=yes")) return;
+    AppManifest app;
+    memset(&app, 0, sizeof app);
+    snprintf(app.name, sizeof app.name, "%s", "Users");
+    snprintf(app.exec_path, sizeof app.exec_path, "%s", "/opt/games/control_panel");
+    app.args = ARG_FB_TOUCH;
+    struct stat st;
+    if (stat(app.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return;
+    const char *const extra[] = { "Users", NULL };
+    launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
+    l->needs_redraw = true;
+}
+
 int main(int argc, char *argv[]) {
     /* ⚠️ **stdout is a FILE at boot, so it is block-buffered and the receipt below
      * does not arrive.** `/etc/init.d/arca-app` redirects us into
@@ -1310,6 +1329,7 @@ int main(int argc, char *argv[]) {
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
     power_dialog_setup(false);
+    first_boot_check(&launcher, fb_dev, touch_dev);
 
     /* A rollback leaves one sentence for us: show it once, then delete it.  The
      * flag keeps it to once per process even if the unlink fails. */

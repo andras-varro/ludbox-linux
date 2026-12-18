@@ -1,0 +1,169 @@
+/* users_page.c - the Users page: who administers the unit and with which passwords.
+ *
+ * Reads the helper's open verb users-status and offers three things: set or change the admin (root)
+ * password, set or change the default user's password, and "user is admin" (admin-mode).  On a fresh
+ * image (firstboot=yes) the helper lets the first of "admin password" or "user is admin" through
+ * without a password; the page says so at the top, and the launcher opens it once at start.
+ * Passwords go to the helper on fd 3 only, typed on the masked on-screen keyboard (pad, keyboard and
+ * touch all work there), and every buffer is wiped after use. */
+#include "cp_page.h"
+#include "cp_ui.h"
+#include "../common/arca_user.h"
+#include "../common/common.h"
+#include "../common/keyboard.h"
+#include "../common/priv_client.h"
+#include "../common/priv_ui.h"
+
+#include <pwd.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#define PW_MAX 64
+#define BTN_H  48
+#define BTN_GAP 12
+
+typedef struct { bool valid, root_set, user_set, admin, firstboot; } UsersStatus;
+typedef enum { ACT_NONE, ACT_ROOT_PW, ACT_USER_PW } Action;
+
+static UsersStatus st;
+static Action queued;
+static char uname[40];                 /* the default user, upper case, for labels */
+static Button root_btn, user_btn, admin_btn;
+static int sec_y, info_y;
+
+static void wipe(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
+
+static bool has_word(const char *s, const char *w) { return strstr(s, w) != NULL; }
+
+/* Parses "root=set|locked user=... admin=on|off firstboot=yes|no"; valid only on a complete line. */
+static bool parse_status(const char *s, UsersStatus *o) {
+    memset(o, 0, sizeof *o);
+    if (!strstr(s, "root=") || !strstr(s, "user=") || !strstr(s, "admin=") || !strstr(s, "firstboot=")) return false;
+    o->valid = true;
+    o->root_set = has_word(s, "root=set");
+    o->user_set = has_word(s, "user=set");
+    o->admin = has_word(s, "admin=on");
+    o->firstboot = has_word(s, "firstboot=yes");
+    return true;
+}
+
+static void refresh_status(void) {
+    char out[160] = "";
+    const char *const av[] = { "users-status", NULL };
+    if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !parse_status(out, &st)) memset(&st, 0, sizeof st);
+}
+
+static void default_user_name(void) {
+    struct passwd *pw = getpwuid(getuid());
+    const char *n = pw ? pw->pw_name : arca_user_name();
+    size_t i = 0;
+    for (; n[i] && i < sizeof uname - 1; i++) uname[i] = (n[i] >= 'a' && n[i] <= 'z') ? (char)(n[i] - 32) : n[i];
+    uname[i] = '\0';
+}
+
+static void build_buttons(void) {
+    char t[64];
+    snprintf(t, sizeof t, "%s ADMIN PASSWORD", st.root_set ? "CHANGE" : "SET");
+    button_init_full(&root_btn, CONTENT_LEFT + 5, info_y + 130, CONTENT_WIDTH - 10, BTN_H, t, RGB(0, 90, 160), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    snprintf(t, sizeof t, "%s %s PASSWORD", st.user_set ? "CHANGE" : "SET", uname);
+    button_init_full(&user_btn, CONTENT_LEFT + 5, info_y + 130 + BTN_H + BTN_GAP, CONTENT_WIDTH - 10, BTN_H, t, RGB(0, 90, 160), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    snprintf(t, sizeof t, "%s IS ADMIN: %s", uname, st.admin ? "YES" : "NO");
+    button_init_full(&admin_btn, CONTENT_LEFT + 5, info_y + 130 + 2 * (BTN_H + BTN_GAP), CONTENT_WIDTH - 10, BTN_H, t, st.admin ? RGB(0, 120, 60) : RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    root_btn.disabled = user_btn.disabled = admin_btn.disabled = !st.valid;
+}
+
+static void users_load(const Config *cfg) { (void)cfg; default_user_name(); }
+static void users_layout(void) { sec_y = CONTENT_Y + CONTENT_TOP_GAP; info_y = sec_y + 28; build_buttons(); }
+static void users_enter(void) { refresh_status(); build_buttons(); }
+
+static void users_draw(Framebuffer *fb) {
+    draw_section_header(fb, sec_y, "USERS");
+    int y = info_y;
+    char l[96];
+    if (!st.valid) { fb_draw_text(fb, CONTENT_LEFT + 5, y, "PRIVILEGE HELPER MISSING", COLOR_ORANGE, 2); return; }
+    if (st.firstboot) {
+        fb_draw_text(fb, CONTENT_LEFT + 5, y, "CHOOSE HOW THIS UNIT IS ADMINISTERED:", COLOR_ORANGE, 2);
+        fb_draw_text(fb, CONTENT_LEFT + 5, y + 22, "SET AN ADMIN PASSWORD, OR LET THE USER", COLOR_ORANGE, 2);
+        fb_draw_text(fb, CONTENT_LEFT + 5, y + 44, "ADMINISTER (NO PASSWORD ASKED).", COLOR_ORANGE, 2);
+    }
+    snprintf(l, sizeof l, "ADMIN (ROOT) PASSWORD: %s", st.root_set ? "SET" : "NOT SET");
+    fb_draw_text(fb, CONTENT_LEFT + 5, y + 72, l, COLOR_LABEL, 2);
+    snprintf(l, sizeof l, "%s PASSWORD: %s", uname, st.user_set ? "SET" : "NOT SET");
+    fb_draw_text(fb, CONTENT_LEFT + 5, y + 94, l, COLOR_LABEL, 2);
+    button_draw(fb, &root_btn);
+    button_draw(fb, &user_btn);
+    button_draw(fb, &admin_btn);
+}
+
+static CpPageResult users_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
+    (void)cfg;
+    CpPageResult act = CP_PAGE_IDLE;
+    if (button_update(&root_btn, tx, ty, touching, now)) { queued = ACT_ROOT_PW; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&user_btn, tx, ty, touching, now)) { queued = ACT_USER_PW; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&admin_btn, tx, ty, touching, now)) {
+        const char *const av[] = { "admin-mode-set", st.admin ? "off" : "on", NULL };
+        if (cp_priv(av, NULL, 0, NULL, 0)) cp_status(st.admin ? "USER IS NO LONGER ADMIN" : "USER IS ADMIN", true);
+        refresh_status(); build_buttons();
+        act = CP_PAGE_REDRAW;
+    }
+    return act;
+}
+
+/* The new password twice on the masked keyboard; false = cancelled or different (status posted). */
+static bool ask_new(Framebuffer *fb, TouchInput *touch, char *a, char *b) {
+    GamepadManager *gm = cp_gamepad();
+    if (keyboard_enter_masked(fb, touch, gm, "NEW PASSWORD", a, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+    if (keyboard_enter_masked(fb, touch, gm, "REPEAT PASSWORD", b, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+    if (!*a || strcmp(a, b) != 0) { cp_status(*a ? "PASSWORDS DIFFER" : "PASSWORD IS EMPTY", false); return false; }
+    return true;
+}
+
+/* users-passwd <who>: without the current admin password first (first boot and admin-mode need none), and
+ * with it on the helper's say-so. */
+static void set_password(Framebuffer *fb, TouchInput *touch, const char *who) {
+    char a[PW_MAX + 2] = "", b[PW_MAX + 2] = "", cur[PW_MAX + 2] = "", buf[3 * PW_MAX + 8], out[64];
+    const char *const av[] = { "users-passwd", who, NULL };
+    if (ask_new(fb, touch, a, b)) {
+        snprintf(buf, sizeof buf, "%s\n%s\n", a, a);
+        PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
+        if (s == PRIV_AUTH) {
+            if (keyboard_enter_masked(fb, touch, cp_gamepad(), "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) s = PRIV_CANCEL;
+            else {
+                snprintf(buf, sizeof buf, "%s\n%s\n%s\n", cur, a, a);
+                s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
+                if (s == PRIV_AUTH) s = PRIV_BAD_PASSWORD;
+            }
+        }
+        if (s == PRIV_OK) cp_status("PASSWORD CHANGED", true);
+        else if (s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
+    }
+    wipe(a, sizeof a); wipe(b, sizeof b); wipe(cur, sizeof cur); wipe(buf, sizeof buf);
+}
+
+static void users_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
+    Action a = queued;
+    queued = ACT_NONE;
+    if (a == ACT_ROOT_PW) set_password(fb, touch, "root");
+    else if (a == ACT_USER_PW) set_password(fb, touch, "user");
+    refresh_status();
+    build_buttons();
+}
+
+static int users_focusables(UiRect *out, int max) {
+    int n = focus_add_button(out, 0, max, &root_btn);
+    n = focus_add_button(out, n, max, &user_btn);
+    return focus_add_button(out, n, max, &admin_btn);
+}
+
+const CpPage cp_users_page = {
+    .name           = "Users",
+    .icon           = NULL,
+    .load           = users_load,
+    .layout         = users_layout,
+    .enter          = users_enter,
+    .draw           = users_draw,
+    .input          = users_input,
+    .run_fullscreen = users_run_fullscreen,
+    .focusables     = users_focusables,
+};
