@@ -53,6 +53,7 @@
 #include <stdbool.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <linux/fb.h>
 #include <math.h>
@@ -131,6 +132,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_backup_page,
     &cp_log_page,
     &cp_info_page,
+    &cp_cpset_page,
 };
 #define HOME_PAGE_MAX ((int)(sizeof(all_home_pages) / sizeof(all_home_pages[0])))
 
@@ -431,6 +433,8 @@ static void draw_page_bar(Framebuffer *fb, AppState *state) {
  * leaving keep their side effects whether a home tile or BACK asked. */
 static bool cp_page_is_locked(const CpPage *p) { return p && p->locked && p->locked(); }
 
+static void home_recompose(AppState *state);
+
 static void set_view(AppState *state, const CpPage *page) {
     const CpPage *prev_page = state->page;
     /* A locked page (cp_page.h CpPage.locked) is not left, whoever asks. */
@@ -446,6 +450,7 @@ static void set_view(AppState *state, const CpPage *page) {
         state->status_hold_ms = 0;
     }
     state->page = page;
+    if (!page) home_recompose(state);   /* the home is shown again: pick up the lists and the view */
     bar.press = TB_NONE;
     bar_configure(page);
     /* BACK was last pressed on the page just left; home never updates this button, so a PRESSED
@@ -507,11 +512,153 @@ static bool handle_page_bar_input(AppState *state, int tx, int ty, bool touching
 /* ── Home grid ─────────────────────────────────────────────────────────────── */
 
 static IconGrid  home_grid;
-static uint32_t *home_icons[HOME_PAGE_MAX];
-static IconGridTouch home_touch;   /* the home grid's touch state */
+static uint32_t *home_icons[HOME_PAGE_MAX];   /* by home_pages[] index */
+
+/* The home's tiles: the shared tile set (hidden list, order list, view; the keep fallback is
+ * Control Panel Settings).  home_vis[v] = the home_pages[] index of visible tile v, so a tile maps
+ * back to its page by stem; home_pages[] itself stays unfiltered (argv and the top-bar marks reach
+ * a hidden page). */
 /* Home's selection and ring: the launcher's model (icon_grid_focus_frame).
  * Its `shown` mirrors focus_shown while home is the view. */
 static IconGridFocus home_focus = { -1, false, -1 };
+static TileSet  home_ts;
+static int      home_vis[HOME_PAGE_MAX];
+static int      home_vis_n;
+static GridView home_view = GRID_VIEW_NORMAL;
+
+/* Fills s (already tile_set_init-ed) with one tile per page of this board; the Control Panel
+ * Settings page lists the same set. */
+void cp_home_tiles(TileSet *s) {
+    const char *names[HOME_PAGE_MAX];
+    const char *icons[HOME_PAGE_MAX];
+    int keep = -1;
+    for (int i = 0; i < HOME_PAGE_COUNT; i++) {
+        names[i] = home_pages[i]->name;
+        icons[i] = home_pages[i]->icon;
+        if (home_pages[i] == &cp_cpset_page) keep = i;
+    }
+    tile_set_add_table(s, names, icons, HOME_PAGE_COUNT, keep, "/opt/arca/icons");
+}
+
+static void rebuild_ui(AppState *state);
+
+/* home_vis[] from the composed home_ts (visible tile v -> home_pages[] index). */
+static void home_map_vis(void) {
+    home_vis_n = 0;
+    for (int v = 0, nv = tile_set_visible_count(&home_ts); v < nv && home_vis_n < HOME_PAGE_MAX; v++) {
+        const Tile *t = &home_ts.t[tile_set_visible_at(&home_ts, v)];
+        for (int p = 0; p < HOME_PAGE_COUNT; p++) {
+            char stem[64];
+            if (tile_set_stem_of(home_pages[p]->name, stem, sizeof stem) && !strcmp(stem, t->stem)) {
+                home_vis[home_vis_n++] = p;
+                break;
+            }
+        }
+    }
+}
+
+/* Re-read the lists and the view; run whenever the home is shown again so a change made on the
+ * Control Panel Settings page shows at once.  Re-lays out the grid when the view changed. */
+static void home_recompose(AppState *state) {
+    tile_set_free(&home_ts);
+    tile_set_init(&home_ts, CP_TILES_LIST);
+    cp_home_tiles(&home_ts);
+    tile_set_compose(&home_ts);
+    home_map_vis();
+    GridView want = grid_view_load(CP_TILES_LIST);
+    if (want != home_view) {
+        home_view = want;
+        state->home_page = 0;
+        icon_grid_layout_view(&home_grid, g_fb, TOP_BAR_GRID_RESERVE, "control_panel home", home_view);
+    }
+    if (home_focus.sel >= home_vis_n) home_focus.sel = home_vis_n - 1;
+    int pages = icon_grid_pages(&home_grid, home_vis_n);
+    if (state->home_page >= pages) state->home_page = pages > 0 ? pages - 1 : 0;
+}
+static IconGridTouch home_touch;   /* the home grid's touch state */
+
+/* The tile menu and move mode of the home grid, the launcher's model (grid_menu.h, tile_set.h):
+ * a tile held GRID_HOLD_MS (finger or launch key) opens START / HIDE THIS / MOVE / TILES...; the
+ * lists live in CP_TILES_DIR, made on the first write. */
+static int       menu_tile = -1;   /* visible tile the menu was opened on */
+static TileAct   menu_act[6];
+static int       move_tile = -1;   /* move mode: the visible tile being moved, -1 when off */
+static GridKey   home_launch_key;
+static bool      menu_swallow;     /* the finger that held the tile is still down: it chooses nothing */
+static bool      outside_down;     /* a touch went down outside a close_outside dialog */
+
+static void home_menu_pick(Config *cfg, int choice) {
+    (void)cfg;
+    if (!g_state || choice < 0 || choice >= 6) return;
+    switch (menu_act[choice]) {
+    case TILE_ACT_START:
+        icon_grid_focus_land(&home_grid, &home_focus, &g_state->home_page, menu_tile);
+        set_view(g_state, home_pages[home_vis[menu_tile]]);
+        break;
+    case TILE_ACT_HIDE:
+        mkdir(CP_TILES_DIR, 0755);
+        if (tile_set_hide(&home_ts, tile_set_visible_at(&home_ts, menu_tile), true) != 0)
+            fprintf(stderr, "control_panel: could not write %s\n", CP_TILES_LIST);
+        home_recompose(g_state);
+        break;
+    case TILE_ACT_MOVE:
+        move_tile = menu_tile;
+        icon_grid_focus_land(&home_grid, &home_focus, &g_state->home_page, move_tile);
+        home_focus.shown = true;
+        break;
+    case TILE_ACT_APPS:
+        cp_goto_page(&cp_cpset_page);
+        break;
+    default: break;   /* SETTINGS, ADD TO HOME, REMOVE: not offered for a table tile */
+    }
+}
+
+static bool home_open_menu(int v) {
+    if (v < 0 || v >= home_vis_n) return false;
+    static const struct { TileAct a; const char *label; uint32_t color; } labels[] = {
+        { TILE_ACT_START, "START", RGB(40, 90, 160) }, { TILE_ACT_HIDE, "HIDE THIS", RGB(40, 90, 160) },
+        { TILE_ACT_MOVE, "MOVE", RGB(40, 90, 160) },   { TILE_ACT_APPS, "TILES...", RGB(40, 90, 160) },
+    };
+    TileAct acts[6];
+    int n = tile_set_menu(&home_ts, tile_set_visible_at(&home_ts, v), acts);
+    const char *ls[6];
+    uint32_t cs[6];
+    int k = 0;
+    for (int i = 0; i < n && k < 6; i++)
+        for (size_t j = 0; j < sizeof labels / sizeof labels[0]; j++)
+            if (labels[j].a == acts[i]) { menu_act[k] = acts[i]; ls[k] = labels[j].label; cs[k++] = labels[j].color; }
+    if (k < 2) return false;
+    menu_tile = v;
+    cp_choice(home_pages[home_vis[v]]->name, "", k, ls, cs, 0, 0, home_menu_pick);
+    confirm_dialog.close_outside = true;   /* the launcher's tile menu: no CANCEL, a tap outside closes it */
+    return true;
+}
+
+static void home_end_move(void) {
+    move_tile = -1;
+    if (g_state) g_state->page_dirty = true;   /* repaint: the move frame goes */
+    mkdir(CP_TILES_DIR, 0755);
+    if (tile_set_save_order(&home_ts) != 0) fprintf(stderr, "control_panel: could not write the order list\n");
+}
+
+static void home_move_to(AppState *state, int to) {
+    if (!tile_set_move_visible(&home_ts, move_tile, to)) return;
+    home_map_vis();
+    move_tile = to;
+    icon_grid_focus_land(&home_grid, &home_focus, &state->home_page, to);
+    home_focus.shown = true;
+}
+
+/* Move mode's keys: the arrows move the tile, Enter/A/B/Esc end it.  Returns true while it is on. */
+static bool home_move_keys(AppState *state, int dir, bool end) {
+    if (move_tile < 0) return false;
+    if (dir == UI_DIR_LEFT)       home_move_to(state, grid_menu_move_to(move_tile, home_vis_n, -1));
+    else if (dir == UI_DIR_RIGHT) home_move_to(state, grid_menu_move_to(move_tile, home_vis_n, 1));
+    else if (dir == UI_DIR_UP)    home_move_to(state, grid_menu_move_to(move_tile, home_vis_n, -home_grid.cols));
+    else if (dir == UI_DIR_DOWN)  home_move_to(state, grid_menu_move_to(move_tile, home_vis_n, home_grid.cols));
+    if (end) home_end_move();
+    return true;
+}
 
 static void home_load_icons(void) {
     for (int i = 0; i < HOME_PAGE_COUNT; i++) {
@@ -524,12 +671,12 @@ static void home_load_icons(void) {
 }
 
 static int home_count_on_page(int page) {
-    int n = HOME_PAGE_COUNT - page * home_grid.per_page;
+    int n = home_vis_n - page * home_grid.per_page;
     return n > home_grid.per_page ? home_grid.per_page : n;
 }
 
 static void draw_home(Framebuffer *fb, AppState *state) {
-    int pages = icon_grid_pages(&home_grid, HOME_PAGE_COUNT);
+    int pages = icon_grid_pages(&home_grid, home_vis_n);
     if (state->home_page >= pages) state->home_page = pages - 1;
 
     bar.title = "Control Panel";
@@ -541,11 +688,19 @@ static void draw_home(Framebuffer *fb, AppState *state) {
     int start = state->home_page * home_grid.per_page;
     int n = home_count_on_page(state->home_page);
     for (int i = 0; i < n; i++) {
-        const char *label = home_pages[start + i]->name;
+        const CpPage *hp = home_pages[home_vis[start + i]];
+        const char *label = hp == &cp_cpset_page ? "CP Settings" : hp->name;   /* the full name does not fit a tile */
         int x, y;
         icon_grid_tile_xy(&home_grid, i, &x, &y);
-        icon_grid_draw_tile(fb, &home_grid, x, y, label, home_icons[start + i],
+        icon_grid_draw_tile(fb, &home_grid, x, y, label, home_icons[home_vis[start + i]],
                             icon_grid_letter_color(label), false);
+        if (start + i == move_tile) {   /* the tile being moved: a yellow frame, as in the launcher */
+            int fx = x - 4, fy = y - 4, fw = home_grid.tile_w + 8, fh = home_grid.tile_h + 8;
+            fb_draw_rect(fb, fx, fy, fw, 3, COLOR_YELLOW);
+            fb_draw_rect(fb, fx, fy + fh - 3, fw, 3, COLOR_YELLOW);
+            fb_draw_rect(fb, fx, fy, 3, fh, COLOR_YELLOW);
+            fb_draw_rect(fb, fx + fw - 3, fy, 3, fh, COLOR_YELLOW);
+        }
     }
     icon_grid_draw_paging(fb, &home_grid, state->home_page, pages);
 }
@@ -553,9 +708,18 @@ static void draw_home(Framebuffer *fb, AppState *state) {
 /* A tap acts on RELEASE, and only on the target it was pressed on (the page-flip
  * bands act on the press, as in the launcher): icon_grid_touch() is the whole
  * gesture, so a release never reaches the page a press just opened. */
-static void handle_home_input(AppState *state, const TouchState *ts) {
-    int r = icon_grid_touch(&home_touch, &home_grid, HOME_PAGE_COUNT, &state->home_page, ts,
+static void handle_home_input(AppState *state, const TouchState *ts, uint32_t now) {
+    int r = icon_grid_touch(&home_touch, &home_grid, home_vis_n, &state->home_page, ts,
                             top_bar_grid_target(&bar.L, ts->x, ts->y));
+    if (move_tile >= 0) {   /* move mode: a tap on another tile moves it there, on itself or a bar ends it */
+        if (r == move_tile || r == ICON_GRID_NAV_BACK || ICON_GRID_IS_NAV_MARK(r)) home_end_move();
+        else if (r >= 0 && r < home_vis_n) home_move_to(state, r);
+        return;
+    }
+    if (r == -1 && home_touch.gest.tile >= 0 && home_touch.gest.tile < home_vis_n) {
+        int held = icon_grid_touch_hold(&home_touch, ts, now, GRID_HOLD_MS);   /* a hold opens the tile menu */
+        if (held >= 0 && home_open_menu(held)) menu_swallow = true;
+    }
     if (r == ICON_GRID_NAV_BACK) { running = false; return; }
     if (ICON_GRID_IS_NAV_MARK(r)) {
         const CpPage *mp = mark_page(ICON_GRID_MARK_OF(r));
@@ -565,7 +729,7 @@ static void handle_home_input(AppState *state, const TouchState *ts) {
     if (r < 0) return;
     /* Back from the page, home's selection is the tile that was used. */
     icon_grid_focus_land(&home_grid, &home_focus, &state->home_page, r);
-    set_view(state, home_pages[r]);
+    set_view(state, home_pages[home_vis[r]]);
 }
 
 /* ── Keyboard / pad focus ─────────────────────────────────────────────────
@@ -778,7 +942,7 @@ static void focus_update(AppState *state, int dir, bool activate, int pane, bool
          * to a page flipped by touch, and says what Enter activates. */
         home_focus.shown = focus_shown;
         unsigned bar_stops = top_marks_stops(&bar) | ICON_GRID_BAR_BACK | ICON_GRID_BAR_NOPOWER;
-        int act = icon_grid_focus_frame(&home_grid, HOME_PAGE_COUNT,
+        int act = icon_grid_focus_frame(&home_grid, home_vis_n,
                                         &state->home_page, &home_focus,
                                         real_press, dir, activate, bar_stops, pane, bar_back, fresh);
         focus_shown = home_focus.shown;
@@ -1274,7 +1438,7 @@ static void rebuild_ui(AppState *state) {
     if (winadd_mode) cp_winadd_page.layout();
     if (winset_mode) cp_winset_page.layout();
     /* Prints the "control_panel home: safe …" receipt — see icon_grid_layout(). */
-    icon_grid_layout(&home_grid, g_fb, TOP_BAR_GRID_RESERVE, "control_panel home");
+    icon_grid_layout_view(&home_grid, g_fb, TOP_BAR_GRID_RESERVE, "control_panel home", home_view);
 }
 
 void cp_run_touch_tool(Framebuffer *fb, TouchInput *touch, int mode) {
@@ -1438,7 +1602,9 @@ int main(int argc, char *argv[]) {
     top_marks_attach(&bar);
     cp_topbar_sync(&state.cfg);
     top_marks_tick(&bar, get_time_ms());   /* the first reading */
+    home_view = grid_view_load(CP_TILES_LIST);
     rebuild_ui(&state);
+    home_recompose(&state);
     home_load_icons();   /* the home grid is the startup view */
     if (start_page) set_view(&state, start_page);   /* BACK then reaches the home grid */
     pointer_init(&g_pointer);   /* after touch_init: SCREEN_SAFE_* */
@@ -1602,6 +1768,20 @@ int main(int argc, char *argv[]) {
         if (pick_up) { key_back = false; key_dir = -1; key_act = false; }
         if (pick_up) g_list_keys = false;      /* the popup has the keys */
         else         list_prepare(&state, &key_dir, &key_act);
+
+        /* Home keys: in move mode the arrows move the tile and Enter/Esc end it; otherwise the
+         * launch key acts on release and, held GRID_HOLD_MS on a tile, opens its menu. */
+        if (!state.page && state.confirm_action == CONFIRM_NONE && !pick_up) {
+            if (move_tile >= 0) {
+                home_move_keys(&state, key_dir, key_act || key_back || kb[BTN_ID_CANCEL].pressed);
+                key_dir = -1; key_act = false; key_back = false; key_pane = 0;
+            } else {
+                bool kheld = kb[BTN_ID_JUMP].held || kb[BTN_ID_ACTION].held;
+                GridKeyEv kev = grid_key_step(&home_launch_key, key_act, kheld, now);
+                key_act = kev == GRID_KEY_LAUNCH;
+                if (kev == GRID_KEY_MENU && !(home_focus.shown && home_open_menu(home_focus.sel))) key_act = true;
+            }
+        }
         if (!(ts.pressed || ts.held)) pick_swallow = false;
         if (pick_swallow) { touching = false; tx = ty = 0; }
 
@@ -1622,7 +1802,22 @@ int main(int argc, char *argv[]) {
         /* When confirmation dialog is active, only handle dialog input */
         if (state.confirm_action != CONFIRM_NONE) {
             ModalDialogAction action =
-                modal_dialog_update(&confirm_dialog, tx, ty, touching, now);
+                modal_dialog_update(&confirm_dialog, menu_swallow ? 0 : tx, menu_swallow ? 0 : ty, menu_swallow ? false : touching, now);
+            if (!(ts.pressed || ts.held)) menu_swallow = false;
+            /* close_outside (the tile menu): down outside and up outside closes it, as in the
+             * launcher; the held finger that opened it never counts (menu_swallow). */
+            if (!menu_swallow && ts.pressed)
+                outside_down = modal_dialog_tapped_outside(&confirm_dialog, fb.width, fb.height, tx, ty);
+            if (ts.released && outside_down) {
+                outside_down = false;
+                if (modal_dialog_tapped_outside(&confirm_dialog, fb.width, fb.height, ts.x, ts.y)) {
+                    modal_dialog_hide(&confirm_dialog);
+                    confirm_on_pick = NULL;
+                    state.confirm_action = CONFIRM_NONE;
+                    state.page_dirty = true;
+                    action = MODAL_ACTION_NONE;
+                }
+            }
             if (confirm_on_pick && (int)action >= 0) {
                 CpChoiceFn pick = confirm_on_pick;   /* cleared first: it may open the next question */
                 confirm_on_pick = NULL;
@@ -1651,7 +1846,7 @@ int main(int argc, char *argv[]) {
                 if (r != CP_PAGE_IDLE) state.page_dirty = true;
             }
         } else if (!state.page) {
-            handle_home_input(&state, &ts);
+            handle_home_input(&state, &ts, now);
         } else {
             bool moved = handle_page_bar_input(&state, tx, ty, touching,
                                                ts.pressed && !pick_swallow,

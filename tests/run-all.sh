@@ -213,6 +213,7 @@ CTEST_ROWS=(
     "grid_menu_test|-I common|"
     "grid_view_test|-I common|"
     "tile_set_test|-I common|"
+    "tile_table_test|-I common|"
     "shortcut_test|-I common|"
     "cp_list_nav_test|-I control_panel -I common|"
     "cp_pane_test|-I control_panel -I common|"

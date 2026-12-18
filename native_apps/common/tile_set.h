@@ -7,7 +7,8 @@
  *
  * THE RULES (the one home; other documents point here):
  *  - Any tile can be hidden.  `pinned` (manifest pinned=yes) is ORDER ONLY: pinned tiles come first in
- *    the default order (then by name, case-insensitive), and it never blocks a hide anywhere.
+ *    the default order (then by name, case-insensitive), and it never blocks a hide anywhere.  A table
+ *    set (tile_set_add_table) skips both: its default order is the order the table was filled in.
  *  - The only guard against an empty grid is the FALLBACK: when no tile would be shown, every tile
  *    with `keep` (manifest keep=yes) is shown anyway.  Decided at compose time, never when hiding; the
  *    hidden list is not changed, so unhiding any other tile puts the keeper back to hidden.  A grid
@@ -49,6 +50,7 @@ typedef struct {
     AppManifest m;          /* name, icon_path, pinned, keep (a caller-supplied tile fills just these) */
     bool        hidden;     /* in the hidden list */
     bool        forced;     /* hidden, but shown by the fallback */
+    int         seq;        /* the order it was added in (the default order of a table set) */
 } Tile;
 
 typedef struct {
@@ -58,6 +60,7 @@ typedef struct {
     char  list_path[512];   /* the hidden list; the order list sits beside it */
     char *hidden;           /* the hidden list as last read (heap) */
     char  dir[512];         /* the directory tile_set_scan read (a shortcut's files are removed from it) */
+    bool  by_fill;          /* a table set (tile_set_add_table): the default order is the fill order */
 } TileSet;
 
 static inline void tile_set_init(TileSet *s, const char *list_path) {
@@ -73,11 +76,58 @@ static inline void tile_set_free(TileSet *s) {
 /* Adds a caller-supplied tile (name, icon, pinned, keep taken from *m; stem may be ""); false when full. */
 static inline bool tile_set_add(TileSet *s, const char *stem, const AppManifest *m) {
     if (s->n >= TILE_SET_MAX) { s->over++; return false; }
+    int seq = s->n;
     Tile *t = &s->t[s->n++];
     memset(t, 0, sizeof *t);
+    t->seq = seq;
     snprintf(t->stem, sizeof t->stem, "%s", stem ? stem : "");
     t->m = *m;
     return true;
+}
+
+/* The stem of a table tile from its name: lower case, every other run of characters one '_', none at
+ * either end ("Wi-Fi" -> "wi_fi").  false (out "") when nothing is left or it does not fit. */
+static inline bool tile_set_stem_of(const char *name, char *out, size_t cap) {
+    size_t n = 0;
+    bool gap = false;
+    if (cap) out[0] = '\0';
+    for (const char *p = name ? name : ""; *p; p++) {
+        char c = *p;
+        bool word = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z');
+        if (!word) { gap = n > 0; continue; }
+        if (gap) { if (n + 1 >= cap) return out[0] = '\0', false; out[n++] = '_'; gap = false; }
+        if (n + 1 >= cap) return out[0] = '\0', false;
+        out[n++] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    if (cap) out[n] = '\0';
+    return n > 0;
+}
+
+/* The table source: one tile per names[i] (stem tile_set_stem_of, icon icon_dir/icons[i].ppm when
+ * icons[i] is not NULL), names[keep] carrying keep (-1 = none).  The Control Panel fills its page
+ * grid this way; a .app grid uses tile_set_scan.  Returns the number added. */
+static inline int tile_set_add_table(TileSet *s, const char *const names[], const char *const icons[], int n,
+                                     int keep, const char *icon_dir) {
+    s->by_fill = true;
+    int added = 0;
+    for (int i = 0; i < n; i++) {
+        AppManifest m;
+        memset(&m, 0, sizeof m);
+        snprintf(m.name, sizeof m.name, "%s", names[i]);
+        if (icons && icons[i]) snprintf(m.icon_path, sizeof m.icon_path, "%s/%s.ppm", icon_dir, icons[i]);
+        m.keep = (i == keep);
+        char stem[64];
+        tile_set_stem_of(names[i], stem, sizeof stem);
+        if (tile_set_add(s, stem, &m)) added++;
+    }
+    return added;
+}
+
+/* Index into t[] of the tile with this stem, or -1. */
+static inline int tile_set_find(const TileSet *s, const char *stem) {
+    for (int i = 0; stem && stem[0] && i < s->n; i++)
+        if (!strcmp(s->t[i].stem, stem)) return i;
+    return -1;
 }
 
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
@@ -103,7 +153,8 @@ static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
     return added;
 }
 
-static inline bool tile_set__before(const Tile *a, const Tile *b) {
+static inline bool tile_set__before(const TileSet *s, const Tile *a, const Tile *b) {
+    if (s->by_fill) return a->seq < b->seq;
     if (a->m.pinned != b->m.pinned) return a->m.pinned;
     return strcasecmp(a->m.name, b->m.name) < 0;
 }
@@ -112,7 +163,7 @@ static inline bool tile_set__before(const Tile *a, const Tile *b) {
  * marks hidden and forced.  Call after filling the set and again to pick up a change on disk. */
 static inline void tile_set_compose(TileSet *s) {
     for (int i = 1; i < s->n; i++)                  /* stable insertion sort: the default order */
-        for (int j = i; j > 0 && tile_set__before(&s->t[j], &s->t[j - 1]); j--) {
+        for (int j = i; j > 0 && tile_set__before(s, &s->t[j], &s->t[j - 1]); j--) {
             Tile tmp = s->t[j]; s->t[j] = s->t[j - 1]; s->t[j - 1] = tmp;
         }
     char order_path[512];

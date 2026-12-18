@@ -21,6 +21,7 @@
 #include "../common/pointer.h"
 #include "../common/top_pick.h"
 #include "../common/list_view.h"
+#include "../common/tile_set.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -164,6 +165,15 @@ void cp_winadd_set(const char *dir);   /* winadd_page.c: the lab directory for -
 void cp_winset_set(const char *apps_dir, const char *tile);   /* winset_page.c: the apps dir and tile stem for --game-settings */
 void cp_quit(void);                    /* control_panel.c: leave the process (the caller resumes) */
 extern const CpPage cp_apps_page;      /* apps_page.c */
+extern const CpPage cp_cpset_page;     /* apps_page.c: CONTROL PANEL SETTINGS, the Apps page on the Control Panel home tiles */
+
+/* The Control Panel home tiles (the CpPage table in control_panel.c) and where their lists live; the
+ * directory is created on the first save (hidden_apps / grid_view saves do not create it). */
+#define CP_TILES_DIR  "/opt/games/cp_tiles"
+#define CP_TILES_LIST CP_TILES_DIR "/hidden_apps.list"
+/* Implemented in control_panel.c: fills s (already tile_set_init-ed with CP_TILES_LIST) with
+ * tile_set_add_table over the board's home pages, keep = the cp_cpset_page tile. */
+void cp_home_tiles(TileSet *s);
 extern const CpPage cp_update_page;    /* update_page.c */
 extern const CpPage cp_customization_page; /* customization_page.c */
 extern const CpPage cp_mirror_page;    /* mirror_page.c */

@@ -28,6 +28,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <string.h>
 
 #define APPS_DIR   "/opt/arca/apps"
@@ -52,6 +54,11 @@ static GridView view_now;
 static int     tog_y, btn_y;
 static const char *grid_dir  = APPS_DIR;
 static const char *grid_list = HIDDEN_APPS_PATH;
+static bool cp_mode;                     /* CONTROL PANEL SETTINGS: the rows are the Control Panel home tiles, the list CP_TILES_LIST */
+
+/* The list file in force, and a directory for it that exists before any save (CP_TILES_DIR is ours). */
+static const char *list_path(void) { return cp_mode ? CP_TILES_LIST : grid_list; }
+static void ensure_dir(void) { if (cp_mode) (void)mkdir(CP_TILES_DIR, 0755); }
 
 void cp_apps_set_grid(const char *dir, const char *list) {
     grid_dir = dir;
@@ -69,9 +76,10 @@ static bool     prev_touch;
 
 static void scan_rows(void) {
     if (ts_ready) tile_set_free(&ts_set);
-    tile_set_init(&ts_set, grid_list);
+    tile_set_init(&ts_set, list_path());
     ts_ready = true;
-    tile_set_scan(&ts_set, grid_dir, cp_caps().touch);
+    if (cp_mode) cp_home_tiles(&ts_set);
+    else tile_set_scan(&ts_set, grid_dir, cp_caps().touch);
     tile_set_compose(&ts_set);
 }
 
@@ -130,14 +138,18 @@ static void apps_layout(void) {
            list_rect.w, list_rect.h, n_vis, lv_visible_rows(&lv));
 }
 
-static void apps_enter(void) {
-    view_now = grid_view_load(grid_list);
+static void enter_mode(bool cp) {
+    cp_mode = cp;
+    view_now = grid_view_load(list_path());
     scan_rows();
     build_vis();
     if (lv_ready) lv_reset(&lv);
     prev_touch = false;
     row_armed = false;
 }
+
+static void apps_enter(void) { enter_mode(false); }
+static void cpset_enter(void) { enter_mode(true); }
 
 /* RENAME and ICON... belong to a shortcut row (the REMOVE rule); a built-in tile shows neither. */
 static bool cursor_is_shortcut(void) {
@@ -264,8 +276,9 @@ static void apps_draw(Framebuffer *fb) {
  * entry another writer added is kept. */
 static CpPageResult toggle(Config *cfg, int i) {
     (void)cfg;
+    ensure_dir();
     if (tile_set_hide(&ts_set, i, !ts_set.t[i].hidden) != 0) {
-        fprintf(stderr, "control_panel: %s save failed\n", grid_list);
+        fprintf(stderr, "control_panel: %s save failed\n", list_path());
         cp_status("APPS SAVE FAILED", false);
         return CP_PAGE_REDRAW;
     }
@@ -294,6 +307,7 @@ static CpPageResult move_row(int dir) {
     row_armed = true;
     int c = lv.cursor, d = c + dir;
     if (c < 0 || c >= n_vis || d < 0 || d >= n_vis) return CP_PAGE_IDLE;
+    ensure_dir();
     tile_set_swap(&ts_set, vis[c], vis[d]);
     if (tile_set_save_order(&ts_set) != 0) {
         fprintf(stderr, "control_panel: order save failed\n");
@@ -319,17 +333,35 @@ static CpPageResult remove_row(void) {
     return CP_PAGE_REDRAW;
 }
 
+/* Brings one grid's lists back to the default (hidden list, order list, view file): `list` is the grid's
+ * hidden-apps path.  Leaves ts_set on that list. */
+static void reset_list(const char *list) {
+    if (ts_ready) tile_set_free(&ts_set);
+    tile_set_init(&ts_set, list);
+    ts_ready = true;
+    if (tile_set_reset(&ts_set) != 0)
+        fprintf(stderr, "control_panel: cannot remove %s or its order list\n", list);
+    tile_set_compose(&ts_set);
+    if (grid_view_save(list, GRID_VIEW_NORMAL) != 0) fprintf(stderr, "control_panel: cannot remove the view file beside %s\n", list);
+}
+
 /* RESET DEFAULTS: every app comes back, in the default order, and HIDE HIDDEN is off (the cleared
  * arca_config.conf carries the key's removal).  Each list is its own file, so neither is
  * carried by that file. */
 static void apps_reset_defaults(Config *cfg) {
     hide_hidden = config_get_bool(cfg, HIDE_KEY, false);
-    if (!ts_ready) { tile_set_init(&ts_set, grid_list); ts_ready = true; }
-    if (tile_set_reset(&ts_set) != 0)
-        fprintf(stderr, "control_panel: cannot remove %s or its order list\n", grid_list);
-    tile_set_compose(&ts_set);
+    cp_mode = false;
+    reset_list(grid_list);
     view_now = GRID_VIEW_NORMAL;
-    if (grid_view_save(grid_list, GRID_VIEW_NORMAL) != 0) fprintf(stderr, "control_panel: cannot remove the view file beside %s\n", grid_list);
+}
+
+/* The Control Panel's own tiles: the global reset shows every applet again, in the default order, in the
+ * normal view (the files are removed, so a unit that never used the page is unchanged). */
+static void cpset_reset_defaults(Config *cfg) {
+    (void)cfg;
+    cp_mode = true;
+    reset_list(CP_TILES_LIST);
+    view_now = GRID_VIEW_NORMAL;
 }
 
 static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
@@ -348,7 +380,8 @@ static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint3
     }
     if (button_update(&btn_view, tx, ty, touching, now)) {
         GridView nv = grid_view_next(view_now);
-        if (grid_view_save(grid_list, nv) != 0) {
+        ensure_dir();
+        if (grid_view_save(list_path(), nv) != 0) {
             fprintf(stderr, "control_panel: view save failed\n");
             cp_status("VIEW SAVE FAILED", false);
         } else {
@@ -420,4 +453,22 @@ const CpPage cp_apps_page = {
     .input      = apps_input,
     .focusables = apps_focusables,
     .reset_defaults = apps_reset_defaults,
+};
+
+/* CONTROL PANEL SETTINGS: this page's code on the Control Panel's own home tiles (cp_home_tiles()), the
+ * list CP_TILES_LIST.  Table tiles have no manifest directory, so REMOVE, RENAME and ICON... stay off
+ * (tile_set_can_remove is false for them); VIEW, show / hide, MOVE and the Tab panes are the Apps page's. */
+const CpPage cp_cpset_page = {
+    .list       = apps_list,
+    .pane_split = apps_pane_split,
+    .run_fullscreen = apps_run_fullscreen,
+    .name       = "Control Panel Settings",
+    .icon       = "cp_cpset",
+    .load       = apps_load,
+    .layout     = apps_layout,
+    .enter      = cpset_enter,
+    .draw       = apps_draw,
+    .input      = apps_input,
+    .focusables = apps_focusables,
+    .reset_defaults = cpset_reset_defaults,
 };

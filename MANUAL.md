@@ -106,7 +106,7 @@ Raspberry Pi home (no LED tile):
 
 ![Control Panel home (Raspberry Pi)](docs/manual/pi-cp-home.png)
 
-Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, Input, Network, SSH, Monitor | System, Backup, Log, Information.
+Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, Input, Network, SSH, Monitor | System, Backup, Log, Information. The last tile, CP Settings, opens the Control Panel Settings page. Hold a tile (600 ms, or hold Enter or A) for a menu: START, HIDE THIS, MOVE (arrows or tap another tile; Enter, A or tap the tile ends), TILES... (opens Control Panel Settings). Tap outside the menu to close it, or press Esc or B. A hidden applet gets no tile but stays reachable from the top-bar marks and as `control_panel <page>`; hiding is about clutter, not access. If every applet is hidden, only the CP Settings tile remains.
 
 ### Audio
 
@@ -220,8 +220,18 @@ Choose which apps appear on the launcher.
 | Control | What it does | Only with |
 |---|---|---|
 | LAUNCHER TILES rows | SHOWN or HIDDEN; tap flips it, saved at once. A hidden app stays installed. Touch-only apps are listed only on units with a touchscreen. The Control Panel is not listed: it cannot be hidden | |
-| VIEW button | Cycles the grid of the launcher home, a launcher folder or the Wine Cellar through NORMAL, SMALL (smaller icons, more tiles per page) and LIST (one row per app); saved at once beside the grid's hidden list and kept after a restart. RESET DEFAULTS returns to NORMAL | |
+| VIEW button | Cycles the grid of the launcher home, a launcher folder or the Wine Cellar through NORMAL, SMALL (smaller icons, more tiles per page) and LIST (one row per app); saved at once beside the grid's hidden list and kept after a restart. RESET DEFAULTS returns to NORMAL. The Control Panel home has its own VIEW and tile list on the Control Panel Settings page (below) | |
 | UP / DN | Scroll | |
+
+### Control Panel Settings
+
+Choose which Control Panel tiles appear, in what order, and how the grid looks. Open it from the CP Settings tile; the tile also stays when every applet is hidden, so the grid is never empty.
+
+| Control | What it does | Only with |
+|---|---|---|
+| TILE rows | SHOWN or HIDDEN; tap flips it, saved at once. A hidden applet stays installed and still opens from its top-bar mark | |
+| MOVE UP / MOVE DOWN | Change a tile's place in the grid | |
+| VIEW button | Cycles the Control Panel grid through NORMAL, SMALL and LIST; RESET DEFAULTS returns tiles, order and view to the defaults | |
 
 ### Update
 
