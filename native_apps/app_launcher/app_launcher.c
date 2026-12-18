@@ -36,6 +36,7 @@
 #include "common/config.h"
 #include "common/status_line.h"
 #include "common/update_trial.h"
+#include "common/priv_client.h"
 #include "common/top_bar.h"
 #include "common/top_marks.h"
 #include "common/product.h"
@@ -902,6 +903,12 @@ static void execute_power_action(Launcher *l, int action) {
     l->last_launch_return_ms = get_time_ms();   /* the post-launch input cooldown */
 }
 
+/* The revert notice is a root-owned file under /opt/arca/update-trial: the helper removes it. */
+static bool ack_revert_notice(void) {
+    const char *const av[] = { "update", "notice-ack", NULL };
+    return priv_run(av, NULL, 0, NULL, NULL, 0) == 0;
+}
+
 /* Run Keep with the dialog's answer; see update_keep_outcome() for the exit codes. */
 static void run_keep(Launcher *l, bool pending, UpdateBlChoice choice) {
     const char *cmd = update_keep_command(pending, choice);
@@ -1420,7 +1427,7 @@ int main(int argc, char *argv[]) {
                 modal_dialog_update(&notice_dialog, ts.x, ts.y, ts.pressed, now);
             if (!modal_dialog_is_active(&notice_dialog) && notice_is_revert) {
                 notice_is_revert = false;
-                if (!update_trial_remove_notice())
+                if (!ack_revert_notice())
                     LOG_WARN(&launcher.logger, "could not delete the revert notice");
             if (!modal_dialog_is_active(&notice_dialog) && reboot_after_notice) {
                 reboot_after_notice = false;

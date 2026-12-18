@@ -15,6 +15,7 @@
 #define PRIV_PATH_LEN 256
 #define PRIV_STDIN_CAP 65536   /* one stdin frame, larger is refused */
 #define PRIV_STREAM_CAP (64L * 1024 * 1024)   /* restore-system: the relayed archive stream, more is refused */
+#define PRIV_CALIB_CAP 4096   /* calib-save: the whole body, more is refused */
 
 typedef enum { PRIV_OPEN = 0, PRIV_ADMIN, PRIV_DEBUG, PRIV_LAUNCH_CLASS } PrivClass;
 
@@ -42,7 +43,9 @@ typedef enum {
     PRIV_RESTORE_SYSTEM,   /* argv = arca-backup restore-system-stream <ids...>; the caller's stdin is relayed to it, capped at PRIV_STREAM_CAP */
     PRIV_BACKUP_SYSTEM,    /* argv = arca-backup export-system-stream <ids...>; its stdout (a tar) is the caller's stdout */
     PRIV_MIRROR_PASSWORD,  /* stdin = the password, one line, at most 64 characters */
-    PRIV_USERS_STATUS      /* prints one line: root, user, admin mode and first-boot state; no hashes */
+    PRIV_USERS_STATUS,     /* prints one line: root, user, admin mode and first-boot state; no hashes */
+    PRIV_CALIB_SAVE,       /* stdin = /etc/touch_calibration.conf (at most PRIV_CALIB_CAP, line 1 numeric); the old file is kept as .bakN */
+    PRIV_UPDATE_NOTICE_ACK /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
 } PrivKind;
 
 typedef struct {

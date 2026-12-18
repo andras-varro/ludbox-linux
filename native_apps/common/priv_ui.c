@@ -4,6 +4,7 @@
 #include "keyboard.h"
 
 #include <string.h>
+#include <unistd.h>
 
 #define PRIV_PW_MAX 64
 
@@ -46,6 +47,24 @@ PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, cons
         return PRIV_CANCEL;
     }
     s = priv_state(priv_run(argv, in, in_len, pw, out, out_cap), priv_client_last_error());
+    volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+    return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
+}
+
+/* One try of priv_call_fds: the helper reads in_fd and writes out_fd from their current offsets. */
+PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
+                        int in_fd, int out_fd) {
+    PrivState s = priv_state(priv_run_fds(argv, in_fd, out_fd, NULL), priv_client_last_error());
+    if (s != PRIV_AUTH) return s;
+    char pw[PRIV_PW_MAX + 1] = "";
+    if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
+        volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+        return PRIV_CANCEL;
+    }
+    /* The refused first try may have read part of in_fd or written to out_fd: start both over. */
+    if (in_fd >= 0) (void)lseek(in_fd, 0, SEEK_SET);
+    if (out_fd >= 0) { (void)lseek(out_fd, 0, SEEK_SET); if (ftruncate(out_fd, 0)) { /* best effort */ } }
+    s = priv_state(priv_run_fds(argv, in_fd, out_fd, pw), priv_client_last_error());
     volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
     return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
 }

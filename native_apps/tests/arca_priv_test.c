@@ -227,6 +227,9 @@ int main(void) {
       }
       char ok32[40]; memset(ok32, 'z', 32); ok32[32] = 0; char *av[] = { "arca_priv", "backup-system", ok32, NULL }; CHECK(priv_plan(3, av, &p) == 0, "32-character id accepted"); }
     CHECK(plan(&p, "mirror-password") == 0 && p.cls == PRIV_DEBUG && p.needs_stdin, "mirror-password debug"); refused("mirror-password x", "mirror-password word");
+    /* --- calibration save and the update-trial notice: open verbs --- */
+    CHECK(plan(&p, "calib-save") == 0 && p.cls == PRIV_OPEN && p.needs_stdin, "calib-save open, reads stdin"); refused("calib-save x", "calib-save word"); refused("calib-save /etc/passwd", "calib-save path");
+    cls("update notice-ack", PRIV_OPEN, "update notice-ack open"); refused("update notice-ack x", "notice-ack word");
     cls("hostname-set rw-09", PRIV_ADMIN, "hostname-set"); refused("hostname-set -h", "hostname leading dash"); refused("hostname-set A", "hostname upper"); refused("hostname-set a.b", "hostname dot");
     cls("usb-eject /media/usb1", PRIV_OPEN, "usb-eject"); refused("usb-eject /media/usb1/../../etc", "usb-eject dotdot"); cls("usb-mount", PRIV_OPEN, "usb-mount"); cls("kill-foreground", PRIV_OPEN, "kill-foreground");
     cls("wine-install", PRIV_ADMIN, "wine-install"); cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall");
@@ -341,6 +344,33 @@ int main(void) {
     CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-set nothere") == 1, "boot target outside /opt or without a manifest refused");
     CHECK(call(NULL, "pw-secret\n", 0, "mirror-password") == 0 && strcmp(get("/opt/screen_mirror/password"), "pw-secret\n") == 0, "mirror-password written");
     { static char big[80]; memset(big, 'p', 70); CHECK(call(NULL, big, 0, "mirror-password") == 1, "mirror-password over 64 refused"); }
+    /* --- calib-save: one file, line 1 numeric, 4 KB, the old file kept as .bakN; update notice-ack removes only the notice --- */
+    { const char *good = "# c\n10 20 30 40  50 60 70 80\n# b\n1 2 3 4\nreach 5 6 7 8\n";
+      CHECK(call(NULL, good, 0, "calib-save") == 0 && strcmp(get("/etc/touch_calibration.conf"), good) == 0, "calib-save writes the file");
+      struct stat cs; CHECK(stat(P("/etc/touch_calibration.conf"), &cs) == 0 && (cs.st_mode & 0777) == 0644, "calib-save mode 0644");
+      CHECK(call(NULL, "-5 20 30 4100\n", 0, "calib-save") == 0 && strcmp(get("/etc/touch_calibration.conf"), "-5 20 30 4100\n") == 0, "calib-save: four-number legacy line 1");
+      CHECK(strcmp(get("/etc/touch_calibration.conf.bak1"), good) == 0, "calib-save keeps the previous file as .bak1");
+      CHECK(call(NULL, good, 0, "calib-save") == 0 && strcmp(get("/etc/touch_calibration.conf.bak2"), "-5 20 30 4100\n") == 0, "calib-save: next backup is .bak2");
+      put("/etc/touch_calibration.conf", good, 0644);
+      CHECK(call(NULL, "1 2 3\n", 0, "calib-save") == 1, "calib-save: three numbers refused");
+      CHECK(call(NULL, "1 2 3 4 x\n", 0, "calib-save") == 1, "calib-save: trailing word on line 1 refused");
+      CHECK(call(NULL, "# only a comment\n", 0, "calib-save") == 1, "calib-save: no numeric line refused");
+      CHECK(call(NULL, "1 2 3 4\nrm -rf /\n", 0, "calib-save") == 1, "calib-save: a stray later line refused");
+      CHECK(call(NULL, "1 2 3 4\nreach 1 2 3\n", 0, "calib-save") == 1, "calib-save: short reach line refused");
+      CHECK(call(NULL, "", 0, "calib-save") == 1, "calib-save: empty body refused");
+      { static char big[5000]; memset(big, '#', sizeof big - 1); big[0] = '1'; memcpy(big, "1 2 3 4\n#", 9); big[4098] = '\n'; big[4099] = 0;
+        CHECK(call(NULL, big, 0, "calib-save") == 1, "calib-save: over 4 KB refused"); }
+      CHECK(strcmp(get("/etc/touch_calibration.conf"), good) == 0, "calib-save: every refusal left the file untouched");
+      put("/canary", "canary\n", 0644); unlink(P("/etc/touch_calibration.conf")); symlink(P("/canary"), P("/etc/touch_calibration.conf"));
+      call(NULL, good, 0, "calib-save");
+      CHECK(strcmp(get("/canary"), "canary\n") == 0, "calib-save does not write through a planted link");
+      unlink(P("/etc/touch_calibration.conf"));
+      put("/opt/arca/update-trial/revert-notice", "rolled back\n", 0644); put("/opt/arca/update-trial/state", "reverted\n", 0644);
+      CHECK(call(NULL, NULL, 0, "update notice-ack") == 0 && access(P("/opt/arca/update-trial/revert-notice"), F_OK) != 0, "notice-ack removes the revert notice");
+      CHECK(access(P("/opt/arca/update-trial/state"), F_OK) == 0, "notice-ack leaves the trial state alone");
+      CHECK(call(NULL, NULL, 0, "update notice-ack") == 0, "notice-ack with no notice is success");
+      symlink(P("/canary"), P("/opt/arca/update-trial/revert-notice")); call(NULL, NULL, 0, "update notice-ack");
+      CHECK(strcmp(get("/canary"), "canary\n") == 0 && access(P("/opt/arca/update-trial/revert-notice"), F_OK) != 0 && lstat(P("/opt/arca/update-trial/revert-notice"), &cs) != 0, "notice-ack unlinks a planted link, never follows it"); }
     /* --- backup streaming verbs: admin class, stdin relayed unbuffered past the 64 KB frame cap, stdout is the tar only --- */
     unlink(P("/etc/arca/admin-mode"));
     CHECK(call(NULL, "x", 0, "restore-system settings") == 2 && access(P("/stream_sum"), F_OK) != 0, "restore-system refused without auth (exit 2), nothing run");

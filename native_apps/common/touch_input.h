@@ -1,6 +1,7 @@
 #ifndef TOUCH_INPUT_H
 #define TOUCH_INPUT_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -215,6 +216,8 @@ void touch_enable_calibration(TouchInput *touch, bool enable);
 
 // Save calibration to file. Line 1 carries eight numbers (the four raw values per
 // axis), line 2 the bezel margins, line 3 the measured edge reach.
+/* The text touch_save_calibration writes, into buf (NUL-terminated): its length, or -1 when it does not fit. */
+int touch_format_calibration(TouchInput *touch, char *buf, size_t n);
 int touch_save_calibration(TouchInput *touch, const char *filename);
 
 // Load calibration from file. Line 1 accepts either form:

@@ -51,6 +51,18 @@ bool bk_parse_files(const char *line, int *copied, int *skipped);
 /* The text after the last "error " line of out; false when there is none. */
 bool bk_last_error(const char *out, char *msg, size_t n);
 
+/* The system part (items with files outside the user's home, reached through the privilege helper):
+ *   system <id>                       export-system-ids: this item has one
+ *   systemtar <file> <id>...          import --system-out: a tar for restore-system, 1..BK_SYS_IDS ids
+ *   system skipped <id>...            import without --system-out: not written
+ * Ids pass bk_name_ok; a systemtar file is an absolute path without "..". */
+#define BK_SYS_IDS 9    /* the most ids one helper call takes */
+bool bk_parse_system(const char *line, char *id, size_t n);
+/* Returns the id count (0 = not this line or any part of it bad); ids[] is BK_SYS_IDS wide. */
+int  bk_parse_systemtar(const char *line, char *file, size_t fn, char ids[][BK_ID_MAX]);
+/* Returns how many ids it names (0 = not this line or a bad id). */
+int  bk_parse_system_skipped(const char *line);
+
 /* Does an item start marked?  Secrets never; a unit-bound item not when the
  * archive came from another unit (foreign); a default=no item not in the export
  * view (exporting), where the user opts in, but yes when restoring it. */

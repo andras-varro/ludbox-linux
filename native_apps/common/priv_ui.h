@@ -31,4 +31,10 @@ const char *priv_state_text(PrivState s);
  * gm may be NULL (touch only).  Other arguments as priv_run(). */
 PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                     const void *in, size_t in_len, char *out, size_t out_cap);
+
+/* priv_call() for a verb that streams: the helper reads in_fd (-1: none) and writes out_fd (-1: dropped) as its
+ * stdin and stdout.  Same prompt-once flow; before the retry in_fd is rewound and out_fd emptied, so the
+ * refused first try leaves nothing behind.  Both must be seekable files when given. */
+PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
+                        int in_fd, int out_fd);
 #endif

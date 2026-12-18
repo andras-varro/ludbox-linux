@@ -375,7 +375,7 @@ $CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control
 # path, so it announced success and delivered nothing to any reader. Injection
 # needs /dev/uinput and this kernel has none — ../CLAUDE.md carries the rule.
 step "30/40" "touch_raw"
-$CC "${WARN[@]}" -O2 -I. tests/touch_raw.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_focus.o -o build/touch_raw -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. tests/touch_raw.c common/priv_client.c common/priv_ui.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_focus.o -o build/touch_raw -lm "${AUDIO_LIBS[@]}"
 # arca_tap: scripted touch (tap/hold/swipe) through a uinput device; gated by the
 # Input page's REMOTE TAP setting. Links like touch_raw: it inverts the calibration.
 $CC "${WARN[@]}" -O2 -I. arca_tap/arca_tap.c common/remote_tap.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ -o build/arca_tap -lm "${AUDIO_LIBS[@]}"

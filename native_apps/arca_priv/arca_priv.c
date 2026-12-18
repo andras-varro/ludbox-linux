@@ -624,6 +624,71 @@ static int restore_system(const char **argv) {
     return !over && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 3;
 }
 
+/* calib-save.  Words of one line: n integers `-?[0-9]{1,6}`, optionally behind a keyword. */
+static int calib_words(const char *line, size_t len, const char *keyword, int n) {
+    size_t i = 0;
+    int got = 0;
+    if (keyword) {
+        size_t kl = strlen(keyword);
+        if (len < kl + 1 || strncmp(line, keyword, kl) != 0 || line[kl] != ' ') return 0;
+        i = kl;
+    }
+    while (i < len) {
+        while (i < len && line[i] == ' ') i++;
+        if (i >= len) break;
+        if (line[i] == '-') i++;
+        size_t d = i;
+        while (i < len && line[i] >= '0' && line[i] <= '9') i++;
+        if (i == d || i - d > 6 || (i < len && line[i] != ' ')) return 0;
+        got++;
+    }
+    return got == n;
+}
+
+/* The body must be the file touch_save_calibration writes: comments, one 8-number (or legacy 4-number) curve line first,
+ * then optionally the 4-number bezel line and the `reach` line.  Anything else is refused: the file is read by every app. */
+static int calib_valid(const char *b, size_t len) {
+    int curve = 0, bezel = 0, reach = 0;
+    if (len < 1 || len > PRIV_CALIB_CAP || memchr(b, '\0', len)) return 0;
+    for (size_t i = 0; i < len; ) {
+        const char *l = b + i;
+        const char *nl = memchr(l, '\n', len - i);
+        size_t ll = nl ? (size_t)(nl - l) : len - i;
+        i += nl ? ll + 1 : ll;
+        for (size_t k = 0; k < ll; k++) if ((unsigned char)l[k] < 0x20 || (unsigned char)l[k] > 0x7e) return 0;
+        if (ll == 0 || l[0] == '#') continue;
+        if (!curve) { if (!calib_words(l, ll, NULL, 8) && !calib_words(l, ll, NULL, 4)) return 0; curve = 1; }
+        else if (!bezel && calib_words(l, ll, NULL, 4)) bezel = 1;
+        else if (!reach && calib_words(l, ll, "reach", 4)) reach = 1;
+        else return 0;
+    }
+    return curve;
+}
+
+static int calib_save(const char *body, size_t len) {
+    static char old[PRIV_CALIB_CAP * 2];
+    const char *path = rp("/etc/touch_calibration.conf");
+    struct stat st;
+    if (!calib_valid(body, len)) { fprintf(stderr, "arca_priv: calibration body refused\n"); return 1; }
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {   /* keep the previous file beside it, as the wizard always did */
+        int n = read_all(path, old, sizeof old - 1);
+        if (n >= 0) {
+            for (int k = 1; k < 100; k++) {
+                char bak[300];
+                snprintf(bak, sizeof bak, "%s.bak%d", path, k);
+                if (lstat(bak, &st) == 0) continue;
+                (void)safe_write_file(bak, old, (size_t)n, 0644, SAFE_WRITE_NOFOLLOW_DIR);
+                break;
+            }
+        }
+    }
+    return safe_write_file(path, body, len, 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+}
+
+static int update_notice_ack(void) {   /* unlink never follows a link; an absent notice is already acknowledged */
+    return unlink(rp("/opt/arca/update-trial/revert-notice")) == 0 || errno == ENOENT ? 0 : 3;
+}
+
 int main(int argc, char *argv[]) {
     PrivPlan plan;
     char *const envp[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL };
@@ -716,6 +781,8 @@ int main(int argc, char *argv[]) {
     case PRIV_BOOT_TARGET_SET: rc = boot_target_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
     case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv); return done(rc, rc ? "failed" : "ok");
     case PRIV_MIRROR_PASSWORD: rc = mirror_password(frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_CALIB_SAVE: rc = calib_save(frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_UPDATE_NOTICE_ACK: rc = update_notice_ack(); return done(rc, rc ? "failed" : "ok");
     case PRIV_UPDATE_KEEP: {
         const char *bl = read_bootloader_record();
         if (bl) { static char opt[32]; snprintf(opt, sizeof opt, "--bootloader=%s", bl); plan.argv[2] = opt; }
