@@ -320,15 +320,30 @@ while true; do
             # A user program can only push the unit here, never to root: the rescue screen is a
             # fixed root-owned binary, and what it offers is its own business.
             log "*** apps keep failing as user $RUN_AS — starting the rescue screen $RESCUE ***"
-            RES_TS=$(date +%s)
             "$RESCUE" >> "$LOGDIR/rescue.log" 2>&1 &
             CHILD_PID=$!
-            wait "$CHILD_PID"
-            while kill -0 "$CHILD_PID" 2>/dev/null; do sleep 1; done
-            log "rescue screen exited, resuming the normal start"
-            # a rescue that dies at once must not spin the loop
-            [ $(( $(date +%s) - RES_TS )) -lt "$FAST_EXIT_SECS" ] && DELAY=$MAX_BACKOFF_SECS || DELAY=2
-            FAIL_COUNT=0
+            # Robust wait, as for the app: BusyBox ash 'wait' can return early on a signal.
+            RES_CODE=0
+            while true; do
+                wait "$CHILD_PID"; RES_CODE=$?
+                kill -0 "$CHILD_PID" 2>/dev/null || break
+                sleep 1
+            done
+            # The rescue screen's exit code is its answer: 0 = the user chose to retry; 10, 11 and 12
+            # = it has issued a reboot, a power-off or an update rollback (the loop only waits for the
+            # system to go down); anything else (1, a signal) = the rescue screen itself failed.
+            case "$RES_CODE" in
+                0)
+                    log "rescue screen exited (code 0): retrying the normal start"
+                    FAIL_COUNT=0; DELAY=2 ;;
+                10|11|12)
+                    log "rescue screen exited (code $RES_CODE): reboot, power-off or rollback issued — waiting for the system to go down"
+                    while true; do sleep 1; done ;;
+                *)
+                    # keep FAIL_COUNT: the next crash goes straight back to the rescue screen
+                    log "rescue screen FAILED (code $RES_CODE) — backing off 10s before the next try"
+                    DELAY=10 ;;
+            esac
         elif [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ]; then
             [ "$RUN_AS" != root ] && log "  no rescue screen at $RESCUE — falling back to the launcher as before"
             try_fallback && DELAY=2

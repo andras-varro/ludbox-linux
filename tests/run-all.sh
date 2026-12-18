@@ -129,6 +129,7 @@ SUITE_ROWS=(
     "smoke_first_screen_test.sh|deploy"
     "cpu_budget_test.sh|deploy"
     "arca_app_test.sh|deploy"
+    "arca_respawn_user_test.sh|deploy"
     "bt_recover_test.sh|deploy"
     "bt_watch_test.sh|deploy"
     "fb565_to_png_test.sh|deploy"

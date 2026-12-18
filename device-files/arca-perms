@@ -9,6 +9,7 @@
 #   - the user's group on the LED, backlight and cpufreq governor files in sysfs, which the kernel
 #     recreates owned by root at every boot, and group-writable;
 #   - /opt/games/arca_priv re-asserted root:arcapriv 4750 (the helper refuses a group-writable parent).
+#   - /opt/games/arca_rescue re-asserted root:root 0755 (the respawn loop runs it as root).
 # It never follows a link: a sysfs node that is a link is skipped, and the helper is touched only
 # when it is a plain file. It is idempotent and never fails the boot. A unit with no such user (the
 # old model) is left alone: arca-app then keeps running everything as root.
@@ -56,6 +57,12 @@ fi
 if [ -f "$R/opt/games/arca_priv" ] && [ ! -L "$R/opt/games/arca_priv" ] && grep -q '^arcapriv:' "$R/etc/group" 2> /dev/null; then
     "$CHOWN" root:arcapriv "$R/opt/games/arca_priv"
     chmod 4750 "$R/opt/games/arca_priv"
+fi
+# The rescue screen runs as root from the respawn loop: a binary the user could replace would be a
+# root hole, so it is re-asserted root-owned and writable by nobody else (never through a link).
+if [ -f "$R/opt/games/arca_rescue" ] && [ ! -L "$R/opt/games/arca_rescue" ]; then
+    "$CHOWN" root:root "$R/opt/games/arca_rescue"
+    chmod 0755 "$R/opt/games/arca_rescue"
 fi
 
 exit 0

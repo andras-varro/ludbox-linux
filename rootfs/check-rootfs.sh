@@ -204,6 +204,29 @@ check "root's password is locked" $?
 member etc/group | grep -q '^tty:x:5:'
 check "group tty is gid 5 (devpts gid=5)" $?
 
+# The default user (name from device-files/arca-user.sh, the one home of it) is made by the users
+# table, after post-build.sh, so only the finished tar can show it.
+ARCA_USER=$(sed -n 's/^ARCA_USER=\${ARCA_USER:-\(.*\)}$/\1/p' "$(dirname "$0")/../device-files/arca-user.sh")
+u_line=$(member etc/passwd | awk -F: -v u="$ARCA_USER" '$1 == u')
+u_uid=$(echo "$u_line" | cut -d: -f3); u_gid=$(echo "$u_line" | cut -d: -f4); u_home=$(echo "$u_line" | cut -d: -f6)
+[ -n "$u_line" ] && [ "${u_uid:-0}" -ge 1000 ]
+check "the app user exists with a uid of 1000 or more" $?
+member etc/shadow | grep -q "^$ARCA_USER:\\\$[0-9a-z]*\\\$[^:]\{20,\}:"
+check "the app user has a password hash" $?
+# the listing shows owner names where the tar has them, numbers otherwise
+entry "${u_home#/}" | awk -v n="$ARCA_USER/" -v o="$u_uid/$u_gid" '{ if (index($2, n) == 1 || $2 == o) f = 1 } END { exit f ? 0 : 1 }'
+check "the app user's home exists, owned by the user" $?
+for g in arcapriv media video audio input; do
+    member etc/group | grep -q "^$g:"
+    check "group $g exists" $?
+done
+member etc/group | grep -q "^arcapriv:[^:]*:[^:]*:.*$ARCA_USER"
+check "the app user is in the helper's group" $?
+member usr/lib/arca/model | grep -qx "$(tr -d ' \n' < "$(dirname "$0")/board/arca/model-gen")"
+check "usr/lib/arca/model is the repo's model generation" $?
+member usr/lib/arca/user.sh | grep -q 'ARCA_USER='
+check "usr/lib/arca/user.sh is installed" $?
+
 for mp in home/root/data home/root/log opt/games opt/arca media; do
     has "$mp"
     check "mount point /$mp exists" $?

@@ -151,9 +151,7 @@ sed -i 's|^root:\([^:]*\):0:0:root:[^:]*:[^:]*$|root:\1:0:0:root:/home/root:/bin
 grep -q '^root:[^:]*:0:0:root:/home/root:/bin/bash$' "$TARGET/etc/passwd" || { echo "post-build: root passwd line not rewritten" >&2; exit 1; }
 sed -i 's|^root:[^:]*:|root:*:|' "$TARGET/etc/shadow"
 grep -q "^root:\*:" "$TARGET/etc/shadow" || { echo "post-build: root is not locked" >&2; exit 1; }
-# The users table must have made the app user, with a hash and its home
-grep -q "^arca:[^:]\{20,\}:" "$TARGET/etc/shadow" || { echo "post-build: arca user has no password hash" >&2; exit 1; }
-[ -d "$TARGET/home/arca" ] || { echo "post-build: /home/arca missing" >&2; exit 1; }
-mkdir -p "$TARGET/var/log/arca"; chmod 0755 "$TARGET/var/log/arca"
+# The app user is not visible here: Buildroot runs mkusers on the users table later, inside the
+# filesystem-image step (fs/common.mk), so rootfs/check-rootfs.sh checks the finished tar for it.
 
 exit 0
