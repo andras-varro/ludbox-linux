@@ -1212,7 +1212,7 @@ static void handle_move_mode(Launcher *l, const TouchState *ts, uint32_t now) {
 /* Graceful SIGTERM handling for clean shutdown from init script */
 static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
 
-/* A fresh image has no administrator chosen yet: the helper says so (users-status), and the Control Panel's Users
+/* A fresh image has no administrator chosen yet: the helper says so (users-status), and the Control Panel's first-boot
  * page asks.  Without the helper, or when it answers anything else, nothing is shown. */
 static void first_boot_check(Launcher *l, const char *fb_dev, const char *touch_dev) {
     char out[160] = "";
@@ -1225,7 +1225,7 @@ static void first_boot_check(Launcher *l, const char *fb_dev, const char *touch_
     app.args = ARG_FB_TOUCH;
     struct stat st;
     if (stat(app.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return;
-    const char *const extra[] = { "Users", NULL };
+    const char *const extra[] = { "--first-boot", NULL };   /* the two-button dialog, not the whole Users page */
     launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }

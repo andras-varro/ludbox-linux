@@ -164,6 +164,7 @@ extern const CpPage cp_backup_page;    /* backup_page.c */
 extern const CpPage cp_wifi_page;      /* wifi_page.c */
 void cp_apps_set_grid(const char *dir, const char *list);   /* apps_page.c: the grid it edits */
 void cp_winadd_set(const char *dir);   /* winadd_page.c: the lab directory for --wine-add */
+void cp_users_first_boot(void);        /* users_page.c: show the first-boot dialog instead of the Users page (--first-boot) */
 void cp_winset_set(const char *apps_dir, const char *tile);   /* winset_page.c: the apps dir and tile stem for --game-settings */
 void cp_quit(void);                    /* control_panel.c: leave the process (the caller resumes) */
 extern const CpPage cp_apps_page;      /* apps_page.c */

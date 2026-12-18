@@ -1516,7 +1516,8 @@ int main(int argc, char *argv[]) {
     const CpPage *start_page = NULL;
     const char *page_arg = NULL;
     for (int a = 1; a < argc; a++)
-        if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
+        if (!strcmp(argv[a], "--first-boot")) continue;   /* a flag without a value */
+        else if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
         else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
         else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
         else if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
@@ -1566,6 +1567,15 @@ int main(int argc, char *argv[]) {
             winset_mode = true;
             cp_winset_set(argv[a + 1], argv[a + 2]);
             start_page = &cp_winset_page;
+            break;
+        }
+
+    /* `control_panel --first-boot`: the first-boot dialog (the Users page in its two-button form); leaving it exits. */
+    for (int a = 1; a < argc; a++)
+        if (!strcmp(argv[a], "--first-boot")) {
+            grid_mode = true;
+            cp_users_first_boot();
+            start_page = &cp_users_page;
             break;
         }
 

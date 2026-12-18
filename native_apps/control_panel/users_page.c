@@ -8,6 +8,7 @@
  * touch all work there), and every buffer is wiped after use. */
 #include "cp_page.h"
 #include "cp_ui.h"
+#include "users_logic.h"
 #include "../common/arca_user.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
@@ -23,7 +24,6 @@
 #define BTN_H  48
 #define BTN_GAP 12
 
-typedef struct { bool valid, root_set, user_set, admin, firstboot; } UsersStatus;
 typedef enum { ACT_NONE, ACT_ROOT_PW, ACT_USER_PW } Action;
 
 static UsersStatus st;
@@ -31,27 +31,14 @@ static Action queued;
 static char uname[40];                 /* the default user, upper case, for labels */
 static Button root_btn, user_btn, admin_btn;
 static int sec_y, info_y;
+static bool fb_mode;                   /* the first-boot dialog: two buttons, leaving it exits the applet */
 
 static void wipe(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
-
-static bool has_word(const char *s, const char *w) { return strstr(s, w) != NULL; }
-
-/* Parses "root=set|locked user=... admin=on|off firstboot=yes|no"; valid only on a complete line. */
-static bool parse_status(const char *s, UsersStatus *o) {
-    memset(o, 0, sizeof *o);
-    if (!strstr(s, "root=") || !strstr(s, "user=") || !strstr(s, "admin=") || !strstr(s, "firstboot=")) return false;
-    o->valid = true;
-    o->root_set = has_word(s, "root=set");
-    o->user_set = has_word(s, "user=set");
-    o->admin = has_word(s, "admin=on");
-    o->firstboot = has_word(s, "firstboot=yes");
-    return true;
-}
 
 static void refresh_status(void) {
     char out[160] = "";
     const char *const av[] = { "users-status", NULL };
-    if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !parse_status(out, &st)) memset(&st, 0, sizeof st);
+    if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !users_parse_status(out, &st)) memset(&st, 0, sizeof st);
 }
 
 static void default_user_name(void) {
@@ -64,6 +51,14 @@ static void default_user_name(void) {
 
 static void build_buttons(void) {
     char t[64];
+    if (fb_mode) {
+        int y0 = info_y + 100;
+        button_init_full(&admin_btn, CONTENT_LEFT + 5, y0, CONTENT_WIDTH - 10, BTN_H, "MAKE THIS USER ADMIN (NOT SECURE)", RGB(150, 90, 0), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        button_init_full(&root_btn, CONTENT_LEFT + 5, y0 + BTN_H + BTN_GAP, CONTENT_WIDTH - 10, BTN_H, "SET ADMIN PASSWORD", RGB(0, 90, 160), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        user_btn.disabled = true;
+        root_btn.disabled = admin_btn.disabled = !st.valid;
+        return;
+    }
     snprintf(t, sizeof t, "%s ADMIN PASSWORD", st.root_set ? "CHANGE" : "SET");
     button_init_full(&root_btn, CONTENT_LEFT + 5, info_y + 130, CONTENT_WIDTH - 10, BTN_H, t, RGB(0, 90, 160), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     snprintf(t, sizeof t, "%s %s PASSWORD", st.user_set ? "CHANGE" : "SET", uname);
@@ -73,15 +68,25 @@ static void build_buttons(void) {
     root_btn.disabled = user_btn.disabled = admin_btn.disabled = !st.valid;
 }
 
+void cp_users_first_boot(void) { fb_mode = true; }
+
 static void users_load(const Config *cfg) { (void)cfg; default_user_name(); }
 static void users_layout(void) { sec_y = CONTENT_Y + CONTENT_TOP_GAP; info_y = sec_y + 28; build_buttons(); }
 static void users_enter(void) { refresh_status(); build_buttons(); }
 
 static void users_draw(Framebuffer *fb) {
-    draw_section_header(fb, sec_y, "USERS");
+    draw_section_header(fb, sec_y, fb_mode ? "WELCOME" : "USERS");
     int y = info_y;
     char l[96];
     if (!st.valid) { fb_draw_text(fb, CONTENT_LEFT + 5, y, "PRIVILEGE HELPER MISSING", COLOR_ORANGE, 2); return; }
+    if (fb_mode) {
+        fb_draw_text(fb, CONTENT_LEFT + 5, y, "CHOOSE HOW THIS UNIT IS ADMINISTERED.", COLOR_ORANGE, 2);
+        fb_draw_text(fb, CONTENT_LEFT + 5, y + 28, "ADMIN MODE: ANY APP OR USER MAY CHANGE", COLOR_LABEL, 2);
+        fb_draw_text(fb, CONTENT_LEFT + 5, y + 50, "SYSTEM SETTINGS WITHOUT A PASSWORD.", COLOR_LABEL, 2);
+        button_draw(fb, &admin_btn);
+        button_draw(fb, &root_btn);
+        return;
+    }
     if (st.firstboot) {
         fb_draw_text(fb, CONTENT_LEFT + 5, y, "CHOOSE HOW THIS UNIT IS ADMINISTERED:", COLOR_ORANGE, 2);
         fb_draw_text(fb, CONTENT_LEFT + 5, y + 22, "SET AN ADMIN PASSWORD, OR LET THE USER", COLOR_ORANGE, 2);
@@ -96,9 +101,27 @@ static void users_draw(Framebuffer *fb) {
     button_draw(fb, &admin_btn);
 }
 
+/* After a first-boot choice: the helper must now say firstboot=no, then the dialog is done and the applet exits;
+ * anything else is reported, never a silent close. */
+static void fb_check_done(void) {
+    refresh_status();
+    build_buttons();
+    if (st.valid && !st.firstboot) { cp_status("ADMINISTRATION SET", true); cp_quit(); }
+    else cp_status("NOT SET: THE UNIT STILL ASKS", false);
+}
+
 static CpPageResult users_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     (void)cfg;
     CpPageResult act = CP_PAGE_IDLE;
+    if (fb_mode) {
+        if (button_update(&root_btn, tx, ty, touching, now)) { queued = ACT_ROOT_PW; return CP_PAGE_FULLSCREEN; }
+        if (button_update(&admin_btn, tx, ty, touching, now)) {
+            const char *const *av = users_firstboot_argv(FB_CHOICE_ADMIN_MODE);
+            if (cp_priv(av, NULL, 0, NULL, 0)) fb_check_done();
+            return CP_PAGE_REDRAW;
+        }
+        return CP_PAGE_IDLE;
+    }
     if (button_update(&root_btn, tx, ty, touching, now)) { queued = ACT_ROOT_PW; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&user_btn, tx, ty, touching, now)) { queued = ACT_USER_PW; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&admin_btn, tx, ty, touching, now)) {
@@ -147,10 +170,12 @@ static void users_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     if (a == ACT_ROOT_PW) set_password(fb, touch, "root");
     else if (a == ACT_USER_PW) set_password(fb, touch, "user");
     refresh_status();
+    if (fb_mode && st.valid && !st.firstboot) cp_quit();   /* the choice took: the dialog is done */
     build_buttons();
 }
 
 static int users_focusables(UiRect *out, int max) {
+    if (fb_mode) { int k = focus_add_button(out, 0, max, &admin_btn); return focus_add_button(out, k, max, &root_btn); }
     int n = focus_add_button(out, 0, max, &root_btn);
     n = focus_add_button(out, n, max, &user_btn);
     return focus_add_button(out, n, max, &admin_btn);
