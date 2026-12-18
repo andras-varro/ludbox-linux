@@ -50,7 +50,7 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 | Eye button | Show or hide the typed text in password fields | |
 | CANCEL / OK | Leave unchanged / accept | |
 | Physical keyboard | Types straight into the field; Backspace deletes | keyboard |
-| Arrows or d-pad | Move a frame over the keys; Space, Enter or A presses; Backspace or Select deletes; Esc or Start is OK | keyboard, pad |
+| Arrows or d-pad | Move a frame over the keys; Space, Enter or A presses; Backspace or Select deletes; Esc, Start or B cancels; Enter with no frame shown is OK | keyboard, pad |
 
 ## Launcher
 
