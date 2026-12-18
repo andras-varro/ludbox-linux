@@ -96,6 +96,35 @@ int main(void) {
     free(l);
     CHECK(hidden_apps_save(arca_launcher_path("cp_tiles/hidden_apps.list"), "x\n") == 0);
 
+    /* arca_mkdirs: nested, idempotent, refuses a path that is a file */
+    snprintf(p, sizeof p, "%s/mk/a/b/c", root);
+    CHECK(arca_mkdirs(p) == 0 && access(p, F_OK) == 0);
+    CHECK(arca_mkdirs(p) == 0);
+    snprintf(usr, sizeof usr, "%s/mk/file", root); put(usr, "x", 0);
+    snprintf(p, sizeof p, "%s/mk/file/sub", root);
+    CHECK(arca_mkdirs(p) == -1);
+    CHECK(arca_mkdirs("") == -1);
+    /* arca_pick_readable: new path when readable, else the old one when that is, else new (so a save lands there) */
+    snprintf(sys, sizeof sys, "%s/new.conf", root); snprintf(usr, sizeof usr, "%s/old.conf", root);
+    char got[600];
+    arca_pick_readable(got, sizeof got, sys, usr);
+    CHECK(strcmp(got, sys) == 0);                       /* neither exists */
+    put(usr, "old\n", 0);
+    arca_pick_readable(got, sizeof got, sys, usr);
+    CHECK(strcmp(got, usr) == 0);                       /* only the old one: read it */
+    put(sys, "new\n", 0);
+    arca_pick_readable(got, sizeof got, sys, usr);
+    CHECK(strcmp(got, sys) == 0);                       /* both: the new one wins */
+    /* the read-old, write-new rule end to end: a save goes to the new path, the old file is untouched */
+    unlink(sys);
+    arca_pick_readable(got, sizeof got, sys, usr);
+    CHECK(strcmp(got, usr) == 0);
+    put(sys, "saved\n", 0);
+    arca_pick_readable(got, sizeof got, sys, usr);
+    CHECK(strcmp(got, sys) == 0);
+    FILE *of = fopen(usr, "r"); char ob[16] = ""; if (of) { if (!fgets(ob, sizeof ob, of)) ob[0] = 0; fclose(of); }
+    CHECK(strcmp(ob, "old\n") == 0);
+
     snprintf(cmd, sizeof cmd, "rm -rf %s", root);
     (void)!system(cmd);
     printf("%s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
