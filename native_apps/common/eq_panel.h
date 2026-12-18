@@ -118,6 +118,27 @@ int  eq_panel_enh_at(const EqPanelLayout *L, int x, int y);
 /** The config value for an enhancer setting ("on,hb,hbr,db,dbr,ht,htr"). */
 void eq_panel_enh_config_value(const AudioEnh *e, char *buf, int cap);
 
+/* ── the horizontal slider (same widget family: rail, fill, knob; used by the Control Panel Audio page's VOL row) ──
+ * `track` is the range the knob CENTRE travels: x = track.x is value 0, x = track.x + track.w - 1 is vmax.  The knob
+ * is drawn EQ_HSLIDER_KNOB_W wide around that centre, so the caller leaves half of it free on each side.  A press
+ * inside the track grown by EQ_HSLIDER_PAD_X / _Y starts a drag; the drag then follows the finger wherever it goes
+ * (x clamped) until release. */
+#define EQ_HSLIDER_KNOB_W 16
+#define EQ_HSLIDER_PAD_X  8
+#define EQ_HSLIDER_PAD_Y  10
+typedef struct { UiRect track; int vmax; int value; bool drag; } EqHSlider;
+/** The value (0..vmax, snapped to the nearest step) a finger at x means on a horizontal track; clamped. */
+int  eq_hslider_value_at(const UiRect *track, int vmax, int x);
+/** The knob-centre x of value v (v clamped to 0..vmax); inverse of eq_hslider_value_at at the track's resolution. */
+int  eq_hslider_x_of_value(const UiRect *track, int vmax, int v);
+/** v + dir (+1 / -1), with v and the result clamped to 0..vmax. */
+int  eq_hslider_step(int v, int vmax, int dir);
+void eq_hslider_init(EqHSlider *s, int x, int y, int w, int h, int vmax, int value);
+/** One frame of touch (tx, ty, touching): tap or drag sets the value; true when it changed. */
+bool eq_hslider_touch(EqHSlider *s, int tx, int ty, bool touching);
+/** Draw rail, fill and knob; `enabled` false greys it, `focused` adds the focus ring around the whole hit area. */
+void eq_hslider_draw(Framebuffer *fb, const EqHSlider *s, bool enabled, bool focused);
+
 /* ── lifecycle ── */
 void eq_panel_open(EqPanel *p, const int gains[EQ_BANDS], int sl, int st, int sr, int sb, uint32_t now);
 /** As eq_panel_open, with the enhancer settings in force now (audio_get_enh / enh_config_read); eq_panel_open opens it all-off. */

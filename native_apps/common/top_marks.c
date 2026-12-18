@@ -3,10 +3,12 @@
 #include "top_marks.h"
 #include "net_mark.h"
 #include "bt_mark.h"
+#include "audio_mark.h"
 #include <string.h>
 
 static NetMark g_net;
 static BtMark  g_bt;
+static AudioMark g_audio;
 static bool    g_on[TB_MARKS_MAX];
 
 /* ---- network ---- */
@@ -41,11 +43,25 @@ static void cpu_open(TopBar *t) { t->cpu_on = true; top_bar_info_invalidate(t); 
 static void cpu_close(TopBar *t) { t->cpu_on = false; }
 static const char *cpu_page(const TopBar *t) { (void)t; return "monitor"; }
 
+/* ---- speaker ---- */
+static bool spk_shown(const TopBar *t) { return t->audio != TB_AUDIO_NONE; }
+static void spk_open(TopBar *t) { (void)t; audio_mark_init(&g_audio); }
+static bool spk_tick(TopBar *t, uint32_t now) {
+    if (!audio_mark_tick(&g_audio, now)) return false;
+    t->audio = g_audio.kind;
+    t->audio_bt = g_audio.bt;
+    return true;
+}
+static void spk_close(TopBar *t) { t->audio = TB_AUDIO_NONE; t->audio_bt = false; }
+static const char *spk_page(const TopBar *t) { (void)t; return "audio"; }
+static int spk_w(void) { return TOP_BAR_AUDIO_W; }
+
 /* Order fixes the hit ids TB_NET, TB_BT, TB_CPU.  A NULL page makes a mark display-only. */
 const TbMark top_marks[] = {
     { false, net_w, net_shown, top_bar_draw_net, "topbar_net", true,  net_open, net_tick, net_close, net_page },
     { false, bt_w,  bt_shown,  top_bar_draw_bt,  "topbar_bt",  true,  bt_open,  bt_tick,  bt_close,  bt_page },
     { true,  top_bar_cpu_chip_w, cpu_shown, top_bar_draw_cpu, "topbar_cpu", false, cpu_open, NULL, cpu_close, cpu_page },
+    { false, spk_w, spk_shown, audio_mark_draw, "topbar_audio", true, spk_open, spk_tick, spk_close, spk_page },
 };
 const int top_marks_n = (int)(sizeof(top_marks) / sizeof(top_marks[0]));
 

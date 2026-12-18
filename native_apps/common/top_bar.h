@@ -49,6 +49,7 @@
 #define TOP_BAR_BTN_INSET    fb_ui_pc(6)
 #define TOP_BAR_NET_W        fb_ui_pc(48)     /* the network mark's hit target */
 #define TOP_BAR_BT_W         fb_ui_pc(40)     /* the Bluetooth mark's hit target */
+#define TOP_BAR_AUDIO_W      fb_ui_pc(40)     /* the speaker mark's hit target */
 
 /* The row the bar ends on (exclusive: the 1 px rule is drawn ON it).  The larger
  * of "44 px tall" and "TOP_BAR_MIN_TOUCH_H rows below the touchable edge". */
@@ -62,7 +63,7 @@ int top_bar_bottom(int visible_top, int safe_top);
 
 /* A mark is TB_MARK(i), i its index in TopBar.marks; the launcher and CP table (top_marks.h)
  * keeps the old names on its first three. */
-typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_POWER, TB_MARK0, TB_NET = TB_MARK0, TB_BT, TB_CPU } TbHit;
+typedef enum { TB_NONE = 0, TB_BACK, TB_MSG, TB_POWER, TB_MARK0, TB_NET = TB_MARK0, TB_BT, TB_CPU, TB_AUDIO } TbHit;
 #define TB_MARKS_MAX 6
 #define TB_MARK(i)   ((TbHit)(TB_MARK0 + (i)))
 typedef struct { int x, w; } TbSpan;            /* w == 0: not there */
@@ -76,6 +77,9 @@ typedef enum {
 
 /* The Bluetooth mark: the rune dim (adapter off), plain (on) or lit (a link up).  NONE: no mark. */
 typedef enum { TB_BT_NONE = 0, TB_BT_OFF, TB_BT_ON, TB_BT_CONNECTED } TbBt;
+
+/* The speaker mark (audio_mark.h): NONE = no mark; NOHW grey; MUTE a red cross; W1..W3 the level's waves. */
+typedef enum { TB_AUDIO_NONE = 0, TB_AUDIO_NOHW, TB_AUDIO_MUTE, TB_AUDIO_W1, TB_AUDIO_W2, TB_AUDIO_W3 } TbAudio;
 
 /* Where each section sits.  Rows are common: top .. bottom for every target. */
 typedef struct {
@@ -137,7 +141,9 @@ typedef struct TopBar {
     TbNet       net;              /* TB_NET_NONE = no mark */
     int         net_lit;          /* Wi-Fi parts lit, 1..4 */
     TbBt        bt;               /* TB_BT_NONE = no mark */
-    bool        cpu_on;           /* the topbar_cpu switch: draw the chip and read /proc/stat; off by default */
+    TbAudio     audio;            /* TB_AUDIO_NONE = no mark */
+    bool        audio_bt;         /* the waves are blue: the output is a Bluetooth sink */
+    bool        cpu_on;          /* the topbar_cpu switch: draw the chip and read /proc/stat; off by default */
     int         cpu_pct;          /* the chip's number: live percent, -1 = no sample (set by top_bar_info_sample) */
     int         cpu_s256;         /* the smoothed percent x 256, which picks the chip's colour */
     bool        cpu_seeded;

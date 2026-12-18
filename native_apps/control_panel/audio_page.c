@@ -15,6 +15,7 @@
 #include "cp_ui.h"
 #include "../common/common.h"
 #include "../common/audio.h"
+#include "../common/topbar_cfg.h"
 #include "../common/eq_panel.h"
 #include "../common/gamepad.h"
 
@@ -44,6 +45,7 @@ typedef struct {
 } AudioPageState;
 
 static AudioPageState audio_state;      /* the values, as saved */
+static bool mark_on = true;             /* topbar_audio: the ICON switch */
 
 /* The page's own bus: open while the page is up, so TEST is a queue and a pump
  * rather than an open, a blocking hold and a close per press. */
@@ -69,6 +71,7 @@ static void audio_page_load(const Config *cfg) {
              audio_out_bt_addr_valid(a) ? a : "");
     int v = config_get_int(cfg, AUDIO_VOLUME_KEY, AUDIO_VOLUME_DEFAULT);
     audio_state.volume = v < 0 ? 0 : v > AUDIO_VOLUME_MAX ? AUDIO_VOLUME_MAX : v;
+    mark_on = topbar_audio_enabled(cfg);
 }
 
 /* Writes the four keys into the FILE by re-reading it, not by saving the
@@ -176,10 +179,12 @@ static void audio_page_reset_defaults(Config *cfg) {
 
 static ToggleSwitch audio_toggle;
 static ToggleSwitch music_toggle, effects_toggle;
+static ToggleSwitch mark_toggle;          /* ICON: the speaker mark in the top bar (topbar_audio); not part of the audio settings */
 static Button       test_audio_btn;
 static Button       mix_test_btn;
-static Button       vol_dn_btn, vol_up_btn;   /* VOL row: minus, plus; the readout between is drawn text */
+static EqHSlider    vol_slider;               /* VOL row: label, slider, readout right of it (drawn text) */
 static int          vol_val_cx, vol_val_w;    /* the readout box centre x and width, set by layout */
+static int          vol_focus_idx = -1;       /* the slider's index in this frame's focusables(), for focus_nudge */
 static Button       eq_btn;          /* EQUALISER: the shared panel (common/eq_panel.h), full screen */
 static bool         eq_fullscreen;     /* the pending CP_PAGE_FULLSCREEN is the panel, not MIX BUS TEST */
 static Config      *eq_cfg;            /* the page's own Config, kept from input() for the panel's save */
@@ -296,6 +301,9 @@ static void audio_page_layout(void) {
     toggle_init(&effects_toggle, CONTENT_LEFT + 5 + music_w + 40, AUD_ROW2_Y,
                 AUD_TRACK_W, AUD_TRACK_H, "EFFECTS", s->effects);
 
+    toggle_init(&mark_toggle, effects_toggle.x + AUD_TRACK_W + 8 + text_measure_width("EFFECTS", 1) + 40, AUD_ROW2_Y,
+                AUD_TRACK_W, AUD_TRACK_H, "ICON", mark_on);
+
     out_sig = -1;                       /* geometry changed: rebuild the OUTPUT field */
     out_refresh();
 
@@ -316,22 +324,21 @@ static void audio_page_layout(void) {
                      "EQUALISER", BTN_COLOR_INFO, COLOR_WHITE,
                      BTN_COLOR_HIGHLIGHT, 2);
 
-    /* VOL: label at scale 2, then minus, the readout and plus.  The readout box is
-     * sized from the widest text it can show ("14/14" or "MUTE") so the plus
-     * button does not move as the value changes. */
+    /* VOL: label at scale 2, then the horizontal slider (common/eq_panel.h) and the readout to its right.  The readout box
+     * is sized from the widest text it can show ("14/14" or "MUTE") so the slider does not move as the value changes.
+     * The slider's track is where the knob CENTRE travels, so half a knob plus the focus ring is left free either side. */
     {
         int lx = CONTENT_LEFT + 5;
         int lw = text_measure_width("VOL", 2);
         int w1 = text_measure_width("14/14", 2), w2 = text_measure_width("MUTE", 2);
         vol_val_w = (w1 > w2 ? w1 : w2) + 16;
-        int dn_x = lx + lw + 12;
-        button_init_full(&vol_dn_btn, dn_x, AUD_ROW4_Y, AUD_VOL_BTN_W, AUD_VOL_BTN_H,
-                         "-", BTN_COLOR_INFO, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
-        int val_x = dn_x + AUD_VOL_BTN_W + 8;
-        vol_val_cx = val_x + vol_val_w / 2;
-        button_init_full(&vol_up_btn, val_x + vol_val_w + 8, AUD_ROW4_Y,
-                         AUD_VOL_BTN_W, AUD_VOL_BTN_H,
-                         "+", BTN_COLOR_INFO, COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        int margin = EQ_HSLIDER_KNOB_W / 2 + 4;
+        int sx = lx + lw + 12 + margin;
+        int track_w = CONTENT_RIGHT - 10 - vol_val_w - 8 - margin - sx;
+        if (track_w > 240) track_w = 240;
+        if (track_w < 40) track_w = 40;
+        eq_hslider_init(&vol_slider, sx, AUD_ROW4_Y, track_w, AUD_VOL_BTN_H, AUDIO_VOLUME_MAX, audio_state.volume);
+        vol_val_cx = sx + track_w + margin + 8 + vol_val_w / 2;
     }
 
 
@@ -346,8 +353,8 @@ static void audio_page_layout(void) {
     {
         int bottom = (out_field.y + out_field.height) - CONTENT_Y;
         int right  = out_field.x + out_field.width;
-        const ToggleSwitch *tg[3] = { &audio_toggle, &music_toggle, &effects_toggle };
-        for (int i = 0; i < 3; i++)
+        const ToggleSwitch *tg[4] = { &audio_toggle, &music_toggle, &effects_toggle, &mark_toggle };
+        for (int i = 0; i < 4; i++)
             if (toggle_right(tg[i]) > right) right = toggle_right(tg[i]);
         if (test_audio_btn.x + test_audio_btn.width > right)
             right = test_audio_btn.x + test_audio_btn.width;
@@ -355,8 +362,8 @@ static void audio_page_layout(void) {
             right = eq_btn.x + eq_btn.width;
         if (mix_test_btn.x + mix_test_btn.width > right)
             right = mix_test_btn.x + mix_test_btn.width;
-        if (vol_up_btn.x + vol_up_btn.width > right)
-            right = vol_up_btn.x + vol_up_btn.width;
+        int vright = vol_val_cx + vol_val_w / 2;
+        if (vright > right) right = vright;
         const char *verdict = bottom > CONTENT_H     ? "⚠ PAST CONTENT BOTTOM"
                             : right  > CONTENT_RIGHT ? "⚠ PAST CONTENT RIGHT"
                             : "fits";
@@ -382,8 +389,6 @@ static void audio_sync_disabled(void) {
     test_audio_btn.disabled = off;
     mix_test_btn.disabled   = off;
     eq_btn.disabled         = off;
-    vol_dn_btn.disabled     = off;
-    vol_up_btn.disabled     = off;
 }
 
 static void audio_page_draw(Framebuffer *fb) {
@@ -400,6 +405,8 @@ static void audio_page_draw(Framebuffer *fb) {
     button_draw(fb, &eq_btn);
     toggle_draw(fb, &music_toggle);
     toggle_draw(fb, &effects_toggle);
+    mark_toggle.state    = mark_on;
+    toggle_draw(fb, &mark_toggle);
 
 
     /* VOL readout: derived from the state each frame, between the two buttons. */
@@ -409,9 +416,9 @@ static void audio_page_draw(Framebuffer *fb) {
     int vy = AUD_ROW4_Y + AUD_VOL_BTN_H / 2;
     uint32_t vc = s->enabled ? COLOR_WHITE : COLOR_GRAY;
     text_draw_centered(fb, CONTENT_LEFT + 5 + text_measure_width("VOL", 2) / 2, vy, "VOL", vc, 2);
+    vol_slider.value = s->volume;       /* derived every frame, never cached */
+    eq_hslider_draw(fb, &vol_slider, s->enabled, false);   /* the panel draws the focus ring round the focusables() rect */
     text_draw_centered(fb, vol_val_cx, vy, vol_txt, vc, 2);
-    button_draw(fb, &vol_dn_btn);
-    button_draw(fb, &vol_up_btn);
 
     /* OUTPUT: a labelled drop-down field showing the entry the saved value plays as; the
      * popup itself is drawn by the panel, over the page (CpPage.field).  Row 5, under VOL. */
@@ -441,6 +448,18 @@ static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
     }
     if (toggle_check_press(&music_toggle, tx, ty, touching, now)) {
         s->music = music_toggle.state;     changed = true;
+    }
+    mark_toggle.state    = mark_on;
+    if (toggle_check_press(&mark_toggle, tx, ty, touching, now)) {
+        Config disk;                       /* as the Bluetooth page does: the switch is saved at once, in the file */
+        mark_on = mark_toggle.state;
+        config_set_bool(cfg, TOPBAR_KEY_AUDIO, mark_on);
+        config_init(&disk);
+        config_load(&disk);
+        config_set_bool(&disk, TOPBAR_KEY_AUDIO, mark_on);
+        if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        cp_topbar_sync(cfg);
+        act = CP_PAGE_REDRAW;
     }
     if (toggle_check_press(&effects_toggle, tx, ty, touching, now)) {
         s->effects = effects_toggle.state; changed = true;
@@ -482,14 +501,16 @@ static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
     if (page_audio_open && page_audio_idx != s->dev_idx)
         page_audio_reopen();
 
-    /* A step per press.  After the reopen above, so the step lands on the bus
-     * the page now holds. */
-    if (button_update(&vol_dn_btn, tx, ty, touching, now) && s->volume > 0) {
-        vol_apply(cfg, s->volume - 1);
-        act = CP_PAGE_REDRAW;
-    }
-    if (button_update(&vol_up_btn, tx, ty, touching, now) && s->volume < AUDIO_VOLUME_MAX) {
-        vol_apply(cfg, s->volume + 1);
+    /* A tap or a drag on the slider; after the reopen above, so the step lands on the bus the page now holds.  The
+     * volume is applied live on every change (a drag is heard as it moves; audio_system_volume_set() writes the key). */
+    if (!s->enabled) vol_slider.drag = false;
+    /* ACTION on the focused slider reaches here as a synthetic tap at the centre of its focus rect; it must not set
+     * the middle value.  That one pixel, outside a drag, is ignored: only Left / Right and a real touch move the knob. */
+    bool synth = touching && !vol_slider.drag && tx == vol_slider.track.x + vol_slider.track.w / 2 &&
+                 ty == vol_slider.track.y + vol_slider.track.h / 2;
+    if (synth) touching = false;
+    if (s->enabled && eq_hslider_touch(&vol_slider, tx, ty, touching) && vol_slider.value != s->volume) {
+        vol_apply(cfg, vol_slider.value);
         act = CP_PAGE_REDRAW;
     }
     /* ⚠️ Every main-loop iteration: the panel calls input() once per iteration
@@ -633,13 +654,29 @@ static int audio_page_focusables(UiRect *out, int max) {
     int n = focus_add_toggle(out, 0, max, &audio_toggle);
     n = focus_add_toggle(out, n, max, &music_toggle);
     n = focus_add_toggle(out, n, max, &effects_toggle);
+    n = focus_add_toggle(out, n, max, &mark_toggle);
     n = focus_add_button(out, n, max, &out_field);
     n = focus_add_button(out, n, max, &test_audio_btn);
     n = focus_add_button(out, n, max, &mix_test_btn);
     n = focus_add_button(out, n, max, &eq_btn);
-    n = focus_add_button(out, n, max, &vol_dn_btn);
-    n = focus_add_button(out, n, max, &vol_up_btn);
+    /* The slider: one focus stop, its rect the whole hit area (the ring is drawn round it); Left / Right step it
+     * through focus_nudge below.  ACTION on it makes the panel send a synthetic tap at the centre; input() ignores it. */
+    vol_focus_idx = -1;
+    if (n < max && audio_state.enabled) {     /* disabled: no stop, like the other widgets */
+        const UiRect *t = &vol_slider.track;
+        out[n].x = t->x - EQ_HSLIDER_KNOB_W / 2; out[n].y = t->y;
+        out[n].w = t->w + EQ_HSLIDER_KNOB_W;     out[n].h = t->h;
+        vol_focus_idx = n++;
+    }
     return n;
+}
+
+/* Left / Right on the focused slider (cp_page.h focus_nudge): one step, applied live.  false for any other widget. */
+static bool audio_page_nudge(Config *cfg, int idx, int dir) {
+    if (idx != vol_focus_idx || vol_focus_idx < 0 || !audio_state.enabled) return false;
+    int v = eq_hslider_step(audio_state.volume, AUDIO_VOLUME_MAX, dir);
+    if (v != audio_state.volume) vol_apply(cfg, v);
+    return true;     /* even at an end: the ring stays on the slider */
 }
 
 const CpPage cp_audio_page = {
@@ -652,6 +689,7 @@ const CpPage cp_audio_page = {
     .draw           = audio_page_draw,
     .input          = audio_page_input,
     .focusables     = audio_page_focusables,
+    .focus_nudge    = audio_page_nudge,
     .reset_defaults = audio_page_reset_defaults,
     .run_fullscreen = audio_page_run_fullscreen,
     .busy           = audio_page_busy,

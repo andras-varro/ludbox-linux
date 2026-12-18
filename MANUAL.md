@@ -120,7 +120,8 @@ Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, 
 | TEST | Plays a short chime on the chosen output | |
 | MIX BUS TEST | Full-screen mixer test tool (leave with Esc, B, Select or Start) | |
 | EQUALISER | Shared equaliser and sound enhancer; DONE saves, CANCEL restores | |
-| VOL - / VOL + | System volume 0 to 14 (default 10; 0 is MUTE) | |
+| VOL slider | System volume 0 to 14 (default 10; 0 is MUTE): touch or drag the knob, or focus it and press Left / Right (Enter does nothing) | |
+| ICON | Switch (default on): shows or hides the speaker mark in the top bar. The mark is a speaker with one to three waves for the level, a red cross at volume 0, grey when the unit has no audio output, blue waves while the output is a connected Bluetooth device; tap it to open this page. Takes effect in the launcher at its next start | |
 
 Raspberry Pi: the OUT row is the same; there is no separate HDMI entry.
 

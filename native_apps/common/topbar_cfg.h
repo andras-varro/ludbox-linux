@@ -10,6 +10,7 @@
 #define TOPBAR_KEY_NET "topbar_net"
 #define TOPBAR_KEY_BT  "topbar_bt"
 #define TOPBAR_KEY_CPU "topbar_cpu"
+#define TOPBAR_KEY_AUDIO "topbar_audio"
 
 static inline bool topbar_net_enabled(const Config *cfg) {
     return config_get_bool(cfg, TOPBAR_KEY_NET, true);
@@ -17,6 +18,9 @@ static inline bool topbar_net_enabled(const Config *cfg) {
 
 static inline bool topbar_bt_enabled(const Config *cfg) {
     return config_get_bool(cfg, TOPBAR_KEY_BT, true);
+}
+static inline bool topbar_audio_enabled(const Config *cfg) {
+    return config_get_bool(cfg, TOPBAR_KEY_AUDIO, true);
 }
 static inline bool topbar_cpu_enabled(const Config *cfg) {
     return config_get_bool(cfg, TOPBAR_KEY_CPU, false);

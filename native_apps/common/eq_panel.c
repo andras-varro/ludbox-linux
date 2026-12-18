@@ -128,6 +128,63 @@ int eq_panel_enh_y_of_value(const UiRect *t, int v)
     return t->y + ((EQP_ENH_MAX - v) * range + EQP_ENH_MAX / 2) / EQP_ENH_MAX;
 }
 
+int eq_hslider_value_at(const UiRect *t, int vmax, int x)
+{
+    int range = t->w - 1;
+    if (range < 1 || vmax < 1) return 0;
+    int pos = clampi(x - t->x, 0, range);
+    return (vmax * pos + range / 2) / range;
+}
+
+int eq_hslider_x_of_value(const UiRect *t, int vmax, int v)
+{
+    int range = t->w - 1;
+    if (range < 1 || vmax < 1) return t->x;
+    v = clampi(v, 0, vmax);
+    return t->x + (v * range + vmax / 2) / vmax;
+}
+
+int eq_hslider_step(int v, int vmax, int dir)
+{
+    return clampi(clampi(v, 0, vmax) + dir, 0, vmax);
+}
+
+void eq_hslider_init(EqHSlider *s, int x, int y, int w, int h, int vmax, int value)
+{
+    s->track = rect_of(x, y, w, h);
+    s->vmax = vmax;
+    s->value = clampi(value, 0, vmax);
+    s->drag = false;
+}
+
+bool eq_hslider_touch(EqHSlider *s, int tx, int ty, bool touching)
+{
+    if (!touching) { s->drag = false; return false; }
+    if (!s->drag) {
+        const UiRect *t = &s->track;
+        if (tx < t->x - EQ_HSLIDER_PAD_X || tx >= t->x + t->w + EQ_HSLIDER_PAD_X ||
+            ty < t->y - EQ_HSLIDER_PAD_Y || ty >= t->y + t->h + EQ_HSLIDER_PAD_Y) return false;
+        s->drag = true;
+    }
+    int v = eq_hslider_value_at(&s->track, s->vmax, tx);
+    if (v == s->value) return false;
+    s->value = v;
+    return true;
+}
+
+void eq_hslider_draw(Framebuffer *fb, const EqHSlider *s, bool enabled, bool focused)
+{
+    const UiRect *t = &s->track;
+    int cy = t->y + t->h / 2;
+    int kx = eq_hslider_x_of_value(t, s->vmax, s->value);
+    fb_fill_rect(fb, t->x, cy - 3, t->w, 6, enabled ? RAIL : RGB(48, 52, 62));
+    if (kx > t->x) fb_fill_rect(fb, t->x, cy - 3, kx - t->x, 6, enabled ? FILL : RGB(60, 66, 80));
+    fb_fill_rect(fb, kx - EQ_HSLIDER_KNOB_W / 2, t->y, EQ_HSLIDER_KNOB_W, t->h,
+                 enabled ? (focused ? COLOR_YELLOW : COLOR_WHITE) : COLOR_GRAY);
+    if (focused && enabled)
+        ui_focus_ring(fb, t->x - EQ_HSLIDER_KNOB_W / 2, t->y, t->w + EQ_HSLIDER_KNOB_W, t->h, 4, true);
+}
+
 int eq_panel_enh_at(const EqPanelLayout *L, int x, int y)
 {
     if (y < L->ecol[0].y || y >= L->ecol[0].y + L->ecol[0].h) return -1;
