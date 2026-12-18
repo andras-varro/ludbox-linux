@@ -35,12 +35,24 @@
 #define WIFI_CTL_CMD_MAX        512
 
 typedef struct {
-    int  fd;                       /* -1 when closed */
+    int  fd;                       /* -1 when closed; in helper mode the events pipe */
     bool attached;
     char local[108];               /* our bound path, unlinked on close */
     char events[WIFI_CTL_EVENTQ][WIFI_CTL_EVENT_LEN];
     int  ev_head, ev_count;
+    char iface[16];                /* helper mode: the interface name */
+    bool helper;                   /* not root: commands via arca_priv wifi-ctl, events via wifi-events */
+    bool eof;                      /* helper mode: the events helper is gone */
+    int  line_len;                 /* helper mode: partial event line in line[] */
+    char line[WIFI_CTL_EVENT_LEN];
+    int  pending_len;              /* helper mode: reply to the last send_nb, -1 none */
+    char pending[WIFI_CTL_REPLY_MAX];
 } WifiCtl;
+
+/* Which path a client takes: WIFI_CTL_AUTO (the default) goes direct when root and through the arca_priv helper
+ * otherwise; the other two force one (host tests run unprivileged and need the direct path). */
+enum { WIFI_CTL_AUTO = 0, WIFI_CTL_DIRECT, WIFI_CTL_HELPER };
+void wifi_ctl_set_mode(int mode);
 
 /* Bind a client socket under local_dir (NULL = "/tmp") and connect to
  * <ctrl_dir>/<iface>.  0 on success; -1 with errno (ENOENT when the daemon

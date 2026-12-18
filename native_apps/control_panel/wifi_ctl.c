@@ -2,13 +2,17 @@
 #define _GNU_SOURCE
 #include "wifi_ctl.h"
 
+#include "common/priv_client.h"
+
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -44,6 +48,90 @@ static void queue_event(WifiCtl *c, const char *msg, size_t n)
     c->ev_count++;
 }
 
+/* ---- helper mode: not root, so the control socket (root's) is reached through arca_priv ---- */
+
+static int mode_force;
+
+void wifi_ctl_set_mode(int mode) { mode_force = mode; }
+
+static bool use_helper(void)
+{
+    if (mode_force == WIFI_CTL_DIRECT) return false;
+    if (mode_force == WIFI_CTL_HELPER) return true;
+    return geteuid() != 0;
+}
+
+/* Starts `arca_priv wifi-events <iface>` with its stdout on a non-blocking pipe.  Double fork: the helper's
+ * waiter is the grandchild, so the caller has no zombie to reap and closing the pipe is all that ends it. */
+static int helper_open(WifiCtl *c, const char *ctrl_dir, const char *iface)
+{
+    char path[160];
+    int p[2], n;
+    pid_t pid;
+
+    n = snprintf(path, sizeof path, "%s/%s", ctrl_dir, iface);
+    if (n < 0 || (size_t)n >= sizeof path) { errno = ENAMETOOLONG; return -1; }
+    if (strlen(iface) >= sizeof c->iface) { errno = ENAMETOOLONG; return -1; }
+    if (access(path, F_OK) != 0) { errno = ENOENT; return -1; }
+    if (pipe2(p, O_CLOEXEC) < 0) return -1;
+    pid = fork();
+    if (pid < 0) { int e = errno; close(p[0]); close(p[1]); errno = e; return -1; }
+    if (pid == 0) {
+        pid_t g = fork();
+        if (g == 0) {
+            const char *const argv[] = { "wifi-events", iface, NULL };
+            close(p[0]);
+            setsid();
+            priv_run_fds(argv, -1, p[1], NULL);
+        }
+        _exit(0);
+    }
+    close(p[1]);
+    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
+    fcntl(p[0], F_SETFL, O_NONBLOCK);
+    c->fd = p[0];
+    c->helper = true;
+    c->pending_len = -1;
+    snprintf(c->iface, sizeof c->iface, "%s", iface);
+    return 0;
+}
+
+/* Reads what the events helper has written so far; each complete line becomes an event. */
+static void helper_pump(WifiCtl *c)
+{
+    char buf[512];
+    for (;;) {
+        ssize_t n = read(c->fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n == 0 || (n < 0 && errno != EAGAIN)) { c->eof = true; return; }
+        if (n < 0) return;
+        for (ssize_t i = 0; i < n; i++) {
+            if (buf[i] == '\n') {
+                if (c->line_len > 0) queue_event(c, c->line, (size_t)c->line_len);
+                c->line_len = 0;
+            } else if (c->line_len < WIFI_CTL_EVENT_LEN - 1) {
+                c->line[c->line_len++] = buf[i];
+            }
+        }
+    }
+}
+
+/* One command through `arca_priv wifi-ctl <iface>`; the reply text, or -1 (ECONNREFUSED: no daemon / helper). */
+static int helper_request(WifiCtl *c, const char *cmd, char *reply, size_t cap)
+{
+    const char *const argv[] = { "wifi-ctl", c->iface, NULL };
+    static char out[WIFI_CTL_REPLY_MAX];
+    size_t n;
+    int rc = priv_run(argv, cmd, strlen(cmd), NULL, out, sizeof out);
+    if (rc != 0) { errno = rc == 3 ? ECONNREFUSED : rc > 0 ? EINVAL : ECONNREFUSED; return -1; }
+    n = strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == '\r')) out[--n] = '\0';
+    if (n > cap - 1) n = cap - 1;
+    memcpy(reply, out, n);
+    reply[n] = '\0';
+    return (int)n;
+}
+
 int wifi_ctl_open(WifiCtl *c, const char *ctrl_dir, const char *iface,
                   const char *local_dir)
 {
@@ -54,6 +142,7 @@ int wifi_ctl_open(WifiCtl *c, const char *ctrl_dir, const char *iface,
     memset(c, 0, sizeof *c);
     c->fd = -1;
     if (!ctrl_dir || !iface || !*iface || strchr(iface, '/')) { errno = EINVAL; return -1; }
+    if (use_helper()) return helper_open(c, ctrl_dir, iface);
     memset(&la, 0, sizeof la);
     memset(&ra, 0, sizeof ra);
     la.sun_family = ra.sun_family = AF_UNIX;
@@ -80,7 +169,9 @@ int wifi_ctl_open(WifiCtl *c, const char *ctrl_dir, const char *iface,
 
 void wifi_ctl_close(WifiCtl *c)
 {
-    if (c->fd >= 0) {
+    if (c->fd >= 0 && c->helper) {
+        close(c->fd);                    /* the events helper ends on its next write */
+    } else if (c->fd >= 0) {
         if (c->attached) {
             char r[32];
             wifi_ctl_request(c, "DETACH", r, sizeof r, 50);
@@ -92,6 +183,10 @@ void wifi_ctl_close(WifiCtl *c)
     c->attached = false;
     c->local[0] = 0;
     c->ev_head = c->ev_count = 0;
+    c->helper = false;
+    c->eof = false;
+    c->line_len = 0;
+    c->pending_len = -1;
 }
 
 bool wifi_ctl_is_open(const WifiCtl *c) { return c->fd >= 0; }
@@ -120,6 +215,14 @@ int wifi_ctl_request(WifiCtl *c, const char *cmd, char *reply, size_t cap,
     if (len == 0 || len >= sizeof cbuf || strchr(cmd, '\n')) { errno = EINVAL; return -1; }
     if (timeout_ms < 0) timeout_ms = 0;
     if (timeout_ms > WIFI_CTL_MAX_TIMEOUT_MS) timeout_ms = WIFI_CTL_MAX_TIMEOUT_MS;
+
+    if (c->helper) {      /* the helper bounds its own wait on the daemon */
+        if (strcmp(cmd, "ATTACH") == 0) {   /* events already flow through wifi-events */
+            snprintf(reply, cap, "OK");
+            return (int)strlen(reply);
+        }
+        return helper_request(c, cmd, reply, cap);
+    }
 
     /* A late reply to an earlier, timed-out request must not answer this one. */
     while ((n = recv_one(c, rbuf, sizeof rbuf)) >= 0)
@@ -174,7 +277,10 @@ int wifi_ctl_poll_event(WifiCtl *c, char *ev, size_t cap)
     int n;
 
     if (!c || c->fd < 0 || !ev || cap == 0) return 0;
-    if (c->ev_count == 0) {
+    if (c->helper) {
+        helper_pump(c);
+        if (c->ev_count == 0) return 0;
+    } else if (c->ev_count == 0) {
         for (;;) {
             n = recv_one(c, rbuf, sizeof rbuf);
             if (n < 0) return 0;
@@ -279,6 +385,18 @@ int wifi_ctl_send_nb(WifiCtl *c, const char *cmd)
     if (!c || c->fd < 0) { errno = EBADF; return -1; }
     len = cmd ? strlen(cmd) : 0;
     if (len == 0 || len >= WIFI_CTL_CMD_MAX || strchr(cmd, '\n')) { errno = EINVAL; return -1; }
+    if (c->helper) {
+        helper_pump(c);
+        if (c->eof) { errno = ECONNREFUSED; return -1; }   /* the events helper is gone: reconnect */
+        if (strcmp(cmd, "ATTACH") == 0) {
+            memcpy(c->pending, "OK", 3);
+            c->pending_len = 2;
+            return 0;
+        }
+        c->pending_len = helper_request(c, cmd, c->pending, sizeof c->pending);
+        if (c->pending_len < 0) { int e = errno; c->pending_len = -1; errno = e; return -1; }
+        return 0;
+    }
     return send(c->fd, cmd, len, MSG_DONTWAIT) < 0 ? -1 : 0;
 }
 
@@ -288,6 +406,19 @@ int wifi_ctl_reply_nb(WifiCtl *c, char *reply, size_t cap)
     int n;
     if (!c || c->fd < 0) { errno = EBADF; return -1; }
     if (!reply || cap == 0) { errno = EINVAL; return -1; }
+    if (c->helper) {
+        helper_pump(c);
+        if (c->pending_len >= 0) {
+            n = c->pending_len;
+            if ((size_t)n > cap - 1) n = (int)(cap - 1);
+            memcpy(reply, c->pending, (size_t)n);
+            reply[n] = '\0';
+            c->pending_len = -1;
+            return n;
+        }
+        errno = c->eof ? ECONNREFUSED : EAGAIN;
+        return -1;
+    }
     while ((n = recv_one(c, rbuf, sizeof rbuf)) >= 0) {
         if (is_event(rbuf, (size_t)n)) { queue_event(c, rbuf, (size_t)n); continue; }
         if ((size_t)n > cap - 1) n = (int)(cap - 1);
@@ -300,7 +431,7 @@ int wifi_ctl_reply_nb(WifiCtl *c, char *reply, size_t cap)
 
 void wifi_ctl_close_nb(WifiCtl *c)
 {
-    if (c->fd >= 0 && c->attached)
+    if (c->fd >= 0 && c->attached && !c->helper)
         send(c->fd, "DETACH", 6, MSG_DONTWAIT);  /* the daemon drops a dead client anyway */
     c->attached = false;
     wifi_ctl_close(c);
