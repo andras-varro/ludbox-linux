@@ -334,6 +334,15 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->no_setsid = 1;
         return 0;
     }
+    if (strcmp(verb, "terminal-login") == 0) {   /* BusyBox login asks for and checks the password itself, in the caller's pty */
+        const char *n = argc == 3 ? argv[2] : "";
+        size_t len = strlen(n);
+        if (len < 1 || len > 32 || !((n[0] >= 'a' && n[0] <= 'z') || n[0] == '_')) return refuse(out);   /* never a leading '-': no login option */
+        for (size_t k = 1; k < len; k++) if (!((n[k] >= 'a' && n[k] <= 'z') || (n[k] >= '0' && n[k] <= '9') || n[k] == '_' || n[k] == '-')) return refuse(out);
+        if (set_exec(out, PRIV_OPEN, "/bin/login", n, NULL) != 0) return refuse(out);
+        out->no_setsid = 1;
+        return 0;
+    }
     if (strcmp(verb, "boot-target-set") == 0) {
         if (argc != 3 || !priv_stem_ok(argv[2])) return refuse(out);
         out->kind = PRIV_BOOT_TARGET_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];

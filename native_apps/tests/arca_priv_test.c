@@ -205,6 +205,13 @@ int main(void) {
     cls("usb-rebind", PRIV_OPEN, "usb-rebind open"); refused("usb-rebind now", "usb-rebind word");
     CHECK(plan(&p, "bt-session") == 0 && p.no_setsid && strcmp(p.path, "/usr/bin/bluetoothctl") == 0 && strcmp(p.argv[2], "DisplayYesNo") == 0, "bt-session fixed argv, keeps the tty"); refused("bt-session --evil", "bt-session extra word");
     CHECK(plan(&p, "terminal-root") == 0 && p.cls == PRIV_DEBUG && p.no_setsid && strcmp(p.path, "/bin/login") == 0, "terminal-root debug"); refused("terminal-root bash", "terminal-root word");
+    { PrivPlan q; CHECK(plan(&q, "terminal-login arca") == 0 && q.cls == PRIV_OPEN && q.no_setsid && strcmp(q.path, "/bin/login") == 0 && strcmp(q.argv[1], "arca") == 0 && !q.argv[2], "terminal-login open, login <name>, keeps the tty");
+      CHECK(plan(&q, "terminal-login root") == 0 && q.cls == PRIV_OPEN && strcmp(q.argv[1], "root") == 0, "terminal-login root is open too (login checks the password)");
+      CHECK(plan(&q, "terminal-login _a-b9") == 0 && plan(&q, "terminal-login a1234567890123456789012345678901") == 0, "terminal-login accepts the name shape and 32 chars"); }
+    refused("terminal-login -f", "terminal-login -f"); refused("terminal-login -froot", "terminal-login -froot"); refused("terminal-login", "terminal-login no name");
+    refused("terminal-login Arca", "terminal-login uppercase"); refused("terminal-login 1abc", "terminal-login leading digit"); refused("terminal-login a12345678901234567890123456789012", "terminal-login 33 chars");
+    refused("terminal-login arca root", "terminal-login extra word"); refused("terminal-login a/b", "terminal-login slash"); refused("terminal-login a;id", "terminal-login metachar");
+    { char *av[] = { "arca_priv", "terminal-login", "", NULL }; PrivPlan q; CHECK(priv_plan(3, av, &q) == -1, "terminal-login empty name refused"); }
     cls("boot-target-set app_launcher", PRIV_ADMIN, "boot-target-set"); refused("boot-target-set ../x", "boot-target dotdot"); refused("boot-target-set -x", "boot-target dash"); refused("boot-target-set a/b", "boot-target slash");
     CHECK(plan(&p, "restore-system settings scores") == 0 && p.kind == PRIV_RESTORE_SYSTEM && p.cls == PRIV_ADMIN && !p.needs_stdin && strcmp(p.path, "/usr/sbin/arca-backup") == 0
           && strcmp(p.argv[1], "restore-system-stream") == 0 && strcmp(p.argv[2], "settings") == 0 && strcmp(p.argv[3], "scores") == 0 && !p.argv[4], "restore-system argv shape");
