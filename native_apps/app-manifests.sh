@@ -55,14 +55,14 @@ samegame|SameGame|/opt/games/samegame|/opt/arca/icons/samegame.ppm|fb,touch
 frogger|Frogger|/opt/games/frogger|/opt/arca/icons/frogger.ppm|fb,touch
 platformer|Office Runner|/opt/games/platformer|/opt/arca/icons/platformer.ppm|fb,touch
 theremin|Tap-a-Theremin|/opt/games/theremin|/opt/arca/icons/theremin.ppm|fb,touch
-terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch|||yes
-file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch|||yes
+terminal|Terminal|/opt/games/terminal|/opt/arca/icons/terminal.ppm|fb,touch
+file_manager|Files|/opt/games/file_manager|/opt/arca/icons/file_manager.ppm|fb,touch
 ludfin|Ludfin|/opt/games/ludfin|/opt/arca/icons/ludfin.ppm|fb,touch
 ludkino|Ludkino|/opt/games/ludkino|/opt/arca/icons/ludkino.ppm|fb,touch
 retro_picker|Retro|/opt/games/retro_picker|/opt/arca/icons/retro_picker.ppm|fb,touch
-frame|Pictures|/opt/games/frame|/opt/arca/icons/frame.ppm|fb,touch|||yes
+frame|Pictures|/opt/games/frame|/opt/arca/icons/frame.ppm|fb,touch
 clock|Clock|/opt/games/clock|/opt/arca/icons/clock.ppm|fb,touch
-control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|||yes|yes
+control_panel|Control Panel|/opt/games/control_panel|/opt/arca/icons/control_panel.ppm|||yes
 '
 
 # Manifests this component used to install and no longer does.  Swept on deploy

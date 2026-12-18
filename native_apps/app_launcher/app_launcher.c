@@ -819,7 +819,7 @@ static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touc
         return;
     }
     const char *const extra[] = { page, NULL };
-    app.privileged = true;   /* the helper starts it as root; the page word goes through its allow-list */
+    app.privileged = false;   /* the Control Panel runs as the user; its root steps go through helper verbs */
     launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
@@ -1063,7 +1063,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             LOG_WARN(&l->logger, "Apps page not runnable: %s", cp.exec_path);
         } else {
             const char *const extra[] = { "apps", "--grid", apps_dir, grid_list, NULL };
-            cp.privileged = true;   /* as for a mark; the helper accepts only the two known grids */
+            cp.privileged = false;   /* as for a mark: the Control Panel runs as the user */
             launch_app(l, &cp, "control_panel", extra, fb_dev, touch_dev);
         }
     } else {
