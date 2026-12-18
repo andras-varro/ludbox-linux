@@ -6,9 +6,10 @@
 #   B  mount_spec maps vfat, exfat and ext to a mount type + options, and refuses ntfs and unknown
 #      (the refusal is what cmd_mount reports as UNSUPPORTED), and vfat keeps its original options
 #   C  cmd_mount takes its type and options from mount_spec (no hard-coded "-t vfat")
+#   F  cmd_mount's mount call carries nosuid and nodev for vfat, exFAT and ext, and keeps the original options
 #
 # Negative control: the same assertions against the script as it was before ext and exFAT (a decoy
-# with no mount_spec and "-t vfat") must FAIL.
+# with no mount_spec and "-t vfat") must FAIL; the script with nosuid,nodev removed must fail F.
 #
 # Host-only, no device, no root. Run: ./tests/arca_storage_test.sh (WSL on a Windows host).
 # What it cannot see: that a real kernel mounts the stick; only a unit with ext4 and exFAT media shows that.
@@ -56,9 +57,9 @@ t_probe() {
 }
 t_spec() {
     local s="$1"
-    [ "$(spec "$s" vfat)" = "vfat noatime,utf8,shortname=mixed,flush" ] &&
-    [ "$(spec "$s" exfat)" = "exfat noatime" ] &&
-    [ "$(spec "$s" ext)" = "ext4 noatime" ] &&
+    [ "$(spec "$s" vfat)" = "vfat noatime,utf8,shortname=mixed,flush,nosuid,nodev" ] &&
+    [ "$(spec "$s" exfat)" = "exfat noatime,nosuid,nodev" ] &&
+    [ "$(spec "$s" ext)" = "ext4 noatime,nosuid,nodev" ] &&
     ! spec "$s" ntfs >/dev/null && ! spec "$s" unknown >/dev/null
 }
 t_mountuse() {
@@ -122,6 +123,48 @@ t_pruneuse() { fn "$1" prune | grep -q 'part_stale' && fn "$1" prune | grep -q '
 check "part_stale: empty slot, short disk, MBR mismatch are stale; same card is not" t_stale "$STORE"
 check "prune drops a stale partition and re-reads the table" t_pruneuse "$STORE"
 control "a part_stale that finds nothing fails" t_stale "$NOSTALE"
+
+echo "F  nosuid,nodev reach the mount command"
+# mountopts <script> <fstype>: the -o argument cmd_mount passes to mount, for one stick of that type.
+# cmd_mount runs with the stick, the probe, the mountpoint and the mount call stubbed; mount records its argv.
+mountopts() {
+    local drv="$TMP/drv.$2.sh" out="$TMP/margs.$2"
+    rm -f "$out"
+    cat > "$drv" <<'EOF'
+stick_devices() { echo /dev/sdq1; }
+prune() { :; }
+mounted_at() { :; }
+next_index() { echo 0; }
+probe_fstype() { echo "$MARG_FS"; }
+fat_dirty() { return 1; }
+mkdir() { return 0; }
+rmdir() { return 0; }
+mount() { printf '%s\n' "$@" > "$MARG_OUT"; }
+EOF
+    { fn "$1" mount_spec; fn "$1" cmd_mount; echo cmd_mount; } >> "$drv"
+    MARG_OUT="$out" MARG_FS="$2" dash "$drv" > /dev/null 2>&1
+    awk 'p { print; exit } $0 == "-o" { p = 1 }' "$out" 2>/dev/null
+}
+# has_opt <options> <name>: the name is one comma-separated option
+has_opt() { case ",$1," in *",$2,"*) return 0 ;; esac; return 1; }
+t_nosuid() {
+    local o
+    o=$(mountopts "$1" "$2") || return 1
+    has_opt "$o" nosuid && has_opt "$o" nodev && ! has_opt "$o" noexec
+}
+# the original options are still there (noatime, and utf8 + flush for vfat)
+t_keepopts() {
+    local o
+    o=$(mountopts "$1" "$2") || return 1
+    has_opt "$o" noatime && { [ "$2" != vfat ] || { has_opt "$o" utf8 && has_opt "$o" flush; }; }
+}
+# NOSUID: the script with nosuid and nodev taken out of every option list (must FAIL the check)
+NOSUID="$TMP/nosuid"; sed 's/,nosuid,nodev"/"/' "$STORE" > "$NOSUID"
+for fs in vfat exfat ext; do
+    check "$fs stick: mount gets nosuid and nodev, no noexec" t_nosuid "$STORE" "$fs"
+    check "$fs stick: mount keeps its original options" t_keepopts "$STORE" "$fs"
+done
+control "a script without nosuid,nodev fails for vfat" t_nosuid "$NOSUID" vfat
 
 echo "pass $PASS fail $FAIL"
 [ "$FAIL" -eq 0 ]
