@@ -80,6 +80,9 @@ static inline int shortcut__manifest(const char *dir, const char *stem, const ch
 
 static inline bool shortcut__clean(const char *s) { return s && s[0] && !strchr(s, '\n') && !strchr(s, '\r'); }
 
+/* The user shortcut directory is made on the first shortcut (the image carries only the home). */
+static inline void shortcut__ensure_dir(const char *dir) { char probe[700]; snprintf(probe, sizeof probe, "%s/x", dir); (void)hidden_apps__mkparent(probe); }
+
 /* The wrapper's single-quoted word: ' becomes '\''. */
 static inline void shortcut__quote(FILE *f, const char *s) {
     fputc('\'', f);
@@ -97,6 +100,7 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
     char seed[900], stem[64], wrap[640], icon[640], text[1500];
     snprintf(seed, sizeof seed, "%s\t%s", sysid, file);
     shortcut_stem(stem, sizeof stem, "retro", seed);
+    shortcut__ensure_dir(dir);
     snprintf(wrap, sizeof wrap, "%s/%s.sh", dir, stem);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(icon_sys && shortcut__copy(icon_sys, icon) == 0) &&
@@ -129,6 +133,7 @@ static inline int shortcut_write_wine(const char *dir, const AppManifest *src, c
     char seed[400], stem[64], icon[640], text[1900];
     snprintf(seed, sizeof seed, "%s", src->exec_path);
     shortcut_stem(stem, sizeof stem, "wine", seed);
+    shortcut__ensure_dir(dir);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(src->icon_path[0] && shortcut__copy(src->icon_path, icon) == 0) && shortcut__window_icon(icon) != 0) return -1;
     const char *am = src->args == ARG_NONE ? "none" : src->args == ARG_FB ? "fb" : src->args == ARG_TOUCH ? "touch" : "fb,touch";

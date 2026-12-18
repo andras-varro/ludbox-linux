@@ -987,7 +987,7 @@ static void open_row_menu(int i)
 
 /* ADD TO HOME: a home-grid tile that starts this game (common/shortcut.h).  The icon is the system's
  * <SHORTCUT_ICON_DIR>/<system id>.ppm, else the Retro tile's own. */
-#define SHORTCUT_APPS_DIR  "/opt/arca/apps"
+#define SHORTCUT_APPS_DIR  arca_launcher_path("apps")   /* the user directory the launcher merges (tile_set_scan_merged) */
 #define SHORTCUT_ICON_DIR  "/opt/arca/icons/retro"
 #define SHORTCUT_ICON_FALL "/opt/arca/icons/retro_picker.ppm"
 static void add_to_home(void)

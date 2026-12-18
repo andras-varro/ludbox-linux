@@ -169,8 +169,9 @@ extern const CpPage cp_cpset_page;     /* apps_page.c: CONTROL PANEL SETTINGS, t
 
 /* The Control Panel home tiles (the CpPage table in control_panel.c) and where their lists live; the
  * directory is created on the first save (hidden_apps / grid_view saves do not create it). */
-#define CP_TILES_DIR  "/opt/games/cp_tiles"
-#define CP_TILES_LIST CP_TILES_DIR "/hidden_apps.list"
+/* The Control Panel home tiles' lists: the launcher directory of the user's home, a folder of their own (the home grid keeps its lists beside it). */
+#define CP_TILES_DIR  arca_launcher_path("cp_tiles")
+#define CP_TILES_LIST arca_launcher_path("cp_tiles/hidden_apps.list")
 /* Implemented in control_panel.c: fills s (already tile_set_init-ed with CP_TILES_LIST) with
  * tile_set_add_table over the board's home pages, keep = the cp_cpset_page tile. */
 void cp_home_tiles(TileSet *s);

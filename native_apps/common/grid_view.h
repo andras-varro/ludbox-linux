@@ -15,6 +15,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include "hidden_apps.h"
 
 #define GRID_VIEW_FILE "grid_view"
 
@@ -51,7 +52,7 @@ static inline bool grid_view_path(const char *list_path, char *out, size_t cap) 
 static inline GridView grid_view_load(const char *list_path) {
     char path[512], buf[32] = "";
     if (!grid_view_path(list_path, path, sizeof path)) return GRID_VIEW_NORMAL;
-    FILE *f = fopen(path, "r");
+    FILE *f = hidden_apps__open_read(path);
     if (!f) return GRID_VIEW_NORMAL;
     size_t n = fread(buf, 1, sizeof buf - 1, f);
     buf[n] = '\0';
@@ -63,7 +64,10 @@ static inline GridView grid_view_load(const char *list_path) {
 static inline int grid_view_save(const char *list_path, GridView v) {
     char path[512], tmp[520];
     if (!grid_view_path(list_path, path, sizeof path)) return -1;
-    if (v == GRID_VIEW_NORMAL) return (unlink(path) == 0 || access(path, F_OK) != 0) ? 0 : -1;
+    char old[512];
+    bool shadow = v == GRID_VIEW_NORMAL && hidden_apps__legacy(path, old, sizeof old);   /* an old-home file would show through */
+    if (v == GRID_VIEW_NORMAL && !shadow) return (unlink(path) == 0 || access(path, F_OK) != 0) ? 0 : -1;
+    (void)hidden_apps__mkparent(path);
     if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp) return -1;
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;

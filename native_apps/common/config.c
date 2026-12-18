@@ -14,6 +14,7 @@
 #include <libgen.h>
 #include <pwd.h>
 #include "safe_write.h"
+#include "arca_user.h"
 
 /* ── Atomic file writes (see config.h) ───────────────────────────────────── */
 
@@ -133,20 +134,9 @@ void config_set_paths(const char *system_path, const char *legacy_path) {
 void config_set_system_writer(ConfigSystemWriter fn) { system_writer = fn; }
 
 const char *config_user_path(void) {
-    static char buf[128];
-    const char *home = NULL;
-    uid_t eu = geteuid();
-    const char *env = getenv("HOME");
-    /* $HOME only for an ordinary user running as itself: root's environment is not trusted. */
-    if (eu != 0 && getuid() == eu && env && env[0] == '/') home = env;
-    if (!home) {
-        struct passwd *pw = getpwuid(eu);
-        if (pw && pw->pw_dir && pw->pw_dir[0] == '/') home = pw->pw_dir;
-    }
-    if (!home && env && env[0] == '/' && eu != 0) home = env;
-    if (!home) home = CONFIG_FALLBACK_HOME;
-    int n = snprintf(buf, sizeof(buf), "%s/.config/arca/arca_config.conf", home);
-    if (n < 0 || (size_t)n >= sizeof(buf)) snprintf(buf, sizeof(buf), "%s/.config/arca/arca_config.conf", CONFIG_FALLBACK_HOME);
+    static char buf[256];
+    if (arca_home_join(buf, sizeof buf, ".config/arca/arca_config.conf") != 0)
+        snprintf(buf, sizeof(buf), "%s/.config/arca/arca_config.conf", CONFIG_FALLBACK_HOME);
     return buf;
 }
 

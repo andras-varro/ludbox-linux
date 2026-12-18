@@ -51,6 +51,7 @@ typedef struct {
     bool        hidden;     /* in the hidden list */
     bool        forced;     /* hidden, but shown by the fallback */
     int         seq;        /* the order it was added in (the default order of a table set) */
+    bool        user;       /* read from the user directory (tile_set_scan_merged): its files live there */
 } Tile;
 
 typedef struct {
@@ -60,6 +61,7 @@ typedef struct {
     char  list_path[512];   /* the hidden list; the order list sits beside it */
     char *hidden;           /* the hidden list as last read (heap) */
     char  dir[512];         /* the directory tile_set_scan read (a shortcut's files are removed from it) */
+    char  user_dir[512];    /* the user directory tile_set_scan_merged read ("" = none) */
     bool  by_fill;          /* a table set (tile_set_add_table): the default order is the fill order */
 } TileSet;
 
@@ -132,8 +134,7 @@ static inline int tile_set_find(const TileSet *s, const char *stem) {
 
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
  * false (an absent option is removed, not greyed).  Returns the number added. */
-static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
-    snprintf(s->dir, sizeof s->dir, "%s", dir);
+static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch, bool user) {
     DIR *d = opendir(dir);
     if (!d) return 0;
     int added = 0;
@@ -147,9 +148,32 @@ static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
         AppManifest m;
         if (app_manifest_load(path, &m) != 0) continue;
         if (!hidden_apps_listed(stem[0] ? stem : "-", m.needs_touch, has_touch)) continue;
-        if (tile_set_add(s, stem, &m)) added++;
+        if (user) {
+            /* THE TWO-DIRECTORY RULES: a user file never shadows a shipped tile of the same name (so it
+             * cannot swap in its own exec=), and never carries privileged=yes (root-needing tiles are
+             * the system directory's alone). */
+            if (m.privileged || !stem[0] || tile_set_find(s, stem) >= 0) continue;
+        }
+        int before = s->n;
+        if (tile_set_add(s, stem, &m)) { added++; s->t[before].user = user; }
     }
     closedir(d);
+    return added;
+}
+
+static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
+    snprintf(s->dir, sizeof s->dir, "%s", dir);
+    return tile_set__scan_dir(s, dir, has_touch, false);
+}
+
+/* The home grid's scan: the system directory first, then the user's (shortcuts the user added).  The
+ * system entry wins a name collision and a privileged=yes manifest in the user directory is ignored. */
+static inline int tile_set_scan_merged(TileSet *s, const char *sys_dir, const char *user_dir, bool has_touch) {
+    int added = tile_set_scan(s, sys_dir, has_touch);
+    if (user_dir && user_dir[0]) {
+        snprintf(s->user_dir, sizeof s->user_dir, "%s", user_dir);
+        added += tile_set__scan_dir(s, user_dir, has_touch, true);
+    }
     return added;
 }
 
@@ -275,11 +299,12 @@ static inline bool tile_set_can_remove(const TileSet *s, int i) {
 static inline int tile_set_remove(TileSet *s, int i) {
     if (!tile_set_can_remove(s, i)) return -1;
     char p[640];
-    snprintf(p, sizeof p, "%s/%s.app", s->dir, s->t[i].stem);
+    const char *dir = s->t[i].user ? s->user_dir : s->dir;
+    snprintf(p, sizeof p, "%s/%s.app", dir, s->t[i].stem);
     if (unlink(p) != 0) return -1;
-    snprintf(p, sizeof p, "%s/%s.sh", s->dir, s->t[i].stem);
+    snprintf(p, sizeof p, "%s/%s.sh", dir, s->t[i].stem);
     unlink(p);
-    snprintf(p, sizeof p, "%s/%s.ppm", s->dir, s->t[i].stem);
+    snprintf(p, sizeof p, "%s/%s.ppm", dir, s->t[i].stem);
     unlink(p);
     char *disk = hidden_apps_load(s->list_path);
     char *next = disk ? hidden_apps_with(disk, s->t[i].stem, false) : NULL;

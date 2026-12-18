@@ -76,7 +76,7 @@
  * manifest's settings= command (format: DEVELOPING.md, plug-in file formats). */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
-static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
+static char grid_list[512];   /* this grid's hidden-apps list: the home's is set in main */
 static GridView grid_view_now = GRID_VIEW_NORMAL;   /* this grid's view (grid_view.h), re-read by every scan_apps() */
 #define LONG_PRESS_MS GRID_HOLD_MS
 
@@ -258,7 +258,8 @@ static int scan_apps(Launcher *l) {
         l->total_pages = 1;
         return 0;
     }
-    tile_set_scan(&tiles, apps_dir, touch_present(&l->touch));
+    if (folder_title) tile_set_scan(&tiles, apps_dir, touch_present(&l->touch));
+    else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -1041,7 +1042,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
         char sstem[64];
-        if (si < 0 || shortcut_write_wine(APPS_DIR, &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+        if (si < 0 || shortcut_write_wine(arca_launcher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
             LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
         else
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
@@ -1220,6 +1221,7 @@ int main(int argc, char *argv[]) {
     const char *touch_dev = "/dev/input/touchscreen0";
     if (argc > 1) fb_dev    = argv[1];
     if (argc > 2) touch_dev = argv[2];
+    snprintf(grid_list, sizeof grid_list, "%s", hidden_apps_default_path());   /* the home's list; a folder replaces it below */
     if (argc > 3) {
         if (argc != 6 || strcmp(argv[3], "--folder") != 0 || argv[4][0] != '/' || !argv[5][0]) {
             fprintf(stderr, "usage: app_launcher [FB [TOUCH [--folder DIR TITLE]]]\n");
