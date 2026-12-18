@@ -18,6 +18,15 @@ BOX86_PATCHES=(
     # Reports a read of a page without access as a read, not a write, to the x86 side, so a program that
     # loads files into reserved memory from its access-violation handler sees the right access.
     "$SRC/box86-fault-read-write.patch"
+    # Wraps the x86 memcpy import: 64-byte NEON blocks for copies of 256 bytes and more. glibc's armhf memcpy
+    # copies with 8-byte VFP loads, about three times slower on V3D's write-combined buffer mappings.
+    "$SRC/box86-neon-memcpy.patch"
+    # Passes all five arguments of the d3dadapter9 present callback GetWindowInfo to the x86 side; with
+    # four, the x86 code writes the colour depth over its caller's saved frame pointer on every Present.
+    "$SRC/box86-d3dadapter9-window-info.patch"
+    # BOX86_PERFMAP=1 writes one perf JIT-map line per dynarec block to /tmp/perf-<pid>.map, so perf names
+    # the emulated code instead of showing anonymous memory.
+    "$SRC/box86-perfmap.patch"
 )
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl
@@ -61,8 +70,41 @@ OTVDM_PATCHES=(
     # Windows-SDK-only calls, and one file without NONAMELESSUNION.
     "$SRC/otvdm-mingw.patch"
 )
-# The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
+# The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 PE_DLLS=(ddraw d2d1 mcicda)
+# win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
+# A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
+WIN32U_PATCHES=(
+    # An unforced display-device update within 100 ms of the last is skipped, which removes seven server
+    # requests from every monitor, metrics and DPI query.
+    "$SRC/wine-win32u-display-cache.patch"
+    # After more than four empty PeekMessage calls less than 2 ms apart, each further one sleeps
+    # WINE_IDLE_POLL_US microseconds (default 1000, 0 off); the cursor position is asked of the X driver at most
+    # every 50 ms.
+    "$SRC/wine-win32u-idle-poll.patch"
+)
+# Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
+MESA_VER=24.3.4
+MESA_URL=https://archive.mesa3d.org/mesa-24.3.4.tar.xz
+MESA_SHA=e641ae27191d387599219694560d221b7feaa91c900bcec46bf444218ed66025
+MESA_PATCHES=(
+    # v3d in Nine's driver list, clip_halfz, persistent-coherent maps, two NULL faults, constants as user buffers.
+    "$SRC/mesa-nine-v3d.patch"
+)
+# wine-nine-standalone: the d3d9.dll that hands Direct3D 9 to the adapter, built as a 32-bit winelib.
+NINE_VER=0.10
+NINE_URL=https://github.com/iXit/wine-nine-standalone/archive/refs/tags/v0.10.tar.gz
+NINE_SHA=911c64f62e99bdcbcbec86ac37c9d366bf7f468f50fdf86c6a6135568623b146
+NINE_PATCHES=(
+    # A present path for an X server without DRI3: dma-buf sync, copy into MIT-SHM, Present.
+    "$SRC/nine-shm-backend.patch"
+    # Matches the current display mode without its refresh rate while Wine reports 0 or 1 Hz, so
+    # GetAdapterDisplayMode succeeds before the virtual desktop is up.
+    "$SRC/nine-current-mode.patch"
+    # A present that shows the previous frame: a copy thread moves the current frame's dma-buf into one of two
+    # MIT-SHM stages while the program renders on, and the next present puts that stage. Applies after the two above.
+    "$SRC/nine-shm-defer.patch"
+)
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
@@ -86,6 +128,9 @@ RUNTIME_PACKAGES=(
     libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
     libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
     libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
+    # the native libraries box86 wraps for the Nine bridge, and the ones the Nine adapter links
+    libx11-xcb1 libxcb1 libxcb-dri3-0 libxcb-present0 libxcb-shm0 libxcb-xfixes0
+    libdrm2 libexpat1 zlib1g libzstd1
     # the ALSA plugin for a Bluetooth headset (win.sh points the default PCM at it when the unit's audio routing says so)
     libasound2-plugin-bluez
     # fetching and unpacking programs, scripted input; procps for pkill and pgrep

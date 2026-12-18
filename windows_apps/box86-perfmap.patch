@@ -1,0 +1,58 @@
+diff --git a/src/dynarec/dynarec_arm.c b/src/dynarec/dynarec_arm.c
+index 40a739ea..9774745f 100755
+--- a/src/dynarec/dynarec_arm.c
++++ b/src/dynarec/dynarec_arm.c
+@@ -4,6 +4,8 @@
+ #include <errno.h>
+ #include <string.h>
+ #include <assert.h>
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ #include "debug.h"
+ #include "box86context.h"
+@@ -434,6 +436,36 @@ void* CreateEmptyBlock(dynablock_t* block, uintptr_t addr) {
+     return block;
+ }
+ 
++// BOX86_PERFMAP=1: one "native size name" line per block in /tmp/perf-<pid>.map, the format perf reads
++// for JIT code. Called with mutex_dyndump held.
++static void PerfMapAdd(void* native, size_t size, void* x86, size_t x86_size)
++{
++    static int fd = -1;
++    static int pid = 0;
++    static int enabled = -1;
++    if(enabled<0) {
++        enabled = getenv("BOX86_PERFMAP") && strcmp(getenv("BOX86_PERFMAP"), "0");
++    }
++    if(!enabled) {
++        return;
++    }
++    if(pid!=getpid()) {
++        char name[64];
++        pid = getpid();
++        snprintf(name, sizeof(name), "/tmp/perf-%d.map", pid);
++        fd = open(name, O_WRONLY|O_CREAT|O_APPEND, 0644);
++    }
++    if(fd<0) {
++        return;
++    }
++    char line[80];
++    int n = snprintf(line, sizeof(line), "%x %x x86_%08x_%x\n", (uint32_t)(uintptr_t)native, (uint32_t)size,
++        (uint32_t)(uintptr_t)x86, (uint32_t)x86_size);
++    if(write(fd, line, n)!=n) {
++        enabled = 0;
++    }
++}
++
+ void* FillBlock(dynablock_t* block, uintptr_t addr) {
+     /*
+         A Block must have this layout:
+@@ -672,6 +704,7 @@ dynarec_log(LOG_DEBUG, "Asked to Fill block %p with %p\n", block, (void*)addr);
+     if(block->always_test) {
+         dynarec_log(LOG_DEBUG, "Note: block marked as always dirty %p:%ld\n", block->x86_addr, block->x86_size);
+     }
++    PerfMapAdd(block->block, helper.arm_size, block->x86_addr, block->x86_size);
+     current_helper = NULL;
+     //block->done = 1;
+     return (void*)block;

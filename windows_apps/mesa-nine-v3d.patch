@@ -1,0 +1,241 @@
+diff -ruN a/meson.build b/meson.build
+--- a/meson.build	2026-12-17 21:29:50.429976900 +0100
++++ b/meson.build	2026-12-17 21:30:02.935700800 +0100
+@@ -706,6 +706,7 @@
+              with_gallium_r600,
+              with_gallium_radeonsi,
+              with_gallium_svga,
++             with_gallium_v3d,
+              with_gallium_zink,
+            ].contains(true)
+     error('The nine state tracker requires at least one non-swrast gallium driver.')
+diff -ruN a/src/gallium/drivers/v3d/v3d_screen.c b/src/gallium/drivers/v3d/v3d_screen.c
+--- a/src/gallium/drivers/v3d/v3d_screen.c	2026-12-17 21:29:50.760973200 +0100
++++ b/src/gallium/drivers/v3d/v3d_screen.c	2026-12-17 22:39:27.435589400 +0100
+@@ -300,6 +300,15 @@
+         case PIPE_CAP_DEPTH_CLIP_DISABLE:
+                 return screen->devinfo.ver >= 71;
+ 
++        case PIPE_CAP_CLIP_HALFZ:
++                return true;
++
++        /* BO maps stay mapped write-combined and the kernel invalidates the
++         * GPU caches at each job start.
++         */
++        case PIPE_CAP_BUFFER_MAP_PERSISTENT_COHERENT:
++                return true;
++
+         default:
+                 return u_pipe_screen_get_param_defaults(pscreen, param);
+         }
+diff -ruN a/src/gallium/drivers/v3d/v3d_uniforms.c b/src/gallium/drivers/v3d/v3d_uniforms.c
+--- a/src/gallium/drivers/v3d/v3d_uniforms.c	2026-12-17 22:04:10.309265400 +0100
++++ b/src/gallium/drivers/v3d/v3d_uniforms.c	2026-12-17 22:04:20.971648100 +0100
+@@ -222,6 +222,17 @@
+         struct v3d_uniform_list *uinfo = &shader->prog_data.base->uniforms;
+         const uint32_t *gallium_uniforms = cb->cb[0].user_buffer;
+ 
++        /* Frontends such as Nine bind constant buffer 0 as a resource from
++         * a stream uploader; read it through the BO's CPU mapping. The
++         * uploaded range is never rewritten, so no sync is needed.
++         */
++        if (!gallium_uniforms && cb->cb[0].buffer) {
++                struct v3d_bo *bo = v3d_resource(cb->cb[0].buffer)->bo;
++                gallium_uniforms = (const uint32_t *)
++                        ((const uint8_t *)v3d_bo_map_unsynchronized(bo) +
++                         cb->cb[0].buffer_offset);
++        }
++
+         /* The hardware always pre-fetches the next uniform (also when there
+          * aren't any), so we always allocate space for an extra slot. This
+          * fixes MMU exceptions reported since Linux kernel 5.4 when the
+diff -ruN a/src/gallium/drivers/v3d/v3dx_emit.c b/src/gallium/drivers/v3d/v3dx_emit.c
+--- a/src/gallium/drivers/v3d/v3dx_emit.c	2026-12-17 21:29:50.676741900 +0100
++++ b/src/gallium/drivers/v3d/v3dx_emit.c	2026-12-17 21:30:02.697331100 +0100
+@@ -414,7 +414,7 @@
+                 }
+         }
+ 
+-        if (v3d->dirty & V3D_DIRTY_VIEWPORT) {
++        if (v3d->dirty & (V3D_DIRTY_VIEWPORT | V3D_DIRTY_RASTERIZER)) {
+ #if V3D_VERSION == 42
+                 cl_emit(&job->bcl, CLIPPER_XY_SCALING, clip) {
+                         clip.viewport_half_width_in_1_256th_of_pixel =
+@@ -440,7 +440,10 @@
+                                 v3d->viewport.scale[2];
+                 }
+                 cl_emit(&job->bcl, CLIPPER_Z_MIN_MAX_CLIPPING_PLANES, clip) {
+-                        float z1 = (v3d->viewport.translate[2] -
++                        /* With clip_halfz the clip-space depth range starts at 0, not -w. */
++                        float z1 = v3d->rasterizer->base.clip_halfz ?
++                                   v3d->viewport.translate[2] :
++                                   (v3d->viewport.translate[2] -
+                                     v3d->viewport.scale[2]);
+                         float z2 = (v3d->viewport.translate[2] +
+                                     v3d->viewport.scale[2]);
+diff -ruN a/src/gallium/drivers/v3d/v3dx_state.c b/src/gallium/drivers/v3d/v3dx_state.c
+--- a/src/gallium/drivers/v3d/v3dx_state.c	2026-12-17 22:17:52.509372900 +0100
++++ b/src/gallium/drivers/v3d/v3dx_state.c	2026-12-17 22:18:09.346898700 +0100
+@@ -803,13 +803,16 @@
+         unsigned new_nr = 0;
+ 
+         for (i = 0; i < nr; i++) {
+-                if (hwcso[i])
+-                        new_nr = i + 1;
+                 stage_tex->samplers[i] = hwcso[i];
+         }
+ 
+-        for (; i < stage_tex->num_samplers; i++) {
+-                stage_tex->samplers[i] = NULL;
++        /* Slots past nr keep their state: cso rebinds only up to the
++         * highest changed slot.
++         */
++        for (i = 0; i < ARRAY_SIZE(stage_tex->samplers); i++) {
++                if (stage_tex->samplers[i]) {
++                        new_nr = i + 1;
++                }
+         }
+ 
+         stage_tex->num_samplers = new_nr;
+diff -ruN a/src/gallium/frontends/nine/device9.c b/src/gallium/frontends/nine/device9.c
+--- a/src/gallium/frontends/nine/device9.c	2026-12-17 22:47:17.521840000 +0100
++++ b/src/gallium/frontends/nine/device9.c	2026-12-17 22:47:38.952409000 +0100
+@@ -487,8 +487,10 @@
+         This->context.vs_const_f = CALLOC(This->vs_const_size, 1);
+         This->state.ps_const_f = CALLOC(This->ps_const_size, 1);
+         This->context.ps_const_f = CALLOC(This->ps_const_size, 1);
++        This->context.ps_const_packed = CALLOC(This->ps_const_size, 1);
+         if (!This->state.vs_const_f || !This->context.vs_const_f ||
+             !This->state.ps_const_f || !This->context.ps_const_f ||
++            !This->context.ps_const_packed ||
+             !This->state.vs_lconstf_temp || !This->context.vs_lconstf_temp ||
+             !This->state.vs_const_i || !This->context.vs_const_i ||
+             !This->state.vs_const_b || !This->context.vs_const_b)
+@@ -648,6 +650,7 @@
+     FREE(This->context.vs_const_f);
+     FREE(This->state.ps_const_f);
+     FREE(This->context.ps_const_f);
++    FREE(This->context.ps_const_packed);
+     FREE(This->state.vs_lconstf_temp);
+     FREE(This->context.vs_lconstf_temp);
+     FREE(This->state.vs_const_i);
+diff -ruN a/src/gallium/frontends/nine/nine_state.c b/src/gallium/frontends/nine/nine_state.c
+--- a/src/gallium/frontends/nine/nine_state.c	2026-12-17 22:47:17.315220100 +0100
++++ b/src/gallium/frontends/nine/nine_state.c	2026-12-17 22:48:17.652428200 +0100
+@@ -456,7 +456,6 @@
+ prepare_vs_constants_userbuf(struct NineDevice9 *device)
+ {
+     struct nine_context *context = &device->context;
+-    uint8_t *upload_ptr = NULL;
+     struct pipe_constant_buffer cb;
+     cb.buffer = NULL;
+     cb.buffer_offset = 0;
+@@ -513,39 +512,24 @@
+         cb.user_buffer = dst;
+     }
+ 
+-    /* Note: We probably don't want to do separate memcpy to
+-     * upload_ptr directly, if we have to copy some constants
+-     * at random locations (context->vs->lconstf.ranges),
+-     * to have efficient WC. Thus for this case we really want
+-     * that intermediate buffer. */
+-
+-    u_upload_alloc(context->pipe->const_uploader,
+-                  0,
+-                  cb.buffer_size,
+-                  256, /* Be conservative about alignment */
+-                  &(cb.buffer_offset),
+-                  &(cb.buffer),
+-                  (void**)&upload_ptr);
+-
+-    assert(cb.buffer && upload_ptr);
+-
+-    if (!context->cso_shader.vs_const_ranges) {
+-        memcpy(upload_ptr, cb.user_buffer, cb.buffer_size);
+-    } else {
++    /* Bind the constants as a user buffer so the driver reads them from
++     * cached memory at draw time. Packing may run in place: each range
++     * moves to a lower or equal offset. */
++    if (context->cso_shader.vs_const_ranges) {
++        const float *src = cb.user_buffer;
++        uint8_t *dst = (uint8_t *)context->vs_lconstf_temp;
+         unsigned i = 0;
+         unsigned offset = 0;
+         while (context->cso_shader.vs_const_ranges[i*2+1] != 0) {
+-            memcpy(upload_ptr+offset,
+-                   &((float*)cb.user_buffer)[4*context->cso_shader.vs_const_ranges[i*2]],
+-                   context->cso_shader.vs_const_ranges[i*2+1] * sizeof(float[4]));
++            memmove(dst+offset,
++                    &src[4*context->cso_shader.vs_const_ranges[i*2]],
++                    context->cso_shader.vs_const_ranges[i*2+1] * sizeof(float[4]));
+             offset += context->cso_shader.vs_const_ranges[i*2+1] * sizeof(float[4]);
+             i++;
+         }
++        cb.user_buffer = dst;
+     }
+ 
+-    u_upload_unmap(context->pipe->const_uploader);
+-    cb.user_buffer = NULL;
+-
+     /* Free previous resource */
+     pipe_resource_reference(&context->pipe_data.cb_vs.buffer, NULL);
+ 
+@@ -560,7 +544,6 @@
+ prepare_ps_constants_userbuf(struct NineDevice9 *device)
+ {
+     struct nine_context *context = &device->context;
+-    uint8_t *upload_ptr = NULL;
+     struct pipe_constant_buffer cb;
+     cb.buffer = NULL;
+     cb.buffer_offset = 0;
+@@ -601,33 +584,21 @@
+     if (!cb.buffer_size)
+         return;
+ 
+-    u_upload_alloc(context->pipe->const_uploader,
+-                  0,
+-                  cb.buffer_size,
+-                  256, /* Be conservative about alignment */
+-                  &(cb.buffer_offset),
+-                  &(cb.buffer),
+-                  (void**)&upload_ptr);
+-
+-    assert(cb.buffer && upload_ptr);
+-
+-    if (!context->cso_shader.ps_const_ranges) {
+-        memcpy(upload_ptr, cb.user_buffer, cb.buffer_size);
+-    } else {
++    if (context->cso_shader.ps_const_ranges) {
++        const float *src = cb.user_buffer;
++        uint8_t *dst = (uint8_t *)context->ps_const_packed;
+         unsigned i = 0;
+         unsigned offset = 0;
+         while (context->cso_shader.ps_const_ranges[i*2+1] != 0) {
+-            memcpy(upload_ptr+offset,
+-                   &((float*)cb.user_buffer)[4*context->cso_shader.ps_const_ranges[i*2]],
++            memcpy(dst+offset,
++                   &src[4*context->cso_shader.ps_const_ranges[i*2]],
+                    context->cso_shader.ps_const_ranges[i*2+1] * sizeof(float[4]));
+             offset += context->cso_shader.ps_const_ranges[i*2+1] * sizeof(float[4]);
+             i++;
+         }
++        cb.user_buffer = dst;
+     }
+ 
+-    u_upload_unmap(context->pipe->const_uploader);
+-    cb.user_buffer = NULL;
+-
+     /* Free previous resource */
+     pipe_resource_reference(&context->pipe_data.cb_ps.buffer, NULL);
+ 
+diff -ruN a/src/gallium/frontends/nine/nine_state.h b/src/gallium/frontends/nine/nine_state.h
+--- a/src/gallium/frontends/nine/nine_state.h	2026-12-17 22:47:17.418689500 +0100
++++ b/src/gallium/frontends/nine/nine_state.h	2026-12-17 22:47:45.749854200 +0100
+@@ -262,6 +262,7 @@
+ 
+     struct NinePixelShader9 *ps;
+     float *ps_const_f;
++    float *ps_const_packed;
+     int    ps_const_i[NINE_MAX_CONST_I][4];
+     BOOL   ps_const_b[NINE_MAX_CONST_B];
+     BOOL   zfog;

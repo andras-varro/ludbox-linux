@@ -9,5 +9,8 @@ export WINEPREFIX="${WINEPREFIX:-/root/.wine}" WINEARCH=win32 BOX86_NOBANNER="${
 export GROWSTACK_MB="${GROWSTACK_MB:-48}"
 export LD_PRELOAD="/usr/local/lib/growstack.so:/usr/local/lib/noaffinity.so${LD_PRELOAD:+:$LD_PRELOAD}"
 export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.arena_max=1:glibc.malloc.mmap_threshold=4194304:glibc.malloc.trim_threshold=67108864}"
+# Gallium Nine (winnine): box86 loads its wrapped adapter only by the bare name, an absolute path makes it look
+# for an x86 library; Nine turns its worker thread on by default only for AMD and Intel GPUs.
+export D3D_MODULE_PATH="${D3D_MODULE_PATH:-d3dadapter9.so.1}" csmt_force="${csmt_force:-1}"
 ulimit -s 65536 2>/dev/null
 exec box86 "${WINE_DIR:-/root/wine}/bin/wine" "$@"
