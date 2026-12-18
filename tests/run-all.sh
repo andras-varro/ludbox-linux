@@ -106,6 +106,7 @@ SUITE_ROWS=(
     "product_sh_test.sh|deploy"
     "arca_source_offer_test.sh|deploy"
     "arca_update_test.sh|deploy"
+    "arca_model_gate_test.sh|deploy"
     "arca_update_trial_test.sh|deploy"
     "arca_update_kernel_test.sh|deploy"
     "arca_update_kernel_rw20_test.sh|deploy"
