@@ -56,6 +56,7 @@
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/arca_user.h"
 #include "../common/gamepad.h"
 #include "../common/pointer.h"
 #include "../common/shortcut.h"
@@ -83,7 +84,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define DEFAULT_DATA "/home/root/data/retro"
+#define DEFAULT_DATA_SUB "retro"   /* under the user's data directory (common/arca_user.h) */
 #define DEFAULT_BIN  "/opt/games/retro"
 #define MAX_SYSTEMS  32
 #define RETURN_COOLDOWN_MS 500
@@ -114,7 +115,7 @@ static View    g_views[MAX_SYSTEMS + 3];
 static int     g_nviews;
 static int     g_view;                 /* index into g_views */
 static RlList  g_fav, g_recent;
-static char    g_data[200] = DEFAULT_DATA;
+static char    g_data[200];   /* set in main: ~/data/retro unless RETRO_DATA */
 static char    g_bin[200]  = DEFAULT_BIN;
 static char    g_msg[80];
 static uint32_t g_msg_ms;
@@ -1079,6 +1080,7 @@ static void draw_screen(Dev *d, uint32_t now)
 
 int main(int argc, char **argv)
 {
+    snprintf(g_data, sizeof g_data, "%s", arca_data_path(DEFAULT_DATA_SUB));
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) g_fb_dev = argv[1];
     if (argc > 2) g_touch_dev = argv[2];

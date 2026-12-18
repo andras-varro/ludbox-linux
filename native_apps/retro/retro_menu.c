@@ -7,6 +7,7 @@
 #include "retro.h"
 #include "font.h"
 #include "retro_opts.h"
+#include "../common/arca_user.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define STATES "/home/root/data/retro/states"
+#define STATES arca_data_path("retro/states")   /* a call (common/arca_user.h) */
 #define NSLOT 3
 enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_DISK, I_OPTS, I_QUIT, NITEM_MAX };
 

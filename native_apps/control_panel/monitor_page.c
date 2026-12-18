@@ -30,6 +30,7 @@
 #include "soc_temp.h"
 #include "../sysmon/mon_ring.h"
 #include "../common/common.h"
+#include "../common/arca_user.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,12 +55,17 @@ typedef struct {
     int valid;
 } DiskInfo;
 
-static const char *mount_points[] = {
-    "/",
-    "/home/root/data",
-    "/home/root/log"
-};
-#define NUM_MOUNT_POINTS ((int)(sizeof(mount_points) / sizeof(mount_points[0])))
+#define NUM_MOUNT_POINTS 3
+/* Root, then the user's data and log directories (common/arca_user.h): runtime values, so a function not a static table. */
+static const char *mount_point(int i) {
+    static char data[256], log[256];
+    if (i == 0) return "/";
+    if (!data[0]) {
+        snprintf(data, sizeof data, "%s", arca_data_path(""));
+        snprintf(log, sizeof log, "%s", arca_log_path(""));
+    }
+    return i == 1 ? data : log;
+}
 
 static void read_meminfo(MemInfo *info) {
     memset(info, 0, sizeof(*info));
@@ -304,7 +310,7 @@ static void monitor_sample(void) {
     rtc_ok = rtc_present() && rtc_read_dev(rtc_dev, &rtc_mv) == 0;
     read_meminfo(&sample.mem);
     for (int i = 0; i < NUM_MOUNT_POINTS; i++)
-        read_disk_usage(mount_points[i], &sample.disk[i]);
+        read_disk_usage(mount_point(i), &sample.disk[i]);
 }
 
 /* The memory and temperature points of the newest sample, taken on the same
@@ -442,7 +448,7 @@ static int text_right_edge(void) {
     fmt_ram_detail(W, W, W, s, sizeof(s));
     w = bar_x + text_measure_width(s, 1);                         if (w > right) right = w;
     for (int i = 0; i < NUM_MOUNT_POINTS; i++) {
-        fmt_disk(mount_points[i], W, W, W, s, sizeof(s));
+        fmt_disk(mount_point(i), W, W, W, s, sizeof(s));
         w = bar_x + text_measure_width(s, 1);                     if (w > right) right = w;
     }
     return right;
@@ -682,11 +688,11 @@ static void monitor_page_draw(Framebuffer *fb) {
     for (int i = 0; i < NUM_MOUNT_POINTS; i++) {
         const DiskInfo *di = &sample.disk[i];
         if (!di->valid) {
-            snprintf(s, sizeof(s), "%s  N/A (NOT MOUNTED)", mount_points[i]);
+            snprintf(s, sizeof(s), "%s  N/A (NOT MOUNTED)", mount_point(i));
             fb_draw_text(fb, bar_x, disk_y[i], s, RGB(200, 80, 80), 1);
             continue;
         }
-        fmt_disk(mount_points[i], di->used_kb, di->total_kb, di->free_kb,
+        fmt_disk(mount_point(i), di->used_kb, di->total_kb, di->free_kb,
                  s, sizeof(s));
         fb_draw_text(fb, bar_x, disk_y[i], s, COLOR_WHITE, 1);
         draw_usage_bar(fb, bar_x, disk_y[i] + MON_LINE_H, bar_w, MON_BAR_H,
