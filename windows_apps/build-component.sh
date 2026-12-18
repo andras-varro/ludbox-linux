@@ -1,16 +1,18 @@
 #!/bin/bash
 # build-component.sh - build the Windows-programs lab as a ready-made component tarball, on the build host
 # in Docker, so the unit never compiles anything and carries no build tools. Run from WSL or Git Bash with
-# Docker running. Three container stages, all driven by this one file:
+# Docker running. The container stages, all driven by this one file:
 #   1. two amd64 containers build the Windows (PE) files: one the patched Wine DLLs and wincd-define.exe, the
 #      other otvdm (a 16-bit Windows emulator, MinGW) and our winevdm.exe stand-in; a PE file
 #      does not depend on the machine that compiled it, so native speed is free here;
+#   1c. an amd64 container cross-builds Mesa's d3dadapter9 (Gallium Nine, with the V3D driver) for armhf,
+#      which needs no qemu either;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
 #      directory with DESTDIR, so everything their install steps write is captured, then debootstraps a
 #      clean minbase tree, installs only RUNTIME_PACKAGES, copies the staged outputs and Wine in, checks
 #      with ldd that nothing is missing and that no build tool came along, and packs the tree. With
 #      --sources the same container then fetches the Debian source of every installed package, and the
-#      pinned box86, VirtualGL and Wine sources are saved beside it: the licence source offer has to
+#      pinned box86, VirtualGL, Wine and Mesa sources are saved beside it: the licence source offer has to
 #      correspond to the binaries, so it comes from the same run (otvdm: its source at the pinned commit).
 # The pins and package lists are in pins.sh. No Wine prefix is made: that happens on the unit.
 # Output in --out: winlab-rpi4.tar (the root filesystem tree, numeric owners; it holds winlab/component.id too),
@@ -179,7 +181,53 @@ TC
 }
 
 # ---------------------------------------------------------------------------------------------------------
-# stage 2, inside the armhf container: /src is this folder, /x86 holds stage 1, /out the results,
+# stage 1c, inside a third amd64 container: Mesa's d3dadapter9 with the V3D driver, cross-built for armhf. /src
+# is this folder, /x86 receives the Mesa source archive and /x86/d3dadapter9.so.1.0.0.
+inside_mesa() {
+    export SRC=/src DEBIAN_FRONTEND=noninteractive
+    # shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
+    . "$SRC/pins.sh"
+    dpkg --add-architecture armhf
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends ca-certificates curl git crossbuild-essential-armhf \
+        pkg-config ninja-build python3 python3-pip python3-mako python3-yaml python3-packaging bison flex xz-utils \
+        libdrm-dev:armhf zlib1g-dev:armhf libexpat1-dev:armhf libzstd-dev:armhf
+    # Mesa 24.3 needs a newer Meson than bookworm's
+    pip3 install --break-system-packages -q meson==1.5.2
+    curl -fsSL -o "/x86/mesa-$MESA_VER.tar.xz" "$MESA_URL"
+    echo "$MESA_SHA  /x86/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
+    mkdir -p /build/mesa
+    tar -xJf "/x86/mesa-$MESA_VER.tar.xz" -C /build/mesa --strip-components=1
+    git -C /build/mesa apply "${MESA_PATCHES[@]}"
+    cat > /build/cross.txt <<'CROSS'
+[binaries]
+c = 'arm-linux-gnueabihf-gcc'
+cpp = 'arm-linux-gnueabihf-g++'
+ar = 'arm-linux-gnueabihf-ar'
+strip = 'arm-linux-gnueabihf-strip'
+pkg-config = 'pkg-config'
+[properties]
+pkg_config_libdir = ['/usr/lib/arm-linux-gnueabihf/pkgconfig', '/usr/share/pkgconfig']
+[host_machine]
+system = 'linux'
+cpu_family = 'arm'
+cpu = 'armv7hl'
+endian = 'little'
+CROSS
+    (cd /build/mesa \
+        && meson setup build --cross-file /build/cross.txt --prefix=/usr --libdir=lib/arm-linux-gnueabihf \
+            -Dbuildtype=release -Db_ndebug=true \
+            -Dgallium-drivers=v3d,softpipe -Dvulkan-drivers= -Dgallium-nine=true \
+            -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false -Dgles1=disabled \
+            -Dgles2=disabled -Dllvm=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
+            -Dgallium-va=disabled -Dgallium-vdpau=disabled -Dgallium-xa=disabled -Dvideo-codecs= \
+            -Dzstd=enabled -Dexpat=enabled \
+        && ninja -C build && DESTDIR=/build/inst ninja -C build install)
+    cp /build/inst/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0 /x86/d3dadapter9.so.1.0.0
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# stage 2, inside the armhf container: /src is this folder, /x86 holds stages 1 to 1c, /out the results,
 # /sources (only with --sources) the source offer.
 inside_armhf() {
     export SRC=/src DEBIAN_FRONTEND=noninteractive
@@ -272,6 +320,10 @@ LIST
     install -m 755 "$SRC/winentries.sh" "$RT/usr/local/bin/winentries"
     install -m 755 "$SRC/wincd.sh" "$RT/usr/local/bin/wincd"
     install -m 644 "$SRC/xorg-fbdev.conf" "$RT/etc/X11/xorg-fbdev.conf"
+    # Gallium Nine: box86 loads the native adapter from exactly this path.
+    install -d "$RT/usr/lib/arm-linux-gnueabihf/d3d"
+    install -m 644 /x86/d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0"
+    ln -sf d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1"
     # The prefix is made on the unit; this is the registry file it imports.
     mkdir -p "$RT/usr/local/share/winlab"
     install -m 644 "$SRC/prefix.reg" "$RT/usr/local/share/winlab/prefix.reg"
@@ -295,7 +347,7 @@ LIST
     # Checks: every library resolves, and nothing used only for building is in the tree.
     local bad=0 f out forbidden
     for f in "$RT/usr/local/bin/box86" "$RT"/opt/VirtualGL/bin/* "$RT"/opt/VirtualGL/lib*/*.so* \
-             "$RT"/usr/local/lib/*.so; do
+             "$RT"/usr/local/lib/*.so "$RT"/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0; do
         if [ ! -f "$f" ] || [ -L "$f" ]; then continue; fi
         out=$(chroot "$RT" ldd "${f#"$RT"}" 2>&1 || true)
         case $out in *"not a dynamic executable"*) continue ;; esac
@@ -358,7 +410,8 @@ LIST
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh xorg-fbdev.conf prefix.reg winevdm-shim.c \
             run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
-        for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}"; do
+        for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
+                 "${MESA_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
         done
         sha256sum /out/packages.list | cut -d' ' -f1
@@ -375,8 +428,9 @@ LIST
         (cd /sources && cut -f3,4 /out/packages.list | sort -u | tr '\t' '=' | while read -r s; do
             apt-get source --download-only -q -o APT::Sandbox::User=root "$s"
         done)
-        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz /sources/
-        cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" /sources/
+        cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz "/x86/mesa-$MESA_VER.tar.xz" /sources/
+        cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
+            "${MESA_PATCHES[@]}" /sources/
     fi
 }
 
@@ -384,6 +438,7 @@ LIST
 case "${1:-}" in
     --inside-x86) inside_x86; exit ;;
     --inside-otvdm) inside_otvdm; exit ;;
+    --inside-mesa) inside_mesa; exit ;;
     --inside-armhf) inside_armhf; exit ;;
 esac
 
@@ -428,6 +483,9 @@ docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(ho
 echo "build-component.sh: stage 1b (amd64: otvdm, winevdm shim)"
 docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm bash /src/build-component.sh --inside-otvdm
+echo "build-component.sh: stage 1c (amd64: Mesa d3dadapter9 for armhf)"
+docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
+    debian:bookworm bash /src/build-component.sh --inside-mesa
 echo "build-component.sh: stage 2 (armhf: box86, VirtualGL, runtime tree)"
 docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/src:ro" \
     -v "$(hostpath "$X86"):/x86:ro" -v "$(hostpath "$OUT"):/out" "${MOUNT_SRC[@]}" \

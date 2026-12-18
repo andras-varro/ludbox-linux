@@ -72,6 +72,14 @@ OTVDM_PATCHES=(
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
 PE_DLLS=(ddraw d2d1 mcicda)
+# Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
+MESA_VER=24.3.4
+MESA_URL=https://archive.mesa3d.org/mesa-24.3.4.tar.xz
+MESA_SHA=e641ae27191d387599219694560d221b7feaa91c900bcec46bf444218ed66025
+MESA_PATCHES=(
+    # v3d in Nine's driver list, clip_halfz, persistent-coherent maps, two NULL faults, constants as user buffers.
+    "$SRC/mesa-nine-v3d.patch"
+)
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
@@ -95,6 +103,8 @@ RUNTIME_PACKAGES=(
     libx11-6 libxext6 libxrender1 libxrandr2 libxcursor1 libxi6 libxinerama1 libxcomposite1 libxfixes3
     libxxf86vm1 libfreetype6 libfontconfig1 fonts-dejavu-core libasound2 libasound2-plugins
     libsdl2-2.0-0 libgnutls30 libdbus-1-3 libudev1
+    # the libraries Mesa's Nine adapter links
+    libdrm2 libexpat1 zlib1g libzstd1
     # the ALSA plugin for a Bluetooth headset (win.sh points the default PCM at it when the unit's audio routing says so)
     libasound2-plugin-bluez
     # fetching and unpacking programs, scripted input; procps for pkill and pgrep
