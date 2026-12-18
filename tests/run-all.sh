@@ -211,6 +211,7 @@ CTEST_ROWS=(
     "gamepad_hotplug_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lm -lpthread"
     "hidden_apps_test|-I common|"
     "grid_menu_test|-I common|"
+    "grid_view_test|-I common|"
     "tile_set_test|-I common|"
     "shortcut_test|-I common|"
     "cp_list_nav_test|-I control_panel -I common|"

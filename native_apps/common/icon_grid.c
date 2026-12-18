@@ -12,13 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TILE_GAP_X      20
-#define TILE_GAP_Y      20
 #define LABEL_SCALE     2
 #define LABEL_PAD       4       /* per side, between a label and its tile's edge */
 #define DOTS_H          30
-#define MAX_TILE_W      200
-#define MAX_TILE_H      150
 #define TILE_RADIUS     ICON_GRID_RING_RADIUS
 #define PAGE_EDGE_BAND  50
 
@@ -44,26 +40,26 @@ static const uint32_t LETTER_COLORS[] = {
 
 void icon_grid_layout(IconGrid *g, const Framebuffer *fb, int top_reserve,
                       const char *tag) {
-    if (fb->portrait_mode) {
-        g->cols = 2;
-        g->rows = 3;
-    } else {
-        g->cols = 3;
-        g->rows = 2;
-    }
-    g->per_page = g->cols * g->rows;
+    icon_grid_layout_view(g, fb, top_reserve, tag, GRID_VIEW_NORMAL);
+}
 
-    /* Tile sizes fit the available space, capped at the maximum */
-    int max_w   = (SCREEN_SAFE_WIDTH - (g->cols - 1) * TILE_GAP_X) / g->cols;
+void icon_grid_layout_view(IconGrid *g, const Framebuffer *fb, int top_reserve,
+                           const char *tag, GridView view) {
     int avail_h = SCREEN_SAFE_HEIGHT - top_reserve - DOTS_H;
-    int max_h   = (avail_h - (g->rows - 1) * TILE_GAP_Y) / g->rows;
-
-    g->tile_w = (max_w < MAX_TILE_W) ? max_w : MAX_TILE_W;
-    g->tile_h = (max_h < MAX_TILE_H) ? max_h : MAX_TILE_H;
+    GridViewDims d = grid_view_dims(view, fb->portrait_mode, SCREEN_SAFE_WIDTH, avail_h);
+    g->view = view;
+    g->cols = d.cols;
+    g->rows = d.rows;
+    g->per_page = g->cols * g->rows;
+    g->tile_w = d.tile_w;
+    g->tile_h = d.tile_h;
+    g->gap_x = d.gap_x;
+    g->gap_y = d.gap_y;
+    g->icon_px = d.icon;
 
     /* Centre the grid within the safe area */
-    g->content_w = g->cols * g->tile_w + (g->cols - 1) * TILE_GAP_X;
-    g->content_h = g->rows * g->tile_h + (g->rows - 1) * TILE_GAP_Y;
+    g->content_w = g->cols * g->tile_w + (g->cols - 1) * g->gap_x;
+    g->content_h = g->rows * g->tile_h + (g->rows - 1) * g->gap_y;
 
     g->left = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - g->content_w) / 2;
     g->top  = SCREEN_SAFE_TOP + top_reserve + (avail_h - g->content_h) / 2;
@@ -87,24 +83,45 @@ int icon_grid_pages(const IconGrid *g, int count) {
 void icon_grid_tile_xy(const IconGrid *g, int idx_on_page, int *x, int *y) {
     int col = idx_on_page % g->cols;
     int row = idx_on_page / g->cols;
-    *x = g->left + col * (g->tile_w + TILE_GAP_X);
-    *y = g->top  + row * (g->tile_h + TILE_GAP_Y);
+    *x = g->left + col * (g->tile_w + g->gap_x);
+    *y = g->top  + row * (g->tile_h + g->gap_y);
 }
 
-static void draw_letter_icon(Framebuffer *fb, int x, int y,
+static void draw_letter_icon(Framebuffer *fb, int x, int y, int px,
                              char letter, uint32_t color) {
-    fb_fill_rect(fb, x, y, ICON_GRID_ICON_SIZE, ICON_GRID_ICON_SIZE, color);
-    fb_draw_rect(fb, x, y, ICON_GRID_ICON_SIZE, ICON_GRID_ICON_SIZE, COLOR_WHITE);
+    fb_fill_rect(fb, x, y, px, px, color);
+    fb_draw_rect(fb, x, y, px, px, COLOR_WHITE);
 
     char s[2] = { letter, '\0' };
-    text_draw_centered(fb, x + ICON_GRID_ICON_SIZE / 2, y + ICON_GRID_ICON_SIZE / 2,
-                       s, COLOR_WHITE, 7);
+    text_draw_centered(fb, x + px / 2, y + px / 2, s, COLOR_WHITE,
+                       px >= ICON_GRID_ICON_SIZE ? 7 : px >= 48 ? 4 : 3);
 }
 
-static void draw_ppm_icon(Framebuffer *fb, int x, int y, const uint32_t *pixels) {
-    for (int py = 0; py < ICON_GRID_ICON_SIZE; py++)
-        for (int px = 0; px < ICON_GRID_ICON_SIZE; px++)
-            fb_draw_pixel(fb, x + px, y + py, pixels[py * ICON_GRID_ICON_SIZE + px]);
+/* The 96x96 pixels at `px` on a side: drawn as they are at 96, otherwise averaged
+ * over the source block each pixel covers (box filter), at draw time, so no second asset. */
+static void draw_ppm_icon(Framebuffer *fb, int x, int y, int px, const uint32_t *pixels) {
+    const int S = ICON_GRID_ICON_SIZE;
+    if (px >= S) {
+        for (int py = 0; py < S; py++)
+            for (int qx = 0; qx < S; qx++)
+                fb_draw_pixel(fb, x + qx, y + py, pixels[py * S + qx]);
+        return;
+    }
+    for (int py = 0; py < px; py++) {
+        int y0 = py * S / px, y1 = (py + 1) * S / px;
+        for (int qx = 0; qx < px; qx++) {
+            int x0 = qx * S / px, x1 = (qx + 1) * S / px;
+            unsigned a = 0, r = 0, gg = 0, b = 0, n = 0;
+            for (int sy = y0; sy < y1; sy++)
+                for (int sx = x0; sx < x1; sx++) {
+                    uint32_t c = pixels[sy * S + sx];
+                    a += c >> 24; r += (c >> 16) & 0xFF; gg += (c >> 8) & 0xFF; b += c & 0xFF; n++;
+                }
+            if (!n) continue;
+            fb_draw_pixel(fb, x + qx, y + py,
+                          ((a / n) << 24) | ((r / n) << 16) | ((gg / n) << 8) | (b / n));
+        }
+    }
 }
 
 void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
@@ -114,22 +131,32 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
                          highlight ? TILE_HL_BG : TILE_BG);
     fb_draw_rounded_rect(fb, tx, ty, g->tile_w, g->tile_h, TILE_RADIUS, TILE_BORDER);
 
-    /* Icon — centred horizontally, 8 px from top of tile */
-    int icon_x = tx + (g->tile_w - ICON_GRID_ICON_SIZE) / 2;
-    int icon_y = ty + 8;
+    int px = g->icon_px > 0 ? g->icon_px : ICON_GRID_ICON_SIZE;
+    char letter = label[0];
+    if (letter >= 'a' && letter <= 'z') letter -= 32;
 
-    if (icon) {
-        draw_ppm_icon(fb, icon_x, icon_y, icon);
-    } else {
-        char letter = label[0];
-        if (letter >= 'a' && letter <= 'z') letter -= 32;
-        draw_letter_icon(fb, icon_x, icon_y, letter, letter_color);
+    if (g->view == GRID_VIEW_LIST) {
+        /* A row: icon at the left, the name beside it, left-aligned */
+        int icon_x = tx + 10, icon_y = ty + (g->tile_h - px) / 2;
+        if (icon) draw_ppm_icon(fb, icon_x, icon_y, px, icon);
+        else draw_letter_icon(fb, icon_x, icon_y, px, letter, letter_color);
+        int name_x = icon_x + px + 14;
+        char fit[128];
+        icon_grid_fit_label(fit, sizeof fit, label, g->tile_w - (name_x - tx) + LABEL_PAD);
+        fb_draw_text(fb, name_x, ty + (g->tile_h - 7 * LABEL_SCALE) / 2, fit, LABEL_COLOR, LABEL_SCALE);
+        return;
     }
+
+    /* Icon — centred horizontally, 8 px from top of tile */
+    int icon_x = tx + (g->tile_w - px) / 2;
+    int icon_y = ty + 8;
+    if (icon) draw_ppm_icon(fb, icon_x, icon_y, px, icon);
+    else draw_letter_icon(fb, icon_x, icon_y, px, letter, letter_color);
 
     /* Label — centred below icon */
     char fit[128];
     icon_grid_fit_label(fit, sizeof fit, label, g->tile_w);
-    int label_y = icon_y + ICON_GRID_ICON_SIZE + 10;
+    int label_y = icon_y + px + (px >= ICON_GRID_ICON_SIZE ? 10 : 6);
     text_draw_centered(fb, tx + g->tile_w / 2, label_y, fit, LABEL_COLOR, LABEL_SCALE);
 }
 

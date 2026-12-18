@@ -19,6 +19,7 @@
 #include "framebuffer.h"
 #include "ui_focus.h"
 #include "touch_input.h"
+#include "grid_view.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -31,6 +32,9 @@ typedef struct {
     int tile_w, tile_h;
     int content_w, content_h;       /* the tile block, gaps included */
     int left, top;                  /* its top-left corner */
+    int gap_x, gap_y;               /* between tiles (the view's) */
+    int icon_px;                    /* the icon edge the view draws: 96, 48 or 36 */
+    GridView view;                  /* normal, small icons or list (grid_view.h) */
 } IconGrid;
 
 /* Derive the grid from the screen's current orientation and safe rectangle.
@@ -40,6 +44,11 @@ typedef struct {
  * row lands inside the touchable rectangle. */
 void icon_grid_layout(IconGrid *g, const Framebuffer *fb, int top_reserve,
                       const char *tag);
+
+/* The same for a view (grid_view.h): small icons pack more tiles on a page, a list is one
+ * column of rows.  icon_grid_layout() is this with GRID_VIEW_NORMAL. */
+void icon_grid_layout_view(IconGrid *g, const Framebuffer *fb, int top_reserve,
+                           const char *tag, GridView view);
 
 /* Pages needed for `count` items (at least 1). */
 int  icon_grid_pages(const IconGrid *g, int count);

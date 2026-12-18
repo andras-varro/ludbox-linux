@@ -19,7 +19,7 @@ static void expect(const char *what, int got, int want) {
 static IconGrid make_grid(void) {
     IconGrid g = { 0 };
     g.cols = 3; g.rows = 2; g.per_page = 6;
-    g.tile_w = 200; g.tile_h = 150;
+    g.tile_w = 200; g.tile_h = 150; g.gap_x = 20; g.gap_y = 20;
     g.content_w = 3 * 200 + 2 * 20; g.content_h = 2 * 150 + 20;
     g.left = 100; g.top = 80;
     return g;

@@ -18,6 +18,7 @@
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/tile_set.h"
+#include "../common/grid_view.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,8 @@ static int     n_vis;
 static bool    hide_hidden;
 static ToggleSwitch hide_tog;
 static Button  btn_up, btn_down, btn_rm;
+static Button  btn_view;                 /* VIEW: the grid's NORMAL / SMALL / LIST (grid_view.h), written at once */
+static GridView view_now;
 static int     tog_y, btn_y;
 static const char *grid_dir  = APPS_DIR;
 static const char *grid_list = HIDDEN_APPS_PATH;
@@ -109,11 +112,14 @@ static void apps_layout(void) {
     button_init_full(&btn_rm, CONTENT_LEFT + 2 * (bw + 10), btn_y, bw, BTN_H, "REMOVE", RGB(160, 90, 0),
                      COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     toggle_init(&hide_tog, CONTENT_LEFT + 5, tog_y + 2, 60, 28, "HIDE HIDDEN", hide_hidden);
+    button_init_full(&btn_view, CONTENT_LEFT + CONTENT_WIDTH - 230, tog_y + 1, 230 - fb_ui_pc(LV_ARROW_COL), TOG_H - 2,
+                     "VIEW", RGB(0, 90, 150), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     printf("control_panel: apps stack list=%dx%d rows=%d visible=%d\n",
            list_rect.w, list_rect.h, n_vis, lv_visible_rows(&lv));
 }
 
 static void apps_enter(void) {
+    view_now = grid_view_load(grid_list);
     scan_rows();
     build_vis();
     if (lv_ready) lv_reset(&lv);
@@ -128,6 +134,9 @@ static void apps_draw(Framebuffer *fb) {
     lv_draw(fb, &lv, "NO APPS");
     hide_tog.state = hide_hidden;
     toggle_draw(fb, &hide_tog);
+    snprintf(btn_view.text, sizeof btn_view.text, "VIEW: %s",
+             view_now == GRID_VIEW_SMALL ? "SMALL" : view_now == GRID_VIEW_LIST ? "LIST" : "NORMAL");
+    button_draw(fb, &btn_view);
     int c = lv.cursor;
     btn_up.disabled = c <= 0 || c >= n_vis;
     btn_down.disabled = c < 0 || c >= n_vis - 1;
@@ -205,6 +214,8 @@ static void apps_reset_defaults(Config *cfg) {
     if (tile_set_reset(&ts_set) != 0)
         fprintf(stderr, "control_panel: cannot remove %s or its order list\n", grid_list);
     tile_set_compose(&ts_set);
+    view_now = GRID_VIEW_NORMAL;
+    if (grid_view_save(grid_list, GRID_VIEW_NORMAL) != 0) fprintf(stderr, "control_panel: cannot remove the view file beside %s\n", grid_list);
 }
 
 static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
@@ -219,6 +230,16 @@ static CpPageResult apps_input(Config *cfg, int tx, int ty, bool touching, uint3
         build_vis();
         lv_reset(&lv);
         row_armed = false;
+        return CP_PAGE_REDRAW;
+    }
+    if (button_update(&btn_view, tx, ty, touching, now)) {
+        GridView nv = grid_view_next(view_now);
+        if (grid_view_save(grid_list, nv) != 0) {
+            fprintf(stderr, "control_panel: view save failed\n");
+            cp_status("VIEW SAVE FAILED", false);
+        } else {
+            view_now = nv;
+        }
         return CP_PAGE_REDRAW;
     }
     if (button_update(&btn_up, tx, ty, touching, now)) return move_row(-1);
@@ -246,6 +267,7 @@ static int apps_focusables(UiRect *out, int max) {
     int n = 0;
     if (lv.count > 0 && max >= 1) out[n++] = list_rect;
     n = focus_add_toggle(out, n, max, &hide_tog);
+    n = focus_add_button(out, n, max, &btn_view);
     if (lv.count > 0) {
         n = focus_add_button(out, n, max, &btn_up);
         n = focus_add_button(out, n, max, &btn_down);

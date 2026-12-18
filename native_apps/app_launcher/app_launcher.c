@@ -42,6 +42,7 @@
 #include "common/customization.h"
 #include "common/board.h"
 #include "common/hidden_apps.h"
+#include "common/grid_view.h"
 #include "common/app_manifest.h"
 #include "common/grid_menu.h"
 #include "common/cpu_hold.h"
@@ -75,6 +76,7 @@
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
 static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
+static GridView grid_view_now = GRID_VIEW_NORMAL;   /* this grid's view (grid_view.h), re-read by every scan_apps() */
 #define LONG_PRESS_MS GRID_HOLD_MS
 
 static volatile sig_atomic_t quit_flag = 0;
@@ -178,7 +180,7 @@ typedef struct {
 static void compute_grid_layout(Launcher *l) {
     top_bar_layout(&l->bar);
     top_bar_receipt(&l->bar, "launcher");
-    icon_grid_layout(&grid, &l->fb, TOP_BAR_GRID_RESERVE, "launcher");
+    icon_grid_layout_view(&grid, &l->fb, TOP_BAR_GRID_RESERVE, "launcher", grid_view_now);
 }
 
 /* Re-read the bar's inputs if a second has passed.  Returns true when what
@@ -238,6 +240,13 @@ static void free_icons(Launcher *l) {
 static TileSet tiles;
 
 static int scan_apps(Launcher *l) {
+    /* The view (NORMAL / SMALL / LIST) is the Apps page's to change, so it is re-read with the list. */
+    GridView want = grid_view_load(grid_list);
+    if (want != grid_view_now) {
+        grid_view_now = want;
+        compute_grid_layout(l);
+        l->current_page = 0;
+    }
     free_icons(l);
     l->app_count = 0;
 

@@ -54,7 +54,7 @@ Opens full screen wherever text is needed (Wi-Fi password, names, addresses). Sc
 
 ## Launcher
 
-The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and the power button (top right). The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots. To reorder tiles, hold one for 0.6 s (or hold Enter / pad A) and choose MOVE: with a finger or mouse, hold the tile still, then drag it to a new place (rest at the left or right edge to turn the page) and let go; or move it with the arrow keys or D-pad. Esc or B saves the order.
+The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Control Panel Apps page get no tile; apps that need touch get none on a unit without a touchscreen. The top bar shows an optional message, the product name, the clock, an optional CPU load chip (the Monitor page switch SHOW CPU MARK, off by default; green, yellow or red by the load of the last few seconds; tap it to open the Monitor page) and the power button (top right). The grid is 3 x 2 tiles in landscape, 2 x 3 in portrait, with page arrows and dots. To reorder tiles, hold one for 0.6 s (or hold Enter / pad A) and choose MOVE: with a finger or mouse, hold the tile still, then drag it to a new place (rest at the left or right edge to turn the page) and let go; or move it with the arrow keys or D-pad. Esc or B saves the order. The VIEW button on the Apps page (reached from SHOW/HIDE... in the tile menu) switches the grid between normal, small icons and a list.
 
 ![Launcher home](docs/manual/launcher-home.png)
 
@@ -219,6 +219,7 @@ Choose which apps appear on the launcher.
 | Control | What it does | Only with |
 |---|---|---|
 | LAUNCHER TILES rows | SHOWN or HIDDEN; tap flips it, saved at once. A hidden app stays installed. Touch-only apps are listed only on units with a touchscreen. The Control Panel is not listed: it cannot be hidden | |
+| VIEW button | Cycles the grid of the launcher home, a launcher folder or the Wine Cellar through NORMAL, SMALL (smaller icons, more tiles per page) and LIST (one row per app); saved at once beside the grid's hidden list and kept after a restart. RESET DEFAULTS returns to NORMAL | |
 | UP / DN | Scroll | |
 
 ### Update
