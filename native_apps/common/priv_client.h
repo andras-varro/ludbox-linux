@@ -1,0 +1,14 @@
+/* priv_client.h - the unprivileged side of the setuid helper /opt/games/arca_priv. */
+#ifndef ARCA_PRIV_CLIENT_H
+#define ARCA_PRIV_CLIENT_H
+#include <stddef.h>
+
+/* Runs `arca_priv argv[0] argv[1] ...` (NULL-terminated verb words).  `in` (may be NULL) goes to its
+ * stdin; `password` (may be NULL) on fd 3, never argv.  stdout is captured into out (NUL-terminated,
+ * truncated at out_cap-1).  Returns the helper's exit code 0..3, or -1 when it could not be run. */
+int priv_run(const char *const argv[], const void *in, size_t in_len, const char *password, char *out, size_t out_cap);
+/* Makes config_set_system_writer() run `setting-set key value` through priv_run.  Safe to call twice. */
+void priv_client_register(void);
+/* Test seam: another helper path (host tests only). */
+void priv_client_set_helper_path(const char *path);
+#endif

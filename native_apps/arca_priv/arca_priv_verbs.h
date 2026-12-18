@@ -1,13 +1,9 @@
-/* arca_priv_verbs.h — the whole command whitelist of the setuid helper, as a pure function.
+/* arca_priv_verbs.h - the whole command whitelist of the setuid helper, as a pure function.
  *
  * The helper (arca_priv.c) runs as root on behalf of the unprivileged app user, so everything it
- * will do is decided here from argv alone: a fixed verb table, each verb mapped to a fixed argv of
- * an absolute path, with no shell anywhere and every caller-supplied word validated by pattern.
- * Nothing in a manifest is trusted: `launch <stem>` maps the stem through the table below, never
- * through the manifest's exec= line.
- * `launch control_panel [<page>]` and `launch control_panel apps --grid DIR LIST` take the page
- * and grid words from fixed tables, never as free strings.
- *
+ * will do is decided here from argv alone: a fixed verb table, each verb mapped to a class (who may
+ * ask), a fixed absolute exec path or an in-process action, and every caller-supplied word
+ * validated by pattern.  No shell anywhere.  Nothing in a manifest is trusted.
  * Kept free of I/O so the host test can feed it hostile argv and check every refusal.
  */
 #ifndef ARCA_PRIV_VERBS_H
@@ -15,27 +11,46 @@
 
 #include <stddef.h>
 
-#define PRIV_MAX_ARGS 6
+#define PRIV_MAX_ARGS 8
 #define PRIV_PATH_LEN 256
+#define PRIV_STDIN_CAP 65536   /* one stdin frame, larger is refused */
+
+typedef enum { PRIV_OPEN = 0, PRIV_ADMIN, PRIV_DEBUG, PRIV_LAUNCH_CLASS } PrivClass;
 
 typedef enum {
     PRIV_REFUSE = 0,       /* unknown verb, wrong arity or a word that failed validation */
-    PRIV_CONSOLE_GRAPHICS, /* in-process KDSETMODE KD_GRAPHICS on /dev/tty0; no exec */
-    PRIV_EXEC,             /* execv(argv[0], argv) */
-    PRIV_LAUNCH            /* execv of a root app; the caller checks the file's ownership first */
+    PRIV_EXEC,             /* execve(path, argv) */
+    PRIV_LAUNCH,           /* wine-launch: exec of a generated entry; the caller checks ownership first */
+    PRIV_CONSOLE_GRAPHICS, /* in-process KDSETMODE KD_GRAPHICS on /dev/tty0 */
+    PRIV_SETTING_SET,      /* a[0]=key a[1]=value (setting-set and remote-tap-enable) */
+    PRIV_USERS_PASSWD,     /* a[0]="root" or "user"; passwords on fd 3 */
+    PRIV_WIFI_CTL,         /* a[0]=interface; one wpa_supplicant command on stdin */
+    PRIV_LED,              /* a[0]=0..100 */
+    PRIV_ADMIN_MODE_SET,   /* a[0]="on"|"off" */
+    PRIV_UPDATE_KEEP,      /* argv is arca-update keep; the helper adds --bootloader=yes|no from the install record */
+    PRIV_UPDATE_APPLY      /* a[0]=yes|no|none: written to the record first, then argv (start --backup-done ...) is exec'd */
 } PrivKind;
 
 typedef struct {
     PrivKind kind;
-    char path[PRIV_PATH_LEN];                 /* what is exec'd (PRIV_EXEC, PRIV_LAUNCH) */
+    PrivClass cls;
+    int needs_stdin;                          /* the helper reads one capped frame from stdin */
+    char path[PRIV_PATH_LEN];                 /* what is exec'd (PRIV_EXEC, PRIV_LAUNCH, PRIV_UPDATE_*) */
     const char *argv[PRIV_MAX_ARGS + 1];      /* NULL-terminated; argv[0] is path */
+    const char *a[2];                         /* validated words for the in-process kinds (point into the caller's argv) */
 } PrivPlan;
 
-/* Fill *out from the helper's own argc/argv (argv[0] is the helper).  Returns 0 and sets
- * out->kind on success; returns -1 with out->kind == PRIV_REFUSE on any refusal. */
+/* Fill *out from the helper's own argc/argv (argv[0] is the helper).  Returns 0, or -1 with
+ * out->kind == PRIV_REFUSE on any refusal. */
 int priv_plan(int argc, char *const argv[], PrivPlan *out);
 
 /* The stem rule shared by every launch target: 1..64 of [A-Za-z0-9_-], not starting with '-'. */
 int priv_stem_ok(const char *s);
+/* --from: /media/usb<N>[/safe components], no "..", the helper additionally realpath-checks it. */
+int priv_from_ok(const char *s);
+/* One wpa_supplicant control command (no trailing newline): the whitelist of verbs.md. */
+int priv_wpa_cmd_ok(const char *cmd);
+/* A value for a system config key: 1 when key is whitelisted and value matches its pattern. */
+int priv_setting_ok(const char *key, const char *value);
 
 #endif
