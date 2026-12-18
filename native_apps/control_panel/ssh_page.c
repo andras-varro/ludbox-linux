@@ -58,7 +58,8 @@
 static SshMode      mode = SSH_MODE_UNKNOWN;     /* in force (OFF from the marker) */
 static SshMode      cfg_mode = SSH_MODE_UNKNOWN; /* what sshd_config says */
 static SshRootLogin root = SSH_ROOT_UNKNOWN;
-static bool         has_key, has_pw;
+static bool         has_pw;
+static int          root_key, user_key;        /* 1 yes, 0 no: an authorized key for root / for the default user */
 static bool         pw_known;                  /* false: users-status gave no answer */
 static char         host[HOST_MAX + 1];
 static char         ip[20];
@@ -103,8 +104,9 @@ static void read_ssh(void) {
     int hk = pw_ok ? sys_users_status_keys(st) : -1;
     pw_known = pw >= 0;
     has_pw = pw == 1;
-    /* the file is unreadable to this user: only the helper's keys= field can say yes; unknown counts as no key */
-    has_key = sys_ssh_has_key(hk, file_key);
+    /* root's file is unreadable to this user: only the helper's keys= field can say yes; the user's key is the helper's ukeys=; unknown counts as no key */
+    root_key = sys_ssh_has_key(hk, file_key) ? 1 : 0;
+    user_key = pw_ok && sys_users_status_ukeys(st) == 1 ? 1 : 0;
 }
 
 /* The first up, non-loopback, non-link-local IPv4 address (cp_page.h). */
@@ -292,6 +294,11 @@ static void ssh_page_draw(Framebuffer *fb) {
         fb_draw_text(fb, CONTENT_LEFT, note_y, NOTE_PW_ROOT, COLOR_YELLOW, 1);
     else if (pw_known && !has_pw)
         fb_draw_text(fb, CONTENT_LEFT, note_y, NOTE_NO_PW, COLOR_YELLOW, 1);
+    else {
+        char kl[64];
+        snprintf(kl, sizeof kl, "KEYS: ROOT %s, USER %s", root_key ? "YES" : "NO", user_key ? "YES" : "NO");
+        fb_draw_text(fb, CONTENT_LEFT, note_y, kl, COLOR_LABEL, 1);
+    }
 
     draw_section_header(fb, sec_net_y, "THIS UNIT");
     fb_draw_text(fb, CONTENT_LEFT + 10, host_y + 8, "HOST NAME:", COLOR_LABEL, 2);
@@ -332,13 +339,25 @@ static void apply_host(Config *cfg) {
 
 /* ── Input ──────────────────────────────────────────────────────────────── */
 
+/* The key state the KEY ONLY rule counts when root login is `r`: root's key only if root may log in, or the user's. */
+static bool key_ok(SshRootLogin r) { return sys_ssh_keyonly_allowed(r == SSH_ROOT_PASSWORD, root_key, user_key) != 0; }
+
+/* A refusal for a missing key says which key: root's, the user's, or either. */
+static const char *key_refusal(const char *why, SshRootLogin r) {
+    if (why && (!strcmp(why, SYS_SSH_WHY_NOKEY) || !strcmp(why, SYS_SSH_WHY_NOKEY_PW))) {
+        const char *w = sys_ssh_keyonly_missing(r == SSH_ROOT_PASSWORD, root_key, user_key);
+        if (w) return w;
+    }
+    return why;
+}
+
 static void ask_mode(SshMode target) {
     read_ssh();     /* a key or password can arrive over SSH while the page is open */
     if (target == mode) { cp_status("ALREADY SET", true); return; }
     /* a root login sshd refuses outright (PermitRootLogin no) is judged as key only */
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
     const char *why = target == SSH_MODE_OFF ? NULL
-                    : sys_ssh_refuse_change(mode, r, target, r, has_key, has_pw || !pw_known);
+                    : key_refusal(sys_ssh_refuse_change_k(mode, r, target, r, key_ok(r), key_ok(r), has_pw || !pw_known), r);
     if (why) {
         char msg[64];
         snprintf(msg, sizeof(msg), "REFUSED: %s", why);
@@ -363,7 +382,7 @@ static void ask_root(void) {
      * root-login rule to meet, the mode's own is met when it is chosen */
     SshMode m = (mode == SSH_MODE_UNKNOWN) ? SSH_MODE_OFF : mode;
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
-    const char *why = sys_ssh_refuse_change(mode, r, m, target, has_key, has_pw || !pw_known);
+    const char *why = key_refusal(sys_ssh_refuse_change_k(mode, r, m, target, key_ok(r), key_ok(target), has_pw || !pw_known), target);
     if (why) {
         char msg[64];
         snprintf(msg, sizeof(msg), "REFUSED: %s", why);

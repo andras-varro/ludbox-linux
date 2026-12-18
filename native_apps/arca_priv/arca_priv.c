@@ -283,11 +283,11 @@ static void first_boot_mark(void) {
     if (fd >= 0) close(fd);
 }
 
-/* yes when root's authorized_keys holds a line that is neither blank nor a '#' comment.  The file and
+/* yes when an authorized_keys file holds a line that is neither blank nor a '#' comment.  The file and
  * the read cap are the ones ssh-key-add uses; read_all's O_NOFOLLOW makes a symlink count as no key. */
-static int root_keys_present(void) {
+static int keys_file_present(const char *path) {
     static char keys[65536];
-    if (read_all(rp("/home/root/.ssh/authorized_keys"), keys, sizeof keys) < 0) return 0;
+    if (read_all(path, keys, sizeof keys) < 0) return 0;
     for (const char *p = keys; *p;) {
         const char *e = strchr(p, '\n');
         size_t l = e ? (size_t)(e - p) : strlen(p), i = 0;
@@ -299,9 +299,39 @@ static int root_keys_present(void) {
     return 0;
 }
 
+/* The default user's authorized_keys: the home comes from its passwd entry, never a fixed path.  A host
+ * test has no such account, so it reads the entry from the test root's passwd instead. */
+static int user_keys_present(void) {
+    char path[300], home[256] = "";
+#ifdef ARCA_PRIV_TESTING
+    static char pwf[4096];
+    size_t ul = strlen(arca_user_name());
+    if (read_all(rp("/etc/passwd"), pwf, sizeof pwf) >= 0)
+        for (const char *p = pwf; *p;) {
+            const char *e = strchr(p, '\n');
+            size_t l = e ? (size_t)(e - p) : strlen(p);
+            if (l > ul && strncmp(p, arca_user_name(), ul) == 0 && p[ul] == ':') {
+                int c = 0;
+                const char *h = p;
+                while (h < p + l && c < 5) if (*h++ == ':') c++;
+                const char *he = memchr(h, ':', (size_t)(p + l - h));
+                if (c == 5 && he && (size_t)(he - h) < sizeof home) { memcpy(home, h, (size_t)(he - h)); home[he - h] = '\0'; }
+                break;
+            }
+            if (!e) break;
+            p = e + 1;
+        }
+#else
+    struct passwd *pw = arca_user_pw();
+    if (pw && pw->pw_dir && strlen(pw->pw_dir) < sizeof home) snprintf(home, sizeof home, "%s", pw->pw_dir);
+#endif
+    if (home[0] != '/' || snprintf(path, sizeof path, "%s/.ssh/authorized_keys", home) >= (int)sizeof path) return 0;
+    return keys_file_present(rp(path));
+}
+
 static int users_status(void) {
-    printf("root=%s user=%s admin=%s firstboot=%s keys=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
-           admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no", root_keys_present() ? "yes" : "no");
+    printf("root=%s user=%s admin=%s firstboot=%s keys=%s ukeys=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
+           admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no", keys_file_present(rp("/home/root/.ssh/authorized_keys")) ? "yes" : "no", user_keys_present() ? "yes" : "no");
     return fflush(stdout) == 0 ? 0 : 3;
 }
 
