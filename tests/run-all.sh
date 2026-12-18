@@ -350,6 +350,7 @@ CTEST_ROWS=(
     "term_keymap_test|-I common|"
     "arca_tap_keys_test|-I. -I common|"
     "term_args_test|-I common|"
+    "term_mode_test|-I common|"
     "file_manager_test|-I. -DARCA_HOME_TEST_OVERRIDE|file_manager/fm_core.c"
     "vnc_pad_test|-I common -I ../vnc_client|../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c"
     "vnc_settings_back_test|-I common -I ../vnc_client|../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c"

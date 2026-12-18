@@ -412,3 +412,41 @@ int sys_tz_step(int idx, int dir) {
     if (idx < 0 || idx >= TZ_N) return dir < 0 ? TZ_N - 1 : 0;
     return (idx + (dir < 0 ? TZ_N - 1 : 1)) % TZ_N;
 }
+
+/* ── The helper's words ─────────────────────────────────────────────────── */
+
+void sys_ssh_apply_words(SshMode mode, SshRootLogin root, const char **mode_word, const char **root_word) {
+    *mode_word = mode == SSH_MODE_OFF ? "off" : mode == SSH_MODE_KEY_ONLY ? "key"
+               : mode == SSH_MODE_PASSWORD ? "password" : "keep";
+    *root_word = root == SSH_ROOT_KEY ? "prohibit-password" : root == SSH_ROOT_PASSWORD ? "yes" : "keep";
+}
+
+int sys_users_status_root(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "root=")) != NULL; p += 5) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 5;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "set", 3) == 0) return 1;
+        if (n == 6 && strncmp(v, "locked", 6) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+int sys_users_status_keys(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "keys=")) != NULL; p += 5) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 5;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "yes", 3) == 0) return 1;
+        if (n == 2 && strncmp(v, "no", 2) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+int sys_ssh_has_key(int helper_keys, int file_key) {
+    return file_key == 1 || helper_keys == 1;
+}

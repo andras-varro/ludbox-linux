@@ -365,6 +365,33 @@ int main(void) {
         rmdir(sshdir);
         rmdir(home);
         rmdir(tmpdir);
+
+    /* M: the words the helper's ssh-apply verb takes, and the users-status line */
+    {
+        const char *m, *r;
+        sys_ssh_apply_words(SSH_MODE_OFF, SSH_ROOT_UNKNOWN, &m, &r);
+        CHECK(!strcmp(m, "off") && !strcmp(r, "keep"), "M1 off, root kept");
+        sys_ssh_apply_words(SSH_MODE_KEY_ONLY, SSH_ROOT_UNKNOWN, &m, &r);
+        CHECK(!strcmp(m, "key") && !strcmp(r, "keep"), "M2 key only");
+        sys_ssh_apply_words(SSH_MODE_PASSWORD, SSH_ROOT_KEY, &m, &r);
+        CHECK(!strcmp(m, "password") && !strcmp(r, "prohibit-password"), "M3 password + root key");
+        sys_ssh_apply_words(SSH_MODE_UNKNOWN, SSH_ROOT_PASSWORD, &m, &r);
+        CHECK(!strcmp(m, "keep") && !strcmp(r, "yes"), "M4 mode kept, root yes");
+        CHECK(sys_users_status_root("root=set user=locked admin=off firstboot=no\n") == 1, "M5 root set");
+        CHECK(sys_users_status_root("root=locked user=set admin=on firstboot=yes\n") == 0, "M6 root locked");
+        CHECK(sys_users_status_root("user=set root=set\n") == 1, "M7 root not first");
+        CHECK(sys_users_status_root("user=set\n") == -1, "M8 no root field");
+        CHECK(sys_users_status_root("root=maybe\n") == -1, "M9 unknown value");
+        CHECK(sys_users_status_root("") == -1 && sys_users_status_root(NULL) == -1, "M10 empty and NULL");
+        CHECK(sys_users_status_root("xroot=set\n") == -1, "M11 substring of another key");
+        CHECK(sys_users_status_keys("root=set keys=yes\n") == 1, "M12 key present");
+        CHECK(sys_users_status_keys("root=set keys=no admin=off\n") == 0, "M13 no key");
+        CHECK(sys_users_status_keys("root=set admin=off\n") == -1, "M14 absent field is unknown");
+        CHECK(sys_users_status_keys("keys=maybe\n") == -1 && sys_users_status_keys(NULL) == -1, "M15 bad value, NULL");
+        CHECK(sys_users_status_keys("xkeys=yes\n") == -1, "M16 substring of another key");
+        CHECK(sys_users_status_keys("root=set keys=yes\n") == 1 && sys_ssh_has_key(-1, 0) == 0, "M17 unknown counts as no key");
+        CHECK(sys_ssh_has_key(-1, 1) == 1 && sys_ssh_has_key(1, 0) == 1 && sys_ssh_has_key(0, 0) == 0, "M18 file or helper says key");
+    }
     }
 
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
