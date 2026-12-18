@@ -121,6 +121,7 @@ SUITE_ROWS=(
     "arca_screen_mirror_test.sh|deploy"
     "arca_sshkeys_test.sh|deploy"
     "arca_pstore_save_test.sh|deploy"
+    "arca_perms_test.sh|deploy"
     "arca_storage_test.sh|deploy"
     "dump_boot_regs_test.sh|deploy"
     "setup_build_env_test.sh|deploy"

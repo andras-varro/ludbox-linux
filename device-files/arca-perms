@@ -1,0 +1,106 @@
+#!/bin/sh
+# Boot-time account and permission setup for the unprivileged app user.
+#
+# The respawn loop (arca-app) runs the launcher and every game as the user "arca" when that user
+# exists; this script is what makes the user exist and gives it the few things it must write:
+#   - the user "arca" (uid 1000, home /home/arca, groups video input audio arcapriv) and the group
+#     "arcapriv" (gid 1001, the only group that may run /opt/games/arca_priv), created when absent;
+#   - /var/lib/arca (arca:arca 0775), the home of the settings and tile lists. The files that older
+#     units kept in /opt/games move there once; arca_config.conf and hidden_apps.list leave a symlink
+#     at the old path because the Wi-Fi, screen-mirror and file-manager shell scripts still read them;
+#   - /opt/arca/apps group arca and group-writable (manifests the launcher edits), /opt/games stays
+#     root 0755 and owner-only (the helper refuses a group-writable parent);
+#   - group arca + g+w on the LED, backlight and cpufreq governor files;
+#   - /var/log/arca, scummvm.ini and portrait.mode owned by arca;
+#   - /opt/games/arca_priv re-asserted root:arcapriv 4750;
+#   - a root-owned instance lock left in /tmp by a launcher that ran as root, which the user could not open.
+# It is idempotent: a second run changes nothing. It never touches /home/root (the SSH host keys live
+# there). It never fails the boot: with no arca user the loop simply keeps running as root.
+# ARCA_ROOT prefixes every path, ARCA_LOCKOWNER names whose lock files go, and ARCA_CHOWN, ARCA_CHGRP, ARCA_ADDUSER and
+# ARCA_ADDGROUP replace the commands, so the host test can run it against a fixture; on the unit they are unset.
+R=${ARCA_ROOT:-}
+CHOWN=${ARCA_CHOWN:-chown}
+CHGRP=${ARCA_CHGRP:-chgrp}
+ADDUSER=${ARCA_ADDUSER:-adduser}
+ADDGROUP=${ARCA_ADDGROUP:-addgroup}
+STATE=$R/var/lib/arca
+GAMES=$R/opt/games
+
+in_group() { # <group> <user>: is the user a member of the group
+    grep "^$1:" "$R/etc/group" 2> /dev/null | grep -q "[:,]$2\(,\|\$\)"
+}
+
+# add_member <group> <user>: append to the group's member list in place. BusyBox "addgroup USER GROUP"
+# refuses with "group 'arca' in use" on the unit's BusyBox, so the file is edited directly.
+add_member() {
+    sed -i -e "/^$1:/{s/:\$/:$2/;t" -e "s/\$/,$2/}" "$R/etc/group"
+}
+
+make_user() {
+    grep -q '^arcapriv:' "$R/etc/group" || "$ADDGROUP" -g 1001 arcapriv > /dev/null 2>&1
+    grep -q '^arca:' "$R/etc/passwd" || "$ADDUSER" -D -u 1000 -h /home/arca -s /bin/sh arca > /dev/null 2>&1
+    grep -q '^arca:' "$R/etc/passwd" || return 1
+    for g in video input audio arcapriv; do
+        grep -q "^$g:" "$R/etc/group" || continue
+        in_group "$g" arca || add_member "$g" arca
+    done
+    mkdir -p "$R/home/arca"
+    "$CHOWN" arca:arca "$R/home/arca"
+    return 0
+}
+
+# own <owner> <path>...: chown what exists, never fail
+own() { o=$1; shift; for p in "$@"; do [ -e "$p" ] && "$CHOWN" "$o" "$p"; done; return 0; }
+# grp_w <path>...: group arca, group-writable, for what exists (sysfs files)
+grp_w() { for p in "$@"; do [ -e "$p" ] && "$CHGRP" arca "$p" && chmod g+w "$p"; done; return 0; }
+
+make_state() {
+    mkdir -p "$STATE"
+    chmod 0775 "$STATE"
+    for f in arca_config.conf hidden_apps.list app_order.list grid_view; do
+        # move once: only a plain file, and never over one already in the state directory
+        if [ -f "$GAMES/$f" ] && [ ! -L "$GAMES/$f" ] && [ ! -e "$STATE/$f" ]; then
+            cp -p "$GAMES/$f" "$STATE/$f" && rm -f "$GAMES/$f"
+        fi
+        case "$f" in
+            arca_config.conf|hidden_apps.list)
+                [ -e "$STATE/$f" ] && [ ! -e "$GAMES/$f" ] && ln -s "/var/lib/arca/$f" "$GAMES/$f" ;;
+        esac
+    done
+    if [ "$HAVE_USER" = 1 ]; then
+        "$CHOWN" arca:arca "$STATE"
+        for f in "$STATE"/*; do [ -f "$f" ] && "$CHOWN" arca:arca "$f"; done
+    fi
+    return 0
+}
+
+HAVE_USER=0
+make_user && HAVE_USER=1
+make_state
+
+# /opt/games stays root-owned and not group-writable; the helper checks it
+[ -d "$GAMES" ] && chmod 0755 "$GAMES"
+if [ "$HAVE_USER" = 1 ]; then
+    own arca:arca "$GAMES/scummvm.ini" "$GAMES/portrait.mode"
+    mkdir -p "$R/var/log/arca"
+    "$CHOWN" arca:arca "$R/var/log/arca"
+    if [ -d "$R/opt/arca/apps" ]; then
+        "$CHGRP" arca "$R/opt/arca/apps"
+        chmod 0775 "$R/opt/arca/apps"
+    fi
+    for n in backlight green_led red_led; do grp_w "$R/sys/class/leds/$n/brightness"; done
+    for n in "$R"/sys/class/backlight/*; do grp_w "$n/brightness"; done
+    for n in "$R"/sys/devices/system/cpu/cpu*/cpufreq/scaling_governor "$R"/sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do grp_w "$n"; done
+    grp_w "$R/sys/module/omapdss/parameters/scale_mode" "$R/sys/class/graphics/fb1/rotate_type"
+fi
+
+# the helper: only members of arcapriv run it, and it runs as root
+if [ -f "$GAMES/arca_priv" ] && grep -q '^arcapriv:' "$R/etc/group"; then
+    "$CHOWN" root:arcapriv "$GAMES/arca_priv"
+    chmod 4750 "$GAMES/arca_priv"
+fi
+
+# a root-owned lock from a launcher that ran as root: the user cannot open it, so it would start as root again
+[ "$HAVE_USER" = 1 ] && find "$R/tmp" -maxdepth 1 -name ".*.lock" -user "${ARCA_LOCKOWNER:-root}" -exec rm -f {} + 2> /dev/null
+
+exit 0

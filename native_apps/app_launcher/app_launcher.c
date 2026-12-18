@@ -623,6 +623,19 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
                        const char *fb_dev, const char *touch_dev)
 {
+    /* A Wine Cellar shortcut on the home grid names the game's own tile (target=.../<stem>.app): the
+     * helper starts that stem, not the shortcut's. */
+    char tstem[64];
+    if (app->privileged && app->shortcut && app->target[0]) {
+        const char *b = strrchr(app->target, '/');
+        b = b ? b + 1 : app->target;
+        size_t bl = strlen(b);
+        if (bl > 4 && strcmp(b + bl - 4, ".app") == 0 && bl - 4 < sizeof tstem) {
+            memcpy(tstem, b, bl - 4);
+            tstem[bl - 4] = '\0';
+            stem = tstem;
+        }
+    }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 
     /* Fade out launcher before switching to app */
@@ -662,15 +675,23 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
             av[n++] = touch_dev;
             break;
         }
+        const char *const *extra0 = extra;
         for (; extra && *extra && n < 3 + 7; extra++) av[n++] = *extra;
         av[n] = NULL;
         /* Run as root (a unit whose boot loop still starts the launcher as root):
          * exec the binary as always.  Otherwise a privileged app goes through the
          * setuid helper, which execs the root app from its own table: that table
-         * decides the app's argv, so the framebuffer and touch devices and the
-         * page argument built above do not travel. */
+         * decides the app's argv, so the framebuffer and touch devices built above
+         * do not travel; the Control Panel's page words do, and the helper checks
+         * them against its own tables. */
         if (app->privileged && geteuid() != 0 && stem && stem[0]) {
-            const char *pv[] = { "arca_priv", "launch", stem, NULL };
+            const char *pv[3 + 6];
+            int pn = 0;
+            pv[pn++] = "arca_priv";
+            pv[pn++] = "launch";
+            pv[pn++] = stem;
+            for (const char *const *e = extra0; e && *e && pn < 3 + 5; e++) pv[pn++] = *e;
+            pv[pn] = NULL;
             execv(ARCA_PRIV_PATH, (char *const *)pv);
             perror("execv arca_priv failed");
             _exit(1);
@@ -796,7 +817,7 @@ static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touc
         return;
     }
     const char *const extra[] = { page, NULL };
-    app.privileged = true;   /* the helper starts it as root and carries no page: it opens on its first page */
+    app.privileged = true;   /* the helper starts it as root; the page word goes through its allow-list */
     launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
@@ -1040,7 +1061,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             LOG_WARN(&l->logger, "Apps page not runnable: %s", cp.exec_path);
         } else {
             const char *const extra[] = { "apps", "--grid", apps_dir, grid_list, NULL };
-            cp.privileged = true;   /* as for a mark: no page argument through the helper */
+            cp.privileged = true;   /* as for a mark; the helper accepts only the two known grids */
             launch_app(l, &cp, "control_panel", extra, fb_dev, touch_dev);
         }
     } else {

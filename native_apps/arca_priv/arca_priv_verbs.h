@@ -5,6 +5,8 @@
  * an absolute path, with no shell anywhere and every caller-supplied word validated by pattern.
  * Nothing in a manifest is trusted: `launch <stem>` maps the stem through the table below, never
  * through the manifest's exec= line.
+ * `launch control_panel [<page>]` and `launch control_panel apps --grid DIR LIST` take the page
+ * and grid words from fixed tables, never as free strings.
  *
  * Kept free of I/O so the host test can feed it hostile argv and check every refusal.
  */
