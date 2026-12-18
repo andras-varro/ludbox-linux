@@ -1,10 +1,24 @@
 /*
  * Configuration Library — central key/value store for Arca native apps.
  *
- * Provides persistent settings via a plain-text file at CONFIG_FILE_PATH.
+ * Provides persistent settings via plain-text files.
  * Format: one "key=value\n" per line.  Lines starting with '#' are comments.
  *
- * File: /var/lib/arca/arca_config.conf
+ * The default store (config_init) is TWO files, split by who acts on a key:
+ *   - the USER file, config_user_path(): <home of the running user>/.config/arca/arca_config.conf.
+ *     Display, audio, language, game options: preferences the user may change freely.
+ *   - the SYSTEM file, CONFIG_SYSTEM_PATH: root-owned.  Keys a root daemon or script
+ *     acts on (wifi, screen_mirror, remote_tap, ...).  Root never trusts a file the
+ *     user can write, so a system-class key found in the user file is IGNORED on load.
+ * config_key_is_system() is the one classification; an unclassified key is system.
+ * Callers keep using one Config: config_load() merges both, config_save() writes each
+ * key to its own file.  A Config made with config_init_path() on any other path is a
+ * plain single file with no split (sound sets, the Jellyfin files, test fixtures).
+ *
+ * A unit that predates the split has one file, CONFIG_LEGACY_PATH.  It is read for a
+ * half whose own file does not exist yet, and never written.  Everything runs as root
+ * on such a unit, whose home is /home/root, so the first save by root creates both new
+ * files complete and from then on the legacy file is not consulted.
  */
 
 #ifndef ARCA_COMMON_CONFIG_H
@@ -14,14 +28,36 @@
 #include <stdio.h>      /* FILE — file_write_atomic_* */
 #include <stddef.h>     /* size_t */
 
-/* Writable state lives off /opt/games: an atomic write renames <path>.tmp onto
- * <path> and so needs write on the directory, which must not be granted on the
- * directory that holds the binaries a privileged helper runs. */
-#define CONFIG_DIR        "/var/lib/arca"
-#define CONFIG_FILE_PATH  CONFIG_DIR "/arca_config.conf"
-/* Where units that predate the move kept it: read only when the new file is
- * absent (shell readers still open this name, a link to the new file). */
-#define CONFIG_LEGACY_PATH "/opt/games/arca_config.conf"
+/* The system half: root-owned, written only by root (or, later, by a privileged helper). */
+#define CONFIG_SYSTEM_DIR   "/etc/arca"
+#define CONFIG_SYSTEM_PATH  CONFIG_SYSTEM_DIR "/system.conf"
+/* The single file units had before the split (see above). */
+#define CONFIG_LEGACY_PATH  "/opt/games/arca_config.conf"
+/* Last resort when no home can be resolved (root's home on the RW20 image). */
+#define CONFIG_FALLBACK_HOME "/home/root"
+
+/* The user half: <home>/.config/arca/arca_config.conf, in a static buffer.  The home is the
+ * passwd entry of the effective user; $HOME is honoured only for an ordinary user running
+ * as itself (never for root, whose environment a caller may control).  No user name or
+ * home is hardcoded: a second user gets their own file by being a different uid. */
+const char *config_user_path(void);
+
+/* The path config_init() uses and the apps pass to eq_config_read() and friends.  It is a
+ * call, not a constant, because the home is not known at compile time. */
+#define CONFIG_FILE_PATH  config_user_path()
+
+/* True when a root daemon or script acts on the key: it lives in the system file.
+ * Everything not known to be a user preference is system (fail closed). */
+bool config_key_is_system(const char *key);
+
+/* A non-root process cannot write the system file.  config_save() hands each changed
+ * system-class key to this hook (the privileged helper, once it exists) and returns -1
+ * if there is none or it refuses; the user keys are saved either way. */
+typedef int (*ConfigSystemWriter)(const char *key, const char *value);
+void config_set_system_writer(ConfigSystemWriter fn);
+
+/* Test seam: point the system and legacy files elsewhere (NULL keeps the default). */
+void config_set_paths(const char *system_path, const char *legacy_path);
 
 /* Where a game's SOUND SET lives: one file per game, <tag>.sound, read by
  * config_load_sound_set() below.  Shaped after /opt/arca/apps/<name>.app
@@ -79,7 +115,10 @@ int config_load(Config *cfg);
  * A NULL or empty tag reads the shared "default" set. */
 int config_load_sound_set(Config *cfg, const char *tag);
 
-/* Save config to disk. Creates parent dir if needed. Returns 0 on success. */
+/* Save config to disk. Creates parent dirs if needed. Returns 0 on success.
+ * Default store: each key goes to its own file (see the top of this file); a non-root
+ * caller cannot write system-class keys, so those that CHANGED go to the system writer
+ * hook, and -1 is returned (errno EACCES) if there is none or it refuses. */
 int config_save(const Config *cfg);
 
 /* Get a string value by key. Returns the value or default_val if key not found. */
@@ -190,6 +229,10 @@ bool config_clock_24h(const Config *cfg);
  *
  * The original file is untouched until the rename, so any failure leaves the
  * previous good contents in place.
+ *
+ * The temp file is made with mkstemp (O_EXCL, unpredictable name) so a link planted at a
+ * guessable "<path>.tmp" is never written through; common/safe_write.h is the stricter
+ * form for writes that may run as root.
  *
  * It lives here rather than in a new common/atomic_file.c so that no link line
  * in build-and-deploy.sh, vnc_client/Makefile or ScummVM's configure patch has

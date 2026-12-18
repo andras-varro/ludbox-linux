@@ -26,7 +26,8 @@
 
 FH_TILE_X=617
 FH_TILE_Y=163
-FH_CONF=/opt/games/arca_config.conf
+# Expanded by the remote shell: the system file once it exists, else the pre-split single file.
+FH_CONF="\$([ -f /etc/arca/system.conf ] && echo /etc/arca/system.conf || echo /opt/games/arca_config.conf)"
 
 fh_usage() {
     cat <<'USAGE'

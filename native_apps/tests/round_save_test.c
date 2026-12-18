@@ -11,7 +11,17 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <signal.h>
+#include <dirent.h>
 #include "round_save.h"
+
+static int count_entries(const char *dir) {
+    int n = 0; DIR *d = opendir(dir); struct dirent *e;
+    if (!d) return -1;
+    while ((e = readdir(d))) n++;
+    closedir(d); return n;
+}
 
 static int failures, checks;
 #define CHECK(c, what) do { checks++; if (!(c)) { failures++; printf("  FAIL: %s\n", what); } \
@@ -103,18 +113,22 @@ int main(void)
     CHECK(round_save_write("snake", 1, VER, KEY, "x", pay, RS_PAYLOAD_MAX + 1) < 0 &&
           round_save_probe("snake", 1, VER, KEY, &info) == RS_OK && !strcmp(info.summary, "Score 12"),
           "a refused (oversize) write keeps the previous save");
-    {   /* A write that fails AFTER file_write_atomic_open: the temp file is a
-         * symlink to /dev/full, so the open succeeds and the flush at commit
-         * fails with ENOSPC (a chmod would not stop root). */
-        char tmpp[224], lnk[200];
+    {   /* A write that fails AFTER file_write_atomic_open: the file size limit is 1
+         * byte (SIGXFSZ ignored), so the open succeeds and the flush at commit
+         * fails with EFBIG (a chmod would not stop root). */
+        char lnk[200], dir[200];
         path_of(1, lnk, sizeof(lnk));
-        snprintf(tmpp, sizeof(tmpp), "%s.tmp", lnk);
-        int sl = symlink("/dev/full", tmpp);
-        CHECK(sl == 0, "setup: temp path is a symlink to /dev/full");
+        snprintf(dir, sizeof(dir), "%s", lnk);
+        char *sl = strrchr(dir, '/'); if (sl) *sl = '\0';
+        int before = count_entries(dir);
+        struct rlimit old, lim = { 1, 1 };
+        signal(SIGXFSZ, SIG_IGN);
+        getrlimit(RLIMIT_FSIZE, &old);
+        CHECK(setrlimit(RLIMIT_FSIZE, &lim) == 0, "setup: file size limit of 1 byte");
         CHECK(round_save_write("snake", 1, VER, KEY, "New", pay, 100) < 0,
               "a write that fails after the open reports failure");
-        struct stat sb;
-        CHECK(lstat(tmpp, &sb) != 0, "no .tmp is left behind");
+        setrlimit(RLIMIT_FSIZE, &old);
+        CHECK(count_entries(dir) == before, "no temp file is left behind");
         memset(&info, 0, sizeof(info));
         CHECK(round_save_probe("snake", 1, VER, KEY, &info) == RS_OK && !strcmp(info.summary, "Score 12") &&
               info.len == 10, "the old save is intact (summary and length)");

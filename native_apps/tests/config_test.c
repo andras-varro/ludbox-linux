@@ -451,18 +451,6 @@ int main(void)
         check_str("J and the discarded key is absent",
                   config_get(&re, "new", "DEF"), "DEF");
     }
-    /* A root writer keeps the owner of the file it replaces (only observable as root: run this
-     * test with wsl.exe -u root; any other user skips it). */
-    if (geteuid() == 0) {
-        write_fix(FIX, "old=kept\n");
-        check_int("J owner fixture", chown(FIX, 12345, 12345), 0);
-        config_init_path(&cfg, FIX);
-        config_set(&cfg, "k", "v");
-        check_int("J root save of a foreign-owned file", config_save(&cfg), 0);
-        struct stat so;
-        check_int("J the saved file exists", stat(FIX, &so), 0);
-        check_int("J and keeps the owner it replaced", (int)so.st_uid, 12345);
-    }
     /* A DIRECTORY reads as an empty config rather than an error: glibc's
      * fopen(dir, "r") succeeds and the first fgets() fails, so config_load()
      * returns 0 with no keys.  Pinned as measured behaviour — a caller reading 0

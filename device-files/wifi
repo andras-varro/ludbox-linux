@@ -1,7 +1,7 @@
 #!/bin/sh
 # Wi-Fi client at boot: wpa_supplicant on the first wireless interface, then udhcpc on it.
 #
-# Off by default: the key wifi=on in /opt/games/arca_config.conf (written by the Control
+# Off by default: the key wifi=on in /etc/arca/system.conf (/opt/games/arca_config.conf on a unit from before the settings split; written by the Control
 # Panel's Wi-Fi page) turns it on, and an absent key, a missing file or any other value
 # means off. start exits 0 whatever happens: a unit with no radio must still boot.
 #
@@ -22,7 +22,10 @@
 # stop ends wpa_supplicant by its executable through /proc/*/exe, never by a process name, and udhcpc by its pid file.
 # Every path below can be overridden through the environment, for the host test.
 
-CONFIG=${WIFI_CONFIG:-/opt/games/arca_config.conf}
+# Root acts on this key, so it reads the root-owned system file; a unit from before the split
+# has only the legacy single file. A WIFI_CONFIG override (the host test) is used as given.
+if [ -n "${WIFI_CONFIG:-}" ]; then CONFIG=$WIFI_CONFIG
+else CONFIG=/etc/arca/system.conf; [ -f "$CONFIG" ] || CONFIG=/opt/games/arca_config.conf; fi
 WPA_CONF=${WIFI_WPA_CONF:-/etc/wpa_supplicant/wpa_supplicant.conf}
 SYSNET=${WIFI_SYSNET:-/sys/class/net}
 COUNTRY_BIN=${WIFI_COUNTRY_BIN:-/opt/games/wifi_country}

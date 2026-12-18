@@ -2,7 +2,7 @@
 # Screen mirror at boot: arca_mirror serves a view-only copy of the framebuffer to a browser
 # (HTTP 5800, with noVNC) and to VNC viewers (RFB 5900), behind an 8-character password.
 #
-# Off by default: the key screen_mirror=on in /opt/games/arca_config.conf (written by the
+# Off by default: the key screen_mirror=on in /etc/arca/system.conf (/opt/games/arca_config.conf on a unit from before the settings split; written by the
 # Control Panel) turns it on, and an absent key, a missing file or any other value means off.
 # start does nothing and exits 0 while the key is off. With the key on it exits nonzero, with
 # one line on stderr, when the daemon cannot run (binary or www missing, no valid password,
@@ -19,7 +19,10 @@
 # itself rate-limits what it writes. Every path below can be overridden through the
 # environment, for the host test.
 
-CONFIG=${MIRROR_CONFIG:-/opt/games/arca_config.conf}
+# Root acts on this key, so it reads the root-owned system file; a unit from before the split
+# has only the legacy single file. A MIRROR_CONFIG override (the host test) is used as given.
+if [ -n "${MIRROR_CONFIG:-}" ]; then CONFIG=$MIRROR_CONFIG
+else CONFIG=/etc/arca/system.conf; [ -f "$CONFIG" ] || CONFIG=/opt/games/arca_config.conf; fi
 DIR=${MIRROR_DIR:-/opt/screen_mirror}
 BIN=${MIRROR_BIN:-$DIR/arca_mirror}
 WWW=${MIRROR_WWW:-$DIR/www}
