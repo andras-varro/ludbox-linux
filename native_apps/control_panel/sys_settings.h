@@ -61,6 +61,18 @@ int sys_ssh_set_mode(const char *text, SshMode mode, char *out, size_t out_len);
 /* The same for PermitRootLogin: KEY writes prohibit-password, PASSWORD yes,
  * UNKNOWN is refused.  Nothing else is touched. */
 int sys_ssh_set_root_login(const char *text, SshRootLogin root, char *out, size_t out_len);
+/* The two words the helper verb `ssh-apply <off|key|password|keep> <prohibit-password|yes|keep>` takes for a
+ * target: mode UNKNOWN and root UNKNOWN both mean "keep" (leave that part alone). */
+void sys_ssh_apply_words(SshMode mode, SshRootLogin root, const char **mode_word, const char **root_word);
+/* Root's password state from the open verb `users-status` (one line `root=set|locked user=... `):
+ * 1 set, 0 locked, -1 when the text has no root= field or an unknown value. */
+int sys_users_status_root(const char *line);
+/* The optional `keys=yes|no` field of the same line (root has an authorized key; the file is unreadable to the
+ * normal user, so the helper says): 1 yes, 0 no, -1 absent or unknown. */
+int sys_users_status_keys(const char *line);
+/* Whether the lockout guard may count a key: the readable file says so (1), or the helper does (1).  Unknown
+ * (-1 or 0 from both) counts as NO key: KEY ONLY is then refused rather than risked. */
+int sys_ssh_has_key(int helper_keys, int file_key);
 
 /* Rewrite sshd_config text so PasswordAuthentication is `yes` or `no` alone
  * (the primitive under sys_ssh_set_mode; same policy and return). */

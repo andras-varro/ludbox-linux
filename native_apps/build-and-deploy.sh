@@ -416,7 +416,7 @@ $CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
 # tests/term_keymap_test.c).  -lvterm goes after the objects that need it.
 step "33/40" "terminal"
-$CC "${WARN[@]}" -O2 -I. "${VTERM_CFLAGS[@]}" terminal/terminal.c control_panel/sys_settings.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/terminal -lm "${VTERM_LIBS[@]}" "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. "${VTERM_CFLAGS[@]}" terminal/terminal.c common/priv_client.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/terminal -lm "${VTERM_LIBS[@]}" "${AUDIO_LIBS[@]}"
 
 # The file manager: two list_view panes over the data, games, audio and USB roots.
 # fm_core.c is its screen-free half (host test tests/file_manager_test.c); the top
