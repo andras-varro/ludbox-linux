@@ -450,6 +450,10 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iframe frame/frame.c frame/frame_core.c frame
 step "40/40" "clock"
 $CC "${WARN[@]}" -O2 -I. -Icommon -Iclock clock/clock.c clock/clock_core.c clock/seg7.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/clock -lm "${AUDIO_LIBS[@]}"
 
+# arca_rescue: the root rescue screen the respawn loop starts when the launcher keeps failing
+# (a fixed binary reading only root-owned inputs; host test tests/arca_rescue_test.c on rescue_core.c).
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_rescue/rescue_core.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_rescue -lm "${AUDIO_LIBS[@]}"
+
 # wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
 step " +" "winwatch"
 $CC "${WARN[@]}" -O2 -Iwinwatch winwatch/winwatch.c winwatch/winwatch_core.c -o build/winwatch
@@ -504,7 +508,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue)
 
 echo ""
 echo "Build sizes:"
