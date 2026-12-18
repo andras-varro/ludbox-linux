@@ -221,6 +221,7 @@ static void test_events(void)
 
 int main(void)
 {
+    wifi_ctl_set_mode(WIFI_CTL_DIRECT);   /* host tests run unprivileged and fake the daemon directly */
     test_kind();
     test_scan();
     test_events();

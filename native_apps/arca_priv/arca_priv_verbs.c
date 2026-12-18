@@ -89,14 +89,14 @@ int priv_wpa_cmd_ok(const char *cmd) {
     static const char *const BARE[] = { "PING", "STATUS", "SCAN", "SCAN_RESULTS", "LIST_NETWORKS", "ADD_NETWORK",
         "DISCONNECT", "RECONNECT", "SAVE_CONFIG" };
     static const char *const IDV[] = { "REMOVE_NETWORK", "ENABLE_NETWORK", "SELECT_NETWORK" };
-    static const char *const VARS[] = { "ssid", "psk", "key_mgmt", "scan_ssid", "priority", "proto", "identity", "password" };
+    static const char *const VARS[] = { "ssid", "psk", "key_mgmt", "scan_ssid", "priority", "proto", "identity", "password", "ieee80211w" };
     (void)digits_ok;
     if (!cmd || strlen(cmd) > 512) return 0;
     for (const char *c = cmd; *c; c++) if ((unsigned char)*c < 0x20 || *c == 0x7f) return 0;
     for (size_t i = 0; i < sizeof BARE / sizeof *BARE; i++) if (strcmp(cmd, BARE[i]) == 0) return 1;
     for (size_t i = 0; i < sizeof IDV / sizeof *IDV; i++) {
         size_t l = strlen(IDV[i]);
-        if (strncmp(cmd, IDV[i], l) == 0 && cmd[l] == ' ' && num_ok(cmd + l + 1, 4)) return 1;
+        if (strncmp(cmd, IDV[i], l) == 0 && cmd[l] == ' ' && (num_ok(cmd + l + 1, 4) || (i == 1 && strcmp(cmd + l + 1, "all") == 0))) return 1;
     }
     if (strncmp(cmd, "SET_NETWORK ", 12) == 0) {
         const char *p = cmd + 12, *sp = strchr(p, ' ');
@@ -143,7 +143,6 @@ static const struct { const char *verb, *sub; PrivClass cls; const char *path, *
     { "bt-up", NULL, PRIV_OPEN, "/etc/init.d/bluetooth", "start", NULL },
     { "bt-down", NULL, PRIV_OPEN, "/etc/init.d/bluetooth", "stop", NULL },
     { "usb-mount", NULL, PRIV_OPEN, "/usr/sbin/arca-storage", "mount", NULL },
-    { "kill-foreground", NULL, PRIV_OPEN, "/etc/init.d/arca-app", "stop", NULL },
 };
 
 /* arca-update component verbs take more words than the table row holds: filled by the callers. */
@@ -217,12 +216,18 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->kind = PRIV_LAUNCH;
         return 0;
     }
-    if (strcmp(verb, "wifi-ctl") == 0) {
+    if (strcmp(verb, "wifi-ctl") == 0 || strcmp(verb, "wifi-events") == 0) {
+        int events = strcmp(verb, "wifi-events") == 0;
         const char *i = argc == 3 ? argv[2] : "";
         size_t n = strlen(i);
         if (argc != 3 || n < 1 || n > 15 || !(i[0] >= 'a' && i[0] <= 'z')) return refuse(out);
         for (size_t k = 0; k < n; k++) if (!((i[k] >= 'a' && i[k] <= 'z') || (i[k] >= '0' && i[k] <= '9'))) return refuse(out);
-        out->kind = PRIV_WIFI_CTL; out->cls = PRIV_OPEN; out->needs_stdin = 1; out->a[0] = i;
+        out->kind = events ? PRIV_WIFI_EVENTS : PRIV_WIFI_CTL; out->cls = PRIV_OPEN; out->needs_stdin = !events; out->a[0] = i;
+        return 0;
+    }
+    if (strcmp(verb, "kill-foreground") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_KILL_FOREGROUND; out->cls = PRIV_OPEN;
         return 0;
     }
     if (strcmp(verb, "led") == 0) {

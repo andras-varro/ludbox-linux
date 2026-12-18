@@ -15,7 +15,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <dirent.h>
 #include <grp.h>
+#include <pwd.h>
 #include <linux/kd.h>
 #include <poll.h>
 #include <signal.h>
@@ -35,6 +37,7 @@
 /* Fixed paths.  Only a test build may move them under a fixture root, never the installed binary. */
 #ifdef ARCA_PRIV_TESTING
 static const char *test_root;   /* saved before the environment is cleared */
+static const char *test_uid;    /* fixture user id for kill-foreground (the account is not on the host) */
 #endif
 static const char *rp(const char *path) {
 #ifdef ARCA_PRIV_TESTING
@@ -279,6 +282,105 @@ static int wifi_ctl(const char *iface, char *cmd, size_t len) {
     return rc;
 }
 
+/* ---- kill-foreground: every process of the default user, never uid 0, never ourselves ---- */
+/* Pids under proc_root whose REAL uid is uid and that are not zombies.  The real uid is read from
+ * <pid>/status ("Uid:" first field), so a fixture tree of plain files is enough for the host test. */
+static int proc_pids_of_uid(const char *proc_root, uid_t uid, pid_t *out, int max) {
+    int n = 0;
+    if (uid == 0) return 0;
+    DIR *d = opendir(proc_root);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL && n < max) {
+        char *end;
+        long pid = strtol(e->d_name, &end, 10);
+        if (*end || pid <= 1 || pid == (long)getpid()) continue;
+        char path[300], buf[1024];
+        snprintf(path, sizeof path, "%s/%s/status", proc_root, e->d_name);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t r = read(fd, buf, sizeof buf - 1);
+        close(fd);
+        if (r <= 0) continue;
+        buf[r] = '\0';
+        const char *u = strstr(buf, "\nUid:"), *s = strstr(buf, "\nState:");
+        if (!u || (s && s[7 + strspn(s + 7, " \t")] == 'Z')) continue;
+        if (strtoul(u + 5, NULL, 10) == (unsigned long)uid) out[n++] = (pid_t)pid;
+    }
+    closedir(d);
+    return n;
+}
+
+static int kill_foreground(void) {
+    uid_t uid;
+#ifdef ARCA_PRIV_TESTING
+    const char *tu = test_uid;
+    struct passwd *pw = tu ? NULL : arca_user_pw();
+    uid = tu ? (uid_t)atol(tu) : pw ? pw->pw_uid : 0;
+#else
+    struct passwd *pw = arca_user_pw();
+    uid = pw ? pw->pw_uid : 0;
+#endif
+    if (uid == 0) { fprintf(stderr, "arca_priv: no such account\n"); return 3; }
+    pid_t pids[512];
+    const char *proc = rp("/proc");
+    int n = proc_pids_of_uid(proc, uid, pids, 512);
+    for (int i = 0; i < n; i++) kill(pids[i], SIGTERM);
+    for (int t = 0; t < 20 && n > 0; t++) {        /* up to 2 s for them to go */
+        usleep(100000);
+        int alive = 0;
+        for (int i = 0; i < n; i++) if (kill(pids[i], 0) == 0) alive++;
+        if (!alive) return 0;
+    }
+    n = proc_pids_of_uid(proc, uid, pids, 512);
+    for (int i = 0; i < n; i++) kill(pids[i], SIGKILL);
+    return 0;
+}
+
+/* ---- wifi-events: the control socket attached for events only; nothing from the caller reaches the daemon ---- */
+#define WIFI_EVENT_MAX 4096
+static int wifi_events(const char *iface) {
+    struct sockaddr_un to = { .sun_family = AF_UNIX }, me = { .sun_family = AF_UNIX };
+    snprintf(to.sun_path, sizeof to.sun_path, "%s/%s", rp("/var/run/wpa_supplicant"), iface);
+    signal(SIGPIPE, SIG_IGN);
+    int s = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return 3;
+    mkdir(rp("/run/arca-priv"), 0700);
+    snprintf(me.sun_path, sizeof me.sun_path, "%s/wev.%d", rp("/run/arca-priv"), (int)getpid());
+    unlink(me.sun_path);
+    int rc = 3;
+    if (bind(s, (struct sockaddr *)&me, sizeof me) != 0 || connect(s, (struct sockaddr *)&to, sizeof to) != 0 || send(s, "ATTACH", 6, 0) < 0) goto out;
+    static char msg[65536 + 1];
+    int attached = 0, idle = 0;
+    for (;;) {
+        struct pollfd pf[2] = { { s, POLLIN, 0 }, { 1, 0, 0 } };   /* fd 1 with no events: only POLLERR/POLLHUP when the reader closed */
+        int pr = poll(pf, 2, 10000);
+        if (pr < 0 && errno == EINTR) continue;
+        if (pr < 0 || (pf[1].revents & (POLLERR | POLLHUP | POLLNVAL))) { rc = 0; break; }
+        if (pr == 0) {                          /* quiet: a PING shows whether the daemon is still there */
+            if (++idle > 1 && !attached) break;
+            if (send(s, "PING", 4, 0) < 0) break;
+            continue;
+        }
+        ssize_t r = recv(s, msg, sizeof msg - 1, 0);
+        if (r < 0) { if (errno == EINTR || errno == EAGAIN) continue; break; }
+        if (r >= 2 && msg[0] == '<') {
+            attached = 1;
+            size_t len = (size_t)r;
+            while (len && (msg[len - 1] == '\n' || msg[len - 1] == '\r' || msg[len - 1] == '\0')) len--;
+            if (len > WIFI_EVENT_MAX - 1) len = WIFI_EVENT_MAX - 1;
+            for (size_t i = 0; i < len; i++) if ((unsigned char)msg[i] < 0x20 || msg[i] == 0x7f) msg[i] = ' ';
+            msg[len++] = '\n';
+            if (write(1, msg, len) != (ssize_t)len) { rc = 0; break; }   /* EPIPE: the caller is gone */
+        } else if (r >= 2 && msg[0] == 'O') attached = 1;
+    }
+    send(s, "DETACH", 6, 0);
+out:
+    unlink(me.sun_path);
+    close(s);
+    return rc;
+}
+
 static const char *read_bootloader_record(void) {   /* "yes" | "no" | NULL (none or untrusted) */
     static char b[16];
     struct stat st;
@@ -496,6 +598,7 @@ int main(int argc, char *argv[]) {
     caller_uid = getuid();
 #ifdef ARCA_PRIV_TESTING
     test_root = getenv("ARCA_PRIV_ROOT");
+    test_uid = getenv("ARCA_PRIV_TEST_UID");
 #endif
     hygiene();
     if (argc > 1) {
@@ -538,6 +641,8 @@ int main(int argc, char *argv[]) {
         return done(rc, rc ? "failed" : "ok");
     }
     case PRIV_WIFI_CTL: rc = wifi_ctl(plan.a[0], frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_WIFI_EVENTS: rc = wifi_events(plan.a[0]); return done(rc, rc ? "failed" : "ok");
+    case PRIV_KILL_FOREGROUND: rc = kill_foreground(); return done(rc, rc ? "failed" : "ok");
     case PRIV_LED: {
         static const char *const leds[] = { "/sys/class/leds/red_led/brightness", "/sys/class/leds/green_led/brightness" };
         rc = 3;
