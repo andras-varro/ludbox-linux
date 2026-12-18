@@ -1,5 +1,6 @@
 name=Settings and boot app
-paths=etc/arca/system.conf home/root/.config/arca/arca_config.conf opt/games/arca_config.conf opt/arca/default-app
+paths=etc/arca/system.conf ~/.config/arca/arca_config.conf opt/arca/default-app
+legacy=opt/games/arca_config.conf>split-config
 unit=no
 secret=no
 reboot=no

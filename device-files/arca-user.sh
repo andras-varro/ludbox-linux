@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2034  # sourced: the callers read ARCA_USER and ARCA_HOME
 # arca-user.sh: the one home of the default user's name for shell code. Sourced, never executed.
 # Everything else derives from the passwd entry, so a second user later needs no edit here:
 #   ARCA_USER  login name of the user that runs the launcher and apps (override by environment)

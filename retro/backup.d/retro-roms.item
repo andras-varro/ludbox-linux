@@ -1,5 +1,5 @@
 name=Retro games (large)
-paths=home/root/data/retro/roms
+paths=~/data/retro/roms
 unit=no
 secret=no
 reboot=no

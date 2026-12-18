@@ -1,5 +1,5 @@
 name=Pictures settings
-paths=home/root/data/frame.conf
+paths=~/data/frame.conf
 unit=no
 secret=no
 reboot=no

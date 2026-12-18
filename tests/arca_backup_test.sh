@@ -10,6 +10,7 @@
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="${ARCA_BACKUP:-$HERE/device-files/arca-backup}"
+export ARCA_BACKUP_DIRECT=1   # the test runs as an ordinary user: system writes go straight into the fake root unless a case says 0
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $1"; }
@@ -41,7 +42,7 @@ echo auth > "$R/home/root/.ssh/authorized_keys"
 echo unrelated > "$R/etc/unrelated"
 mkdir -p "$R/home/root/data/pictures"; echo jpg > "$R/home/root/data/pictures/a.jpg"
 
-run() { PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" "$@" 2>&1; }
+run() { PATH="${SHIM:+$SHIM:}$PATH" ARCA_BACKUP_DIRECT=1 ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" "$@" 2>&1; }
 
 echo "== items"
 check "items sorted, flags and names" "item docs unit=no secret=no reboot=no Docs
@@ -389,6 +390,137 @@ check "trailing blanks kept" "item edgetrail unit=no secret=no reboot=no Trail  
 check "last line without newline is read" "item edgenonl unit=yes secret=no reboot=no NoNL" "$(run items | grep '^item edgenonl ')"
 check "note value keeps '='" "note edgenote a=b c" "$(run items | grep '^note edgenote ')"
 rm -f "$B"/edge*.item
+echo "== user model: home mapping, legacy archives, system part"
+REPO_ITEMS="$HERE/native_apps/backup.d"
+# mkunit <root> [<home>]: a fake unit with the repo's real items; with <home>, a default user whose home it is
+mkunit() {
+  mkdir -p "$1/opt/arca/backup.d" "$1/etc/arca" "$1/tmp" "$1/usr/lib/arca" "$1/opt/arca"
+  cp "$REPO_ITEMS"/*.item "$HERE"/device-files/backup.d/*.item "$1/opt/arca/backup.d/"
+  cp "$HERE/device-files/arca-user.sh" "$1/usr/lib/arca/user.sh"
+  echo newhost > "$1/etc/hostname"
+  : > "$1/etc/passwd"
+  [ -n "${2:-}" ] && echo "arca:x:1000:1000::$2:/bin/sh" > "$1/etc/passwd"
+  return 0
+}
+urun() { # urun <root> <direct 0|1> args...
+  ur_r=$1; ur_d=$2; shift 2
+  PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$ur_r" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT="$ur_d" ARCA_BACKUP_PRIV="${PRIV_FAKE:-/nonexistent}" dash "$ENGINE" "$@" 2>&1
+}
+# A legacy archive, as a unit before the user model wrote it: data under /home/root, one shared config
+LG="$W/legacy"
+mkdir -p "$LG/home/root/data/ludfin" "$LG/opt/games" "$LG/opt/arca" "$LG/etc" "$LG/tmp"
+echo 77 > "$LG/home/root/data/snake.hig"
+echo q > "$LG/home/root/data/ludfin/queue.txt"
+printf '# old\nrotation=1\nwifi=on\nvolume_step=5\nssh_mode=on\nsomething_new=7\nfx_path=/x\n' > "$LG/opt/games/arca_config.conf"
+echo ludfin > "$LG/opt/arca/default-app"
+echo oldhost > "$LG/etc/hostname"
+printf 'host=oldhost\nversion=3.4.0\ndate=20261201-1200\nids=scores ludfin-queue settings hostname\n' > "$LG/tmp/ludbox-backup.info"
+(cd "$LG" && tar -cf - tmp/ludbox-backup.info home etc opt | gzip -c > "$W/legacy.tar.gz")
+check "a legacy archive lists its items" "item scores unit=no secret=no reboot=no High scores
+item ludfin-queue unit=no secret=no reboot=no Ludfin queue (saved play queue)
+item settings unit=no secret=no reboot=no Settings and boot app
+item hostname unit=yes secret=no reboot=yes Host name" "$(mkunit "$W/u1" /home/arca; urun "$W/u1" 1 contents "$W/legacy.tar.gz" | grep '^item')"
+mkunit "$W/u1" /home/arca
+mkdir -p "$W/u1/home/arca/.config/arca"; echo 'audio_enabled=1' > "$W/u1/home/arca/.config/arca/arca_config.conf"
+echo 'ssh_mode=off' > "$W/u1/etc/arca/system.conf"; echo 'remote_tap=on' >> "$W/u1/etc/arca/system.conf"
+check "legacy import (as root) reports the items" "imported scores
+imported ludfin-queue
+imported settings
+imported hostname
+done reboot=yes" "$(urun "$W/u1" 1 import "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
+check "legacy data lands in the user's home" "77 q" "$(cat "$W/u1/home/arca/data/snake.hig") $(cat "$W/u1/home/arca/data/ludfin/queue.txt")"
+check "legacy import leaves /home/root alone" "no" "$([ -e "$W/u1/home/root" ] && echo yes || echo no)"
+check "no restore stage is left in the home" "" "$(find "$W/u1/home/arca" -name '.arca-restore*')"
+check "user keys go to the user config, merged" "audio_enabled=1
+rotation=1
+volume_step=5
+fx_path=/x" "$(cat "$W/u1/home/arca/.config/arca/arca_config.conf")"
+check "system keys go to the system config, merged" "ssh_mode=on
+remote_tap=on
+wifi=on
+something_new=7" "$(cat "$W/u1/etc/arca/system.conf")"
+check "the legacy config file itself is not written back" "no" "$([ -e "$W/u1/opt/games/arca_config.conf" ] && echo yes || echo no)"
+check "boot app and host name restored as system members" "ludfin oldhost" "$(cat "$W/u1/opt/arca/default-app") $(cat "$W/u1/etc/hostname")"
+# the same archive through the privilege helper: the user part is written here, the system part is a stream
+cat > "$W/fakepriv" <<PRIV
+#!/bin/sh
+[ "\$1" = restore-system ] || exit 1
+shift
+echo "\$*" > "$W/priv.args"
+cat > "$W/priv.stream"
+ARCA_ROOT="$W/u2" TMPDIR="$W/tmp" dash "$ENGINE" restore-system-stream "\$@" < "$W/priv.stream"
+PRIV
+chmod +x "$W/fakepriv"
+mkunit "$W/u2" /home/arca
+echo 'ssh_mode=off' > "$W/u2/etc/arca/system.conf"
+PRIV_FAKE="$W/fakepriv"
+check "legacy import as the user: items and reboot flag" "imported scores
+imported ludfin-queue
+imported settings
+imported hostname
+done reboot=yes" "$(urun "$W/u2" 0 import "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
+check "the helper got the verb arguments: the ids with a system part" "settings hostname" "$(cat "$W/priv.args")"
+check "user part written directly, system part through the helper" "77 oldhost ludfin" "$(cat "$W/u2/home/arca/data/snake.hig") $(cat "$W/u2/etc/hostname") $(cat "$W/u2/opt/arca/default-app")"
+check "system keys reached the system config through the stream" "ssh_mode=on
+wifi=on
+something_new=7" "$(cat "$W/u2/etc/arca/system.conf")"
+check "no system key in the user config, no user key in the system config" "0
+0" "$(grep -c 'wifi\|ssh_mode' "$W/u2/home/arca/.config/arca/arca_config.conf"; grep -c 'rotation\|volume_step' "$W/u2/etc/arca/system.conf" | tr -d '\n')"
+check "the stream holds no member under the home" "0" "$(tar -tf "$W/priv.stream" | grep -c 'home/')"
+rm -rf "$W/u3"; mkunit "$W/u3" /home/arca
+PRIV_FAKE=""
+check "no helper: refused, and nothing is written" "error system settings need the admin helper, which is missing
+0" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" scores hostname; find "$W/u3/home" -type f | grep -c .)"
+PRIV_FAKE="$W/fakepriv"
+cat > "$W/failpriv" <<PRIV
+#!/bin/sh
+cat > /dev/null
+exit 2
+PRIV
+chmod +x "$W/failpriv"
+PRIV_FAKE="$W/failpriv"
+check "helper exit 2 (admin password) is reported" "error the admin password is needed for the system settings" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" hostname)"
+PRIV_FAKE=""
+# a unit without the default user behaves as before: root's home, same names
+mkunit "$W/u4"
+check "no default user: legacy data stays under /home/root" "77" "$(urun "$W/u4" 1 import "$W/legacy.tar.gz" scores > /dev/null; cat "$W/u4/home/root/data/snake.hig")"
+check "no default user: the config is still split" "rotation=1
+volume_step=5
+fx_path=/x" "$(urun "$W/u4" 1 import "$W/legacy.tar.gz" settings > /dev/null; cat "$W/u4/home/root/.config/arca/arca_config.conf")"
+# a new archive records its home and maps onto another user's home
+check "export records the home" "home=home/arca" "$(urun "$W/u1" 1 export "$W/stickh" scores > /dev/null; tar -xzOf "$W/stickh"/ludbox-backup-*.tar.gz tmp/ludbox-backup.info | grep '^home=')"
+mkunit "$W/u5" /home/bob
+check "a new archive from another home is mapped onto this one" "77" "$(urun "$W/u5" 1 import "$W/stickh"/ludbox-backup-*.tar.gz scores > /dev/null; cat "$W/u5/home/bob/data/snake.hig")"
+# the system part of an export, and the stream's own gatekeeping (the helper runs this as root)
+check "export-system-stream: system paths only, none under a home" "etc/hostname etc/hosts" "$(echo hosts > "$W/u1/etc/hosts"; urun "$W/u1" 1 export-system-stream hostname | tar -tf - | tr '\n' ' ' | sed 's/ $//')"
+mkunit "$W/u6" /home/arca
+sysstream() { # sysstream <dir> <member>... -> stream path
+  sd=$1; shift; (cd "$sd" && tar -cf "$W/s.tar" "$@"); echo "$W/s.tar"
+}
+rm -rf "$W/st"; mkdir -p "$W/st/etc" "$W/st/home/arca"; echo evil > "$W/st/etc/shadow"
+check "stream: a member outside the named items is refused" "error member not allowed etc/shadow" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/shadow)" 2>&1 | head -n 1)"
+check "stream: nothing written on refusal" "no" "$([ -e "$W/u6/etc/shadow" ] && echo yes || echo no)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc" "$W/st/home/arca/data"; echo evil > "$W/st/home/arca/data/x.hig"
+check "stream: a member under the home is refused (root never writes the home)" "error member not allowed home/arca/data/x.hig" "$(urun "$W/u6" 1 restore-system-stream scores < "$(sysstream "$W/st" home/arca/data/x.hig)" 2>&1 | head -n 1)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; ln -s /etc/passwd "$W/st/etc/hostname"
+check "stream: a link member is refused" "error unsafe member" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" 2>&1 | head -n 1 | cut -c1-19)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; echo ok > "$W/st/etc/hostname"
+rm -rf "$W/u6/etc/hostname" "$W/linkdst"; mkdir "$W/linkdst"; rm -rf "$W/u6/etc"; ln -s "$W/linkdst" "$W/u6/etc"
+check "stream: a link in the target path is refused" "error refusing a link at etc" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" 2>&1 | head -n 1 | cut -c1-28)"
+check "stream: nothing landed through the link" "0" "$(find "$W/linkdst" -type f | grep -c .)"
+rm -f "$W/u6/etc"; mkdir -p "$W/u6/etc"; echo old > "$W/u6/etc/hostname"; chmod 600 "$W/u6/etc/hostname"
+check "stream: a good member replaces the file and keeps its mode" "ok 600" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" > /dev/null; echo "$(cat "$W/u6/etc/hostname") $(stat -c %a "$W/u6/etc/hostname")")"
+# the key table here must match native_apps/common/config.c
+CFGC="$HERE/native_apps/common/config.c"
+CKEYS=$(sed -n '/user_keys\[\] = {/,/};/p' "$CFGC" | grep -o '"[a-z0-9_]*"' | tr -d '"')
+CPFX=$(sed -n '/user_prefixes\[\] = {/,/};/p' "$CFGC" | grep -o '"[a-z0-9_]*"' | tr -d '"')
+wrong=0; n=0
+for k in $CKEYS; do n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "$k")" = user ] || wrong=$((wrong + 1)); done
+for k in $CPFX; do n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "${k}zz")" = user ] || wrong=$((wrong + 1)); done
+for k in wifi screen_mirror screen_mirror_control remote_tap ssh_mode ssh_root_login usb_modules update_source update_channel never_heard_of_it; do
+  n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "$k")" = system ] || wrong=$((wrong + 1))
+done
+check "the key table matches config.c (keys checked: more than 40)" "0 yes" "$wrong $([ "$n" -gt 40 ] && echo yes || echo "no ($n)")"
 rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
 }
