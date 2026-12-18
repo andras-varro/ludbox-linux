@@ -74,6 +74,21 @@ int main(void) {
     expect_str("narrower tile", out, "Abcd...");
     expect_le("narrower tile, cut label width", text_measure_width(out, 2), 100 - 8);
 
+    char l1[128], l2[128];
+    icon_grid_wrap_label(l1, l2, sizeof l1, "Snake", 112);
+    expect_str("wrap: fits, line 1", l1, "Snake");
+    expect_str("wrap: fits, line 2", l2, "");
+    icon_grid_wrap_label(l1, l2, sizeof l1, "Control Panel", 112);
+    expect_str("wrap: break at space, line 1", l1, "Control");
+    expect_str("wrap: break at space, line 2", l2, "Panel");
+    icon_grid_wrap_label(l1, l2, sizeof l1, "Abcdefghijklmnop", 112);
+    expect_str("wrap: no space, line 1", l1, "Abcdefghi");
+    expect_str("wrap: no space, line 2", l2, "jklmnop");
+    icon_grid_wrap_label(l1, l2, sizeof l1, "Abcdefghijklmnopqrstuvwx", 112);
+    expect_str("wrap: too long, line 2", l2, "jklmno...");
+    expect_le("wrap: line 1 width", text_measure_width(l1, 2), 112 - 4);
+    expect_le("wrap: line 2 width", text_measure_width(l2, 2), 112 - 4);
+
     if (fails) {
         printf("icon_grid_label_test: %d FAILED\n", fails);
         return 1;

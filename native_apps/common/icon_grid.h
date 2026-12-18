@@ -68,6 +68,12 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
  * Written to `dst`, NUL-terminated within `size` bytes; nothing when size is 0. */
 void icon_grid_fit_label(char *dst, size_t size, const char *label, int tile_w);
 
+/* The SMALL view's label: `line1` holds `label` when it fits one line, otherwise the
+ * longest prefix that fits (cut at a space when there is one); `line2` holds the rest,
+ * cut with "..." by icon_grid_fit_label(), or "" when `line1` holds it all.  Both are
+ * NUL-terminated within `size` bytes (each at least `size`); nothing when size is 0. */
+void icon_grid_wrap_label(char *line1, char *line2, size_t size, const char *label, int tile_w);
+
 /* The keyboard/gamepad selection ring around a tile. */
 void icon_grid_draw_selection(Framebuffer *fb, const IconGrid *g, int tx, int ty);
 /* The same ring around any rect — the one selection look, for keyboard focus

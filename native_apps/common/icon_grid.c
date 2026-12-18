@@ -155,6 +155,15 @@ void icon_grid_draw_tile(Framebuffer *fb, const IconGrid *g, int tx, int ty,
 
     /* Label — centred below icon */
     char fit[128];
+    if (g->view == GRID_VIEW_SMALL) {
+        /* two lines, so a name like "Control Panel" reads in full */
+        char l2[128];
+        icon_grid_wrap_label(fit, l2, sizeof fit, label, g->tile_w);
+        int ly = icon_y + px + 4;
+        text_draw_centered(fb, tx + g->tile_w / 2, ly, fit, LABEL_COLOR, LABEL_SCALE);
+        if (l2[0]) text_draw_centered(fb, tx + g->tile_w / 2, ly + 7 * LABEL_SCALE + 2, l2, LABEL_COLOR, LABEL_SCALE);
+        return;
+    }
     icon_grid_fit_label(fit, sizeof fit, label, g->tile_w);
     int label_y = icon_y + px + (px >= ICON_GRID_ICON_SIZE ? 10 : 6);
     text_draw_centered(fb, tx + g->tile_w / 2, label_y, fit, LABEL_COLOR, LABEL_SCALE);
@@ -181,6 +190,38 @@ void icon_grid_fit_label(char *dst, size_t size, const char *label, int tile_w) 
     }
     memcpy(dst, label, keep);
     snprintf(dst + keep, size - keep, "%s", cut ? "..." : "");
+}
+
+void icon_grid_wrap_label(char *line1, char *line2, size_t size, const char *label, int tile_w) {
+    if (size == 0) {
+        return;
+    }
+    line2[0] = '\0';
+    int max_w = tile_w - 4;        /* the SMALL tile spends only 2 px per side on padding */
+    size_t len = strlen(label);
+    if (text_measure_width(label, LABEL_SCALE) <= max_w && len < size) {
+        memcpy(line1, label, len + 1);
+        return;
+    }
+    /* the longest whole-code-point prefix that fits, preferably ending before a space */
+    size_t best = 0, brk = 0;
+    for (size_t i = 1; i <= len; i++) {
+        if (utf8_cut_boundary(label, i) != i) continue;
+        char tmp[128];
+        size_t n = i < sizeof tmp - 1 ? i : sizeof tmp - 1;
+        memcpy(tmp, label, n);
+        tmp[n] = '\0';
+        if (text_measure_width(tmp, LABEL_SCALE) > max_w) break;
+        best = i;
+        if (label[i] == ' ') brk = i;
+    }
+    size_t cut = brk ? brk : (best ? best : 1);
+    if (cut >= size) cut = utf8_cut_boundary(label, size - 1);
+    memcpy(line1, label, cut);
+    line1[cut] = '\0';
+    const char *rest = label + cut;
+    while (*rest == ' ') rest++;
+    icon_grid_fit_label(line2, size, rest, tile_w + 2 * LABEL_PAD - 4);
 }
 
 void icon_grid_draw_ring(Framebuffer *fb, int x, int y, int w, int h) {
