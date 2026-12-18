@@ -26,6 +26,8 @@ typedef enum {
     PRIV_SETTING_SET,      /* a[0]=key a[1]=value (setting-set and remote-tap-enable) */
     PRIV_USERS_PASSWD,     /* a[0]="root" or "user"; passwords on fd 3 */
     PRIV_WIFI_CTL,         /* a[0]=interface; one wpa_supplicant command on stdin */
+    PRIV_WIFI_EVENTS,      /* a[0]=interface; relays wpa_supplicant unsolicited events to stdout until it is closed */
+    PRIV_KILL_FOREGROUND,  /* SIGTERM then SIGKILL every process of the default user */
     PRIV_LED,              /* a[0]=0..100 */
     PRIV_ADMIN_MODE_SET,   /* a[0]="on"|"off" */
     PRIV_UPDATE_KEEP,      /* argv is arca-update keep; the helper adds --bootloader=yes|no from the install record */

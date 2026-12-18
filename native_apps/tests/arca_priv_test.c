@@ -257,7 +257,78 @@ int main(void) {
     CHECK(call(NULL, "ssh-ed25519 AAAA short\n", 0, "ssh-key-add") == 1, "short blob refused");
     CHECK(call(NULL, NULL, 0, "ssh-key-clear") == 0 && strlen(get("/home/root/.ssh/authorized_keys")) == 0, "ssh-key-clear empties the file");
     put("/initlog", "", 0644);
-    CHECK(call(NULL, NULL, 0, "kill-foreground") != 99, "kill-foreground runs");
+    /* --- kill-foreground: only the default user's processes, TERM then KILL after 2 s, never uid 0 --- */
+    {
+        char st[200];
+        pid_t a, b, c;
+        mkdir(P("/proc"), 0755);
+        if ((a = fork()) == 0) { signal(SIGTERM, SIG_IGN); for (;;) pause(); }   /* the user's, ignores TERM: needs KILL */
+        if ((b = fork()) == 0) { for (;;) pause(); }                              /* uid 0: must survive */
+        if ((c = fork()) == 0) { for (;;) pause(); }                              /* the user's, dies on TERM */
+        struct { pid_t pid; int uid; } fk[] = { { a, 4242 }, { b, 0 }, { c, 4242 } };
+        for (int i = 0; i < 3; i++) {
+            char d[64], f[80];
+            snprintf(d, sizeof d, "/proc/%d", (int)fk[i].pid); mkdir(P(d), 0755);
+            snprintf(f, sizeof f, "%s/status", d);
+            snprintf(st, sizeof st, "Name:\tx\nState:\tS (sleeping)\nUid:\t%d\t%d\t%d\t%d\n", fk[i].uid, fk[i].uid, fk[i].uid, fk[i].uid);
+            put(f, st, 0644);
+        }
+        pid_t got[16];
+        int ng = proc_pids_of_uid(P("/proc"), 4242, got, 16), has_a = 0, has_b = 0, has_c = 0;
+        for (int i = 0; i < ng; i++) { has_a |= got[i] == a; has_b |= got[i] == b; has_c |= got[i] == c; }
+        CHECK(ng == 2 && has_a && has_c && !has_b, "process scan picks exactly the user's pids");
+        CHECK(proc_pids_of_uid(P("/proc"), 0, got, 16) == 0, "process scan never selects uid 0");
+        setenv("ARCA_PRIV_TEST_UID", "4242", 1);
+        CHECK(call(NULL, NULL, 0, "kill-foreground") == 0, "kill-foreground exits 0");
+        int sa = 0, sb = 0, sc = 0;
+        pid_t ra = waitpid(a, &sa, WNOHANG), rb = waitpid(b, &sb, WNOHANG), rc2 = waitpid(c, &sc, WNOHANG);
+        CHECK(ra == a && WIFSIGNALED(sa) && WTERMSIG(sa) == SIGKILL, "TERM-ignoring user process ended by KILL");
+        CHECK(rc2 == c && WIFSIGNALED(sc) && WTERMSIG(sc) == SIGTERM, "user process ended by TERM");
+        CHECK(rb == 0, "uid 0 process left alone");
+        kill(b, SIGKILL); waitpid(b, &sb, 0);
+        unsetenv("ARCA_PRIV_TEST_UID");
+    }
+    /* --- wifi-events: a fake wpa_supplicant datagram server; only events are relayed, only ATTACH/PING/DETACH sent --- */
+    {
+        refused("wifi-events", "wifi-events needs an interface"); refused("wifi-events ../x", "wifi-events path interface");
+        refused("wifi-events wlan0 x", "wifi-events extra word"); cls("wifi-events wlan0", PRIV_OPEN, "wifi-events open class");
+        CHECK(plan(&p, "wifi-events wlan0") == 0 && !p.needs_stdin && p.kind == PRIV_WIFI_EVENTS, "wifi-events reads no stdin");
+        CHECK(priv_wpa_cmd_ok("ENABLE_NETWORK all") && priv_wpa_cmd_ok("SET_NETWORK 0 ieee80211w 2") && !priv_wpa_cmd_ok("ENABLE_NETWORK al") && !priv_wpa_cmd_ok("SET_NETWORK 0 pkcs11_module_path /x"), "wifi-ctl whitelist: callers' commands in, module paths out");
+        mkdir(P("/var/run"), 0755); mkdir(P("/var/run/wpa_supplicant"), 0755); mkdir(P("/run/arca-priv"), 0700);
+        struct sockaddr_un sv = { .sun_family = AF_UNIX };
+        snprintf(sv.sun_path, sizeof sv.sun_path, "%s", P("/var/run/wpa_supplicant/wlan0"));
+        int srv = socket(AF_UNIX, SOCK_DGRAM, 0);
+        CHECK(srv >= 0 && bind(srv, (struct sockaddr *)&sv, sizeof sv) == 0, "fake wpa socket bound");
+        int op[2]; CHECK(pipe(op) == 0, "pipe");
+        char *av[] = { "arca_priv", "wifi-events", "wlan0", NULL };
+        pid_t h = fork();
+        if (h == 0) { dup2(op[1], 1); close(op[0]); close(op[1]); close(srv); int nul = open("/dev/null", O_RDONLY); dup2(nul, 3); _exit(arca_priv_main_(3, av)); }
+        close(op[1]);
+        char rb[70000], sent[256] = "";
+        struct sockaddr_un cl; socklen_t cll = sizeof cl;
+        struct timeval tv = { 5, 0 }; setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        ssize_t r = recvfrom(srv, rb, sizeof rb, 0, (struct sockaddr *)&cl, &cll);
+        CHECK(r == 6 && memcmp(rb, "ATTACH", 6) == 0, "helper sends ATTACH first");
+        static char big[5000]; memset(big, 'x', sizeof big - 1); memcpy(big, "<3>BIG", 6);
+        const char *msgs[] = { "OK\n", "<3>CTRL-EVENT-CONNECTED - Connection to aa completed", "FAIL\n", "<2>one\ntwo\n", big, "<3>last" };
+        for (size_t i = 0; i < sizeof msgs / sizeof *msgs; i++) sendto(srv, msgs[i], strlen(msgs[i]), 0, (struct sockaddr *)&cl, cll);
+        FILE *rf = fdopen(op[0], "r"); static char line[9000]; int nl = 0, biglen = 0, other = 0, lastok = 0;
+        while (nl < 4 && fgets(line, sizeof line, rf)) {
+            nl++; size_t L = strlen(line);
+            if (strncmp(line, "<3>CTRL-EVENT-CONNECTED", 23) == 0 && nl == 1) other += 0; else if (strncmp(line, "<2>one two", 10) == 0 && nl == 2) other += 0; else if (strncmp(line, "<3>BIG", 6) == 0) biglen = (int)L; else if (strcmp(line, "<3>last\n") == 0) lastok = 1; else other++;
+        }
+        CHECK(nl == 4 && other == 0 && lastok, "events relayed one per line, replies dropped, newline inside folded");
+        CHECK(biglen == 4096, "a 5000-byte event is cut to 4095 bytes plus newline");
+        fclose(rf);                                /* the reader closes: the helper must detach and exit */
+        int hs = 0; pid_t wr = 0;
+        for (int i = 0; i < 40 && !(wr = waitpid(h, &hs, WNOHANG)); i++) usleep(100000);
+        CHECK(wr == h && WIFEXITED(hs) && WEXITSTATUS(hs) == 0, "helper exits 0 when stdout is closed");
+        int det = 0, bad = 0;
+        while ((r = recvfrom(srv, rb, sizeof rb, MSG_DONTWAIT, NULL, NULL)) > 0) { if (r == 6 && !memcmp(rb, "DETACH", 6)) det = 1; else if (!(r == 4 && !memcmp(rb, "PING", 4))) bad++; }
+        CHECK(det && bad == 0, "helper sent DETACH and nothing but ATTACH/PING/DETACH");
+        (void)sent; close(srv);
+        CHECK(call(NULL, NULL, 0, "wifi-events nosuch") == 3, "no daemon: exit 3");
+    }
     put("/usr/share/zoneinfo/Europe/Berlin", "TZif", 0644);
     CHECK(call(NULL, NULL, 0, "timezone-set Europe/Berlin") == 0 && strcmp(get("/etc/timezone"), "Europe/Berlin\n") == 0, "timezone-set writes /etc/timezone");
     { char l[400]; ssize_t n = readlink(P("/etc/localtime"), l, sizeof l - 1); l[n > 0 ? n : 0] = 0; CHECK(n > 0 && strstr(l, "/usr/share/zoneinfo/Europe/Berlin"), "localtime symlinks to the zone file"); }
