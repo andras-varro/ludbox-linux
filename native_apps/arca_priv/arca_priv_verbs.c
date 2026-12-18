@@ -1,33 +1,113 @@
-/* arca_priv_verbs.c — see arca_priv_verbs.h.  Pure: no I/O, no allocation. */
+/* arca_priv_verbs.c - see arca_priv_verbs.h.  Pure: no I/O, no allocation. */
 #include "arca_priv_verbs.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* Root apps the launcher may start through `launch`.  The table, not the manifest, names the
- * file: a manifest that claims privilege for a stem missing here just fails. */
-static const struct { const char *stem; const char *path; } ROOT_APPS[] = {
-    { "file_manager",  "/opt/games/file_manager" },
-    { "frame",         "/opt/games/frame" },
-    { "terminal",      "/opt/games/terminal" },
-};
-
-/* The Wine Cellar folder's entries are generated per unit (w-<slug>-<crc>, plus the fixed
- * install/uninstall/files tiles), so they are matched by rule inside one root-owned directory
- * rather than listed; the caller still checks ownership and modes of the file it gets. */
+/* The Wine Cellar's generated entries are matched by rule inside one root-owned directory. */
 #define WINE_APPS_DIR "/home/root/winlab/root/ludbox/apps"
 static const char *const WINE_FIXED[] = { "install", "uninstall", "files" };
+
+#define IS_ALNUM(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9'))
 
 int priv_stem_ok(const char *s) {
     size_t n = 0;
     if (!s || !*s || s[0] == '-') return 0;
-    for (; s[n]; n++) {
-        char c = s[n];
-        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                 c == '_' || c == '-';
-        if (!ok || n >= 64) return 0;
+    for (; s[n]; n++)
+        if (!(IS_ALNUM(s[n]) || s[n] == '_' || s[n] == '-') || n >= 64) return 0;
+    return 1;
+}
+
+/* every char of s in [lo..hi]-length and satisfying set ("" chars allowed besides alnum) */
+static int word_ok(const char *s, size_t min, size_t max, const char *extra, int allow_digits_letters) {
+    size_t n = s ? strlen(s) : 0;
+    if (!s || n < min || n > max) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!((allow_digits_letters && IS_ALNUM(s[i])) || strchr(extra, s[i]))) return 0;
+    return 1;
+}
+
+int priv_from_ok(const char *s) {
+    if (!s || strncmp(s, "/media/usb", 10) != 0 || strlen(s) > 200) return 0;
+    const char *p = s + 10;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    while (*p) {
+        if (*p++ != '/') return 0;
+        const char *c = p;
+        while (IS_ALNUM(*p) || *p == '.' || *p == '_' || *p == '-') p++;
+        if (p == c || (p - c == 1 && c[0] == '.') || (p - c == 2 && c[0] == '.' && c[1] == '.')) return 0;
     }
     return 1;
+}
+
+static const struct { const char *key, *enums, *charset; size_t min, max; } SETTINGS[] = {
+    { "wifi", "on|off", NULL, 0, 0 }, { "screen_mirror", "on|off", NULL, 0, 0 },
+    { "screen_mirror_control", "on|off", NULL, 0, 0 }, { "remote_tap", "on|off", NULL, 0, 0 },
+    { "ssh_mode", "off|key|password", NULL, 0, 0 }, { "ssh_root_login", "no|prohibit-password|yes", NULL, 0, 0 },
+    { "usb_modules", NULL, "_ -", 0, 128 }, { "update_source", NULL, "._/-", 1, 64 },
+    { "update_channel", "stable|beta", NULL, 0, 0 },
+};
+
+static int enum_has(const char *list, const char *v) {
+    size_t n = strlen(v);
+    for (const char *p = list; *p;) {
+        const char *e = strchr(p, '|');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == n && strncmp(p, v, n) == 0) return 1;
+        p += l + (e ? 1 : 0);
+    }
+    return 0;
+}
+
+int priv_setting_ok(const char *key, const char *value) {
+    if (!key || !value) return 0;
+    for (size_t i = 0; i < sizeof SETTINGS / sizeof SETTINGS[0]; i++) {
+        if (strcmp(key, SETTINGS[i].key) != 0) continue;
+        if (SETTINGS[i].enums) return enum_has(SETTINGS[i].enums, value);
+        if (strcmp(key, "usb_modules") == 0) {   /* [a-z0-9_ -]: lower case only */
+            size_t n = strlen(value);
+            for (size_t k = 0; k < n; k++)
+                if (!((value[k] >= 'a' && value[k] <= 'z') || (value[k] >= '0' && value[k] <= '9') || strchr(SETTINGS[i].charset, value[k]))) return 0;
+            return n <= SETTINGS[i].max;
+        }
+        return word_ok(value, SETTINGS[i].min, SETTINGS[i].max, SETTINGS[i].charset, 1);
+    }
+    return 0;
+}
+
+static int digits_ok(const char *s, size_t max) { return word_ok(s, 1, max, "", 0) || 0; }
+static int num_ok(const char *s, size_t max) {
+    size_t n = s ? strlen(s) : 0;
+    if (!n || n > max) return 0;
+    for (size_t i = 0; i < n; i++) if (s[i] < '0' || s[i] > '9') return 0;
+    return 1;
+}
+
+int priv_wpa_cmd_ok(const char *cmd) {
+    static const char *const BARE[] = { "PING", "STATUS", "SCAN", "SCAN_RESULTS", "LIST_NETWORKS", "ADD_NETWORK",
+        "DISCONNECT", "RECONNECT", "SAVE_CONFIG" };
+    static const char *const IDV[] = { "REMOVE_NETWORK", "ENABLE_NETWORK", "SELECT_NETWORK" };
+    static const char *const VARS[] = { "ssid", "psk", "key_mgmt", "scan_ssid", "priority", "proto", "identity", "password" };
+    (void)digits_ok;
+    if (!cmd || strlen(cmd) > 512) return 0;
+    for (const char *c = cmd; *c; c++) if ((unsigned char)*c < 0x20 || *c == 0x7f) return 0;
+    for (size_t i = 0; i < sizeof BARE / sizeof *BARE; i++) if (strcmp(cmd, BARE[i]) == 0) return 1;
+    for (size_t i = 0; i < sizeof IDV / sizeof *IDV; i++) {
+        size_t l = strlen(IDV[i]);
+        if (strncmp(cmd, IDV[i], l) == 0 && cmd[l] == ' ' && num_ok(cmd + l + 1, 4)) return 1;
+    }
+    if (strncmp(cmd, "SET_NETWORK ", 12) == 0) {
+        const char *p = cmd + 12, *sp = strchr(p, ' ');
+        if (!sp || sp - p < 1 || sp - p > 4) return 0;
+        for (const char *d = p; d < sp; d++) if (*d < '0' || *d > '9') return 0;
+        const char *var = sp + 1, *vs = strchr(var, ' ');
+        if (!vs || vs[1] == '\0') return 0;
+        for (size_t i = 0; i < sizeof VARS / sizeof *VARS; i++)
+            if (strlen(VARS[i]) == (size_t)(vs - var) && strncmp(var, VARS[i], (size_t)(vs - var)) == 0) return 1;
+    }
+    return 0;
 }
 
 static int refuse(PrivPlan *out) {
@@ -36,113 +116,232 @@ static int refuse(PrivPlan *out) {
     return -1;
 }
 
-static int set_exec(PrivPlan *out, PrivKind kind, const char *path) {
+static int set_exec(PrivPlan *out, PrivClass cls, const char *path, const char *w1, const char *w2) {
     if (snprintf(out->path, sizeof out->path, "%s", path) >= (int)sizeof out->path) return refuse(out);
-    out->kind = kind;
+    out->kind = PRIV_EXEC;
+    out->cls = cls;
     out->argv[0] = out->path;
+    out->argv[1] = w1;
+    out->argv[2] = w2;
     return 0;
 }
 
-/* The Control Panel pages a launcher mark or tile may open: the page table's own names, lower
- * case (control_panel/control_panel.c all_home_pages[], matched there case-insensitively).  A
- * page word that is not exactly one of these is refused, so no free string reaches an exec. */
-static const char *const CP_PAGES[] = {
-    "audio", "display", "customization", "led", "usb", "bluetooth", "wi-fi", "apps", "update",
-    "wine cellar", "input", "network", "ssh", "screen mirror", "monitor", "system", "backup",
-    "log", "information", "control panel settings",
+/* Fixed-exec verbs: `verb [sub]`, no further words. */
+static const struct { const char *verb, *sub; PrivClass cls; const char *path, *w1, *w2; } EXECS[] = {
+    { "power", "reboot", PRIV_OPEN, "/sbin/reboot", NULL, NULL },
+    { "power", "off", PRIV_OPEN, "/sbin/poweroff", NULL, NULL },
+    { "update", "status", PRIV_OPEN, "/usr/sbin/arca-update", "status", NULL },
+    { "update", "check", PRIV_OPEN, "/usr/sbin/arca-update", "check", NULL },
+    { "update", "preflight", PRIV_OPEN, "/usr/sbin/arca-update", "preflight", NULL },
+    { "update", "cancel", PRIV_OPEN, "/usr/sbin/arca-update", "cancel", NULL },
+    { "update", "revert", PRIV_OPEN, "/usr/sbin/arca-update", "revert", NULL },
+    { "wine-status", NULL, PRIV_OPEN, "/usr/sbin/arca-update", "component", "status" },
+    { "wine-cancel", NULL, PRIV_OPEN, "/usr/sbin/arca-update", "component", "cancel" },
+    { "wifi-up", NULL, PRIV_OPEN, "/etc/init.d/wifi", "start", NULL },
+    { "wifi-down", NULL, PRIV_OPEN, "/etc/init.d/wifi", "stop", NULL },
+    { "wifi-country", NULL, PRIV_OPEN, "/etc/init.d/wifi", "country", NULL },
+    { "bt-up", NULL, PRIV_OPEN, "/etc/init.d/bluetooth", "start", NULL },
+    { "bt-down", NULL, PRIV_OPEN, "/etc/init.d/bluetooth", "stop", NULL },
+    { "usb-mount", NULL, PRIV_OPEN, "/usr/sbin/arca-storage", "mount", NULL },
+    { "kill-foreground", NULL, PRIV_OPEN, "/etc/init.d/arca-app", "stop", NULL },
 };
 
-/* `apps --grid DIR LIST`: the two grids the launcher edits, each a directory and its list file. */
-#define HOME_APPS_DIR   "/opt/arca/apps"
-#define HOME_APPS_LIST  "/var/lib/arca/hidden_apps.list"
-#define WINE_APPS_LIST  WINE_APPS_DIR "/hidden_apps.list"
-
-static int cp_page_ok(const char *s) {
-    for (size_t i = 0; i < sizeof CP_PAGES / sizeof CP_PAGES[0]; i++)
-        if (strcmp(s, CP_PAGES[i]) == 0) return 1;
-    return 0;
-}
-
-static int plan_control_panel(int argc, char *const argv[], PrivPlan *out) {
-    if (set_exec(out, PRIV_LAUNCH, "/opt/games/control_panel")) return -1;
-    if (argc == 3) return 0;
-    if (!cp_page_ok(argv[3])) return refuse(out);
-    if (argc == 4) { out->argv[1] = argv[3]; return 0; }
-    /* Only the Apps page takes the grid pair, and only one of the two known pairs. */
-    if (argc != 7 || strcmp(argv[3], "apps") != 0 || strcmp(argv[4], "--grid") != 0) return refuse(out);
-    int ok = (strcmp(argv[5], HOME_APPS_DIR) == 0 && strcmp(argv[6], HOME_APPS_LIST) == 0) ||
-             (strcmp(argv[5], WINE_APPS_DIR) == 0 && strcmp(argv[6], WINE_APPS_LIST) == 0);
-    if (!ok) return refuse(out);
-    out->argv[1] = argv[3];
-    out->argv[2] = argv[4];
-    out->argv[3] = argv[5];
-    out->argv[4] = argv[6];
-    return 0;
-}
-
-static int plan_launch(int argc, char *const argv[], PrivPlan *out) {
-    const char *stem = argv[2];
-    if (!priv_stem_ok(stem)) return refuse(out);
-    if (strcmp(stem, "control_panel") == 0) return plan_control_panel(argc, argv, out);
-    if (argc != 3) return refuse(out);
-    if (strcmp(stem, "windows_games") == 0) {
-        /* folder.sh takes the framebuffer and touch devices; the helper fixes them. */
-        if (set_exec(out, PRIV_LAUNCH, "/home/root/winlab/folder.sh")) return -1;
-        out->argv[1] = "/dev/fb0";
-        out->argv[2] = "/dev/input/touchscreen0";
-        return 0;
+/* arca-update component verbs take more words than the table row holds: filled by the callers. */
+static int plan_wine(const char *verb, int argc, char *const argv[], PrivPlan *out) {
+    int install = strcmp(verb, "wine-install") == 0;
+    if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-update", "component", "start") != 0) return -1;
+    if (install) {
+        out->argv[3] = "install";
+        out->argv[4] = "winlab";
+        if (argc == 4 && strcmp(argv[2], "--from") == 0 && priv_from_ok(argv[3])) { out->argv[5] = "--from"; out->argv[6] = argv[3]; return 0; }
+        return argc == 2 ? 0 : refuse(out);
     }
-    for (size_t i = 0; i < sizeof ROOT_APPS / sizeof ROOT_APPS[0]; i++)
-        if (strcmp(stem, ROOT_APPS[i].stem) == 0) return set_exec(out, PRIV_LAUNCH, ROOT_APPS[i].path);
-    int wine = strncmp(stem, "w-", 2) == 0 && stem[2] != '\0';
-    for (size_t i = 0; !wine && i < sizeof WINE_FIXED / sizeof WINE_FIXED[0]; i++)
-        wine = strcmp(stem, WINE_FIXED[i]) == 0;
-    if (!wine) return refuse(out);
-    char p[PRIV_PATH_LEN];
-    if (snprintf(p, sizeof p, "%s/%s.sh", WINE_APPS_DIR, stem) >= (int)sizeof p) return refuse(out);
-    return set_exec(out, PRIV_LAUNCH, p);
+    if (argc != 2) return refuse(out);
+    out->argv[3] = strcmp(verb, "wine-reset") == 0 ? "reset" : "remove";
+    out->argv[4] = "winlab";
+    return 0;
+}
+
+static int plan_apply(int argc, char *const argv[], PrivPlan *out) {
+    /* update apply <yes|no|none> [--no-rollback] [--from DIR] */
+    if (argc < 4 || !(strcmp(argv[3], "yes") == 0 || strcmp(argv[3], "no") == 0 || strcmp(argv[3], "none") == 0)) return refuse(out);
+    if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-update", "start", "--backup-done") != 0) return -1;
+    out->kind = PRIV_UPDATE_APPLY;
+    out->a[0] = argv[3];
+    int n = 3, seen_nr = 0, seen_from = 0;
+    for (int i = 4; i < argc; i++) {
+        if (strcmp(argv[i], "--no-rollback") == 0 && !seen_nr) { out->argv[n++] = "--no-rollback"; seen_nr = 1; }
+        else if (strcmp(argv[i], "--from") == 0 && !seen_from && i + 1 < argc && priv_from_ok(argv[i + 1])) {
+            out->argv[n++] = "--from"; out->argv[n++] = argv[i + 1]; i++; seen_from = 1;
+        } else return refuse(out);
+    }
+    return 0;
 }
 
 int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     memset(out, 0, sizeof *out);
-    if (argc < 2 || !argv || !argv[1]) return refuse(out);
+    if (argc < 2 || argc > 16 || !argv || !argv[1]) return refuse(out);
+    for (int i = 1; i < argc; i++) if (!argv[i] || strlen(argv[i]) > 300) return refuse(out);
     const char *verb = argv[1];
 
+    for (size_t i = 0; i < sizeof EXECS / sizeof EXECS[0]; i++) {
+        if (strcmp(verb, EXECS[i].verb) != 0) continue;
+        if (EXECS[i].sub ? (argc != 3 || strcmp(argv[2], EXECS[i].sub) != 0) : argc != 2) continue;
+        if (set_exec(out, EXECS[i].cls, EXECS[i].path, EXECS[i].w1, EXECS[i].w2) != 0) return -1;
+        if (strncmp(verb, "wine-", 5) == 0) out->argv[3] = "winlab";
+        return 0;
+    }
+    if (strcmp(verb, "wine-install") == 0 || strcmp(verb, "wine-uninstall") == 0 || strcmp(verb, "wine-reset") == 0)
+        return plan_wine(verb, argc, argv, out);
     if (strcmp(verb, "console-graphics") == 0) {
         if (argc != 2) return refuse(out);
         out->kind = PRIV_CONSOLE_GRAPHICS;
         return 0;
     }
-    if (strcmp(verb, "launch") == 0) {
-        if (argc < 3) return refuse(out);
-        return plan_launch(argc, argv, out);
-    }
-    if (strcmp(verb, "power") == 0) {
-        if (argc != 3) return refuse(out);
-        if (strcmp(argv[2], "off") == 0) return set_exec(out, PRIV_EXEC, "/sbin/poweroff");
-        if (strcmp(argv[2], "reboot") == 0) return set_exec(out, PRIV_EXEC, "/sbin/reboot");
-        return refuse(out);
-    }
-    if (strcmp(verb, "update") == 0) {
-        if (argc < 3) return refuse(out);
-        if (strcmp(argv[2], "status") == 0 && argc == 3) {
-            if (set_exec(out, PRIV_EXEC, "/usr/sbin/arca-update")) return -1;
-            out->argv[1] = "status";
+    if (strcmp(verb, "update") == 0 && argc >= 3) {
+        if (strcmp(argv[2], "keep") == 0 && argc == 3) {
+            if (set_exec(out, PRIV_OPEN, "/usr/sbin/arca-update", "keep", NULL) != 0) return -1;
+            out->kind = PRIV_UPDATE_KEEP;
             return 0;
         }
-        if (strcmp(argv[2], "keep") == 0 && (argc == 3 || argc == 4)) {
-            const char *bl = NULL;
-            if (argc == 4) {
-                if (strcmp(argv[3], "--bootloader=yes") == 0) bl = "--bootloader=yes";
-                else if (strcmp(argv[3], "--bootloader=no") == 0) bl = "--bootloader=no";
-                else return refuse(out);
-            }
-            if (set_exec(out, PRIV_EXEC, "/usr/sbin/arca-update")) return -1;
-            out->argv[1] = "keep";
-            out->argv[2] = bl;   /* NULL when absent: the list ends there */
-            return 0;
-        }
+        if (strcmp(argv[2], "apply") == 0) return plan_apply(argc, argv, out);
         return refuse(out);
+    }
+    if (strcmp(verb, "wine-launch") == 0) {
+        if (argc != 3 || !priv_stem_ok(argv[2])) return refuse(out);
+        int wine = strncmp(argv[2], "w-", 2) == 0 && argv[2][2] != '\0';
+        for (size_t i = 0; !wine && i < sizeof WINE_FIXED / sizeof *WINE_FIXED; i++) wine = strcmp(argv[2], WINE_FIXED[i]) == 0;
+        char p[PRIV_PATH_LEN];
+        if (!wine || snprintf(p, sizeof p, "%s/%s.sh", WINE_APPS_DIR, argv[2]) >= (int)sizeof p) return refuse(out);
+        if (set_exec(out, PRIV_LAUNCH_CLASS, p, NULL, NULL) != 0) return -1;
+        out->kind = PRIV_LAUNCH;
+        return 0;
+    }
+    if (strcmp(verb, "wifi-ctl") == 0) {
+        const char *i = argc == 3 ? argv[2] : "";
+        size_t n = strlen(i);
+        if (argc != 3 || n < 1 || n > 15 || !(i[0] >= 'a' && i[0] <= 'z')) return refuse(out);
+        for (size_t k = 0; k < n; k++) if (!((i[k] >= 'a' && i[k] <= 'z') || (i[k] >= '0' && i[k] <= '9'))) return refuse(out);
+        out->kind = PRIV_WIFI_CTL; out->cls = PRIV_OPEN; out->needs_stdin = 1; out->a[0] = i;
+        return 0;
+    }
+    if (strcmp(verb, "led") == 0) {
+        if (argc != 3 || !num_ok(argv[2], 3) || atoi(argv[2]) > 100) return refuse(out);
+        out->kind = PRIV_LED; out->cls = PRIV_OPEN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "usb-eject") == 0) {
+        const char *m = argc == 3 ? argv[2] : "/media/usb0";
+        if (argc > 3 || strncmp(m, "/media/usb", 10) != 0 || !num_ok(m + 10, 3)) return refuse(out);
+        return set_exec(out, PRIV_OPEN, "/usr/sbin/arca-storage", "eject", argc == 3 ? argv[2] : NULL);
+    }
+    if (strcmp(verb, "setting-set") == 0) {
+        if (argc != 4 || !priv_setting_ok(argv[2], argv[3])) return refuse(out);
+        out->kind = PRIV_SETTING_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2]; out->a[1] = argv[3];
+        return 0;
+    }
+    if (strcmp(verb, "remote-tap-enable") == 0) {
+        if (argc != 3 || !priv_setting_ok("remote_tap", argv[2])) return refuse(out);
+        out->kind = PRIV_SETTING_SET; out->cls = PRIV_DEBUG; out->a[0] = "remote_tap"; out->a[1] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "mirror-enable") == 0) {
+        if (argc != 3 || !(strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0 || strcmp(argv[2], "restart") == 0)) return refuse(out);
+        return set_exec(out, PRIV_DEBUG, "/etc/init.d/screen-mirror", strcmp(argv[2], "on") == 0 ? "start" : strcmp(argv[2], "off") == 0 ? "stop" : "restart", NULL);
+    }
+    if (strcmp(verb, "users-passwd") == 0) {
+        if (argc != 3 || !(strcmp(argv[2], "root") == 0 || strcmp(argv[2], "user") == 0)) return refuse(out);
+        out->kind = PRIV_USERS_PASSWD; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "admin-mode-set") == 0) {
+        if (argc != 3 || !(strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) return refuse(out);
+        out->kind = PRIV_ADMIN_MODE_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "hostname-set") == 0) {
+        if (argc != 3 || !word_ok(argv[2], 1, 63, "-", 0) ) {
+            /* lower-case letters and digits only (alnum helper allows upper case) */
+            if (argc != 3) return refuse(out);
+        }
+        const char *h = argv[2];
+        size_t n = strlen(h);
+        if (n < 1 || n > 63 || h[0] == '-') return refuse(out);
+        for (size_t k = 0; k < n; k++) if (!((h[k] >= 'a' && h[k] <= 'z') || (h[k] >= '0' && h[k] <= '9') || h[k] == '-')) return refuse(out);
+        return set_exec(out, PRIV_ADMIN, "/usr/sbin/set-hostname", h, NULL);
+    }
+    if (strcmp(verb, "ssh-apply") == 0) {
+        if (argc != 4 || !(strcmp(argv[2], "off") == 0 || strcmp(argv[2], "key") == 0 || strcmp(argv[2], "password") == 0 || strcmp(argv[2], "keep") == 0)) return refuse(out);
+        if (!(strcmp(argv[3], "prohibit-password") == 0 || strcmp(argv[3], "yes") == 0 || strcmp(argv[3], "keep") == 0)) return refuse(out);
+        out->kind = PRIV_SSH_APPLY; out->cls = PRIV_ADMIN; out->a[0] = argv[2]; out->a[1] = argv[3];
+        return 0;
+    }
+    if (strcmp(verb, "ssh-key-add") == 0 || strcmp(verb, "ssh-key-clear") == 0) {
+        int add = strcmp(verb, "ssh-key-add") == 0;
+        if (argc != 2) return refuse(out);
+        out->kind = add ? PRIV_SSH_KEY_ADD : PRIV_SSH_KEY_CLEAR; out->cls = PRIV_ADMIN; out->needs_stdin = add;
+        return 0;
+    }
+    if (strcmp(verb, "time-set") == 0) {   /* one argument "YYYY-MM-DD HH:MM[:SS]", digits fixed by position */
+        const char *s = argc == 3 ? argv[2] : "";
+        size_t n = strlen(s);
+        static const char *const SH_16 = "dddd-dd-dd dd:dd", *const SH_19 = "dddd-dd-dd dd:dd:dd";
+        const char *shape = n == 16 ? SH_16 : n == 19 ? SH_19 : NULL;
+        if (!shape) return refuse(out);
+        for (size_t k = 0; k < n; k++) if (shape[k] == 'd' ? !(s[k] >= '0' && s[k] <= '9') : s[k] != shape[k]) return refuse(out);
+        out->kind = PRIV_TIME_SET; out->cls = PRIV_OPEN; out->a[0] = s;
+        return 0;
+    }
+    if (strcmp(verb, "timezone-set") == 0) {   /* components of [A-Za-z0-9_+-], no empty one, no leading '-' or '.', at most 4 */
+        const char *z = argc == 3 ? argv[2] : "";
+        size_t n = strlen(z), comps = 1, run = 0;
+        if (n < 1 || n > 64 || z[0] == '-') return refuse(out);
+        for (size_t k = 0; k < n; k++) {
+            if (z[k] == '/') { if (!run || ++comps > 4) return refuse(out); run = 0; }
+            else if (IS_ALNUM(z[k]) || z[k] == '_' || z[k] == '+' || z[k] == '-') run++;
+            else return refuse(out);
+        }
+        if (!run) return refuse(out);
+        out->kind = PRIV_TIMEZONE_SET; out->cls = PRIV_OPEN; out->a[0] = z;
+        return 0;
+    }
+    if (strcmp(verb, "usb-rebind") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_USB_REBIND; out->cls = PRIV_OPEN;
+        return 0;
+    }
+    if (strcmp(verb, "bt-session") == 0) {
+        if (argc != 2 || set_exec(out, PRIV_OPEN, "/usr/bin/bluetoothctl", "--agent", "DisplayYesNo") != 0) return refuse(out);
+        out->no_setsid = 1;
+        return 0;
+    }
+    if (strcmp(verb, "terminal-root") == 0) {
+        if (argc != 2 || set_exec(out, PRIV_DEBUG, "/bin/login", "-f", "root") != 0) return refuse(out);
+        out->no_setsid = 1;
+        return 0;
+    }
+    if (strcmp(verb, "boot-target-set") == 0) {
+        if (argc != 3 || !priv_stem_ok(argv[2])) return refuse(out);
+        out->kind = PRIV_BOOT_TARGET_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "restore-system") == 0 || strcmp(verb, "backup-system") == 0) {   /* ids [a-z0-9-]{1,32}, 1..9 of them */
+        int restore = strcmp(verb, "restore-system") == 0;
+        if (argc < 3 || argc - 2 > PRIV_MAX_ARGS - 3) return refuse(out);
+        for (int i = 2; i < argc; i++) {
+            size_t n = strlen(argv[i]);
+            if (n < 1 || n > 32 || argv[i][0] == '-') return refuse(out);
+            for (size_t k = 0; k < n; k++) if (!((argv[i][k] >= 'a' && argv[i][k] <= 'z') || (argv[i][k] >= '0' && argv[i][k] <= '9') || argv[i][k] == '-')) return refuse(out);
+        }
+        if (set_exec(out, PRIV_ADMIN, "/usr/sbin/arca-backup", restore ? "restore-system-stream" : "export-system-stream", argv[2]) != 0) return -1;
+        out->kind = restore ? PRIV_RESTORE_SYSTEM : PRIV_BACKUP_SYSTEM;
+        for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
+        return 0;
+    }
+    if (strcmp(verb, "mirror-password") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_MIRROR_PASSWORD; out->cls = PRIV_DEBUG; out->needs_stdin = 1;
+        return 0;
     }
     return refuse(out);
 }
