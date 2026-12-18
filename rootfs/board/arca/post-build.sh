@@ -132,6 +132,7 @@ grep -q '^VERSION_ID="[^"]\{1,\}"$' "$TARGET/etc/os-release" || { echo "post-bui
 # The user-model marker: which generation of the user model this image is (lib/arca-model.sh; the repo file
 # rootfs/board/arca/model-gen is the one home). An image without the file is generation 1; arca-update
 # refuses to move a unit to another generation, because that takes a flash.
+# shellcheck disable=SC1090,SC1091  # a path built from REPO_ROOT; arca-model.sh is exercised by tests/arca_model_gate_test.sh
 . "$REPO_ROOT/lib/arca-model.sh"
 mkdir -p "$TARGET/usr/lib/arca"
 MODEL_GEN=$(arca_model_gen "$REPO_ROOT") || { echo "post-build: model-gen is unreadable" >&2; exit 1; }

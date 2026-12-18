@@ -4,12 +4,13 @@
 # /usr/lib/arca/model (absent = 1). Forward: an asset of a later generation than the unit's is refused before anything is
 # written, whichever way it arrives (download, side-load, or handed over by an OLD installed updater). Reverse: an asset of
 # an earlier generation than the unit's is refused. Negative controls: equal generations install.
+# shellcheck disable=SC2181  # the checks test the status of the previous command line on purpose
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T=$(mktemp -d /tmp/arca-model-gate.XXXXXX); trap 'rm -rf "$T"' EXIT
 fail=0; pass=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; pass=$((pass+1)); else echo "FAIL $2"; fail=$((fail+1)); fi; }
 export ARCA_UPDATE_FREE_MB=100000
-# shellcheck source=../lib/arca-model.sh
+# shellcheck disable=SC1090,SC1091  # a path built from ROOT; the lib is the subject of this test
 . "$ROOT/lib/arca-model.sh"
 
 # ── lib/arca-model.sh ──
@@ -29,6 +30,7 @@ grep -q 'usr/lib/arca/model' "$ROOT/rootfs/board/arca/post-build.sh"; ok $? "pos
 # ── arca-update ──
 mkdir -p "$T/srv" "$T/bin"
 echo K1 > "$T/pk1"; echo K2 > "$T/pk2"
+# shellcheck disable=SC2016  # the fake is a script body: its $-expansions run when it is called
 printf '#!/bin/sh\n[ "$(cat "$4")" = "SIGOK $(cat "$2")" ]\n' > "$T/bin/sig"
 printf '#!/bin/sh\ntouch "%s/rebooted"\n' "$T" > "$T/bin/reboot"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/sync"
