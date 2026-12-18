@@ -263,6 +263,12 @@ int main(void) {
     bool has_own = false;
     for (int i = 0; i < ni; i++) if (strcmp(ic[i].label, "New Name") == 0) has_own = true;
     CHECK(has_own);
+
+    /* A manifest that does not fit is refused, not written with its target line cut off. */
+    static char longname[1500];
+    memset(longname, 'N', sizeof longname - 1);
+    CHECK(shortcut_write_retro(home, longname, "c64", rom, pic, icon_sys, icon_fb, stem, sizeof stem) == -1);
+
     snprintf(p, sizeof p, "rm -rf '%s'", root);
     if (system(p) != 0) printf("cleanup failed\n");
     if (fails) { printf("%d FAILED\n", fails); return 1; }
