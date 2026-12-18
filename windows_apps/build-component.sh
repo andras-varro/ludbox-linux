@@ -7,7 +7,9 @@
 #      does not depend on the machine that compiled it, so native speed is free here;
 #   1c. an amd64 container cross-builds Mesa's d3dadapter9 (Gallium Nine, with the V3D driver) for armhf, and
 #   1d. an i386 container (through linux32) builds the Nine bridge, the d3d9.dll that hands Direct3D 9 to it,
-#      as a 32-bit winelib: box86 runs it as x86 code, so neither needs qemu;
+#      as a 32-bit winelib, and
+#   1e. a second i386 container builds the patched Unix part of Wine's win32u the same way: box86 runs both as
+#      x86 code, so none of the three needs qemu;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
 #      directory with DESTDIR, so everything their install steps write is captured, then debootstraps a
 #      clean minbase tree, installs only RUNTIME_PACKAGES, copies the staged outputs and Wine in, checks
@@ -291,7 +293,40 @@ CROSS
 }
 
 # ---------------------------------------------------------------------------------------------------------
-# stage 2, inside the armhf container: /src is this folder, /x86 holds stages 1 to 1d, /out the results,
+# stage 1e, inside an i386 container (started through linux32): win32u.so, the Unix part of Wine's win32u, from
+# the pinned source with WIN32U_PATCHES. It is configured like WineHQ's build, so it finds FreeType, fontconfig
+# and OSMesa and can replace WineHQ's file. /src is this folder, /x86 holds the Wine source archive of stage 1
+# and receives /x86/win32u.so.
+inside_win32u() {
+    export SRC=/src DEBIAN_FRONTEND=noninteractive
+    # shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
+    . "$SRC/pins.sh"
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends gcc libc6-dev make flex bison perl git xz-utils binutils \
+        libfreetype-dev libfontconfig-dev libosmesa6-dev libx11-dev libxext-dev libgl-dev mesa-common-dev \
+        gcc-mingw-w64-i686-win32
+    echo "$WINE_SRC_SHA  /x86/wine-$WINE_VER.tar.xz" | sha256sum -c --quiet
+    mkdir -p /build/wine/build
+    tar -xJf "/x86/wine-$WINE_VER.tar.xz" -C /build/wine --strip-components=1
+    git -C /build/wine apply "${WIN32U_PATCHES[@]}"
+    cd /build/wine/build
+    ../configure -q --disable-tests
+    # Without FreeType or fontconfig, win32u.so would draw no fonts; configure only warns about it.
+    grep -E "SONAME_LIBFREETYPE|SONAME_LIBFONTCONFIG|SONAME_LIBOSMESA|HAVE_FT2BUILD_H|HAVE_FT_TRUETYPEENGINETYPE" \
+        include/config.h
+    local soname
+    for soname in SONAME_LIBFREETYPE SONAME_LIBFONTCONFIG; do
+        if ! grep -q "^#define $soname " include/config.h; then
+            echo "build-component.sh: configure did not find $soname" >&2
+            exit 1
+        fi
+    done
+    make -j"$(nproc)" dlls/win32u/win32u.so
+    strip -o /x86/win32u.so dlls/win32u/win32u.so
+}
+
+# ---------------------------------------------------------------------------------------------------------
+# stage 2, inside the armhf container: /src is this folder, /x86 holds stages 1 to 1e, /out the results,
 # /sources (only with --sources) the source offer.
 inside_armhf() {
     export SRC=/src DEBIAN_FRONTEND=noninteractive
@@ -361,7 +396,7 @@ LIST
     sh "$SRC/get-wine.sh" "$WINE_VER" /build/wine "${WINE_SHA[@]}"
     rm -rf "${RT:?}/root/wine"
     mv /build/wine "$RT/root/wine"
-    local dll pe stock_sum
+    local dll pe stock_sum unix_so
     for dll in "${PE_DLLS[@]}"; do
         pe=$RT/root/wine/lib/wine/i386-windows/$dll.dll
         stock_sum=$(sha256sum "$pe" | cut -d' ' -f1)
@@ -371,6 +406,13 @@ LIST
             exit 1
         fi
     done
+    unix_so=$RT/root/wine/lib/wine/i386-unix/win32u.so
+    stock_sum=$(sha256sum "$unix_so" | cut -d' ' -f1)
+    cp /x86/win32u.so "$unix_so"
+    if [ "$stock_sum" = "$(sha256sum "$unix_so" | cut -d' ' -f1)" ]; then
+        echo "build-component.sh: the rebuilt win32u.so equals the WineHQ one" >&2
+        exit 1
+    fi
     install -m 755 /x86/wincd-define.exe "$RT/usr/local/lib/wincd-define.exe"
     # otvdm and its winevdm.exe stand-in: run.sh copies them into each bottle (C:\otvdm, system32).
     mkdir -p "$RT/usr/local/share/winlab/otvdm-tree"
@@ -480,7 +522,7 @@ LIST
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf drirc prefix.reg \
             winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
-                 "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}"; do
+                 "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
         done
         sha256sum /out/packages.list | cut -d' ' -f1
@@ -500,7 +542,7 @@ LIST
         cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz "/x86/mesa-$MESA_VER.tar.xz" \
             "/x86/wine-nine-standalone-$NINE_VER.tar.gz" /sources/
         cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
-            "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" /sources/
+            "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}" /sources/
     fi
 }
 
@@ -510,6 +552,7 @@ case "${1:-}" in
     --inside-otvdm) inside_otvdm; exit ;;
     --inside-mesa) inside_mesa; exit ;;
     --inside-nine) inside_nine; exit ;;
+    --inside-win32u) inside_win32u; exit ;;
     --inside-armhf) inside_armhf; exit ;;
 esac
 
@@ -560,6 +603,9 @@ docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(ho
 echo "build-component.sh: stage 1d (i386: Nine bridge)"
 docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm linux32 bash /src/build-component.sh --inside-nine
+echo "build-component.sh: stage 1e (i386: win32u)"
+docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
+    debian:bookworm linux32 bash /src/build-component.sh --inside-win32u
 echo "build-component.sh: stage 2 (armhf: box86, VirtualGL, runtime tree)"
 docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/src:ro" \
     -v "$(hostpath "$X86"):/x86:ro" -v "$(hostpath "$OUT"):/out" "${MOUNT_SRC[@]}" \

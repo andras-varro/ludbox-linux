@@ -70,8 +70,19 @@ OTVDM_PATCHES=(
     # Windows-SDK-only calls, and one file without NONAMELESSUNION.
     "$SRC/otvdm-mingw.patch"
 )
-# The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's.
+# The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 PE_DLLS=(ddraw d2d1 mcicda)
+# win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
+# A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
+WIN32U_PATCHES=(
+    # An unforced display-device update within 100 ms of the last is skipped, which removes seven server
+    # requests from every monitor, metrics and DPI query.
+    "$SRC/wine-win32u-display-cache.patch"
+    # After more than four empty PeekMessage calls less than 2 ms apart, each further one sleeps
+    # WINE_IDLE_POLL_US microseconds (default 1000, 0 off); the cursor position is asked of the X driver at most
+    # every 50 ms.
+    "$SRC/wine-win32u-idle-poll.patch"
+)
 # Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
 MESA_VER=24.3.4
 MESA_URL=https://archive.mesa3d.org/mesa-24.3.4.tar.xz

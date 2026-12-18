@@ -1,0 +1,117 @@
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -25,6 +25,9 @@
+ #endif
+ 
+ #include <assert.h>
++#include <stdlib.h>
++#include <time.h>
++#include <unistd.h>
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+ #include "win32u_private.h"
+@@ -3165,6 +3168,42 @@
+     return NtUserMsgWaitForMultipleObjectsEx( 0, NULL, INFINITE, QS_ALLINPUT, 0 ) != WAIT_FAILED;
+ }
+ 
++/* A program that polls an empty queue in a tight loop spends a whole core and the server on it. Once a few
++ * empty peeks in a row come less than 2 ms apart, each further one sleeps WINE_IDLE_POLL_US microseconds
++ * (default 1000, 0 turns it off); a loop that does real work between its peeks never sleeps. */
++static __thread unsigned int empty_peeks;
++static __thread ULONGLONG last_empty_peek;
++
++static ULONGLONG monotonic_us(void)
++{
++    struct timespec ts;
++
++    clock_gettime( CLOCK_MONOTONIC, &ts );
++    return ts.tv_sec * 1000000ull + ts.tv_nsec / 1000;
++}
++
++static void idle_poll_wait(void)
++{
++    static int idle_us = -1;
++    ULONGLONG now;
++
++    if (idle_us < 0)
++    {
++        const char *s = getenv( "WINE_IDLE_POLL_US" );
++        idle_us = s ? atoi( s ) : 1000;
++    }
++    if (idle_us <= 0) return;
++    now = monotonic_us();
++    if (now - last_empty_peek < 2000) empty_peeks++;
++    else empty_peeks = 1;
++    if (empty_peeks > 4)
++    {
++        usleep( idle_us );
++        now = monotonic_us();
++    }
++    last_empty_peek = now;
++}
++
+ /***********************************************************************
+  *           NtUserPeekMessage  (win32u.@)
+  */
+@@ -3184,8 +3223,13 @@
+         flush_window_surfaces( TRUE );
+         ret = wait_message( 0, NULL, 0, QS_ALLINPUT, 0 );
+         /* if we received driver events, check again for a pending message */
+-        if (ret == WAIT_TIMEOUT || peek_message( &msg, hwnd, first, last, flags, 0 ) <= 0) return FALSE;
++        if (ret == WAIT_TIMEOUT || peek_message( &msg, hwnd, first, last, flags, 0 ) <= 0)
++        {
++            idle_poll_wait();
++            return FALSE;
++        }
+     }
++    empty_peeks = 0;
+ 
+     check_for_driver_events( msg.message );
+ 
+--- a/dlls/win32u/input.c
++++ b/dlls/win32u/input.c
+@@ -30,6 +30,7 @@
+ #pragma makedep unix
+ #endif
+ 
++#include <stdlib.h>
+ #include "ntstatus.h"
+ #define WIN32_NO_STATUS
+ #include "win32u_private.h"
+@@ -744,6 +745,27 @@
+     return ret;
+ }
+ 
++/* The driver query is a synchronous round trip to the display server; a program that reads the pointer on
++ * every pass of a polling loop makes thousands a second. Ask at most every 50 ms and use the server position
++ * in between, unless WINE_IDLE_POLL_US is 0. */
++static BOOL driver_query_due(void)
++{
++    static int limit = -1;
++    static DWORD last;
++    DWORD now;
++
++    if (limit < 0)
++    {
++        const char *s = getenv( "WINE_IDLE_POLL_US" );
++        limit = !s || atoi( s ) > 0;
++    }
++    if (!limit) return TRUE;
++    now = NtGetTickCount();
++    if (now - last < 50) return FALSE;
++    last = now;
++    return TRUE;
++}
++
+ /***********************************************************************
+  *	     get_cursor_pos
+  */
+@@ -767,7 +789,7 @@
+     SERVER_END_REQ;
+ 
+     /* query new position from graphics driver if we haven't updated recently */
+-    if (ret && NtGetTickCount() - last_change > 100) ret = user_driver->pGetCursorPos( pt );
++    if (ret && NtGetTickCount() - last_change > 100 && driver_query_due()) ret = user_driver->pGetCursorPos( pt );
+     if (ret && (dpi = get_thread_dpi()))
+     {
+         HMONITOR monitor = monitor_from_point( *pt, MONITOR_DEFAULTTOPRIMARY, 0 );
