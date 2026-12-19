@@ -77,11 +77,9 @@
 static volatile bool running = true;
 static const TermArgs *g_args;   /* parsed command line */
 static int g_exit_code;          /* terminal's own status: the --exec program's */
-static int g_root_shell;         /* the session is the helper's terminal-root verb */
-static char g_pw[65];            /* its admin password, wiped once the session is up */
-static int g_attempts;           /* re-prompts spent on this root session (one is allowed) */
-static bool g_retry;             /* the helper said wrong password: ask again */
-static char g_shell[128], g_home[256];   /* the user's own, from passwd (term_mode.h) */
+static int g_verb;               /* TERM_VERB_ROOT or TERM_VERB_LOGIN: the helper verb that fills the pty (term_mode.h) */
+static char g_login[TERM_NAME_MAX + 1];   /* the name typed at the prompt */
+static char g_home[256];         /* the user's own home, from passwd (term_mode.h) */
 static void sig_handler(int s) { (void)s; running = false; }
 
 /* ── terminal state ──────────────────────────────────────────────────────── */
@@ -256,15 +254,9 @@ static int start_session(void) {
     ws.ws_col = (unsigned short)T.cols;
     ioctl(m, TIOCSWINSZ, &ws);
 
-    int pwp[2] = { -1, -1 };
-    if (g_root_shell && !exec_mode && pipe(pwp) != 0) { say("terminal: no pipe\r\n"); close(m); return -1; }
-    if (pwp[1] >= 0 && g_pw[0]) { if (write(pwp[1], g_pw, strlen(g_pw)) < 0) { /* helper reports it */ } }
-    if (pwp[1] >= 0) { close(pwp[1]); pwp[1] = -1; }
     pid_t pid = fork();
     if (pid < 0) {
         int e = errno;
-        if (pwp[0] >= 0) close(pwp[0]);
-        memset(g_pw, 0, sizeof g_pw);
         close(m);
         char msg[96];
         snprintf(msg, sizeof msg, "terminal: fork failed (%s)\r\n", strerror(e));
@@ -278,8 +270,7 @@ static int start_session(void) {
         if (s < 0) _exit(126);
         ioctl(s, TIOCSCTTY, 0);
         dup2(s, 0); dup2(s, 1); dup2(s, 2);
-        if (pwp[0] >= 0 && pwp[0] != 3) { dup2(pwp[0], 3); }
-        for (int fd = pwp[0] >= 0 ? 4 : 3; fd < 1024; fd++) close(fd);   /* framebuffer, input, the instance lock */
+        for (int fd = 3; fd < 1024; fd++) close(fd);   /* framebuffer, input, the instance lock */
         signal(SIGPIPE, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
@@ -290,13 +281,10 @@ static int start_session(void) {
             execvp(g_args->exec_argv[0], g_args->exec_argv);
             _exit(127);
         }
-        if (g_root_shell) { execl(priv_client_helper_path(), "arca_priv", "terminal-root", (char *)NULL); _exit(127); }
-        { char a0[64]; term_login_argv0(g_shell, a0, sizeof a0); setenv("HOME", g_home, 1); setenv("SHELL", g_shell, 1);
-          if (chdir(g_home) != 0) { /* stay where we are */ } execl(g_shell, a0, (char *)NULL); }
+        if (g_verb == TERM_VERB_ROOT) { execl(priv_client_helper_path(), "arca_priv", "terminal-root", (char *)NULL); _exit(127); }
+        if (g_verb == TERM_VERB_LOGIN) { execl(priv_client_helper_path(), "arca_priv", "terminal-login", g_login, (char *)NULL); }
         _exit(127);
     }
-    if (pwp[0] >= 0) close(pwp[0]);
-    memset(g_pw, 0, sizeof g_pw);
     int fl = fcntl(m, F_GETFL, 0);
     fcntl(m, F_SETFL, fl | O_NONBLOCK);
     T.master = m;
@@ -372,7 +360,6 @@ static void reap_child(uint32_t now) {
         running = false;
         return;
     }
-    if (g_root_shell && r > 0 && WIFEXITED(st) && term_root_retry(WEXITSTATUS(st), g_attempts)) { g_retry = true; return; }
     bool clean = (r > 0) && WIFEXITED(st) && WEXITSTATUS(st) == 0;
     bool quick = (now - T.started_ms) < QUICK_EXIT_MS;
     printf("terminal: session ended, status 0x%x after %u ms\n", (unsigned)st, (unsigned)(now - T.started_ms));
@@ -772,38 +759,16 @@ static void type_line(Framebuffer *fb, TouchInput *touch, GamepadManager *gp) {
     }
 }
 
-/* Asks for the admin password on the on-screen keyboard; false when cancelled. */
-static bool ask_root_password(Framebuffer *fb, TouchInput *touch, GamepadManager *gp) {
-    bool ok = keyboard_enter_masked(fb, touch, gp, "ADMIN PASSWORD", g_pw, (int)sizeof(g_pw) - 1, KB_LAYOUT_FULL) == KB_RESULT_OK;
-    if (!ok) memset(g_pw, 0, sizeof g_pw);
-    return ok;
-}
-
-/* The start screen: USER SHELL or ROOT SHELL.  Returns TERM_CHOICE_*, or -1 to leave. */
-static int choose_shell(Framebuffer *fb, TouchInput *touch, GamepadManager *gp) {
-    Button b[TERM_CHOICE_N];
-    static const char *const label[TERM_CHOICE_N] = { "USER SHELL", "ROOT SHELL" };
-    int w = 360, h = 70, x = (fb->width - w) / 2, sel = TERM_CHOICE_USER;
-    for (int i = 0; i < TERM_CHOICE_N; i++)
-        button_init_full(&b[i], x, 150 + i * (h + 20), w, h, label[i], RGB(0, 110, 60), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 3);
+/* The classic "login:" prompt on the on-screen keyboard (a USB keyboard and the pad work as in any
+ * keyboard_enter).  Asks again for a name the helper would refuse; false when cancelled. */
+static bool ask_login(Framebuffer *fb, TouchInput *touch, GamepadManager *gp, int admin) {
+    const char *title = "login:";
     for (;;) {
-        uint32_t now = get_time_ms();
-        touch_poll(touch);
-        TouchState ts = touch_get_state(touch);
-        InputState in;
-        memset(&in, 0, sizeof in);
-        gamepad_poll(gp, &in, ts.x, ts.y, ts.held);
-        gamepad_tick(gp, now);
-        for (int i = 0; i < TERM_CHOICE_N; i++) if (button_check_tap(&b[i], &ts, now)) return i;
-        if (in.buttons[BTN_ID_UP].pressed) sel = term_choice_move(sel, -1);
-        if (in.buttons[BTN_ID_DOWN].pressed) sel = term_choice_move(sel, 1);
-        if (in.buttons[BTN_ID_JUMP].pressed) return sel;
-        if (in.buttons[BTN_ID_RUN].pressed || in.buttons[BTN_ID_BACK].pressed || !running) return -1;
-        fb_clear(fb, COL_BG);
-        fb_draw_text(fb, x, 80, "TERMINAL", COL_FG, 4);
-        for (int i = 0; i < TERM_CHOICE_N; i++) { button_draw(fb, &b[i]); if (i == sel) fb_draw_rect(fb, b[i].x - 3, b[i].y - 3, w + 6, h + 6, COLOR_WHITE); }
-        fb_swap(fb);
-        poll(NULL, 0, 30);
+        g_login[0] = '\0';
+        if (keyboard_enter(fb, touch, gp, title, g_login, TERM_NAME_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+        g_verb = term_login_verb(g_login, admin);
+        if (g_verb != TERM_VERB_BAD) return true;
+        title = "login: a-z 0-9 _ - only";
     }
 }
 
@@ -872,21 +837,15 @@ int main(int argc, char *argv[]) {
     T.need_full = true;
 
     kbd_scan();
-    {   /* who this shell is: the normal user's own passwd entry (no login, no hardcoded name) */
+    {   /* the normal user's own passwd entry: only its home (for --exec), no hardcoded name */
         struct passwd *pw = getpwuid(getuid());
-        term_pick_shell(pw ? pw->pw_shell : NULL, g_shell, sizeof g_shell);
         term_pick_home(pw ? pw->pw_dir : NULL, getenv("HOME"), g_home, sizeof g_home);
     }
     if (!args.exec_argv) {
-        int c = choose_shell(&fb, &touch, &gp);
-        if (c < 0) { running = false; }
-        else if (c == TERM_CHOICE_ROOT) {
-            char st[160] = "";
-            const char *const sv[] = { "users-status", NULL };
-            int admin = priv_run(sv, NULL, 0, NULL, st, sizeof st) == 0 ? term_admin_mode(st) : -1;
-            g_root_shell = 1;
-            if (admin != 1 && !ask_root_password(&fb, &touch, &gp)) running = false;
-        }
+        char st[160] = "";
+        const char *const sv[] = { "users-status", NULL };
+        int admin = priv_run(sv, NULL, 0, NULL, st, sizeof st) == 0 ? term_admin_mode(st) : -1;
+        if (!ask_login(&fb, &touch, &gp, admin)) running = false;
         T.need_full = true;
     }
     if (!running) T.waiting_exit = false;
@@ -978,14 +937,6 @@ int main(int argc, char *argv[]) {
 
         if (pump_pty()) { /* damage already marked by the callbacks */ }
         reap_child(now);
-        if (g_retry) {
-            g_retry = false; g_attempts++;
-            stop_session();
-            vterm_screen_reset(T.scr, 1);
-            T.need_full = true;
-            if (ask_root_password(&fb, &touch, &gp) && start_session() == 0) { ignore_until = get_time_ms() + 300; }
-            else { T.waiting_exit = true; say("\r\n[wrong password -- press a key or EXIT]\r\n"); }
-        }
         flush_out();
 
         bool dirty = T.need_full || T.tb_dirty || any_damage();

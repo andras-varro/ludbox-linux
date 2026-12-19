@@ -54,7 +54,7 @@ typedef struct {
     int needs_stdin;                          /* the helper reads one capped frame from stdin */
     char path[PRIV_PATH_LEN];                 /* what is exec'd (PRIV_EXEC, PRIV_LAUNCH, PRIV_UPDATE_*) */
     const char *argv[PRIV_MAX_ARGS + 1];      /* NULL-terminated; argv[0] is path */
-    int no_setsid;                            /* bt-session, terminal-root: the caller's tty stays the controlling terminal */
+    int no_setsid;                            /* bt-session, terminal-root, terminal-login: the caller's tty stays the controlling terminal */
     const char *a[2];                         /* validated words for the in-process kinds (point into the caller's argv) */
 } PrivPlan;
 
