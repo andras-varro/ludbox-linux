@@ -8,6 +8,7 @@
 #   B  a second run changes nothing (same tree, same modes)
 #   C  a unit with no such user (the old model): exit 0 and nothing created, no su, no chgrp
 #   D  never follows a link: a sysfs node, /var/log/arca and the helper that are links are left alone
+#   E  the Windows folders (data/windows, the wine home's apps) made as their owners, group media, 2775
 #
 # Every group has a negative control: the same assertion against a decoy copy of the script that breaks the rule must FAIL.
 # ARCA_PERMS_SRC names a different script (used to count the failures against the pre-change one).
@@ -101,6 +102,29 @@ rm "$DF/r/opt/games/arca_priv" "$DF/r/sys/class/leds/backlight/brightness"; mkdi
 ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
 run "$DF" "$TMP/d-follow.sh"
 control "D control: a decoy that follows links reaches the targets" test "$(stat -c %a "$DF/r/elsewhere")" = 755 -a "$(stat -c %a "$DF/r/elsewhere/x")" = 644
+
+# E the Windows folders: with a wine account and a media group the installer folder and the tiles folder are
+# made as their owners, group media, 2775; without a wine account nothing of the kind appears
+mkfix_wine() { # <dir>
+    mkfix "$1"
+    mkdir -p "$1/r/home/wine" "$1/r/usr/lib/arca"
+    cp "$REPO_DIR/device-files/arca-user.sh" "$1/r/usr/lib/arca/user.sh"
+    echo "wine:x:1001:1001::/home/wine:/bin/false" >> "$1/r/etc/passwd"
+    printf 'media:x:101:arca,wine\n' >> "$1/r/etc/group"
+}
+# shellcheck disable=SC2016  # sed script text
+sed 's|^    shared_dir "\$ARCA_USER" .*||; s|^    shared_dir "\$ARCA_WINE_USER" .*||' "$PERMS" > "$TMP/d-nowin.sh"
+E="$TMP/e"; mkfix_wine "$E"; run "$E" "$PERMS"
+e_dirs() { [ "$(stat -c %a "$E/r/home/arca/data/windows")" = 2775 ] && [ "$(stat -c %a "$E/r/home/wine/apps")" = 2775 ]; }
+e_su() { grep -q '^su -s /bin/sh wine -c' "$E/calls" && grep -q '^su -s /bin/sh arca -c' "$E/calls"; }
+e_grp() { [ "$(grep -c 'chgrp media .*/data/windows\|chgrp media .*/home/wine/apps' "$E/calls")" = 2 ]; }
+check "E installer folder and tiles folder exist, mode 2775" e_dirs
+check "E made through su as the arca and the wine account" e_su
+check "E group media set on both" e_grp
+EN="$TMP/en"; mkfix_wine "$EN"; run "$EN" "$TMP/d-nowin.sh"
+control "E control: a decoy that skips the folders makes none" test -d "$EN/r/home/wine/apps"
+EA="$TMP/ea"; mkfix "$EA"; run "$EA" "$PERMS"
+check "E no wine account: no windows folder, no apps folder" test ! -e "$A/r/home/arca/data/windows" -a ! -e "$EA/r/home/wine"
 
 echo ""
 echo "arca_perms_test: $PASS passed, $FAIL failed"

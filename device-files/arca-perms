@@ -5,6 +5,7 @@
 #   - $ARCA_HOME/{data,log,.config/arca}, created as the user (via su, so the kernel enforces what
 #     it may touch) when absent. Root never creates, chowns or lists anything below the user's home;
 #     there is no loop over user directories and no migration of older layouts;
+#   - $ARCA_HOME/data/windows and $ARCA_WINE_HOME/apps (group media, 2775), made as their owners the same way;
 #   - /var/log/arca, root 0755: the only place root opens log files (respawn.log, priv.log);
 #   - the user's group on the LED, backlight and cpufreq governor files in sysfs, which the kernel
 #     recreates owned by root at every boot, and group-writable;
@@ -36,6 +37,20 @@ GROUP=$(awk -F: -v g="$GID" '$3 == g { print $1; exit }' "$R/etc/group" 2> /dev/
 # <dir>... as the user; mkdir -p is a no-op on what exists
 "$SU" -s /bin/sh "$ARCA_USER" -c 'mkdir -p "$@"' sh \
     "$R$ARCA_HOME/data" "$R$ARCA_HOME/log" "$R$ARCA_HOME/.config/arca" > /dev/null 2>&1
+
+# The Windows folders the Wine Cellar shares between the two accounts, made as their owners (the image holds
+# only the home directories): the default user's installer folder (drive D:) and the wine account's tiles
+# folder (the Control Panel writes it too). Group media, setgid, group-writable; skipped on a unit with no
+# wine account or no media group.
+MEDIA=${ARCA_MEDIA_GROUP:-media}
+shared_dir() { # <user> <dir>
+    # shellcheck disable=SC2016  # the script text is expanded by the su'd shell
+    "$SU" -s /bin/sh "$1" -c 'mkdir -p "$1" && "$3" "$2" "$1" && chmod 2775 "$1"' sh "$R$2" "$MEDIA" "$CHGRP" > /dev/null 2>&1
+}
+if grep -q "^$MEDIA:" "$R/etc/group" 2> /dev/null && [ -n "${ARCA_WINE_HOME:-}" ]; then
+    shared_dir "$ARCA_USER" "$ARCA_HOME/data/windows"
+    shared_dir "$ARCA_WINE_USER" "$ARCA_WINE_HOME/apps"
+fi
 
 # root-owned log directory; chmod and chown on the path only when it is a real directory
 if [ ! -L "$R/var/log/arca" ]; then

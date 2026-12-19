@@ -65,6 +65,9 @@ done
 "$WINLAB/run.sh" "WINEDLLOVERRIDES=mscoree,mshtml= wine wineboot -i"
 "$WINLAB/run.sh" "wine reg import 'Z:\\root\\winlab-src\\prefix.reg'"
 "$WINLAB/run.sh" "wineserver -w"
+# The template new bottles are copied from (the wine account has no Wine outside the chroot).
+cp -a "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/prefix-template"
+chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME/prefix-template"
 "$WINLAB/run.sh" winentries
 cat > /opt/arca/apps/windows_games.app <<EOF
 name=Wine Cellar
