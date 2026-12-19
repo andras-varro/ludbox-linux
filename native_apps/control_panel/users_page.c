@@ -96,6 +96,7 @@ static void users_draw(Framebuffer *fb) {
     fb_draw_text(fb, CONTENT_LEFT + 5, y + 72, l, COLOR_LABEL, 2);
     snprintf(l, sizeof l, "%s PASSWORD: %s", uname, st.user_set ? "SET" : "NOT SET");
     fb_draw_text(fb, CONTENT_LEFT + 5, y + 94, l, COLOR_LABEL, 2);
+    if (users_security_off(&st)) fb_draw_text(fb, CONTENT_LEFT + 5, y + 112, "SECURITY: OFF. ANYONE MAY CHANGE SETTINGS.", COLOR_ORANGE, 2);
     button_draw(fb, &root_btn);
     button_draw(fb, &user_btn);
     button_draw(fb, &admin_btn);

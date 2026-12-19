@@ -22,3 +22,7 @@ bool users_firstboot_finished(const char *status_line) {
     UsersStatus st;
     return users_parse_status(status_line, &st) && !st.firstboot;
 }
+
+bool users_security_off(const UsersStatus *s) {
+    return s && s->valid && !s->root_set;
+}

@@ -242,6 +242,8 @@ int main(void) {
     CHECK(plan(&p, "update keep") == 0 && p.kind == PRIV_UPDATE_KEEP && p.cls == PRIV_OPEN && !p.argv[2], "update keep takes no option");
     refused("update keep --bootloader=yes", "update keep with a caller option");
     cls("update status", PRIV_OPEN, "update status open");
+    cls("update revert", PRIV_ADMIN, "update revert admin");
+    cls("update cancel", PRIV_OPEN, "update cancel stays open");
     cls("update apply yes --no-rollback", PRIV_ADMIN, "update apply admin");
     CHECK(plan(&p, "update apply no --from /media/usb0/x") == 0 && strcmp(p.argv[3], "--from") == 0 && strcmp(p.argv[4], "/media/usb0/x") == 0, "apply --from");
     refused("update apply maybe", "apply bad bootloader word");
@@ -604,9 +606,11 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
         put("/etc/shadow", lk, 0640);
         CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no ukeys=no\n") == 0, "users-status on a fresh image");
-        CHECK(call(NULL, NULL, 0, "setting-set wifi on") == 2, "first boot: other admin verbs still need auth");
-        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 2, "first boot: users-passwd user still needs auth");
-        CHECK(call(NULL, NULL, 0, "mirror-enable on") == 2, "first boot: debug verbs still need auth");
+        CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "undecided first boot has admin power: setting-set needs no auth");
+        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "undecided: users-passwd user needs no auth and is not a choice (no marker)");
+        CHECK(call(NULL, NULL, 0, "mirror-enable on") != 2, "undecided first boot: debug verbs need no auth either");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), "firstboot=yes") != NULL, "undecided state persists after non-choice verbs (the launcher asks again at its next start)");
+        put("/etc/shadow", lk, 0640);
         CHECK(call("a\nb\n", NULL, 0, "users-passwd root") == 1 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "first boot: mismatched pair changes nothing, state kept");
         put("/etc/arca/admin-mode", "", 0644);
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode-set off refused while root is locked");
@@ -625,6 +629,7 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));
         CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "marker present: no unauthenticated admin-mode-set on");
         CHECK(call("q\nq\n", NULL, 0, "users-passwd root") == 2, "marker present: no unauthenticated users-passwd root");
+        CHECK(call(NULL, NULL, 0, "update revert") == 2 && !strstr(get("/stdout"), "ARGS:revert"), "marker present, no admin-mode: update revert needs auth");
         /* off works once root has a password */
         put("/etc/shadow", shsave, 0640); put("/etc/arca/admin-mode", "", 0644);
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 0 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "admin-mode-set off works when root has a password");

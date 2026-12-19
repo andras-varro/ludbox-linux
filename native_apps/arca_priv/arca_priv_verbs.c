@@ -152,7 +152,7 @@ static const struct { const char *verb, *sub; PrivClass cls; const char *path, *
     { "update", "check", PRIV_OPEN, "/usr/sbin/arca-update", "check", NULL },
     { "update", "preflight", PRIV_OPEN, "/usr/sbin/arca-update", "preflight", NULL },
     { "update", "cancel", PRIV_OPEN, "/usr/sbin/arca-update", "cancel", NULL },
-    { "update", "revert", PRIV_OPEN, "/usr/sbin/arca-update", "revert", NULL },
+    { "update", "revert", PRIV_ADMIN, "/usr/sbin/arca-update", "revert", NULL },
     { "wine-status", NULL, PRIV_OPEN, "/usr/sbin/arca-update", "component", "status" },
     { "wine-cancel", NULL, PRIV_OPEN, "/usr/sbin/arca-update", "component", "cancel" },
     { "wifi-up", NULL, PRIV_OPEN, "/etc/init.d/wifi", "start", NULL },

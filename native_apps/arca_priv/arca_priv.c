@@ -271,8 +271,11 @@ static int users_passwd(const char *who, const char *lines, int nlines) {
 /* --- first boot and users-status ---------------------------------------------------------------
  * A fresh image has root locked and no admin-mode, so every admin verb would refuse and the owner
  * could never choose how the unit is administered.  That state (and no first-boot-done marker) is
- * the one in which setting root's password or turning admin-mode on needs no authentication; either
- * writes the marker, so the state is never re-entered, and nothing in the helper locks root again. */
+ * the UNDECIDED first boot.  Undecided means "the user is admin": it has exactly the power of admin
+ * mode, so every admin and debug verb runs without authentication (auth_not_needed(), the one
+ * predicate).  Only the two choices write the marker (users-passwd root, admin-mode-set on) and end
+ * the state, so it is never re-entered, and nothing in the helper locks root again.  The launcher
+ * asks again at every start while the marker is absent. */
 static int account_state(const char *user) {   /* 1 = a password hash, 0 = locked or empty, -1 = no shadow or no such account */
     static char sh[16384];
     char field[400];
@@ -287,6 +290,11 @@ static int first_boot_done(void) {
 
 static int first_boot_state(void) {
     return account_state("root") == 0 && !admin_mode() && !first_boot_done();
+}
+
+/* No password is asked for an admin or debug verb: admin mode is on, or the unit is still undecided. */
+static int auth_not_needed(void) {
+    return admin_mode() || first_boot_state();
 }
 
 static void first_boot_mark(void) {
@@ -850,8 +858,7 @@ int main(int argc, char *argv[]) {
         pwbuf[pwlen] = '\0';
         /* users-passwd: [current\n]new\nnew\n; every other verb: current\n */
         int has_current = plan.kind == PRIV_USERS_PASSWD ? nlines >= 3 : nlines >= 1;
-        int fb_open = first_boot_state() && ((plan.kind == PRIV_USERS_PASSWD && strcmp(plan.a[0], "root") == 0) || (plan.kind == PRIV_ADMIN_MODE_SET && strcmp(plan.a[0], "on") == 0));
-        if (!admin_mode() && !fb_open) {
+        if (!auth_not_needed()) {
             char cur[SHA512CRYPT_MAX_PW + 2] = "";
             if (has_current) { snprintf(cur, sizeof cur, "%.*s", (int)strcspn(pwbuf, "\n"), pwbuf); }
             if (authenticate(has_current ? cur : NULL) != 0) return done(2, "auth");
