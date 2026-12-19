@@ -176,6 +176,7 @@ CTEST_ROWS=(
     "winadd_logic_test|-I.|control_panel/winadd_logic.c"
     "users_logic_test|-I.|control_panel/users_logic.c"
     "winset_logic_test|-I.|control_panel/winset_logic.c"
+    "wine_paths_test|-I.|common/wine_paths.c common/priv_client.c common/config.c"
     "wifi_ctl_test|-I.|control_panel/wifi_ctl.c common/priv_client.c common/config.c"
     "button_latch_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "clock_monotonic_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"

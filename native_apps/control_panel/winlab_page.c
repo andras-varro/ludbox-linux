@@ -8,7 +8,7 @@
  * the page and the page is locked (CpPage.locked): it cannot be left.  Parsed by
  * winlab_parse.c (host-tested).
  *
- * Bottles go through `/usr/sbin/arca-winlab bottle ...`.  The slow ones (new, copy,
+ * Bottles go through the helper's `wine-bottle` verb (which runs `arca-winlab bottle` as the Wine account).  The slow ones (new, copy,
  * import) and the list itself (it sizes every bottle) run as one detached job whose
  * output goes to JOB_OUT; the page polls waitpid and the last `arca-winlab:`
  * line as progress, and shows only the working panel meanwhile, so nothing else can
@@ -20,6 +20,7 @@
 #include "cp_ui.h"
 #include "cp_exec.h"
 #include "../common/priv_client.h"
+#include "../common/wine_paths.h"
 #include "winlab_parse.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
@@ -34,7 +35,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define WINLAB_CLI "/usr/sbin/arca-winlab"
 #define JOB_OUT    "/tmp/winlab-job.txt"
 #define POLL_MS    1000
 #define BTN_H      44
@@ -240,7 +240,8 @@ static bool job_start(int kind, char *const argv[]) {
 }
 
 static void list_job(void) {
-    char *argv[] = { (char *)WINLAB_CLI, (char *)"bottle", (char *)"list", NULL };
+    char *argv[7];
+    wine_paths_bottle_argv(argv, "list", NULL, NULL);
     listed = true;
     job_start(J_LIST, argv);
 }
@@ -267,19 +268,20 @@ static bool job_step(void) {
     return true;
 }
 
-/* Quick actions (switch, delete) in place; the CLI's own message on failure. */
+/* Quick actions (switch, delete) in place; delete is an admin verb, so cp_priv asks for the password. */
 static void run_sync(const char *verb, const char *name) {
-    char err[512], out[512];
-    char *argv[] = { (char *)WINLAB_CLI, (char *)"bottle", (char *)verb, (char *)name, NULL };
-    int rc = cp_exec(argv, NULL, out, sizeof out, err, sizeof err);
+    const char *const argv[] = { "wine-bottle", verb, name, NULL };
     char m[WL_MSG_MAX];
-    if (rc != 0) cp_status_keep(wl_last_message(err, m, sizeof m) ? m : "FAILED", false);
-    else cp_status("DONE", true);
+    if (!cp_priv(argv, NULL, 0, NULL, 0)) {
+        const char *e = priv_client_last_error();
+        if (e && wl_last_message(e, m, sizeof m)) cp_status_keep(m, false);   /* else cp_priv posted its own line */
+    } else cp_status("DONE", true);
     list_job();
 }
 
 static void start_bottle_job(int kind, const char *a, const char *b, const char *c) {
-    char *argv[6] = { (char *)WINLAB_CLI, (char *)"bottle", (char *)a, (char *)b, (char *)c, NULL };
+    char *argv[7];
+    wine_paths_bottle_argv(argv, a, b, c);
     if (!job_start(kind, argv)) cp_status("COULD NOT START", false);
     else if (kind == J_NEW) cp_status("EMPTY BOTTLE: ABOUT A MINUTE, ABOUT 0.6 GB", true);
 }
@@ -361,13 +363,11 @@ static int mode_key(void) {
 }
 
 
-/* The Wine Cellar's launcher folder: the lab directory (WINLAB, as every windows_apps script reads it)
- * + /root/ludbox/apps.  Its absence means the Wine Cellar has never opened a folder, so no TILES button. */
-#define WINLAB_DEFAULT "/home/root/winlab"
+/* The Wine Cellar's launcher folder: the Wine account's apps dir (wine_paths.h).  Its absence means the
+ * Wine Cellar has never opened a folder, so no TILES button. */
 static bool tiles_dir(char *dir, size_t n, char *list, size_t ln) {
-    const char *lab = getenv("WINLAB");
     struct stat sb;
-    snprintf(dir, n, "%s/root/ludbox/apps", lab && lab[0] == '/' ? lab : WINLAB_DEFAULT);
+    if (!wine_paths_apps(dir, n)) { if (ln) list[0] = '\0'; return false; }
     snprintf(list, ln, "%s/hidden_apps.list", dir);
     return stat(dir, &sb) == 0 && S_ISDIR(sb.st_mode);
 }
