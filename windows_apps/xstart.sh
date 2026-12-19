@@ -41,8 +41,9 @@ fi
 stop_xorg
 pkill -x Xorg 2>/dev/null && sleep 1
 # The wine account owns /tmp too (1777): root never follows or reuses anything it finds there. A name that is not
-# what root would make is renamed aside (rename never follows a link) or only unlinked (unlink never follows).
-# x_aside <path>: leave <path> as it is only when it is a real root-owned <type> (d or f); else rename it away.
+# what root would make is removed with GNU rm, which follows no link (a rename would land INSIDE a directory the
+# account planted a link to as the new name). x_aside <path>: leave <path> as it is only when it is a real root-owned
+# <type> (d or f); else remove it.
 x_uid=0
 x_aside() {
     [ -e "$1" ] || [ -L "$1" ] || return 0
@@ -52,9 +53,10 @@ x_aside() {
         f) [ -f "$1" ] && return 0 ;;
         esac
     fi
-    mv "$1" "$1.aside.$$" 2>/dev/null || return 1
+    rm -rf -- "$1" 2>/dev/null
+    [ ! -e "$1" ] && [ ! -L "$1" ]
 }
-x_aside /tmp/.X11-unix d || { echo "xstart: cannot move /tmp/.X11-unix aside" >&2; exit 1; }
+x_aside /tmp/.X11-unix d || { echo "xstart: cannot remove /tmp/.X11-unix" >&2; exit 1; }
 [ -d /tmp/.X11-unix ] || mkdir -m 1777 /tmp/.X11-unix || { echo "xstart: cannot make /tmp/.X11-unix" >&2; exit 1; }
 if [ -L /tmp/.X11-unix ] || [ "$(stat -c %u /tmp/.X11-unix 2>/dev/null)" != "$x_uid" ]; then
     echo "xstart: /tmp/.X11-unix is not root's" >&2

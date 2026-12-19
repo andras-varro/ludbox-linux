@@ -366,14 +366,22 @@ awk '/^x_uid=/{p=1} p{print} p&&/^}$/{exit}' "$XSS" > "$LX/xa.sh"
 sed "s|^x_uid=.*|x_uid=$(id -u)|" "$LX/xa.sh" > "$LX/xa_me.sh"
 # l_xlink <lib>: a link in the place of /tmp/.X11-unix is renamed aside, never followed, and its target is untouched
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
-l_xlink() { rm -rf "$LX/t"; mkdir -p "$LX/t"; ln -s "$LX/victim" "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ] && ls -A "$LX/t" | grep -q aside && [ -f "$LX/victim/f" ]; }
-check "L xstart: a link in the place of the X socket directory is renamed aside, not followed" l_xlink "$LX/xa_me.sh"
+l_xlink() { rm -rf "$LX/t"; mkdir -p "$LX/t"; ln -s "$LX/victim" "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ] && [ ! -L "$LX/t/.X11-unix" ] && [ -f "$LX/victim/f" ]; }
+check "L xstart: a link in the place of the X socket directory is removed, not followed" l_xlink "$LX/xa_me.sh"
+# a real directory that is not root's, with the account's planted link where a rename-aside would land: nothing is moved into the link's target
+sed "s|^x_uid=.*|x_uid=$(( $(id -u) + 1 ))|" "$LX/xa.sh" > "$LX/xa_other.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+l_xplant() { rm -rf "$LX/t" "$LX/victim/.X11-unix"; mkdir -p "$LX/t/.X11-unix"; echo w > "$LX/t/.X11-unix/wine-made"; ln -s "$LX/victim" "$LX/t/.X11-unix.aside.$$"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ] && [ ! -e "$LX/victim/.X11-unix" ] && [ -f "$LX/victim/f" ]; }
+check "L xstart: a planted .aside.N link to a host directory receives nothing (the wine-made entry is removed, not renamed)" l_xplant "$LX/xa_other.sh"
+# shellcheck disable=SC2016  # sed script text
+sed 's|^    rm -rf -- "\$1".*|    mv "$1" "$1.aside.$$" 2>/dev/null \|\| return 1|' "$LX/xa_other.sh" > "$LX/xa_mv.sh"
+control "L control: the planted-link assertion fails against the rename-aside x_aside" l_xplant "$LX/xa_mv.sh"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
 l_xown() { rm -rf "$LX/t"; mkdir -p "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ -d "$LX/t/.X11-unix" ]; }
 check "L xstart: a real directory of the expected owner is kept (the check is not just 'move everything')" l_xown "$LX/xa_me.sh"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
 l_xnotroot() { [ "$(id -u)" = 0 ] && return 0; rm -rf "$LX/t"; mkdir -p "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ]; }
-check "L xstart: a real directory not owned by root is renamed aside" l_xnotroot "$LX/xa.sh"
+check "L xstart: a real directory not owned by root is removed" l_xnotroot "$LX/xa.sh"
 printf 'x_aside() { return 0; }\n' > "$LX/xa_decoy.sh"
 control "L control: the aside check fails against an x_aside that leaves the link in place" l_xlink "$LX/xa_decoy.sh"
 # cd_mount: the loop device is checked against what the checks saw, after the attach
@@ -392,7 +400,7 @@ control "L control: the detach assertion fails against a cd_mount that does not 
 # the EXIT trap ejects the discs; the watcher ends with its parent
 check "L run.sh ejects the discs and kills the wine account's processes on the EXIT trap, and kills them before Xorg starts" test -n "$(grep -F "trap 'cd_watch_stop; wine_kill; cd_eject;" "$RS")" -a -n "$(grep -B1 -F 'chroot_root "xstart" ||' "$RS" | grep -F wine_kill)"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
-sed 's|^ *kill -0 "\$CD_PARENT".*||' "$JD/libk.sh" > "$JD/libk_noparent.sh"
+sed 's|^ *cd_parent_ok .*||' "$JD/libk.sh" > "$JD/libk_noparent.sh"
 l_parent() {
     rm -f "$JD/ppid"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
@@ -426,12 +434,59 @@ l_lab() { rm -rf "$TMP/lab3"; mkdir -p "$TMP/lab3/root"; chmod 0755 "$TMP/lab3";
 check "L run.sh makes the lab directory 0710 (root and the wine group only)" l_lab
 check "L run.sh calls lab_private on every entry" test -n "$(grep -x 'lab_private' "$RS")"
 awk '/^wine_kill\(\) \{/{p=1} p{print} p&&/^}$/{exit}' "$RS" > "$TMP/lx/wk.sh"
-# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
-l_wk() { rm -f "$TMP/lx/wklog"; ( ARCA_WINE_USER=$1; chroot_root() { echo "$1" >> "$TMP/lx/wklog"; }; . "$TMP/lx/wk.sh"; wine_kill ); }
-l_wk_ok() { id -u nobody > /dev/null 2>&1 || return 0; l_wk nobody; grep -q "pkill -9 -U $(id -u nobody)" "$TMP/lx/wklog"; }
-l_wk_root() { l_wk root; [ ! -s "$TMP/lx/wklog" ]; }
-check "L wine_kill kills the account's processes by uid through the chroot's pkill" l_wk_ok
+printf '#!/bin/sh\necho "$*" >> "%s/wklog"\n' "$TMP/lx" > "$TMP/lx/helper"; chmod +x "$TMP/lx/helper"
+# l_wk <user> <1 when the chroot's pgrep still finds a process> [<lib>]: wine_kill with the drop helper and pgrep stubbed; its status is the result
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031,SC2034  # sourced fixtures, literal text, subshell-local variables
+l_wk() { rm -f "$TMP/lx/wklog"; ( ARCA_WINE_USER=$1; HELPER=$TMP/lx/helper; R=/r; ROOTMODE=; WKL=$2; chroot_root() { echo "root: $1" >> "$TMP/lx/wklog"; [ "$WKL" = 1 ]; }; . "${3:-$TMP/lx/wk.sh}"; wine_kill ) > /dev/null 2>&1; }
+l_wk_ok() { id -u nobody > /dev/null 2>&1 || return 0; l_wk nobody 0 && grep -q "^wine-exec /r kill -9 -1$" "$TMP/lx/wklog" && ! grep -q pkill "$TMP/lx/wklog"; }
+l_wk_left() { id -u nobody > /dev/null 2>&1 || return 0; ! l_wk nobody 1; }
+l_wk_root() { l_wk root 0; [ ! -s "$TMP/lx/wklog" ]; }
+check "L wine_kill kills as the wine account in one step (kill -9 -1 through the drop helper), not by a pkill snapshot" l_wk_ok
+check "L wine_kill fails (so run.sh refuses to start) when a process of the account is still there after the rounds" l_wk_left
 check "L wine_kill refuses uid 0" l_wk_root
+check "L run.sh does not start Xorg when wine_kill fails" test -n "$(grep -B1 -F 'chroot_root "xstart" ||' "$RS" | grep -F 'wine_kill ||')"
+printf 'wine_kill() { chroot_root "pkill -9 -U 1"; return 0; }\n' > "$TMP/lx/wk_old.sh"
+l_wk_old() { id -u nobody > /dev/null 2>&1 || return 0; l_wk nobody 0 "$TMP/lx/wk_old.sh" && grep -q "^wine-exec /r kill -9 -1$" "$TMP/lx/wklog"; }
+control "L control: the kill assertion fails against the old pkill wine_kill" l_wk_old
+l_wk_old_left() { id -u nobody > /dev/null 2>&1 || return 0; ! l_wk nobody 1 "$TMP/lx/wk_old.sh"; }
+control "L control: the refusal assertion fails against a wine_kill that always succeeds" l_wk_old_left
+# cd_mount: a backing file that is neither the wine account's nor world-readable (a hardlink swap to a root-only file) is detached and refused
+LC="$TMP/lcm"; rm -rf "$LC"; mkdir -p "$LC/sys/loop7/loop"; echo b > "$JR/img/b.iso"
+printf '%s' "$(readlink -f "$JR/img/b.iso")" > "$LC/sys/loop7/loop/backing_file"
+sed "s|^LOOP_SYS=.*|LOOP_SYS=$LC/sys|" "$JD/lib.sh" > "$LC/lib.sh"
+# shellcheck disable=SC2016  # sed script text
+sed '/^    cm_mode=/,/^    fi$/d' "$LC/lib.sh" > "$LC/decoy.sh"
+# l_own <mode> <wine account name or empty> <lib>: cd_mount of b.iso at that mode
+# shellcheck disable=SC1090,SC2030,SC2031  # sourced fixtures, subshell-local variables
+l_own() { chmod "$1" "$JR/img/b.iso"; rm -f "$JD/log"; ( if [ -n "$2" ]; then export ARCA_WINE_USER=$2; else unset ARCA_WINE_USER; fi; jrun "$3" cd_mount i /img/b.iso > /dev/null 2>&1 ); }
+l_own_deny() { ! l_own 600 "" "$1" && grep -q 'losetup -d /dev/loop7' "$JD/log" && ! grep -q '^mount ' "$JD/log"; }
+check "L cd_mount: a backing file that is neither the wine account's nor world-readable is detached and refused" l_own_deny "$LC/lib.sh"
+check "L cd_mount: a world-readable backing file is mounted" l_own 644 "" "$LC/lib.sh"
+check "L cd_mount: a backing file the wine account owns is mounted even at mode 600" l_own 600 "$(id -un)" "$LC/lib.sh"
+control "L control: the ownership assertion fails against a cd_mount with no ownership check" l_own_deny "$LC/decoy.sh"
+# the watcher compares its own parent with the shell that started it (a pid that merely exists, such as 1, is not enough)
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031  # sourced fixtures, code text
+l_wpar() { ( export R=$JR ARCA_WINE_USER=wine JS="$JSTUB" KS="$KSTUB"; export PATH="$JD/bin:$PATH"
+      sh -c 'eval "$JS"; eval "$KS"; . "$1"; sleep 30 & CD_PARENT=$!; ( cd_watch ) & w=$!; sleep 0.7; kill $CD_PARENT; if kill -0 $w 2> /dev/null; then kill $w; exit 1; fi; exit 0' x "$1" ) ; }
+check "L the disc watcher ends when its parent is not the shell that started it, though that pid is alive" l_wpar "$JD/libk.sh"
+sed '/^ *cd_parent_ok .. exit 0$/d' "$JD/libk.sh" > "$JD/libk_nocmp.sh"
+control "L control: the parent-compare assertion fails against a watcher that only checks the pid exists" l_wpar "$JD/libk_nocmp.sh"
+# cd_watch_stop also kills a cd_mount that is under way, so no mount finishes after the eject
+mkdir -p "$JD/bin2"; printf '#!/bin/sh\ntouch "%s/started"\nsleep 2\ntouch "%s/late"\necho /dev/loop7\n' "$JD" "$JD" > "$JD/bin2/losetup"; chmod +x "$JD/bin2/losetup"
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031  # sourced fixtures, code text
+l_wmount() {
+    rm -rf "$JD/late" "$JD/started" "$KREQ" "$JD/log" "$JD/st/"*
+    ( export R=$JR ARCA_WINE_USER=wine; export PATH="$JD/bin2:$JD/bin:$PATH"; eval "$JSTUB"; eval "$KSTUB"; . "$1"
+      cd_watch_start; printf 'i\n/img/a.iso\n' > "$R/tmp/.wincd-req/req"
+      n=0; while [ ! -e "$JD/started" ] && [ $n -lt 40 ]; do n=$((n + 1)); sleep 0.1; done
+      cd_watch_stop )
+    [ -e "$JD/started" ] || return 1
+    sleep 2.6
+    [ ! -e "$JD/late" ] && ! grep -q '^mount ' "$JD/log" 2> /dev/null
+}
+check "L cd_watch_stop kills a cd_mount in progress: no attach or mount completes after it" l_wmount "$JD/libk.sh"
+sed '/^ *cd_kill_tree "/d' "$JD/libk.sh" > "$JD/libk_nokill.sh"
+control "L control: the in-progress assertion fails against a cd_watch_stop that kills only the watcher" l_wmount "$JD/libk_nokill.sh"
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

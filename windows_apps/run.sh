@@ -141,13 +141,27 @@ chroot_run() {
 }
 # wine_kill: every process of the wine account, KILLed (before Xorg starts and after the session): /tmp and the X
 # socket directory are shared with it, so nothing of an earlier session may still run while root works there. The
-# chroot's procps (pgrep/pkill) does it, by number; uid 0 or an unknown account is refused.
+# account itself does it in one step, `kill -9 -1` (every process it may signal, which is its own and nobody else's;
+# a pkill snapshot can be outrun by a process that forks). Then the chroot's pgrep must find none, else wine_kill fails
+# and run.sh does not start Xorg. Uid 0 or an unknown account is refused, and so is root mode (kill -1 would be everyone's).
+# It also ends the wine jobs of the Control Panel (a bottle made or copied, a folder refresh): nothing marks such a job
+# (arca-winlab's lab_busy only sees a process with the lab as its root, which a stale session also is), so there is no
+# way to tell it from a stale session and it is not spared.
 wine_kill() {
+    [ -z "$ROOTMODE" ] || return 0
     wk_uid=$(id -u "$ARCA_WINE_USER" 2> /dev/null) || return 0
     case $wk_uid in
     "" | 0 | *[!0-9]*) return 0 ;;
     esac
-    chroot_root "n=0; while pgrep -U $wk_uid > /dev/null 2>&1 && [ \$n -lt 10 ]; do pkill -9 -U $wk_uid; sleep 0.2; n=\$((n + 1)); done"
+    wk_n=0
+    while [ "$wk_n" -lt 10 ]; do
+        "$HELPER" wine-exec "$R" "kill -9 -1" > /dev/null 2>&1
+        chroot_root "pgrep -U $wk_uid > /dev/null 2>&1" || return 0
+        wk_n=$((wk_n + 1))
+        sleep 0.2
+    done
+    echo "run.sh: processes of $ARCA_WINE_USER survive kill -9 -1, no session started" >&2
+    return 1
 }
 # ---- CD drives (run.sh --cd): the privileged half of wincd, on the root side. Loop devices and mounts need root;
 # the wine account does everything else (cooking a .cue into an ISO, the dosdevices links, the state under /tmp/wincd)
@@ -215,17 +229,31 @@ cd_mount() {
     /dev/loop[0-9]*) ;;
     *) return 1 ;;
     esac
+    # Recorded at once, so that a cd_mount killed from here on (cd_watch_stop) leaves a device that cd_eject frees.
+    echo "$cm_dev" > "$CD_STATE/$1.loop"
     if [ "$(cat "$LOOP_SYS/${cm_dev#/dev/}/loop/backing_file" 2>/dev/null)" != "$cm_want" ] ||
         [ "$(stat -c %d:%i "$R$2" 2>/dev/null)" != "$cm_ino" ] || [ ! -f "$R$2" ] || [ -L "$R$2" ]; then
         losetup -d "$cm_dev" > /dev/null 2>&1
+        rm -f "$CD_STATE/$1.loop"
         echo "run.sh: $2 changed while it was attached, detached" >&2
+        return 1
+    fi
+    # The attached inode must be one the wine account could have read itself: its own, or readable by everyone (a
+    # hardlink swapped in to a root-only file passes the path checks above).
+    cm_mode=$(stat -c %a "$R$2" 2>/dev/null)
+    cm_own=$(stat -c %u "$R$2" 2>/dev/null)
+    cm_wu=$(id -u "$ARCA_WINE_USER" 2>/dev/null)
+    if [ -z "$cm_mode" ] || { [ "$cm_own" != "$cm_wu" ] && case $cm_mode in *[4567]) false ;; *) true ;; esac; }; then
+        losetup -d "$cm_dev" > /dev/null 2>&1
+        rm -f "$CD_STATE/$1.loop"
+        echo "run.sh: $2 is neither the wine account's nor world-readable, detached" >&2
         return 1
     fi
     if ! mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec "$cm_dev" "$R/mnt/cd/$1"; then
         losetup -d "$cm_dev"
+        rm -f "$CD_STATE/$1.loop"
         return 1
     fi
-    echo "$cm_dev" > "$CD_STATE/$1.loop"
     printf '%s\n' "$cm_dev"
 }
 cd_drives() {
@@ -302,13 +330,45 @@ cd_request() {
     cd_reply "ok $cq_dev"
 }
 CD_PARENT=
+# cd_parent_ok: this shell's own parent (field 4 of /proc/self/stat, read after the last ")" since the name in field 2 may
+# hold spaces and parentheses) is still the shell that started the watcher. Not a command substitution: /proc/self would
+# then be its subshell. A pid that merely exists (reused) does not count; a watcher orphaned to init does not match.
+cd_parent_ok() {
+    read -r cp_l < /proc/self/stat || return 1
+    cp_r=${cp_l##*) }
+    cp_r=${cp_r#* }
+    [ "${cp_r%% *}" = "$CD_PARENT" ]
+}
 cd_watch() {
     while :; do
         sleep "$CD_POLL"
-        # The shell that started the watcher is gone (killed past its trap): so is the watcher.
-        kill -0 "$CD_PARENT" 2> /dev/null || exit 0
+        cd_parent_ok || exit 0
         [ -e "$R$CD_REQ/req" ] || continue
         cd_request
+    done
+}
+# cd_kill_tree <pid>: KILL every descendant of <pid> (a cd_mount under way is a chain: substitution, timeout, losetup),
+# found by parent pid in /proc, all collected before the first is killed. <pid> itself is left to the caller.
+cd_kill_tree() {
+    ct_all=$1
+    ct_new=$1
+    while [ -n "$ct_new" ]; do
+        ct_next=
+        for ct_s in /proc/[0-9]*/stat; do
+            read -r ct_l < "$ct_s" 2> /dev/null || continue
+            ct_r=${ct_l##*) }
+            ct_r=${ct_r#* }
+            for ct_n in $ct_new; do
+                [ "${ct_r%% *}" = "$ct_n" ] || continue
+                ct_d=${ct_s#/proc/}
+                ct_next="$ct_next ${ct_d%/stat}"
+            done
+        done
+        ct_all="$ct_all$ct_next"
+        ct_new=$ct_next
+    done
+    for ct_p in $ct_all; do
+        [ "$ct_p" = "$1" ] || kill -9 "$ct_p" 2> /dev/null
     done
 }
 # cd_req_clear: the request directory is the wine account's tree (it can put anything in it, or a link in its place):
@@ -322,14 +382,19 @@ cd_req_clear() {
 cd_watch_start() {
     cd_req_clear
     mkdir -m 0700 "$R$CD_REQ" && chown "$ARCA_WINE_USER" "$R$CD_REQ" || return 1
-    CD_PARENT=$$
+    # This shell's own pid (field 1 of /proc/self/stat; $$ is the main shell's, which differs inside a subshell).
+    read -r cs_l < /proc/self/stat
+    CD_PARENT=${cs_l%% *}
     ( trap - EXIT; cd_watch ) &
     CD_WATCH_PID=$!
 }
-# cd_watch_stop: no request is handled after it (the directory is gone, so wincd insert finds no session).
+# cd_watch_stop: no request is handled after it (the directory is gone, so wincd insert finds no session), and a
+# cd_mount the watcher was in the middle of is killed with it, so no disc is attached or mounted after cd_eject.
 cd_watch_stop() {
     if [ -n "$CD_WATCH_PID" ]; then
-        kill "$CD_WATCH_PID" 2> /dev/null
+        kill -STOP "$CD_WATCH_PID" 2> /dev/null
+        cd_kill_tree "$CD_WATCH_PID"
+        kill -9 "$CD_WATCH_PID" 2> /dev/null
         wait "$CD_WATCH_PID" 2> /dev/null
         CD_WATCH_PID=
     fi
@@ -404,7 +469,7 @@ governor_restore() {
     fi
 }
 if [ "$XMODE" = --x ]; then
-    wine_kill
+    wine_kill || exit 1
     chroot_root "xstart" || exit 1
 fi
 if [ -n "$XMODE" ]; then
