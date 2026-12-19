@@ -124,6 +124,7 @@ SUITE_ROWS=(
     "arca_pstore_save_test.sh|deploy"
     "arca_perms_test.sh|deploy"
     "arca_winlab_test.sh|deploy"
+    "win_read_test.sh|deploy"
     "app_manifest_priv_test.sh|deploy"
     "arca_storage_test.sh|deploy"
     "dump_boot_regs_test.sh|deploy"

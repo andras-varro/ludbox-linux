@@ -202,7 +202,11 @@ tag_newer() {
     [ "$a4" -gt "$b4" ]
 }
 
+# sys_busy: a system update run holds $STATE_DIR/lock. Read-only verbs and the hourly refresh must not touch $WORK, the assets
+# or the state file then: their failure cleanup (fail) would delete the stage the install is reading.
+sys_busy() { p=$(cat "$STATE_DIR/lock/pid" 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 cmd_check() {
+    if sys_busy; then echo "arca-update: busy (an update is running)" >&2; exit 4; fi
     mkdir -p "$STATE_DIR" "$WORK"
     setstate checking "asking the release for its signature"
     fetch_to "$ASSET.sig" "$WORK/latest.sig" 1 "$STATE_DIR/final-url"
@@ -701,7 +705,7 @@ cmd_status() {
         case "$pg$pt" in ""|*[!0-9-]*) ;; *) echo "got=$pg"; echo "total=$pt" ;; esac
     fi
     if [ -r "$TRIAL/state" ]; then echo "trial=$(trial_state)"; echo "trial_message=$(cat "$TRIAL/message" 2>/dev/null)"; fi
-    if [ "$(trial_state)" = trial-passed ] && bootloader_pending; then echo "bootloader=pending"; fi
+    if [ "$(trial_state)" = trial-passed ] && ! sys_busy && bootloader_pending; then echo "bootloader=pending"; fi
 }
 
 # cancel: stop a download in progress. The run is the leader of its own session and process group (start launches it through setsid, so
@@ -787,6 +791,7 @@ cmd_keep() {
             *) echo "usage: arca-update keep [--bootloader=yes|no]" >&2; exit 2 ;;
         esac
     done
+    if sys_busy; then echo "arca-update: busy (an update is running)" >&2; exit 4; fi
     if [ "$(trial_state)" != trial-passed ]; then echo "arca-update: nothing to keep (the self-test has not passed)" >&2; exit 1; fi
     blwant=""; if [ -n "$blopt" ] && bootloader_pending; then blwant=$blopt; fi
     # order matters: the slot switch, then the state, then the old kernel's files; a crash between the first two is
@@ -1094,6 +1099,7 @@ comp_fetch_id() {
     echo "$nid" > "$STATE_DIR/comp-$CNAME.latest"
 }
 comp_refresh() {   # quietly refresh the cached latest id; never changes the job status
+    sys_busy && return 0
     mkdir -p "$STATE_DIR" "$WORK"; date +%s > "$STATE_DIR/comp-$CNAME.tried"
     STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; ( comp_fetch_id ) >/dev/null 2>&1
     rm -f "$STATE_DIR/comp-$CNAME.refresh-status"
@@ -1239,7 +1245,7 @@ cmd_component() {
     comp_lookup "$cname"
     case "$sub" in
         status) cmd_comp_status ;;
-        check) mkdir -p "$STATE_DIR" "$WORK"; STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; comp_fetch_id; rm -f "$STATUS"; date +%s > "$STATE_DIR/comp-$CNAME.tried"; echo "latest=$(cat "$STATE_DIR/comp-$CNAME.latest")" ;;
+        check) if sys_busy; then echo "arca-update: busy (an update is running)" >&2; exit 4; fi; mkdir -p "$STATE_DIR" "$WORK"; STATUS="$STATE_DIR/comp-$CNAME.refresh-status"; comp_fetch_id; rm -f "$STATUS"; date +%s > "$STATE_DIR/comp-$CNAME.tried"; echo "latest=$(cat "$STATE_DIR/comp-$CNAME.latest")" ;;
         refresh) comp_refresh ;;
         cancel) cmd_comp_cancel ;;
         start) cmd_comp_start "$verb" ;;

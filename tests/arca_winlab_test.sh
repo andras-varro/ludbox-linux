@@ -56,11 +56,11 @@ sed 's|^    is_root \|\| die "\$1 needs root"|    :|' "$WL" > "$TMP/d-noroot.sh"
 A="$TMP/a"; mkfix "$A"
 wl "$A" 0 bottle new "My Game"; RC=$?
 check "A root caller: new succeeds" test "$RC" = 0
-check "A it went through the helper as wine-exec /" grep -q "^wine-exec / " "$A/helper.log"
+check "A it went through the helper as wine-exec /" grep -q "^wine-exec / .* bottle 'new'" "$A/helper.log"
 check "A the bottle with a space in its name exists (quoting survived)" test -d "$A/home/wine/bottles/My Game/prefix/drive_c"
 check "A it is the active bottle, linked from the wine home" test "$(readlink "$A/home/wine/.wine")" = "$A/home/wine/bottles/My Game/prefix"
 AN="$TMP/an"; mkfix "$AN"; WL_RUN="$TMP/d-nohand.sh" wl "$AN" 0 bottle new X
-control "A control: a decoy that does not hand a root caller over makes no helper call" test -s "$AN/helper.log"
+control "A control: a decoy that does not hand a root caller over makes no bottle helper call" grep -q "wine-exec / .* bottle 'new'" "$AN/helper.log"
 for c in "install /nonexistent.tar" "remove" "bottle clear"; do
     # shellcheck disable=SC2086
     wl "$A" 1001 $c; rc=$?
@@ -112,6 +112,106 @@ check "D the folder script, the Add wrapper and the icon are installed outside t
 check "D the tile icon is not under the lab" grep -qx "icon=$D/opt/icons/windows_games.ppm" "$D/opt/windows_games.app"
 control "D control: the old helper-word tile is detected" grep -qx "args=wine-launch folder fb touch" "$D/opt/windows_games.app"
 
+
+# ---- E  a root caller never touches the wine home itself: every file operation there runs as wine
+# (the stub helper logs each wine-exec; "wfs" is the script's internal as-wine entry). The functions are cut out of
+# the script (everything above the dispatch) and run as the faked root. chown is a logging shim: root may not chown
+# anything below the wine home, recursively or not, because wine can plant a hard link or a symlink there.
+# What the stub cannot see: that the real helper drops the uid (a planted link is followed by the stub too), so these
+# assert the routing, which is the property the fix adds.
+# shellcheck disable=SC2016  # script text, not expanded here
+sed '/^\[ \$# -ge 1 \] || die "usage: arca-winlab install/,$d' "$WL" > "$TMP/lib.sh"
+mkdir -p "$TMP/shim"
+# shellcheck disable=SC2016  # script text, not expanded here
+printf '#!/bin/sh\necho "chown $*" >> "$CHOWN_LOG"\n' > "$TMP/shim/chown"; chmod +x "$TMP/shim/chown"
+# rfn <dir> <fn> args...: run one function of the script as the faked root, chown shimmed
+rfn() {
+    local d="$1"; shift
+    : > "$d/chown.log"; : > "$d/helper.log"
+    ( ARCA_USER_SH="$d/user.sh" ARCA_PRIV="$d/helper" ARCA_WINLAB_SELF="$WL" ARCA_WINLAB_UID=0 PATH="$TMP/shim:$PATH" CHOWN_LOG="$d/chown.log" \
+        sh -c '. "$1"; shift; "$@"' sh "${LIBF:-$TMP/lib.sh}" "$@" ) > "$d/out" 2>&1
+}
+helped() { grep -q "wine-exec / .*wfs $2" "$1/helper.log"; }
+nochown() { [ ! -s "$1/chown.log" ]; }
+E="$TMP/e"; mkfix "$E"
+rfn "$E" set_active Two
+check "E set_active as root goes through the helper as wine" helped "$E" "'set-active' 'Two'"
+check "E set_active still records the name" test "$(cat "$E/home/wine/active" 2>/dev/null)" = Two
+control "E control: helped() fails on a log without the call" helped "$A" "'no-such-op'"
+mkdir -p "$E/home/wine/bottles/One"
+rfn "$E" link_bottle "$E/lab/root" One
+check "E link_bottle as root goes through the helper" helped "$E" "'link-bottle' 'One'"
+check "E link_bottle as root runs no chown" nochown "$E"
+check "E link_bottle made the links" test "$(readlink "$E/home/wine/.wine")" = "$E/home/wine/bottles/One/prefix"
+mkdir -p "$E/home/wine/bottles/Gone/x"
+rfn "$E" cellar_rm "$E/home/wine/bottles/Gone"
+check "E cellar_rm as root goes through the helper" helped "$E" "'rm' '$E/home/wine/bottles/Gone'"
+check "E cellar_rm deleted the folder" test ! -e "$E/home/wine/bottles/Gone"
+rfn "$E" cellar_rm "/etc"; rc=$?
+check "E cellar_rm outside the cellar is refused and makes no helper call" test "$rc" != 0 -a ! -s "$E/helper.log"
+# the template and a new bottle (Wine itself is stubbed: make_prefix would enter the chroot)
+rm -rf "$E/home/wine/prefix-template"
+# shellcheck disable=SC2016  # script text, not expanded here
+{ cat "$TMP/lib.sh"; echo 'make_prefix() { mkdir -p "$2/drive_c"; echo reg > "$2/system.reg"; }'; } > "$TMP/lib2.sh"
+LIBF="$TMP/lib2.sh" rfn "$E" ensure_template "$E/lab"
+check "E ensure_template as root: no chown at all" nochown "$E"
+check "E ensure_template as root: the template promoted as wine" helped "$E" "'template-promote'"
+check "E ensure_template made the template" test -f "$E/home/wine/prefix-template/system.reg"
+rfn "$E" new_bottle "$E/lab" Fresh
+check "E new_bottle as root: no chown at all" nochown "$E"
+check "E new_bottle as root: built from the template as wine" helped "$E" "'bottle-from-template' 'Fresh'"
+check "E new_bottle made the bottle" test -f "$E/home/wine/bottles/Fresh/prefix/system.reg" -a -d "$E/home/wine/bottles/Fresh/added"
+# the active name and the first bottle are read as wine too (a link or a FIFO there must not reach root)
+echo Fresh > "$E/home/wine/active"
+rfn "$E" active_name
+check "E active_name as root is read through the helper" helped "$E" "'active-name'"
+check "E active_name still answers" grep -qx Fresh "$E/out"
+rm -rf "$E/home/wine/bottles/Fresh" "$E/home/wine/bottles/One"; mkdir -p "$E/home/wine/bottles/bad;name"
+rfn "$E" first_bottle
+check "E first_bottle never hands root a name valid_name refuses" test ! -s "$E/out"
+# bottle clear end to end as root (run.sh is a no-op stub)
+EC="$TMP/ec"; mkfix "$EC"; printf '#!/bin/sh\nexit 0\n' > "$EC/lab/run.sh"; chmod +x "$EC/lab/run.sh"
+mkdir -p "$EC/home/wine/bottles/One/prefix/drive_c"; echo old > "$EC/home/wine/bottles/One/prefix/stale"; echo One > "$EC/home/wine/active"
+: > "$EC/chown.log"
+PATH="$TMP/shim:$PATH" CHOWN_LOG="$EC/chown.log" wl "$EC" 0 bottle clear; rc=$?
+check "E bottle clear as root succeeds" test "$rc" = 0
+check "E bottle clear: the prefix is the template copy" test -f "$EC/home/wine/bottles/One/prefix/system.reg" -a ! -e "$EC/home/wine/bottles/One/prefix/stale"
+check "E bottle clear: no chown, everything below the home ran as wine" nochown "$EC"
+check "E bottle clear: wine did the copy" helped "$EC" "'copy-template' 'One'"
+# the internal entry refuses to run as root
+wl "$EC" 0 wfs rm "$EC/home/wine/bottles/One"; rc=$?
+# shellcheck disable=SC2016  # script text, not expanded here
+check "E wfs run as root is refused and deletes nothing" sh -c 'test "$1" != 0 -a -d "$2" && grep -q "wine account" "$3"' sh "$rc" "$EC/home/wine/bottles/One" "$EC/out"
+
+# ---- F  boot-time hardening: the kernel refuses a link, FIFO or file in a world-writable sticky dir to the wrong owner
+for k in "fs.protected_hardlinks = 1" "fs.protected_symlinks = 1" "fs.protected_fifos = 1" "fs.protected_regular = 2"; do
+    check "F sysctl.conf sets $k" grep -qx "$k" "$REPO_DIR/device-files/sysctl.conf"
+done
+control "F control: a made-up key is not in sysctl.conf" grep -qx "fs.protected_nothing = 1" "$REPO_DIR/device-files/sysctl.conf"
+
+
+# ---- G  legacy migration and the installer folder: nothing root does reaches into wine's or arca's tree
+WLC=$(sed '/^\[ \$# -ge 1 \] || die "usage: arca-winlab install/,$d' "$WL")
+code=$(printf '%s\n' "$WLC" | grep -v '^[[:space:]]*#')
+# shellcheck disable=SC2016  # literal $ patterns, matched against the script text
+check "G the migration has no root mv of the old prefix" test -z "$(grep -E 'mv "\$OLD/root' "$WL" | grep -v '^[[:space:]]*#')"
+# shellcheck disable=SC2016  # literal $ patterns, matched against the script text
+control "G control: a decoy root mv line is detected" test -z "$(printf '        mv "$OLD/root/root/.wine" "$b/prefix"\n' | grep -E 'mv "\$OLD/root')"
+# shellcheck disable=SC2016  # literal $ patterns, matched against the script text
+check "G the migration goes through wfs migrate" grep -q 'wine_fs migrate "\$migrate" "\$OLD"' "$WL"
+# shellcheck disable=SC2016  # literal $ patterns, matched against the script text
+check "G install runs no root mkdir of the installer folder" test -z "$(printf '%s\n' "$code" | grep -E '^\s*mkdir -p "\$DATA_DIR"')"
+GD="$TMP/g"; mkfix "$GD"; mkdir -p "$GD/old/root/root/.wine/drive_c" "$GD/old/root/ludbox/added" "$GD/old/root/ludbox/desktop-held" "$GD/home/wine/bottles/M"
+echo s > "$GD/old/root/root/.wine/system.reg"; echo a > "$GD/old/root/ludbox/added/f"
+ln -s "$GD/outside" "$GD/home/wine/bottles/M/prefix"; mkdir -p "$GD/outside"
+wl "$GD" 1001 wfs migrate M "$GD/old"
+check "G wfs migrate copies the prefix and the folders as wine, replacing a planted link" test -f "$GD/home/wine/bottles/M/prefix/system.reg" -a ! -L "$GD/home/wine/bottles/M/prefix" -a -f "$GD/home/wine/bottles/M/added/f" -a ! -e "$GD/outside/system.reg"
+check "G the old tree is left whole (safe_rm deletes it later)" test -f "$GD/old/root/root/.wine/system.reg"
+# shellcheck disable=SC2016  # the su stub expands $3 and $1 itself
+printf '#!/bin/sh\necho "$3" >> "%s/su.log"\nshift 4\nc=$1; shift\nexec sh -c "$c" "$@"\n' "$GD" > "$GD/su"; chmod +x "$GD/su"
+( ARCA_USER_SH="$GD/user.sh" ARCA_WINLAB_SU="$GD/su" ARCA_WINLAB_UID=0 sh -c ". \"$TMP/lib.sh\"; DATA_DIR=\"$GD/arcahome/data/windows\"; mk_data_dir" ) > "$GD/out2" 2>&1
+# shellcheck disable=SC1091  # user.sh is written by the fixture at run time
+check "G mk_data_dir makes the folder through su as the default user" test -d "$GD/arcahome/data/windows" -a "$(sed -n 1p "$GD/su.log")" = "$(cd "$GD" && . ./user.sh; echo "$ARCA_USER")"
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

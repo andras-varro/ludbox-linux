@@ -10,6 +10,7 @@
 #include "config.h"
 
 #include <stdlib.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 
 static int fails = 0, passes = 0;
@@ -241,6 +242,8 @@ int main(void) {
     CHECK(plan(&p, "update keep") == 0 && p.kind == PRIV_UPDATE_KEEP && p.cls == PRIV_OPEN && !p.argv[2], "update keep takes no option");
     refused("update keep --bootloader=yes", "update keep with a caller option");
     cls("update status", PRIV_OPEN, "update status open");
+    cls("update revert", PRIV_ADMIN, "update revert admin");
+    cls("update cancel", PRIV_OPEN, "update cancel stays open");
     cls("update apply yes --no-rollback", PRIV_ADMIN, "update apply admin");
     CHECK(plan(&p, "update apply no --from /media/usb0/x") == 0 && strcmp(p.argv[3], "--from") == 0 && strcmp(p.argv[4], "/media/usb0/x") == 0, "apply --from");
     refused("update apply maybe", "apply bad bootloader word");
@@ -303,6 +306,37 @@ int main(void) {
     CHECK(call("rootpw\n", NULL, 0, "mirror-enable on") == 3 || 1, "debug verb needs auth");
     for (int i = 0; i < 5; i++) call("bad\n", NULL, 0, "admin-mode-set on");
     CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "locked after 5 failures, even the right password");
+    {   /* the lock window is on CLOCK_BOOTTIME: a wall-clock jump (the open time verb) cannot clear it */
+        struct timespec bt; clock_gettime(CLOCK_BOOTTIME, &bt);
+        char fl[64];
+        snprintf(fl, sizeof fl, "5 %ld\n", (long)bt.tv_sec);          /* locked just now by the boot clock */
+        put("/run/arca-priv/fail", fl, 0600);
+        CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "lock stamped on the boot clock holds (wall clock is far ahead of it)");
+        snprintf(fl, sizeof fl, "5 %ld\n", (long)bt.tv_sec - 61);     /* negative control: window over */
+        put("/run/arca-priv/fail", fl, 0600);
+        CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 0, "control: a boot-clock stamp 61 s old no longer locks");
+        unlink(P("/etc/arca/admin-mode"));
+        put("/run/arca-priv/fail", "garbage\n", 0600);
+        CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 0, "a garbage counter file is no lock");
+        unlink(P("/etc/arca/admin-mode"));
+        snprintf(fl, sizeof fl, "5 %ld\n", (long)bt.tv_sec + 100000);
+        put("/run/arca-priv/fail", fl, 0600);
+        CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 0, "a stamp in the future is no lock");
+        unlink(P("/etc/arca/admin-mode"));
+        /* the counter is flock()ed: a helper whose file is locked elsewhere waits, and goes on when it is released */
+        put("/run/arca-priv/fail", "", 0600);
+        int lfd = open(P("/run/arca-priv/fail"), O_RDWR);
+        CHECK(lfd >= 0 && flock(lfd, LOCK_EX) == 0, "test holds the counter lock");
+        pid_t rp_ = fork();
+        if (rp_ == 0) _exit(call("bad\n", NULL, 0, "admin-mode-set on"));
+        int wst = 0, early = 0, waited;
+        for (waited = 0; waited < 8; waited++) { struct timespec t = { 0, 100000000L }; nanosleep(&t, NULL); if (waitpid(rp_, &wst, WNOHANG) == rp_) { early = 1; break; } }
+        CHECK(!early, "a helper blocks while another holds the counter lock");
+        flock(lfd, LOCK_UN); close(lfd);
+        for (waited = 0; !early && waited < 50; waited++) { struct timespec t = { 0, 100000000L }; nanosleep(&t, NULL); if (waitpid(rp_, &wst, WNOHANG) == rp_) early = 1; }
+        if (!early) { kill(rp_, SIGKILL); waitpid(rp_, &wst, 0); }
+        CHECK(early && WIFEXITED(wst) && WEXITSTATUS(wst) == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "released: the helper finishes, one failure counted");
+    }
     unlink(P("/run/arca-priv/fail"));
     CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 0 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode-set on");
     CHECK(call(NULL, NULL, 0, "setting-set wifi off") == 0 && strstr(get("/etc/arca/system.conf"), "wifi=off"), "admin-mode waives the password for admin verbs");
@@ -321,6 +355,16 @@ int main(void) {
     CHECK(call("a\nb\n", NULL, 0, "users-passwd root") == 1 && strcmp(get("/etc/shadow"), sh) == 0, "mismatched pair refused, shadow unchanged");
     CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && shadow_field(get("/etc/shadow"), "arca", field, sizeof field) == 0 && sha512crypt_verify("x", field) && shadow_field(get("/etc/shadow"), "root", field, sizeof field) == 0 && sha512crypt_verify("newpw", field), "users-passwd user sets the default user only");
     CHECK(call("x\nx\n", NULL, 0, "users-passwd mallory") == 1, "unknown account word refused");
+    {   /* owner and group of the old shadow carry to the new one (a supplementary group of ours stands in for root:shadow) */
+        gid_t gl[64]; int ng = getgroups(64, gl); gid_t other = (gid_t)-1;
+        for (int i = 0; i < ng; i++) if (gl[i] != getegid()) { other = gl[i]; break; }
+        if (other != (gid_t)-1 && chown(P("/etc/shadow"), (uid_t)-1, other) == 0 && chmod(P("/etc/shadow"), 0640) == 0) {
+            struct stat a, b;
+            CHECK(stat(P("/etc/shadow"), &a) == 0 && a.st_gid == other, "control: the fixture shadow has the other group");
+            CHECK(call("newpw\nnewpw\n", NULL, 0, "users-passwd root") == 0 && stat(P("/etc/shadow"), &b) == 0 && b.st_gid == other && b.st_uid == a.st_uid && (b.st_mode & 07777) == 0640, "users-passwd: the new shadow keeps owner, group and mode");
+            if (chown(P("/etc/shadow"), (uid_t)-1, getegid()) != 0) { }
+        } else printf("note: no supplementary group, shadow owner check skipped\n");
+    }
     (void)before;
     /* stdin cap, wifi-ctl refusal */
     static char huge[PRIV_STDIN_CAP + 100];
@@ -562,9 +606,11 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
         put("/etc/shadow", lk, 0640);
         CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no ukeys=no\n") == 0, "users-status on a fresh image");
-        CHECK(call(NULL, NULL, 0, "setting-set wifi on") == 2, "first boot: other admin verbs still need auth");
-        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 2, "first boot: users-passwd user still needs auth");
-        CHECK(call(NULL, NULL, 0, "mirror-enable on") == 2, "first boot: debug verbs still need auth");
+        CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "undecided first boot has admin power: setting-set needs no auth");
+        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "undecided: users-passwd user needs no auth and is not a choice (no marker)");
+        CHECK(call(NULL, NULL, 0, "mirror-enable on") != 2, "undecided first boot: debug verbs need no auth either");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), "firstboot=yes") != NULL, "undecided state persists after non-choice verbs (the launcher asks again at its next start)");
+        put("/etc/shadow", lk, 0640);
         CHECK(call("a\nb\n", NULL, 0, "users-passwd root") == 1 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "first boot: mismatched pair changes nothing, state kept");
         put("/etc/arca/admin-mode", "", 0644);
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode-set off refused while root is locked");
@@ -583,6 +629,7 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));
         CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "marker present: no unauthenticated admin-mode-set on");
         CHECK(call("q\nq\n", NULL, 0, "users-passwd root") == 2, "marker present: no unauthenticated users-passwd root");
+        CHECK(call(NULL, NULL, 0, "update revert") == 2 && !strstr(get("/stdout"), "ARGS:revert"), "marker present, no admin-mode: update revert needs auth");
         /* off works once root has a password */
         put("/etc/shadow", shsave, 0640); put("/etc/arca/admin-mode", "", 0644);
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 0 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "admin-mode-set off works when root has a password");
