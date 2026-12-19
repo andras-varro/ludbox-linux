@@ -11,6 +11,12 @@
 # Usage: win.sh play <tile id> | win.sh install | win.sh uninstall | win.sh files
 LAB="${WINLAB:-/home/root/winlab}"
 R=$LAB/root
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
+# The tiles folder is the wine account's and the Control Panel writes it too: only read as data here
+# (a size that matches NxN), never sourced or run.
+APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
 screen=
 pad=
@@ -24,10 +30,10 @@ play)
         ;;
     esac
     cmd="winsession play $2"
-    pad="$R/ludbox/apps/$2.pad"
-    screen=$(cat "$R/ludbox/apps/$2.size" 2>/dev/null) || screen=
+    pad="$APPS/$2.pad"
+    screen=$(cat "$APPS/$2.size" 2>/dev/null) || screen=
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
-        screen=$(cat "$R/ludbox/apps/$2.screen" 2>/dev/null) || screen=
+        screen=$(cat "$APPS/$2.screen" 2>/dev/null) || screen=
     fi
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
         screen=$PROBE_SCREEN
@@ -61,13 +67,7 @@ trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 /usr/sbin/arca-storage mount >/dev/null 2>&1
-while IFS= read -r m; do
-    if [ -n "$m" ] && ! grep -qF " $R$m " /proc/mounts && mkdir -p "$R$m" && mount --bind "$m" "$R$m"; then
-        binds="$binds $m"
-    fi
-done <<EOF
-$(awk '$2 ~ "^/media/usb[0-9]+$" { print $2 }' /proc/mounts)
-EOF
+# The sticks are in the chroot already: run.sh binds /media recursively.
 # Wine plays through the chroot's ALSA "default", which on its own is card 0 (HDMI on a Pi) and knows nothing of
 # the unit's audio routing. The unit's own resolver (the same one every native app and ScummVM use, honouring
 # the Control Panel's fixed device) names the PCM for this moment, and the chroot's /etc/asound.conf points

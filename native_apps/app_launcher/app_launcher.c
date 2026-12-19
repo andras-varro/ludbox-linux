@@ -48,6 +48,7 @@
 #include "common/grid_menu.h"
 #include "common/cpu_hold.h"
 #include "common/arca_priv_path.h"
+#include "priv_argv.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -678,23 +679,14 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
             av[n++] = touch_dev;
             break;
         }
-        const char *const *extra0 = extra;
         for (; extra && *extra && n < 3 + 7; extra++) av[n++] = *extra;
         av[n] = NULL;
         /* Run as root (a unit whose boot loop still starts the launcher as root):
-         * exec the binary as always.  Otherwise a privileged app goes through the
-         * setuid helper, which execs the root app from its own table: that table
-         * decides the app's argv, so the framebuffer and touch devices built above
-         * do not travel; the Control Panel's page words do, and the helper checks
-         * them against its own tables. */
-        if (app->privileged && geteuid() != 0 && stem && stem[0]) {
-            const char *pv[3 + 6];
-            int pn = 0;
-            pv[pn++] = "arca_priv";
-            pv[pn++] = "launch";
-            pv[pn++] = stem;
-            for (const char *const *e = extra0; e && *e && pn < 3 + 5; e++) pv[pn++] = *e;
-            pv[pn] = NULL;
+         * exec the binary as always.  Otherwise a privileged app is a Wine Cellar tile and goes
+         * through the setuid helper's wine-launch verb: it takes the one stem word and starts the
+         * lab's own entry script, so the framebuffer and touch devices built above do not travel. */
+        const char *pv[4];
+        if (app->privileged && geteuid() != 0 && launcher_priv_argv(stem, pv, 4) > 0) {
             execv(ARCA_PRIV_PATH, (char *const *)pv);
             perror("execv arca_priv failed");
             _exit(1);

@@ -735,6 +735,83 @@ static int update_notice_ack(void) {   /* unlink never follows a link; an absent
     return unlink(rp("/opt/arca/update-trial/revert-notice")) == 0 || errno == ENOENT ? 0 : 3;
 }
 
+/* ---- the Wine account: entered only through this drop, never by exec of a file the account can write ---- */
+typedef struct { uid_t uid; gid_t gid; gid_t groups[32]; int ngroups; char home[200]; } WineAcct;
+
+/* passwd and group read as files (no NSS in a static binary; a fixture root in the host test).
+ * Supplementary groups: every group whose member list names the account, plus its primary group. */
+static int wine_account(const char *user, WineAcct *a) {
+    char buf[16384], *save = NULL;
+    size_t ul = strlen(user);
+    memset(a, 0, sizeof *a);
+    a->uid = 0;
+    if (read_all(rp("/etc/passwd"), buf, sizeof buf) < 0) return -1;
+    for (char *l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        char *f[7] = { 0 }; int n = 0;
+        for (char *p = l; n < 7; n++) { f[n] = p; p = strchr(p, ':'); if (!p) { n++; break; } *p++ = '\0'; }
+        if (n < 6 || strcmp(f[0], user) != 0 || f[5][0] != '/') continue;
+        a->uid = (uid_t)strtoul(f[2], NULL, 10); a->gid = (gid_t)strtoul(f[3], NULL, 10);
+        snprintf(a->home, sizeof a->home, "%s", f[5]);
+        break;
+    }
+    if (a->uid == 0 || a->gid == 0 || !a->home[0]) return -1;
+    a->groups[a->ngroups++] = a->gid;
+    if (read_all(rp("/etc/group"), buf, sizeof buf) < 0) return 0;
+    for (char *l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        char *c2 = strchr(l, ':'), *c3 = c2 ? strchr(c2 + 1, ':') : NULL, *c4 = c3 ? strchr(c3 + 1, ':') : NULL;
+        if (!c4) continue;
+        gid_t g = (gid_t)strtoul(c3 + 1, NULL, 10);
+        for (char *m = c4 + 1; *m && g != 0 && a->ngroups < 32; m += strcspn(m, ",") + (m[strcspn(m, ",")] ? 1 : 0))
+            if (strncmp(m, user, ul) == 0 && (m[ul] == ',' || m[ul] == '\0')) { if (g != a->gid) a->groups[a->ngroups++] = g; break; }
+    }
+    return 0;
+}
+
+/* The drop as a plan through function pointers, so the host test can assert the order and that a
+ * failing step stops before exec.  rootdir NULL = no chroot. */
+typedef struct {
+    int (*chroot_)(const char *);
+    int (*chdir_)(const char *);
+    int (*setgroups_)(size_t, const gid_t *);
+    int (*setresgid_)(gid_t, gid_t, gid_t);
+    int (*setresuid_)(uid_t, uid_t, uid_t);
+    int (*execve_)(const char *, char *const[], char *const[]);
+} DropOps;
+
+static int wine_enter(const DropOps *o, const WineAcct *a, const char *rootdir, const char *path, char *const argv[]) {
+    static char home[256], prefix[280];
+    snprintf(home, sizeof home, "HOME=%s", a->home);
+    snprintf(prefix, sizeof prefix, "WINEPREFIX=%s/.wine", a->home);
+    char *const env[] = { home, prefix, "TERM=linux", "LANG=C.UTF-8", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", NULL };
+    if (a->uid == 0 || a->gid == 0) return -1;
+    if (rootdir && o->chroot_(rootdir) != 0) return -1;
+    if (o->chdir_("/") != 0) return -1;
+    if (o->setgroups_((size_t)a->ngroups, a->groups) != 0) return -1;
+    if (o->setresgid_(a->gid, a->gid, a->gid) != 0) return -1;
+    if (o->setresuid_(a->uid, a->uid, a->uid) != 0) return -1;
+    if (o->setresuid_(0, 0, 0) == 0) return -1;   /* root must be gone for good */
+    o->execve_(path, argv, env);
+    return -1;
+}
+
+static int sys_setgroups(size_t n, const gid_t *g) { return setgroups(n, g); }
+static const DropOps SYS_DROP = { chroot, chdir, sys_setgroups, setresgid, setresuid, execve };
+
+/* wine-exec's root: absolute, an existing directory (not a link), root-owned when we are root, not group/other-writable. */
+static int wine_rootdir_ok(const char *dir) {
+    struct stat st;
+    return dir[0] == '/' && lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && !(st.st_uid != 0 && geteuid() == 0) && !(st.st_mode & (S_IWGRP | S_IWOTH));
+}
+
+/* wine-add's program: realpath below /media/ or below the Wine account's drive_c. */
+static int wine_exe_place_ok(const char *exe, const WineAcct *a) {
+    char r[PATH_MAX], c[PATH_MAX], dc[300];
+    if (!realpath(rp(exe), r)) return 0;
+    snprintf(dc, sizeof dc, "%s/.wine/drive_c", a->home);
+    if (strncmp(r, rp("/media/"), strlen(rp("/media/"))) == 0) return 1;
+    return realpath(rp(dc), c) && strncmp(r, c, strlen(c)) == 0 && r[strlen(c)] == '/';
+}
+
 int main(int argc, char *argv[]) {
     PrivPlan plan;
     char *const envp[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL };
@@ -750,6 +827,7 @@ int main(int argc, char *argv[]) {
         verb_log[i] = '\0';
     }
     if (priv_plan(argc, argv, &plan) != 0) { fprintf(stderr, "arca_priv: refused\n"); return done(1, "refused"); }
+    if (plan.cls == PRIV_ROOT_ONLY && caller_uid != 0) { fprintf(stderr, "arca_priv: root callers only\n"); return done(1, "refused"); }
 
     static char frame[PRIV_STDIN_CAP + 1];
     size_t flen = 0;
@@ -839,6 +917,24 @@ int main(int argc, char *argv[]) {
             if (strcmp(plan.argv[i], "--from") == 0 && !in_media(plan.argv[i + 1])) { fprintf(stderr, "arca_priv: --from outside /media\n"); return done(1, "refused"); }
         if (write_record(plan.a[0]) != 0) return done(3, "failed");
         break;
+    case PRIV_WINE_EXEC:
+    case PRIV_WINE_BOTTLE: {
+        WineAcct wa;
+        if (plan.kind == PRIV_WINE_EXEC && !wine_rootdir_ok(plan.a[0])) { fprintf(stderr, "arca_priv: untrusted root\n"); return done(1, "refused"); }
+        if (wine_account(ARCA_WINE_USER, &wa) != 0) { fprintf(stderr, "arca_priv: no wine account\n"); return done(3, "failed"); }
+        audit("exec");
+        if (plan.kind == PRIV_WINE_EXEC) {
+            char *const sh[] = { "sh", "-c", (char *)plan.a[1], NULL };
+            wine_enter(&SYS_DROP, &wa, strcmp(plan.a[0], "/") == 0 ? NULL : plan.a[0], "/bin/sh", sh);
+        } else wine_enter(&SYS_DROP, &wa, NULL, rp(plan.path), (char *const *)plan.argv);
+        perror("arca_priv: wine drop");
+        return 3;
+    }
+    case PRIV_WINE_ADD: {
+        WineAcct wa;
+        if (wine_account(ARCA_WINE_USER, &wa) != 0 || !wine_exe_place_ok(plan.a[0], &wa)) { fprintf(stderr, "arca_priv: program outside C: and /media\n"); return done(1, "refused"); }
+        break;
+    }
     case PRIV_LAUNCH: {
         struct stat st;
         if (lstat(rp(plan.path), &st) != 0 || !S_ISREG(st.st_mode) || (st.st_uid != 0 && geteuid() == 0) || (st.st_mode & (S_IWGRP | S_IWOTH))) {

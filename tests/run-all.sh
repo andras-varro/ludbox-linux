@@ -135,6 +135,8 @@ SUITE_ROWS=(
     "bt_watch_test.sh|deploy"
     "fb565_to_png_test.sh|deploy"
     "winadd_test.sh|deploy"
+    "winentries_shape_test.sh|deploy"
+    "folder_sh_test.sh|deploy"
     "doc_check.sh|docs"
 )
 
@@ -308,6 +310,7 @@ CTEST_ROWS=(
     "status_line_test|-I.|common/status_line.c control_panel/cpu_load.c"
     "arca_rescue_test|-I arca_rescue|arca_rescue/rescue_core.c"
     "arca_priv_test|-I arca_priv -I common -DARCA_PRIV_TESTING|arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c common/priv_client.c"
+    "launcher_priv_argv_test|-I app_launcher -I arca_priv|arca_priv/arca_priv_verbs.c"
     "priv_ui_test|-I. -Icommon|common/priv_ui.c common/priv_client.c"
     "update_trial_test|-I.|common/update_trial.c"
     "update_keep_test|-I.|common/update_trial.c"

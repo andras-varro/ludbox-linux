@@ -38,8 +38,10 @@
 set -eu
 
 DEFAULT_LAB=/home/root/winlab
-DATA_DIR=/home/root/data/windows
-CELLAR=/home/root/data/winecellar
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+DATA_DIR=$ARCA_HOME/data/windows
+CELLAR=$ARCA_WINE_HOME
 BOTTLES=$CELLAR/bottles
 TILE=/opt/arca/apps/windows_games.app
 BACKUP_DIR=/opt/arca/backup.d
@@ -217,11 +219,11 @@ relink() {
 # link_bottle <chroot root> <name>: point the prefix and the tile folders of the lab at the bottle.
 link_bottle() {
     b=$BOTTLES/$2
-    mkdir -p "$1/root" "$1/ludbox" "$b/apps" "$b/added" "$b/desktop-held"
-    relink "$1/root/.wine" "$b/prefix"
-    relink "$1/ludbox/apps" "$b/apps"
-    relink "$1/ludbox/added" "$b/added"
-    relink "$1/ludbox/desktop-held" "$b/desktop-held"
+    mkdir -p "$b/added" "$b/desktop-held" "$CELLAR/apps"
+    relink "$CELLAR/.wine" "$b/prefix"
+    relink "$CELLAR/added" "$b/added"
+    relink "$CELLAR/desktop-held" "$b/desktop-held"
+    if [ "$(id -u)" = 0 ]; then chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$CELLAR"; fi
 }
 
 # make_prefix <lab> <prefix path>: a Wine prefix there (the path is the same in the chroot); one step line each.

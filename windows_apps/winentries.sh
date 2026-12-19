@@ -3,7 +3,7 @@
 # of the unit's launcher, /ludbox/apps. It holds the Install, Uninstall, Files and Add program tiles (pinned first), one tile per
 # program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
 # (/ludbox/added). A tile is the
-# manifest <id>.app, the script <id>.sh that the launcher starts (win.sh play <id> on the unit), the run
+# manifest <id>.app (the launcher runs /opt/games/arca_priv wine-launch <id>, which re-validates the id), the run
 # file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
 # screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
 # line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
@@ -17,27 +17,32 @@
 #                                       <path> is meanwhile
 #   winentries show                     put the held Desktop shortcuts back
 set -u
-APPS=/ludbox/apps
-ADDED=/ludbox/added
-HELD=/ludbox/desktop-held
-DRIVE_C=/root/.wine/drive_c
+# LUDBOX is /ludbox in the chroot; the tests point it at a fixture. HOME is the wine account's home (run.sh
+# sets it): the bottle link .wine, the added and desktop-held folders live there, the tiles in APPS.
+LUDBOX=${LUDBOX:-/ludbox}
+APPS=$LUDBOX/apps
+HELPER=/opt/games/arca_priv
+WUSER=${WINUSER:-$(id -un 2>/dev/null || echo wine)}
+ADDED=$HOME/added
+HELD=$HOME/desktop-held
+DRIVE_C=$HOME/.wine/drive_c
 MENUS="$DRIVE_C/ProgramData/Microsoft/Windows/Start Menu/Programs
-$DRIVE_C/users/root/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
+$DRIVE_C/users/$WUSER/AppData/Roaming/Microsoft/Windows/Start Menu/Programs"
 PUBLIC_DESKTOP=$DRIVE_C/users/Public/Desktop
-USER_DESKTOP=$DRIVE_C/users/root/Desktop
-XDG_APPS=/root/.local/share/applications/wine/Programs
-XDG_ICONS=/root/.local/share/icons/hicolor
+USER_DESKTOP=$DRIVE_C/users/$WUSER/Desktop
+XDG_APPS=$HOME/.local/share/applications/wine/Programs
+XDG_ICONS=$HOME/.local/share/icons/hicolor
 TILE_BG='#2d2d3c'
 # Shortcuts and programs that are not the game: uninstallers, documents, links, set-up and config tools.
 NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|documentation|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|updater|patcher|patch notes|safe mode|(start|play|join|go|connect)[ _-]*(online|on-line|internet|web)|(online|on-line|internet)[ _-]*(game|games|play|multiplayer|help|support|registration|update|updates|service)|multiplayer[ _-]*(server|lobby|game)|check for updates|(internet|on-line|online)[ _-]*(sign-?up|services?)|(web|internet)[ _-]*(update|updates|patch))([^a-z]|$)'
 MAX_NEW=6
 
-LAB=$(cat /ludbox/host-lab 2>/dev/null) || LAB=
+LAB=$(cat "$LUDBOX/host-lab" 2>/dev/null) || LAB=
 if [ -z "$LAB" ]; then
     echo "winentries: /ludbox/host-lab names no lab directory" >&2
     exit 1
 fi
-HOST_APPS=$LAB/root$APPS
+HOST_APPS=$HOME/apps
 
 not_game() {
     printf '%s\n' "$1" | grep -qiE "$NOT_GAME"
@@ -122,8 +127,6 @@ tile() {
     echo "$id" >> "$SEEN"
     echo "$3" >> "$NAMES"
     printf '%s\n%s\n' "$1" "$2" > "$APPS/$id.run"
-    printf '#!/bin/sh\nexec %s/win.sh play %s\n' "$LAB" "$id" > "$APPS/$id.sh"
-    chmod 755 "$APPS/$id.sh"
     ppm=$APPS/$id.ppm
     if [ ! -s "$ppm" ]; then
         rm -f "$ppm"
@@ -135,13 +138,12 @@ tile() {
     fi
     {
         echo "name=$3"
-        echo "exec=$HOST_APPS/$id.sh"
+        echo "exec=$HELPER"
         if [ -s "$ppm" ]; then
             echo "icon=$HOST_APPS/$id.ppm"
         fi
-        echo "args=none"
+        echo "args=wine-launch $id"
         echo "settings=/opt/games/control_panel --game-settings"   # GAME SETTINGS... in the tile menu: screen size, pad
-        echo "privileged=yes"
     } > "$APPS/$id.app"
 }
 
@@ -197,7 +199,7 @@ static_icons() {
             -fill '#60c060' -draw 'rectangle 42,40 54,74' -draw 'rectangle 31,51 65,63' \
             -depth 8 "ppm:$APPS/add.ppm"
     fi
-    if [ ! -s /ludbox/windows_games.ppm ]; then
+    if [ ! -s "$LUDBOX/windows_games.ppm" ]; then
         # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
         # Windows programs without copying Microsoft's skewed four-colour flag, which is their trademark.
         convert -size 96x96 "xc:$TILE_BG" \
@@ -207,7 +209,7 @@ static_icons() {
             -fill '#5a1a2a' -draw 'roundrectangle 65,50 85,88 4,4' -draw 'rectangle 71,32 79,52' \
             -fill '#c8a070' -draw 'rectangle 71,25 79,32' \
             -fill '#e8dcc0' -draw 'rectangle 67,62 83,75' \
-            -depth 8 ppm:/ludbox/windows_games.ppm
+            -depth 8 "ppm:$LUDBOX/windows_games.ppm"
     fi
 }
 
@@ -219,16 +221,12 @@ make_folder() {
     rm -f "$APPS"/w-*.app "$APPS"/w-*.sh "$APPS"/w-*.run
     static_icons
     for t in install:Install uninstall:Uninstall files:Files; do
-        printf '#!/bin/sh\nexec %s/win.sh %s\n' "$LAB" "${t%%:*}" > "$APPS/${t%%:*}.sh"
-        chmod 755 "$APPS/${t%%:*}.sh"
-        printf 'name=%s\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\npinned=yes\nprivileged=yes\n' "${t#*:}" \
-            "$HOST_APPS" "${t%%:*}" "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
+        printf 'name=%s\nexec=%s\nicon=%s/%s.ppm\nargs=wine-launch %s\npinned=yes\n' "${t#*:}" "$HELPER" \
+            "$HOST_APPS" "${t%%:*}" "${t%%:*}" > "$APPS/${t%%:*}.app"
         [ "${t%%:*}" != files ] || echo keep=yes >> "$APPS/files.app"   # Files stays when every other tile is hidden
     done
-    # Add program: the Control Panel's page that copies a program without an installer in (winadd.sh).
-    printf '#!/bin/sh\nexec /opt/games/control_panel --wine-add %s\n' "$LAB" > "$APPS/add.sh"
-    chmod 755 "$APPS/add.sh"
-    printf 'name=Add program\nexec=%s/add.sh\nicon=%s/add.ppm\nargs=none\npinned=yes\n' "$HOST_APPS" "$HOST_APPS" \
+    # Add program: the Control Panel page that copies a program without an installer in (winadd.sh); it needs no root.
+    printf 'name=Add program\nexec=/opt/games/control_panel\nicon=%s/add.ppm\nargs=--wine-add %s\npinned=yes\n' "$HOST_APPS" "$LAB" \
         > "$APPS/add.app"
     printf '%s\n' "$MENUS" | while IFS= read -r m; do
         shortcuts "$m" "$XDG_APPS"

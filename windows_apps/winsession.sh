@@ -3,7 +3,7 @@
 # on the panel. Xorg starts on the framebuffer (xstart), the program runs on V3D, and the session lasts
 # until every Windows process has exited or Xorg has stopped (Ctrl+Alt+Backspace); then Wine and Xorg are
 # stopped. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
-# next letter from E:; CD drives start at I: (wincd). Program output goes to /root/session.log, capped.
+# next letter from E:; CD drives start at I: (wincd). Program output goes to $HOME/session.log (the wine home), capped.
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
 #                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
 #                                    hide), then record the tile's screen size (screen_record)
@@ -17,10 +17,10 @@
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
 #   winsession stop                  stop Wine and Xorg
 APPS=/ludbox/apps
-DRIVE_C=/root/.wine/drive_c
-LOG=/root/session.log
+DRIVE_C=$HOME/.wine/drive_c
+LOG=$HOME/session.log
 VERSION_OLD=/tmp/winsession-version
-INNO_KEYS=/root/winsession-inno
+INNO_KEYS=$HOME/winsession-inno
 INSTALL_MARK=/tmp/winsession-install
 GOVERNOR=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 GOVERNOR_OLD=/tmp/winsession-governor
@@ -53,7 +53,7 @@ governor_restore() {
 }
 
 drives() {
-    d=/root/.wine/dosdevices
+    d=$HOME/.wine/dosdevices
     ln -sfn /mnt/d "$d/d:"
     rm -f "$d/e:" "$d/f:" "$d/g:" "$d/h:"
     set -- e f g h
@@ -260,7 +260,7 @@ play)
     path=$(winentries hide "$path") || exit 1
     CDS=$APPS/$2.cd
     if [ "$kind" = lnk ]; then
-        cd /root && session wine start /wait /unix "$path"
+        cd "$HOME" && session wine start /wait /unix "$path"
     else
         cd "$(dirname "$path")" && session wine "$(basename "$path")"
     fi
@@ -275,7 +275,7 @@ install)
     rm -f "$VERSION_OLD"
     inno_defaults
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
-    cd /root && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
+    cd "$HOME" && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
         wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     inno_clear
@@ -284,12 +284,12 @@ install)
     winentries new "$before" "$discs"
     ;;
 uninstall)
-    cd /root && session wine uninstaller
+    cd "$HOME" && session wine uninstaller
     winentries
     ;;
 files)
     # Programs run from here (set-up tools, a replaced program) can leave shortcuts: the folder is made again.
-    cd /root && session wine explorer "C:\\"
+    cd "$HOME" && session wine explorer "C:\\"
     winentries
     ;;
 run)

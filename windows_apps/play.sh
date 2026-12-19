@@ -2,7 +2,7 @@
 # play.sh - run one Windows program on the panel from a shell, outside the launcher: stop the unit's app,
 # run a session (winsession run in the lab chroot), and when it ends start the unit's app again. setup.sh
 # installs it as <lab>/play.sh. WINLAB names the lab directory (default /home/root/winlab). The program's
-# output goes to /root/session.log in the chroot.
+# output goes to session.log in the wine home.
 # Usage: play.sh <directory under C:\> <program>.exe [<argument>...]
 LAB="${WINLAB:-/home/root/winlab}"
 if [ $# -lt 2 ]; then

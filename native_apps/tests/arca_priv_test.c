@@ -85,6 +85,153 @@ static void fixture(void) {
     put("/sys/class/leds/green_led/brightness", "0", 0644);
     put("/usr/sbin/arca-update", "#!/bin/sh\nenv\necho \"ARGS:$*\"\n", 0755);
 }
+/* ---- the Wine drop: a recording DropOps, so the ORDER and the stop-at-first-failure are observable without being root ---- */
+static char dlog[1024];
+static int dfail = -1, dstep, droot_ok;   /* dfail: index of the step that fails; droot_ok: setresuid(0,0,0) wrongly succeeds */
+static char denv[1024], dpath[64];
+static void dstepf(const char *s) { size_t l = strlen(dlog); snprintf(dlog + l, sizeof dlog - l, "%s%s", l ? " " : "", s); }
+static int dnext(void) { return dstep++ == dfail ? -1 : 0; }
+static int f_chroot(const char *d) { char b[300]; snprintf(b, sizeof b, "chroot:%s", d); dstepf(b); return dnext(); }
+static int f_chdir(const char *d) { char b[300]; snprintf(b, sizeof b, "chdir:%s", d); dstepf(b); return dnext(); }
+static int f_setgroups(size_t n, const gid_t *g) { char b[300]; int o = snprintf(b, sizeof b, "setgroups:%zu", n); for (size_t i = 0; i < n; i++) o += snprintf(b + o, sizeof b - (size_t)o, "%c%u", i ? ',' : ':', (unsigned)g[i]); dstepf(b); return dnext(); }
+static int f_setresgid(gid_t r, gid_t e, gid_t s) { char b[100]; snprintf(b, sizeof b, "setresgid:%u/%u/%u", (unsigned)r, (unsigned)e, (unsigned)s); dstepf(b); return dnext(); }
+static int f_setresuid(uid_t r, uid_t e, uid_t s) {
+    char b[100]; snprintf(b, sizeof b, "setresuid:%u/%u/%u", (unsigned)r, (unsigned)e, (unsigned)s); dstepf(b);
+    if (r == 0 && e == 0 && s == 0) return droot_ok ? 0 : -1;   /* the regain-root probe: -1 is what a finished drop looks like */
+    return dnext();
+}
+static int f_execve(const char *p, char *const av[], char *const env[]) {
+    char b[300]; snprintf(b, sizeof b, "execve:%s", p); dstepf(b);
+    snprintf(dpath, sizeof dpath, "%s", av[0]);
+    denv[0] = 0; for (int i = 0; env[i]; i++) { strncat(denv, env[i], sizeof denv - strlen(denv) - 2); strcat(denv, "|"); }
+    return -1;
+}
+static const DropOps FAKE_DROP = { f_chroot, f_chdir, f_setgroups, f_setresgid, f_setresuid, f_execve };
+static int drop(const WineAcct *a, const char *rootdir, int failat, int rootok) {
+    dlog[0] = 0; dfail = failat; dstep = 0; droot_ok = rootok; denv[0] = 0;
+    char *const av[] = { "sh", "-c", "true", NULL };
+    return wine_enter(&FAKE_DROP, a, rootdir, "/bin/sh", av);
+}
+
+static void wine_tests(void) {
+    PrivPlan p_;
+    WineAcct a;
+    /* passwd and group as files: the account, its primary group, and only the groups that list it */
+    mkdir(P("/home"), 0755);
+    put("/etc/passwd", "root:x:0:0::/home/root:/bin/sh\narca:x:1000:1000::/home/arca:/bin/sh\nwinery:x:1002:1003::/home/winery:-\nwine:x:1001:1001::/home/wine:-\n", 0644);
+    put("/etc/group", "root:x:0:\nwine:x:1001:\nvideo:x:44:arca,wine\naudio:x:29:arca\nrender:x:105:winery,wine\nmedia:x:1004:arca,wine\nodd:x:77:xwine,winex\nzero:x:0:wine\n", 0644);
+    test_root = root;
+    CHECK(wine_account("wine", &a) == 0 && a.uid == 1001 && a.gid == 1001 && strcmp(a.home, "/home/wine") == 0, "wine_account: uid, gid, home from passwd");
+    CHECK(a.ngroups == 4 && a.groups[0] == 1001 && a.groups[1] == 44 && a.groups[2] == 105 && a.groups[3] == 1004, "wine_account: primary group first, then exactly the groups naming the account");
+    CHECK(wine_account("winery", &a) == 0 && a.uid == 1002 && a.gid == 1003 && a.ngroups == 2 && a.groups[1] == 105, "wine_account: a name that is a prefix of another does not take wine's groups");
+    CHECK(wine_account("nosuch", &a) == -1, "wine_account: unknown account fails");
+    CHECK(wine_account("root", &a) == -1, "wine_account: a uid 0 account is refused");
+    put("/etc/passwd", "wine:x:1001:1001::home/wine:-\n", 0644);
+    CHECK(wine_account("wine", &a) == -1, "wine_account: relative home refused");
+    put("/etc/passwd", "wine:x:1001:0::/home/wine:-\n", 0644);
+    CHECK(wine_account("wine", &a) == -1, "wine_account: gid 0 refused");
+    unlink(P("/etc/passwd"));
+    CHECK(wine_account("wine", &a) == -1, "wine_account: missing passwd fails");
+    put("/etc/passwd", "wine:x:1001:1001::/home/wine:-\n", 0644);
+    unlink(P("/etc/group"));
+    CHECK(wine_account("wine", &a) == 0 && a.ngroups == 1 && a.groups[0] == 1001, "wine_account: missing group file leaves only the primary group");
+    put("/etc/passwd", "root:x:0:0::/home/root:/bin/sh\narca:x:1000:1000::/home/arca:/bin/sh\nwine:x:1001:1001::/home/wine:-\n", 0644);
+    put("/etc/group", "wine:x:1001:\nvideo:x:44:wine\nmedia:x:1004:arca,wine\n", 0644);
+    CHECK(wine_account("wine", &a) == 0, "wine_account: fixture for the drop");
+
+    /* the drop: order, each failure stops before exec, root must be gone */
+    const char *full = "chroot:/r chdir:/ setgroups:3:1001,44,1004 setresgid:1001/1001/1001 setresuid:1001/1001/1001 setresuid:0/0/0 execve:/bin/sh";
+    CHECK(drop(&a, "/r", -1, 0) == -1 && strcmp(dlog, full) == 0, "drop: chroot, chdir, setgroups, setresgid, setresuid, regain-root probe, then exec");
+    if (strcmp(dlog, full) != 0) printf("  got: %s\n", dlog);
+    CHECK(strcmp(dpath, "sh") == 0 && strcmp(denv, "HOME=/home/wine|WINEPREFIX=/home/wine/.wine|TERM=linux|LANG=C.UTF-8|PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin|") == 0, "drop: the environment is the fixed one, nothing inherited");
+    if (strncmp(denv, "HOME=", 5) != 0) printf("  env: %s\n", denv);
+    drop(&a, NULL, -1, 0);
+    CHECK(strncmp(dlog, "chdir:/ setgroups", 17) == 0 && !strstr(dlog, "chroot"), "drop: no root dir means no chroot, still chdir first");
+    static const char *const names[] = { "chroot", "chdir", "setgroups", "setresgid", "setresuid" };
+    for (int i = 0; i < 5; i++) {
+        char m[100];
+        CHECK(drop(&a, "/r", i, 0) == -1 && !strstr(dlog, "execve"), "drop: a failing step never reaches exec");
+        char *last = strrchr(dlog, ' '); last = last ? last + 1 : dlog;
+        snprintf(m, sizeof m, "drop: failing %s is the last step run", names[i]);
+        CHECK(strncmp(last, names[i], strlen(names[i])) == 0, m);
+    }
+    CHECK(drop(&a, "/r", -1, 1) == -1 && strstr(dlog, "setresuid:0/0/0") && !strstr(dlog, "execve"), "drop: root regained means no exec");
+    { WineAcct z = a; z.uid = 0; CHECK(drop(&z, "/r", -1, 0) == -1 && dlog[0] == 0, "drop: a uid 0 account runs no step"); }
+    { WineAcct z = a; z.gid = 0; CHECK(drop(&z, "/r", -1, 0) == -1 && dlog[0] == 0, "drop: a gid 0 account runs no step"); }
+    { char *g = strstr(full, "setresgid"), *u = strstr(full, "setresuid"); CHECK(g && u && g < u, "drop: gid is dropped before uid (self-check of the expected order)"); }
+
+    /* rootdir: absolute, a real directory (not a link), not group/other-writable */
+    mkdir(P("/rd"), 0755); mkdir(P("/rd/ok"), 0755); mkdir(P("/rd/gw"), 0755); chmod(P("/rd/gw"), 0775);
+    mkdir(P("/rd/ow"), 0755); chmod(P("/rd/ow"), 0757);
+    put("/rd/file", "x", 0644); symlink(P("/rd/ok"), P("/rd/link"));
+    CHECK(wine_rootdir_ok(P("/rd/ok")) == 1, "rootdir: a plain 0755 directory is accepted");
+    CHECK(wine_rootdir_ok(P("/rd/gw")) == 0, "rootdir: group-writable refused");
+    CHECK(wine_rootdir_ok(P("/rd/ow")) == 0, "rootdir: other-writable refused");
+    CHECK(wine_rootdir_ok(P("/rd/file")) == 0, "rootdir: a file refused");
+    CHECK(wine_rootdir_ok(P("/rd/link")) == 0, "rootdir: a symlink refused");
+    CHECK(wine_rootdir_ok(P("/rd/none")) == 0, "rootdir: a missing path refused");
+    CHECK(wine_rootdir_ok("rd/ok") == 0, "rootdir: a relative path refused");
+
+    /* wine-add's program: below /media or below the account's drive_c, after realpath */
+    mkdir(P("/media"), 0755); mkdir(P("/media/usb0"), 0755); put("/media/usb0/a.exe", "x", 0644);
+    mkdir(P("/home/wine"), 0755); mkdir(P("/home/wine/.wine"), 0755); mkdir(P("/home/wine/.wine/drive_c"), 0755);
+    mkdir(P("/home/wine/.wine/drive_c2"), 0755);
+    put("/home/wine/.wine/drive_c/p.exe", "x", 0644); put("/home/wine/.wine/drive_c2/q.exe", "x", 0644);
+    symlink(P("/etc/passwd"), P("/home/wine/.wine/drive_c/evil.exe"));
+    symlink(P("/etc"), P("/media/usb0/etcdir"));
+    CHECK(wine_exe_place_ok("/media/usb0/a.exe", &a) == 1, "exe place: a file on a stick");
+    CHECK(wine_exe_place_ok("/home/wine/.wine/drive_c/p.exe", &a) == 1, "exe place: a file in drive_c");
+    CHECK(wine_exe_place_ok("/home/wine/.wine/drive_c/evil.exe", &a) == 0, "exe place: a link out of drive_c refused");
+    CHECK(wine_exe_place_ok("/media/usb0/etcdir/passwd", &a) == 0, "exe place: a link directory out of /media refused");
+    CHECK(wine_exe_place_ok("/home/wine/.wine/drive_c2/q.exe", &a) == 0, "exe place: a sibling directory sharing the drive_c prefix refused");
+    CHECK(wine_exe_place_ok("/etc/passwd", &a) == 0, "exe place: outside both refused");
+    CHECK(wine_exe_place_ok("/media/usb0/../../etc/passwd", &a) == 0, "exe place: dotdot out of /media refused");
+    CHECK(wine_exe_place_ok("/media/usb0/none.exe", &a) == 0, "exe place: a missing file refused");
+
+    /* verbs */
+    cls("wine-exec / true", PRIV_ROOT_ONLY, "wine-exec is root-only class");
+    refused("wine-exec", "wine-exec bare"); refused("wine-exec /", "wine-exec without a command"); refused("wine-exec rel true", "wine-exec relative root");
+    refused("wine-exec /a/../b true", "wine-exec dotdot root"); refused("wine-exec / a b", "wine-exec: the command is ONE word (extra argument)");
+    CHECK(call(NULL, NULL, 0, "wine-exec / true") == 1, "wine-exec by a non-root caller is refused with exit 1");
+    cls("wine-bottle list", PRIV_OPEN, "wine-bottle list open"); cls("wine-bottle switch a", PRIV_OPEN, "wine-bottle switch open");
+    cls("wine-bottle new a", PRIV_OPEN, "wine-bottle new open"); cls("wine-bottle copy a b", PRIV_OPEN, "wine-bottle copy open");
+    cls("wine-bottle delete a", PRIV_ADMIN, "wine-bottle delete admin"); cls("wine-bottle import /media/usb0/b nb", PRIV_OPEN, "wine-bottle import from a stick open");
+    CHECK(plan(&p_, "wine-bottle copy a b") == 0 && p_.kind == PRIV_WINE_BOTTLE && strcmp(p_.path, "/usr/sbin/arca-winlab") == 0 && strcmp(p_.argv[1], "bottle") == 0 && strcmp(p_.argv[2], "copy") == 0 && strcmp(p_.argv[3], "a") == 0 && strcmp(p_.argv[4], "b") == 0 && !p_.argv[5], "wine-bottle copy: argv shape");
+    refused("wine-bottle", "wine-bottle bare"); refused("wine-bottle list x", "wine-bottle list with a word"); refused("wine-bottle switch", "wine-bottle switch without name");
+    refused("wine-bottle copy a", "wine-bottle copy one name"); refused("wine-bottle new ../x", "wine-bottle new dotdot"); refused("wine-bottle new -x", "wine-bottle new dash");
+    refused("wine-bottle new a;b", "wine-bottle new metachar"); refused("wine-bottle import /etc/x nb", "wine-bottle import outside /media");
+    refused("wine-bottle import /media/usb0/../../etc nb", "wine-bottle import dotdot"); refused("wine-bottle frob a", "wine-bottle unknown op"); refused("wine-bottle delete a b", "wine-bottle delete extra");
+    cls("wine-add size /media/usb0/a.exe", PRIV_OPEN, "wine-add size"); cls("wine-add add /media/usb0/a.exe MyGame", PRIV_OPEN, "wine-add add with a name");
+    CHECK(plan(&p_, "wine-add add --file-only /media/usb0/a.exe nm") == 0 && p_.kind == PRIV_WINE_ADD && strcmp(p_.a[0], "/media/usb0/a.exe") == 0 && strcmp(p_.argv[1], "add") == 0 && strcmp(p_.argv[2], "--file-only") == 0 && strcmp(p_.argv[3], "/media/usb0/a.exe") == 0 && strcmp(p_.argv[4], "nm") == 0, "wine-add --file-only: argv shape, a[0] is the program");
+    refused("wine-add", "wine-add bare"); refused("wine-add size", "wine-add size without a program"); refused("wine-add frob /media/usb0/a.exe", "wine-add unknown op");
+    refused("wine-add add rel.exe", "wine-add relative"); refused("wine-add add /media/usb0/a.txt", "wine-add not an exe"); refused("wine-add add /media/usb0/../a.exe", "wine-add dotdot");
+    refused("wine-add add /media/usb0/a.exe .hid", "wine-add name starting with a dot"); refused("wine-add add /media/usb0/a.exe a/b", "wine-add name with a slash");
+    refused("wine-add add /media/usb0/a.exe n x", "wine-add extra word"); refused("wine-add add --file-only", "wine-add --file-only without a program");
+    refused("wine-add add -x /media/usb0/a.exe", "wine-add unknown flag");
+    cls("wine-launch refresh", PRIV_LAUNCH_CLASS, "wine-launch refresh"); refused("wine-launch folder", "wine-launch folder: the folder UI no longer runs as root"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
+    refused("wine-launch folder fb touch", "wine-launch with extra words (the old folder tile shape)"); refused("wine-launch bogus", "wine-launch unknown fixed stem");
+    CHECK(plan(&p_, "wine-launch w-ab12") == 0 && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "w-ab12") == 0, "wine-launch execs the one lab entry script with the stem");
+
+    /* wine-launch untrusted target: only a plain regular file that others cannot write */
+    mkdir(P("/home/root"), 0755); mkdir(P("/home/root/winlab"), 0755);
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 1, "wine-launch: missing launch.sh refused");
+    put("/home/root/winlab/real.sh", "#!/bin/sh\necho ran $*\n", 0755);
+    symlink(P("/home/root/winlab/real.sh"), P("/home/root/winlab/launch.sh"));
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 1, "wine-launch: launch.sh as a symlink refused");
+    unlink(P("/home/root/winlab/launch.sh"));
+    put("/home/root/winlab/launch.sh", "#!/bin/sh\necho ran $*\n", 0775);
+    chmod(P("/home/root/winlab/launch.sh"), 0775);
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 1, "wine-launch: group-writable launch.sh refused");
+    chmod(P("/home/root/winlab/launch.sh"), 0757);
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 1, "wine-launch: other-writable launch.sh refused");
+    chmod(P("/home/root/winlab/launch.sh"), 0755);
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 0 && strstr(get("/stdout"), "ran w-ab12"), "wine-launch: a plain 0755 launch.sh runs with the stem");
+    unlink(P("/home/root/winlab/launch.sh")); mkdir(P("/home/root/winlab/launch.sh"), 0755);
+    CHECK(call(NULL, NULL, 0, "wine-launch w-ab12") == 1, "wine-launch: a directory in place of launch.sh refused");
+    rmdir(P("/home/root/winlab/launch.sh"));
+    test_root = NULL;
+}
+
 
 int main(void) {
     PrivPlan p;
@@ -530,6 +677,7 @@ int main(void) {
     priv_client_register(); priv_client_register();
     CHECK(captured_writer != NULL, "priv_client_register installs the system writer");
 
+    wine_tests();
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf %s", root); if (system(cmd)) { }
     printf("arca_priv_test: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;

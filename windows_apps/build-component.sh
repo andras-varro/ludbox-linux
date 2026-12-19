@@ -441,7 +441,7 @@ LIST
     install -m 644 "$SRC/backup.d/winecellar-bottles.item" "$RT/usr/local/share/winlab/winecellar-bottles.item"
     # The unit-side scripts travel in the tree, so arca-winlab (rootfs/board/rpi4/overlay/usr/sbin) installs from the tar alone.
     mkdir -p "$RT/usr/local/share/winlab/unit"
-    for f in run.sh play.sh win.sh folder.sh winadd.sh; do
+    for f in run.sh play.sh win.sh folder.sh winadd.sh launch.sh; do
         install -m 755 "$SRC/$f" "$RT/usr/local/share/winlab/unit/$f"
     done
 
@@ -520,7 +520,7 @@ LIST
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf drirc prefix.reg \
-            winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
+            winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh launch.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
                  "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
