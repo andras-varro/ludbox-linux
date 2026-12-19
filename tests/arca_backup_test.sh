@@ -235,6 +235,14 @@ ARCS=${OUTS#exported }
 check "export carries only the staged root line, not the shadow file" "tmp/ludbox-line-rootpw" "$(tar -tzf "$ARCS" 2> /dev/null | grep -v 'ludbox-backup.info\|\.hig$')"
 check "the staged line is root's, one line" "root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(tar -xzOf "$ARCS" tmp/ludbox-line-rootpw 2> /dev/null)"
 check "no staged line left in the root's tmp" "" "$(find "$R/tmp" -name "ludbox-line*")"
+# A link planted at the fixed staging name (another account can write the shared /tmp) must not be written through
+# or archived: the line goes into a fresh file and the link's target is untouched.
+echo "decoy" > "$W/decoy"
+ln -s "$W/decoy" "$R/tmp/ludbox-line-rootpw"
+OUTS2=$(run export "$W/stickpw/c" rootpw scores)
+ARCS2=${OUTS2#exported }
+check "a planted link at the staging name is not written through" "decoy" "$(cat "$W/decoy")"
+check "the planted link does not change the staged line" "root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(tar -xzOf "$ARCS2" tmp/ludbox-line-rootpw 2> /dev/null)"
 # shellcheck disable=SC2016
 printf 'root:$6$NEW$zzzz:9:0:99999:7:::\ndaemon:*:5:0:99999:7:::\nother:$6$Y$cccc:2:0:99999:7:::\n' > "$R/etc/shadow"
 chmod 640 "$R/etc/shadow"

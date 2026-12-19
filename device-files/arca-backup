@@ -303,9 +303,20 @@ line_spec() {
 
 # line_stage <id>: writes tmp/ludbox-line-<id> under the root with the first line of LPATH that
 # starts with LPFX (nothing if there is none); the member the archive carries for a line= item.
+# The name is fixed (the archive member is) and /tmp is shared, so another account can plant a file or a link
+# there: any existing entry is removed first and the new file is created exclusively (noclobber, O_EXCL), mode
+# 0600. When that fails the line is not staged (returns 1) and nothing at that path is trusted or archived.
 line_stage() {
-  ( umask 077; awk -v p="$LPFX" 'index($0, p) == 1 { print; exit }' "$ROOT/$LPATH" 2> /dev/null > "$ROOT/tmp/ludbox-line-$1" )
-  [ -s "$ROOT/tmp/ludbox-line-$1" ] || rm -f "$ROOT/tmp/ludbox-line-$1"
+  ls_f="$ROOT/tmp/ludbox-line-$1"
+  rm -f "$ls_f" 2> /dev/null
+  if [ -e "$ls_f" ] || [ -L "$ls_f" ]; then return 1; fi
+  if ! ( umask 077; set -C; awk -v p="$LPFX" 'index($0, p) == 1 { print; exit }' "$ROOT/$LPATH" 2> /dev/null > "$ls_f" ) 2> /dev/null; then
+    rm -f "$ls_f" 2> /dev/null
+    return 1
+  fi
+  [ -s "$ls_f" ] && [ ! -L "$ls_f" ] && return 0
+  rm -f "$ls_f"
+  return 1
 }
 
 # line_restore <member-file>: replaces (or adds) that one line in LPATH, atomically: a copy
@@ -528,8 +539,7 @@ cmd_export() {
   done
   mkdir -p "$ROOT/tmp" || die "cannot create $ROOT/tmp"
   for id in $tids; do
-    line_spec "$id" && line_stage "$id" && LINESTAGED=1
-    [ -f "$ROOT/tmp/ludbox-line-$id" ] && echo "tmp/ludbox-line-$id" >> "$TMP/list"
+    if line_spec "$id" && line_stage "$id"; then LINESTAGED=1; echo "tmp/ludbox-line-$id" >> "$TMP/list"; fi
   done
   host=$(host_name)
   host=${host:-unit}
@@ -1118,8 +1128,7 @@ cmd_export_system_stream() {
       case "$p" in "$HOMEREL"/*) continue ;; esac
       for g in $p; do { [ -e "$g" ] || [ -L "$g" ]; } && echo "$g"; done
     done) >> "$TMP/list"
-    line_spec "$id" && line_stage "$id" && LINESTAGED=1
-    [ -f "$ROOT/tmp/ludbox-line-$id" ] && echo "tmp/ludbox-line-$id" >> "$TMP/list"
+    if line_spec "$id" && line_stage "$id"; then LINESTAGED=1; echo "tmp/ludbox-line-$id" >> "$TMP/list"; fi
   done
   sort -u "$TMP/list" | prune_covered > "$TMP/list.u"
   [ -s "$TMP/list.u" ] || exit 0
