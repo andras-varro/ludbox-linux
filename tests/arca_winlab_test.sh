@@ -239,6 +239,37 @@ check "I win.sh and play.sh start the session through run.sh --x and stop Xorg o
 # the same checks must fail against a decoy that keeps the old shape
 mkdir -p "$TMP/xdecoy"; printf 'Xorg :0 -logfile /root/xorg.log >/root/xorg.out 2>&1 &\nxdotool getdisplaygeometry\n' > "$TMP/xdecoy/xstart.sh"
 control "I control: the /root check fails on the old xstart" test -z "$(grep -E '(^|[^a-z])/root/' "$TMP/xdecoy/xstart.sh")"
+# The CPU governor is written by root on the root side of run.sh (the wine account cannot write sysfs), saved
+# before it is changed and put back on the same EXIT trap that stops Xorg, --xstop included.
+# shellcheck disable=SC2016  # literal shell text searched for
+check "I winsession writes no scaling_governor and holds none (the wine account cannot write it)" test -z "$(grep -E 'scaling_governor|governor_(hold|restore)|GOVERNOR' "$WS")"
+check "I run.sh holds the governor after Xorg starts, as root" h_after "$RS" 'chroot_root "xstart" || exit 1' '    governor_hold'
+# shellcheck disable=SC2016  # literal shell text searched for
+check "I run.sh restores the governor on the same EXIT trap that stops Xorg" test -n "$(grep -E "^ *trap 'governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")"
+# the governor functions are cut out of run.sh, with the sysfs and saved-value paths pointed at a fixture
+GV="$TMP/gov"; mkdir -p "$GV"
+awk '/^GOV=/{p=1} p{print} p && /^governor_restore\(\)/{r=1} r && /^}/{exit}' "$RS" \
+    | sed -e "s|^GOV=.*|GOV=$GV/cur|" -e "s|^GOV_SAVED=.*|GOV_SAVED=$GV/saved|" > "$GV/lib.sh"
+# gov_roundtrip: a second hold keeps the first saved value, the restore puts it back and removes the saved file,
+# and a restore with no saved file does nothing
+gov_roundtrip() {
+    echo ondemand > "$GV/cur"; rm -f "$GV/saved"
+    # shellcheck disable=SC1090  # the cut-out functions, sourced from the fixture
+    ( . "$GV/lib.sh" && governor_hold && governor_hold \
+        && [ "$(cat "$GV/cur")" = performance ] && [ "$(cat "$GV/saved")" = ondemand ] \
+        && governor_restore && [ "$(cat "$GV/cur")" = ondemand ] && [ ! -e "$GV/saved" ] \
+        && governor_restore && [ "$(cat "$GV/cur")" = ondemand ] )
+}
+check "I run.sh --x: hold saves the governor and writes performance; restore puts it back and removes the save" gov_roundtrip
+# the same check must fail against a decoy whose hold writes nothing
+# shellcheck disable=SC2016  # sed script text
+sed 's|^    echo performance > "\$GOV"|    :|' "$GV/lib.sh" > "$GV/decoy.sh"
+gov_decoy() {
+    echo ondemand > "$GV/cur"; rm -f "$GV/saved"
+    # shellcheck disable=SC1090  # the decoy's functions, sourced from the fixture
+    ( . "$GV/decoy.sh" && governor_hold && [ "$(cat "$GV/cur")" = performance ] )
+}
+control "I control: the round trip fails when the hold writes nothing" gov_decoy
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

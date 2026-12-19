@@ -23,28 +23,12 @@ LOG=$HOME/session.log
 VERSION_OLD=/tmp/winsession-version
 INNO_KEYS=$HOME/winsession-inno
 INSTALL_MARK=/tmp/winsession-install
-GOVERNOR=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
-GOVERNOR_OLD=/tmp/winsession-governor
 DESKTOP_MAX=/tmp/xstart-desktop
 
 stop() {
     rm -f "$INSTALL_MARK"
     wineserver -k 2>/dev/null
     wincd eject
-    governor_restore
-}
-
-# ondemand raises the clock to the maximum only while the busiest core is nearly always busy, which an emulated
-# program that waits on each frame seldom is; a session holds the maximum with performance.
-governor_hold() {
-    [ -s "$GOVERNOR_OLD" ] || cat "$GOVERNOR" > "$GOVERNOR_OLD"
-    echo performance > "$GOVERNOR"
-}
-
-governor_restore() {
-    if [ -s "$GOVERNOR_OLD" ]; then
-        cat "$GOVERNOR_OLD" > "$GOVERNOR" && rm -f "$GOVERNOR_OLD"
-    fi
 }
 
 drives() {
@@ -134,7 +118,6 @@ session() {
     : > "$LOG"
     x_wait >> "$LOG" 2>&1 || return 1
     DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &
-    governor_hold 2>> "$LOG"
     drives
     (
         while pgrep -x Xorg >/dev/null; do

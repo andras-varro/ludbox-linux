@@ -162,13 +162,31 @@ if [ -d "$P/drive_c" ]; then
         fi
     fi
 fi
+# The CPU governor, on the host (root; the wine account cannot write sysfs). The same sysfs is bound at $R/sys,
+# so the host path is the chroot's /sys/... too. ondemand raises the clock to the maximum only while the busiest
+# core is nearly always busy, which an emulated program that waits on each frame seldom is; a session holds the
+# maximum with performance. The previous value is saved root-only under /run, once, until the session ends.
+GOV=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
+GOV_SAVED=/run/arca-winlab-governor
+governor_hold() {
+    [ -s "$GOV_SAVED" ] || cat "$GOV" > "$GOV_SAVED"
+    echo performance > "$GOV"
+}
+governor_restore() {
+    if [ -s "$GOV_SAVED" ]; then
+        cat "$GOV_SAVED" > "$GOV" && rm -f "$GOV_SAVED"
+    fi
+}
 if [ "$XMODE" = --x ]; then
     chroot_root "xstart" || exit 1
 fi
 if [ -n "$XMODE" ]; then
-    # Whatever ends the command (a signal included), Xorg goes with it.
-    trap 'chroot_root "xstart stop"' EXIT
+    # Whatever ends the command (a signal included), Xorg goes with it and the governor is put back.
+    trap 'governor_restore; chroot_root "xstart stop"' EXIT
     trap 'exit 143' INT TERM HUP
+fi
+if [ "$XMODE" = --x ]; then
+    governor_hold
 fi
 chroot_run "$*"
 rc=$?
