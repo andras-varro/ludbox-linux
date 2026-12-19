@@ -384,7 +384,7 @@ cd_kill_tree() {
     while [ -n "$ct_new" ]; do
         ct_next=
         for ct_s in /proc/[0-9]*/stat; do
-            read -r ct_l < "$ct_s" 2> /dev/null || continue
+            { read -r ct_l < "$ct_s"; } 2> /dev/null || continue   # the redirect fails when the process is gone
             ct_r=${ct_l##*) }
             ct_r=${ct_r#* }
             for ct_n in $ct_new; do

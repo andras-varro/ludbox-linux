@@ -248,6 +248,9 @@ make_folder() {
             rm -f "$p"
         fi
     done
+    # The helper runs this with umask 077, and the launcher reads the manifests and icons as the default user through the
+    # group of the wine account's home, so those two kinds are group-readable; run and disc files stay private.
+    chmod 0640 "$APPS"/*.app "$APPS"/*.ppm 2> /dev/null
     rm -f "$SEEN" "$NAMES"
 }
 

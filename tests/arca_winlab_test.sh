@@ -279,6 +279,10 @@ check "J winsession leaves the CD drives to run.sh --cd (no wincd drives)" test 
 check "J win.sh and play.sh mount the discs through run.sh --cd drives and unmount through --cd eject" test -n "$(grep -F -- '--cd drives' "$WINSH")" -a -n "$(grep -F -- '--cd eject' "$WINSH")" -a -n "$(grep -F -- '--cd drives' "$PLAYSH")" -a -n "$(grep -F -- '--cd eject' "$PLAYSH")"
 # shellcheck disable=SC2016  # literal shell text searched for
 check "J the Wine Cellar tile icon is made at the component build, not by the wine account at run time" test -n "$(grep -F 'winentries folder-icon /ludbox/windows_games.ppm' "$BC")" -a -z "$(grep -E '^[^#]*ppm:\$LUDBOX/windows_games' "$WE")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "J the folder build leaves the tile manifests and icons group-readable for the launcher (the helper's umask is 077)" test -n "$(grep -E '^[^#]*chmod 0640 "\$APPS"/\*\.app "\$APPS"/\*\.ppm' "$WE")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "J cd_kill_tree covers the /proc/<pid>/stat redirect, not only read, so a vanished process prints nothing" test -n "$(grep -F '{ read -r ct_l < "$ct_s"; } 2> /dev/null' "$RS")"
 # the root half is cut out of run.sh and run against stubs: chroot_run is the wine account's view (paths under $JR)
 JD="$TMP/cdroot"; JR="$JD/root"; rm -rf "$JD"; mkdir -p "$JR/img" "$JR/dev" "$JD/bin" "$JD/st"
 echo iso > "$JR/img/a.iso"; echo s > "$JR/img/secret.iso"; ln -s /etc/passwd "$JR/img/link.iso"
