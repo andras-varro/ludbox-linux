@@ -125,6 +125,14 @@ was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1
 pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
 **Done when** the state during a freeze is measured and its cause is filed or fixed.
 
+### B116. Wine Cellar: starting a session ends a bottle copy or folder refresh that is still running — open, 2026-12-19
+
+Before it starts Xorg, `wine_kill` in `windows_apps/run.sh` ends every process of the wine account and refuses to go on if one
+survives, because a leftover Wine process could reach the new session. A bottle being made or copied from the Control Panel, or a
+folder refresh, runs as that account too, and nothing marks it, so a game started meanwhile kills it part-way [inferred from the
+code; not reproduced]. **Next:** have those jobs hold a marker (a lock under the lab's `/run`) and make the session start refuse
+with a message while it is held. **Done when** a session start during a bottle copy says the copy is running and leaves it intact.
+
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
 On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
