@@ -63,7 +63,7 @@ LINESTAGED=""
 # name the home as "~/": it is expanded here to the running user's home (HOMEREL, relative to /), so
 # one item file serves any user name. Without the default user the home is root's, as before.
 # Home resolution: a non-root caller's own $HOME (the real unit); otherwise the default user (name from
-# /usr/lib/arca/user.sh, the one home of it) looked up in the unit's own passwd; otherwise /home/root.
+# /usr/lib/arca/user.sh, the one home of it) looked up in the unit's own passwd; otherwise /home/root (the fallback).
 HOMEREL=home/root
 if [ -z "$ROOT" ] && [ "$(id -u)" != 0 ] && [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then
   HOMEREL=${HOME#/}
