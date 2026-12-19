@@ -5,14 +5,26 @@
 # the chroot, the default user's data/windows folder. setup.sh installs it as <lab>/run.sh. WINLAB names the
 # lab directory (default /home/root/winlab).
 # Usage: run.sh "<command>"            as the wine account
+#        run.sh --x "<command>"        the same, with Xorg on the framebuffer for the command: Xorg is the one
+#                                      process started as root (xstart, in the chroot, before the command) and is
+#                                      stopped when the command ends; every X client is the wine account's
+#        run.sh --xstop "<command>"    the same without starting Xorg: only the stop afterwards (a session that
+#                                      was cut short; win.sh and play.sh end through it)
 #        run.sh --root "<command>"     as root in the chroot (setup.sh only: packages and builds; no Windows code)
 R="${WINLAB:-/home/root/winlab}/root"
 HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
 ROOTMODE=
-if [ "${1:-}" = --root ]; then
+XMODE=
+case "${1:-}" in
+--root)
     ROOTMODE=1
     shift
-fi
+    ;;
+--x | --xstop)
+    XMODE=$1
+    shift
+    ;;
+esac
 # shellcheck source=/dev/null
 . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
 WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
@@ -98,10 +110,15 @@ done
 as_w() {
     if [ -n "$ROOTMODE" ]; then "$@"; else "$HELPER" wine-exec / "$*"; fi
 }
+# chroot_root <command>: root in the chroot (setup.sh's --root mode, and Xorg's start and stop for --x: the one
+# root process of a session, never a Windows program).
+chroot_root() {
+    chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"
+}
 chroot_run() {
     if [ -n "$ROOTMODE" ]; then
-        chroot "$R" /usr/bin/env -i HOME=/root TERM=linux LANG=C.UTF-8 \
-            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c "$1"
+        chroot_root "$1"
     else
         "$HELPER" wine-exec "$R" "$1"
     fi
@@ -144,6 +161,14 @@ if [ -d "$P/drive_c" ]; then
             as_w cp -R "$OT/otvdm-tree" "$P/drive_c/otvdm" && as_w cp "$OT/otvdm.id" "$P/.arca-otvdm.id"
         fi
     fi
+fi
+if [ "$XMODE" = --x ]; then
+    chroot_root "xstart" || exit 1
+fi
+if [ -n "$XMODE" ]; then
+    # Whatever ends the command (a signal included), Xorg goes with it.
+    trap 'chroot_root "xstart stop"' EXIT
+    trap 'exit 143' INT TERM HUP
 fi
 chroot_run "$*"
 rc=$?

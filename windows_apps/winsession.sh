@@ -1,8 +1,9 @@
 #!/bin/sh
 # winsession.sh - installed as /usr/local/bin/winsession in the lab chroot: one session of Windows programs
-# on the panel. Xorg starts on the framebuffer (xstart), the program runs on V3D, and the session lasts
-# until every Windows process has exited or Xorg has stopped (Ctrl+Alt+Backspace); then Wine and Xorg are
-# stopped. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
+# on the panel. Xorg is already running on the framebuffer, started as root by `run.sh --x` (xstart); the
+# session and every X client are the wine account's. The program runs on V3D, and the session lasts
+# until every Windows process has exited or Xorg has stopped (Ctrl+Alt+Backspace); then Wine is stopped and
+# run.sh stops Xorg. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
 # next letter from E:; CD drives start at I: (wincd). Program output goes to $HOME/session.log (the wine home), capped.
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
 #                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
@@ -15,7 +16,7 @@
 #   winsession uninstall             Wine's Add/Remove Programs list, whose Remove runs a program's own
 #                                    uninstaller; afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
-#   winsession stop                  stop Wine and Xorg
+#   winsession stop                  stop Wine (run.sh --x or --xstop stops Xorg)
 APPS=/ludbox/apps
 DRIVE_C=$HOME/.wine/drive_c
 LOG=$HOME/session.log
@@ -24,18 +25,12 @@ INNO_KEYS=$HOME/winsession-inno
 INSTALL_MARK=/tmp/winsession-install
 GOVERNOR=/sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 GOVERNOR_OLD=/tmp/winsession-governor
+DESKTOP_MAX=/tmp/xstart-desktop
 
 stop() {
     rm -f "$INSTALL_MARK"
     wineserver -k 2>/dev/null
     wincd eject
-    if pkill -x Xorg 2>/dev/null; then
-        i=0
-        while pgrep -x Xorg >/dev/null && [ "$i" -lt 20 ]; do
-            sleep 0.5
-            i=$((i + 1))
-        done
-    fi
     governor_restore
 }
 
@@ -74,11 +69,71 @@ drives() {
     fi
 }
 
+# Wine resizes its virtual desktop to the display mode a program sets, and with no window manager the
+# window stays in the screen's top-left corner. While this Xorg runs, a desktop that fits the screen is
+# kept centred.
+centre_desktops() {
+    mw=0
+    mh=0
+    seen=
+    while xset q >/dev/null 2>&1; do
+        geo=$(xdotool getdisplaygeometry 2>/dev/null) || geo=
+        now=
+        for w in $(xdotool search --name 'Wine desktop$' 2>/dev/null); do
+            eval "$(xdotool getwindowgeometry --shell "$w")"
+            now="$now $w:${WIDTH}x$HEIGHT"
+            # A new desktop window has the screen's size until Wine sets its own, so a size counts once two
+            # samples in a row agree.
+            case "$seen " in
+            *" $w:${WIDTH}x$HEIGHT "*)
+                if [ "$WIDTH" -gt "$mw" ] || [ "$HEIGHT" -gt "$mh" ]; then
+                    if [ "$WIDTH" -gt "$mw" ]; then
+                        mw=$WIDTH
+                    fi
+                    if [ "$HEIGHT" -gt "$mh" ]; then
+                        mh=$HEIGHT
+                    fi
+                    echo "$mw $mh" > "$DESKTOP_MAX"
+                fi
+                ;;
+            esac
+            x=$(( (${geo% *} - WIDTH) / 2 ))
+            y=$(( (${geo#* } - HEIGHT) / 2 ))
+            if [ "$x" -lt 0 ]; then
+                x=0
+            fi
+            if [ "$y" -lt 0 ]; then
+                y=0
+            fi
+            if [ "$X" != "$x" ] || [ "$Y" != "$y" ]; then
+                xdotool windowmove "$w" "$x" "$y"
+            fi
+        done
+        seen=$now
+        sleep 1
+    done
+}
+
+# x_wait: the X server run.sh --x started answers this account (up to 30 s).
+x_wait() {
+    i=0
+    while [ "$i" -lt 30 ]; do
+        if DISPLAY=:0 xset q >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    echo "winsession: no X server on :0 (run it through run.sh --x)" >&2
+    return 1
+}
+
 # session <command>...: run the command under VirtualGL in the current directory and wait for the end.
 session() {
     stop
     : > "$LOG"
-    xstart >> "$LOG" 2>&1 || return 1
+    x_wait >> "$LOG" 2>&1 || return 1
+    DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &
     governor_hold 2>> "$LOG"
     drives
     (
@@ -105,10 +160,10 @@ snapshot() {
 
 # screen_record <id>: the tile's screen for its next sessions, <id>.screen ("<width>x<height>", read by
 # win.sh). Wine offers a program the display modes that fit the screen, so the screen holds the largest
-# desktop the session saw (xstart): 5:3 like the unit's 800x480, the width a multiple of 8. It only grows,
+# desktop the session saw (centre_desktops): 5:3 like the unit's 800x480, the width a multiple of 8. It only grows,
 # because a later session may end before the program sets its mode.
 screen_record() {
-    max=$(cat /tmp/xstart-desktop 2>/dev/null) || return 0
+    max=$(cat $DESKTOP_MAX 2>/dev/null) || return 0
     w=${max% *}
     h=${max#* }
     old=$(cat "$APPS/$1.screen" 2>/dev/null) || old=

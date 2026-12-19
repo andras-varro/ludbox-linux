@@ -17,11 +17,11 @@ for a in "$@"; do
 done
 
 restore() {
-    "$LAB/run.sh" "winsession stop"
+    "$LAB/run.sh" --xstop "winsession stop"
     /etc/init.d/arca-app start
 }
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 /etc/init.d/arca-app stop
-"$LAB/run.sh" "$cmd"
+"$LAB/run.sh" --x "$cmd"

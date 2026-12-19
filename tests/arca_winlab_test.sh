@@ -224,6 +224,21 @@ check "H the component build opens /root before it packs the tar" h_after "$BC" 
 check "H run.sh copies otvdm without preserving ownership" test -z "$(grep -E 'cp -a .*otvdm-tree' "$RS")" -a -n "$(grep -E 'cp -R .*otvdm-tree' "$RS")"
 # shellcheck disable=SC2016  # literal shell text searched for
 control "H control: the order check fails when the chmod comes first" h_after "$WL" 'chmod 755 "$R/root"' 'tar -x -C "$NEW/root" -f "$TAR"'
+# ---- I  Xorg runs as root on the root side of run.sh; every X client runs as the wine account (text checks)
+XS="$REPO_DIR/windows_apps/xstart.sh"; WS="$REPO_DIR/windows_apps/winsession.sh"
+WINSH="$REPO_DIR/windows_apps/win.sh"; PLAYSH="$REPO_DIR/windows_apps/play.sh"
+check "I xstart writes no file under /root (the chroot's /root is not the wine account's)" test -z "$(grep -E '(^|[^a-z])/root/' "$XS")"
+check "I xstart starts no X client (xdotool, xset: the socket is the readiness probe)" test -z "$(grep -E 'xdotool|xset' "$XS")"
+check "I xstart logs under /var/log and keeps its pid where only root writes (/run)" test -n "$(grep -F 'LOG=/var/log/xorg.log' "$XS")" -a -n "$(grep -F '/run/xstart.pid' "$XS")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "I winsession starts no Xorg and signals none (the wine account cannot)" test -z "$(grep -E '^[^#]*((^|[ ;])xstart( |$)|pkill -x Xorg)' "$WS")"
+check "I winsession runs the desktop centring itself, as the session's account" test -n "$(grep -E '^centre_desktops\(\)' "$WS")" -a -n "$(grep -E 'centre_desktops .*&' "$WS")"
+check "I run.sh has --x: Xorg through the root chroot before the command, stopped after" test -n "$(grep -F -- '--x | --xstop)' "$RS")" -a -n "$(grep -E 'chroot_root .*xstart' "$RS")" -a -n "$(grep -E 'chroot_root .*xstart stop' "$RS")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "I win.sh and play.sh start the session through run.sh --x and stop Xorg on exit" test -n "$(grep -F -- '--x "$cmd"' "$WINSH")" -a -n "$(grep -F -- '--x "$cmd"' "$PLAYSH")" -a -n "$(grep -F -- '--xstop' "$WINSH")" -a -n "$(grep -F -- '--xstop' "$PLAYSH")"
+# the same checks must fail against a decoy that keeps the old shape
+mkdir -p "$TMP/xdecoy"; printf 'Xorg :0 -logfile /root/xorg.log >/root/xorg.out 2>&1 &\nxdotool getdisplaygeometry\n' > "$TMP/xdecoy/xstart.sh"
+control "I control: the /root check fails on the old xstart" test -z "$(grep -E '(^|[^a-z])/root/' "$TMP/xdecoy/xstart.sh")"
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

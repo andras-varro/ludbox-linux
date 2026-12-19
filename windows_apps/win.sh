@@ -74,7 +74,7 @@ watcher=
 restore() {
     [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
     [ -n "$padcopy" ] && rm -f "$padcopy"
-    "$LAB/run.sh" "winsession stop"
+    "$LAB/run.sh" --xstop "winsession stop"
     for m in $binds; do
         umount "$R$m" 2>/dev/null || umount -l "$R$m"
     done
@@ -115,4 +115,4 @@ if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1
 fi
-"$LAB/run.sh" "$cmd"
+"$LAB/run.sh" --x "$cmd"
