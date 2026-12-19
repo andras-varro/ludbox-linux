@@ -135,6 +135,15 @@ Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Next:** run the s
 note the last DirectX probe it makes; take the same log during the Start Game hang.
 **Done when** the setup completes and a game starts, or each cause is written down in `windows_apps/README.md`.
 
+### B115. Release: the Docker bundle signs whatever Wine Cellar sits in its output volume, however old — open, measured 2026-12-19
+
+`build-env/build-release.sh` adds `--winlab "$OUT/winlab"` when `winlab-rpi4.tar` and `winlab.id` are present in the `arca-out`
+volume; nothing rebuilds them or compares them with the commit being released, because the component is built outside Docker by
+`windows_apps/build-component.sh` and copied in by hand. Measured: a bundle built from a branch whose Wine Cellar ran Wine as a
+normal user carried an older, root-Wine Cellar, and its install failed on the Pi 400. **Next:** record the source commit in the
+component's output next to `winlab.id`, and make the release refuse (or rebuild) when it differs from the commit it builds.
+**Done when** a stale `arca-out/winlab` stops the release with a message naming both commits.
+
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
 On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
