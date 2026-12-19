@@ -261,8 +261,11 @@ static int scan_apps(Launcher *l) {
         l->total_pages = 1;
         return 0;
     }
-    if (folder_title) tile_set_scan(&tiles, apps_dir, touch_present(&l->touch));
-    else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
+    if (folder_title) {
+        int refused = 0;
+        tile_set_scan_folder(&tiles, apps_dir, touch_present(&l->touch), &refused);
+        if (refused > 0) LOG_WARN(&l->logger, "%d manifest(s) in %s do not name the helper or a fixed wrapper: not shown", refused, apps_dir);
+    } else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -689,6 +692,10 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
         if (app->privileged && geteuid() != 0 && launcher_priv_argv(stem, pv, 4) > 0) {
             execv(ARCA_PRIV_PATH, (char *const *)pv);
             perror("execv arca_priv failed");
+            _exit(1);
+        }
+        if (app->privileged && geteuid() != 0) {   /* never fall through to exec=: a folder's manifest is another account's */
+            fprintf(stderr, "app_launcher: no helper stem for %s\n", app->name);
             _exit(1);
         }
         execv(app->exec_path, (char *const *)av);

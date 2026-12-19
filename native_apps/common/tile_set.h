@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include "app_manifest.h"
+#include "arca_priv_path.h"
 #include "hidden_apps.h"
 
 #define TILE_SET_MAX 64
@@ -164,6 +165,47 @@ static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch
 static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
     snprintf(s->dir, sizeof s->dir, "%s", dir);
     return tile_set__scan_dir(s, dir, has_touch, false);
+}
+
+/* FOLDER MODE: a folder's directory belongs to another account (the Wine Cellar's is written by the wine account), so
+ * a manifest there is data from a less trusted writer.  The launcher would execv its exec= as the default user, so a
+ * tile is accepted only when it cannot choose a program: a privileged one, which the launcher starts as the helper's
+ * wine-launch <stem> and whose exec= merely names the helper, or one whose exec= is a fixed root-owned wrapper.  The two
+ * values are variables only so a host test can point them at files that exist there. */
+static const char *tile_set_folder_helper = ARCA_PRIV_PATH;
+static const char *tile_set_folder_wrappers[] = { "/opt/arca/wine-add.sh", NULL };
+
+static inline bool tile_set_folder_ok(const AppManifest *m, const char *stem) {
+    if (m->privileged) return stem && stem[0] && strcmp(m->exec_path, tile_set_folder_helper) == 0;
+    for (int i = 0; tile_set_folder_wrappers[i]; i++)
+        if (strcmp(m->exec_path, tile_set_folder_wrappers[i]) == 0) return true;
+    return false;
+}
+
+/* True when icon names a file directly inside dir (no "..", no other directory): a folder's icons are its own. */
+static inline bool tile_set_icon_in_dir(const char *icon, const char *dir) {
+    size_t dl = strlen(dir);
+    while (dl > 1 && dir[dl - 1] == '/') dl--;
+    if (strncmp(icon, dir, dl) != 0 || icon[dl] != '/') return false;
+    const char *name = icon + dl + 1;
+    return name[0] && !strchr(name, '/') && strcmp(name, "..") != 0 && strcmp(name, ".") != 0;
+}
+
+/* tile_set_scan for a folder: the tiles tile_set_folder_ok refuses are dropped (their number goes to *refused, which
+ * may be NULL), and an icon outside dir is cleared so the tile draws its letter instead. */
+static inline int tile_set_scan_folder(TileSet *s, const char *dir, bool has_touch, int *refused) {
+    int first = s->n;
+    tile_set_scan(s, dir, has_touch);
+    int out = first, bad = 0;
+    for (int i = first; i < s->n; i++) {
+        if (!tile_set_folder_ok(&s->t[i].m, s->t[i].stem)) { bad++; continue; }
+        if (s->t[i].m.icon_path[0] && !tile_set_icon_in_dir(s->t[i].m.icon_path, dir)) s->t[i].m.icon_path[0] = '\0';
+        if (out != i) s->t[out] = s->t[i];
+        out++;
+    }
+    s->n = out;
+    if (refused) *refused = bad;
+    return out - first;
 }
 
 /* The home grid's scan: the system directory first, then the user's (shortcuts the user added).  The

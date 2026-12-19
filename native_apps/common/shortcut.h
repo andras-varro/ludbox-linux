@@ -129,9 +129,11 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
  * open, and removes it with the game), so the shortcut dies with the game. */
 static inline int shortcut_write_wine(const char *dir, const AppManifest *src, const char *src_dir, const char *src_stem,
                                       char *stem_out, size_t stem_cap) {
+    /* The source folder is written by another account: only a tile the launcher would show there is copied (tile_set.h). */
+    if (!tile_set_folder_ok(src, src_stem)) return -1;
     if (!shortcut__clean(src->name) || !shortcut__clean(src->exec_path) || !shortcut__clean(src_stem) || !shortcut__clean(src_dir)) return -1;
     char seed[400], stem[64], icon[640], text[1900];
-    snprintf(seed, sizeof seed, "%s", src->exec_path);
+    snprintf(seed, sizeof seed, "%s\t%s", src->exec_path, src_stem);   /* every Wine tile names the same helper: the game is the key */
     shortcut_stem(stem, sizeof stem, "wine", seed);
     shortcut__ensure_dir(dir);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);

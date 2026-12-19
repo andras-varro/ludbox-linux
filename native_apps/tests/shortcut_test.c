@@ -61,10 +61,10 @@ static void wine_tile(const char *id, bool with_icon) {
     snprintf(p, sizeof p, "%s/%s.ppm", cellar, id);
     if (with_icon) put(p, "P6\n1 1\n255\n\4\5\6");
     snprintf(p, sizeof p, "%s/%s.app", cellar, id);
-    snprintf(t, sizeof t, "name=Some Game\nexec=%s/%s.sh\n%sargs=none\nsettings=/opt/games/control_panel --game-settings\n",
-             cellar, id, with_icon ? "icon=" : "");
-    if (with_icon) snprintf(t, sizeof t, "name=Some Game\nexec=%s/%s.sh\nicon=%s/%s.ppm\nargs=none\nsettings=/opt/games/control_panel --game-settings\n",
-                            cellar, id, cellar, id);
+    snprintf(t, sizeof t, "name=Some Game\nexec=/bin/sh\nprivileged=yes\n%sargs=none\nsettings=/opt/games/control_panel --game-settings\n",
+             with_icon ? "icon=" : "");
+    if (with_icon) snprintf(t, sizeof t, "name=Some Game\nexec=/bin/sh\nprivileged=yes\nicon=%s/%s.ppm\nargs=none\nsettings=/opt/games/control_panel --game-settings\n",
+                            cellar, id);
     put(p, t);
 }
 
@@ -76,6 +76,7 @@ static int load_tiles(TileSet *s, const char *dir) {
 }
 
 int main(void) {
+    tile_set_folder_helper = "/bin/sh";   /* the helper path does not exist on the host; any runnable file stands in */
     snprintf(root, sizeof root, "/tmp/shortcut_test_%d", (int)getpid());
     snprintf(home, sizeof home, "%s/home", root);
     snprintf(cellar, sizeof cellar, "%s/cellar", root);
@@ -110,6 +111,15 @@ int main(void) {
     fresh();
     wine_tile("w-abc", true);
     wine_tile("w-noicon", false);
+    {   /* a source another account wrote: plain tile naming a program is refused */
+        AppManifest bad = {0};
+        snprintf(bad.name, sizeof bad.name, "X");
+        snprintf(bad.exec_path, sizeof bad.exec_path, "/bin/ls");
+        char bs[64];
+        CHECK(shortcut_write_wine(home, &bad, cellar, "w-bad", bs, sizeof bs) != 0);
+        bad.privileged = true;
+        CHECK(shortcut_write_wine(home, &bad, cellar, "w-bad", bs, sizeof bs) != 0);
+    }
     char src[700];
     snprintf(src, sizeof src, "%s/w-abc.app", cellar);
     AppManifest wm;
@@ -182,7 +192,7 @@ int main(void) {
     unlink(rom);                                                 /* the USB stick is out */
     CHECK(load_tiles(&s, home) == 1);
     tile_set_free(&s);
-    snprintf(p, sizeof p, "%s/w-abc.sh", cellar);                /* the game is uninstalled */
+    snprintf(p, sizeof p, "%s/w-abc.app", cellar);                /* the game is uninstalled */
     unlink(p);
     CHECK(load_tiles(&s, home) == 0);
     tile_set_free(&s);

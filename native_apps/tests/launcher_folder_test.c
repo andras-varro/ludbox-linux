@@ -81,6 +81,7 @@ static void write_list(const char *text)
 
 int main(void)
 {
+    tile_set_folder_wrappers[0] = "/bin/sh";   /* the manifests below name /bin/sh: a stand-in for the fixed wrapper */
     if (!mkdtemp(dir)) {
         printf("FAIL no temporary directory\n");
         return 1;
