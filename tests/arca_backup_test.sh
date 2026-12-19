@@ -575,6 +575,40 @@ for k in wifi screen_mirror screen_mirror_control remote_tap ssh_mode ssh_root_l
   n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "$k")" = system ] || wrong=$((wrong + 1))
 done
 check "the key table matches config.c (keys checked: more than 40)" "0 yes" "$wrong $([ "$n" -gt 40 ] && echo yes || echo "no ($n)")"
+# the system part inside another account's home (the wine account's bottles) is written as that account, never as root
+mkunit "$W/u7" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/u7/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/u7/opt/arca/backup.d/"
+mkdir -p "$W/u7/home/wine/bottles/b1"
+cat > "$W/su" <<'SUSTUB'
+#!/bin/sh
+# stand-in for "su -s /bin/sh <user> -c <cmd> <args>": logs the user, runs the command with the current rights
+echo "$3" >> "$SU_LOG"
+shift 4
+cmd=$1; shift
+exec sh -c "$cmd" "$@"
+SUSTUB
+chmod +x "$W/su"
+rm -rf "$W/st7"; mkdir -p "$W/st7/home/wine/bottles/b1"; echo reg > "$W/st7/home/wine/bottles/b1/system.reg"
+(cd "$W/st7" && tar -cf "$W/s7.tar" home)
+: > "$W/su.log"
+st7=$(SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/s7.tar" 2>&1 | head -n 1)
+check "stream: a bottle member lands, written through the account's own su" "wine reg" "$(cat "$W/su.log") $(cat "$W/u7/home/wine/bottles/b1/system.reg" 2>/dev/null)"
+check "stream: the restore of a bottle did not fail" "system-done" "$st7"
+mkdir -p "$W/u7/home/wine/bottles/b2"; ln -s "$W/u7/etc" "$W/u7/home/wine/bottles/b2/system.reg"
+rm -rf "$W/st7"; mkdir -p "$W/st7/home/wine/bottles/b2"; echo evil > "$W/st7/home/wine/bottles/b2/system.reg"
+(cd "$W/st7" && tar -cf "$W/s7.tar" home)
+check "stream: a link at the target of a bottle member is refused" "error cannot write home/wine/bottles/b2/system.reg" "$(SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/s7.tar" 2>&1 | head -n 1)"
+: > "$W/su.log"
+SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream hostname < "$(sysstream "$W/u1" etc/hostname)" > /dev/null 2>&1
+check "stream: control, a member outside every home does not use su" "0" "$(wc -l < "$W/su.log" | tr -d ' ')"
+# ownership of imported files never follows a link (own_tree), and no chown -R is left
+awk '/^own_tree\(\) \{/,/^}/' "$ENGINE" > "$W/own_fn.sh"
+mkdir -p "$W/chs" "$W/own/t" "$W/outside"; : > "$W/own/t/f"; : > "$W/outside/victim"; ln -s "$W/outside" "$W/own/t/lnk"
+printf '#!/bin/sh\necho "$*" >> "%s/chs.log"\n' "$W" > "$W/chs/chown"; chmod +x "$W/chs/chown"; : > "$W/chs.log"
+(PATH="$W/chs:$PATH"; . "$W/own_fn.sh"; own_tree 1000:1000 "$W/own/t")
+check "own_tree: chown -h on the files, the link and its target are not touched" "-h 1000:1000 $W/own/t $W/own/t/f" "$(cat "$W/chs.log" | tr '\n' ' ' | sed 's/ $//')"
+check "no chown -R is left in the engine" "0" "$(grep -c 'chown -R' "$ENGINE")"
 rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
 }

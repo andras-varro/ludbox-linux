@@ -76,6 +76,8 @@ fi
 # System writes go straight to the tree when this runs as root (or ARCA_BACKUP_DIRECT=1, for the host
 # test; =0 forces the user path there). A user cannot write them: import hands them back for the privilege helper.
 SYSMEMBER=tmp/ludbox-system.tar
+# su drops root for a write inside another account's home (restore-system-stream); the host test names a stand-in.
+SU=${ARCA_BACKUP_SU:-su}
 STAGE=""
 SYSSTAGED=""
 
@@ -159,6 +161,19 @@ expand_home() {
 # item_paths <id>: the item's paths= with the home expanded (relative to /)
 item_paths() {
   expand_home "$(getkey "$ITEMDIR/$1.item" paths)"
+}
+
+# home_owner <name relative to />: the account (passwd uid >= 1000) whose home holds the name, else nothing
+home_owner() {
+  awk -F: -v n="$1" '$3 >= 1000 && $6 ~ /^\/./ { h = substr($6, 2); if (n == h || index(n, h "/") == 1) { print $1; exit } }' "$ROOT/etc/passwd" 2> /dev/null
+}
+
+# own_tree <uid:gid> <path>: give the restored files to the user without following a link: chown -h on every
+# entry find lists (find does not follow links, links themselves are skipped). A directory swapped for a link
+# between find and chown is still a race of the root-only import (no helper verb runs it); the import path
+# proper writes as the user.
+own_tree() {
+  find "$2" ! -type l -exec chown -h "$1" {} + 2> /dev/null
 }
 
 # under_home <name>: true when the name is the home or lies in it, i.e. belongs to the user part
@@ -917,7 +932,7 @@ cmd_import() {
       own=$(stat -c %u:%g "$ROOT/$HOMEREL" 2> /dev/null)
       if [ -n "$own" ] && [ "$own" != 0:0 ]; then
         sort -u "$TMP/sel.ut" | while IFS= read -r ct; do
-          [ -e "$ROOT/$ct" ] && chown -R "$own" "$ROOT/$ct" 2> /dev/null
+          [ -e "$ROOT/$ct" ] && own_tree "$own" "$ROOT/$ct"
         done
       fi
     fi
@@ -929,7 +944,7 @@ cmd_import() {
     cp "$TMP/$old" "$ROOT/$HOMEREL/$new" || die "cannot write $HOMEREL/$new"
     if [ "$(id -u)" = 0 ]; then
       own=$(stat -c %u:%g "$ROOT/$HOMEREL" 2> /dev/null)
-      [ -n "$own" ] && [ "$own" != 0:0 ] && chown -R "$own" "$ROOT/$HOMEREL/${new%%/*}" 2> /dev/null
+      [ -n "$own" ] && [ "$own" != 0:0 ] && own_tree "$own" "$ROOT/$HOMEREL/${new%%/*}"
     fi
   done < "$TMP/moves"
   if [ -s "$TMP/sel.s" ]; then
@@ -1038,6 +1053,25 @@ cmd_restore_system_stream() {
   (cd "$TMP/x" && find . -type f | sed 's,^\./,,') > "$TMP/files"
   while IFS= read -r n; do
     case "$n" in tmp/ludbox-line-*) continue ;; esac
+    # A member inside another account's home (any passwd entry with uid >= 1000, e.g. the wine account's bottles)
+    # is written AS that account: root must not open, create or rename anything in a tree the account can change
+    # (a link swapped in after a check would be followed with root's rights). The account's own rights bound
+    # what a swap can reach, and the files come out owned by it.
+    ou=$(home_owner "$n")
+    if [ -n "$ou" ]; then
+      mode=$(stat -c %a "$TMP/x/$n")
+      mode=${mode#"${mode%???}"}
+      # shellcheck disable=SC2016
+      $SU -s /bin/sh "$ou" -c '
+        d=$1; mode=$2
+        [ -L "$d" ] && exit 1
+        mkdir -p "${d%/*}" || exit 1
+        [ -f "$d" ] && mode=$(stat -c %a "$d")
+        rm -f "$d.new"
+        cat > "$d.new" && chmod "$mode" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
+      ' _ "$ROOT/$n" "$mode" < "$TMP/x/$n" 2> /dev/null || die "cannot write $n"
+      continue
+    fi
     d="$ROOT/$n"
     # No link anywhere on the way to the target, and none as the target itself.
     chk=$ROOT
