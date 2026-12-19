@@ -606,8 +606,9 @@ check "stream: control, a member outside every home does not use su" "0" "$(wc -
 awk '/^own_tree\(\) \{/,/^}/' "$ENGINE" > "$W/own_fn.sh"
 mkdir -p "$W/chs" "$W/own/t" "$W/outside"; : > "$W/own/t/f"; : > "$W/outside/victim"; ln -s "$W/outside" "$W/own/t/lnk"
 printf '#!/bin/sh\necho "$*" >> "%s/chs.log"\n' "$W" > "$W/chs/chown"; chmod +x "$W/chs/chown"; : > "$W/chs.log"
+# shellcheck disable=SC1090  # the function is cut out of the engine into a scratch file
 (PATH="$W/chs:$PATH"; . "$W/own_fn.sh"; own_tree 1000:1000 "$W/own/t")
-check "own_tree: chown -h on the files, the link and its target are not touched" "-h 1000:1000 $W/own/t $W/own/t/f" "$(cat "$W/chs.log" | tr '\n' ' ' | sed 's/ $//')"
+check "own_tree: chown -h on the files, the link and its target are not touched" "-h 1000:1000 $W/own/t $W/own/t/f" "$(tr '\n' ' ' < "$W/chs.log" | sed 's/ $//')"
 check "no chown -R is left in the engine" "0" "$(grep -c 'chown -R' "$ENGINE")"
 rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
