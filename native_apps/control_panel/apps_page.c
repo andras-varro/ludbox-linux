@@ -58,7 +58,7 @@ static bool cp_mode;                     /* CONTROL PANEL SETTINGS: the rows are
 
 /* The list file in force, and a directory for it that exists before any save (CP_TILES_DIR is ours). */
 static const char *list_path(void) { return cp_mode ? CP_TILES_LIST : grid_list ? grid_list : hidden_apps_default_path(); }
-static void ensure_dir(void) { if (cp_mode) (void)mkdir(CP_TILES_DIR, 0755); }
+static void ensure_dir(void) { if (cp_mode) (void)arca_mkdirs(CP_TILES_DIR); }
 
 void cp_apps_set_grid(const char *dir, const char *list) {
     grid_dir = dir;

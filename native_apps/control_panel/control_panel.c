@@ -599,7 +599,7 @@ static void home_menu_pick(Config *cfg, int choice) {
         set_view(g_state, home_pages[home_vis[menu_tile]]);
         break;
     case TILE_ACT_HIDE:
-        mkdir(CP_TILES_DIR, 0755);
+        arca_mkdirs(CP_TILES_DIR);
         if (tile_set_hide(&home_ts, tile_set_visible_at(&home_ts, menu_tile), true) != 0)
             fprintf(stderr, "control_panel: could not write %s\n", CP_TILES_LIST);
         home_recompose(g_state);
@@ -640,7 +640,7 @@ static bool home_open_menu(int v) {
 static void home_end_move(void) {
     move_tile = -1;
     if (g_state) g_state->page_dirty = true;   /* repaint: the move frame goes */
-    mkdir(CP_TILES_DIR, 0755);
+    arca_mkdirs(CP_TILES_DIR);
     if (tile_set_save_order(&home_ts) != 0) fprintf(stderr, "control_panel: could not write the order list\n");
 }
 
