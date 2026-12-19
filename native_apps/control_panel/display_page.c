@@ -338,7 +338,7 @@ static void rotation_persist(Config *mem) {
         ok = false;
     if (!ok) {
         fprintf(stderr, "control_panel: rotation save failed\n");
-        cp_status("ROTATION SAVE FAILED - RUN AS ROOT", false);
+        cp_status("ROTATION SAVE FAILED - SEE LOG", false);
     }
 }
 
