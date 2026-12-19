@@ -14,7 +14,16 @@
 # folder). The copy is made beside the target under a hidden name and renamed when complete, so an
 # interrupted copy never becomes a tile. A target that exists already gets a free name (-2, -3, ...).
 LAB="${WINLAB:-/home/root/winlab}"
-DRIVE_C=$LAB/root/root/.wine/drive_c
+# The wine account's home: its bottle is its own, so the copy below runs as that account and the tiles it
+# makes are its files. The same path is bound into the chroot.
+if [ -z "${WINE_HOME:-}" ]; then
+    # shellcheck source=/dev/null
+    . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+    WINE_HOME=$ARCA_WINE_HOME
+fi
+[ -n "$WINE_HOME" ] || { echo "winadd: no wine home" >&2; exit 1; }
+DRIVE_C=$WINE_HOME/.wine/drive_c
+ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
 # Kept free on C: beyond the copy: the bottle's registry and the program's own first writes.
 SPARE_KB=20480
 
@@ -58,7 +67,7 @@ src_dir=$(real_dir "$(dirname "$exe")") || die "cannot read the folder of $exe"
 base=$(basename "$exe")
 [ -n "$name" ] || name=$(printf '%s' "$base" | sed 's/\.[eE][xX][eE]$//')
 
-# On C: already: the chroot sees C: as /root/.wine/drive_c.
+# On C: already.
 on_c=false
 case $src_dir/ in
 "$dc"/*) on_c=true ;;
@@ -81,6 +90,11 @@ if [ "$cmd" = size ]; then
 fi
 
 # The chroot path of the program; quoted for the chroot's shell like play.sh does.
+# as_wine <command>: a command line as the wine account (the helper drops the privileges first), no chroot.
+as_wine() {
+    "$ARCA_PRIV" wine-exec / "$1"
+}
+
 q() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
@@ -105,33 +119,33 @@ else
         n=$((n + 1))
     done
     tmp=$dc/.arca-add-$$
-    rm -rf "$tmp"
+    as_wine "rm -rf $(q "$tmp")"
     if $file_only; then
-        mkdir -p "$tmp" || die "cannot write to C:"
-        cp "$exe" "$tmp/" &
+        as_wine "mkdir -p $(q "$tmp")" || die "cannot write to C:"
+        as_wine "cp $(q "$exe") $(q "$tmp/")" &
     else
-        cp -R "$src_dir" "$tmp" &
+        as_wine "cp -R $(q "$src_dir") $(q "$tmp")" &
     fi
     cpid=$!
-    trap 'kill $cpid 2>/dev/null; rm -rf "$tmp"; exit 130' INT TERM HUP
+    trap 'kill $cpid 2>/dev/null; as_wine "rm -rf $(q "$tmp")"; exit 130' INT TERM HUP
     while kill -0 "$cpid" 2>/dev/null; do
         echo "progress $(du -sk "$tmp" 2>/dev/null | cut -f1) $need"
         sleep 1
     done
     if ! wait "$cpid"; then
-        rm -rf "$tmp"
+        as_wine "rm -rf $(q "$tmp")"
         die "the copy failed (is the stick still in?)"
     fi
     trap - INT TERM HUP
     echo "progress $need $need"
-    mv "$tmp" "$dest" || {
-        rm -rf "$tmp"
+    as_wine "mv $(q "$tmp") $(q "$dest")" || {
+        as_wine "rm -rf $(q "$tmp")"
         die "cannot rename the copy to $dest"
     }
     target=$dest/$base
 fi
 
 rel=${target#"$dc"/}
-"$LAB/run.sh" "winentries add $(q "/root/.wine/drive_c/$rel") $(q "$name")" >&2 ||
+"$LAB/run.sh" "winentries add $(q "$WINE_HOME/.wine/drive_c/$rel") $(q "$name")" >&2 ||
     die "winentries could not add $rel"
 echo "added $name"

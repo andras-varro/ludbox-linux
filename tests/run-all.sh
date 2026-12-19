@@ -135,6 +135,7 @@ SUITE_ROWS=(
     "bt_watch_test.sh|deploy"
     "fb565_to_png_test.sh|deploy"
     "winadd_test.sh|deploy"
+    "winentries_shape_test.sh|deploy"
     "doc_check.sh|docs"
 )
 

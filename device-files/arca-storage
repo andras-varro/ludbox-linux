@@ -162,10 +162,19 @@ probe_fstype() {
 # probe_fstype says "ext" for ext2/3/4 alike; the ext4 driver mounts all three.
 # nosuid,nodev: nothing on a stick may carry a setuid bit or act as a device node. noexec is left
 # off on purpose: programs on a stick are runnable.
+# Sticks are owned by the default user and its media group, group-writable (0775), so the wine account (also in
+# media) can use them: the numbers come from the passwd and group files, never typed here.
+stick_owner() {
+  # shellcheck source=/dev/null
+  . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+  _u=$(id -u "$ARCA_USER" 2>/dev/null) && _g=$(awk -F: -v g="$ARCA_MEDIA_GROUP" '$1 == g { print $3; exit }' "${ARCA_ROOT:-}/etc/group") || return 0
+  [ -n "$_g" ] && printf ",uid=%s,gid=%s,umask=0002" "$_u" "$_g"
+}
+
 mount_spec() {
   case $1 in
-    vfat) echo "vfat noatime,utf8,shortname=mixed,flush,nosuid,nodev" ;;
-    exfat) echo "exfat noatime,nosuid,nodev" ;;
+    vfat) echo "vfat noatime,utf8,shortname=mixed,flush,nosuid,nodev$(stick_owner)" ;;
+    exfat) echo "exfat noatime,nosuid,nodev$(stick_owner)" ;;
     ext) echo "ext4 noatime,nosuid,nodev" ;;
     *) return 1 ;;
   esac

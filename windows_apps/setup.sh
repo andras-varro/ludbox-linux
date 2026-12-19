@@ -27,29 +27,46 @@ if [ ! -e "$R/etc/debian_version" ] || [ -e "$R/debootstrap" ]; then
     gunzip -c "$TGZ" | tar -x -C "$R"
     cp "$HERE/run.sh" "$WINLAB/run.sh"
     chmod 755 "$WINLAB/run.sh"
-    "$WINLAB/run.sh" "/debootstrap/debootstrap --second-stage"
+    "$WINLAB/run.sh" --root "/debootstrap/debootstrap --second-stage"
 fi
 cp "$HERE/run.sh" "$WINLAB/run.sh"
 chmod 755 "$WINLAB/run.sh"
-for f in play.sh win.sh folder.sh winadd.sh; do
+for f in play.sh win.sh folder.sh winadd.sh launch.sh; do
     cp "$HERE/$f" "$WINLAB/$f"
     chmod 755 "$WINLAB/$f"
 done
-mkdir -p /home/root/data/windows
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
+# The installer folder is the default user's, shared with the wine account through the media group; the
+# wine home holds the bottles, the tiles folder (the Control Panel writes it too) and the prefix link.
+mkdir -p "$ARCA_HOME/data/windows" "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/bottles/Default/added" \
+    "$WINE_HOME/bottles/Default/desktop-held" "$WINE_HOME/apps"
+chown "$ARCA_USER:$ARCA_MEDIA_GROUP" "$ARCA_HOME/data" "$ARCA_HOME/data/windows"
+chmod 2775 "$ARCA_HOME/data/windows"
+chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME"
+chown "$ARCA_WINE_USER:$ARCA_MEDIA_GROUP" "$WINE_HOME/apps"
+chmod 2775 "$WINE_HOME/apps"
+ln -sfn "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/.wine"
+ln -sfn "$WINE_HOME/bottles/Default/added" "$WINE_HOME/added"
+ln -sfn "$WINE_HOME/bottles/Default/desktop-held" "$WINE_HOME/desktop-held"
 cat /etc/resolv.conf > "$R/etc/resolv.conf"
 cat /etc/hosts > "$R/etc/hosts"
-mkdir -p "$R/root/winlab-src" "$R/ludbox"
+mkdir -p "$R/root/winlab-src" "$R/ludbox/apps"
 echo "$WINLAB" > "$R/ludbox/host-lab"
 for f in chroot-setup.sh pins.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch box86-fault-read-write.patch box86-neon-memcpy.patch box86-d3dadapter9-window-info.patch box86-perfmap.patch virtualgl-async-readback.patch wine-ddraw-popup-windows.patch wine-d2d1-glyph-clip.patch wine-d2d1-geometry.patch wine-d2d1-mesh.patch get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-fbdev.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c wincue.c; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
-"$WINLAB/run.sh" "bash /root/winlab-src/chroot-setup.sh"
+"$WINLAB/run.sh" --root "bash /root/winlab-src/chroot-setup.sh"
+# The prefix is made as the wine account, never as root.
+"$WINLAB/run.sh" "WINEDLLOVERRIDES=mscoree,mshtml= wine wineboot -i"
+"$WINLAB/run.sh" "wine reg import 'Z:\\root\\winlab-src\\prefix.reg'"
+"$WINLAB/run.sh" "wineserver -w"
 "$WINLAB/run.sh" winentries
 cat > /opt/arca/apps/windows_games.app <<EOF
 name=Wine Cellar
-exec=$WINLAB/folder.sh
+exec=/opt/games/arca_priv
 icon=$R/ludbox/windows_games.ppm
-args=fb,touch
-privileged=yes
+args=wine-launch folder fb touch
 EOF
 echo "setup.sh: lab ready in $WINLAB"

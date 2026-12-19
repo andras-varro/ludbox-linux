@@ -20,10 +20,10 @@
 #   wincd discs                 the session's discs, one Unix path per line
 set -u
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-DOS=/root/.wine/dosdevices
+DOS=$HOME/.wine/dosdevices
 MNT=/mnt/cd
 STATE=/tmp/wincd
-CACHE=/home/root/data/winecellar/cdcache
+CACHE=$HOME/cdcache
 LETTERS='i j k l'
 
 die() {

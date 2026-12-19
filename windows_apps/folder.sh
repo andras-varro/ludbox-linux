@@ -5,9 +5,11 @@
 # directory (default /home/root/winlab).
 # Usage: folder.sh <framebuffer> <touch device>
 LAB="${WINLAB:-/home/root/winlab}"
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
 if [ $# -ne 2 ]; then
     echo "usage: folder.sh <framebuffer> <touch device>" >&2
     exit 2
 fi
 "$LAB/run.sh" winentries
-exec /opt/arca/app_launcher "$1" "$2" --folder "$LAB/root/ludbox/apps" "Wine Cellar"
+exec /opt/arca/app_launcher "$1" "$2" --folder "${WINE_HOME:-$ARCA_WINE_HOME}/apps" "Wine Cellar"

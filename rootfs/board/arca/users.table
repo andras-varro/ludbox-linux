@@ -8,4 +8,4 @@
 - -1 input -1 - - - - evdev nodes (udev gives them this group)
 - -1 render -1 - - - - DRM render nodes, the Pi's V3D (udev gives them this group; membership for wine is inferred, check on a unit)
 arca 1000 arca 1000 $6$arcaLudbox1$i513y7WS.zMVYdJ8ZZpVDshs3dcGssW710kzeepwjsOECrLH5PbecklJ0aL/bx7tZ42/x/kT2vl9/MVqXuVkx. /home/arca /bin/sh video,audio,input,arcapriv,media Ludbox user
-wine 1001 wine 1001 * - - video,audio,render,media Windows programs (no login)
+wine 1001 wine 1001 * /home/wine - video,audio,render,media Windows programs (no login)

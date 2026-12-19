@@ -93,10 +93,7 @@ if [ "$(cat /root/wine/pe-dlls.id 2>/dev/null)" != "$PE_ID" ]; then
 fi
 wine --version
 
-if [ ! -f /root/.wine/system.reg ]; then
-    # No Mono or Gecko prompt; the lab installs neither.
-    WINEDLLOVERRIDES="mscoree,mshtml=" wine wineboot -i
-fi
-wine reg import 'Z:\root\winlab-src\prefix.reg'
-wineserver -w
+# The wine account (not root) runs Wine, so it must reach the loader under /root/wine, and the prefix is
+# made by setup.sh as that account afterwards.
+chmod 755 /root
 echo "chroot-setup.sh: done"
