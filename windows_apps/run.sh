@@ -16,7 +16,6 @@ fi
 # shellcheck source=/dev/null
 . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
 WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
-D=$ARCA_HOME/data/windows
 if [ ! -x "$R/bin/sh" ]; then
     echo "run.sh: no chroot at $R" >&2
     exit 1
@@ -36,17 +35,54 @@ fi
 if [ -d /run/dbus ]; then
     grep -q " $R/run/dbus " /proc/mounts || { mkdir -p "$R/run/dbus" && mount --bind /run/dbus "$R/run/dbus"; }
 fi
-bind_once() {
-    # bind_once <source> <target>: the same path on the unit and in the chroot
-    grep -q " $2 " /proc/mounts || { mkdir -p "$2" && mount --bind "$1" "$2"; }
+# bind_owned <base> <name> <target> <user>: bind <base>/<name> onto <target>, but only a real directory that <user>
+# owns and that no link leads to (the user can rename it away and put a link in its place, and mount --bind follows
+# a link as root). The path is resolved with pwd -P and must equal the base's own resolution plus the name; the
+# bind is made on that resolved path, and afterwards the mounted directory must be the very inode checked. The
+# one race left is a swap between the check and the mount: it ends in the mounted inode differing, and the mount
+# is undone and refused, so a link is never left bound.
+bind_owned() {
+    bo_src=$1/$2
+    grep -q " $3 " /proc/mounts && return 0
+    [ -d "$bo_src" ] && [ ! -L "$bo_src" ] || return 1
+    bo_base=$(cd -P "$1" 2>/dev/null && pwd -P) || return 1
+    bo_real=$(cd -P "$bo_src" 2>/dev/null && pwd -P) || return 1
+    [ "$bo_real" = "$bo_base/$2" ] || { echo "run.sh: $bo_src is not where it should be, not mounted" >&2; return 1; }
+    [ "$(stat -c %u "$bo_real" 2>/dev/null)" = "$(id -u "$4" 2>/dev/null)" ] || { echo "run.sh: $bo_src is not owned by $4, not mounted" >&2; return 1; }
+    bo_ino=$(stat -c %d:%i "$bo_real" 2>/dev/null) || return 1
+    mkdir -p "$3" && mount --bind "$bo_real" "$3" || return 1
+    if [ "$(stat -L -c %d:%i "$3" 2>/dev/null)" != "$bo_ino" ]; then
+        umount "$3" 2>/dev/null
+        echo "run.sh: $bo_src changed while it was mounted, unmounted" >&2
+        return 1
+    fi
 }
-[ -d "$D" ] && bind_once "$D" "$R/mnt/d"
+# wsh <command>: a shell command as the wine account (setup.sh's --root mode has no helper yet and no Windows code: plain sh).
+wsh() {
+    if [ -n "$ROOTMODE" ]; then sh -c "$1"; else "$HELPER" wine-exec / "$1"; fi
+}
+# wine_read <file> <bytes>: at most <bytes> of a regular, non-link file, read AS the wine account (the helper drops
+# root first). A link, a FIFO or a missing file gives nothing and never blocks; root does not open the file.
+# The twin of wine_read in win.sh (they are installed apart, so each carries its own copy).
+wine_read() {
+    f=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    wsh "[ -f '$f' ] && [ ! -L '$f' ] && head -c $2 '$f'"
+}
+# wine_same <root file> <wine file>: true when the wine account's regular, non-link file holds the same bytes as
+# the root-owned one. The compare runs as the wine account, so root never opens the wine-side file.
+wine_same() {
+    a=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    b=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
+    wsh "[ -f '$b' ] && [ ! -L '$b' ] && cmp -s '$a' '$b'"
+}
+bind_owned "$ARCA_HOME" data/windows "$R/mnt/d" "$ARCA_USER"
 # The wine home is bound at its own absolute path (the bottles and the links .wine, added and desktop-held
 # resolve the same on the unit and in the chroot), and its apps folder, which the Control Panel writes too,
-# is /ludbox/apps. Nothing in either is ever executed by root.
+# is /ludbox/apps. Nothing in either is ever executed by root. The wine home is wine's to rename: both binds
+# are made through bind_owned.
 if [ -d "$WINE_HOME" ]; then
-    bind_once "$WINE_HOME" "$R$WINE_HOME"
-    [ -d "$WINE_HOME/apps" ] && bind_once "$WINE_HOME/apps" "$R/ludbox/apps"
+    bind_owned "$(dirname "$WINE_HOME")" "$(basename "$WINE_HOME")" "$R$WINE_HOME" "$ARCA_WINE_USER"
+    bind_owned "$WINE_HOME" apps "$R/ludbox/apps" "$ARCA_WINE_USER"
 fi
 # The USB sticks: /media recursively, slave propagation, so a stick mounted later shows up inside while
 # nothing mounted inside reaches the unit.
@@ -88,7 +124,7 @@ if [ -d "$P/drive_c" ]; then
     # recorded without the wait. The check runs before the import, which starts a server of its own.
     WAITARG="&& wineserver -w"
     if cat /proc/[0-9]*/comm 2>/dev/null | grep -qx wineserver; then WAITARG=""; fi
-    if [ -f "$REG" ] && ! cmp -s "$REG" "$P/.arca-prefix.reg"; then
+    if [ -f "$REG" ] && ! wine_same "$REG" "$P/.arca-prefix.reg"; then
         chroot_run "WINEDEBUG=-all wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' $WAITARG" \
             && as_w cp "$REG" "$P/.arca-prefix.reg"
     fi
@@ -99,11 +135,11 @@ if [ -d "$P/drive_c" ]; then
     OT=$R/usr/local/share/winlab
     S32=$P/drive_c/windows/system32
     if [ -f "$OT/winevdm.exe" ] && [ -d "$S32" ]; then
-        if ! cmp -s "$OT/winevdm.exe" "$S32/winevdm.exe"; then
+        if ! wine_same "$OT/winevdm.exe" "$S32/winevdm.exe"; then
             [ -e "$S32/winevdm.exe.wine" ] || [ ! -e "$S32/winevdm.exe" ] || as_w cp -p "$S32/winevdm.exe" "$S32/winevdm.exe.wine"
             as_w cp "$OT/winevdm.exe" "$S32/winevdm.exe"
         fi
-        if [ -d "$OT/otvdm-tree" ] && [ "$(cat "$OT/otvdm.id" 2>/dev/null)" != "$(cat "$P/.arca-otvdm.id" 2>/dev/null)" ]; then
+        if [ -d "$OT/otvdm-tree" ] && [ "$(cat "$OT/otvdm.id" 2>/dev/null)" != "$(wine_read "$P/.arca-otvdm.id" 64 2>/dev/null)" ]; then
             as_w rm -rf "$P/drive_c/otvdm"
             as_w cp -a "$OT/otvdm-tree" "$P/drive_c/otvdm" && as_w cp "$OT/otvdm.id" "$P/.arca-otvdm.id"
         fi
