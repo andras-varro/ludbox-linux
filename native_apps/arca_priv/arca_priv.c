@@ -23,6 +23,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -157,19 +158,29 @@ static int authenticate(const char *password) {
     struct stat st;
     mkdir(dir, 0700);
     if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_uid != 0 && geteuid() == 0)) return 2;
+    /* The counter file is locked from the read to the update, around the guess itself, so parallel helpers
+     * take their guesses one at a time.  The window is measured on CLOCK_BOOTTIME (the file is in /run, so a
+     * reboot clears it): `date -s` through the open time verb cannot move it.  An old-format or garbage file,
+     * or a stamp in the future, is no lock. */
+    int fd = open(failf, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0 || flock(fd, LOCK_EX) != 0) { if (fd >= 0) close(fd); return 2; }
     unsigned count = 0;
     long last = 0;
     char fb[64];
-    if (read_all(failf, fb, sizeof fb) > 0) sscanf(fb, "%u %ld", &count, &last);
-    long now = (long)time(NULL);
-    if (count >= 5 && now - last < 60) { fprintf(stderr, "arca_priv: locked, try later\n"); return 2; }
-    if (password && sha512crypt_verify(password, field)) { unlink(failf); return 0; }
+    ssize_t got = pread(fd, fb, sizeof fb - 1, 0);
+    if (got > 0) { fb[got] = '\0'; if (sscanf(fb, "%u %ld", &count, &last) != 2) count = 0; }
+    struct timespec ts = { 0, 0 };
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    long now = (long)ts.tv_sec;
+    if (count >= 5 && last <= now && now - last < 60) { fprintf(stderr, "arca_priv: locked, try later\n"); close(fd); return 2; }
+    if (password && sha512crypt_verify(password, field)) { if (ftruncate(fd, 0) != 0) { } close(fd); return 0; }
 #ifndef ARCA_PRIV_TESTING
-    sleep(2);   /* slow down guessing; a test build skips it */
+    sleep(2);   /* slow down guessing, lock still held; a test build skips it */
 #endif
     count = count >= 5 ? 1 : count + 1;
-    int fd = open(failf, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd >= 0) { int n = snprintf(fb, sizeof fb, "%u %ld\n", count, now); if (write(fd, fb, (size_t)n) < 0) { } close(fd); }
+    int n = snprintf(fb, sizeof fb, "%u %ld\n", count, now);
+    if (ftruncate(fd, 0) == 0 && pwrite(fd, fb, (size_t)n, 0) < 0) { }
+    close(fd);
     fprintf(stderr, "arca_priv: wrong password\n");
     return 2;
 }
@@ -246,7 +257,7 @@ static int users_passwd(const char *who, const char *lines, int nlines) {
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);
     if (fd < 0) return 3;
-    int ok = fchmod(fd, st.st_mode & 07777) == 0 && write(fd, nw, o) == (ssize_t)o && fsync(fd) == 0;
+    int ok = fchown(fd, st.st_uid, st.st_gid) == 0 && fchmod(fd, st.st_mode & 07777) == 0 && write(fd, nw, o) == (ssize_t)o && fsync(fd) == 0;
     close(fd);
     if (!ok || rename(tmp, path) != 0) { unlink(tmp); return 3; }
     char dir[300];
