@@ -159,7 +159,7 @@ t_keepopts() {
     has_opt "$o" noatime && { [ "$2" != vfat ] || { has_opt "$o" utf8 && has_opt "$o" flush; }; }
 }
 # NOSUID: the script with nosuid and nodev taken out of every option list (must FAIL the check)
-NOSUID="$TMP/nosuid"; sed -e 's/,nosuid,nodev"/"/' -e 's/,nosuid,nodev\(\$(stick_owner)\)"/\1"/' "$STORE" > "$NOSUID"
+NOSUID="$TMP/nosuid"; sed -e 's/,nosuid,nodev"/"/' -e 's/,nosuid,nodev\([$](stick_owner)\)"/\1"/' "$STORE" > "$NOSUID"
 for fs in vfat exfat ext; do
     check "$fs stick: mount gets nosuid and nodev, no noexec" t_nosuid "$STORE" "$fs"
     check "$fs stick: mount keeps its original options" t_keepopts "$STORE" "$fs"
