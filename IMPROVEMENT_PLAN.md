@@ -125,6 +125,16 @@ was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1
 pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
 **Done when** the state during a freeze is measured and its cause is filed or fixed.
 
+### B114. Wine Cellar: some 16-bit installers hang at "Detecting DirectX"; Age of Empires hangs at Start Game — open, measured 2026-12-18 (Pi 400)
+
+Age of Empires 1 Gold's 16-bit `AOESETUP.EXE` stopped at "Detecting DirectX" and went no further. Whether otvdm
+(`windows_apps/winevdm-shim.c`) ran it was not recorded. Workaround that works: unpack the CD's `GAME` folder with `7z` into
+`C:\Games\AoE` and set `HKLM` and `HKCU` `Software\Microsoft\Games\Age of Empires\1.00` (`CDPath`, `InstallationDirectory`) by
+hand. The game then reaches its main and Single Player menus, but Start Game hangs for over 4 minutes (cause not found), and the
+Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Next:** run the setup through otvdm with `WINEDEBUG=+file,+seh` and
+note the last DirectX probe it makes; take the same log during the Start Game hang.
+**Done when** the setup completes and a game starts, or each cause is written down in `windows_apps/README.md`.
+
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
 On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
