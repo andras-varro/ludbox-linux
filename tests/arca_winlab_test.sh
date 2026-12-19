@@ -189,6 +189,23 @@ for k in "fs.protected_hardlinks = 1" "fs.protected_symlinks = 1" "fs.protected_
 done
 control "F control: a made-up key is not in sysctl.conf" grep -qx "fs.protected_nothing = 1" "$REPO_DIR/device-files/sysctl.conf"
 
+
+# ---- G  legacy migration and the installer folder: nothing root does reaches into wine's or arca's tree
+WLC=$(sed '/^\[ \$# -ge 1 \] || die "usage: arca-winlab install/,$d' "$WL")
+code=$(printf '%s\n' "$WLC" | grep -v '^[[:space:]]*#')
+check "G the migration has no root mv of the old prefix" test -z "$(grep -E 'mv "\$OLD/root' "$WL" | grep -v '^[[:space:]]*#')"
+control "G control: a decoy root mv line is detected" test -z "$(printf '        mv "$OLD/root/root/.wine" "$b/prefix"\n' | grep -E 'mv "\$OLD/root')"
+check "G the migration goes through wfs migrate" grep -q 'wine_fs migrate "\$migrate" "\$OLD"' "$WL"
+check "G install runs no root mkdir of the installer folder" test -z "$(printf '%s\n' "$code" | grep -E '^\s*mkdir -p "\$DATA_DIR"')"
+GD="$TMP/g"; mkfix "$GD"; mkdir -p "$GD/old/root/root/.wine/drive_c" "$GD/old/root/ludbox/added" "$GD/old/root/ludbox/desktop-held" "$GD/home/wine/bottles/M"
+echo s > "$GD/old/root/root/.wine/system.reg"; echo a > "$GD/old/root/ludbox/added/f"
+ln -s "$GD/outside" "$GD/home/wine/bottles/M/prefix"; mkdir -p "$GD/outside"
+wl "$GD" 1001 wfs migrate M "$GD/old"
+check "G wfs migrate copies the prefix and the folders as wine, replacing a planted link" test -f "$GD/home/wine/bottles/M/prefix/system.reg" -a ! -L "$GD/home/wine/bottles/M/prefix" -a -f "$GD/home/wine/bottles/M/added/f" -a ! -e "$GD/outside/system.reg"
+check "G the old tree is left whole (safe_rm deletes it later)" test -f "$GD/old/root/root/.wine/system.reg"
+printf '#!/bin/sh\necho "$3" >> "%s/su.log"\nshift 4\nc=$1; shift\nexec sh -c "$c" "$@"\n' "$GD" > "$GD/su"; chmod +x "$GD/su"
+( ARCA_USER_SH="$GD/user.sh" ARCA_WINLAB_SU="$GD/su" ARCA_WINLAB_UID=0 sh -c ". \"$TMP/lib.sh\"; DATA_DIR=\"$GD/arcahome/data/windows\"; mk_data_dir" ) > "$GD/out2" 2>&1
+check "G mk_data_dir makes the folder through su as the default user" test -d "$GD/arcahome/data/windows" -a "$(sed -n 1p "$GD/su.log")" = "$(cd "$GD" && . ./user.sh; echo "$ARCA_USER")"
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

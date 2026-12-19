@@ -48,6 +48,7 @@ BOTTLES=$CELLAR/bottles
 TEMPLATE=$CELLAR/prefix-template
 HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
 SELF=${ARCA_WINLAB_SELF:-/usr/sbin/arca-winlab}
+SU=${ARCA_WINLAB_SU:-su}
 TILE=/opt/arca/apps/windows_games.app
 FOLDER_SH_DIR=/opt/arca
 ICON_DIR=/opt/arca/icons
@@ -163,6 +164,13 @@ need_root() {
 # sq <word>: the word as one single-quoted shell word.
 sq() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# mk_data_dir: the installer folder, made AS the default user (its home holds a "data" the user can turn into a link,
+# and root's mkdir -p would then create a folder wherever that points).
+mk_data_dir() {
+    # shellcheck disable=SC2016  # the user's shell expands $0
+    $SU -s /bin/sh "$ARCA_USER" -c 'mkdir -p "$0"' "$DATA_DIR"
 }
 
 # as_wine <bottle args...>: run "arca-winlab bottle <args>" as the wine account. A root caller goes through
@@ -350,6 +358,20 @@ wfs() {
         valid_name "${1-}" || die "bad bottle name"
         mkdir -p "$BOTTLES/$1"
         ;;
+    migrate)
+        # <name> <old lab>: the old lab's wine-owned prefix and folders, copied (cp -a keeps links as links) into the
+        # bottle. Root cannot rename them out (it must not touch wine's tree), and wine cannot rename out of the
+        # root-owned old chroot, so the copy is wine's; the old tree is deleted whole afterwards.
+        valid_name "${1-}" || die "bad bottle name"
+        b=$BOTTLES/$1
+        old=${2:?migrate needs the old lab}
+        for pair in ".wine:prefix" "../ludbox/added:added" "../ludbox/desktop-held:desktop-held"; do
+            s=$old/root/root/${pair%%:*}
+            { [ -d "$s" ] && [ ! -L "$s" ]; } || { [ "${pair%%:*}" = .wine ] && die "no old prefix at $s"; continue; }
+            rm -rf "${b:?}/${pair#*:}"
+            cp -a "$s" "$b/${pair#*:}" || die "cannot copy $s"
+        done
+        ;;
     bottle-dirs)
         valid_name "${1-}" || die "bad bottle name"
         mkdir -p "$BOTTLES/$1/added" "$BOTTLES/$1/desktop-held"
@@ -487,7 +509,8 @@ cmd_install() {
         cp "$R$SHARE/unit/$f" "$NEW/$f"
         chmod 755 "$NEW/$f"
     done
-    mkdir -p "$DATA_DIR" "$R/ludbox"
+    mk_data_dir || die "cannot make $DATA_DIR"
+    mkdir -p "$R/ludbox"
     wine_fs bottles-dir
     cat /etc/resolv.conf > "$R/etc/resolv.conf"
     cat /etc/hosts > "$R/etc/hosts"
@@ -541,17 +564,10 @@ cmd_install() {
     ok=1
     if [ -n "$migrate" ]; then
         say "moving the prefix of the old lab into the bottle $migrate"
-        b=$BOTTLES/$migrate
-        # The old prefix was made by Wine as the wine account (run.sh drops to it), so it is wine's already and
-        # nothing is chowned. Root only renames it, and only into folders wine just made and that are no links.
+        # The old prefix is wine's and the bottle folders are wine's: root renames or opens nothing there. Wine copies
+        # the prefix in (wfs migrate); the old tree, still whole, is deleted by safe_rm below.
         wine_fs mkbottle "$migrate"
-        { [ ! -L "$BOTTLES" ] && [ ! -L "$b" ]; } || die "$b is a link; not moving the old prefix into it"
-        mv "$OLD/root/root/.wine" "$b/prefix"
-        for d in added desktop-held; do
-            if [ -d "$OLD/root/ludbox/$d" ] && [ ! -L "$OLD/root/ludbox/$d" ]; then
-                mv "$OLD/root/ludbox/$d" "$b/$d"
-            fi
-        done
+        wine_fs migrate "$migrate" "$OLD" || die "could not move the old prefix into the bottle $migrate"
         wine_fs bottle-dirs "$migrate"
     fi
     set_active "$act"
