@@ -17,7 +17,14 @@
 #define PRIV_STREAM_CAP (64L * 1024 * 1024)   /* restore-system: the relayed archive stream, more is refused */
 #define PRIV_CALIB_CAP 4096   /* calib-save: the whole body, more is refused */
 
-typedef enum { PRIV_OPEN = 0, PRIV_ADMIN, PRIV_DEBUG, PRIV_LAUNCH_CLASS } PrivClass;
+/* The Wine account of the default user.  Per-user Wine accounts later follow a name pattern; this is the
+ * default user's.  uid, gid, home and groups come from the passwd and group files. */
+#define ARCA_WINE_USER "wine"
+/* The Wine Cellar lab: root-owned system code, the chroot tree at <lab>/root, the one launch entry. */
+#define ARCA_WINE_LAB "/home/root/winlab"
+#define PRIV_WINE_CMD_LEN 4096   /* wine-exec: the one command string may be longer than an ordinary word */
+
+typedef enum { PRIV_OPEN = 0, PRIV_ADMIN, PRIV_DEBUG, PRIV_LAUNCH_CLASS, PRIV_ROOT_ONLY } PrivClass;
 
 typedef enum {
     PRIV_REFUSE = 0,       /* unknown verb, wrong arity or a word that failed validation */
@@ -45,6 +52,9 @@ typedef enum {
     PRIV_MIRROR_PASSWORD,  /* stdin = the password, one line, at most 64 characters */
     PRIV_USERS_STATUS,     /* prints one line: root, user, admin mode and first-boot state; no hashes */
     PRIV_CALIB_SAVE,       /* stdin = /etc/touch_calibration.conf (at most PRIV_CALIB_CAP, line 1 numeric); the old file is kept as .bakN */
+    PRIV_WINE_EXEC,        /* root callers only: a[0]=rootdir, a[1]=command; drop to the Wine account, chroot, sh -c */
+    PRIV_WINE_BOTTLE,      /* argv = arca-winlab bottle <op> ...; run as the Wine account, no chroot */
+    PRIV_WINE_ADD,         /* argv = <lab>/winadd.sh size|add [--file-only] <exe> [<name>], as root; a[0]=exe, realpath-checked */
     PRIV_UPDATE_NOTICE_ACK /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
 } PrivKind;
 
@@ -70,5 +80,9 @@ int priv_from_ok(const char *s);
 int priv_wpa_cmd_ok(const char *cmd);
 /* A value for a system config key: 1 when key is whitelisted and value matches its pattern. */
 int priv_setting_ok(const char *key, const char *value);
+/* wine-add: an absolute .exe path, no "." or ".." component, no control character; the helper realpath-checks it. */
+int priv_wine_exe_ok(const char *s);
+/* wine-add: a program name, 1..64 printable characters, no "/", not starting with "-" or ".". */
+int priv_wine_name_ok(const char *s);
 
 #endif

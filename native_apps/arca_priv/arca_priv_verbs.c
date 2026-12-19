@@ -4,10 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
-/* The Wine Cellar's generated entries are matched by rule inside one root-owned directory. */
-#define WINE_APPS_DIR "/home/root/winlab/root/ludbox/apps"
-static const char *const WINE_FIXED[] = { "install", "uninstall", "files" };
+/* wine-launch stems: w-<id> or one of these; all go to the one root-owned entry script <lab>/launch.sh. */
+static const char *const WINE_FIXED[] = { "install", "uninstall", "files", "folder", "add" };
 
 #define IS_ALNUM(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9'))
 
@@ -39,6 +39,24 @@ int priv_from_ok(const char *s) {
         while (IS_ALNUM(*p) || *p == '.' || *p == '_' || *p == '-') p++;
         if (p == c || (p - c == 1 && c[0] == '.') || (p - c == 2 && c[0] == '.' && c[1] == '.')) return 0;
     }
+    return 1;
+}
+
+int priv_wine_exe_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 6 || n > 280 || s[0] != '/' || strcasecmp(s + n - 4, ".exe") != 0) return 0;
+    for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f) return 0;
+    for (const char *c = s; c; c = strchr(c + 1, '/')) {   /* each component: not empty, ".", ".." */
+        size_t l = strcspn(c + 1, "/");
+        if (l == 0 || (l == 1 && c[1] == '.') || (l == 2 && c[1] == '.' && c[2] == '.')) return 0;
+    }
+    return 1;
+}
+
+int priv_wine_name_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 1 || n > 64 || s[0] == '-' || s[0] == '.') return 0;
+    for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f || s[i] == '/') return 0;
     return 1;
 }
 
@@ -180,7 +198,8 @@ static int plan_apply(int argc, char *const argv[], PrivPlan *out) {
 int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     memset(out, 0, sizeof *out);
     if (argc < 2 || argc > 16 || !argv || !argv[1]) return refuse(out);
-    for (int i = 1; i < argc; i++) if (!argv[i] || strlen(argv[i]) > 300) return refuse(out);
+    int wexec = strcmp(argv[1], "wine-exec") == 0;
+    for (int i = 1; i < argc; i++) if (!argv[i] || strlen(argv[i]) > (wexec && i == 3 ? PRIV_WINE_CMD_LEN : 300)) return refuse(out);
     const char *verb = argv[1];
 
     for (size_t i = 0; i < sizeof EXECS / sizeof EXECS[0]; i++) {
@@ -215,9 +234,34 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         int wine = strncmp(argv[2], "w-", 2) == 0 && argv[2][2] != '\0';
         for (size_t i = 0; !wine && i < sizeof WINE_FIXED / sizeof *WINE_FIXED; i++) wine = strcmp(argv[2], WINE_FIXED[i]) == 0;
         char p[PRIV_PATH_LEN];
-        if (!wine || snprintf(p, sizeof p, "%s/%s.sh", WINE_APPS_DIR, argv[2]) >= (int)sizeof p) return refuse(out);
-        if (set_exec(out, PRIV_LAUNCH_CLASS, p, NULL, NULL) != 0) return -1;
+        if (!wine || snprintf(p, sizeof p, "%s/launch.sh", ARCA_WINE_LAB) >= (int)sizeof p) return refuse(out);
+        if (set_exec(out, PRIV_LAUNCH_CLASS, p, argv[2], NULL) != 0) return -1;
         out->kind = PRIV_LAUNCH;
+        return 0;
+    }
+    if (strcmp(verb, "wine-exec") == 0) {   /* <rootdir> <command>: the helper checks the caller is root and the dir */
+        if (argc != 4 || argv[2][0] != '/' || strstr(argv[2], "/..") || !argv[3][0]) return refuse(out);
+        out->kind = PRIV_WINE_EXEC; out->cls = PRIV_ROOT_ONLY; out->a[0] = argv[2]; out->a[1] = argv[3];
+        return 0;
+    }
+    if (strcmp(verb, "wine-bottle") == 0) {   /* list | switch|new|delete <name> | copy <from> <name> | import </media/usbN/..> <name> */
+        const char *op = argc >= 3 ? argv[2] : "";
+        int ok = (strcmp(op, "list") == 0 && argc == 3)
+              || ((strcmp(op, "switch") == 0 || strcmp(op, "new") == 0 || strcmp(op, "delete") == 0) && argc == 4 && priv_stem_ok(argv[3]))
+              || (strcmp(op, "copy") == 0 && argc == 5 && priv_stem_ok(argv[3]) && priv_stem_ok(argv[4]))
+              || (strcmp(op, "import") == 0 && argc == 5 && priv_from_ok(argv[3]) && priv_stem_ok(argv[4]));
+        if (!ok || set_exec(out, strcmp(op, "delete") == 0 ? PRIV_ADMIN : PRIV_OPEN, "/usr/sbin/arca-winlab", "bottle", op) != 0) return refuse(out);
+        out->kind = PRIV_WINE_BOTTLE;
+        for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
+        return 0;
+    }
+    if (strcmp(verb, "wine-add") == 0) {   /* size|add [--file-only] <exe> [<name>] */
+        if (argc < 4 || !(strcmp(argv[2], "size") == 0 || strcmp(argv[2], "add") == 0)) return refuse(out);
+        int i = 3 + (strcmp(argv[3], "--file-only") == 0);
+        if (i >= argc || !priv_wine_exe_ok(argv[i]) || argc > i + 2 || (argc == i + 2 && !priv_wine_name_ok(argv[i + 1]))) return refuse(out);
+        if (set_exec(out, PRIV_OPEN, ARCA_WINE_LAB "/winadd.sh", argv[2], NULL) != 0) return refuse(out);
+        for (int k = 3; k < argc; k++) out->argv[k - 1] = argv[k];
+        out->kind = PRIV_WINE_ADD; out->a[0] = argv[i];
         return 0;
     }
     if (strcmp(verb, "wifi-ctl") == 0 || strcmp(verb, "wifi-events") == 0) {
