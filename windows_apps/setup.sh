@@ -38,6 +38,9 @@ done
 # The folder script runs as the default user (the tile starts it), so it lives outside the root-only lab.
 cp "$HERE/folder.sh" /opt/arca/wine-folder.sh
 chmod 755 /opt/arca/wine-folder.sh
+cp "$HERE/wine-add.sh" /opt/arca/wine-add.sh
+chmod 755 /opt/arca/wine-add.sh
+mkdir -p /opt/arca/icons
 # shellcheck source=/dev/null
 . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
 WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
@@ -69,10 +72,12 @@ done
 cp -a "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/prefix-template"
 chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME/prefix-template"
 "$WINLAB/run.sh" winentries
+cp "$R/ludbox/windows_games.ppm" /opt/arca/icons/windows_games.ppm
+chmod 644 /opt/arca/icons/windows_games.ppm
 cat > /opt/arca/apps/windows_games.app <<EOF
 name=Wine Cellar
 exec=/opt/arca/wine-folder.sh
-icon=$R/ludbox/windows_games.ppm
+icon=/opt/arca/icons/windows_games.ppm
 args=fb,touch
 EOF
 echo "setup.sh: lab ready in $WINLAB"

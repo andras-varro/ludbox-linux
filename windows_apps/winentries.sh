@@ -3,11 +3,11 @@
 # of the unit's launcher, /ludbox/apps. It holds the Install, Uninstall, Files and Add program tiles (pinned first), one tile per
 # program shortcut that an installer put in a Start Menu or on a Desktop, and one per added program
 # (/ludbox/added). A tile is the
-# manifest <id>.app (the launcher runs /opt/games/arca_priv wine-launch <id>, which re-validates the id), the run
+# manifest <id>.app (privileged=yes: the launcher runs /opt/games/arca_priv wine-launch <id>, which re-validates the id), the run
 # file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
 # screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
 # line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
-# are the unit's, under the lab directory named in /ludbox/host-lab.
+# are the unit's.
 #   winentries                          make the folder again
 #   winentries add <program> [<name>]   add a program (a Unix path in the chroot), then make the folder
 #   winentries new <list> [<discs>]     after an install: add the programs of drive C: that are not in
@@ -22,6 +22,7 @@ set -u
 LUDBOX=${LUDBOX:-/ludbox}
 APPS=$LUDBOX/apps
 HELPER=/opt/games/arca_priv
+ADD_SH=/opt/arca/wine-add.sh   # the Add program wrapper (a manifest args= cannot carry the page flag)
 WUSER=${WINUSER:-$(id -un 2>/dev/null || echo wine)}
 ADDED=$HOME/added
 HELD=$HOME/desktop-held
@@ -37,11 +38,6 @@ TILE_BG='#2d2d3c'
 NOT_GAME='(^|[^a-z])(un-?install|unins[0-9]*|uninst|deinstall|remove|readme|read me|manual|documentation|help|faq|website|web site|homepage|on the web|register|registration|license|licence|setup|dxsetup|directx|vcredist|install|config|configure|configuration|support|update|updater|patcher|patch notes|safe mode|(start|play|join|go|connect)[ _-]*(online|on-line|internet|web)|(online|on-line|internet)[ _-]*(game|games|play|multiplayer|help|support|registration|update|updates|service)|multiplayer[ _-]*(server|lobby|game)|check for updates|(internet|on-line|online)[ _-]*(sign-?up|services?)|(web|internet)[ _-]*(update|updates|patch))([^a-z]|$)'
 MAX_NEW=6
 
-LAB=$(cat "$LUDBOX/host-lab" 2>/dev/null) || LAB=
-if [ -z "$LAB" ]; then
-    echo "winentries: /ludbox/host-lab names no lab directory" >&2
-    exit 1
-fi
 HOST_APPS=$HOME/apps
 
 not_game() {
@@ -142,7 +138,7 @@ tile() {
         if [ -s "$ppm" ]; then
             echo "icon=$HOST_APPS/$id.ppm"
         fi
-        echo "args=wine-launch $id"
+        echo "privileged=yes"   # the launcher starts it as `arca_priv wine-launch <stem>`; exec= only names the helper
         echo "settings=/opt/games/control_panel --game-settings"   # GAME SETTINGS... in the tile menu: screen size, pad
     } > "$APPS/$id.app"
 }
@@ -221,12 +217,12 @@ make_folder() {
     rm -f "$APPS"/w-*.app "$APPS"/w-*.sh "$APPS"/w-*.run
     static_icons
     for t in install:Install uninstall:Uninstall files:Files; do
-        printf 'name=%s\nexec=%s\nicon=%s/%s.ppm\nargs=wine-launch %s\npinned=yes\n' "${t#*:}" "$HELPER" \
-            "$HOST_APPS" "${t%%:*}" "${t%%:*}" > "$APPS/${t%%:*}.app"
+        printf 'name=%s\nexec=%s\nicon=%s/%s.ppm\nprivileged=yes\npinned=yes\n' "${t#*:}" "$HELPER" \
+            "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
         [ "${t%%:*}" != files ] || echo keep=yes >> "$APPS/files.app"   # Files stays when every other tile is hidden
     done
     # Add program: the Control Panel page that copies a program without an installer in (winadd.sh); it needs no root.
-    printf 'name=Add program\nexec=/opt/games/control_panel\nicon=%s/add.ppm\nargs=--wine-add %s\npinned=yes\n' "$HOST_APPS" "$LAB" \
+    printf 'name=Add program\nexec=%s\nicon=%s/add.ppm\npinned=yes\n' "$ADD_SH" "$HOST_APPS" \
         > "$APPS/add.app"
     printf '%s\n' "$MENUS" | while IFS= read -r m; do
         shortcuts "$m" "$XDG_APPS"

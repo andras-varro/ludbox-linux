@@ -96,6 +96,22 @@ wl "$C" 1001 bottle new Solo; rc=$?
 check "C no template: new refused with a message" test "$rc" != 0 && grep -q "no prefix template" "$C/out"
 check "C and nothing was made" test ! -e "$C/home/wine/bottles/Solo" -a ! -e "$C/home/wine/bottles/.tmp-Solo"
 
+# ---- D  the home tile: the folder script (default user), no helper words in args=, an icon a non-root launcher reads
+# write_tile is cut out of the script and run against a fixture: its installs and its manifest are what matter.
+D="$TMP/d"; rm -rf "$D"; mkdir -p "$D/lab/root/usr/local/share/winlab/unit" "$D/lab/root/ludbox" "$D/opt"
+for u in folder.sh wine-add.sh; do echo "#!/bin/sh" > "$D/lab/root/usr/local/share/winlab/unit/$u"; done
+echo ppm > "$D/lab/root/ludbox/windows_games.ppm"
+awk '/^write_tile\(\) \{/,/^}/' "$WL" > "$D/fn.sh"
+# shellcheck disable=SC2034,SC1090  # read by the cut-out function
+d_run() { ( SHARE=/usr/local/share/winlab TILE=$D/opt/windows_games.app FOLDER_SH_DIR=$D/opt ICON_DIR=$D/opt/icons; . "$D/fn.sh"; write_tile "$D/lab" ); }
+d_run
+check "D the tile execs the folder script as the default user" grep -qx "exec=$D/opt/wine-folder.sh" "$D/opt/windows_games.app"
+check "D the tile args are the argument mode fb,touch, no helper words" grep -qx "args=fb,touch" "$D/opt/windows_games.app"
+check "D the tile never names the helper or a verb" test "$(grep -c 'wine-launch\|arca_priv' "$D/opt/windows_games.app")" = 0
+check "D the folder script, the Add wrapper and the icon are installed outside the lab" test -f "$D/opt/wine-folder.sh" -a -f "$D/opt/wine-add.sh" -a -s "$D/opt/icons/windows_games.ppm"
+check "D the tile icon is not under the lab" grep -qx "icon=$D/opt/icons/windows_games.ppm" "$D/opt/windows_games.app"
+control "D control: the old helper-word tile is detected" grep -qx "args=wine-launch folder fb touch" "$D/opt/windows_games.app"
+
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -294,6 +294,29 @@ int main(void) {
     CHECK(tile_set_visible_count(&s) == 5);
     tile_set_free(&s);
 
+    /* J  privileged=yes: a folder (tile_set_scan) keeps it, as the Wine Cellar folder needs; a user directory on
+     * the home grid (tile_set_scan_merged) never does. */
+    {
+        char fd[600], ud[600], p[700];
+        snprintf(fd, sizeof fd, "%s/privfolder", root);
+        snprintf(ud, sizeof ud, "%s/privuser", root);
+        mkdir(fd, 0755); mkdir(ud, 0755);
+        snprintf(p, sizeof p, "%s/w-game.app", fd);
+        put(p, "name=Game\nexec=/bin/sh\nprivileged=yes\n");
+        snprintf(p, sizeof p, "%s/w-evil.app", ud);
+        put(p, "name=Evil\nexec=/bin/sh\nprivileged=yes\n");
+        snprintf(p, sizeof p, "%s/w-fine.app", ud);
+        put(p, "name=Fine\nexec=/bin/sh\n");
+        TileSet s;
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan(&s, fd, true) == 1 && s.t[0].m.privileged);
+        tile_set_free(&s);
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan_merged(&s, fd, ud, true) == 2 && tile_set_find(&s, "w-evil") < 0 && tile_set_find(&s, "w-fine") >= 0
+              && s.t[tile_set_find(&s, "w-game")].m.privileged);
+        tile_set_free(&s);
+    }
+
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     if (system(cmd) != 0) printf("cleanup failed\n");

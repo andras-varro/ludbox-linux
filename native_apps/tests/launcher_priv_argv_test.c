@@ -19,6 +19,17 @@ int main(void) {
     CHECK(launcher_priv_argv("refresh", pv, 4) == 3 && priv_plan(3, (char *const *)pv, &p) == 0, "a fixed stem is accepted too");
     CHECK(launcher_priv_argv("", pv, 4) == -1 && launcher_priv_argv(NULL, pv, 4) == -1, "no stem: -1, exec the binary instead");
     CHECK(launcher_priv_argv("w-x", pv, 3) == -1, "a too small vector: -1");
+    /* a stem is one word of wine-launch: whatever a user-written manifest stem says, the helper never sees another verb */
+    {
+        static const char *bad[] = { "wine-exec", "wine-bottle", "../x", "w-a/b", "w-a b", "-x", "wine-add", "..", NULL };
+        for (int i = 0; bad[i]; i++) {
+            const char *q[4];
+            PrivPlan pp;
+            int ok = launcher_priv_argv(bad[i], q, 4) == 3 && strcmp(q[1], "wine-launch") == 0;
+            int r = priv_plan(3, (char *const *)q, &pp);
+            CHECK(ok && (r != 0 || pp.kind == PRIV_LAUNCH), "a hostile stem is refused or is only a wine-launch stem");
+        }
+    }
     printf("launcher_priv_argv_test: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

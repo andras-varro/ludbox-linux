@@ -53,7 +53,7 @@ fixture() {
 #!/bin/sh
 # fake helper: wine-exec <rootdir> <command> runs the command and records the argv shape
 printf "%s\\n" "\$1 \$2" >> "$PRIVLOG"
-[ "\$1" = wine-exec ] && exec sh -c "\$3"
+[ "\$1" = wine-exec ] && AS_WINE=1 exec sh -c "\$3"
 EOP
     chmod +x "$d/bin/arca_priv"
     printf 'MZ one' > "$S/Windows/one.exe"
@@ -151,6 +151,25 @@ check "a name with spaces and an apostrophe arrives intact" '[ "$RC" = 0 ] && [ 
 mkdir -p "$S/It's here"; printf 'MZ' > "$S/It's here/x.exe"
 run add "$S/It's here/x.exe"
 check "a folder with an apostrophe arrives intact" "[ \"\$RC\" = 0 ] && [ \"\$(sed -n 2p \"\$LOG\")\" = \"$WH/.wine/drive_c/It's here/x.exe\" ]"
+
+echo "I  root never looks at a path the wine account owns"
+# winadd.sh runs as root. A decoy du and df on PATH record each call that did not come through the helper's
+# wine-exec (the stub sets AS_WINE there): every size, free-space, existence and real-path lookup of a program
+# or of C: must be made as the wine account, or the wine account could swap a link after the helper's check.
+fixture
+for t in du df; do
+    printf '#!/bin/sh\n[ -n "${AS_WINE:-}" ] || echo "ROOT %s $*" >> "%s/rootlook.log"\nexec /usr/bin/%s "$@"\n' "$t" "$T" "$t" > "$BIN/$t"
+    chmod +x "$BIN/$t"
+done
+rm -f "$T/rootlook.log"
+run size "$S/Game/game.exe"
+check "size: du and df ran as the wine account only" '[ "$RC" = 0 ] && [ ! -s "$T/rootlook.log" ]'
+run add "$S/Game/game.exe"
+check "add: du, df and the progress du ran as the wine account only" '[ "$RC" = 0 ] && [ ! -s "$T/rootlook.log" ]'
+check "the lookups went through wine-exec" 'grep -q "wine-exec" "$PRIVLOG"'
+# negative control: a root-side du on the same fixture is recorded by the decoy
+rm -f "$T/rootlook.log"; du -sk "$S" >/dev/null 2>&1; PATH="$BIN:$PATH" du -sk "$S" >/dev/null
+check "negative control: a root-side du is seen by the decoy" '[ -s "$T/rootlook.log" ]'
 
 echo "H  settings= key: game tiles only"
 WE=$REPO_DIR/windows_apps/winentries.sh

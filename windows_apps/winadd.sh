@@ -37,9 +37,22 @@ usage() {
     exit 2
 }
 
-# The real path of an existing directory (BusyBox has no realpath -m).
+# as_wine <command>: a command line as the wine account (the helper drops the privileges first), no chroot.
+# Every look at a path the wine account owns (C:, a program on it) goes through here, never through root's own
+# test, cd, du or df: the helper checked where the program is before this script started, but the wine account
+# can swap a link in that place afterwards, and root must not follow it.
+as_wine() {
+    "$ARCA_PRIV" wine-exec / "$1"
+}
+
+# q <word>: the word quoted for a shell.
+q() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# real_dir <dir>: the real path of an existing directory (BusyBox has no realpath -m), looked up as the wine account.
 real_dir() {
-    (cd -P "$1" 2>/dev/null && pwd)
+    as_wine "cd -P $(q "$1") 2>/dev/null && pwd"
 }
 
 cmd=${1:-}
@@ -61,7 +74,7 @@ case $exe in
 *.[eE][xX][eE]) ;;
 *) die "$exe is not a .exe" ;;
 esac
-[ -f "$exe" ] || die "no program $exe"
+as_wine "[ -f $(q "$exe") ]" || die "no program $exe"
 dc=$(real_dir "$DRIVE_C") || die "no C: drive at $DRIVE_C"
 src_dir=$(real_dir "$(dirname "$exe")") || die "cannot read the folder of $exe"
 base=$(basename "$exe")
@@ -74,11 +87,11 @@ case $src_dir/ in
 esac
 
 if $file_only; then
-    need=$(du -sk "$exe" | cut -f1)
+    need=$(as_wine "du -sk $(q "$exe")" | cut -f1)
 else
-    need=$(du -sk "$src_dir" | cut -f1)
+    need=$(as_wine "du -sk $(q "$src_dir")" | cut -f1)
 fi
-free=$(df -kP "$dc" | awk 'NR == 2 { print $4 }')
+free=$(as_wine "df -kP $(q "$dc")" | awk 'NR == 2 { print $4 }')
 
 if [ "$cmd" = size ]; then
     if $on_c; then
@@ -88,16 +101,6 @@ if [ "$cmd" = size ]; then
     fi
     exit 0
 fi
-
-# The chroot path of the program; quoted for the chroot's shell like play.sh does.
-# as_wine <command>: a command line as the wine account (the helper drops the privileges first), no chroot.
-as_wine() {
-    "$ARCA_PRIV" wine-exec / "$1"
-}
-
-q() {
-    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
-}
 
 if $on_c; then
     target=$src_dir/$base
@@ -114,7 +117,7 @@ else
     esac
     dest=$dc/$stem
     n=2
-    while [ -e "$dest" ]; do
+    while as_wine "[ -e $(q "$dest") ]"; do
         dest=$dc/$stem-$n
         n=$((n + 1))
     done
@@ -129,7 +132,7 @@ else
     cpid=$!
     trap 'kill $cpid 2>/dev/null; as_wine "rm -rf $(q "$tmp")"; exit 130' INT TERM HUP
     while kill -0 "$cpid" 2>/dev/null; do
-        echo "progress $(du -sk "$tmp" 2>/dev/null | cut -f1) $need"
+        echo "progress $(as_wine "du -sk $(q "$tmp") 2>/dev/null" | cut -f1) $need"
         sleep 1
     done
     if ! wait "$cpid"; then

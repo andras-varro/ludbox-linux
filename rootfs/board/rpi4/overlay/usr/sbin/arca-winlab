@@ -49,6 +49,8 @@ TEMPLATE=$CELLAR/prefix-template
 HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
 SELF=${ARCA_WINLAB_SELF:-/usr/sbin/arca-winlab}
 TILE=/opt/arca/apps/windows_games.app
+FOLDER_SH_DIR=/opt/arca
+ICON_DIR=/opt/arca/icons
 BACKUP_DIR=/opt/arca/backup.d
 BACKUP_ITEM=winecellar-bottles.item
 SHARE=/usr/local/share/winlab
@@ -303,13 +305,22 @@ new_bottle() {
     mv "$t" "$BOTTLES/$2"
 }
 
+# write_tile <lab>: the home tile, which starts a script that runs as the default user (never the root-only lab):
+# the folder script and the Add program wrapper are installed beside the tile, and the icon is copied where a
+# non-root launcher can read it (the lab sits under root's home).
 write_tile() {
-    cat > "$TILE" <<EOF
+    mkdir -p "$FOLDER_SH_DIR" "$ICON_DIR"
+    cp "$1/root$SHARE/unit/folder.sh" "$FOLDER_SH_DIR/wine-folder.sh"
+    cp "$1/root$SHARE/unit/wine-add.sh" "$FOLDER_SH_DIR/wine-add.sh"
+    chmod 755 "$FOLDER_SH_DIR/wine-folder.sh" "$FOLDER_SH_DIR/wine-add.sh"
+    cp "$1/root/ludbox/windows_games.ppm" "$ICON_DIR/windows_games.ppm" 2>/dev/null || true
+    chmod 644 "$ICON_DIR/windows_games.ppm" 2>/dev/null || true
+    cat > "$TILE" <<EOT
 name=Wine Cellar
-exec=$HELPER
-icon=$1/root/ludbox/windows_games.ppm
-args=wine-launch folder fb touch
-EOF
+exec=$FOLDER_SH_DIR/wine-folder.sh
+icon=$ICON_DIR/windows_games.ppm
+args=fb,touch
+EOT
 }
 
 # split_args: LAB, A1, A2 (words that are not options), DELB (--delete-bottles).
@@ -402,7 +413,7 @@ cmd_install() {
     R=$NEW/root
     [ -f "$R$SHARE/component.id" ] || die "$TAR is not a winlab component (no component.id)"
     say "installing the unit scripts"
-    for f in run.sh play.sh win.sh folder.sh winadd.sh launch.sh; do
+    for f in run.sh play.sh win.sh winadd.sh launch.sh; do
         cp "$R$SHARE/unit/$f" "$NEW/$f"
         chmod 755 "$NEW/$f"
     done
@@ -497,9 +508,9 @@ cmd_remove() {
     stop_lab "$LAB"
     say "deleting $LAB (the cellar is kept unless --delete-bottles)"
     safe_rm "$LAB"
-    if grep -qx "args=wine-launch folder fb touch" "$TILE" 2>/dev/null; then
+    if grep -qx "exec=$FOLDER_SH_DIR/wine-folder.sh" "$TILE" 2>/dev/null; then
         say "removing the home tile"
-        rm -f "$TILE"
+        rm -f "$TILE" "$FOLDER_SH_DIR/wine-folder.sh" "$FOLDER_SH_DIR/wine-add.sh" "$ICON_DIR/windows_games.ppm"
     fi
     rm -f /opt/arca/backup.d/winecellar-bottles.item
     if [ -n "$DELB" ] && [ -e "$CELLAR" ]; then

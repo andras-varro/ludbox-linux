@@ -1,8 +1,8 @@
 #!/bin/bash
 #
 # winentries_shape_test.sh - the tiles windows_apps/winentries.sh writes start through the helper, not through a
-# script the launcher runs as root: every manifest is exec=/opt/games/arca_priv with args=wine-launch <stem>,
-# none carries privileged=, and no <id>.sh is written into the apps folder (the wine account owns that folder,
+# script the launcher runs as root: a root-needing tile is privileged=yes (the launcher builds `arca_priv wine-launch <stem>` itself,
+# a manifest args= is only an argument mode), no <id>.sh is written into the apps folder (the wine account owns it,
 # so root must never execute anything found in it).
 # Host-only, no device. Run from the repo root in WSL: ./tests/winentries_shape_test.sh
 # shellcheck disable=SC2016,SC2034
@@ -32,12 +32,15 @@ A=$LB/apps
 check "winentries ran" '[ "$RC" = 0 ]'
 check "the game tile exists" 'ls "$A"/w-cool-game-*.app >/dev/null 2>&1'
 check "four fixed tiles exist" '[ -f "$A/install.app" ] && [ -f "$A/uninstall.app" ] && [ -f "$A/files.app" ] && [ -f "$A/add.app" ]'
-check "no manifest carries privileged=" '! grep -q "^privileged" "$A"/*.app'
 check "no <id>.sh in the apps folder" '! ls "$A"/*.sh >/dev/null 2>&1'
-check "the game tile execs the helper" 'grep -qx "exec=/opt/games/arca_priv" "$A"/w-cool-game-*.app'
-check "the game tile passes wine-launch <its own id>" 'id=$(basename "$A"/w-cool-game-*.app .app); grep -qx "args=wine-launch $id" "$A/$id.app"'
-check "install, uninstall and files pass wine-launch <name>" 'for n in install uninstall files; do grep -qx "args=wine-launch $n" "$A/$n.app" && grep -qx "exec=/opt/games/arca_priv" "$A/$n.app" || exit 1; done'
-check "the Add program tile needs no helper" 'grep -qx "exec=/opt/games/control_panel" "$A/add.app"'
+
+check "the game tile is privileged=yes and execs the helper" 'grep -qx "privileged=yes" "$A"/w-cool-game-*.app && grep -qx "exec=/opt/games/arca_priv" "$A"/w-cool-game-*.app'
+check "no tile carries an args= word list" '! grep -q "^args=.*wine-" "$A"/*.app'
+check "install, uninstall and files are privileged=yes" 'for n in install uninstall files; do grep -qx "privileged=yes" "$A/$n.app" || exit 1; done'
+check "the Add program tile is not privileged and runs the wrapper" '! grep -q "^privileged" "$A/add.app" && grep -qx "exec=/opt/arca/wine-add.sh" "$A/add.app"'
+# Whatever a privileged tile is, the launcher passes only its stem to wine-launch (priv_argv.h) and the helper
+# rejects any other verb; the stem rule is the one place a tile name is checked (arca_priv_test, priv_argv_test).
+check "no tile names a verb of its own" '! grep -rqE "^args=.*(wine-bottle|wine-add|wine-exec)" "$A"'
 
 echo "winentries_shape_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
