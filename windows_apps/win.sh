@@ -20,6 +20,15 @@ APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
 screen=
 pad=
+padcopy=
+ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
+
+# wine_read <file> <bytes>: at most <bytes> of a regular, non-link file, read AS the wine account (the helper drops
+# root first). A link, a FIFO or a missing file gives nothing and never blocks; root does not open the file.
+wine_read() {
+    f=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    "$ARCA_PRIV" wine-exec / "[ -f '$f' ] && [ ! -L '$f' ] && head -c $2 '$f'"
+}
 
 case ${1:-} in
 play)
@@ -30,10 +39,16 @@ play)
         ;;
     esac
     cmd="winsession play $2"
-    pad="$APPS/$2.pad"
-    screen=$(cat "$APPS/$2.size" 2>/dev/null) || screen=
+    # The tile's files are the wine account's: root never opens them (a link or a FIFO there would be followed
+    # with root's rights). They are read as wine, size-capped, and winwatch gets a root-owned copy of the pad file.
+    padcopy=$(mktemp /tmp/winpad.XXXXXX) || padcopy=
+    if [ -n "$padcopy" ]; then
+        wine_read "$APPS/$2.pad" 2048 > "$padcopy" 2>/dev/null || : > "$padcopy"
+        pad=$padcopy
+    fi
+    screen=$(wine_read "$APPS/$2.size" 32 2>/dev/null) || screen=
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
-        screen=$(cat "$APPS/$2.screen" 2>/dev/null) || screen=
+        screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
     fi
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
         screen=$PROBE_SCREEN
@@ -58,6 +73,7 @@ binds=
 watcher=
 restore() {
     [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
+    [ -n "$padcopy" ] && rm -f "$padcopy"
     "$LAB/run.sh" "winsession stop"
     for m in $binds; do
         umount "$R$m" 2>/dev/null || umount -l "$R$m"
