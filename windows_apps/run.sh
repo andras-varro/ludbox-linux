@@ -39,6 +39,15 @@ if [ ! -x "$R/bin/sh" ]; then
     echo "run.sh: no chroot at $R" >&2
     exit 1
 fi
+# The lab directory is searchable by root and the wine account's group only (0710): the chroot's /tmp and its X socket
+# are reachable through it, and no other account of the unit may connect to the root-run Xorg (which has no
+# authority) or look into the tree.
+lab_private() {
+    lp_dir=$(dirname "$R")
+    lp_gid=$(id -g "$ARCA_WINE_USER" 2> /dev/null) || return 0
+    chgrp "$lp_gid" "$lp_dir" 2> /dev/null && chmod 0710 "$lp_dir"
+}
+lab_private
 grep -q " $R/proc " /proc/mounts || mount -t proc proc "$R/proc"
 grep -q " $R/sys " /proc/mounts || mount -t sysfs sys "$R/sys"
 grep -q " $R/dev " /proc/mounts || mount --bind /dev "$R/dev"
@@ -130,6 +139,16 @@ chroot_run() {
         "$HELPER" wine-exec "$R" "$1"
     fi
 }
+# wine_kill: every process of the wine account, KILLed (before Xorg starts and after the session): /tmp and the X
+# socket directory are shared with it, so nothing of an earlier session may still run while root works there. The
+# chroot's procps (pgrep/pkill) does it, by number; uid 0 or an unknown account is refused.
+wine_kill() {
+    wk_uid=$(id -u "$ARCA_WINE_USER" 2> /dev/null) || return 0
+    case $wk_uid in
+    "" | 0 | *[!0-9]*) return 0 ;;
+    esac
+    chroot_root "n=0; while pgrep -U $wk_uid > /dev/null 2>&1 && [ \$n -lt 10 ]; do pkill -9 -U $wk_uid; sleep 0.2; n=\$((n + 1)); done"
+}
 # ---- CD drives (run.sh --cd): the privileged half of wincd, on the root side. Loop devices and mounts need root;
 # the wine account does everything else (cooking a .cue into an ISO, the dosdevices links, the state under /tmp/wincd)
 # through wincd inside the chroot. A disc is mounted read-only, nosuid,nodev,noexec, as iso9660 or udf only, at
@@ -174,13 +193,34 @@ cd_image() {
     [ -f "$R$ci_real" ] && [ ! -L "$R$ci_real" ] || return 1
     printf '%s\n' "$ci_real"
 }
-# cd_mount <letter> <chroot path>: attach and mount; prints the loop device.
+# cd_mount <letter> <chroot path>: attach and mount; prints the loop device. The file is in the wine account's tree, which
+# it can swap at any moment, so the attach is checked afterwards: the kernel's own record of what the loop device
+# holds (LOOP_SYS/loopN/loop/backing_file, the real path that was opened) must be the path checked before, and that
+# path must still be the same inode; otherwise the device is detached and the mount refused. losetup runs under
+# timeout (when the unit has one) so a FIFO swapped in at the last moment cannot hold root forever.
+# What stays: a swap to another file at the very same path and back again between the open and the check.
+LOOP_SYS=/sys/block
 cd_mount() {
     mkdir -p "$CD_STATE" "$R/mnt/cd/$1" || return 1
     # Just before the attach: no component of the path is a link (the wine account can swap one in after cd_image's
     # checks), and the file is still a regular one.
-    [ "$(readlink -f "$R$2")" = "$(readlink -f "$R")$2" ] && [ -f "$R$2" ] && [ ! -L "$R$2" ] || return 1
-    cm_dev=$(losetup -r -f --show "$R$2") || return 1
+    cm_want=$(readlink -f "$R$2") || return 1
+    [ "$cm_want" = "$(readlink -f "$R")$2" ] && [ -f "$R$2" ] && [ ! -L "$R$2" ] || return 1
+    cm_ino=$(stat -c %d:%i "$R$2" 2>/dev/null) || return 1
+    cm_t=
+    command -v timeout > /dev/null 2>&1 && cm_t="timeout 10"
+    # shellcheck disable=SC2086  # cm_t is a command prefix or nothing
+    cm_dev=$($cm_t losetup -r -f --show "$R$2") || return 1
+    case $cm_dev in
+    /dev/loop[0-9]*) ;;
+    *) return 1 ;;
+    esac
+    if [ "$(cat "$LOOP_SYS/${cm_dev#/dev/}/loop/backing_file" 2>/dev/null)" != "$cm_want" ] ||
+        [ "$(stat -c %d:%i "$R$2" 2>/dev/null)" != "$cm_ino" ] || [ ! -f "$R$2" ] || [ -L "$R$2" ]; then
+        losetup -d "$cm_dev" > /dev/null 2>&1
+        echo "run.sh: $2 changed while it was attached, detached" >&2
+        return 1
+    fi
     if ! mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec "$cm_dev" "$R/mnt/cd/$1"; then
         losetup -d "$cm_dev"
         return 1
@@ -261,16 +301,28 @@ cd_request() {
     fi
     cd_reply "ok $cq_dev"
 }
+CD_PARENT=
 cd_watch() {
     while :; do
         sleep "$CD_POLL"
+        # The shell that started the watcher is gone (killed past its trap): so is the watcher.
+        kill -0 "$CD_PARENT" 2> /dev/null || exit 0
         [ -e "$R$CD_REQ/req" ] || continue
         cd_request
     done
 }
+# cd_req_clear: the request directory is the wine account's tree (it can put anything in it, or a link in its place):
+# its contents are deleted AS the wine account, and root only takes the empty directory away with rmdir.
+cd_req_clear() {
+    if [ -e "$R$CD_REQ" ] || [ -L "$R$CD_REQ" ]; then
+        wsh "rm -rf $(shq "$R$CD_REQ")"
+        rmdir "$R$CD_REQ" 2> /dev/null
+    fi
+}
 cd_watch_start() {
-    rm -rf "$R$CD_REQ"
+    cd_req_clear
     mkdir -m 0700 "$R$CD_REQ" && chown "$ARCA_WINE_USER" "$R$CD_REQ" || return 1
+    CD_PARENT=$$
     ( trap - EXIT; cd_watch ) &
     CD_WATCH_PID=$!
 }
@@ -281,7 +333,7 @@ cd_watch_stop() {
         wait "$CD_WATCH_PID" 2> /dev/null
         CD_WATCH_PID=
     fi
-    rm -rf "$R$CD_REQ"
+    cd_req_clear
 }
 if [ -n "$CDMODE" ]; then
     case ${1:-} in
@@ -352,11 +404,14 @@ governor_restore() {
     fi
 }
 if [ "$XMODE" = --x ]; then
+    wine_kill
     chroot_root "xstart" || exit 1
 fi
 if [ -n "$XMODE" ]; then
-    # Whatever ends the command (a signal included), the disc watcher ends, Xorg goes with it and the governor is put back.
-    trap 'cd_watch_stop; governor_restore; chroot_root "xstart stop"' EXIT
+    # Whatever ends the command (a signal included), the disc watcher ends, what the wine account left running is
+    # killed (a Wine process can outlive its session and would hold a disc or the X socket), the discs are ejected,
+    # Xorg goes with it and the governor is put back.
+    trap 'cd_watch_stop; wine_kill; cd_eject; governor_restore; chroot_root "xstart stop"' EXIT
     trap 'exit 143' INT TERM HUP
 fi
 if [ "$XMODE" = --x ]; then

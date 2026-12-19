@@ -245,7 +245,7 @@ control "I control: the /root check fails on the old xstart" test -z "$(grep -E 
 check "I winsession writes no scaling_governor and holds none (the wine account cannot write it)" test -z "$(grep -E 'scaling_governor|governor_(hold|restore)|GOVERNOR' "$WS")"
 check "I run.sh holds the governor after Xorg starts, as root" h_after "$RS" 'chroot_root "xstart" || exit 1' '    governor_hold'
 # shellcheck disable=SC2016  # literal shell text searched for
-check "I run.sh restores the governor on the same EXIT trap that stops Xorg" test -n "$(grep -E "^ *trap '(cd_watch_stop; )?governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")"
+check "I run.sh restores the governor on the same EXIT trap that stops Xorg" test -n "$(grep -E "^ *trap '(cd_watch_stop; )?(wine_kill; cd_eject; )?governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")"
 # the governor functions are cut out of run.sh, with the sysfs and saved-value paths pointed at a fixture
 GV="$TMP/gov"; mkdir -p "$GV"
 awk '/^GOV=/{p=1} p{print} p && /^governor_restore\(\)/{r=1} r && /^}/{exit}' "$RS" \
@@ -282,9 +282,11 @@ check "J the Wine Cellar tile icon is made at the component build, not by the wi
 # the root half is cut out of run.sh and run against stubs: chroot_run is the wine account's view (paths under $JR)
 JD="$TMP/cdroot"; JR="$JD/root"; rm -rf "$JD"; mkdir -p "$JR/img" "$JR/dev" "$JD/bin" "$JD/st"
 echo iso > "$JR/img/a.iso"; echo s > "$JR/img/secret.iso"; ln -s /etc/passwd "$JR/img/link.iso"
-awk '/^CD_STATE=/{p=1} /^if \[ -n "\$CDMODE" \]/{exit} p{print}' "$RS" | sed -e "s|^CD_STATE=.*|CD_STATE=$JD/st|" > "$JD/lib.sh"
+awk '/^CD_STATE=/{p=1} /^if \[ -n "\$CDMODE" \]/{exit} p{print}' "$RS" | sed -e "s|^CD_STATE=.*|CD_STATE=$JD/st|" -e "s|^LOOP_SYS=.*|LOOP_SYS=$JD/sys|" > "$JD/lib.sh"
 for t in losetup mount umount; do printf '#!/bin/sh\necho "%s $*" >> "%s/log"\ncase %s in losetup) echo /dev/loop7;; esac\nexit 0\n' "$t" "$JD" "$t" > "$JD/bin/$t"; done
 printf '#!/bin/sh\nexit 1\n' > "$JD/bin/grep"
+# the kernel's record of what loop7 holds (cd_mount reads it after the attach): the file the checks saw
+mkdir -p "$JD/sys/loop7/loop"; printf '%s' "$(readlink -f "$JR/img/a.iso")" > "$JD/sys/loop7/loop/backing_file"
 chmod +x "$JD/bin/"*
 # the stub: a command text with its quoted absolute paths moved under the chroot; wincd is a stub; secret.iso is unreadable
 # shellcheck disable=SC2016  # the stub's text is expanded by the sourced shell
@@ -350,11 +352,86 @@ k_after() {
 }
 check "K no request is handled after the watcher is stopped" k_after
 # shellcheck disable=SC2016  # literal shell text searched for
-check "K run.sh stops the watcher on the EXIT trap before it stops Xorg, and starts it after the governor" test -n "$(grep -E "^ *trap 'cd_watch_stop; governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")" -a -n "$(grep -F 'cd_watch_start ||' "$RS")"
+check "K run.sh stops the watcher on the EXIT trap before it stops Xorg, and starts it after the governor" test -n "$(grep -E "^ *trap 'cd_watch_stop; wine_kill; cd_eject; governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")" -a -n "$(grep -F 'cd_watch_start ||' "$RS")"
 # the decoy: a request path that skips cd_image's checks and cd_mount's link test mounts /dev/sda, so the refusal assertion must fail on it
 # shellcheck disable=SC2016  # sed script text
-sed -e 's|if ! cq_f=\$(cd_image "\$cq_img"); then|if ! cq_f=$cq_img; then|' -e '/readlink -f/d' "$JD/libk.sh" > "$JD/decoyk.sh"
+sed -e 's|if ! cq_f=\$(cd_image "\$cq_img"); then|if ! cq_f=$cq_img; then|' -e '/^    cm_want=/,/^    fi$/c\    cm_dev=$(losetup -r -f --show "$R$2") || return 1' "$JD/libk.sh" > "$JD/decoyk.sh"
 control "K control: the /dev/sda refusal fails against a watcher that skips the image checks" k_sda "$JD/decoyk.sh"
+# ---- L  root never follows, reuses or recursively deletes anything in the wine account's tree (xstart and run.sh)
+XSS="$REPO_DIR/windows_apps/xstart.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+check "L xstart keeps the Xorg config in /run (root only), not in the wine-writable /tmp" test -z "$(grep -F '/tmp/xorg-lab' "$XSS")" -a -n "$(grep -F 'conf=/run/' "$XSS")" -a -n "$(grep -F 'rm -f "$conf"' "$XSS")"
+LX="$TMP/lx"; rm -rf "$LX"; mkdir -p "$LX/t" "$LX/victim"; echo keep > "$LX/victim/f"
+awk '/^x_uid=/{p=1} p{print} p&&/^}$/{exit}' "$XSS" > "$LX/xa.sh"
+sed "s|^x_uid=.*|x_uid=$(id -u)|" "$LX/xa.sh" > "$LX/xa_me.sh"
+# l_xlink <lib>: a link in the place of /tmp/.X11-unix is renamed aside, never followed, and its target is untouched
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+l_xlink() { rm -rf "$LX/t"; mkdir -p "$LX/t"; ln -s "$LX/victim" "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ] && ls -A "$LX/t" | grep -q aside && [ -f "$LX/victim/f" ]; }
+check "L xstart: a link in the place of the X socket directory is renamed aside, not followed" l_xlink "$LX/xa_me.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+l_xown() { rm -rf "$LX/t"; mkdir -p "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ -d "$LX/t/.X11-unix" ]; }
+check "L xstart: a real directory of the expected owner is kept (the check is not just 'move everything')" l_xown "$LX/xa_me.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+l_xnotroot() { [ "$(id -u)" = 0 ] && return 0; rm -rf "$LX/t"; mkdir -p "$LX/t/.X11-unix"; ( . "$1"; x_aside "$LX/t/.X11-unix" d ); [ ! -e "$LX/t/.X11-unix" ]; }
+check "L xstart: a real directory not owned by root is renamed aside" l_xnotroot "$LX/xa.sh"
+printf 'x_aside() { return 0; }\n' > "$LX/xa_decoy.sh"
+control "L control: the aside check fails against an x_aside that leaves the link in place" l_xlink "$LX/xa_decoy.sh"
+# cd_mount: the loop device is checked against what the checks saw, after the attach
+LB="$TMP/lmis"; rm -rf "$LB"; mkdir -p "$LB/sys/loop7/loop"; printf '%s' /etc/passwd > "$LB/sys/loop7/loop/backing_file"
+sed "s|^LOOP_SYS=.*|LOOP_SYS=$LB/sys|" "$JD/lib.sh" > "$LB/lib.sh"
+mkfifo "$JR/img/fifo.iso" 2> /dev/null
+l_swap() { rm -f "$JD/log"; ! jrun "$1" cd_mount i /img/a.iso > /dev/null 2>&1 && grep -q 'losetup -d /dev/loop7' "$JD/log" && ! grep -q '^mount ' "$JD/log"; }
+check "L cd_mount: a loop device whose backing file is not the checked file is detached and the mount refused" l_swap "$LB/lib.sh"
+l_fifo() { rm -f "$JD/log"; ! jrun "$JD/lib.sh" cd_mount i /img/fifo.iso > /dev/null 2>&1 && ! grep -q 'losetup' "$JD/log" 2>/dev/null; }
+check "L cd_mount: a FIFO is refused before root opens it" l_fifo
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+check "L cd_mount: losetup runs under timeout when the unit has one" test -n "$(grep -F 'cm_t="timeout' "$RS")" -a -n "$(grep -E 'cm_dev=\$\(\$cm_t losetup' "$RS")"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+sed 's|backing_file" 2>/dev/null)" != "\$cm_want"|backing_file" 2>/dev/null)" = "$cm_want"|' "$LB/lib.sh" > "$LB/decoy.sh"
+control "L control: the detach assertion fails against a cd_mount that does not compare the backing file" l_swap "$LB/decoy.sh"
+# the EXIT trap ejects the discs; the watcher ends with its parent
+check "L run.sh ejects the discs and kills the wine account's processes on the EXIT trap, and kills them before Xorg starts" test -n "$(grep -F "trap 'cd_watch_stop; wine_kill; cd_eject;" "$RS")" -a -n "$(grep -B1 -F 'chroot_root "xstart" ||' "$RS" | grep -F wine_kill)"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+sed 's|^ *kill -0 "\$CD_PARENT".*||' "$JD/libk.sh" > "$JD/libk_noparent.sh"
+l_parent() {
+    rm -f "$JD/ppid"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+    ( export R=$JR ARCA_WINE_USER=wine JS="$JSTUB" KS="$KSTUB"; export PATH="$JD/bin:$PATH"
+      sh -c 'eval "$JS"; eval "$KS"; . "$1"; cd_watch_start; echo $CD_WATCH_PID > "$2"' x "$1" "$JD/ppid" )
+    lp=$(cat "$JD/ppid"); sleep 0.6
+    if kill -0 "$lp" 2> /dev/null; then kill "$lp" 2> /dev/null; return 1; fi
+    return 0
+}
+check "L the disc watcher ends when the shell that started it is gone" l_parent "$JD/libk.sh"
+control "L control: the watcher assertion fails against a watcher that never checks its parent" l_parent "$JD/libk_noparent.sh"
+# the request directory: contents deleted as the wine account, root never runs a recursive delete
+check "L run.sh runs no recursive delete as root in the wine account's tree" test -z "$(grep -E '^[^#]*rm -rf' "$RS" | grep -vE 'wsh|as_w|chroot_run')"
+mkdir -p "$JD/rbin"; printf '#!/bin/sh\necho ROOT >> "%s/rmlog"\nexec /bin/rm "$@"\n' "$JD" > "$JD/rbin/rm"; chmod +x "$JD/rbin/rm"
+l_clear() {
+    rm -rf "$JR/tmp/.wincd-req" "$JD/rmlog"; mkdir -p "$JR/tmp/.wincd-req/sub"; echo x > "$JR/tmp/.wincd-req/sub/f"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+    ( export R=$JR ARCA_WINE_USER=wine OPATH="$PATH"; export PATH="$JD/rbin:$JD/bin:$PATH"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+      eval "$JSTUB"; wsh() { PATH=$OPATH sh -c "$1"; }; . "$1"; cd_req_clear )
+    [ ! -e "$JR/tmp/.wincd-req" ] && [ ! -s "$JD/rmlog" ]
+}
+check "L the request directory is emptied as the wine account and root only rmdirs it" l_clear "$JD/libk.sh"
+# shellcheck disable=SC2016  # sed script text
+sed 's|wsh "rm -rf \$(shq "\$R\$CD_REQ")"|rm -rf "$R$CD_REQ"|' "$JD/libk.sh" > "$JD/libk_rootrm.sh"
+control "L control: the root-rm assertion fails against a root-side rm -rf" l_clear "$JD/libk_rootrm.sh"
+# the lab directory and wine_kill
+l_lab() { rm -rf "$TMP/lab3"; mkdir -p "$TMP/lab3/root"; chmod 0755 "$TMP/lab3"; awk '/^lab_private\(\) \{/{p=1} p{print} p&&/^}$/{exit}' "$RS" > "$TMP/lab3/lp.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+    ( R=$TMP/lab3/root; ARCA_WINE_USER=$(id -un); . "$TMP/lab3/lp.sh"; lab_private ); [ "$(stat -c %a "$TMP/lab3")" = 710 ]; }
+check "L run.sh makes the lab directory 0710 (root and the wine group only)" l_lab
+check "L run.sh calls lab_private on every entry" test -n "$(grep -x 'lab_private' "$RS")"
+awk '/^wine_kill\(\) \{/{p=1} p{print} p&&/^}$/{exit}' "$RS" > "$TMP/lx/wk.sh"
+# shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
+l_wk() { rm -f "$TMP/lx/wklog"; ( ARCA_WINE_USER=$1; chroot_root() { echo "$1" >> "$TMP/lx/wklog"; }; . "$TMP/lx/wk.sh"; wine_kill ); }
+l_wk_ok() { id -u nobody > /dev/null 2>&1 || return 0; l_wk nobody; grep -q "pkill -9 -U $(id -u nobody)" "$TMP/lx/wklog"; }
+l_wk_root() { l_wk root; [ ! -s "$TMP/lx/wklog" ]; }
+check "L wine_kill kills the account's processes by uid through the chroot's pkill" l_wk_ok
+check "L wine_kill refuses uid 0" l_wk_root
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
