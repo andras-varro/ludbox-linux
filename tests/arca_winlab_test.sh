@@ -245,7 +245,7 @@ control "I control: the /root check fails on the old xstart" test -z "$(grep -E 
 check "I winsession writes no scaling_governor and holds none (the wine account cannot write it)" test -z "$(grep -E 'scaling_governor|governor_(hold|restore)|GOVERNOR' "$WS")"
 check "I run.sh holds the governor after Xorg starts, as root" h_after "$RS" 'chroot_root "xstart" || exit 1' '    governor_hold'
 # shellcheck disable=SC2016  # literal shell text searched for
-check "I run.sh restores the governor on the same EXIT trap that stops Xorg" test -n "$(grep -E "^ *trap 'governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")"
+check "I run.sh restores the governor on the same EXIT trap that stops Xorg" test -n "$(grep -E "^ *trap '(cd_watch_stop; )?governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")"
 # the governor functions are cut out of run.sh, with the sysfs and saved-value paths pointed at a fixture
 GV="$TMP/gov"; mkdir -p "$GV"
 awk '/^GOV=/{p=1} p{print} p && /^governor_restore\(\)/{r=1} r && /^}/{exit}' "$RS" \
@@ -305,6 +305,56 @@ check "J cd_mount attaches read-only and mounts with the hardening options" j_mo
 sed '/\[ -r /d' "$JD/lib.sh" > "$JD/decoy.sh"
 j_decoy() { ! jrun "$JD/decoy.sh" cd_image /img/secret.iso > /dev/null 2>&1; }
 control "J control: the unreadable-image check fails against a root side with no readability test" j_decoy
+# ---- K  a disc put in while Wine runs: wincd insert leaves a request, run.sh's root-side watcher mounts it (see J's fixture)
+# The watcher functions are in the same cut-out lib as J's; wsh and wine_read (above the cut) are stubs that run as the caller.
+sed 's|^CD_POLL=.*|CD_POLL=0.1|' "$JD/lib.sh" > "$JD/libk.sh"
+KREQ=$JR/tmp/.wincd-req
+printf '#!/bin/sh\nexit 0\n' > "$JD/bin/chown"; chmod +x "$JD/bin/chown"
+# shellcheck disable=SC2016  # the stubs' text is expanded by the sourced shell
+KSTUB='wsh() { sh -c "$1"; }; wine_read() { [ -f "$1" ] && [ ! -L "$1" ] && head -c "$2" "$1"; }'
+# jk <lib> <code>: the code run with the lib sourced, the stubs in place, the wine account named
+# shellcheck disable=SC1090,SC2030,SC2031  # the cut-out lib is sourced from the fixture; PATH is set for the subshell only
+jk() { ( export R=$JR ARCA_WINE_USER=wine; export PATH="$JD/bin:$PATH"; eval "$JSTUB"; eval "$KSTUB"; . "$1"; eval "$2" ); }
+k_req() { rm -rf "$KREQ" "$JD/log" "$JD/st/"*; mkdir -p "$KREQ"; printf '%b' "$1" > "$KREQ/req"; }
+k_res() { head -c 100 "$KREQ/res" 2>/dev/null; }
+k_ok() { k_req 'i\n/img/a.iso\n'; jk "$JD/libk.sh" cd_request; [ "$(k_res)" = "ok /dev/loop7" ] && [ ! -e "$KREQ/req" ] && grep -q 'mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec /dev/loop7' "$JD/log" && [ "$(cat "$JD/st/i.loop")" = /dev/loop7 ]; }
+check "K a request for an image is mounted on the letter and answered ok" k_ok
+k_sda() { k_req 'i\n/dev/sda\n'; jk "${1:-$JD/libk.sh}" cd_request; case $(k_res) in "refused "*) ;; *) return 1 ;; esac; ! grep -q 'losetup' "$JD/log" 2>/dev/null; }
+check "K a request for /dev/sda is refused with a result file and nothing is attached" k_sda
+k_big() { k_req 'i\n/img/a.iso\n'; head -c 600 /dev/zero | tr '\0' x >> "$KREQ/req"; jk "$JD/libk.sh" cd_request; case $(k_res) in "refused "*) ;; *) return 1 ;; esac; ! grep -q 'losetup' "$JD/log" 2>/dev/null; }
+check "K an oversize request is refused and nothing is attached" k_big
+k_letter() { k_req 'z\n/img/a.iso\n'; jk "$JD/libk.sh" cd_request; case $(k_res) in "refused "*) ;; *) return 1 ;; esac; ! grep -q 'losetup' "$JD/log" 2>/dev/null; }
+check "K a drive letter outside i to l is refused" k_letter
+# the watcher: a request is handled while it runs, and none after the EXIT trap (or cd_watch_stop) has run
+k_watch() {
+    rm -rf "$KREQ" "$JD/log" "$JD/st/"*
+# shellcheck disable=SC2016  # code text expanded by jk's eval
+    jk "$JD/libk.sh" 'cd_watch_start; printf "i\n/img/a.iso\n" > "$R/tmp/.wincd-req/req"; n=0; while [ ! -e "$R/tmp/.wincd-req/res" ] && [ $n -lt 50 ]; do n=$((n+1)); sleep 0.1; done; head -c 100 "$R/tmp/.wincd-req/res" > "$R/../watch.res"; cd_watch_stop; [ ! -e "$R/tmp/.wincd-req" ]'
+    [ "$(cat "$JD/watch.res")" = "ok /dev/loop7" ]
+}
+check "K the watcher answers a request while it runs and removes the request directory when stopped" k_watch
+k_trap() {
+    rm -f "$JD/pid" "$JD/log"
+# shellcheck disable=SC2016  # code text expanded by jk's eval
+    jk "$JD/libk.sh" 'trap cd_watch_stop EXIT; cd_watch_start; echo $CD_WATCH_PID > "$R/../pid"'
+    kp=$(cat "$JD/pid"); [ -n "$kp" ] || return 1
+    sleep 0.3
+    ! kill -0 "$kp" 2>/dev/null
+}
+check "K the EXIT trap ends the watcher process" k_trap
+k_after() {
+    rm -rf "$KREQ" "$JD/log" "$JD/st/"*
+# shellcheck disable=SC2016  # code text expanded by jk's eval
+    jk "$JD/libk.sh" 'cd_watch_start; cd_watch_stop; mkdir -p "$R/tmp/.wincd-req"; printf "i\n/img/a.iso\n" > "$R/tmp/.wincd-req/req"; sleep 0.6'
+    [ -e "$KREQ/req" ] && [ ! -e "$KREQ/res" ] && ! grep -q losetup "$JD/log" 2>/dev/null
+}
+check "K no request is handled after the watcher is stopped" k_after
+# shellcheck disable=SC2016  # literal shell text searched for
+check "K run.sh stops the watcher on the EXIT trap before it stops Xorg, and starts it after the governor" test -n "$(grep -E "^ *trap 'cd_watch_stop; governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")" -a -n "$(grep -F 'cd_watch_start ||' "$RS")"
+# the decoy: a request path that skips cd_image's checks and cd_mount's link test mounts /dev/sda, so the refusal assertion must fail on it
+# shellcheck disable=SC2016  # sed script text
+sed -e 's|if ! cq_f=\$(cd_image "\$cq_img"); then|if ! cq_f=$cq_img; then|' -e '/readlink -f/d' "$JD/libk.sh" > "$JD/decoyk.sh"
+control "K control: the /dev/sda refusal fails against a watcher that skips the image checks" k_sda "$JD/decoyk.sh"
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -12,11 +12,11 @@
 # reads a drive's label and serial when it defines the drive, at the wineserver start, so after a disc
 # change wincd-define has it define I: again with its loop device.
 # The wine account runs this; the loop device and the mount need root and are the unit's `run.sh --cd`, which
-# calls `wincd resolve` and `wincd link` through the chroot and mounts between them. A disc cannot be changed
-# once Wine runs (no path from the wine account to root).
+# calls `wincd resolve` and `wincd link` through the chroot and mounts between them. A disc put in while Wine
+# runs is a request file in $REQ, which the root shell of the session (run.sh's disc watcher) answers in "res".
 #   wincd resolve <image>       the file run.sh mounts for <image> (a Unix path): the image, the .bin, or the cooked ISO
 #   wincd link <l> <loop> [<image>]  after run.sh --cd has mounted the disc: the drive's links and records
-#   wincd insert <image>        refused while the session runs (see above)
+#   wincd insert <image>        a Windows or Unix path: ask the session's watcher to mount it on I:, then link, define, scan, show
 #   wincd eject                 remove the links and records (run.sh --cd eject unmounts and frees the loops)
 #   wincd discs                 the session's discs, one Unix path per line
 set -u
@@ -26,6 +26,7 @@ MNT=/mnt/cd
 STATE=/tmp/wincd
 CACHE=$HOME/cdcache
 LETTERS='i j k l'
+REQ=/tmp/.wincd-req
 
 die() {
     echo "wincd: $*" >&2
@@ -100,10 +101,57 @@ eject() {
     rm -f "$STATE/discs"
 }
 
+# unix_path <path>: a Windows path through its drive's dosdevices link; a Unix path as it is.
+unix_path() {
+    case $1 in
+    /*) printf '%s\n' "$1" ;;
+    [A-Za-z]:\\*)
+        l=$(printf '%s' "$1" | cut -c1 | tr '[:upper:]' '[:lower:]')
+        root=$(readlink -f "$DOS/$l:") || return 1
+        printf '%s/%s\n' "${root%/}" "$(printf '%s' "${1#??\\}" | tr '\134' /)"
+        ;;
+    *) return 1 ;;
+    esac
+}
+
+# insert <image>: the loop device and the mount are root's, so the image goes to the disc watcher in the session's
+# root shell (run.sh): a request file, then a wait of up to 20 s for its answer. A .cue is cooked here first (the
+# cache is ours), so the watcher's own `wincd resolve` finds the ISO ready.
 insert() {
-    # A disc put in while Wine runs needs a loop device and a mount, which only root has, and nothing a Windows
-    # program can start reaches root.
-    die "a disc cannot be changed while the session runs; list it among the tile's discs or insert it before the session starts"
+    img=$(unix_path "$1") || die "cannot map '$1' to a Unix path"
+    case $img in
+    *'
+'*) die "a path with a line break cannot be inserted" ;;
+    esac
+    [ -f "$img" ] || die "no image $img"
+    image_file "$img" > /dev/null || die "cannot read $img"
+    [ -d "$REQ" ] || die "no session is running, so the disc cannot be changed"
+    rm -f "$REQ/res"
+    { printf 'i\n%s\n' "$img" > "$REQ/req.$$" && mv -f "$REQ/req.$$" "$REQ/req"; } || die "cannot write the request"
+    n=0
+    while [ ! -f "$REQ/res" ]; do
+        n=$((n + 1))
+        if [ "$n" -gt 20 ]; then
+            rm -f "$REQ/req" "$REQ/req.$$"
+            die "the session did not answer; $img is not mounted"
+        fi
+        sleep 1
+    done
+    res=$(head -c 200 "$REQ/res")
+    rm -f "$REQ/res"
+    case $res in
+    "ok /dev/loop"*) ;;
+    *) die "$img: $res" ;;
+    esac
+    link i "${res#ok }" "$img"
+    if ! WINEDEBUG=-all wine /usr/local/lib/wincd-define.exe i "$MNT/i" "${res#ok }" < /dev/null; then
+        echo "wincd: I: keeps the label and serial of the disc before" >&2
+    fi
+    # In an install session the session reports Windows 98, which an Inno Setup installer on the disc refuses.
+    winsession inno-scan "$MNT/i"
+    if [ -n "${DISPLAY:-}" ]; then
+        WINEDEBUG=-all wine explorer "I:\\" > /dev/null 2>&1 < /dev/null &
+    fi
 }
 
 case ${1:-} in

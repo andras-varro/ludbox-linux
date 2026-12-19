@@ -143,16 +143,20 @@ CD_STATE=/run/arca-winlab-cd
 CD_LETTERS='i j k l'
 # shq <text>: single-quoted for a shell.
 shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+# cd_release <letter>: unmount the drive (lazily when a program holds a file open on it) and free its loop device.
+cd_release() {
+    if grep -q " $R/mnt/cd/$1 " /proc/mounts && ! umount "$R/mnt/cd/$1" 2>/dev/null; then
+        umount -l "$R/mnt/cd/$1"
+    fi
+    dev=$(cat "$CD_STATE/$1.loop" 2>/dev/null) || dev=
+    case $dev in
+    /dev/loop[0-9]*) losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
+    esac
+    rm -f "$CD_STATE/$1.loop"
+}
 cd_eject() {
     for l in $CD_LETTERS; do
-        if grep -q " $R/mnt/cd/$l " /proc/mounts && ! umount "$R/mnt/cd/$l" 2>/dev/null; then
-            umount -l "$R/mnt/cd/$l"
-        fi
-        dev=$(cat "$CD_STATE/$l.loop" 2>/dev/null) || dev=
-        case $dev in
-        /dev/loop[0-9]*) losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
-        esac
-        rm -f "$CD_STATE/$l.loop"
+        cd_release "$l"
     done
     chroot_run "wincd eject"
 }
@@ -173,6 +177,9 @@ cd_image() {
 # cd_mount <letter> <chroot path>: attach and mount; prints the loop device.
 cd_mount() {
     mkdir -p "$CD_STATE" "$R/mnt/cd/$1" || return 1
+    # Just before the attach: no component of the path is a link (the wine account can swap one in after cd_image's
+    # checks), and the file is still a regular one.
+    [ "$(readlink -f "$R$2")" = "$(readlink -f "$R")$2" ] && [ -f "$R$2" ] && [ ! -L "$R$2" ] || return 1
     cm_dev=$(losetup -r -f --show "$R$2") || return 1
     if ! mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec "$cm_dev" "$R/mnt/cd/$1"; then
         losetup -d "$cm_dev"
@@ -202,6 +209,79 @@ cd_drives() {
             cd_n=$((cd_n - 1))
         fi
     done
+}
+# ---- The disc watcher: a disc put in while Wine runs (wincd insert, from a double-click on an .iso or .cue). It lives
+# in the root shell of run.sh --x/--xstop and ends with it (the EXIT trap). The wine account has no route to root, so
+# it leaves a request in $CD_REQ (made by root, 0700, owned by the wine account): the file "req" is the drive letter
+# on line 1 and the image's chroot Unix path on line 2, at most CD_REQ_MAX bytes. The watcher polls once a second (a
+# stat, no process; no inotifywait on the unit [unverified]), takes the request, checks it with cd_image (the same
+# checks as --cd drives), and replaces the letter's disc with cd_mount. It answers in "res": "ok <loop device>" or
+# "refused <reason>". Everything inside that directory is read and written AS the wine account (wine_read, wsh),
+# since the account can rename the directory and plant links there; root only tests whether "req" exists.
+CD_REQ=/tmp/.wincd-req
+CD_REQ_MAX=512
+CD_POLL=1
+CD_WATCH_PID=
+# cd_reply <text>: the result file, written and renamed into place by the wine account.
+cd_reply() {
+    wsh "printf '%s\\n' $(shq "$1") > $(shq "$R$CD_REQ/res.tmp") && mv -f $(shq "$R$CD_REQ/res.tmp") $(shq "$R$CD_REQ/res")"
+}
+# cd_request: handle the request file that is there; always answers.
+cd_request() {
+    cq_body=$(wine_read "$R$CD_REQ/req" $((CD_REQ_MAX + 1)))
+    wsh "rm -f $(shq "$R$CD_REQ/req")"
+    if [ -z "$cq_body" ] || [ "${#cq_body}" -gt "$CD_REQ_MAX" ]; then
+        cd_reply "refused request empty, not a plain file, or too large"
+        return 1
+    fi
+    cq_l=$(printf '%s\n' "$cq_body" | sed -n 1p)
+    cq_img=$(printf '%s\n' "$cq_body" | sed -n 2p)
+    case $cq_l in
+    i | j | k | l) ;;
+    *)
+        cd_reply "refused bad drive letter"
+        return 1
+        ;;
+    esac
+    case $cq_img in
+    /*) ;;
+    *)
+        cd_reply "refused image path is not absolute"
+        return 1
+        ;;
+    esac
+    if ! cq_f=$(cd_image "$cq_img"); then
+        cd_reply "refused image not a readable regular file"
+        return 1
+    fi
+    cd_release "$cq_l"
+    if ! cq_dev=$(cd_mount "$cq_l" "$cq_f"); then
+        cd_reply "refused cannot mount the image"
+        return 1
+    fi
+    cd_reply "ok $cq_dev"
+}
+cd_watch() {
+    while :; do
+        sleep "$CD_POLL"
+        [ -e "$R$CD_REQ/req" ] || continue
+        cd_request
+    done
+}
+cd_watch_start() {
+    rm -rf "$R$CD_REQ"
+    mkdir -m 0700 "$R$CD_REQ" && chown "$ARCA_WINE_USER" "$R$CD_REQ" || return 1
+    ( trap - EXIT; cd_watch ) &
+    CD_WATCH_PID=$!
+}
+# cd_watch_stop: no request is handled after it (the directory is gone, so wincd insert finds no session).
+cd_watch_stop() {
+    if [ -n "$CD_WATCH_PID" ]; then
+        kill "$CD_WATCH_PID" 2> /dev/null
+        wait "$CD_WATCH_PID" 2> /dev/null
+        CD_WATCH_PID=
+    fi
+    rm -rf "$R$CD_REQ"
 }
 if [ -n "$CDMODE" ]; then
     case ${1:-} in
@@ -275,12 +355,15 @@ if [ "$XMODE" = --x ]; then
     chroot_root "xstart" || exit 1
 fi
 if [ -n "$XMODE" ]; then
-    # Whatever ends the command (a signal included), Xorg goes with it and the governor is put back.
-    trap 'governor_restore; chroot_root "xstart stop"' EXIT
+    # Whatever ends the command (a signal included), the disc watcher ends, Xorg goes with it and the governor is put back.
+    trap 'cd_watch_stop; governor_restore; chroot_root "xstart stop"' EXIT
     trap 'exit 143' INT TERM HUP
 fi
 if [ "$XMODE" = --x ]; then
     governor_hold
+fi
+if [ -n "$XMODE" ]; then
+    cd_watch_start || echo "run.sh: no disc watcher (wincd insert will refuse)" >&2
 fi
 chroot_run "$*"
 rc=$?
