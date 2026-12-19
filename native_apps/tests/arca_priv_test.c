@@ -49,6 +49,7 @@ static int call(const char *pw, const char *in, int hook, const char *args) {
     for (char *t = strtok(line, " "); t && n < 15; t = strtok(NULL, " ")) av[n++] = t;
     av[n] = NULL;
     if (pipe(ip) || pipe(pp)) return -1;
+    fflush(NULL);   /* the child inherits our stdio buffer and its fflush(stdout) would write a pending "FAIL:" line into /stdout */
     pid_t pid = fork();
     if (pid == 0) {
         int o = open(P("/stdout"), O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -463,7 +464,11 @@ int main(void) {
         char st[200];
         pid_t a, b, c;
         mkdir(P("/proc"), 0755);
-        if ((a = fork()) == 0) { signal(SIGTERM, SIG_IGN); for (;;) pause(); }   /* the user's, ignores TERM: needs KILL */
+        int rdy[2];
+        if (pipe(rdy)) { perror("pipe"); exit(2); }
+        /* the user's, ignores TERM: needs KILL.  It reports once SIG_IGN is installed: a TERM that lands before that kills it as a TERM */
+        if ((a = fork()) == 0) { char one = 1; signal(SIGTERM, SIG_IGN); if (write(rdy[1], &one, 1) < 0) { } for (;;) pause(); }
+        { char one; if (read(rdy[0], &one, 1) != 1) { perror("read"); exit(2); } close(rdy[0]); close(rdy[1]); }
         if ((b = fork()) == 0) { for (;;) pause(); }                              /* uid 0: must survive */
         if ((c = fork()) == 0) { for (;;) pause(); }                              /* the user's, dies on TERM */
         struct { pid_t pid; int uid; } fk[] = { { a, 4242 }, { b, 0 }, { c, 4242 } };
@@ -482,7 +487,14 @@ int main(void) {
         setenv("ARCA_PRIV_TEST_UID", "4242", 1);
         CHECK(call(NULL, NULL, 0, "kill-foreground") == 0, "kill-foreground exits 0");
         int sa = 0, sb = 0, sc = 0;
-        pid_t ra = waitpid(a, &sa, WNOHANG), rb = waitpid(b, &sb, WNOHANG), rc2 = waitpid(c, &sc, WNOHANG);
+        /* the verb returns once it has SENT the KILL, not once the child is a zombie: wait up to 5 s for each */
+        pid_t ra = 0, rc2 = 0;
+        for (int t = 0; t < 500 && (!ra || !rc2); t++) {
+            if (!ra) ra = waitpid(a, &sa, WNOHANG);
+            if (!rc2) rc2 = waitpid(c, &sc, WNOHANG);
+            if (!ra || !rc2) usleep(10000);
+        }
+        pid_t rb = waitpid(b, &sb, WNOHANG);
         CHECK(ra == a && WIFSIGNALED(sa) && WTERMSIG(sa) == SIGKILL, "TERM-ignoring user process ended by KILL");
         CHECK(rc2 == c && WIFSIGNALED(sc) && WTERMSIG(sc) == SIGTERM, "user process ended by TERM");
         CHECK(rb == 0, "uid 0 process left alone");
