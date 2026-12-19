@@ -21,7 +21,8 @@
 #
 # ── What it looks for ───────────────────────────────────────────────────────
 # Structural patterns, in this file (they name no person and no machine):
-#   HOME_PATH   /home/<anything but root>        (/home/root is a device path)
+#   HOME_PATH   /home/<anything but a device home>  (device homes: /home/root and every home in
+#               rootfs/board/arca/users.table; a build host account with one of those names is not caught)
 #   USERS_PATH  /Users/<name>                    hard fail; the Jellyfin API words below are exempt
 #   WIN_USERS   <drive>:\Users
 #   WORK_DIR    <drive>:/work/  and the backslash form
@@ -63,6 +64,15 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DENY_FILE="${ARCA_LEAK_DENY:-$HOME/.config/arca/leak-deny.txt}"
 ALLOW_FILE="${ARCA_LEAK_ALLOW:-$SCRIPT_DIR/leak-allow.txt}"
+# Device homes (field 6 of the users table, which is the one home of the default accounts) are device paths,
+# like /home/root: an image or update that carries /etc/passwd carries them.
+USERS_TABLE="${ARCA_LEAK_USERS_TABLE:-$SCRIPT_DIR/../rootfs/board/arca/users.table}"
+DEVICE_HOMES='^/home/root$'
+if [[ -r "$USERS_TABLE" ]]; then
+    while read -r h; do
+        [[ "$h" =~ ^/home/[A-Za-z0-9._-]+$ ]] && DEVICE_HOMES="$DEVICE_HOMES|^${h//./\\.}\$"
+    done < <(awk '!/^#/ && NF >= 6 && $1 != "-" { print $6 }' "$USERS_TABLE")
+fi
 
 # Structural ERE alternation, one piece per NAME (see header).
 P_HOME='/home/[A-Za-z0-9._-]+'
@@ -135,7 +145,7 @@ cnt() { local n; n="$(grep -ciE "$2" "$1" || true)"; echo "${n:-0}"; }
 # classify <matches> -> prints "NAME count" lines for NAME with count > 0, then "REVIEW_USERS n"
 classify() {
     local m="$1" n i
-    n="$(grep -iE '^/home/' "$m" | grep -viE '^/home/root$' | wc -l)"; [[ "$n" -eq 0 ]] || echo "HOME_PATH $n"
+    n="$(grep -iE '^/home/' "$m" | grep -viE "$DEVICE_HOMES" | wc -l)"; [[ "$n" -eq 0 ]] || echo "HOME_PATH $n"
     n="$(grep -iE '^/Users/.' "$m" | grep -vE "$USERS_OK" | wc -l)"; [[ "$n" -eq 0 ]] || echo "USERS_PATH $n"
     n="$(cnt "$m" '^[A-Za-z]:\\+Users')"; [[ "$n" -eq 0 ]] || echo "WIN_USERS $n"
     n="$(cnt "$m" '^[A-Za-z]:[/\\]+work[/\\]')"; [[ "$n" -eq 0 ]] || echo "WORK_DIR $n"
