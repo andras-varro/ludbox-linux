@@ -425,6 +425,10 @@ LIST
     install -m 755 "$SRC/winsession.sh" "$RT/usr/local/bin/winsession"
     install -m 755 "$SRC/winentries.sh" "$RT/usr/local/bin/winentries"
     install -m 755 "$SRC/wincd.sh" "$RT/usr/local/bin/wincd"
+    # The Wine Cellar tile icon is made here, as root: the wine account cannot write /ludbox (arca-winlab copies it to the launcher).
+    mkdir -p "$RT/ludbox"
+    chroot "$RT" env HOME=/root winentries folder-icon /ludbox/windows_games.ppm
+    chmod 644 "$RT/ludbox/windows_games.ppm"
     install -m 755 "$SRC/winnine.sh" "$RT/usr/local/bin/winnine"
     install -m 644 "$SRC/xorg-fbdev.conf" "$RT/etc/X11/xorg-fbdev.conf"
     # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge into a

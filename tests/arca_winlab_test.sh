@@ -270,6 +270,41 @@ gov_decoy() {
     ( . "$GV/decoy.sh" && governor_hold && [ "$(cat "$GV/cur")" = performance ] )
 }
 control "I control: the round trip fails when the hold writes nothing" gov_decoy
+# ---- J  the CD drives' loop device and mount are root's, in run.sh --cd; wincd (the wine account's) does neither
+WC="$REPO_DIR/windows_apps/wincd.sh"; WE="$REPO_DIR/windows_apps/winentries.sh"
+check "J wincd runs no losetup, mount or umount (the wine account cannot)" test -z "$(grep -E '^[^#]*(losetup|(^|[ ;(])u?mount |mkdir -p .*MNT)' "$WC")"
+check "J run.sh --cd mounts read-only, nosuid,nodev,noexec, iso9660 or udf only" test -n "$(grep -F -- '-r -t iso9660,udf -o ro,nosuid,nodev,noexec' "$RS")" -a -n "$(grep -F -- '--cd)' "$RS")"
+check "J winsession leaves the CD drives to run.sh --cd (no wincd drives)" test -z "$(grep -E '^[^#]*wincd drives' "$WS")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "J win.sh and play.sh mount the discs through run.sh --cd drives and unmount through --cd eject" test -n "$(grep -F -- '--cd drives' "$WINSH")" -a -n "$(grep -F -- '--cd eject' "$WINSH")" -a -n "$(grep -F -- '--cd drives' "$PLAYSH")" -a -n "$(grep -F -- '--cd eject' "$PLAYSH")"
+# shellcheck disable=SC2016  # literal shell text searched for
+check "J the Wine Cellar tile icon is made at the component build, not by the wine account at run time" test -n "$(grep -F 'winentries folder-icon /ludbox/windows_games.ppm' "$BC")" -a -z "$(grep -E '^[^#]*ppm:\$LUDBOX/windows_games' "$WE")"
+# the root half is cut out of run.sh and run against stubs: chroot_run is the wine account's view (paths under $JR)
+JD="$TMP/cdroot"; JR="$JD/root"; rm -rf "$JD"; mkdir -p "$JR/img" "$JR/dev" "$JD/bin" "$JD/st"
+echo iso > "$JR/img/a.iso"; echo s > "$JR/img/secret.iso"; ln -s /etc/passwd "$JR/img/link.iso"
+awk '/^CD_STATE=/{p=1} /^if \[ -n "\$CDMODE" \]/{exit} p{print}' "$RS" | sed -e "s|^CD_STATE=.*|CD_STATE=$JD/st|" > "$JD/lib.sh"
+for t in losetup mount umount; do printf '#!/bin/sh\necho "%s $*" >> "%s/log"\ncase %s in losetup) echo /dev/loop7;; esac\nexit 0\n' "$t" "$JD" "$t" > "$JD/bin/$t"; done
+printf '#!/bin/sh\nexit 1\n' > "$JD/bin/grep"
+chmod +x "$JD/bin/"*
+# the stub: a command text with its quoted absolute paths moved under the chroot; wincd is a stub; secret.iso is unreadable
+# shellcheck disable=SC2016  # the stub's text is expanded by the sourced shell
+JSTUB='chroot_run() { jc=$(printf "%s" "$1" | sed "s|'"'"'/|'"'"'$R/|g; s|wincd resolve |echo |"); case $jc in *secret.iso*"-r "*) return 1 ;; esac; sh -c "$jc" | sed "s|^$R||"; }'
+# shellcheck disable=SC1090,SC2030,SC2031  # the cut-out lib is sourced from the fixture; PATH is set for the subshell only
+jrun() { ( export R=$JR; export PATH="$JD/bin:$PATH"; eval "$JSTUB"; . "$1"; shift; "$@" ); }
+j_img() { jrun "$JD/lib.sh" cd_image "$1"; }
+j_ok() { [ "$(j_img /img/a.iso)" = /img/a.iso ]; }
+j_no() { ! j_img "$1" > /dev/null 2>&1; }
+check "J root side accepts a regular readable image" j_ok
+check "J root side refuses a device node (/dev/sda)" j_no /dev/sda
+check "J root side refuses a link (it resolves outside the chroot)" j_no /img/link.iso
+check "J root side refuses an image the wine account cannot read" j_no /img/secret.iso
+check "J root side refuses a missing file" j_no /img/none.iso
+j_mount() { rm -f "$JD/log"; jrun "$JD/lib.sh" cd_mount i /img/a.iso > /dev/null && grep -q 'losetup -r -f --show' "$JD/log" && grep -q 'mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec /dev/loop7' "$JD/log"; }
+check "J cd_mount attaches read-only and mounts with the hardening options" j_mount
+# the decoy: a root side that skips the wine account's readability test accepts the unreadable image
+sed '/\[ -r /d' "$JD/lib.sh" > "$JD/decoy.sh"
+j_decoy() { ! jrun "$JD/decoy.sh" cd_image /img/secret.iso > /dev/null 2>&1; }
+control "J control: the unreadable-image check fails against a root side with no readability test" j_decoy
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

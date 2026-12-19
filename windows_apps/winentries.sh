@@ -16,6 +16,7 @@
 #   winentries hide <path>              hold the Desktop shortcuts for a play session and print where
 #                                       <path> is meanwhile
 #   winentries show                     put the held Desktop shortcuts back
+#   winentries folder-icon <file>       draw the Wine Cellar tile icon (the component build runs it as root)
 set -u
 # LUDBOX is /ludbox in the chroot; the tests point it at a fixture. HOME is the wine account's home (run.sh
 # sets it): the bottle link .wine, the added and desktop-held folders live there, the tiles in APPS.
@@ -168,7 +169,7 @@ shortcuts() {
     done
 }
 
-# Drawn icons for the Install, Uninstall, Files and Add program tiles and the unit's Wine Cellar tile (a cellar window and a bottle).
+# Drawn icons for the Install, Uninstall, Files and Add program tiles (the Wine Cellar tile's is folder_icon, at the build).
 static_icons() {
     if [ ! -s "$APPS/install.ppm" ]; then
         convert -size 96x96 "xc:$TILE_BG" -fill '#d0d0d8' -draw 'roundrectangle 10,14 86,82 6,6' \
@@ -195,18 +196,21 @@ static_icons() {
             -fill '#60c060' -draw 'rectangle 42,40 54,74' -draw 'rectangle 31,51 65,63' \
             -depth 8 "ppm:$APPS/add.ppm"
     fi
-    if [ ! -s "$LUDBOX/windows_games.ppm" ]; then
-        # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
-        # Windows programs without copying Microsoft's skewed four-colour flag, which is their trademark.
-        convert -size 96x96 "xc:$TILE_BG" \
-            -fill '#8a5a2b' -draw 'circle 38,32 38,8' -draw 'rectangle 14,32 62,86' \
-            -fill '#9cc8e8' -draw 'circle 38,32 38,13' -draw 'rectangle 19,32 57,81' \
-            -fill '#8a5a2b' -draw 'rectangle 36,13 40,81' -draw 'rectangle 19,45 57,49' \
-            -fill '#5a1a2a' -draw 'roundrectangle 65,50 85,88 4,4' -draw 'rectangle 71,32 79,52' \
-            -fill '#c8a070' -draw 'rectangle 71,25 79,32' \
-            -fill '#e8dcc0' -draw 'rectangle 67,62 83,75' \
-            -depth 8 "ppm:$LUDBOX/windows_games.ppm"
-    fi
+}
+
+# folder_icon <file>: the unit's Wine Cellar tile icon, drawn once at the component build (root, in the chroot) and copied to the
+# launcher by arca-winlab; the wine account never writes /ludbox itself.
+folder_icon() {
+    # A cellar: an upright arched window of four panes in one glass colour beside a wine bottle. It hints at
+    # Windows programs without copying Microsoft's skewed four-colour flag, which is their trademark.
+    convert -size 96x96 "xc:$TILE_BG" \
+        -fill '#8a5a2b' -draw 'circle 38,32 38,8' -draw 'rectangle 14,32 62,86' \
+        -fill '#9cc8e8' -draw 'circle 38,32 38,13' -draw 'rectangle 19,32 57,81' \
+        -fill '#8a5a2b' -draw 'rectangle 36,13 40,81' -draw 'rectangle 19,45 57,49' \
+        -fill '#5a1a2a' -draw 'roundrectangle 65,50 85,88 4,4' -draw 'rectangle 71,32 79,52' \
+        -fill '#c8a070' -draw 'rectangle 71,25 79,32' \
+        -fill '#e8dcc0' -draw 'rectangle 67,62 83,75' \
+        -depth 8 "ppm:$1"
 }
 
 make_folder() {
@@ -349,11 +353,18 @@ hide)
     desk_hide
     held_path "$2"
     ;;
+folder-icon)
+    if [ $# -ne 2 ]; then
+        echo "usage: winentries folder-icon <file>" >&2
+        exit 2
+    fi
+    folder_icon "$2"
+    ;;
 show)
     desk_show
     ;;
 *)
-    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | show]" >&2
+    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | show | folder-icon <file>]" >&2
     exit 2
     ;;
 esac

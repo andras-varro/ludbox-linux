@@ -18,10 +18,12 @@ done
 
 restore() {
     "$LAB/run.sh" --xstop "winsession stop"
+    "$LAB/run.sh" --cd eject
     /etc/init.d/arca-app start
 }
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 /etc/init.d/arca-app stop
+"$LAB/run.sh" --cd drives
 "$LAB/run.sh" --x "$cmd"

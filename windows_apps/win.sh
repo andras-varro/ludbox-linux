@@ -21,6 +21,7 @@ PROBE_SCREEN=1280x768
 screen=
 pad=
 padcopy=
+discs=
 ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
 
 # wine_read <file> <bytes>: at most <bytes> of a regular, non-link file, read AS the wine account (the helper drops
@@ -46,6 +47,7 @@ play)
         wine_read "$APPS/$2.pad" 2048 > "$padcopy" 2>/dev/null || : > "$padcopy"
         pad=$padcopy
     fi
+    discs=$(wine_read "$APPS/$2.cd" 8192 2>/dev/null) || discs=
     screen=$(wine_read "$APPS/$2.size" 32 2>/dev/null) || screen=
     if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
         screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
@@ -75,6 +77,7 @@ restore() {
     [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
     [ -n "$padcopy" ] && rm -f "$padcopy"
     "$LAB/run.sh" --xstop "winsession stop"
+    "$LAB/run.sh" --cd eject
     for m in $binds; do
         umount "$R$m" 2>/dev/null || umount -l "$R$m"
     done
@@ -115,4 +118,15 @@ if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1
 fi
+# The CD drives need root (loop device, mount): the tile's discs (<id>.cd, one Unix path per line, read as the wine
+# account) go through run.sh --cd, which mounts only regular files the wine account can read; restore unmounts them.
+set --
+while IFS= read -r img; do
+    case $img in
+    /*) set -- "$@" "$img" ;;
+    esac
+done << DISCS
+$discs
+DISCS
+"$LAB/run.sh" --cd drives "$@"
 "$LAB/run.sh" --x "$cmd"

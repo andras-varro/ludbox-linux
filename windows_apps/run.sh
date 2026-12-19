@@ -11,13 +11,20 @@
 #        run.sh --xstop "<command>"    the same without starting Xorg: only the stop afterwards (a session that
 #                                      was cut short; win.sh and play.sh end through it)
 #        run.sh --root "<command>"     as root in the chroot (setup.sh only: packages and builds; no Windows code)
+#        run.sh --cd drives [<image>...]   the root half of wincd: the images (chroot Unix paths) on the CD drives from I:,
+#        run.sh --cd eject                 mounted read-only as the wine account's own readable regular files; or the unmount (win.sh, play.sh)
 R="${WINLAB:-/home/root/winlab}/root"
 HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
 ROOTMODE=
 XMODE=
+CDMODE=
 case "${1:-}" in
 --root)
     ROOTMODE=1
+    shift
+    ;;
+--cd)
+    CDMODE=1
     shift
     ;;
 --x | --xstop)
@@ -123,6 +130,93 @@ chroot_run() {
         "$HELPER" wine-exec "$R" "$1"
     fi
 }
+# ---- CD drives (run.sh --cd): the privileged half of wincd, on the root side. Loop devices and mounts need root;
+# the wine account does everything else (cooking a .cue into an ISO, the dosdevices links, the state under /tmp/wincd)
+# through wincd inside the chroot. A disc is mounted read-only, nosuid,nodev,noexec, as iso9660 or udf only, at
+# /mnt/cd/<letter> of the chroot, and only from a regular file the wine account can read: the path is resolved and
+# the file tested AS the wine account (in the chroot's own view), then looked at again as root before losetup.
+# Verbs: run.sh --cd drives [<image>...]   eject, then each image (a Unix path in the chroot) on its own drive from I:,
+#                                          or one empty I: (a loop device named, nothing mounted); prints nothing
+#        run.sh --cd eject                 unmount every drive and free its loop device
+# The root-only record of what is mounted is $CD_STATE/<letter>.loop (the wine account cannot write /run).
+CD_STATE=/run/arca-winlab-cd
+CD_LETTERS='i j k l'
+# shq <text>: single-quoted for a shell.
+shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+cd_eject() {
+    for l in $CD_LETTERS; do
+        if grep -q " $R/mnt/cd/$l " /proc/mounts && ! umount "$R/mnt/cd/$l" 2>/dev/null; then
+            umount -l "$R/mnt/cd/$l"
+        fi
+        dev=$(cat "$CD_STATE/$l.loop" 2>/dev/null) || dev=
+        case $dev in
+        /dev/loop[0-9]*) losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
+        esac
+        rm -f "$CD_STATE/$l.loop"
+    done
+    chroot_run "wincd eject"
+}
+# cd_image <image>: the regular, readable, resolved file to attach for <image>; nothing and status 1 otherwise.
+# wincd resolve (the wine account) names the file: the image itself, a .bin with 2048-byte sectors, or the cooked ISO.
+cd_image() {
+    ci_file=$(chroot_run "wincd resolve $(shq "$1")") || return 1
+    ci_real=$(chroot_run "readlink -f $(shq "$ci_file")") || return 1
+    case $ci_real in
+    /dev/* | /proc/* | /sys/* | /run/*) return 1 ;;
+    /*) ;;
+    *) return 1 ;;
+    esac
+    chroot_run "[ -f $(shq "$ci_real") ] && [ ! -L $(shq "$ci_real") ] && [ -r $(shq "$ci_real") ]" || return 1
+    [ -f "$R$ci_real" ] && [ ! -L "$R$ci_real" ] || return 1
+    printf '%s\n' "$ci_real"
+}
+# cd_mount <letter> <chroot path>: attach and mount; prints the loop device.
+cd_mount() {
+    mkdir -p "$CD_STATE" "$R/mnt/cd/$1" || return 1
+    cm_dev=$(losetup -r -f --show "$R$2") || return 1
+    if ! mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec "$cm_dev" "$R/mnt/cd/$1"; then
+        losetup -d "$cm_dev"
+        return 1
+    fi
+    echo "$cm_dev" > "$CD_STATE/$1.loop"
+    printf '%s\n' "$cm_dev"
+}
+cd_drives() {
+    cd_eject
+    mkdir -p "$CD_STATE"
+    if [ $# -eq 0 ]; then
+        cd_dev=$(losetup -f) || { echo "run.sh: no free loop device" >&2; return 1; }
+        echo "$cd_dev" > "$CD_STATE/i.loop"
+        chroot_run "wincd link i $(shq "$cd_dev")"
+        return 0
+    fi
+    cd_n=0
+    for cd_img in "$@"; do
+        cd_n=$((cd_n + 1))
+        cd_l=$(echo "$CD_LETTERS" | cut -d' ' -f"$cd_n")
+        [ -n "$cd_l" ] || { echo "run.sh: no drive left for $cd_img" >&2; break; }
+        if cd_f=$(cd_image "$cd_img") && cd_dev=$(cd_mount "$cd_l" "$cd_f"); then
+            chroot_run "wincd link $cd_l $(shq "$cd_dev") $(shq "$cd_img")"
+        else
+            echo "run.sh: cannot mount $cd_img" >&2
+            cd_n=$((cd_n - 1))
+        fi
+    done
+}
+if [ -n "$CDMODE" ]; then
+    case ${1:-} in
+    drives)
+        shift
+        cd_drives "$@"
+        ;;
+    eject) cd_eject ;;
+    *)
+        echo "usage: run.sh --cd drives [<image>...] | eject" >&2
+        exit 2
+        ;;
+    esac
+    exit $?
+fi
 # A bottle restored from a backup has no links (arca-backup copies regular files only), so the drives of
 # the prefix are made again here: C: and Z: always, D: the installer folder (winsession maps the sticks).
 P=$R$WINE_HOME/.wine

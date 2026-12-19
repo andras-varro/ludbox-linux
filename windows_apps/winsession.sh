@@ -10,7 +10,7 @@
 #                                    hide), then record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
-#                                    empty CD drive I: that takes an image double-clicked there; afterwards
+#                                    empty CD drive I: (a disc cannot be changed once Wine runs); afterwards
 #                                    the folder is made again, and the new tiles keep the session's discs
 #   winsession files                 Wine's file browser on C:, a normal session (no Windows 98, no installer scan)
 #   winsession uninstall             Wine's Add/Remove Programs list, whose Remove runs a program's own
@@ -42,15 +42,7 @@ drives() {
             shift
         fi
     done
-    if [ -s "${CDS:-}" ]; then
-        set --
-        while IFS= read -r img; do
-            set -- "$@" "$img"
-        done < "$CDS"
-        wincd drives "$@"
-    else
-        wincd drives
-    fi
+    # The CD drives (I: on) were mounted by run.sh --cd (root) before this session and linked by wincd link.
 }
 
 # Wine resizes its virtual desktop to the display mode a program sets, and with no window manager the
@@ -296,7 +288,6 @@ play)
         ;;
     esac
     path=$(winentries hide "$path") || exit 1
-    CDS=$APPS/$2.cd
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"
     else

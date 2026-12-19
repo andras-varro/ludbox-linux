@@ -11,12 +11,13 @@
 # find the audio tracks); it is removed on eject and when an ISO replaces the cue. Wine's mount manager
 # reads a drive's label and serial when it defines the drive, at the wineserver start, so after a disc
 # change wincd-define has it define I: again with its loop device.
-#   wincd drives [<image>...]   before Wine starts: each image (a Unix path) on its own drive from I:, or
-#                               an empty I:; the images are the session's discs
-#   wincd insert <image>        put <image> (a Windows or a Unix path) into I:, add it to the session's
-#                               discs, have an install session give its Inno Setup installers Windows 10
-#                               (winsession inno-scan) and open the drive in Wine's file browser
-#   wincd eject                 unmount every drive, free its loop device, remove its links
+# The wine account runs this; the loop device and the mount need root and are the unit's `run.sh --cd`, which
+# calls `wincd resolve` and `wincd link` through the chroot and mounts between them. A disc cannot be changed
+# once Wine runs (no path from the wine account to root).
+#   wincd resolve <image>       the file run.sh mounts for <image> (a Unix path): the image, the .bin, or the cooked ISO
+#   wincd link <l> <loop> [<image>]  after run.sh --cd has mounted the disc: the drive's links and records
+#   wincd insert <image>        refused while the session runs (see above)
+#   wincd eject                 remove the links and records (run.sh --cd eject unmounts and frees the loops)
 #   wincd discs                 the session's discs, one Unix path per line
 set -u
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
@@ -29,38 +30,6 @@ LETTERS='i j k l'
 die() {
     echo "wincd: $*" >&2
     exit 1
-}
-
-# unix_path <path>: a Windows path through its drive's dosdevices link; a Unix path as it is.
-unix_path() {
-    case $1 in
-    /*)
-        printf '%s\n' "$1"
-        ;;
-    [A-Za-z]:\\*)
-        l=$(printf '%s' "$1" | cut -c1 | tr '[:upper:]' '[:lower:]')
-        root=$(readlink -f "$DOS/$l:") || return 1
-        printf '%s/%s\n' "${root%/}" "$(printf '%s' "${1#??\\}" | tr '\134' /)"
-        ;;
-    *)
-        return 1
-        ;;
-    esac
-}
-
-# mounted <letter>: whether a disc is mounted on the drive. mountpoint(1) is no use here: a 32-bit stat of a
-# file on a large ISO fails with EOVERFLOW (inode numbers past 32 bits), which reads as "not mounted".
-mounted() {
-    grep -q " $MNT/$1 " /proc/mounts
-}
-
-# claim <letter>: a free loop device for the drive and its two links.
-claim() {
-    dev=$(losetup -f) || die "no free loop device"
-    mkdir -p "$STATE" "$MNT/$1"
-    echo "$dev" > "$STATE/$1.loop"
-    ln -sfn "$MNT/$1" "$DOS/$1:"
-    ln -sfn "$dev" "$DOS/$1::"
 }
 
 # is_cue <image>: true for a .cue, whatever the case of the extension.
@@ -97,14 +66,17 @@ image_file() {
     printf '%s\n' "$iso"
 }
 
-# attach <letter> <file> <image>: mount <file> (from image_file) as the drive's disc; <image> is what the
-# user gave, and when it is a .cue the drive's link $STATE/<letter>.cue points to it.
-attach() {
-    dev=$(cat "$STATE/$1.loop")
-    losetup -r "$dev" "$2" || return 1
-    if ! mount -r "$dev" "$MNT/$1"; then
-        losetup -d "$dev"
-        return 1
+# link <letter> <loop device> [<image>]: the drive's links and records, as the wine account; run.sh --cd (root)
+# has mounted the disc on $MNT/<letter> and names the loop device. <image> is what the user gave, and when it is
+# a .cue the drive's link $STATE/<letter>.cue points to it.
+link() {
+    mkdir -p "$STATE" "$DOS" || die "cannot write $STATE"
+    echo "$2" > "$STATE/$1.loop"
+    ln -sfn "$MNT/$1" "$DOS/$1:"
+    ln -sfn "$2" "$DOS/$1::"
+    if [ $# -lt 3 ]; then
+        rm -f "$STATE/$1.cue"
+        return 0
     fi
     if is_cue "$3"; then
         case $3 in
@@ -114,88 +86,46 @@ attach() {
     else
         rm -f "$STATE/$1.cue"
     fi
-}
-
-# release <letter>: unmount the drive and free its loop device; fails while a file on the disc is open.
-release() {
-    if mounted "$1"; then
-        umount "$MNT/$1" 2>/dev/null || return 1
-    fi
-    dev=$(cat "$STATE/$1.loop" 2>/dev/null) || return 0
-    if losetup "$dev" >/dev/null 2>&1; then
-        losetup -d "$dev"
+    if ! grep -qxF "$3" "$STATE/discs" 2>/dev/null; then
+        echo "$3" >> "$STATE/discs"
     fi
 }
 
+# eject: the wine account's half of an eject, the links and records. The unmount and the loop device are the root
+# side's (run.sh --cd eject).
 eject() {
     for l in $LETTERS; do
-        if mounted "$l" && ! umount "$MNT/$l" 2>/dev/null; then
-            umount -l "$MNT/$l"
-        fi
-        dev=$(cat "$STATE/$l.loop" 2>/dev/null) && losetup "$dev" >/dev/null 2>&1 && losetup -d "$dev"
         rm -f "$DOS/$l:" "$DOS/$l::" "$STATE/$l.loop" "$STATE/$l.cue"
     done
-}
-
-drives() {
-    eject
-    mkdir -p "$STATE"
-    : > "$STATE/discs"
-    if [ $# -eq 0 ]; then
-        claim i
-        return 0
-    fi
-    n=0
-    for img in "$@"; do
-        n=$((n + 1))
-        l=$(echo "$LETTERS" | cut -d' ' -f"$n")
-        if [ -z "$l" ]; then
-            echo "wincd: no drive left for $img" >&2
-            break
-        fi
-        claim "$l"
-        if file=$(image_file "$img") && attach "$l" "$file" "$img"; then
-            echo "$img" >> "$STATE/discs"
-        else
-            echo "wincd: cannot mount $img" >&2
-            rm -f "$DOS/$l:" "$DOS/$l::" "$STATE/$l.loop" "$STATE/$l.cue"
-            n=$((n - 1))
-        fi
-    done
+    rm -f "$STATE/discs"
 }
 
 insert() {
-    img=$(unix_path "$1") || die "cannot map '$1' to a Unix path"
-    if [ ! -f "$img" ]; then
-        die "no image $img"
-    fi
-    file=$(image_file "$img") || die "cannot read $img"
-    if [ ! -f "$STATE/i.loop" ]; then
-        claim i
-    elif ! release i; then
-        # A program still has a file open on the old disc: it stays readable for that program, and the new
-        # disc goes on another loop device.
-        umount -l "$MNT/i"
-        claim i
-    fi
-    attach i "$file" "$img" || die "cannot mount $img"
-    if ! grep -qxF "$img" "$STATE/discs" 2>/dev/null; then
-        echo "$img" >> "$STATE/discs"
-    fi
-    if ! WINEDEBUG=-all wine /usr/local/lib/wincd-define.exe i "$MNT/i" "$(cat "$STATE/i.loop")" < /dev/null; then
-        echo "wincd: I: keeps the label and serial of the disc before" >&2
-    fi
-    # In an install session the session reports Windows 98, which an Inno Setup installer on the disc refuses.
-    winsession inno-scan "$MNT/i"
-    if [ -n "${DISPLAY:-}" ]; then
-        WINEDEBUG=-all wine explorer "I:\\" > /dev/null 2>&1 < /dev/null &
-    fi
+    # A disc put in while Wine runs needs a loop device and a mount, which only root has, and nothing a Windows
+    # program can start reaches root.
+    die "a disc cannot be changed while the session runs; list it among the tile's discs or insert it before the session starts"
 }
 
 case ${1:-} in
-drives)
+resolve)
+    if [ $# -ne 2 ]; then
+        echo "usage: wincd resolve <image>" >&2
+        exit 2
+    fi
+    [ -f "$2" ] || die "no image $2"
+    image_file "$2"
+    ;;
+link)
+    if [ $# -lt 3 ] || [ $# -gt 4 ]; then
+        echo "usage: wincd link <letter> <loop device> [<image>]" >&2
+        exit 2
+    fi
+    case $2 in
+    [ijkl]) ;;
+    *) die "bad drive letter $2" ;;
+    esac
     shift
-    drives "$@"
+    link "$@"
     ;;
 insert)
     if [ $# -ne 2 ]; then
@@ -211,7 +141,7 @@ discs)
     cat "$STATE/discs" 2>/dev/null
     ;;
 *)
-    echo "usage: wincd drives [<image>...] | insert <image> | eject | discs" >&2
+    echo "usage: wincd resolve <image> | link <letter> <loop device> [<image>] | insert <image> | eject | discs" >&2
     exit 2
     ;;
 esac
