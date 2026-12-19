@@ -503,6 +503,8 @@ cmd_install() {
     *) tar -x -C "$NEW/root" -f "$TAR" ;;
     esac
     R=$NEW/root
+    # The tar may carry /root as 0700; the wine account must reach /root/wine (binaries only, no secrets).
+    chmod 755 "$R/root"
     [ -f "$R$SHARE/component.id" ] || die "$TAR is not a winlab component (no component.id)"
     say "installing the unit scripts"
     for f in run.sh play.sh win.sh winadd.sh launch.sh; do

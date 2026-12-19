@@ -530,6 +530,8 @@ LIST
     # The tree carries its own id, so the unit can say which component it holds without the build output.
     install -m 644 /out/winlab.id "$RT/usr/local/share/winlab/component.id"
 
+    # The wine account runs box86 /root/wine/bin/wine, so it must reach /root (Wine binaries only, no secrets).
+    chmod 755 "$RT/root"
     tar --numeric-owner -C "$RT" -cf /out/winlab-rpi4.tar .
 
     if [ -d /sources ]; then

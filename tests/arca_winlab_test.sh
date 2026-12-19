@@ -212,6 +212,18 @@ printf '#!/bin/sh\necho "$3" >> "%s/su.log"\nshift 4\nc=$1; shift\nexec sh -c "$
 ( ARCA_USER_SH="$GD/user.sh" ARCA_WINLAB_SU="$GD/su" ARCA_WINLAB_UID=0 sh -c ". \"$TMP/lib.sh\"; DATA_DIR=\"$GD/arcahome/data/windows\"; mk_data_dir" ) > "$GD/out2" 2>&1
 # shellcheck disable=SC1091  # user.sh is written by the fixture at run time
 check "G mk_data_dir makes the folder through su as the default user" test -d "$GD/arcahome/data/windows" -a "$(sed -n 1p "$GD/su.log")" = "$(cd "$GD" && . ./user.sh; echo "$ARCA_USER")"
+# ---- H  the wine account must reach /root/wine and must not preserve owners it cannot set (text checks on the sources)
+BC="$REPO_DIR/windows_apps/build-component.sh"; RS="$REPO_DIR/windows_apps/run.sh"
+h_after() { # <file> <first-pattern> <second-pattern>: the second matches on a later line than the first
+    awk -v a="$2" -v b="$3" 'index($0,a){fa=NR} index($0,b)&&fa{ok=1} END{exit !ok}' "$1"
+}
+# shellcheck disable=SC2016  # literal shell text searched for
+check "H install opens /root of the unpacked tree after the tar is extracted" h_after "$WL" 'tar -x -C "$NEW/root" -f "$TAR"' 'chmod 755 "$R/root"'
+# shellcheck disable=SC2016  # literal shell text searched for
+check "H the component build opens /root before it packs the tar" h_after "$BC" 'chmod 755 "$RT/root"' 'cf /out/winlab-rpi4.tar'
+check "H run.sh copies otvdm without preserving ownership" test -z "$(grep -E 'cp -a .*otvdm-tree' "$RS")" -a -n "$(grep -E 'cp -R .*otvdm-tree' "$RS")"
+# shellcheck disable=SC2016  # literal shell text searched for
+control "H control: the order check fails when the chmod comes first" h_after "$WL" 'chmod 755 "$R/root"' 'tar -x -C "$NEW/root" -f "$TAR"'
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
