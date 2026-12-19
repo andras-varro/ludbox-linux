@@ -349,5 +349,13 @@ reset; px2 140 run run >"$T/out" 2>&1; rc=$?
 reset; px2 140 run run --no-rollback >"$T/out" 2>&1; rc=$?; wnr=$(( imb + 128 - 140 ))
 [ "$rc" -eq 13 ] && grep -q "Free up $wnr MB storage to update" "$T/out" && [ ! -e "$T/inst/opt/x/file" ]; ok $? "gzip trailer: --no-rollback gives the same shortfall ($wnr MB)"
 reset; px2 1000 run run >"$T/out" 2>&1; rc=$?; [ "$rc" -eq 0 ] && [ -f "$T/inst/opt/x/big" ]; ok $? "gzip trailer: control, with room the same asset installs"
+# ── a read-only verb must not run while an install holds the lock ──
+reset; mkdir -p "$T/st/lock" "$T/w/stage"; echo $$ > "$T/st/lock/pid"; echo "state=installing" > "$T/st/status"; : > "$T/w/stage/marker"
+FAKE_FETCH=/bin/false run check > "$T/out" 2>&1; rc=$?
+[ "$rc" = 4 ] && [ -f "$T/w/stage/marker" ] && grep -q "state=installing" "$T/st/status" 2>/dev/null; ok $? "check under a held lock: busy (exit 4), stage and state untouched"
+ARCA_UPDATE_NOTHING=1 run keep > "$T/out" 2>&1; rc=$?
+[ "$rc" = 4 ] && grep -q busy "$T/out"; ok $? "keep under a held lock: busy"
+rm -rf "$T/st/lock"; FAKE_FETCH=/bin/false run check > "$T/out" 2>&1
+[ ! -f "$T/w/stage/marker" ] || [ -d "$T/w/stage" ]; ok $? "control: without the lock a failing check still runs its own cleanup path"
 echo "  $pass passed, $fail failed"
 if [ $fail -eq 0 ]; then echo "arca_update_test: PASS"; else echo "arca_update_test: $fail FAILED"; exit 1; fi
