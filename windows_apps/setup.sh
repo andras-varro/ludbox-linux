@@ -31,10 +31,13 @@ if [ ! -e "$R/etc/debian_version" ] || [ -e "$R/debootstrap" ]; then
 fi
 cp "$HERE/run.sh" "$WINLAB/run.sh"
 chmod 755 "$WINLAB/run.sh"
-for f in play.sh win.sh folder.sh winadd.sh launch.sh; do
+for f in play.sh win.sh winadd.sh launch.sh; do
     cp "$HERE/$f" "$WINLAB/$f"
     chmod 755 "$WINLAB/$f"
 done
+# The folder script runs as the default user (the tile starts it), so it lives outside the root-only lab.
+cp "$HERE/folder.sh" /opt/arca/wine-folder.sh
+chmod 755 /opt/arca/wine-folder.sh
 # shellcheck source=/dev/null
 . "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
 WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
@@ -65,8 +68,8 @@ done
 "$WINLAB/run.sh" winentries
 cat > /opt/arca/apps/windows_games.app <<EOF
 name=Wine Cellar
-exec=/opt/games/arca_priv
+exec=/opt/arca/wine-folder.sh
 icon=$R/ludbox/windows_games.ppm
-args=wine-launch folder fb touch
+args=fb,touch
 EOF
 echo "setup.sh: lab ready in $WINLAB"

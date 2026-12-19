@@ -16,7 +16,7 @@ int main(void) {
     CHECK(strcmp(pv[0], "arca_priv") == 0 && strcmp(pv[1], "wine-launch") == 0 && strcmp(pv[2], "w-notepad-0a1b") == 0 && pv[3] == NULL, "arca_priv wine-launch <stem>, terminated");
     /* the helper must accept exactly what the launcher builds */
     CHECK(priv_plan(3, (char *const *)pv, &p) == 0 && p.kind == PRIV_LAUNCH, "the helper accepts a 2-word call: argc 3");
-    CHECK(launcher_priv_argv("folder", pv, 4) == 3 && priv_plan(3, (char *const *)pv, &p) == 0, "a fixed stem is accepted too");
+    CHECK(launcher_priv_argv("refresh", pv, 4) == 3 && priv_plan(3, (char *const *)pv, &p) == 0, "a fixed stem is accepted too");
     CHECK(launcher_priv_argv("", pv, 4) == -1 && launcher_priv_argv(NULL, pv, 4) == -1, "no stem: -1, exec the binary instead");
     CHECK(launcher_priv_argv("w-x", pv, 3) == -1, "a too small vector: -1");
     printf("launcher_priv_argv_test: %d passed, %d failed\n", passes, fails);

@@ -208,7 +208,7 @@ static void wine_tests(void) {
     refused("wine-add add /media/usb0/a.exe .hid", "wine-add name starting with a dot"); refused("wine-add add /media/usb0/a.exe a/b", "wine-add name with a slash");
     refused("wine-add add /media/usb0/a.exe n x", "wine-add extra word"); refused("wine-add add --file-only", "wine-add --file-only without a program");
     refused("wine-add add -x /media/usb0/a.exe", "wine-add unknown flag");
-    cls("wine-launch folder", PRIV_LAUNCH_CLASS, "wine-launch folder"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
+    cls("wine-launch refresh", PRIV_LAUNCH_CLASS, "wine-launch refresh"); refused("wine-launch folder", "wine-launch folder: the folder UI no longer runs as root"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
     refused("wine-launch folder fb touch", "wine-launch with extra words (the old folder tile shape)"); refused("wine-launch bogus", "wine-launch unknown fixed stem");
     CHECK(plan(&p_, "wine-launch w-ab12") == 0 && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "w-ab12") == 0, "wine-launch execs the one lab entry script with the stem");
 

@@ -3,7 +3,7 @@
 # The stem comes from a manifest that a user-writable folder holds, so it is checked again here and then
 # only ever used as a word: nothing from the apps folder is executed or sourced. setup.sh installs it as
 # <lab>/launch.sh. WINLAB names the lab directory (default /home/root/winlab).
-# Usage: launch.sh w-<id> | install | uninstall | files | folder <framebuffer> <touch device>
+# Usage: launch.sh w-<id> | install | uninstall | files | refresh
 LAB="${WINLAB:-/home/root/winlab}"
 stem=${1:-}
 case $stem in
@@ -20,8 +20,8 @@ w-*)
 install | uninstall | files)
     exec "$LAB/win.sh" "$stem"
     ;;
-folder)
-    exec "$LAB/folder.sh" "${2:-}" "${3:-}"
+refresh)
+    exec "$LAB/run.sh" winentries
     ;;
 *)
     echo "launch.sh: not a Wine Cellar tile '$stem'" >&2

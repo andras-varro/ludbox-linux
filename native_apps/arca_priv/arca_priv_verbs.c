@@ -7,7 +7,7 @@
 #include <strings.h>
 
 /* wine-launch stems: w-<id> or one of these; all go to the one root-owned entry script <lab>/launch.sh. */
-static const char *const WINE_FIXED[] = { "install", "uninstall", "files", "folder", "add" };
+static const char *const WINE_FIXED[] = { "install", "uninstall", "files", "refresh", "add" };
 
 #define IS_ALNUM(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9'))
 
