@@ -183,9 +183,28 @@ cd_release() {
     fi
     dev=$(cat "$CD_STATE/$1.loop" 2>/dev/null) || dev=
     case $dev in
-    /dev/loop[0-9]*) losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
+    /dev/loop[0-9]*)
+        cd_unshare "$1" "$dev"
+        losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
     esac
     rm -f "$CD_STATE/$1.loop"
+}
+# cd_share <letter> <loop device>: the wine account may read the loop device node (its group, mode 0640, nothing more),
+# so Wine can read the disc's volume label and serial; the node's earlier owner, group and mode are kept in
+# $CD_STATE/<letter>.perm for cd_unshare. Called only once the attached file passed every check.
+cd_share() {
+    cs_gid=$(id -g "$ARCA_WINE_USER" 2>/dev/null) || return 0
+    cs_old=$(stat -c '%u:%g:%a' "$2" 2>/dev/null) || cs_old=0:0:660
+    echo "$cs_old" > "$CD_STATE/$1.perm"
+    chgrp "$cs_gid" "$2" && chmod 0640 "$2"
+}
+# cd_unshare <letter> <loop device>: the node's owner, group and mode back to what cd_share found.
+cd_unshare() {
+    [ -f "$CD_STATE/$1.perm" ] || return 0
+    cu_old=$(cat "$CD_STATE/$1.perm")
+    rm -f "$CD_STATE/$1.perm"
+    chown "${cu_old%%:*}:$(echo "$cu_old" | cut -d: -f2)" "$2" 2>/dev/null
+    chmod "${cu_old##*:}" "$2" 2>/dev/null
 }
 cd_eject() {
     for l in $CD_LETTERS; do
@@ -223,12 +242,21 @@ cd_mount() {
     cm_ino=$(stat -c %d:%i "$R$2" 2>/dev/null) || return 1
     cm_t=
     command -v timeout > /dev/null 2>&1 && cm_t="timeout 10"
-    # shellcheck disable=SC2086  # cm_t is a command prefix or nothing
-    cm_dev=$($cm_t losetup -r -f --show "$R$2") || return 1
-    case $cm_dev in
-    /dev/loop[0-9]*) ;;
-    *) return 1 ;;
-    esac
+    # The unit's BusyBox losetup has no --show and prints nothing for -f FILE, so the free device is asked for first
+    # and then attached by name; another attach can take it in between, so a refused attach asks again (a few times).
+    cm_dev=
+    cm_n=0
+    while [ "$cm_n" -lt 5 ] && [ -z "$cm_dev" ]; do
+        cm_n=$((cm_n + 1))
+        cm_free=$(losetup -f 2>/dev/null) || return 1
+        case $cm_free in
+        /dev/loop[0-9]*) ;;
+        *) return 1 ;;
+        esac
+        # shellcheck disable=SC2086  # cm_t is a command prefix or nothing
+        if $cm_t losetup -r "$cm_free" "$R$2" > /dev/null 2>&1; then cm_dev=$cm_free; fi
+    done
+    [ -n "$cm_dev" ] || return 1
     # Recorded at once, so that a cd_mount killed from here on (cd_watch_stop) leaves a device that cd_eject frees.
     echo "$cm_dev" > "$CD_STATE/$1.loop"
     if [ "$(cat "$LOOP_SYS/${cm_dev#/dev/}/loop/backing_file" 2>/dev/null)" != "$cm_want" ] ||
@@ -254,6 +282,7 @@ cd_mount() {
         rm -f "$CD_STATE/$1.loop"
         return 1
     fi
+    cd_share "$1" "$cm_dev"
     printf '%s\n' "$cm_dev"
 }
 cd_drives() {

@@ -25,9 +25,15 @@ INNO_KEYS=$HOME/winsession-inno
 INSTALL_MARK=/tmp/winsession-install
 DESKTOP_MAX=/tmp/xstart-desktop
 
-stop() {
+# stop_wine: the start-of-session cleanup (no disc is touched: run.sh --cd drives made the drives just before).
+stop_wine() {
     rm -f "$INSTALL_MARK"
     wineserver -k 2>/dev/null
+}
+
+# stop: the end of a session, which also unlinks the discs (the unmount is run.sh --cd eject).
+stop() {
+    stop_wine
     wincd eject
 }
 
@@ -106,7 +112,7 @@ x_wait() {
 
 # session <command>...: run the command under VirtualGL in the current directory and wait for the end.
 session() {
-    stop
+    stop_wine
     : > "$LOG"
     x_wait >> "$LOG" 2>&1 || return 1
     DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &

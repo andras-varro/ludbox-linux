@@ -283,7 +283,15 @@ check "J the Wine Cellar tile icon is made at the component build, not by the wi
 JD="$TMP/cdroot"; JR="$JD/root"; rm -rf "$JD"; mkdir -p "$JR/img" "$JR/dev" "$JD/bin" "$JD/st"
 echo iso > "$JR/img/a.iso"; echo s > "$JR/img/secret.iso"; ln -s /etc/passwd "$JR/img/link.iso"
 awk '/^CD_STATE=/{p=1} /^if \[ -n "\$CDMODE" \]/{exit} p{print}' "$RS" | sed -e "s|^CD_STATE=.*|CD_STATE=$JD/st|" -e "s|^LOOP_SYS=.*|LOOP_SYS=$JD/sys|" > "$JD/lib.sh"
-for t in losetup mount umount; do printf '#!/bin/sh\necho "%s $*" >> "%s/log"\ncase %s in losetup) echo /dev/loop7;; esac\nexit 0\n' "$t" "$JD" "$t" > "$JD/bin/$t"; done
+for t in mount umount chown chgrp chmod; do printf '#!/bin/sh\necho "%s $*" >> "%s/log"\nexit 0\n' "$t" "$JD" > "$JD/bin/$t"; done
+# losetup as the unit's BusyBox 1.37 has it: no --show; -f alone names the free device; -r DEV FILE prints nothing
+cat > "$JD/bin/losetup" << LOSTUB
+#!/bin/sh
+echo "losetup \$*" >> "$JD/log"
+case "\$*" in *--show*) echo "losetup: unrecognized option '--show'" >&2; exit 1 ;; esac
+[ "\$*" = -f ] && echo /dev/loop7
+exit 0
+LOSTUB
 printf '#!/bin/sh\nexit 1\n' > "$JD/bin/grep"
 # the kernel's record of what loop7 holds (cd_mount reads it after the attach): the file the checks saw
 mkdir -p "$JD/sys/loop7/loop"; printf '%s' "$(readlink -f "$JR/img/a.iso")" > "$JD/sys/loop7/loop/backing_file"
@@ -301,7 +309,7 @@ check "J root side refuses a device node (/dev/sda)" j_no /dev/sda
 check "J root side refuses a link (it resolves outside the chroot)" j_no /img/link.iso
 check "J root side refuses an image the wine account cannot read" j_no /img/secret.iso
 check "J root side refuses a missing file" j_no /img/none.iso
-j_mount() { rm -f "$JD/log"; jrun "$JD/lib.sh" cd_mount i /img/a.iso > /dev/null && grep -q 'losetup -r -f --show' "$JD/log" && grep -q 'mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec /dev/loop7' "$JD/log"; }
+j_mount() { rm -f "$JD/log"; jrun "$JD/lib.sh" cd_mount i /img/a.iso > /dev/null && grep -q 'losetup -r /dev/loop7 ' "$JD/log" && grep -q 'mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec /dev/loop7' "$JD/log"; }
 check "J cd_mount attaches read-only and mounts with the hardening options" j_mount
 # the decoy: a root side that skips the wine account's readability test accepts the unreadable image
 sed '/\[ -r /d' "$JD/lib.sh" > "$JD/decoy.sh"
@@ -311,7 +319,6 @@ control "J control: the unreadable-image check fails against a root side with no
 # The watcher functions are in the same cut-out lib as J's; wsh and wine_read (above the cut) are stubs that run as the caller.
 sed 's|^CD_POLL=.*|CD_POLL=0.1|' "$JD/lib.sh" > "$JD/libk.sh"
 KREQ=$JR/tmp/.wincd-req
-printf '#!/bin/sh\nexit 0\n' > "$JD/bin/chown"; chmod +x "$JD/bin/chown"
 # shellcheck disable=SC2016  # the stubs' text is expanded by the sourced shell
 KSTUB='wsh() { sh -c "$1"; }; wine_read() { [ -f "$1" ] && [ ! -L "$1" ] && head -c "$2" "$1"; }'
 # jk <lib> <code>: the code run with the lib sourced, the stubs in place, the wine account named
@@ -355,7 +362,7 @@ check "K no request is handled after the watcher is stopped" k_after
 check "K run.sh stops the watcher on the EXIT trap before it stops Xorg, and starts it after the governor" test -n "$(grep -E "^ *trap 'cd_watch_stop; wine_kill; cd_eject; governor_restore; chroot_root \"xstart stop\"' EXIT" "$RS")" -a -n "$(grep -F 'cd_watch_start ||' "$RS")"
 # the decoy: a request path that skips cd_image's checks and cd_mount's link test mounts /dev/sda, so the refusal assertion must fail on it
 # shellcheck disable=SC2016  # sed script text
-sed -e 's|if ! cq_f=\$(cd_image "\$cq_img"); then|if ! cq_f=$cq_img; then|' -e '/^    cm_want=/,/^    fi$/c\    cm_dev=$(losetup -r -f --show "$R$2") || return 1' "$JD/libk.sh" > "$JD/decoyk.sh"
+sed -e 's|if ! cq_f=\$(cd_image "\$cq_img"); then|if ! cq_f=$cq_img; then|' -e '/^    cm_want=/,/^    fi$/c\    cm_dev=$(losetup -f); losetup -r "$cm_dev" "$R$2" || return 1' "$JD/libk.sh" > "$JD/decoyk.sh"
 control "K control: the /dev/sda refusal fails against a watcher that skips the image checks" k_sda "$JD/decoyk.sh"
 # ---- L  root never follows, reuses or recursively deletes anything in the wine account's tree (xstart and run.sh)
 XSS="$REPO_DIR/windows_apps/xstart.sh"
@@ -393,7 +400,7 @@ check "L cd_mount: a loop device whose backing file is not the checked file is d
 l_fifo() { rm -f "$JD/log"; ! jrun "$JD/lib.sh" cd_mount i /img/fifo.iso > /dev/null 2>&1 && ! grep -q 'losetup' "$JD/log" 2>/dev/null; }
 check "L cd_mount: a FIFO is refused before root opens it" l_fifo
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
-check "L cd_mount: losetup runs under timeout when the unit has one" test -n "$(grep -F 'cm_t="timeout' "$RS")" -a -n "$(grep -E 'cm_dev=\$\(\$cm_t losetup' "$RS")"
+check "L cd_mount: losetup runs under timeout when the unit has one" test -n "$(grep -F 'cm_t="timeout' "$RS")" -a -n "$(grep -F '$cm_t losetup -r "$cm_free"' "$RS")"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
 sed 's|backing_file" 2>/dev/null)" != "\$cm_want"|backing_file" 2>/dev/null)" = "$cm_want"|' "$LB/lib.sh" > "$LB/decoy.sh"
 control "L control: the detach assertion fails against a cd_mount that does not compare the backing file" l_swap "$LB/decoy.sh"
@@ -487,6 +494,73 @@ l_wmount() {
 check "L cd_watch_stop kills a cd_mount in progress: no attach or mount completes after it" l_wmount "$JD/libk.sh"
 sed '/^ *cd_kill_tree "/d' "$JD/libk.sh" > "$JD/libk_nokill.sh"
 control "L control: the in-progress assertion fails against a cd_watch_stop that kills only the watcher" l_wmount "$JD/libk_nokill.sh"
+# ---- M  the disc path on the unit's BusyBox losetup (no --show), the drives surviving a session start, the loop node readable by Wine
+# the attach is `losetup -f` then `losetup -r DEV FILE`; J's stub rejects --show like BusyBox, so j_mount above is the main check
+# shellcheck disable=SC2016  # literal shell text searched for
+check "M cd_mount does not use losetup --show" test -z "$(grep -E '^[^#]*losetup[^#]*--show' "$RS")"
+# M2: the free device is taken by another attach between the two calls: the first attach is refused, the next -f names loop8
+MR="$TMP/mrace"; rm -rf "$MR"; mkdir -p "$MR/bin" "$MR/sys/loop7/loop" "$MR/sys/loop8/loop"
+printf '%s' "$(readlink -f "$JR/img/a.iso")" > "$MR/sys/loop7/loop/backing_file"; cp "$MR/sys/loop7/loop/backing_file" "$MR/sys/loop8/loop/backing_file"
+sed "s|^LOOP_SYS=.*|LOOP_SYS=$MR/sys|" "$JD/lib.sh" > "$MR/lib.sh"
+cat > "$MR/bin/losetup" << LOSTUB
+#!/bin/sh
+echo "losetup \$*" >> "$JD/log"
+case "\$*" in
+-f) n=\$(cat "$MR/n" 2>/dev/null || echo 0); echo \$((n + 1)) > "$MR/n"; [ "\$n" -lt "1" ] && echo /dev/loop7 || echo /dev/loop8 ;;
+"-r /dev/loop7 "*) [ -n "\${MR_ALWAYS:-}" ] && exit 1; [ -e "$MR/failed" ] && exit 0; : > "$MR/failed"; exit 1 ;;
+"-r /dev/loop8 "*) [ -n "\${MR_ALWAYS:-}" ] && exit 1; exit 0 ;;
+esac
+exit 0
+LOSTUB
+chmod +x "$MR/bin/losetup"
+# shellcheck disable=SC1090,SC2030,SC2031  # sourced fixture, subshell-local variables
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+m_run() { rm -f "$JD/log" "$MR/n" "$MR/failed"; ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$MR/bin:$JD/bin:$PATH"; eval "$JSTUB"; . "$1"; cd_mount i /img/a.iso ); }
+m_race() { [ "$(m_run "$MR/lib.sh" 2> /dev/null)" = /dev/loop8 ] && grep -q '^mount .* /dev/loop8' "$JD/log"; }
+check "M cd_mount asks for a free device again when the one it was told was taken before the attach" m_race
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+sed 's|^    while \[ "\$cm_n" -lt 5 \]|    while [ "$cm_n" -lt 1 ]|' "$MR/lib.sh" > "$MR/noretry.sh"
+m_race_once() { [ "$(m_run "$MR/noretry.sh" 2> /dev/null)" = /dev/loop8 ]; }
+control "M control: the race assertion fails against a cd_mount that tries once" m_race_once
+m_never() { ! MR_ALWAYS=1 m_run "$MR/lib.sh" > /dev/null 2>&1 && ! grep -q '^mount ' "$JD/log" && [ "$(grep -c '^losetup -r ' "$JD/log")" -le 5 ]; }
+check "M cd_mount gives up after a few refused attaches and mounts nothing" m_never
+# BusyBox 1.37's timeout is `timeout [-s SIG] SECS PROG`; a stub that refuses the old `-t SECS` form
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+mkdir -p "$MR/tbin"
+# shellcheck disable=SC2016  # the stub's text
+printf '#!/bin/sh\necho "timeout $*" >> "%s/log"\ncase $1 in -t) exit 125 ;; esac\nshift\nexec "$@"\n' "$JD" > "$MR/tbin/timeout"; chmod +x "$MR/tbin/timeout"
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+m_timeout() { rm -f "$JD/log" "$MR/n" "$MR/failed"; [ "$( ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$MR/tbin:$MR/bin:$JD/bin:$PATH"; eval "$JSTUB"; . "$MR/lib.sh"; cd_mount i /img/a.iso ) 2> /dev/null)" = /dev/loop8 ] && grep -q '^timeout 10 losetup -r' "$JD/log"; }
+check "M cd_mount runs losetup under BusyBox 1.37 timeout syntax (timeout SECS losetup ...)" m_timeout
+# the loop node is readable by the wine account once the image passed every check, and its old owner and mode come back on release
+m_share() { m_run "$MR/lib.sh" > /dev/null 2>&1 && grep -q "^chgrp $(id -g) /dev/loop8" "$JD/log" && grep -q '^chmod 0640 /dev/loop8' "$JD/log" && [ -s "$JD/st/i.perm" ]; }
+check "M cd_mount gives the wine account's group read access (0640) to the loop node after the checks" m_share
+m_noshare() { l_swap "$LB/lib.sh" && ! grep -q '^ch\(grp\|mod\|own\) ' "$JD/log"; }
+check "M the loop node is not shared when a check detaches the image" m_noshare
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+m_unshare() { printf '/dev/loop8\n' > "$JD/st/i.loop"; printf '0:6:660\n' > "$JD/st/i.perm"; rm -f "$JD/log"; ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$JD/bin:$PATH"; . "$MR/lib.sh"; cd_release i ) > /dev/null 2>&1; grep -q '^chown 0:6 /dev/loop8' "$JD/log" && grep -q '^chmod 660 /dev/loop8' "$JD/log" && grep -q '^losetup -d /dev/loop8' "$JD/log" && [ ! -e "$JD/st/i.perm" ]; }
+check "M cd_release restores the loop node's owner, group and mode before detaching" m_unshare
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+sed 's|^    cd_share "\$1" "\$cm_dev"$||' "$MR/lib.sh" > "$MR/noshare.sh"
+m_share_decoy() { m_run "$MR/noshare.sh" > /dev/null 2>&1 && grep -q '^chmod 0640 /dev/loop8' "$JD/log"; }
+control "M control: the share assertion fails against a cd_mount that never shares the node" m_share_decoy
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+sed 's|^        cd_unshare "\$1" "\$dev"$||' "$MR/lib.sh" > "$MR/nounshare.sh"
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+m_unshare_decoy() { printf '/dev/loop8\n' > "$JD/st/i.loop"; printf '0:6:660\n' > "$JD/st/i.perm"; rm -f "$JD/log"; ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$JD/bin:$PATH"; . "$MR/nounshare.sh"; cd_release i ) > /dev/null 2>&1; grep -q '^chmod 660 /dev/loop8' "$JD/log"; }
+control "M control: the restore assertion fails against a cd_release that does not restore" m_unshare_decoy
+# winsession: a session start keeps the drives run.sh --cd drives made (stop_wine); only stop unlinks them
+WSD="$TMP/wsd"; rm -rf "$WSD"; mkdir -p "$WSD"
+awk '/^stop_wine\(\) \{/{p=1} p{print} /^stop\(\) \{/{q=1} q&&/^}$/{exit}' "$WS" > "$WSD/stop.sh"
+# shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
+m_stop() { ( INSTALL_MARK=$WSD/mark; wineserver() { echo wineserver >> "$WSD/log"; }; wincd() { echo "wincd $*" >> "$WSD/log"; }; . "$1"; rm -f "$WSD/log"; "$2"; if [ "$3" = keep ]; then ! grep -q '^wincd eject' "$WSD/log" && grep -q '^wineserver' "$WSD/log"; else grep -q '^wincd eject' "$WSD/log"; fi ); }
+check "M stop_wine (the session start) kills Wine and leaves the CD drive links alone" m_stop "$WSD/stop.sh" stop_wine keep
+check "M stop (the session end) unlinks the discs" m_stop "$WSD/stop.sh" stop drop
+m_sess_first() { [ "$(awk '/^session\(\) \{/{p=1;next} p&&NF{print $1; exit}' "$WS")" = stop_wine ]; }
+check "M session starts with stop_wine, not the stop that ejects" m_sess_first
+sed '/^session() {/,/^}/s/^    stop_wine$/    stop/' "$WS" > "$WSD/ws_old.sh"
+m_sess_old() { [ "$(awk '/^session\(\) \{/{p=1;next} p&&NF{print $1; exit}' "$WSD/ws_old.sh")" = stop_wine ]; }
+control "M control: the session-start assertion fails against a session that calls stop first" m_sess_old
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
