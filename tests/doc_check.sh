@@ -948,6 +948,7 @@ group_c() {
 # 2026-11-29: SYSTEM_ANALYSIS.md 1861 -> 1862, README.md 172 -> 173 and DEVELOPING.md 213 -> 214 for the Wi-Fi feature: the three measured# device traps (regulatory database, DHCP after association, route metric), the user-guide Control Panel row and the wifi/ tree entry; no other document holds them.
 # 2026-11-29: README.md 173 -> 174 and native_apps/CLAUDE.md 786 -> 787 for the Apps page row and the hidden_apps.h row; no other document holds them.
 # 2026-11-30: README.md 174 -> 175 for the Control Panel Update page row (check and install a signed release); no other document holds it.
+# 2026-12-18: README.md 175 -> 187 for the user model: a Users page row and the first-boot choice, the terminal login, and section 5 rewritten for an admin password and an ordinary user account. No other user-facing document holds them.
 # 2026-12-01: boards/rw20/SYSTEM.md 360 and boards/rw20/STOCK_SYSTEM.md 128 added (sections 4-8 of SYSTEM_ANALYSIS.md moved there; ~10% over their non-blank counts then, other workers add more).
 # 2026-12-01 (sections 3.5-3.14 moved): boards/rw20/SYSTEM.md 360 -> 780 and STOCK_SYSTEM.md 128 -> 212, ~10% over the non-blank counts after the move (709 and 192).
 # 2026-12-01 (section 3.4 Audio moved): boards/rw20/SYSTEM.md 780 -> 960 and STOCK_SYSTEM.md 212 -> 305, ~10% over the non-blank counts (873 and 276) after the audio move.
@@ -965,7 +966,7 @@ ceilings() {
 224	boards/rw20/HARDWARE.md
 1335	boards/rw20/SYSTEM.md
 305	boards/rw20/STOCK_SYSTEM.md
-175	README.md
+187	README.md
 214	DEVELOPING.md
 342	CLAUDE.md
 830	native_apps/CLAUDE.md

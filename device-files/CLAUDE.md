@@ -58,6 +58,10 @@ See `SYSTEM_ANALYSIS.md#53-app-launcher-and-manifests`.
 
 **The respawn loop also heals the framebuffer on a Pi.** After a child exits, `arca-app` runs `fbset -g 800 480 800 480 32` when `/proc/device-tree/compatible` names a `raspberrypi` (the RW20 never runs it): an app at the monitor's native or a video size that dies by crash or `kill -9` skips `fb_close`, and the next app (ScummVM and the VNC client included) would otherwise start from that mode. It is the third of three layers (`fb_init`/`fb_set_bpp` put the boot size unless native is requested; `fb_close` restores). Measured on a Pi 400: `kill -9` at 1920x1200 respawned at 800x480, stride 3200. `tests/arca_app_test.sh` F asserts the `fbset`, F2 asserts no `fbset` off a Pi.
 
+## Accounts and the sysctl file
+
+**This directory holds no user name, uid or home.** `arca-user.sh` is the one shell home of the default user's and the Wine account's names (it derives homes and the media group from `/etc/passwd`); the accounts themselves come from `rootfs/board/arca/users.table`. A script here sources `arca-user.sh` and never types `arca`, `1000` or `/home/arca`. `sysctl.conf` sets `fs.protected_hardlinks`, `protected_symlinks`, `protected_fifos` and `protected_regular=2`, because root helpers work beside homes that the `wine` account can write (a planted link must not redirect root). The model: `native_apps/CLAUDE.md` → *Who runs what, and `arca_priv`*. Not measured on a unit `[unverified]`.
+
 ## Redeploying anything here
 
 Changing a file in this directory does **not** go out with a component deploy. Only
