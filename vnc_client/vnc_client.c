@@ -824,6 +824,20 @@ static int vnc_session(const char *host, int port, int attempt) {
 
 /* ── Main application ──────────────────────────────────────────────── */
 
+/* Points the boot target back at the launcher so the respawn loop leaves this app.  /opt/arca is root-owned, so
+ * as the default user the open fails; say so, the loop then restarts this app until the launcher is made the target. */
+static void respawn_to_launcher(void) {
+    FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
+    if (!f) {
+        LOG_WARN(&g_logger, "Cannot write %s: the boot loop will restart this app", RESPAWN_CONFIG_FILE);
+        return;
+    }
+    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
+    fclose(f);
+    LOG_INFO(&g_logger, "Wrote %s to %s", APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
+}
+
+
 static int run_vnc_client(const char *host, int port) {
     int ret = -1;
 
@@ -891,13 +905,7 @@ static int run_vnc_client(const char *host, int port) {
 
             if (settings_result == SETTINGS_EXIT) {
                 /* Exit to launcher */
-                FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-                if (f) {
-                    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                    fclose(f);
-                    LOG_INFO(&g_logger, "Wrote %s to %s",
-                             APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-                }
+                respawn_to_launcher();
                 ret = 0;
                 break;
             }
@@ -913,13 +921,7 @@ static int run_vnc_client(const char *host, int port) {
 
         if (result == 1) {
             /* Direct exit (fallback — shouldn't normally happen with settings) */
-            FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-            if (f) {
-                fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                fclose(f);
-                LOG_INFO(&g_logger, "Wrote %s to %s",
-                         APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-            }
+            respawn_to_launcher();
             ret = 0;
             break;
         }
@@ -975,13 +977,7 @@ static int run_vnc_client(const char *host, int port) {
                                                     g_config_path);
 
             if (settings_result == SETTINGS_EXIT) {
-                FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-                if (f) {
-                    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                    fclose(f);
-                    LOG_INFO(&g_logger, "Wrote %s to %s",
-                             APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-                }
+                respawn_to_launcher();
                 ret = 0;
                 break;
             }

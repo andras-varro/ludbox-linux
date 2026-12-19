@@ -15,12 +15,16 @@
 #include "keyboard.h"
 #include "config.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+static volatile int sigpipes;
+static void on_sigpipe(int s) { (void)s; sigpipes++; }
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -45,6 +49,7 @@ int main(void) {
         "fdecho) pw=$(cat <&3 2>/dev/null); d=$(cat); echo \"junk-$d\"\n"
         "  if [ \"$pw\" = pw ]; then echo \"ok-$d\"; exit 0; fi\n"
         "  exit 2;;\n"
+        "closein) exec <&-; sleep 1; exit 0;;\n"
         "refuse) exit 1;;\n"
         "fail) exit 3;;\n"
         "noadmin) echo 'arca_priv: no admin password set' >&2; exit 2;;\n"
@@ -111,6 +116,33 @@ int main(void) {
         kb_result = KB_RESULT_CANCEL; prompts = 0;
         CHECK(priv_call_fds(NULL, NULL, NULL, v_fd, in_fd, out_fd) == PRIV_CANCEL && prompts == 1);
         close(in_fd); close(out_fd); unlink(inp); unlink(outp);
+    }
+
+    /* D  a write to a helper that closed stdin must not leave a SIGPIPE to be delivered when the mask is restored; */
+    {
+        struct sigaction sa = { 0 };
+        sa.sa_handler = on_sigpipe;
+        sigaction(SIGPIPE, &sa, NULL);
+        static char big[1 << 17];
+        const char *const v_closein[] = { "closein", NULL };
+        CHECK(priv_run(v_closein, big, sizeof big, NULL, out, sizeof out) == 0);
+        CHECK(sigpipes == 0);
+        signal(SIGPIPE, SIG_DFL);
+    }
+    /* E  more argv words than the helper line holds is refused, not cut; */
+    {
+        const char *const many[] = { "open", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", NULL };
+        CHECK(priv_run(many, NULL, 0, NULL, out, sizeof out) == -1);
+        const char *const fits[] = { "open", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", NULL };
+        CHECK(priv_run(fits, NULL, 0, NULL, out, sizeof out) == 0);
+    }
+    /* F  a process started with fd 0 closed still runs the helper (its pipe may land on fd 0). */
+    {
+        close(0);
+        CHECK(priv_run(v_open, NULL, 0, NULL, out, sizeof out) == 0);
+        const char *const v_ad[] = { "admin", NULL };
+        CHECK(priv_run(v_ad, NULL, 0, "pw", out, sizeof out) == 0 && strstr(out, "done"));
+        int z = open("/dev/null", O_RDONLY); (void)z;
     }
 
     priv_client_set_helper_path("/nonexistent/helper");

@@ -23,27 +23,56 @@ void priv_client_set_helper_path(const char *path) { helper_path = path && *path
 
 static void wipe(void *p, size_t n) { volatile char *v = p; while (n--) *v++ = 0; }
 
-int priv_run(const char *const argv[], const void *in, size_t in_len, const char *password, char *out, size_t out_cap) {
-    int inp[2], pwp[2], outp[2], errp[2];
-    const char *av[16];
+/* Builds the helper argv; -1 when the caller's words do not fit (a silently shortened verb would run as a different one). */
+static int build_argv(const char *av[16], const char *const argv[]) {
     size_t n = 0;
     if (!argv || !argv[0]) return -1;
     av[n++] = helper_path;
-    for (size_t i = 0; argv[i] && n < 15; i++) av[n++] = argv[i];
+    for (size_t i = 0; argv[i]; i++) {
+        if (n >= 15) return -1;
+        av[n++] = argv[i];
+    }
     av[n] = NULL;
+    return 0;
+}
+
+/* Blocks SIGPIPE around a helper run; remembers whether one was already pending (it is then the caller's, not ours). */
+static int block_sigpipe(sigset_t *block, sigset_t *old) {
+    sigset_t pend;
+    sigemptyset(block);
+    sigaddset(block, SIGPIPE);
+    sigpending(&pend);
+    int was = sigismember(&pend, SIGPIPE) == 1;
+    sigprocmask(SIG_BLOCK, block, old);
+    return was;
+}
+
+/* Restores the mask, first discarding a SIGPIPE that a write to a vanished helper left pending: delivered on restore it would end the app. */
+static void restore_sigpipe(const sigset_t *block, const sigset_t *old, int was_pending) {
+    struct timespec none = { 0, 0 };
+    if (!was_pending)
+        while (sigtimedwait(block, NULL, &none) > 0) { }
+    sigprocmask(SIG_SETMASK, old, NULL);
+}
+
+/* A descriptor below 3 would be overwritten by the dups into 0-3 in the child (the app may have been started with 0-2 closed). */
+static int above_stdio(int fd) { return fd < 3 ? fcntl(fd, F_DUPFD_CLOEXEC, 10) : fd; }
+
+int priv_run(const char *const argv[], const void *in, size_t in_len, const char *password, char *out, size_t out_cap) {
+    int inp[2], pwp[2], outp[2], errp[2];
+    const char *av[16];
+    if (build_argv(av, argv) != 0) return -1;
     if (out && out_cap) out[0] = '\0';
     last_err[0] = '\0';
     if (pipe2(inp, O_CLOEXEC) || pipe2(pwp, O_CLOEXEC) || pipe2(outp, O_CLOEXEC) || pipe2(errp, O_CLOEXEC)) return -1;
     sigset_t block, old;
-    sigemptyset(&block);
-    sigaddset(&block, SIGPIPE);
-    sigprocmask(SIG_BLOCK, &block, &old);
+    int was_pending = block_sigpipe(&block, &old);
     pid_t pid = fork();
     if (pid == 0) {
-        dup2(inp[0], 0);
-        dup2(outp[1], 1);
-        dup2(errp[1], 2);
-        int pw = pwp[0];
+        int si = above_stdio(inp[0]), so = above_stdio(outp[1]), se = above_stdio(errp[1]), pw = above_stdio(pwp[0]);
+        dup2(si, 0);
+        dup2(so, 1);
+        dup2(se, 2);
         if (pw != 3) dup2(pw, 3); else fcntl(3, F_SETFD, 0);
         sigset_t none;
         sigemptyset(&none);
@@ -104,23 +133,17 @@ int priv_run(const char *const argv[], const void *in, size_t in_len, const char
     close(outp[0]); close(errp[0]);
     if (in_len == 0 || !in) { /* nothing owned to wipe */ }
     wipe(&old, 0);
-    sigprocmask(SIG_SETMASK, &old, NULL);
+    restore_sigpipe(&block, &old, was_pending);
     return rc;
 }
 
 int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *password) {
     int pwp[2];
     const char *av[16];
-    size_t n = 0;
-    if (!argv || !argv[0]) return -1;
-    av[n++] = helper_path;
-    for (size_t i = 0; argv[i] && n < 15; i++) av[n++] = argv[i];
-    av[n] = NULL;
+    if (build_argv(av, argv) != 0) return -1;
     if (pipe2(pwp, O_CLOEXEC)) return -1;
     sigset_t block, old;
-    sigemptyset(&block);
-    sigaddset(&block, SIGPIPE);
-    sigprocmask(SIG_BLOCK, &block, &old);
+    int was_pending = block_sigpipe(&block, &old);
     pid_t pid = fork();
     if (pid == 0) {
         int nul = (in_fd < 0 || out_fd < 0) ? open("/dev/null", O_RDWR) : -1;
@@ -147,7 +170,7 @@ int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *pa
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
         if (WIFEXITED(st) && WEXITSTATUS(st) <= 3) rc = WEXITSTATUS(st);
     } else close(pwp[1]);
-    sigprocmask(SIG_SETMASK, &old, NULL);
+    restore_sigpipe(&block, &old, was_pending);
     return rc;
 }
 

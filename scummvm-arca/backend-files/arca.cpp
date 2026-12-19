@@ -398,6 +398,7 @@ void OSystem_Arca::logRotate() {
 	char cur[512], old[520];
 	snprintf(cur, sizeof cur, "%s", arca_log_path("scummvm.log"));
 	snprintf(old, sizeof old, "%s.1", cur);
+	fclose(LOG_FP);
 	rename(cur, old);
 	_logFile = fopen(cur, "a");
 	_logBytes = 0;
