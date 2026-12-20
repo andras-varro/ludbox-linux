@@ -55,10 +55,13 @@ for p in "$ARCA_HOME/data" "$ARCA_HOME/data/windows" "$WINE_HOME" "$WINE_HOME/ap
     if [ -L "$p" ]; then echo "refusing: $p is a symbolic link" >&2; exit 1; fi
 done
 chown -h "$ARCA_USER:$ARCA_MEDIA_GROUP" "$ARCA_HOME/data" "$ARCA_HOME/data/windows"
-chmod 2775 "$ARCA_HOME/data/windows"
+# the mode is set by the owner: chmod follows a link, and a link swapped in after the check above is not the owner's to change
+# shellcheck disable=SC2016  # the owner's shell expands $1
+su -s /bin/sh "$ARCA_USER" -c 'chmod 2775 "$1"' chmod "$ARCA_HOME/data/windows"
 chown -hR "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME"
 chown -h "$ARCA_WINE_USER:$ARCA_MEDIA_GROUP" "$WINE_HOME/apps"
-chmod 2775 "$WINE_HOME/apps"
+# shellcheck disable=SC2016
+su -s /bin/sh "$ARCA_WINE_USER" -c 'chmod 2775 "$1"' chmod "$WINE_HOME/apps"
 ln -sfn "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/.wine"
 ln -sfn "$WINE_HOME/bottles/Default/added" "$WINE_HOME/added"
 ln -sfn "$WINE_HOME/bottles/Default/desktop-held" "$WINE_HOME/desktop-held"
