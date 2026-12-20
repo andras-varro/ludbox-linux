@@ -86,8 +86,8 @@ lab_mounts() {
 
 # lab_busy <lab>: success while any process has the chroot of this lab as its root (Xorg, Wine, a shell).
 lab_busy() {
-    for p in /proc/[0-9]*; do
-        [ "${p#/proc/}" = "$$" ] && continue
+    for p in "${ARCA_WINLAB_PROC:-/proc}"/[0-9]*; do
+        [ "${p##*/}" = "$$" ] && continue
         r=$(readlink "$p/root" 2>/dev/null) || continue
         case $r in
         "$1/root" | "$1/root/"*) return 0 ;;
@@ -393,6 +393,14 @@ wfs() {
         cp -a "$TEMPLATE" "$BOTTLES/$1/prefix.new" || die "could not copy the prefix template"
         mv "$BOTTLES/$1/prefix.new" "$BOTTLES/$1/prefix"
         ;;
+    purge)
+        # The whole cellar content, for "remove --delete-bottles": the bottles, the prefix template, the links that
+        # point into them and the active name. The home itself stays: it is the wine account's, and run.sh binds it.
+        [ -e "$BOTTLES" ] && cellar_rm "$BOTTLES"
+        [ -e "$TEMPLATE" ] && cellar_rm "$TEMPLATE"
+        [ -e "$TEMPLATE.new" ] && cellar_rm "$TEMPLATE.new"
+        rm -f "$CELLAR/.wine" "$CELLAR/added" "$CELLAR/desktop-held" "$CELLAR/active" "$CELLAR/active.tmp"
+        ;;
     *) die "unknown wfs operation $op" ;;
     esac
 }
@@ -447,8 +455,9 @@ need_lab() {
         [ -f "$LAB/root$SHARE/component.id" ] || die "no Wine Cellar lab at $LAB"
         LABR=$(cd "$LAB" && pwd -P)
     else
-        # The lab is root's and may not be readable here; the helper only calls this for a lab it was given.
-        LABR=$LAB
+        # The lab is root's and may not be readable here, and this account cannot read the root of root's processes: a
+        # root caller already ran the busy check (cmd_bottle). The path is still resolved so a lab reached through a link matches.
+        LABR=$(readlink -f "$LAB" 2>/dev/null) || LABR=$LAB
     fi
 }
 
@@ -605,10 +614,8 @@ cmd_remove() {
     rm -f /opt/arca/backup.d/winecellar-bottles.item
     if [ -n "$DELB" ] && [ -e "$CELLAR" ]; then
         say "deleting the cellar $CELLAR"
-        # cellar_rm takes only folders below the cellar, so the cellar itself goes as its parts.
-        cellar_rm "$BOTTLES"
-        rm -f "$CELLAR/active"
-        rmdir "$CELLAR" 2>/dev/null || true
+        # as the wine account (the home is its own); the home itself is never removed
+        wine_fs purge
     fi
     say "removed (the installer folder $DATA_DIR is kept)"
 }
@@ -755,6 +762,22 @@ cmd_bottle() {
     [ $# -ge 1 ] || die "usage: bottle list|new|copy|switch|import|delete|clear ..."
     sub=$1
     shift
+    # Before the hand-over below the busy check runs here, as root: the wine account cannot read /proc/PID/root of root's
+    # processes (Xorg, the session watcher), so only this side sees every process inside the chroot.
+    if is_root; then
+        case $sub in
+        new | switch | delete)
+            split_args "$@"
+            need_lab
+            need_idle
+            ;;
+        copy)
+            split_args "$@"
+            need_lab
+            if [ "$A1" = "$(wine_fs active-name 2>/dev/null)" ]; then need_idle; fi
+            ;;
+        esac
+    fi
     # Everything but clear belongs to the wine account: a root caller is handed over to it.
     case $sub in
     list | new | copy | switch | import | delete) ! is_root || as_wine "$sub" "$@" ;;
