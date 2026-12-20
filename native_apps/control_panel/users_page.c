@@ -184,7 +184,7 @@ static int users_focusables(UiRect *out, int max) {
 
 const CpPage cp_users_page = {
     .name           = "Users",
-    .icon           = NULL,
+    .icon           = "cp_users",
     .load           = users_load,
     .layout         = users_layout,
     .enter          = users_enter,
