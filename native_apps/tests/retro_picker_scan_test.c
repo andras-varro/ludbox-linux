@@ -15,7 +15,8 @@
  *   C  what a playlist line is: comments, blanks, CRLF, a missing final newline, case, spaces
  *   D  which playlists count: not the entry itself, not dot files, extension case-insensitive
  *   E  a game folder is never hidden by a playlist
- *   F  the same result with many playlists and many files (the scan must not depend on the count)
+  *   F  the same result with many playlists and many files (the scan must not depend on the count)
+ *   G  the shared folder beside the user's own: games from both, the shared system and core win a clash
  */
 #include "../retro_picker/retro_picker.c"
 #undef main
@@ -163,6 +164,52 @@ int main(void)
     }
     check(np == 100 && ng == 200, "F 100 playlists hide the 100 games they list: 100 p + 200 g shown");
     check(strstr(got, "g001|") == NULL && strstr(got, "g003|") != NULL, "F g001 (listed) is hidden, g003 (not listed) is shown");
+
+    /* G: the shared folder (games, systems, cores) beside the user's own */
+    {
+        char r2[160], cmd[900], buf[4096];
+        snprintf(r2, sizeof r2, "%s.shared", root);
+        reset();
+        snprintf(cmd, sizeof cmd, "rm -rf '%s' && mkdir -p '%s/games/c64' '%s/cores' '%s/systems' '%s/cores' '%s/systems'",
+                 r2, r2, r2, r2, root, root);
+        if (system(cmd)) { perror("G mkdir"); return 2; }
+        snprintf(cmd, sizeof cmd, "%s/games/c64/shared.d64", r2);
+        FILE *f = fopen(cmd, "w"); if (f) { fputs("x", f); fclose(f); }
+        put("", "own.d64", "x");
+        System s;
+        memset(&s, 0, sizeof s);
+        snprintf(s.exts, sizeof s.exts, "d64");
+        snprintf(s.roms, sizeof s.roms, "%s", root);
+        snprintf(s.roms2, sizeof s.roms2, "%s/games/c64", r2);
+        Game *g = NULL;
+        int c = scan_games(&s, 0, &g);
+        buf[0] = 0;
+        for (int i = 0; i < c; i++) { size_t l = strlen(buf); snprintf(buf + l, sizeof buf - l, "%s%s", i ? "|" : "", g[i].title); }
+        free(g);
+        check(c == 2 && strstr(buf, "own") && strstr(buf, "shared"), "G a game in the shared folder and one in the user's own both list");
+        s.roms2[0] = 0;
+        g = NULL; c = scan_games(&s, 0, &g); free(g);
+        check(c == 1, "G (control) without a shared games folder only the user's own game lists");
+
+        /* systems: the shared definition wins an id clash; a user-only system and a user-only core still load */
+        char p[300];
+        snprintf(p, sizeof p, "%s/cores/a_libretro.so", r2);   f = fopen(p, "w"); if (f) fclose(f);
+        snprintf(p, sizeof p, "%s/cores/b_libretro.so", root); f = fopen(p, "w"); if (f) fclose(f);
+        snprintf(p, sizeof p, "%s/systems/x.sys", r2);   f = fopen(p, "w"); if (f) { fputs("name=Shared X\ncore=a_libretro.so\nexts=d64\n", f); fclose(f); }
+        snprintf(p, sizeof p, "%s/systems/x.sys", root); f = fopen(p, "w"); if (f) { fputs("name=Own X\ncore=b_libretro.so\nexts=d64\n", f); fclose(f); }
+        snprintf(p, sizeof p, "%s/systems/y.sys", root); f = fopen(p, "w"); if (f) { fputs("name=Own Y\ncore=b_libretro.so\nexts=d64\n", f); fclose(f); }
+        snprintf(g_shared, sizeof g_shared, "%s", r2);
+        snprintf(g_data, sizeof g_data, "%s", root);
+        load_systems();
+        int xs = -1, ys = -1;
+        for (int i = 0; i < g_nsys; i++) { if (!strcmp(g_sys[i].id, "x")) xs = i; if (!strcmp(g_sys[i].id, "y")) ys = i; }
+        check(g_nsys == 2 && xs >= 0 && ys >= 0, "G two systems: the clashing id once, plus the user's own");
+        check(xs >= 0 && !strcmp(g_sys[xs].name, "Shared X") && strstr(g_sys[xs].corepath, r2) != NULL, "G on a clash the shared system and its core win");
+        check(ys >= 0 && !strcmp(g_sys[ys].name, "Own Y") && strstr(g_sys[ys].corepath, root) != NULL, "G a user-only system finds its core in the user's cores dir");
+        check(xs >= 0 && strstr(g_sys[xs].roms2, r2) != NULL && strstr(g_sys[xs].roms, root) != NULL, "G the games dirs are the shared one and the user's own");
+        snprintf(cmd, sizeof cmd, "rm -rf '%s'", r2);
+        if (system(cmd)) { }
+    }
 
     reset();
     if (rmdir(root)) { }
