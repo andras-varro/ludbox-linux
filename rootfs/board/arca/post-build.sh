@@ -159,7 +159,9 @@ RETRO="$TARGET/opt/arca/retro"
 mkdir -p "$RETRO/cores" "$RETRO/systems" "$RETRO/system" "$RETRO/games"
 chmod 0755 "$RETRO" "$RETRO/cores" "$RETRO/systems"
 chmod 2775 "$RETRO/system" "$RETRO/games"
-RETRO_GID=$(awk -v u="$(ARCA_ROOT=/nonexistent; . "$REPO_ROOT/device-files/arca-user.sh"; echo "$ARCA_USER")" '$1 == u { print $4; exit }' "$(dirname "$0")/users.table")
+# shellcheck disable=SC2016  # sed script text, the $ are literal
+RETRO_USER=$(sed -n 's/^ARCA_USER=\${ARCA_USER:-\(.*\)}$/\1/p' "$REPO_ROOT/device-files/arca-user.sh")
+RETRO_GID=$(awk -v u="$RETRO_USER" '$1 == u { print $4; exit }' "$(dirname "$0")/users.table")
 [ -n "$RETRO_GID" ] || { echo "post-build: the default user is not in users.table" >&2; exit 1; }
 chgrp "$RETRO_GID" "$RETRO/system" "$RETRO/games" 2> /dev/null || echo "post-build: chgrp $RETRO_GID not permitted here, arca-perms sets the group at first boot"
 

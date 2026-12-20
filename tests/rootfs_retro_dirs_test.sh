@@ -37,6 +37,7 @@ HOOK="$REPO_DIR/rootfs/board/arca/post-build.sh"
 # the decoy sits beside the hook (it locates the overlay and users.table by its own path)
 DECOY="$REPO_DIR/rootfs/board/arca/.decoy-post-build.sh"
 trap 'rm -rf "$TMP" "$DECOY"' EXIT INT TERM
+# shellcheck disable=SC2016  # sed script text
 sed '/^RETRO=/,/^chgrp "\$RETRO_GID"/d' "$HOOK" > "$DECOY"
 
 mktree "$TMP/a" "$HOOK"
