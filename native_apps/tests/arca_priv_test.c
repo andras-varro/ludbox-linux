@@ -488,6 +488,11 @@ int main(void) {
         put("/etc/ssh/sshd_config", "Port 22\nPasswordAuthentication no\nPermitRootLogin prohibit-password\n", 0644);
         CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " defpw=yes "), "users-status: the default password is reported");
         CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 1 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication no"), "ssh-apply password refused while the default password is set, config untouched");
+        put("/etc/ssh/sshd_config", "Port 22\nPasswordAuthentication yes\nPermitRootLogin prohibit-password\n", 0644);   /* a unit already in password mode */
+        CHECK(call(NULL, NULL, 0, "ssh-apply keep keep") == 1 && call(NULL, NULL, 0, "ssh-apply keep yes") == 1 && strstr(get("/etc/ssh/sshd_config"), "PermitRootLogin prohibit-password"), "ssh-apply keep refused while the default password is set and the file allows passwords, config untouched");
+        put("/etc/ssh/sshd_config", "Port 22\nPermitRootLogin prohibit-password\n", 0644);   /* no PasswordAuthentication line: sshd defaults to yes */
+        CHECK(call(NULL, NULL, 0, "ssh-apply keep keep") == 1, "an absent PasswordAuthentication counts as password mode");
+        put("/etc/ssh/sshd_config", "Port 22\nPasswordAuthentication no\nPermitRootLogin prohibit-password\n", 0644);
         CHECK(call(NULL, NULL, 0, "ssh-apply key keep") == 0, "ssh-apply key is still allowed with the default password");
         CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " defpw=no "), "a changed password is no longer the default");
         CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 0 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication yes"), "ssh-apply password allowed once the password is changed");

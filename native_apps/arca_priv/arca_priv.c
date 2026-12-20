@@ -584,6 +584,13 @@ static int ssh_apply(const char *mode, const char *root) {
         if (sys_ssh_set_root_login(src, strcmp(root, "yes") == 0 ? SSH_ROOT_PASSWORD : SSH_ROOT_KEY, b, sizeof b) < 0) return 3;
         src = b;
     }
+    /* whatever the new file says, sshd that runs with it must not take password logins while the default password is set
+     * (an unforced PasswordAuthentication defaults to yes); an off sshd, or one staying off, is no exposure */
+    if (strcmp(mode, "off") != 0 && !(strcmp(mode, "keep") == 0 && access(marker, F_OK) == 0) && default_pw_in_use() &&
+        sys_ssh_mode(src) != SSH_MODE_KEY_ONLY) {
+        fprintf(stderr, "arca_priv: the default password is still set\n");
+        return 1;
+    }
     if (strcmp(src, cur) != 0) {
         unlink(tmp);
         if (safe_write_file(tmp, src, strlen(src), st.st_mode & 0777, SAFE_WRITE_NOFOLLOW_DIR) != 0) return 3;
