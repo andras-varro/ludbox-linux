@@ -118,7 +118,8 @@ static View    g_views[MAX_SYSTEMS + 3];
 static int     g_nviews;
 static int     g_view;                 /* index into g_views */
 static RlList  g_fav, g_recent;
-static char    g_data[200];   /* set in main: ~/data/retro unless RETRO_DATA */
+static char    g_data[200];   /* set in main: ~/data/retro unless RETRO_DATA: the shared user games, cores, systems and the log */
+static char    g_pdata[200];  /* this profile's lists (favourites, recent, last-view): ~/data/retro, or under profiles/<id>; RETRO_DATA overrides both */
 static char    g_shared[200] = DEFAULT_SHARED;   /* the folder every user shares (cores, systems, BIOS, games); RETRO_SHARED overrides */
 static char    g_bin[200]  = DEFAULT_BIN;
 static char    g_msg[80];
@@ -524,7 +525,7 @@ static int cmp_game_all(const void *a, const void *b)
     return c ? c : strcasecmp(g_sys[x->sys].name, g_sys[y->sys].name);
 }
 
-static void list_path(char *p, size_t n, const char *name) { snprintf(p, n, "%s/%s", g_data, name); }
+static void list_path(char *p, size_t n, const char *name) { snprintf(p, n, "%s/%s", g_pdata, name); }
 
 /* A game's name in a list: its content path, "-" for the no-content entry. */
 static const char *list_file(const Game *g) { return g->file[0] ? g->file : "-"; }
@@ -1017,7 +1018,7 @@ static void open_row_menu(int i)
 
 /* ADD TO HOME: a home-grid tile that starts this game (common/shortcut.h).  The icon is the system's
  * <SHORTCUT_ICON_DIR>/<system id>.ppm, else the Retro tile's own. */
-#define SHORTCUT_APPS_DIR  arca_launcher_path("apps")   /* the user directory the launcher merges (tile_set_scan_merged) */
+#define SHORTCUT_APPS_DIR  arca_plauncher_path("apps")   /* the user directory the launcher merges (tile_set_scan_merged) */
 #define SHORTCUT_ICON_DIR  "/opt/arca/icons/retro"
 #define SHORTCUT_ICON_FALL "/opt/arca/icons/retro_picker.ppm"
 static void add_to_home(void)
@@ -1110,11 +1111,13 @@ static void draw_screen(Dev *d, uint32_t now)
 int main(int argc, char **argv)
 {
     snprintf(g_data, sizeof g_data, "%s", arca_data_path(DEFAULT_DATA_SUB));
+    snprintf(g_pdata, sizeof g_pdata, "%s", arca_pdata_path(DEFAULT_DATA_SUB));
+    if (arca_profile_id()) (void)arca_mkdirs(g_pdata);   /* a profile starts without one: its lists are written here */
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) g_fb_dev = argv[1];
     if (argc > 2) g_touch_dev = argv[2];
     if (getenv("RETRO_DATA")) {
-        if (strlen(getenv("RETRO_DATA")) < sizeof g_data) set_path(g_data, sizeof g_data, getenv("RETRO_DATA"));
+        if (strlen(getenv("RETRO_DATA")) < sizeof g_data) { set_path(g_data, sizeof g_data, getenv("RETRO_DATA")); set_path(g_pdata, sizeof g_pdata, getenv("RETRO_DATA")); }
         else fprintf(stderr, "retro_picker: RETRO_DATA too long, ignored\n");
     }
     if (getenv("RETRO_SHARED")) {

@@ -78,7 +78,7 @@
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "arca_user.h"   // arca_data_path / arca_log_path / arca_config_path: the user's home rule lives there only
+#include "arca_user.h"   // arca_pdata_path / arca_config_path / arca_log_path: the user's home rule lives there only
 
 // _logFile is void* in the header to avoid leaking <stdio.h>.
 // Cast helper for use in this file.
@@ -194,15 +194,15 @@ void OSystem_Arca::initBackend() {
 	_timerManager = new DefaultTimerManager();
 	
 	// Create save file manager
-	// Saves go to ~/data/scummvm-saves (the user's home, arca_data_path), a plain directory on the root
+	// Saves go to ~/data/scummvm-saves (the user's home, arca_pdata_path), a plain directory on the root
 	// partition p3 (a reflash wipes it; captured by
 	// the ScummVM backup item).  The constructor argument is upstream's idiom: it does
 	// ConfMan.registerDefault("savepath", ...), so an explicit savepath in
 	// scummvm.ini still wins.  Without it saves landed in the process cwd
 	// ("/" at boot, the home from SSH).
 	static char kSavePath[512];
-	snprintf(kSavePath, sizeof kSavePath, "%s", arca_data_path("scummvm-saves"));
-	arca_mkdirs(arca_data_path(""));
+	snprintf(kSavePath, sizeof kSavePath, "%s", arca_pdata_path("scummvm-saves"));
+	arca_mkdirs(arca_pdata_path(""));
 	if (mkdir(kSavePath, 0755) != 0 && errno != EEXIST) {
 		if (_logFile)
 			fprintf(LOG_FP, "WARNING: cannot create savepath %s: errno %d\n", kSavePath, errno);

@@ -265,7 +265,7 @@ static int scan_apps(Launcher *l) {
         int refused = 0;
         tile_set_scan_folder(&tiles, apps_dir, touch_present(&l->touch), &refused);
         if (refused > 0) LOG_WARN(&l->logger, "%d manifest(s) in %s do not name the helper or a fixed wrapper: not shown", refused, apps_dir);
-    } else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
+    } else tile_set_scan_merged(&tiles, apps_dir, arca_plauncher_path("apps"), touch_present(&l->touch));
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -1049,7 +1049,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
         char sstem[64];
-        if (si < 0 || shortcut_write_wine(arca_launcher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+        if (si < 0 || shortcut_write_wine(arca_plauncher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
             LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
         else
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);

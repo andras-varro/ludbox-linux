@@ -54,7 +54,7 @@
 #define MAX_DEPTH      4
 #define MAX_MOUNTS     4
 #define HINT_MS        3000u
-#define SESSION_PATH   arca_config_path("ludfin/ludfin.conf")
+#define SESSION_PATH   arca_pconfig_path("ludfin/ludfin.conf")
 #define SESSION_OLD_PATH "/opt/ludfin/ludfin.conf"   /* read-only fallback: the login saved before the user model */
 #define JF_CLIENT      "Ludfin"       /* the name the saved token was issued to (the server keys it on the device id) */
 #define JF_PAGE        100

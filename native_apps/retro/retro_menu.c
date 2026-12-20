@@ -16,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define STATES arca_data_path("retro/states")   /* a call (common/arca_user.h) */
+#define STATES arca_pdata_path("retro/states")   /* a call (common/arca_user.h) */
 #define NSLOT 3
 enum { I_RESUME, I_SAVE, I_LOAD, I_SLOT, I_DISK, I_OPTS, I_QUIT, NITEM_MAX };
 

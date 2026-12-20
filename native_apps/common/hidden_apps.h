@@ -38,10 +38,10 @@
 #define HIDDEN_APPS_LEGACY_DIR2 "/opt/games"
 #endif
 
-static inline const char *hidden_apps_dir(void)  { return arca_launcher_path(""); }
+static inline const char *hidden_apps_dir(void)  { return arca_plauncher_path(""); }
 /* The home grid's list (a folder keeps its own, DIR/hidden_apps.list).  Static buffer, valid until the next
  * arca_user_path calls wrap around: copy it to keep it. */
-static inline const char *hidden_apps_default_path(void) { return arca_launcher_path(HIDDEN_APPS_FILE); }
+static inline const char *hidden_apps_default_path(void) { return arca_plauncher_path(HIDDEN_APPS_FILE); }
 
 /* mkdir -p of the directory holding path (EEXIST is fine); 0 when it exists afterwards. */
 static inline int hidden_apps__mkparent(const char *path) {

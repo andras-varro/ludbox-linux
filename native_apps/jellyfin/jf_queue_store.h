@@ -19,7 +19,7 @@
 #include "jf_app.h"
 #include "jf_model.h"
 
-#define JF_QUEUE_PATH arca_data_path(JF_APP_BIN "/queue.txt")
+#define JF_QUEUE_PATH arca_pdata_path(JF_APP_BIN "/queue.txt")
 
 /** The file text for items[0..n): malloc'd and NUL-terminated (free it), *len = its length; NULL when out of memory.
  *  `cur` and `pos_ms` are clamped into range (cur to [0, n-1] or 0, pos to >= 0). */

@@ -31,7 +31,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DATA_SUB(s) arca_data_path("retro" s)   /* the user's retro data (common/arca_user.h): a call, so no static initialiser or literal join */
+#define DATA_SUB(s)  arca_data_path("retro" s)    /* shared with every profile: the account's retro data (the system/BIOS dir) */
+#define PDATA_SUB(s) arca_pdata_path("retro" s)   /* this profile's retro data: saves, options, retro.cfg (common/arca_user.h): a call, so no static initialiser */
 #define SHARED_SYSDIR "/opt/arca/retro/system"   /* shipped/shared libretro system dir (root-owned parent, group-writable dir) */
 
 struct sysinfo_ { const char *name, *version, *exts; bool need_fullpath, block_extract; };
@@ -116,7 +117,7 @@ static void load_overrides(const char *content)
 {
     for (int i = 0; builtin_defaults[i]; i++) add_ovr(builtin_defaults[i]);
     char p[512];
-    const char *od = getenv("RETRO_OPTDIR") ? getenv("RETRO_OPTDIR") : DATA_SUB("/options");
+    const char *od = getenv("RETRO_OPTDIR") ? getenv("RETRO_OPTDIR") : PDATA_SUB("/options");
     snprintf(p, sizeof p, "%s/%s.opt", od, corename);
     opt_file(p);
     const char *e = getenv("RETRO_OPTS");
@@ -307,7 +308,7 @@ int main(int argc, char **argv)
 {
     const char *vname = getenv("RETRO_VIDEO");
     char cfgv[32] = "";
-    FILE *cf = fopen(DATA_SUB("/retro.cfg"), "r");
+    FILE *cf = fopen(PDATA_SUB("/retro.cfg"), "r");
     if (cf) { char l[128]; while (fgets(l, sizeof l, cf)) if (sscanf(l, "video=%31s", cfgv) == 1) break; fclose(cf); }
     if (!vname && cfgv[0]) vname = cfgv;
     int ai = 1;
@@ -322,7 +323,7 @@ int main(int argc, char **argv)
     const char *core = argv[ai], *content = argc - ai > 1 ? argv[ai + 1] : "-";
     static char sys_buf[256], save_buf[256];   /* the helper's buffers rotate; these two are kept for the run */
     snprintf(sys_buf, sizeof sys_buf, "%s", DATA_SUB("/system"));
-    snprintf(save_buf, sizeof save_buf, "%s", DATA_SUB("/saves"));
+    snprintf(save_buf, sizeof save_buf, "%s", PDATA_SUB("/saves"));
     if (access(SHARED_SYSDIR, F_OK) == 0) snprintf(sys_buf, sizeof sys_buf, "%s", SHARED_SYSDIR);   /* BIOS and core config: one copy for every user */
     sysdir = sys_buf; savedir = save_buf;
     if (getenv("RETRO_SYS")) sysdir = getenv("RETRO_SYS");

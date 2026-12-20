@@ -17,7 +17,7 @@
 #include <stddef.h>
 #include "arca_user.h"
 
-#define CUSTOM_CONF_PATH   arca_data_path("customization.conf")   /* the user's data directory */
+#define CUSTOM_CONF_PATH   arca_pdata_path("customization.conf")   /* the user's data directory */
 #define CUSTOM_KEY_TITLE   "launcher_title"
 
 /* The longest launcher title, in characters.  The launcher's top bar tries the

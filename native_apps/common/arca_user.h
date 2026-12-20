@@ -81,6 +81,100 @@ static inline const char *arca_log_path(const char *name)      { return arca_use
 static inline const char *arca_config_path(const char *name)   { return arca_user_path(".config/arca", name); }
 static inline const char *arca_launcher_path(const char *name) { return arca_user_path(".config/arca/launcher", name); }
 
+/* ---- Profiles: per-person data lives under <home>/profiles/<id>/, mirroring the home-relative paths. ----
+ * A second resolver beside the account one: only the call sites that own per-person data use it (the list is
+ * profile_items.h); everything shared (high scores, ROMs, Wine, logs, system settings) stays on the account helpers.
+ * With no profile every arca_p*_path returns the very string its account twin returns.
+ *
+ * The selector is $ARCA_PROFILE, else the first line of a tmpfs runtime file the launcher writes (never a file in
+ * the home, so a reboot always forgets it).  /tmp is the one directory every account may write on both boards;
+ * the launcher (picker phase) rewrites the file on every switch. */
+#define ARCA_PROFILE_RUNTIME_FILE "/tmp/arca-profile-active"
+#define ARCA_PROFILE_DIR "profiles"
+
+/* An id is "p" and one to three digits: nothing that can traverse out of profiles/. */
+static inline int arca_profile_valid(const char *id)
+{
+    if (!id || id[0] != 'p') return 0;
+    size_t n = strlen(id);
+    if (n < 2 || n > 4) return 0;
+    for (size_t i = 1; i < n; i++) if (id[i] < '0' || id[i] > '9') return 0;
+    return 1;
+}
+
+/* The selection rule as a pure function (host-testable): a non-empty env value wins (and an invalid one means no
+ * profile, never a fall-through to the file); else the first line of the runtime file; else NULL.  Trailing
+ * newline, CR and blanks are dropped.  The result is in a static buffer. */
+static inline const char *arca_profile_pick(const char *env_value, const char *runtime_line)
+{
+    static char id[8];
+    const char *src = (env_value && *env_value) ? env_value : runtime_line;
+    if (!src) return NULL;
+    size_t n = 0;
+    while (src[n] && src[n] != '\n' && src[n] != '\r' && src[n] != ' ' && src[n] != '\t') n++;
+    if (n == 0 || n >= sizeof id) return NULL;
+    memcpy(id, src, n);
+    id[n] = '\0';
+    return arca_profile_valid(id) ? id : NULL;
+}
+
+/* The active profile id, or NULL (no profile: every helper below is the account helper).  Cached per process:
+ * a process never changes profile, the launcher restarts itself to switch. */
+static inline const char *arca_profile_id(void)
+{
+    static char cached[8];
+    static int done;
+#ifdef ARCA_HOME_TEST_OVERRIDE   /* host tests only: re-read every call so one binary can try several selections */
+    done = 0;
+#endif
+    if (!done) {
+        char line[16] = "";
+        const char *rf = ARCA_PROFILE_RUNTIME_FILE;
+#ifdef ARCA_HOME_TEST_OVERRIDE
+        if (getenv("ARCA_TEST_PROFILE_FILE")) rf = getenv("ARCA_TEST_PROFILE_FILE");
+#endif
+        FILE *f = fopen(rf, "r");
+        if (f) { if (!fgets(line, sizeof line, f)) line[0] = '\0'; fclose(f); }
+        const char *id = arca_profile_pick(getenv("ARCA_PROFILE"), line);
+        cached[0] = '\0';
+        if (id) snprintf(cached, sizeof cached, "%s", id);
+        done = 1;
+    }
+    return cached[0] ? cached : NULL;
+}
+
+/* "<home>/profiles/<id>[/<rel>]" into out for an explicit id (NULL or invalid: the account path "<home>[/<rel>]").
+ * 0, or -1 when it does not fit. */
+static inline int arca_profile_join(char *out, size_t cap, const char *id, const char *rel)
+{
+    if (!arca_profile_valid(id)) return arca_home_join(out, cap, rel);
+    int n = snprintf(out, cap, "%s/%s/%s%s%s", arca_home(), ARCA_PROFILE_DIR, id, (rel && *rel) ? "/" : "", rel ? rel : "");
+    if (n < 0 || (size_t)n >= cap) { if (cap) out[0] = '\0'; return -1; }
+    return 0;
+}
+
+/* The profile twin of arca_user_path: dir is "data", ".config/arca" or ".config/arca/launcher"; name may be "".
+ * With a profile and no such path under it, the account path is returned when that exists (a migration cut short
+ * leaves some items behind; reading them is right and a new file is still written to the profile). */
+static inline const char *arca_profile_user_path(const char *dir, const char *name)
+{
+    static char ring[4][512];
+    static unsigned idx;
+    char acct[512], *b = ring[idx++ & 3u];
+    const char *id = arca_profile_id();
+    int n = snprintf(acct, sizeof acct, "%s/%s%s%s", arca_home(), dir, (name && *name) ? "/" : "", name ? name : "");
+    if (n < 0 || (size_t)n >= sizeof acct) { b[0] = '\0'; return b; }
+    if (!id) { memcpy(b, acct, (size_t)n + 1); return b; }
+    char rel[512];
+    n = snprintf(rel, sizeof rel, "%s%s%s", dir, (name && *name) ? "/" : "", name ? name : "");
+    if (n < 0 || (size_t)n >= sizeof rel || arca_profile_join(b, sizeof ring[0], id, rel) != 0) { b[0] = '\0'; return b; }
+    if (access(b, F_OK) != 0 && access(acct, F_OK) == 0) memcpy(b, acct, strlen(acct) + 1);
+    return b;
+}
+static inline const char *arca_pdata_path(const char *name)     { return arca_profile_user_path("data", name); }
+static inline const char *arca_pconfig_path(const char *name)   { return arca_profile_user_path(".config/arca", name); }
+static inline const char *arca_plauncher_path(const char *name) { return arca_profile_user_path(".config/arca/launcher", name); }
+
 /* Create `path` and any missing parent, as mkdir -p (existing directories are fine). 0, or -1 on the first failure. */
 static inline int arca_mkdirs(const char *path)
 {
