@@ -86,7 +86,7 @@ const char *sys_ssh_keyonly_missing(int root_login_on, int root_key, int user_ke
 #define SYS_SSH_WHY_NOKEY          "NO AUTHORIZED KEY"                       /* generic, from sys_ssh_refuse() */
 #define SYS_SSH_WHY_NOKEY_PW       "NO KEY AND ROOT LOGIN IS KEY ONLY"
 #define SYS_SSH_WHY_NOKEY_ANY      "NO KEY FOR ROOT OR THE USER"
-#define SYS_SSH_WHY_NOKEY_USER     "NO KEY FOR THE USER (ROOT LOGIN OFF)"
+#define SYS_SSH_WHY_NOKEY_USER     "NO USER KEY (NO ROOT PASSWORD LOGIN)"
 /* sys_ssh_refuse_change() with the key state judged separately for the current root login (cur_has_key) and
  * the target one (has_key): turning root login off takes root's key out of the count. */
 const char *sys_ssh_refuse_change_k(SshMode cur_mode, SshRootLogin cur_root, SshMode mode, SshRootLogin root,

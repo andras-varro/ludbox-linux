@@ -417,6 +417,7 @@ int main(void) {
               "U10 root login off with a user key is fine");
         CHECK(sys_ssh_keyonly_missing(1, 1, 0) == NULL && sys_ssh_keyonly_missing(0, 1, 1) == NULL, "U11 allowed: no text");
         CHECK(strcmp(sys_ssh_keyonly_missing(1, 0, 0), SYS_SSH_WHY_NOKEY_ANY) == 0 && strcmp(sys_ssh_keyonly_missing(0, 1, 0), SYS_SSH_WHY_NOKEY_USER) == 0, "U12 the text names the missing key");
+        CHECK(strstr(SYS_SSH_WHY_NOKEY_USER, "ROOT LOGIN OFF") == NULL, "U12b the user-key refusal does not claim root login is off (it may be prohibit-password)");
     }
 
     if (fails) { printf("%d failure(s)\n", fails); return 1; }

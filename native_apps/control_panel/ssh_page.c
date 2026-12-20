@@ -360,7 +360,7 @@ static void ask_mode(SshMode target) {
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
     const char *why = target == SSH_MODE_PASSWORD && def_pw ? "CHANGE THE DEFAULT PASSWORD FIRST"
                     : target == SSH_MODE_OFF ? NULL
-                    : key_refusal(sys_ssh_refuse_change_k(mode, r, target, r, key_ok(r), key_ok(r), has_pw || !pw_known), r);
+                    : key_refusal(sys_ssh_refuse_change_k(mode, r, target, r, key_ok(r), key_ok(r), has_pw), r);
     if (why) {
         char msg[64];
         snprintf(msg, sizeof(msg), "REFUSED: %s", why);
@@ -385,7 +385,7 @@ static void ask_root(void) {
      * root-login rule to meet, the mode's own is met when it is chosen */
     SshMode m = (mode == SSH_MODE_UNKNOWN) ? SSH_MODE_OFF : mode;
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
-    const char *why = key_refusal(sys_ssh_refuse_change_k(mode, r, m, target, key_ok(r), key_ok(target), has_pw || !pw_known), target);
+    const char *why = key_refusal(sys_ssh_refuse_change_k(mode, r, m, target, key_ok(r), key_ok(target), has_pw), target);
     if (why) {
         char msg[64];
         snprintf(msg, sizeof(msg), "REFUSED: %s", why);
