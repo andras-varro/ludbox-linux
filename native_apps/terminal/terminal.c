@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -254,6 +255,10 @@ static int start_session(void) {
     ws.ws_col = (unsigned short)T.cols;
     ioctl(m, TIOCSWINSZ, &ws);
 
+    /* A root or login session is typed through this process's end of the pty. The kernel here has no Yama,
+     * so without this any process of the same account could ptrace us and type into a root shell. Not
+     * dumpable makes a same-uid ptrace fail; it is kept for the life of the process, which ends with the session. */
+    if (g_verb == TERM_VERB_ROOT || g_verb == TERM_VERB_LOGIN) prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     pid_t pid = fork();
     if (pid < 0) {
         int e = errno;
