@@ -76,6 +76,8 @@ int sys_ssh_has_key(int helper_keys, int file_key);
 /* The optional `ukeys=yes|no` field: the default user has an authorized key (its home comes from the passwd
  * entry; the file is unreadable to other users, so the helper says): 1 yes, 0 no, -1 absent or unknown. */
 int sys_users_status_ukeys(const char *line);
+/* The optional `defpw=yes|no` field: the default user's password is still the image default: 1 yes, 0 no, -1 absent or unknown. */
+int sys_users_status_defpw(const char *line);
 /* The KEY ONLY rule: a key login is possible when root may log in (root_login_on) and has a key, or the default
  * user has a key.  Each argument is 1 yes, 0 no, -1 unknown; unknown counts as no. */
 int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key);

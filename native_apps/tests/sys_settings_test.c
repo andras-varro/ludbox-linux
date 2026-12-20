@@ -399,6 +399,7 @@ int main(void) {
         CHECK(sys_users_status_ukeys("root=set keys=no ukeys=yes\n") == 1, "U1 user key present");
         CHECK(sys_users_status_ukeys("root=set keys=yes ukeys=no admin=off\n") == 0, "U2 user has no key");
         CHECK(sys_users_status_ukeys("root=set keys=yes\n") == -1, "U3 absent field is unknown");
+        CHECK(sys_users_status_defpw("root=set defpw=yes ukeys=no\n") == 1 && sys_users_status_defpw("defpw=no\n") == 0 && sys_users_status_defpw("root=set\n") == -1 && sys_users_status_defpw("xdefpw=yes\n") == -1, "defpw field: yes, no, absent, not a prefix match");
         CHECK(sys_users_status_ukeys("ukeys=maybe\n") == -1 && sys_users_status_ukeys(NULL) == -1, "U4 bad value, NULL");
         CHECK(sys_users_status_keys("root=set keys=no ukeys=yes\n") == 0, "U5 root's keys= is not fooled by ukeys=");
         CHECK(sys_users_status_ukeys("root=set keys=yes\n") == -1 && sys_users_status_ukeys("xukeys=yes\n") == -1, "U6 keys= is not ukeys=");

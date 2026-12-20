@@ -396,9 +396,14 @@ $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_l
 # wifi_country: the Wi-Fi boot script reads wpa_supplicant's country from the
 # timezone with it; libc only (links nothing from common/).
 $CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
+# The image default password hash of the default user, from the users table (its one home): the first account
+# row with a "$6$" hash.  arca_priv refuses password SSH logins while the stored hash still equals it.
+mkdir -p build/gen
+awk '$1 != "-" && $5 ~ /^\$6\$/ { print "#define ARCA_DEFAULT_PW_HASH \"" $5 "\""; found = 1; exit } END { exit !found }' \
+    ../rootfs/board/arca/users.table > build/gen/arca_default_pw.h || { echo "no default password hash in users.table" >&2; exit 1; }
 # arca_priv: the setuid-root helper of the unprivileged app user; its whole whitelist is
 # arca_priv/arca_priv_verbs.c (host test tests/arca_priv_test.c). libc only.
-$CC "${WARN[@]}" -O2 -static -I arca_priv arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c -o build/arca_priv
+$CC "${WARN[@]}" -O2 -static -I arca_priv -I build/gen arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c -o build/arca_priv
 
 # The on-device updater tools (no UI, links no framebuffer): arca_fetch downloads one https URL
 # with bounded redirects; arca_sigtool is verify-only here (its signing half is -DARCA_SIGNER,

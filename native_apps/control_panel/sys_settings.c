@@ -458,6 +458,20 @@ int sys_users_status_ukeys(const char *line) {
     return -1;
 }
 
+/* defpw=yes: the default user still has the image's published password; -1 when the field is absent. */
+int sys_users_status_defpw(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "defpw=")) != NULL; p += 6) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 6;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "yes", 3) == 0) return 1;
+        if (n == 2 && strncmp(v, "no", 2) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
 int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key) {
     return (root_login_on == 1 && root_key == 1) || user_key == 1;
 }

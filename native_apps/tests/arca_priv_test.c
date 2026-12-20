@@ -448,6 +448,18 @@ int main(void) {
     CHECK(call(NULL, NULL, 0, "ssh-apply off keep") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) == 0 && strstr(get("/initlog"), "stop"), "ssh-apply off: marker and stop");
     CHECK(call(NULL, NULL, 0, "ssh-apply keep yes") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) == 0 && strstr(get("/etc/ssh/sshd_config"), "PermitRootLogin yes"), "root-login change while off writes the file only");
     CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 0 && access(P("/etc/ssh/sshd_off"), F_OK) != 0, "turning on removes the marker");
+    {   /* the image default password: password SSH logins are refused until it is changed */
+        char *shsave = strdup(get("/etc/shadow")), dsh[800], *cfgsave = strdup(get("/etc/ssh/sshd_config"));
+        snprintf(dsh, sizeof dsh, "daemon:*:1:1\nroot:!:19000:0:99999:7:::\narca:%s:19000:0:99999:7:::\nwine:!:1\n", ARCA_DEFAULT_PW_HASH);
+        put("/etc/shadow", dsh, 0640);
+        put("/etc/ssh/sshd_config", "Port 22\nPasswordAuthentication no\nPermitRootLogin prohibit-password\n", 0644);
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " defpw=yes "), "users-status: the default password is reported");
+        CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 1 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication no"), "ssh-apply password refused while the default password is set, config untouched");
+        CHECK(call(NULL, NULL, 0, "ssh-apply key keep") == 0, "ssh-apply key is still allowed with the default password");
+        CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " defpw=no "), "a changed password is no longer the default");
+        CHECK(call(NULL, NULL, 0, "ssh-apply password keep") == 0 && strstr(get("/etc/ssh/sshd_config"), "PasswordAuthentication yes"), "ssh-apply password allowed once the password is changed");
+        put("/etc/shadow", shsave, 0640); put("/etc/ssh/sshd_config", cfgsave, 0644); free(shsave); free(cfgsave);
+    }
     put("/usr/sbin/sshd", "#!/bin/sh\nexit 1\n", 0755);
     { char *before = strdup(get("/etc/ssh/sshd_config")); CHECK(call(NULL, NULL, 0, "ssh-apply key keep") == 3 && strcmp(get("/etc/ssh/sshd_config"), before) == 0 && access(P("/etc/ssh/sshd_config.new"), F_OK) != 0, "sshd -t refusal: config untouched, exit 3"); free(before); }
     const char *key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa me@host\n";
@@ -617,7 +629,7 @@ int main(void) {
         cls("users-status", PRIV_OPEN, "users-status is open");
         unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
         put("/etc/shadow", lk, 0640);
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no ukeys=no\n") == 0, "users-status on a fresh image");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no defpw=no ukeys=no\n") == 0, "users-status on a fresh image");
         CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "undecided first boot has admin power: setting-set needs no auth");
         CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "undecided: users-passwd user needs no auth and is not a choice (no marker)");
         CHECK(call(NULL, NULL, 0, "mirror-enable on") != 2, "undecided first boot: debug verbs need no auth either");
@@ -629,13 +641,13 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode"));
         CHECK(call("fb1\nfb1\n", NULL, 0, "users-passwd root") == 0 && shadow_field(get("/etc/shadow"), "root", fld, sizeof fld) == 0 && sha512crypt_verify("fb1", fld), "first boot: root password set without auth");
         CHECK(access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: marker written");
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=set user=locked admin=off firstboot=no keys=no ukeys=no\n") == 0, "users-status after the choice");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=set user=locked admin=off firstboot=no keys=no defpw=no ukeys=no\n") == 0, "users-status after the choice");
         CHECK(call("zz\nzz\n", NULL, 0, "users-passwd root") == 2, "after first boot users-passwd root needs the password again");
         CHECK(call("fb1\nzz\nzz\n", NULL, 0, "users-passwd root") == 0, "with the current password it works");
         /* second choice: user is admin */
         unlink(P("/etc/arca/first-boot-done")); put("/etc/shadow", lk, 0640);
         CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 0 && access(P("/etc/arca/admin-mode"), F_OK) == 0 && access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: admin-mode-set on without auth, marker written");
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=on firstboot=no keys=no ukeys=no\n") == 0, "users-status with admin-mode");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=on firstboot=no keys=no defpw=no ukeys=no\n") == 0, "users-status with admin-mode");
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode stays on while root is locked");
         /* never re-entered */
         unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));

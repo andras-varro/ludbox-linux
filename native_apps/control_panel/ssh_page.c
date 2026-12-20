@@ -61,6 +61,7 @@ static SshRootLogin root = SSH_ROOT_UNKNOWN;
 static bool         has_pw;
 static int          root_key, user_key;        /* 1 yes, 0 no: an authorized key for root / for the default user */
 static bool         pw_known;                  /* false: users-status gave no answer */
+static bool         def_pw;                    /* the default user still has the image default password */
 static char         host[HOST_MAX + 1];
 static char         ip[20];
 static uint32_t     sampled_ms;
@@ -102,6 +103,7 @@ static void read_ssh(void) {
     bool pw_ok = priv_run(argv, NULL, 0, NULL, st, sizeof(st)) == 0;
     int pw = pw_ok ? sys_users_status_root(st) : -1;
     int hk = pw_ok ? sys_users_status_keys(st) : -1;
+    def_pw = pw_ok && sys_users_status_defpw(st) == 1;
     pw_known = pw >= 0;
     has_pw = pw == 1;
     /* root's file is unreadable to this user: only the helper's keys= field can say yes; the user's key is the helper's ukeys=; unknown counts as no key */
@@ -356,7 +358,8 @@ static void ask_mode(SshMode target) {
     if (target == mode) { cp_status("ALREADY SET", true); return; }
     /* a root login sshd refuses outright (PermitRootLogin no) is judged as key only */
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
-    const char *why = target == SSH_MODE_OFF ? NULL
+    const char *why = target == SSH_MODE_PASSWORD && def_pw ? "CHANGE THE DEFAULT PASSWORD FIRST"
+                    : target == SSH_MODE_OFF ? NULL
                     : key_refusal(sys_ssh_refuse_change_k(mode, r, target, r, key_ok(r), key_ok(r), has_pw || !pw_known), r);
     if (why) {
         char msg[64];
