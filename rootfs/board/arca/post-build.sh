@@ -115,6 +115,11 @@ ln -s /home/root/data/ssh/ssh_host_ed25519_key.pub "$TARGET/etc/ssh/ssh_host_ed2
 printf 'Arca root filesystem, built from rootfs/ (Buildroot)\n' > "$TARGET/etc/arca-rootfs"
 chmod 0644 "$TARGET/etc/arca-rootfs"
 
+# /etc/arca holds the unit's own state files (system.conf, admin-mode, first-boot-done), written by arca_priv. Without the
+# directory every settings write and the admin-mode switch fail; the helper also creates it if it is missing.
+mkdir -p "$TARGET/etc/arca"
+chmod 0755 "$TARGET/etc/arca"
+
 # The product name and the image's own version. Buildroot's target-finalize writes usr/lib/os-release
 # (NAME=Buildroot) and an /etc/os-release link BEFORE it copies the overlay and runs this hook
 # (Makefile, 2025.02), so this hook has the last word: lib/arca-os-release.sh (our name file plus

@@ -343,6 +343,20 @@ int main(void) {
     CHECK(call(NULL, NULL, 0, "setting-set wifi off") == 0 && strstr(get("/etc/arca/system.conf"), "wifi=off"), "admin-mode waives the password for admin verbs");
     CHECK(call(NULL, NULL, 0, "remote-tap-enable on") == 0 && strstr(get("/etc/arca/system.conf"), "remote_tap=on"), "admin-mode waives the password for debug verbs");
     CHECK(call(NULL, NULL, 1, "setting-set wifi on") == 0 && strstr(get("/etc/arca/system.conf"), "wifi=on"), "fd 2 closed and RLIMIT_FSIZE 0 before entry: still works");
+    {   /* a unit whose image has no /etc/arca: the helper makes the directory (0755, a real one) before its first write */
+        char cmd[300], keep[2048]; struct stat st;
+        snprintf(keep, sizeof keep, "%s", get("/etc/arca/system.conf"));
+        snprintf(cmd, sizeof cmd, "rm -rf '%s'", P("/etc/arca")); CHECK(system(cmd) == 0 && access(P("/etc/arca"), F_OK) != 0, "fixture: /etc/arca removed");
+        CHECK(call("rootpw\n", NULL, 0, "setting-set wifi on") == 0 && strcmp(get("/etc/arca/system.conf"), "wifi=on\n") == 0, "setting-set creates a missing /etc/arca");
+        CHECK(lstat(P("/etc/arca"), &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0755, "the created /etc/arca is a directory, 0755");
+        snprintf(cmd, sizeof cmd, "rm -rf '%s'", P("/etc/arca")); CHECK(system(cmd) == 0, "fixture: /etc/arca removed again");
+        CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 0 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode-set creates a missing /etc/arca");
+        snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s.elsewhere'", P("/etc/arca"), P("/etc/arca")); CHECK(system(cmd) == 0, "fixture: cleared for the link case");
+        snprintf(cmd, sizeof cmd, "%s.elsewhere", P("/etc/arca")); mkdir(cmd, 0755);
+        CHECK(symlink(cmd, P("/etc/arca")) == 0 && call("rootpw\n", NULL, 0, "setting-set wifi on") == 3 && access(P("/etc/arca.elsewhere/system.conf"), F_OK) != 0, "a /etc/arca that is a symlink is not followed (exit 3, nothing written through it)");
+        snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s.elsewhere'", P("/etc/arca"), P("/etc/arca")); CHECK(system(cmd) == 0, "fixture: cleared");
+        mkdir(P("/etc/arca"), 0755); put("/etc/arca/system.conf", keep, 0644); put("/etc/arca/admin-mode", "", 0644);
+    }
     CHECK(call(NULL, NULL, 0, "led 40") == 0 && strcmp(get("/sys/class/leds/red_led/brightness"), "40") == 0, "led writes both nodes");
     /* users-passwd */
     char *before = strdup(get("/etc/shadow"));

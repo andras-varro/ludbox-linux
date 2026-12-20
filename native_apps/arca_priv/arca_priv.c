@@ -236,9 +236,22 @@ static int read_stdin(char *buf, size_t cap, size_t *len) {
     return 0;
 }
 
+/* A unit whose image carries no /etc/arca (it holds system.conf, admin-mode and first-boot-done) would fail every write below
+ * with exit 3.  Makes it, 0755 and owned by the caller (root), when it is missing; an existing real directory is left alone and
+ * a symlink or file in its place is refused, so nothing is ever written through a link. */
+static int ensure_etc_arca(void) {
+    const char *d = rp("/etc/arca");
+    struct stat st;
+    if (lstat(d, &st) == 0) return S_ISDIR(st.st_mode) ? 0 : -1;
+    if (errno != ENOENT) return -1;
+    if (mkdir(d, 0755) != 0 && errno != EEXIST) return -1;
+    return chmod(d, 0755);
+}
+
 static int setting_set(const char *key, const char *value) {
     static char cur[65536], nw[65536 + 256];
     const char *path = rp("/etc/arca/system.conf");
+    if (ensure_etc_arca() != 0) return 3;
     int n = read_all(path, cur, sizeof cur);
     if (n < 0) { cur[0] = '\0'; n = 0; }
     size_t kl = strlen(key), o = 0;
@@ -350,6 +363,7 @@ static int auth_not_needed(void) {
 }
 
 static void first_boot_mark(void) {
+    if (ensure_etc_arca() != 0) return;
     int fd = open(rp("/etc/arca/first-boot-done"), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd >= 0) close(fd);
 }
@@ -974,7 +988,7 @@ int main(int argc, char *argv[]) {
         const char *f = rp("/etc/arca/admin-mode");
         if (strcmp(plan.a[0], "on") == 0) {
             int fb_choice = first_boot_state();
-            int fd = open(f, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+            int fd = ensure_etc_arca() == 0 ? open(f, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644) : -1;
             rc = fd < 0 ? 3 : 0;
             if (fd >= 0) close(fd);
             if (rc == 0 && fb_choice) first_boot_mark();
