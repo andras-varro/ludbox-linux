@@ -704,7 +704,7 @@ static int boot_target_set(const char *stem) {
 /* Points the boot loop back at the launcher: the same fixed file and write as boot_target_set, with a fixed
  * content, so it is open to the default user (a remote session that ends cannot choose anything). */
 static int boot_target_launcher(void) {
-    static const char t[] = "/opt/games/app_launcher\n";
+    static const char t[] = "/opt/arca/app_launcher\n";
     return safe_write_file(rp("/opt/arca/default-app"), t, sizeof t - 1, 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
 }
 
