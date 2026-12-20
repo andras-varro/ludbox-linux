@@ -98,6 +98,22 @@ USR=nosuchuser_x bo "$TMP/b/home" data/windows "$TMP/b/R/d4" 2>/dev/null; echo $
 check "C bind_owned: a directory of another owner is refused" test "$(cat "$TMP/b/rc")" != 0 -a ! -s "$TMP/b/log"
 MODE=swap bo "$TMP/b/home" data/windows "$TMP/b/R/d5" 2>/dev/null; echo $? > "$TMP/b/rc"
 check "C bind_owned: a swap after the check is unmounted and refused" test "$(cat "$TMP/b/rc")" != 0 -a "$(grep -c "^umount $TMP/b/R/d5" "$TMP/b/log")" = 1
+# D screen_ok: the size the wine account wrote reaches root's fbset
+awk '/^screen_ok\(\) \{/,/^}/' "$WS" > "$TMP/scr.sh"
+sok() { ( . "$TMP/scr.sh"; screen_ok "$1" ); }
+check "D screen_ok exists in win.sh" test -s "$TMP/scr.sh"
+check "D 800x480 is accepted" sok 800x480
+check "D 4096x4096 is the upper bound, accepted" sok 4096x4096
+control "D 99999x99999 is refused" sok 99999x99999
+control "D 4097x480 is refused" sok 4097x480
+control "D 0x480 is refused" sok 0x480
+control "D a second line is refused" sok "$(printf '800x480\nfoo')"
+control "D a second matching line is refused" sok "$(printf '800x480\n1x1')"
+control "D a trailing word is refused" sok "800x480 x"
+control "D an empty value is refused" sok ""
+control "D 800x is refused" sok 800x
+control "D 8x4x2 is refused" sok 8x4x2
+check "D control: a good value after a bad one still passes (the function keeps no state)" sok 640x480
 echo ""
 echo "win_read_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

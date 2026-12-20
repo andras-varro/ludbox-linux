@@ -48,10 +48,16 @@ WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
 # wine home holds the bottles, the tiles folder (the Control Panel writes it too) and the prefix link.
 mkdir -p "$ARCA_HOME/data/windows" "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/bottles/Default/added" \
     "$WINE_HOME/bottles/Default/desktop-held" "$WINE_HOME/apps"
-chown "$ARCA_USER:$ARCA_MEDIA_GROUP" "$ARCA_HOME/data" "$ARCA_HOME/data/windows"
+# These homes belong to accounts that run programs, so one of them may have turned a path below into a link;
+# root would then change the owner or mode of the link's target.  Refuse instead, and never follow a link
+# operand (-h) or one met inside a tree (-R, -h).
+for p in "$ARCA_HOME/data" "$ARCA_HOME/data/windows" "$WINE_HOME" "$WINE_HOME/apps" "$WINE_HOME/prefix-template"; do
+    if [ -L "$p" ]; then echo "refusing: $p is a symbolic link" >&2; exit 1; fi
+done
+chown -h "$ARCA_USER:$ARCA_MEDIA_GROUP" "$ARCA_HOME/data" "$ARCA_HOME/data/windows"
 chmod 2775 "$ARCA_HOME/data/windows"
-chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME"
-chown "$ARCA_WINE_USER:$ARCA_MEDIA_GROUP" "$WINE_HOME/apps"
+chown -hR "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME"
+chown -h "$ARCA_WINE_USER:$ARCA_MEDIA_GROUP" "$WINE_HOME/apps"
 chmod 2775 "$WINE_HOME/apps"
 ln -sfn "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/.wine"
 ln -sfn "$WINE_HOME/bottles/Default/added" "$WINE_HOME/added"
@@ -70,7 +76,7 @@ done
 "$WINLAB/run.sh" "wineserver -w"
 # The template new bottles are copied from (the wine account has no Wine outside the chroot).
 cp -a "$WINE_HOME/bottles/Default/prefix" "$WINE_HOME/prefix-template"
-chown -R "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME/prefix-template"
+chown -hR "$ARCA_WINE_USER:$ARCA_WINE_USER" "$WINE_HOME/prefix-template"
 "$WINLAB/run.sh" winentries
 cp "$R/ludbox/windows_games.ppm" /opt/arca/icons/windows_games.ppm
 chmod 644 /opt/arca/icons/windows_games.ppm

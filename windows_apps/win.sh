@@ -18,6 +18,14 @@ WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
 # (a size that matches NxN), never sourced or run.
 APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
+# The tile's screen size reaches fbset as root, and the wine account writes it: exactly "<w>x<h>", digits only,
+# one line (a second line or a trailing word fails), each side 1 to 4 digits and 1 to 4096.
+screen_ok() {
+    case $1 in ''|*[!0-9x]*|*x*x*|x*|*x) return 1 ;; esac
+    _w=${1%x*}
+    _h=${1#*x}
+    [ "${#_w}" -le 4 ] && [ "${#_h}" -le 4 ] && [ "$_w" -ge 1 ] && [ "$_w" -le 4096 ] && [ "$_h" -ge 1 ] && [ "$_h" -le 4096 ]
+}
 screen=
 pad=
 padcopy=
@@ -49,10 +57,10 @@ play)
     fi
     discs=$(wine_read "$APPS/$2.cd" 8192 2>/dev/null) || discs=
     screen=$(wine_read "$APPS/$2.size" 32 2>/dev/null) || screen=
-    if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
+    if ! screen_ok "$screen"; then
         screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
     fi
-    if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
+    if ! screen_ok "$screen"; then
         screen=$PROBE_SCREEN
     fi
     ;;
