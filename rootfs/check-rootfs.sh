@@ -234,6 +234,15 @@ for mp in home/root/data home/root/log opt/games opt/arca media; do
 done
 entry home/root/.ssh | grep -q '^drwx------'
 check "/home/root/.ssh exists with mode 0700" $?
+# the shared retro folder: root's cores and systems, the user's group and setgid on system and games
+for d in cores systems; do
+    entry "opt/arca/retro/$d" | grep -q '^drwxr-xr-x'
+    check "/opt/arca/retro/$d exists with mode 0755" $?
+done
+for d in system games; do
+    entry "opt/arca/retro/$d" | grep -q '^drwxrwsr-x'
+    check "/opt/arca/retro/$d exists with mode 2775 (setgid)" $?
+done
 
 n=$(awk '{ name = $0; sub(/^[^ ]+ +[^ ]+ +[0-9]+ +[^ ]+ +[^ ]+ +/, "", name);
            if (index(name, "./usr/share/zoneinfo/") == 1) c++ } END { print c + 0 }' "$LIST")

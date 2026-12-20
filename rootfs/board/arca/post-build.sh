@@ -150,6 +150,19 @@ install -D -m 0644 "$REPO_ROOT/lib/arca-board.sh" "$TARGET/usr/lib/arca/arca-boa
 # The default user's name, for every shell script that needs it (device-files/arca-user.sh).
 install -D -m 0644 "$REPO_ROOT/device-files/arca-user.sh" "$TARGET/usr/lib/arca/user.sh"
 
+# The shared retro folder (device-files/arca-perms makes the same at first boot and re-asserts it on a unit
+# that was provisioned): cores and systems are root's, system (BIOS) and games are the default user's group
+# and setgid, so the user's own files in them inherit the group. The group is the default user's own, from
+# the users table (the account does not exist yet: Buildroot runs mkusers later). This hook runs unprivileged,
+# so chgrp can fail here; the modes and the setgid bit are what the image carries, arca-perms sets the group.
+RETRO="$TARGET/opt/arca/retro"
+mkdir -p "$RETRO/cores" "$RETRO/systems" "$RETRO/system" "$RETRO/games"
+chmod 0755 "$RETRO" "$RETRO/cores" "$RETRO/systems"
+chmod 2775 "$RETRO/system" "$RETRO/games"
+RETRO_GID=$(awk -v u="$(ARCA_ROOT=/nonexistent; . "$REPO_ROOT/device-files/arca-user.sh"; echo "$ARCA_USER")" '$1 == u { print $4; exit }' "$(dirname "$0")/users.table")
+[ -n "$RETRO_GID" ] || { echo "post-build: the default user is not in users.table" >&2; exit 1; }
+chgrp "$RETRO_GID" "$RETRO/system" "$RETRO/games" 2> /dev/null || echo "post-build: chgrp $RETRO_GID not permitted here, arca-perms sets the group at first boot"
+
 # Root: home on the card's tree, bash as the login shell (the skeleton gives BusyBox
 # ash via /bin/sh), password locked (key-only login).
 sed -i 's|^root:\([^:]*\):0:0:root:[^:]*:[^:]*$|root:\1:0:0:root:/home/root:/bin/bash|' "$TARGET/etc/passwd"
