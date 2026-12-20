@@ -561,6 +561,8 @@ int main(void) {
     symlink("/etc/passwd", P("/usr/share/zoneinfo/Evil")); CHECK(call(NULL, NULL, 0, "timezone-set Evil") == 1, "zone symlink leaving the zoneinfo tree refused");
     put("/sys/bus/platform/drivers/musb-hdrc/unbind", "", 0644); put("/sys/bus/platform/drivers/musb-hdrc/bind", "", 0644);
     CHECK(call(NULL, NULL, 0, "usb-rebind") == 0 && strcmp(get("/sys/bus/platform/drivers/musb-hdrc/bind"), "musb-hdrc.0.auto") == 0, "usb-rebind writes the device name");
+    { struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); int rc = call(NULL, NULL, 0, "usb-rebind"); clock_gettime(CLOCK_MONOTONIC, &t1);
+      CHECK(rc == 0 && (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 >= 1900, "usb-rebind waits about 2 s between the unbind and the bind"); }
     put("/opt/arca/apps/games.app", "name=Games\nexec=/opt/games/app_launcher\n", 0644); put("/opt/arca/apps/evil.app", "exec=/etc/x\n", 0644);
     CHECK(call(NULL, NULL, 0, "boot-target-set games") == 0 && strcmp(get("/opt/arca/default-app"), "/opt/games/app_launcher\n") == 0, "boot-target-set writes the manifest's exec path");
     CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-set nothere") == 1, "boot target outside /opt or without a manifest refused");

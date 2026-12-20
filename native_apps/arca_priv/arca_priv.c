@@ -636,7 +636,7 @@ static int usb_rebind(void) {
         int fd = open(rp(nodes[i]), O_WRONLY | O_CLOEXEC);
         if (fd >= 0) { if (write(fd, "musb-hdrc.0.auto", 16) < 0) { /* unbound already: not an error */ } close(fd); }
         else if (i == 1) return 3;
-        if (i == 0) { struct timespec ts = { 0, 300000000L }; nanosleep(&ts, NULL); }
+        if (i == 0) sleep(2);   /* VBUS decays while the driver is unbound: the settle belongs between the two writes */
     }
     return 0;
 }
