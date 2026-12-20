@@ -194,6 +194,9 @@ static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
  * wine-launch <stem> and whose exec= merely names the helper, or one whose exec= is a fixed root-owned wrapper.  The two
  * values are variables only so a host test can point them at files that exist there. */
 static const char *tile_set_folder_wrappers[] = { "/opt/arca/wine-add.sh", NULL };
+/* The one settings= a folder tile may keep: winentries.sh writes it, and GAME SETTINGS execs a settings= command as the
+ * default user, so any other value in another account's manifest would be a program that account chose. */
+static const char *tile_set_folder_settings = "/opt/games/control_panel --game-settings";
 
 static inline bool tile_set_folder_ok(const AppManifest *m, const char *stem) {
     if (m->privileged) return stem && stem[0] && strcmp(m->exec_path, tile_set_folder_helper) == 0;
@@ -220,6 +223,7 @@ static inline int tile_set_scan_folder(TileSet *s, const char *dir, bool has_tou
     for (int i = first; i < s->n; i++) {
         if (!tile_set_folder_ok(&s->t[i].m, s->t[i].stem)) { bad++; continue; }
         if (s->t[i].m.icon_path[0] && !tile_set_icon_in_dir(s->t[i].m.icon_path, dir)) s->t[i].m.icon_path[0] = '\0';
+        if (strcmp(s->t[i].m.settings, tile_set_folder_settings) != 0) s->t[i].m.settings[0] = '\0';
         if (out != i) s->t[out] = s->t[i];
         out++;
     }

@@ -340,17 +340,22 @@ int main(void) {
         put(p, "name=Evil3\nexec=/bin/sh\n");
         snprintf(p, sizeof p, "%s/w-icon.app", fd);
         put(p, "name=Icon\nexec=/bin/sh\nprivileged=yes\nicon=/etc/passwd\n");
+        snprintf(p, sizeof p, "%s/w-set1.app", fd);        /* a foreign settings= would be exec'd as the default user by GAME SETTINGS */
+        put(p, "name=Set1\nexec=/bin/sh\nprivileged=yes\nsettings=/home/x/p.sh\n");
+        snprintf(p, sizeof p, "%s/w-set2.app", fd);        /* the one value winentries.sh writes is kept */
+        put(p, "name=Set2\nexec=/bin/sh\nprivileged=yes\nsettings=/opt/games/control_panel --game-settings\n");
         snprintf(p, sizeof p, "%s/w-icon2.app", fd);
         snprintf(t, sizeof t, "name=Icon2\nexec=/bin/sh\nprivileged=yes\nicon=%s/../x.ppm\n", fd);
         put(p, t);
         TileSet s;
         int refused = -1;
         tile_set_init(&s, list);
-        CHECK(tile_set_scan_folder(&s, fd, true, &refused) == 4 && refused == 3);
+        CHECK(tile_set_scan_folder(&s, fd, true, &refused) == 6 && refused == 3);
         CHECK(tile_set_find(&s, "w-good") >= 0 && tile_set_find(&s, "add") >= 0 && tile_set_find(&s, "w-icon") >= 0);
         CHECK(tile_set_find(&s, "w-evil1") < 0 && tile_set_find(&s, "w-evil2") < 0 && tile_set_find(&s, "w-evil3") < 0);
         CHECK(s.t[tile_set_find(&s, "w-good")].m.icon_path[0] != '\0');
         CHECK(s.t[tile_set_find(&s, "w-icon")].m.icon_path[0] == '\0' && s.t[tile_set_find(&s, "w-icon2")].m.icon_path[0] == '\0');
+        CHECK(s.t[tile_set_find(&s, "w-set1")].m.settings[0] == '\0' && strcmp(s.t[tile_set_find(&s, "w-set2")].m.settings, "/opt/games/control_panel --game-settings") == 0);
         tile_set_free(&s);
         CHECK(tile_set_icon_in_dir("/a/b/c.ppm", "/a/b") && tile_set_icon_in_dir("/a/b/c.ppm", "/a/b/"));
         CHECK(!tile_set_icon_in_dir("/a/bc/c.ppm", "/a/b") && !tile_set_icon_in_dir("/a/b/../c.ppm", "/a/b") &&
