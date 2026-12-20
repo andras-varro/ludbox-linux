@@ -126,6 +126,62 @@ control "E control: a decoy that skips the folders makes none" test -d "$EN/r/ho
 EA="$TMP/ea"; mkfix "$EA"; run "$EA" "$PERMS"
 check "E no wine account: no windows folder, no apps folder" test ! -e "$A/r/home/arca/data/windows" -a ! -e "$EA/r/home/wine"
 
+# F the one-time move of root-era user data (/home/root/data/*) to the user's data directory: everything the
+# user's apps read moves; root's own state (ssh, update, clock) and the log mount point never do
+RD=home/root/data
+mkfix_root() { # <dir>
+    mkfix "$1"
+    mkdir -p "$1/r/$RD/retro/systems" "$1/r/$RD/ssh" "$1/r/$RD/update" "$1/r/home/root/log" "$1/r/$RD/photos"
+    echo sys > "$1/r/$RD/retro/systems/c64.sys"; echo k > "$1/r/$RD/ssh/key"; echo u > "$1/r/$RD/update/w"
+    echo 12 > "$1/r/$RD/clock"; echo L > "$1/r/home/root/log/respawn.log"; echo p > "$1/r/$RD/photos/a.jpg"
+    echo "title=x" > "$1/r/$RD/customization.conf"; echo hid > "$1/r/$RD/.hidden"
+}
+FM=etc/arca/root-data-moved
+F="$TMP/f"; mkfix_root "$F"; run "$F" "$PERMS"
+f_moved() { [ "$(cat "$F/r/home/arca/data/retro/systems/c64.sys")" = sys ] && [ -f "$F/r/home/arca/data/photos/a.jpg" ] && [ -f "$F/r/home/arca/data/customization.conf" ] && [ -f "$F/r/home/arca/data/.hidden" ] && [ ! -e "$F/r/$RD/retro" ] && [ ! -e "$F/r/$RD/photos" ]; }
+f_system() { [ -f "$F/r/$RD/ssh/key" ] && [ -f "$F/r/$RD/update/w" ] && [ -f "$F/r/$RD/clock" ] && [ ! -e "$F/r/home/arca/data/ssh" ] && [ ! -e "$F/r/home/arca/data/update" ] && [ ! -e "$F/r/home/arca/data/clock" ]; }
+f_log() { [ "$(cat "$F/r/home/root/log/respawn.log")" = L ] && [ ! -e "$F/r/home/arca/data/respawn.log" ]; }
+f_chown() { grep -q '^chown -R -h arca:arca .*/home/arca/data/retro$' "$F/calls" && grep -q '^chown -R -h arca:arca .*/home/arca/data/photos$' "$F/calls"; }
+f_logline() { grep -q 'moved .*retro' "$F/out" && [ "$(grep -c '^arca-perms: moved' "$F/out")" = 4 ]; }
+check "F root-era data moved to the user's data directory (hidden files too)" f_moved
+check "F root's own state (ssh, update, clock) stays" f_system
+check "F the log mount point is untouched" f_log
+check "F what moved is chowned to the user, links not followed (-R -h)" f_chown
+check "F one log line per moved item" f_logline
+check "F the marker is written" test -f "$F/r/$FM"
+FS1=$(snap "$F"); : > "$F/calls"; run "$F" "$PERMS"
+check "F a second run is a no-op (tree unchanged, no chown, no log line)" test "$(snap "$F")" = "$FS1" -a "$(grep -c '^chown -R' "$F/calls")" = 0 -a "$(grep -c 'moved' "$F/out")" = 0
+sed 's|^root_data_move$||' "$PERMS" > "$TMP/d-nomove.sh"
+FN="$TMP/fn"; mkfix_root "$FN"; run "$FN" "$TMP/d-nomove.sh"
+control "F control: a decoy without the move leaves retro behind" test ! -e "$FN/r/$RD/retro"
+# shellcheck disable=SC2016  # sed script text
+sed 's|\[ -e "\$MARK" \] && return 0||' "$PERMS" > "$TMP/d-nomark.sh"
+FR="$TMP/fr"; mkfix_root "$FR"; run "$FR" "$TMP/d-nomark.sh"; mkdir -p "$FR/r/$RD/retro"; echo again > "$FR/r/$RD/retro/new"; run "$FR" "$TMP/d-nomark.sh"
+control "F control: a decoy without the marker moves again on a second run" test -e "$FR/r/$RD/retro/new"
+
+# a name already in the destination is never overwritten: the old one is kept beside it
+G="$TMP/g"; mkfix_root "$G"; mkdir -p "$G/r/home/arca/data/retro"; echo mine > "$G/r/home/arca/data/customization.conf"
+run "$G" "$PERMS"
+g_clash() { [ "$(cat "$G/r/home/arca/data/customization.conf")" = mine ] && [ "$(cat "$G/r/home/arca/data/customization.conf.root-era")" = "title=x" ] && [ "$(cat "$G/r/home/arca/data/retro.root-era/systems/c64.sys")" = sys ] && [ -f "$G/r/home/arca/data/photos/a.jpg" ]; }
+check "F a name already in the destination is kept, the old one moved aside as .root-era" g_clash
+# shellcheck disable=SC2016  # sed script text
+sed -e 's|^ *\[ -e "\$d" \] && d=.*||' -e 's|^ *if \[ -e "\$d" \] \|\| \[ -L "\$d" \]; then|            if false; then|' "$PERMS" > "$TMP/d-clobber.sh"
+GC="$TMP/gc"; mkfix_root "$GC"; mkdir -p "$GC/r/home/arca/data"; echo mine > "$GC/r/home/arca/data/customization.conf"; run "$GC" "$TMP/d-clobber.sh"
+control "F control: a decoy that ignores the clash overwrites the user's file" test "$(cat "$GC/r/home/arca/data/customization.conf")" = mine
+
+# a symlink at the top level is refused, not followed
+H="$TMP/h"; mkfix_root "$H"; mkdir -p "$H/r/elsewhere"; echo e > "$H/r/elsewhere/x"; ln -s ../../../elsewhere "$H/r/$RD/lnk"
+run "$H" "$PERMS"
+h_link() { [ -L "$H/r/$RD/lnk" ] && [ ! -e "$H/r/home/arca/data/lnk" ] && ! grep -q 'elsewhere' "$H/calls" && grep -q 'refused.*lnk' "$H/out"; }
+check "F a symlink source is refused (left in place, logged, not chowned)" h_link
+sed 's|\[ -L "\$s" \] \&\& {|false \&\& {|' "$PERMS" > "$TMP/d-link.sh"
+HC="$TMP/hc"; mkfix_root "$HC"; mkdir -p "$HC/r/elsewhere"; ln -s ../../../elsewhere "$HC/r/$RD/lnk"; run "$HC" "$TMP/d-link.sh"
+control "F control: a decoy that follows links moves the link" test -L "$HC/r/$RD/lnk"
+
+# nothing to move (a fresh unit): silent, marker written
+K="$TMP/k"; mkfix "$K"; run "$K" "$PERMS"
+check "F fresh unit: no output, marker written" test ! -s "$K/out" -a -f "$K/r/$FM"
+
 echo ""
 echo "arca_perms_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

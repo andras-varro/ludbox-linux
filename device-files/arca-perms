@@ -3,8 +3,10 @@
 # are made by the image (the Buildroot users table), so nothing here creates an account. What an
 # image cannot hold is run-time state, and that is all this does, once per boot:
 #   - $ARCA_HOME/{data,log,.config/arca}, created as the user (via su, so the kernel enforces what
-#     it may touch) when absent. Root never creates, chowns or lists anything below the user's home;
-#     there is no loop over user directories and no migration of older layouts;
+#     it may touch) when absent. Root never creates, chowns or lists anything below the user's home
+#     except the one-time move below; there is no loop over user directories;
+#   - once, at the first boot after an update from the root era: /home/root/data/* moves into $ARCA_HOME/data
+#     (root_data_move below; marker /etc/arca/root-data-moved);
 #   - $ARCA_HOME/data/windows and $ARCA_WINE_HOME/apps (group media, 2775), made as their owners the same way;
 #   - /var/log/arca, root 0755: the only place root opens log files (respawn.log, priv.log);
 #   - the user's group on the LED, backlight and cpufreq governor files in sysfs, which the kernel
@@ -51,6 +53,50 @@ if grep -q "^$MEDIA:" "$R/etc/group" 2> /dev/null && [ -n "${ARCA_WINE_HOME:-}" 
     shared_dir "$ARCA_USER" "$ARCA_HOME/data/windows"
     shared_dir "$ARCA_WINE_USER" "$ARCA_WINE_HOME/apps"
 fi
+
+# One-time move of root-era user data. A unit updated from the root era keeps what the apps wrote in
+# /home/root/data; the apps now read the user's data directory, so the contents move there once (a rename:
+# both are on the root partition) and are handed to the user. Never moved: root's own state (ssh host
+# keys, the updater's work dir, the saved clock) and log, the mount point of the log partition. A name the
+# user's directory already has is kept and the root-era one lands beside it as <name>.root-era; a symlink
+# at the top level is refused, not followed. One log line per item. The marker is written only when every
+# item was dealt with, so a failed move is retried at the next boot and an old tree is never searched again.
+MARK="$R/etc/arca/root-data-moved"
+root_data_move() {
+    [ -e "$MARK" ] && return 0
+    [ "$ARCA_HOME" = /home/root ] && return 0
+    src="$R/home/root/data"
+    dst="$R$ARCA_HOME/data"
+    [ -d "$dst" ] || return 0
+    ok=1
+    if [ -d "$src" ] && [ ! -L "$src" ]; then
+        for s in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+            [ -e "$s" ] || [ -L "$s" ] || continue
+            name=${s##*/}
+            case "$name" in ssh | update | clock | log) continue ;; esac
+            [ -L "$s" ] && {
+                echo "arca-perms: refused /home/root/data/$name (a symlink)"
+                continue
+            }
+            d="$dst/$name"
+            [ -e "$d" ] && d="$dst/$name.root-era"
+            if [ -e "$d" ] || [ -L "$d" ]; then
+                echo "arca-perms: kept /home/root/data/$name (the user already has $name and $name.root-era)"
+                continue
+            fi
+            if mv "$s" "$d"; then
+                "$CHOWN" -R -h "$ARCA_USER${GROUP:+:$GROUP}" "$d"
+                echo "arca-perms: moved /home/root/data/$name -> $ARCA_HOME/data/${d##*/}"
+            else
+                echo "arca-perms: could not move /home/root/data/$name" >&2
+                ok=0
+            fi
+        done
+    fi
+    [ "$ok" = 1 ] || return 0
+    mkdir -p "$R/etc/arca" && : > "$MARK"
+}
+root_data_move
 
 # root-owned log directory; chmod and chown on the path only when it is a real directory
 if [ ! -L "$R/var/log/arca" ]; then
