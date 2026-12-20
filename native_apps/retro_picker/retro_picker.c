@@ -16,15 +16,17 @@
  * drop-down only while it shows a game: an empty view is left out, not greyed.
  *
  * Systems are DATA, not code: one INI-like file per system in
- * <data>/systems/<id>.sys (default data dir /home/root/data/retro):
+ * <shared>/systems/<id>.sys, then <data>/systems/<id>.sys (shared: /opt/arca/retro, every user's; data: the
+ * user's ~/data/retro; the shared file wins on the same id):
  *
  *     name=Commodore 64            display name
- *     core=vice_x64_libretro.so    bare file name -> <data>/cores/<name>; a path with '/' is used as is
+ *     core=vice_x64_libretro.so    bare file name -> <shared>/cores/<name>, else <data>/cores/<name>; a path with '/' is used as is
  *     core.rpi4=x_libretro.so      optional; replaces core= on that board (board_name(board_profile()))
  *     exts=m3u,d64,t64,prg,crt,zip content extensions, comma separated, case-insensitive, no dot
  *                                  (a .m3u playlist is one game; the files it lists are hidden from the list)
  *     opts=key=value,key=value     optional core options, passed to retro as RETRO_OPTS
- *     roms=/some/dir               optional; default <data>/roms/<id>
+ *     roms=/some/dir               optional; default <data>/roms/<id> (the user's own games; <shared>/games/<id> is
+ *                                  always listed too)
  *                                  (a subfolder there is one game, named by the folder)
  *     video=sw|overlay             optional; passed as retro -v
  *     nogame=BASIC                 optional; a first list entry with this label that starts
@@ -56,6 +58,7 @@
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
 #include "../common/common.h"
+#include "../common/arca_user.h"
 #include "../common/gamepad.h"
 #include "../common/pointer.h"
 #include "../common/shortcut.h"
@@ -83,14 +86,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define DEFAULT_DATA "/home/root/data/retro"
+#define DEFAULT_DATA_SUB "retro"   /* under the user's data directory (common/arca_user.h) */
 #define DEFAULT_BIN  "/opt/games/retro"
+#define DEFAULT_SHARED "/opt/arca/retro"
 #define MAX_SYSTEMS  32
 #define RETURN_COOLDOWN_MS 500
 #define LONG_PRESS_MS 600       /* a row held this long toggles its favourite */
 
 typedef struct {
-    char id[32], name[48], core[256], corepath[464], exts[96], opts[256], roms[256], video[16];   /* corepath: g_data + "/cores/" + core */
+    char id[32], name[48], core[256], corepath[464], exts[96], opts[256], roms[256], roms2[256], video[16];   /* corepath: a shared or the user's cores dir + core; roms2: the shared games dir */
     char nogame[48];
     enum { REQ_NONE, REQ_GLES3, REQ_UNKNOWN } requires;
 
@@ -114,7 +118,8 @@ static View    g_views[MAX_SYSTEMS + 3];
 static int     g_nviews;
 static int     g_view;                 /* index into g_views */
 static RlList  g_fav, g_recent;
-static char    g_data[200] = DEFAULT_DATA;
+static char    g_data[200];   /* set in main: ~/data/retro unless RETRO_DATA */
+static char    g_shared[200] = DEFAULT_SHARED;   /* the folder every user shares (cores, systems, BIOS, games); RETRO_SHARED overrides */
 static char    g_bin[200]  = DEFAULT_BIN;
 static char    g_msg[80];
 static uint32_t g_msg_ms;
@@ -184,7 +189,12 @@ static int parse_sys(const char *path, const char *id, System *s)
     if (!s->name[0]) copy_str(s->name, sizeof s->name, id);
     if (!s->roms[0] && snprintf(s->roms, sizeof s->roms, "%s/roms/%s", g_data, id) >= (int)sizeof s->roms) path_bad = 1;
     if (strchr(s->core, '/')) { if (set_path(s->corepath, sizeof s->corepath, s->core) < 0) path_bad = 1; }
-    else if (snprintf(s->corepath, sizeof s->corepath, "%s/cores/%s", g_data, s->core) >= (int)sizeof s->corepath) path_bad = 1;
+    else {                                                   /* a bare name: the shared cores dir, else the user's own */
+        if (snprintf(s->corepath, sizeof s->corepath, "%s/cores/%s", g_shared, s->core) >= (int)sizeof s->corepath) path_bad = 1;
+        else if (access(s->corepath, R_OK) != 0 &&
+                 snprintf(s->corepath, sizeof s->corepath, "%s/cores/%s", g_data, s->core) >= (int)sizeof s->corepath) path_bad = 1;
+    }
+    if (snprintf(s->roms2, sizeof s->roms2, "%s/games/%s", g_shared, id) >= (int)sizeof s->roms2) path_bad = 1;
     if (path_bad) {                                          /* a path that does not fit is refused, never used cut */
         fprintf(stderr, "retro_picker: %s: roms or core path too long, system skipped\n", path);
         return -1;
@@ -376,26 +386,23 @@ static int m3u_listed(const M3uIndex *x, const char *name)
     return 0;
 }
 
-/* Scan s->roms (system index sidx): each matching file, and each subfolder holding
- * one (titled by the folder, see pick_in_folder), sorted by title; returns the count and,
- * when out is not NULL, a malloc'd array in *out (the caller frees it). */
-static int scan_games(const System *s, int sidx, Game **out)
+/* Scan one games dir for system sidx: each matching file, and each subfolder holding
+ * one (titled by the folder, see pick_in_folder), appended to *parr (*pn used, *pcap allocated). */
+static void scan_dir(const System *s, const char *root, int sidx, Game **parr, int *pn, int *pcap)
 {
-    DIR *d = opendir(s->roms);
-    if (!d) return 0;
-    int cap = 0, n = 0;
-    Game *arr = NULL;
+    DIR *d = root[0] ? opendir(root) : NULL;
+    if (!d) return;
     M3uIndex m3u = {0};
     int use_m3u = ext_rank(s->exts, "x.m3u");
     if (use_m3u) {
-        m3u_load(&m3u, s->roms);
+        m3u_load(&m3u, root);
     }
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
         char full[600];
         struct stat st;
-        snprintf(full, sizeof full, "%s/%s", s->roms, e->d_name);
+        snprintf(full, sizeof full, "%s/%s", root, e->d_name);
         if (stat(full, &st) != 0) continue;
         int folder = S_ISDIR(st.st_mode);
         if (folder) {
@@ -406,21 +413,34 @@ static int scan_games(const System *s, int sidx, Game **out)
                    (use_m3u && m3u_listed(&m3u, e->d_name))) {
             continue;
         }
-        if (n == cap) {
-            cap = cap ? cap * 2 : 32;
-            Game *na = realloc(arr, (size_t)cap * sizeof *arr);
+        if (*pn == *pcap) {
+            int nc = *pcap ? *pcap * 2 : 32;
+            Game *na = realloc(*parr, (size_t)nc * sizeof **parr);
             if (!na) break;
-            arr = na;
+            *parr = na;
+            *pcap = nc;
         }
-        arr[n].sys = sidx;
-        copy_str(arr[n].file, sizeof arr[n].file, full);
-        copy_str(arr[n].title, sizeof arr[n].title, e->d_name);
-        char *dot = strrchr(arr[n].title, '.');
+        Game *g = &(*parr)[*pn];
+        g->sys = sidx;
+        copy_str(g->file, sizeof g->file, full);
+        copy_str(g->title, sizeof g->title, e->d_name);
+        char *dot = strrchr(g->title, '.');
         if (dot && !folder) *dot = 0;
-        n++;
+        (*pn)++;
     }
     m3u_free(&m3u);
     closedir(d);
+}
+
+/* Scan the system's two games dirs, the shared one (s->roms2) and the user's own (s->roms),
+ * sorted by title; returns the count and, when out is not NULL, a malloc'd array in *out
+ * (the caller frees it). */
+static int scan_games(const System *s, int sidx, Game **out)
+{
+    int cap = 0, n = 0;
+    Game *arr = NULL;
+    scan_dir(s, s->roms2, sidx, &arr, &n, &cap);
+    if (strcmp(s->roms, s->roms2) != 0) scan_dir(s, s->roms, sidx, &arr, &n, &cap);
     if (n > 1) qsort(arr, (size_t)n, sizeof *arr, cmp_game);
     if (!out) { free(arr); return n; }
     *out = arr;
@@ -455,11 +475,8 @@ static bool requirement_met(const System *s)
     }
 }
 
-static void load_systems(void)
+static void load_systems_from(const char *dir)
 {
-    char dir[260];
-    snprintf(dir, sizeof dir, "%s/systems", g_data);
-    g_nsys = 0;
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *e;
@@ -470,6 +487,9 @@ static void load_systems(void)
         if (n - 4 >= sizeof id) continue;
         memcpy(id, e->d_name, n - 4);
         id[n - 4] = 0;
+        int dup = 0;
+        for (int i = 0; i < g_nsys; i++) if (!strcmp(g_sys[i].id, id)) dup = 1;
+        if (dup) continue;                                    /* the shared definition, read first, wins */
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
         System s;
         if (parse_sys(path, id, &s) != 0) continue;
@@ -478,6 +498,16 @@ static void load_systems(void)
         g_sys[g_nsys++] = s;
     }
     closedir(d);
+}
+
+static void load_systems(void)
+{
+    char dir[260];
+    g_nsys = 0;
+    snprintf(dir, sizeof dir, "%s/systems", g_shared);
+    load_systems_from(dir);
+    snprintf(dir, sizeof dir, "%s/systems", g_data);
+    load_systems_from(dir);
     qsort(g_sys, (size_t)g_nsys, sizeof g_sys[0], cmp_sys);
 }
 
@@ -521,7 +551,7 @@ static int entry_game(const RlEntry *e, Game *out)
     char *slash = strrchr(dir, '/');
     const char *base = slash ? slash + 1 : dir;
     if (slash) *slash = 0;
-    if (slash && strcmp(dir, g_sys[s].roms) != 0) {          /* a game folder: its name */
+    if (slash && strcmp(dir, g_sys[s].roms) != 0 && strcmp(dir, g_sys[s].roms2) != 0) {          /* a game folder: its name */
         char *up = strrchr(dir, '/');
         copy_str(out->title, sizeof out->title, up ? up + 1 : dir);
     } else {
@@ -987,7 +1017,7 @@ static void open_row_menu(int i)
 
 /* ADD TO HOME: a home-grid tile that starts this game (common/shortcut.h).  The icon is the system's
  * <SHORTCUT_ICON_DIR>/<system id>.ppm, else the Retro tile's own. */
-#define SHORTCUT_APPS_DIR  "/opt/arca/apps"
+#define SHORTCUT_APPS_DIR  arca_launcher_path("apps")   /* the user directory the launcher merges (tile_set_scan_merged) */
 #define SHORTCUT_ICON_DIR  "/opt/arca/icons/retro"
 #define SHORTCUT_ICON_FALL "/opt/arca/icons/retro_picker.ppm"
 static void add_to_home(void)
@@ -1079,12 +1109,17 @@ static void draw_screen(Dev *d, uint32_t now)
 
 int main(int argc, char **argv)
 {
+    snprintf(g_data, sizeof g_data, "%s", arca_data_path(DEFAULT_DATA_SUB));
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1) g_fb_dev = argv[1];
     if (argc > 2) g_touch_dev = argv[2];
     if (getenv("RETRO_DATA")) {
         if (strlen(getenv("RETRO_DATA")) < sizeof g_data) set_path(g_data, sizeof g_data, getenv("RETRO_DATA"));
         else fprintf(stderr, "retro_picker: RETRO_DATA too long, ignored\n");
+    }
+    if (getenv("RETRO_SHARED")) {
+        if (strlen(getenv("RETRO_SHARED")) < sizeof g_shared) set_path(g_shared, sizeof g_shared, getenv("RETRO_SHARED"));
+        else fprintf(stderr, "retro_picker: RETRO_SHARED too long, ignored\n");
     }
     if (getenv("RETRO_BIN")) {
         if (strlen(getenv("RETRO_BIN")) < sizeof g_bin) set_path(g_bin, sizeof g_bin, getenv("RETRO_BIN"));
@@ -1116,7 +1151,7 @@ int main(int argc, char **argv)
     tp_init(&g_pick, ps);
 
     load_systems();
-    printf("retro_picker: %d system(s) from %s/systems\n", g_nsys, g_data);
+    printf("retro_picker: %d system(s) from %s/systems and %s/systems\n", g_nsys, g_shared, g_data);
     char lp[260];
     list_path(lp, sizeof lp, "favourites");
     rl_load(&g_fav, lp);

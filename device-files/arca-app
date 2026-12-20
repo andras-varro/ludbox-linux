@@ -141,6 +141,8 @@ CHILD_PID=
 # FALLBACK so the device always comes back to something usable.  FALLBACK never
 # falls back to itself; a broken launcher settles into the capped retry below.
 FALLBACK=/opt/arca/app_launcher
+RESCUE=/opt/games/arca_rescue
+SU=su
 MAX_FAILURES=3
 FAST_EXIT_SECS=5
 MAX_BACKOFF_SECS=30
@@ -149,6 +151,21 @@ LOG_MAX_BYTES=262144
 FAIL_COUNT=0
 USE_FALLBACK=0
 PREV_CONFIGURED=
+
+# The unprivileged user: name and home come from /usr/lib/arca/user.sh (the one place that names
+# it); an image without that file falls back to the same default.  ARCA_HOME stays empty when the
+# user does not exist, which is the old model: the app then runs as root.
+load_user() {
+    ARCA_USER=; ARCA_HOME=
+    if [ -r /usr/lib/arca/user.sh ]; then
+        . /usr/lib/arca/user.sh
+    else
+        ARCA_USER=arca
+        ARCA_HOME=$(awk -F: -v u="$ARCA_USER" '$1 == u { print $6; exit }' /etc/passwd 2>/dev/null)
+    fi
+}
+# run_user <sh script> [arg0]: a short job as the user, so the kernel enforces what it may touch
+run_user() { $SU -s /bin/sh "$ARCA_USER" -c "$1" "${2:-x}"; }
 
 # Ensure log directory exists
 mkdir -p "$LOGDIR"
@@ -247,9 +264,28 @@ while true; do
 
     log "Starting $APP"
     START_TS=$(date +%s)
-    "$APP" >> "$APPLOG" 2>&1 &
+    # The app runs as the unprivileged user when the image has one (the loop stays root: it kills,
+    # heals the framebuffer and starts the rescue screen).  Two rules keep root away from anything
+    # the user can write: (1) the app's output is redirected INSIDE the dropped shell, as the user,
+    # so root never opens a path below the user's home; (2) the user's leftover processes are
+    # reaped before each start, so a daemon the previous launcher forked cannot outlive it.
+    # No user (a unit still on the old model) keeps today's behaviour: the app runs as root.
+    load_user
+    if [ -n "$ARCA_HOME" ]; then
+        RUN_AS=$ARCA_USER
+        run_user 'kill -9 -1' >/dev/null 2>&1
+        run_user 'mkdir -p "$0/log" && [ -d "$0/log" ]' "$ARCA_HOME" >/dev/null 2>&1
+        # The user cannot set the console to graphics mode itself (no controlling tty).
+        /opt/games/arca_priv console-graphics 2>/dev/null
+        # `su -c` keeps the supplementary groups and execs in place, so $! is the app.  The log is
+        # rotated by the same user-side shell (root must not rename files in the user's home).
+        $SU -s /bin/sh "$ARCA_USER" -c 'l=$1; [ "$(wc -c < "$l" 2>/dev/null || echo 0)" -gt '"$LOG_MAX_BYTES"' ] && mv -f "$l" "$l.1"; exec "$0" >>"$l" 2>&1' "$APP" "$ARCA_HOME/log/app.log" &
+    else
+        RUN_AS=root
+        "$APP" >> "$APPLOG" 2>&1 &
+    fi
     CHILD_PID=$!
-    log "$APP running as PID $CHILD_PID"
+    log "$APP running as PID $CHILD_PID (user $RUN_AS)"
 
     # Robust wait that also keeps the child's real exit status.  BusyBox ash
     # 'wait' can return early on a signal, so the kill -0 guard decides whether
@@ -280,7 +316,36 @@ while true; do
         DELAY=$((2 * FAIL_COUNT))
         [ "$DELAY" -gt "$MAX_BACKOFF_SECS" ] && DELAY=$MAX_BACKOFF_SECS
         log "  exited within ${FAST_EXIT_SECS}s — treating as a crash [failure $FAIL_COUNT/$MAX_FAILURES]"
-        if [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ]; then
+        if [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ] && [ "$RUN_AS" != root ] && [ -x "$RESCUE" ]; then
+            # A user program can only push the unit here, never to root: the rescue screen is a
+            # fixed root-owned binary, and what it offers is its own business.
+            log "*** apps keep failing as user $RUN_AS — starting the rescue screen $RESCUE ***"
+            "$RESCUE" >> "$LOGDIR/rescue.log" 2>&1 &
+            CHILD_PID=$!
+            # Robust wait, as for the app: BusyBox ash 'wait' can return early on a signal.
+            RES_CODE=0
+            while true; do
+                wait "$CHILD_PID"; RES_CODE=$?
+                kill -0 "$CHILD_PID" 2>/dev/null || break
+                sleep 1
+            done
+            # The rescue screen's exit code is its answer: 0 = the user chose to retry; 10, 11 and 12
+            # = it has issued a reboot, a power-off or an update rollback (the loop only waits for the
+            # system to go down); anything else (1, a signal) = the rescue screen itself failed.
+            case "$RES_CODE" in
+                0)
+                    log "rescue screen exited (code 0): retrying the normal start"
+                    FAIL_COUNT=0; DELAY=2 ;;
+                10|11|12)
+                    log "rescue screen exited (code $RES_CODE): reboot, power-off or rollback issued — waiting for the system to go down"
+                    while true; do sleep 1; done ;;
+                *)
+                    # keep FAIL_COUNT: the next crash goes straight back to the rescue screen
+                    log "rescue screen FAILED (code $RES_CODE) — backing off 10s before the next try"
+                    DELAY=10 ;;
+            esac
+        elif [ "$FAIL_COUNT" -ge "$MAX_FAILURES" ]; then
+            [ "$RUN_AS" != root ] && log "  no rescue screen at $RESCUE — falling back to the launcher as before"
             try_fallback && DELAY=2
         fi
     else

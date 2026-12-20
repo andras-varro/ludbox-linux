@@ -62,6 +62,8 @@
 #include <linux/input.h>
 #include <poll.h>
 #include "cp_page_name.h"
+#include "../common/priv_ui.h"
+#include "../common/priv_client.h"
 
 /* SCREEN_W / SCREEN_H removed — use screen_base_width / screen_base_height
    runtime globals (from framebuffer.h) or fb->width / fb->height instead. */
@@ -126,6 +128,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_input_page,
     &cp_network_page,
     &cp_ssh_page,
+    &cp_users_page,
     &cp_mirror_page,
     &cp_monitor_page,
     &cp_system_page,
@@ -596,7 +599,7 @@ static void home_menu_pick(Config *cfg, int choice) {
         set_view(g_state, home_pages[home_vis[menu_tile]]);
         break;
     case TILE_ACT_HIDE:
-        mkdir(CP_TILES_DIR, 0755);
+        arca_mkdirs(CP_TILES_DIR);
         if (tile_set_hide(&home_ts, tile_set_visible_at(&home_ts, menu_tile), true) != 0)
             fprintf(stderr, "control_panel: could not write %s\n", CP_TILES_LIST);
         home_recompose(g_state);
@@ -637,7 +640,7 @@ static bool home_open_menu(int v) {
 static void home_end_move(void) {
     move_tile = -1;
     if (g_state) g_state->page_dirty = true;   /* repaint: the move frame goes */
-    mkdir(CP_TILES_DIR, 0755);
+    arca_mkdirs(CP_TILES_DIR);
     if (tile_set_save_order(&home_ts) != 0) fprintf(stderr, "control_panel: could not write the order list\n");
 }
 
@@ -751,6 +754,29 @@ static GamepadManager g_pad;
 static InputState     g_pad_in;
 
 GamepadManager *cp_gamepad(void) { return &g_pad; }
+
+bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap) {
+    PrivState s = priv_call(g_fb, g_touch, &g_pad, argv, in, in_len, out, out_cap);
+    if (s != PRIV_OK && s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
+    return s == PRIV_OK;
+}
+
+/* Like cp_priv for a verb that streams through files: in_fd is its stdin and out_fd its stdout (-1 = none).
+ * Posts nothing: the caller decides what a refusal means (the backup page carries on without the system
+ * part).  Returns the state; priv_client_last_error() holds the helper's line. */
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd) {
+    return priv_call_fds(g_fb, g_touch, &g_pad, argv, in_fd, out_fd);
+}
+
+/* Saves the touch calibration (curve, bezel, reach) through the helper, which owns /etc and keeps the previous
+ * file as .bakN.  true = written. */
+bool cp_save_calibration(TouchInput *touch) {
+    char text[4096];
+    int len = touch_format_calibration(touch, text, sizeof text);
+    if (len < 0) return false;
+    const char *const argv[] = { "calib-save", NULL };
+    return cp_priv(argv, text, (size_t)len, NULL, 0);
+}
 static bool           focus_shown;       /* the ring is up */
 static int            focus_idx = -1;    /* into this frame's focusables */
 static UiRect         focus_rect;        /* where it was: re-pick, and the ring */
@@ -1341,8 +1367,6 @@ static void rebuild_ui(AppState *state);
 void cp_reset_touch_geometry(void) {
     TouchInput *touch = g_touch;
     if (!touch || !g_state) return;
-    char bak[256] = "";
-    touch_calib_backup(CALIB_FILE, bak, sizeof(bak));
 
     int hx0, hx1, hy0, hy1;
     touch_calib_hw_range(touch, &hx0, &hx1, &hy0, &hy1);
@@ -1353,13 +1377,13 @@ void cp_reset_touch_geometry(void) {
     touch->calib.bezel_left   = FB_BEZEL_LEFT_DEFAULT;
     touch->calib.bezel_right  = FB_BEZEL_RIGHT_DEFAULT;
 
-    bool ok = (touch_save_calibration(touch, CALIB_FILE) == 0);
+    bool ok = cp_save_calibration(touch);
     if (ok && g_fb) {
         fb_set_bezel(g_fb, FB_BEZEL_TOP_DEFAULT, FB_BEZEL_BOTTOM_DEFAULT,
                      FB_BEZEL_LEFT_DEFAULT, FB_BEZEL_RIGHT_DEFAULT);
         touch_set_screen_size(touch, (int)g_fb->width, (int)g_fb->height);
     }
-    cp_status(ok ? "SCREEN GEOMETRY RESET" : "RESET FAILED - RUN AS ROOT", ok);
+    cp_status(ok ? "SCREEN GEOMETRY RESET" : "RESET FAILED", ok);
     rebuild_ui(g_state);   /* the bezel just changed the logical size */
 }
 
@@ -1492,7 +1516,8 @@ int main(int argc, char *argv[]) {
     const CpPage *start_page = NULL;
     const char *page_arg = NULL;
     for (int a = 1; a < argc; a++)
-        if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
+        if (!strcmp(argv[a], "--first-boot")) continue;   /* a flag without a value */
+        else if (!strcmp(argv[a], "--wine-add")) a++;   /* the flag and its directory are no page name */
         else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
         else if (!strcmp(argv[a], "--game-settings")) a += 2;   /* the flag, the apps directory and the tile stem */
         else if (argv[a][0] != '/' && strcmp(argv[a], "--grid") != 0) { page_arg = argv[a]; break; }
@@ -1545,6 +1570,15 @@ int main(int argc, char *argv[]) {
             break;
         }
 
+    /* `control_panel --first-boot`: the first-boot dialog (the Users page in its two-button form); leaving it exits. */
+    for (int a = 1; a < argc; a++)
+        if (!strcmp(argv[a], "--first-boot")) {
+            grid_mode = true;
+            cp_users_first_boot();
+            start_page = &cp_users_page;
+            break;
+        }
+
     /* A grid page started from the Control Panel itself (Wine Cellar TILES...) must not meet its parent's lock. */
     int lock_fd = acquire_instance_lock(grid_mode ? "control_panel_grid" : "control_panel");
     if (lock_fd < 0) return 1;
@@ -1591,6 +1625,7 @@ int main(int argc, char *argv[]) {
     memset(&state, 0, sizeof(state));
     g_state = &state;
     config_init(&state.cfg);
+    priv_client_register();
     config_load(&state.cfg);
 
     /* state.page is NULL: the home grid is the startup view. */

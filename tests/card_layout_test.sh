@@ -310,12 +310,12 @@ for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do 
 GR="$TMP/gpuroot"
 gpuroot() {
     local p
-    rm -rf "$GR"; mkdir -p "$GR/usr/lib/dri" "$GR/usr/share/drirc.d" "$GR/usr/share/doc/arca-licenses/gpu" "$GR/home/root/data/retro/cores" "$GR/home/root/data/retro/systems"
+    rm -rf "$GR"; mkdir -p "$GR/usr/lib/dri" "$GR/usr/share/drirc.d" "$GR/usr/share/doc/arca-licenses/gpu" "$GR/opt/arca/retro/cores" "$GR/opt/arca/retro/systems"
     for p in usr/lib/dri/v3d_dri.so usr/lib/libEGL.so.1.0.0 usr/lib/libGLESv2.so.2.0.0 usr/lib/libdrm.so.2.124.0 usr/share/drirc.d/00-mesa-defaults.conf \
              usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt; do echo x > "$GR/$p"; done
     ln -s libEGL.so.1.0.0 "$GR/usr/lib/libEGL.so.1"; ln -s libGLESv2.so.2.0.0 "$GR/usr/lib/libGLESv2.so.2"; ln -s libdrm.so.2.124.0 "$GR/usr/lib/libdrm.so.2"
-    echo x > "$GR/home/root/data/retro/cores/x_libretro.so"; chmod 0755 "$GR/home/root/data/retro/cores/x_libretro.so"
-    printf 'core=x_libretro.so\nrequires=gles3\n' > "$GR/home/root/data/retro/systems/x.sys"; chmod 0644 "$GR/home/root/data/retro/systems/x.sys"
+    echo x > "$GR/opt/arca/retro/cores/x_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/x_libretro.so"
+    printf 'core=x_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/x.sys"; chmod 0644 "$GR/opt/arca/retro/systems/x.sys"
 }
 gputar() { (cd "$GR" && tar -cf "$1" --sort=name -- *); }
 GPUF="$TMP/gpu.tar"; gpuroot; gputar "$GPUF"
@@ -495,8 +495,8 @@ gpuroot; rm "$GR/usr/share/doc/arca-licenses/gpu/mesa-license.rst"; gputar "$TMP
 refuses_with 1 "has no usr/share/doc/arca-licenses/gpu/mesa-license.rst" "a payload without the Mesa licence text is refused"
 gpuroot; mkdir -p "$GR/usr/share/doc/other"; echo x > "$GR/usr/share/doc/other/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "outside the gpu payload's directories: usr/share/doc/other/" "a payload document outside its licence directory is refused"
-gpuroot; rm "$GR/home/root/data/retro/systems/x.sys"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
-refuses_with 1 "has no home/root/data/retro/systems/[^/]*.sys" "a payload without a system file is refused"
+gpuroot; rm "$GR/opt/arca/retro/systems/x.sys"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "has no opt/arca/retro/systems/[^/]*.sys" "a payload without a system file is refused"
 # The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
 RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"
 if [ ! -d "$RFW" ]; then
@@ -528,15 +528,15 @@ else
     t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 12
     t "C4c the V3D driver is there" test -f "$RR/usr/lib/dri/v3d_dri.so"
     t "C4d a library link stays a link to its sibling" test "$(readlink "$RR/usr/lib/libEGL.so.1")" = libEGL.so.1.0.0
-    t "C4e the core keeps mode 0755 and the system file 0644" test "$(stat -c %a "$RR/home/root/data/retro/cores/x_libretro.so"):$(stat -c %a "$RR/home/root/data/retro/systems/x.sys")" = 755:644
+    t "C4e the core keeps mode 0755 and the system file 0644" test "$(stat -c %a "$RR/opt/arca/retro/cores/x_libretro.so"):$(stat -c %a "$RR/opt/arca/retro/systems/x.sys")" = 755:644
     t "C4f a directory the rootfs has keeps its mode" test "$(stat -c %a "$RR/usr/lib")" = 750
     t "C4g a directory the rootfs lacks is created 0755" test "$(stat -c %a "$RR/usr/lib/dri")" = 755
     t "C4h the staging directory is removed" test ! -e "$TMP/gstage"
     rootfix; echo keep > "$RR/usr/lib/libdrm.so.2"; gi "$TMP/g4.tar" "$RR"
     gi_refuses "the rootfs already has /usr/lib/libdrm.so.2" "C4i a payload file the rootfs already has is refused"
     t "C4j and the rootfs file is untouched" test "$(cat "$RR/usr/lib/libdrm.so.2")" = keep
-    rootfix; mkdir -p "$TMP/elsewhere"; ln -s "$TMP/elsewhere" "$RR/home/root/data/retro"; gi "$TMP/g4.tar" "$RR"
-    gi_refuses "the rootfs has /home/root/data/retro, and it is not a directory" "C4k a rootfs link where the payload has a directory is refused"
+    rootfix; mkdir -p "$TMP/elsewhere" "$RR/opt/arca"; ln -s "$TMP/elsewhere" "$RR/opt/arca/retro"; gi "$TMP/g4.tar" "$RR"
+    gi_refuses "the rootfs has /opt/arca/retro, and it is not a directory" "C4k a rootfs link where the payload has a directory is refused"
     t "C4l and nothing was written through it" test -z "$(ls -A "$TMP/elsewhere")"
     gpuroot; ln -s /etc/passwd "$GR/usr/lib/libx.so.1"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
     gi_refuses "links out of their directory: ./usr/lib/libx.so.1" "C4m a payload link out of its directory is refused"
@@ -549,7 +549,7 @@ else
     fi
     gpuroot; mkfifo "$GR/usr/lib/fifo"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
     gi_refuses "special files" "C4p a payload with a FIFO is refused"
-    gpuroot; sed -i 's/^core=.*/core=y_libretro.so/' "$GR/home/root/data/retro/systems/x.sys"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
+    gpuroot; sed -i 's/^core=.*/core=y_libretro.so/' "$GR/opt/arca/retro/systems/x.sys"; gputar "$TMP/g5.tar"; rootfix; gi "$TMP/g5.tar" "$RR"
     gi_refuses "x.sys names core y_libretro.so, which the payload does not carry" "C4q a system whose core the payload lacks is refused"
 fi
 

@@ -53,12 +53,12 @@ static bool    rename_queued, icon_queued;   /* input() asked for the keyboard /
 static GridView view_now;
 static int     tog_y, btn_y;
 static const char *grid_dir  = APPS_DIR;
-static const char *grid_list = HIDDEN_APPS_PATH;
+static const char *grid_list = NULL;   /* NULL = the home list, resolved at first use */
 static bool cp_mode;                     /* CONTROL PANEL SETTINGS: the rows are the Control Panel home tiles, the list CP_TILES_LIST */
 
 /* The list file in force, and a directory for it that exists before any save (CP_TILES_DIR is ours). */
-static const char *list_path(void) { return cp_mode ? CP_TILES_LIST : grid_list; }
-static void ensure_dir(void) { if (cp_mode) (void)mkdir(CP_TILES_DIR, 0755); }
+static const char *list_path(void) { return cp_mode ? CP_TILES_LIST : grid_list ? grid_list : hidden_apps_default_path(); }
+static void ensure_dir(void) { if (cp_mode) (void)arca_mkdirs(CP_TILES_DIR); }
 
 void cp_apps_set_grid(const char *dir, const char *list) {
     grid_dir = dir;
@@ -79,6 +79,7 @@ static void scan_rows(void) {
     tile_set_init(&ts_set, list_path());
     ts_ready = true;
     if (cp_mode) cp_home_tiles(&ts_set);
+    else if (strcmp(grid_dir, APPS_DIR) == 0) tile_set_scan_merged(&ts_set, grid_dir, arca_launcher_path("apps"), cp_caps().touch);
     else tile_set_scan(&ts_set, grid_dir, cp_caps().touch);
     tile_set_compose(&ts_set);
 }
@@ -351,7 +352,7 @@ static void reset_list(const char *list) {
 static void apps_reset_defaults(Config *cfg) {
     hide_hidden = config_get_bool(cfg, HIDE_KEY, false);
     cp_mode = false;
-    reset_list(grid_list);
+    reset_list(list_path());
     view_now = GRID_VIEW_NORMAL;
 }
 

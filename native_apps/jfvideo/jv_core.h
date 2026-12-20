@@ -206,7 +206,7 @@ typedef struct {
     JvSessionFn session_fn;          /* NULL = jf_session_id */
 
     /* ── private ───────────────────────────────────────────────────────── */
-    char conf_path[160], reuse_path[160], id_suffix[8];
+    char conf_path[160], read_path[160], reuse_path[160], id_suffix[8];   /* read_path: where the saved login is read from (conf_path unless jv_core_set_read_path); saves always go to conf_path */
     char reuse_server[64], reuse_user[64];
     JvNavEntry nav[JV_NAV_MAX]; int nav_n;
     JvList lists[3];                 /* 0 main, 1 resume probe, 2 next-up probe */
@@ -234,6 +234,8 @@ typedef struct {
 
 /** Paths are the caller's: `conf_path` is this app's login file, `reuse_path` the other app's (read for server and user only), `id_suffix` the DeviceId suffix ("-v"). */
 void jv_core_init(JvCore *c, const char *conf_path, const char *reuse_path, const char *id_suffix);
+/** Read the saved login from `path` instead of conf_path (a file saved before the user model); every save still goes to conf_path. */
+void jv_core_set_read_path(JvCore *c, const char *path);
 void jv_step(JvCore *c, const JvEvent *ev, long long now_ms, JvCmds *out);
 /** The position to draw: the pending seek target, else the last reported one. */
 long jv_core_position(const JvCore *c);

@@ -813,6 +813,7 @@ static void group_q(void) {
 }
 
 int main(void) {
+    setenv("ARCA_TEST_HOME", "/home/root", 1);   /* the data directory the cases below name; arca_home() reads it in this build */
     snprintf(TMP, sizeof TMP, "/tmp/fm_test_XXXXXX");
     if (!mkdtemp(TMP)) { printf("FAIL: cannot make a temp directory\n"); return 1; }
 

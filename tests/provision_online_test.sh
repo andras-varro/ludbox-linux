@@ -35,6 +35,8 @@
 set -u
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROVISION="${PROVISION_SH:-$REPO_DIR/provision.sh}"   # PROVISION_SH grades another copy (it must sit in the repo root)
+# the fake unit carries the user-model marker of this tree, so the generation refusal does not fire
+export FAKE_MODEL="${FAKE_MODEL-$(head -n 1 "$REPO_DIR/rootfs/board/arca/model-gen")}"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; NC='\033[0m'
 PASS=0; FAIL=0
@@ -88,6 +90,7 @@ case "$cmd" in
         echo "exported $2/ludbox-backup-rwtest-20260101-0000.tar.gz" ;;
     "ls /opt/arca/backup.d/"*) ;;
     "cat /proc/device-tree/compatible") printf '%b' "${FAKE_COMPAT-ti,omap3-rw20\0ti,omap3\0}" ;;
+    *"/usr/lib/arca/model"*) echo "${FAKE_MODEL-1}" ;;
     *) [ -t 0 ] || cat > /dev/null ;;
 esac
 exit 0
@@ -156,7 +159,7 @@ run dry 192.168.50.99 --dry-run
 [ "$RC" -eq 0 ]; chk "B1 exits 0"
 ! grep -q "arca-backup" "$TMP/dry.log"; chk "B2 no backup fetch"
 [ -z "$(first_write dry)" ]; chk "B3 no write of any kind"
-[ "$(grep -vcP "^SSH\t(true|cat /proc/device-tree/compatible)$" "$TMP/dry.log")" -eq 0 ]; chk "B4 the only remote calls are the SSH probe and the board read"
+[ "$(grep -vcP "^SSH\t(true|cat /proc/device-tree/compatible|head -n 1 /usr/lib/arca/model.*)$" "$TMP/dry.log")" -eq 0 ]; chk "B4 the only remote calls are the SSH probe, the board read and the user-model marker read"
 grep -q "Provision plan" "$TMP/dry.out"; chk "B5 it prints the provision plan"
 grep -qE "^ *install" "$TMP/dry.out"; chk "B6 it prints plan records (an install line)"
 
@@ -228,11 +231,14 @@ FAKE_COMPAT='' run nocompat 192.168.50.99
 [ "$RC" -ne 0 ] && ! grep -q "arca-backup" "$TMP/nocompat.log" && [ -z "$(first_write nocompat)" ]
 chk "G14 an empty compatible answer is refused the same way"
 grep -qP "^SSH\tcat /proc/device-tree/compatible$" "$TMP/unk.log"; chk "G15 the board was read on the device (witness for G11-G14)"
+FAKE_MODEL=1 run oldmodel 192.168.50.99
+[ "$RC" -ne 0 ] && grep -q "is user-model generation 1" "$TMP/oldmodel.out" && ! grep -q "arca-backup" "$TMP/oldmodel.log" && [ -z "$(first_write oldmodel)" ]
+chk "H a unit of another user-model generation is refused before the backup and before any write"
 
-# 10 (A) + 6 (B) + 4 (C) + 4 (D) + 18 (E) + 1 (F) + 15 (G) = 58. A suite that runs nothing
+# 10 (A) + 6 (B) + 4 (C) + 4 (D) + 18 (E) + 1 (F) + 15 (G) + 1 (H) = 59. A suite that runs nothing
 # reports success.
 TOTAL=$((PASS + FAIL))
-MIN_CASES=58
+MIN_CASES=59
 echo ""
 echo "  $PASS passed, $FAIL failed"
 if [ "$TOTAL" -lt "$MIN_CASES" ]; then

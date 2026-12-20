@@ -45,8 +45,17 @@ check() { # what | condition (evaluated)
 fixture() {
     local d; d="$(mktemp -d "$T/f.XXXXXX")"
     L=$d/lab; DC=$d/cellar/bottles/Default/drive_c; S=$d/media/usb4; LOG=$d/winentries.log
-    mkdir -p "$L/root/root" "$DC/windows" "$S/Windows" "$S/Game/data" "$d/bin"
-    ln -s "$d/cellar/bottles/Default" "$L/root/root/.wine"
+    WH=$d/winehome; PRIVLOG=$d/priv.log
+    mkdir -p "$WH" "$DC/windows" "$S/Windows" "$S/Game/data" "$d/bin"
+    ln -s "$d/cellar/bottles/Default" "$WH/.wine"
+    mkdir -p "$L"
+    cat > "$d/bin/arca_priv" <<EOP
+#!/bin/sh
+# fake helper: wine-exec <rootdir> <command> runs the command and records the argv shape
+printf "%s\\n" "\$1 \$2" >> "$PRIVLOG"
+[ "\$1" = wine-exec ] && AS_WINE=1 exec sh -c "\$3"
+EOP
+    chmod +x "$d/bin/arca_priv"
     printf 'MZ one' > "$S/Windows/one.exe"
     printf 'MZ two' > "$S/Windows/two.EXE"
     printf 'notes' > "$S/Windows/readme.txt"
@@ -62,7 +71,7 @@ EOF
 }
 
 run() { # args... -> stdout in $OUT, stderr in $ERR, status in $RC
-    OUT=$(WINLAB=$L PATH="$BIN:$PATH" "$SH" "$WINADD" "$@" 2>"$T/err"); RC=$?
+    OUT=$(WINLAB=$L WINE_HOME=$WH ARCA_PRIV=$BIN/arca_priv PATH="$BIN:$PATH" "$SH" "$WINADD" "$@" 2>"$T/err"); RC=$?
     ERR=$(cat "$T/err")
 }
 
@@ -77,7 +86,7 @@ want=$(du -sk "$S/Game/game.exe" | cut -f1)
 check "--file-only: need is the program's size ($want KB)" \
     'printf "%s" "$OUT" | grep -qxE "need $want free [0-9]+ copy yes"'
 mkdir -p "$DC/Tools"; printf 'MZ' > "$DC/Tools/tool.exe"
-run size "$L/root/root/.wine/drive_c/Tools/tool.exe"
+run size "$WH/.wine/drive_c/Tools/tool.exe"
 check "program on C: (through the lab's link): copy no" \
     'printf "%s" "$OUT" | grep -qxE "need 0 free [0-9]+ copy no"'
 
@@ -87,7 +96,8 @@ run add "$S/Game/game.exe"
 check "exit 0 and \"added game\" last" '[ "$RC" = 0 ] && [ "$(printf "%s\n" "$OUT" | tail -1)" = "added game" ]'
 check "the folder is copied whole" 'cmp -s "$S/Game/data/level.dat" "$DC/Game/data/level.dat" && cmp -s "$S/Game/game.exe" "$DC/Game/game.exe"'
 check "winentries add gets the chroot path and the default name" \
-    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n/root/.wine/drive_c/Game/game.exe\ngame")" ]'
+    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n$WH/.wine/drive_c/Game/game.exe\ngame")" ]'
+check "the copy runs through the helper as the wine account (no chroot)" 'grep -qx "wine-exec /" "$PRIVLOG"'
 check "a progress line ends at the total" 'printf "%s\n" "$OUT" | grep -qE "^progress ([0-9]+) \1$"'
 check "no hidden copy left on C:" '[ -z "$(ls -A "$DC" | grep "^\.arca-add")" ]'
 
@@ -97,7 +107,7 @@ run add --file-only "$S/Windows/two.EXE"
 check "only the program is copied, into a folder of its name" \
     '[ "$RC" = 0 ] && [ "$(ls -A "$DC/two")" = "two.EXE" ] && [ ! -e "$DC/Windows" ]'
 check "winentries add gets <name>/<program>" \
-    '[ "$(sed -n 2p "$LOG")" = "/root/.wine/drive_c/two/two.EXE" ] && [ "$(sed -n 3p "$LOG")" = "two" ]'
+    '[ "$(sed -n 2p "$LOG")" = "$WH/.wine/drive_c/two/two.EXE" ] && [ "$(sed -n 3p "$LOG")" = "two" ]'
 
 echo "D  a target that exists"
 fixture
@@ -105,16 +115,16 @@ mkdir -p "$DC/Game"; printf 'keep' > "$DC/Game/mine.txt"
 run add "$S/Game/game.exe"
 check "the copy goes to Game-2; the existing folder is untouched" \
     '[ "$RC" = 0 ] && [ -f "$DC/Game-2/game.exe" ] && [ "$(ls -A "$DC/Game")" = "mine.txt" ]'
-check "winentries add gets Game-2" '[ "$(sed -n 2p "$LOG")" = "/root/.wine/drive_c/Game-2/game.exe" ]'
+check "winentries add gets Game-2" '[ "$(sed -n 2p "$LOG")" = "$WH/.wine/drive_c/Game-2/game.exe" ]'
 
 echo "E  a program on C:"
 fixture
 mkdir -p "$DC/Tools"; printf 'MZ' > "$DC/Tools/tool.exe"
 before=$(ls -A "$DC" | sort | tr '\n' ' ')
-run add "$L/root/root/.wine/drive_c/Tools/tool.exe" "My tool"
+run add "$WH/.wine/drive_c/Tools/tool.exe" "My tool"
 check "nothing copied" '[ "$RC" = 0 ] && [ "$(ls -A "$DC" | sort | tr "\n" " ")" = "$before" ]'
 check "winentries add gets its path and the name" \
-    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n/root/.wine/drive_c/Tools/tool.exe\nMy tool")" ]'
+    '[ "$(cat "$LOG" 2>/dev/null)" = "$(printf "add\n$WH/.wine/drive_c/Tools/tool.exe\nMy tool")" ]'
 
 echo "F  refusals"
 fixture
@@ -140,7 +150,26 @@ run add "$S/Game/game.exe" "Bob's big game"
 check "a name with spaces and an apostrophe arrives intact" '[ "$RC" = 0 ] && [ "$(sed -n 3p "$LOG")" = "Bob'"'"'s big game" ]'
 mkdir -p "$S/It's here"; printf 'MZ' > "$S/It's here/x.exe"
 run add "$S/It's here/x.exe"
-check "a folder with an apostrophe arrives intact" "[ \"\$RC\" = 0 ] && [ \"\$(sed -n 2p \"\$LOG\")\" = \"/root/.wine/drive_c/It's here/x.exe\" ]"
+check "a folder with an apostrophe arrives intact" "[ \"\$RC\" = 0 ] && [ \"\$(sed -n 2p \"\$LOG\")\" = \"$WH/.wine/drive_c/It's here/x.exe\" ]"
+
+echo "I  root never looks at a path the wine account owns"
+# winadd.sh runs as root. A decoy du and df on PATH record each call that did not come through the helper's
+# wine-exec (the stub sets AS_WINE there): every size, free-space, existence and real-path lookup of a program
+# or of C: must be made as the wine account, or the wine account could swap a link after the helper's check.
+fixture
+for t in du df; do
+    printf '#!/bin/sh\n[ -n "${AS_WINE:-}" ] || echo "ROOT %s $*" >> "%s/rootlook.log"\nexec /usr/bin/%s "$@"\n' "$t" "$T" "$t" > "$BIN/$t"
+    chmod +x "$BIN/$t"
+done
+rm -f "$T/rootlook.log"
+run size "$S/Game/game.exe"
+check "size: du and df ran as the wine account only" '[ "$RC" = 0 ] && [ ! -s "$T/rootlook.log" ]'
+run add "$S/Game/game.exe"
+check "add: du, df and the progress du ran as the wine account only" '[ "$RC" = 0 ] && [ ! -s "$T/rootlook.log" ]'
+check "the lookups went through wine-exec" 'grep -q "wine-exec" "$PRIVLOG"'
+# negative control: a root-side du on the same fixture is recorded by the decoy
+rm -f "$T/rootlook.log"; du -sk "$S" >/dev/null 2>&1; PATH="$BIN:$PATH" du -sk "$S" >/dev/null
+check "negative control: a root-side du is seen by the decoy" '[ -s "$T/rootlook.log" ]'
 
 echo "H  settings= key: game tiles only"
 WE=$REPO_DIR/windows_apps/winentries.sh

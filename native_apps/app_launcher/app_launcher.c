@@ -36,6 +36,7 @@
 #include "common/config.h"
 #include "common/status_line.h"
 #include "common/update_trial.h"
+#include "common/priv_client.h"
 #include "common/top_bar.h"
 #include "common/top_marks.h"
 #include "common/product.h"
@@ -46,6 +47,8 @@
 #include "common/app_manifest.h"
 #include "common/grid_menu.h"
 #include "common/cpu_hold.h"
+#include "common/arca_priv_path.h"
+#include "priv_argv.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +62,7 @@
 #include <signal.h>
 #include <errno.h>
 #include <time.h>
+#include "../common/priv_client.h"
 
 /* ── Limits ─────────────────────────────────────────────────────────────── */
 
@@ -75,7 +79,7 @@
  * manifest's settings= command (format: DEVELOPING.md, plug-in file formats). */
 static const char *apps_dir = APPS_DIR;
 static const char *folder_title;   /* NULL on the home */
-static char grid_list[512] = HIDDEN_APPS_PATH;   /* this grid's hidden-apps list */
+static char grid_list[512];   /* this grid's hidden-apps list: the home's is set in main */
 static GridView grid_view_now = GRID_VIEW_NORMAL;   /* this grid's view (grid_view.h), re-read by every scan_apps() */
 #define LONG_PRESS_MS GRID_HOLD_MS
 
@@ -257,7 +261,11 @@ static int scan_apps(Launcher *l) {
         l->total_pages = 1;
         return 0;
     }
-    tile_set_scan(&tiles, apps_dir, touch_present(&l->touch));
+    if (folder_title) {
+        int refused = 0;
+        tile_set_scan_folder(&tiles, apps_dir, touch_present(&l->touch), &refused);
+        if (refused > 0) LOG_WARN(&l->logger, "%d manifest(s) in %s do not name the helper or a fixed wrapper: not shown", refused, apps_dir);
+    } else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -618,9 +626,23 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 /* `extra`, a NULL-terminated list or NULL, is passed as the last arguments (control_panel opens
  * that page).  `app` may point into l->apps: it is not used after the final
  * re-scan, which is the last thing this function does. */
-static void launch_app(Launcher *l, const AppManifest *app, const char *const *extra,
+/* `stem` is the manifest stem (NULL when the call has none): the key of a privileged app in the helper table. */
+static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
                        const char *fb_dev, const char *touch_dev)
 {
+    /* A Wine Cellar shortcut on the home grid names the game's own tile (target=.../<stem>.app): the
+     * helper starts that stem, not the shortcut's. */
+    char tstem[64];
+    if (app->privileged && app->shortcut && app->target[0]) {
+        const char *b = strrchr(app->target, '/');
+        b = b ? b + 1 : app->target;
+        size_t bl = strlen(b);
+        if (bl > 4 && strcmp(b + bl - 4, ".app") == 0 && bl - 4 < sizeof tstem) {
+            memcpy(tstem, b, bl - 4);
+            tstem[bl - 4] = '\0';
+            stem = tstem;
+        }
+    }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 
     /* Fade out launcher before switching to app */
@@ -662,6 +684,20 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *const *e
         }
         for (; extra && *extra && n < 3 + 7; extra++) av[n++] = *extra;
         av[n] = NULL;
+        /* Run as root (a unit whose boot loop still starts the launcher as root):
+         * exec the binary as always.  Otherwise a privileged app is a Wine Cellar tile and goes
+         * through the setuid helper's wine-launch verb: it takes the one stem word and starts the
+         * lab's own entry script, so the framebuffer and touch devices built above do not travel. */
+        const char *pv[4];
+        if (app->privileged && geteuid() != 0 && launcher_priv_argv(stem, pv, 4) > 0) {
+            execv(ARCA_PRIV_PATH, (char *const *)pv);
+            perror("execv arca_priv failed");
+            _exit(1);
+        }
+        if (app->privileged && geteuid() != 0) {   /* never fall through to exec=: a folder's manifest is another account's */
+            fprintf(stderr, "app_launcher: no helper stem for %s\n", app->name);
+            _exit(1);
+        }
         execv(app->exec_path, (char *const *)av);
         perror("execl failed");
         _exit(1);
@@ -764,7 +800,7 @@ static void launch_message(Launcher *l, const char *fb_dev, const char *touch_de
         return;
     }
     const char *const extra[] = { l->msg->page, NULL };   /* a NULL page ends the list at once */
-    launch_app(l, &app, extra, fb_dev, touch_dev);
+    launch_app(l, &app, NULL, extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -783,7 +819,8 @@ static void launch_mark(Launcher *l, int i, const char *fb_dev, const char *touc
         return;
     }
     const char *const extra[] = { page, NULL };
-    launch_app(l, &app, extra, fb_dev, touch_dev);
+    app.privileged = false;   /* the Control Panel runs as the user; its root steps go through helper verbs */
+    launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
     l->needs_redraw = true;
 }
 
@@ -817,6 +854,23 @@ static void draw_power_screen(Framebuffer *fb, int action, bool failed) {
     fb_swap(fb);
 }
 
+/* Run argv (argv[0] a name, path the file) with no shell and wait, returning a
+ * wait status like system() does: -1 when it could not be started. */
+static int run_argv_wait(const char *path, const char *const *argv) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        execv(path, (char *const *)argv);
+        _exit(127);
+    }
+    int status;
+    pid_t ret;
+    do {
+        ret = waitpid(pid, &status, 0);
+    } while (ret == -1 && errno == EINTR);
+    return ret > 0 ? status : -1;
+}
+
 static void execute_power_action(Launcher *l, int action) {
     LOG_INFO(&l->logger, "%s requested", action == PWR_SHUTDOWN ? "Shutdown" : "Reboot");
     hw_leds_off();
@@ -825,7 +879,13 @@ static void execute_power_action(Launcher *l, int action) {
     sync();
     /* poweroff, not `shutdown -h now`: BusyBox on our own root has no shutdown
      * applet (measured), and the vendor's sysvinit has poweroff too. */
-    int rc = (action == PWR_SHUTDOWN) ? system("poweroff") : system("reboot");
+    int rc;
+    if (geteuid() == 0) {
+        rc = (action == PWR_SHUTDOWN) ? system("poweroff") : system("reboot");
+    } else {   /* not root: the helper does it, same exit status */
+        const char *pv[] = { "arca_priv", "power", action == PWR_SHUTDOWN ? "off" : "reboot", NULL };
+        rc = run_argv_wait(ARCA_PRIV_PATH, pv);
+    }
     if (rc == 0) {
         /* Wait to be killed, never exit: the respawn wrapper would start a fresh
          * launcher whose grid replaces this screen for the rest of the shutdown.
@@ -842,11 +902,24 @@ static void execute_power_action(Launcher *l, int action) {
     l->last_launch_return_ms = get_time_ms();   /* the post-launch input cooldown */
 }
 
+/* The revert notice is a root-owned file under /opt/arca/update-trial: the helper removes it. */
+static bool ack_revert_notice(void) {
+    const char *const av[] = { "update", "notice-ack", NULL };
+    return priv_run(av, NULL, 0, NULL, NULL, 0) == 0;
+}
+
 /* Run Keep with the dialog's answer; see update_keep_outcome() for the exit codes. */
 static void run_keep(Launcher *l, bool pending, UpdateBlChoice choice) {
     const char *cmd = update_keep_command(pending, choice);
     if (!cmd) return;   /* cancelled: nothing kept */
-    int rc = system(cmd);
+    int rc;
+    if (geteuid() == 0) {
+        rc = system(cmd);
+    } else {   /* not root: the helper runs arca-update keep, exit code passed through */
+        const char *pv[6];
+        if (update_keep_priv_argv(pending, choice, pv) < 0) return;
+        rc = run_argv_wait(ARCA_PRIV_PATH, pv);
+    }
     int code = (rc != -1 && WIFEXITED(rc)) ? WEXITSTATUS(rc) : -1;
     UpdateKeepAction act = update_keep_outcome(code);
     if (act == KEEP_REBOOT) {
@@ -866,7 +939,9 @@ static void start_keep(Launcher *l) {
     char st[512];
     size_t n = 0;
     st[0] = '\0';
-    FILE *f = popen("/usr/sbin/arca-update status 2>/dev/null", "r");
+    /* A constant command either way; not root: through the helper. */
+    FILE *f = popen(geteuid() == 0 ? "/usr/sbin/arca-update status 2>/dev/null"
+                                   : ARCA_PRIV_PATH " update status 2>/dev/null", "r");
     if (f) {
         n = fread(st, 1, sizeof st - 1, f);
         st[n] = '\0';
@@ -945,7 +1020,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         l->focus.shown = true;
     } else if (act == HD_START) {
         icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
-        launch_app(l, &l->apps[hide_tile].m, NULL, fb_dev, touch_dev);
+        launch_app(l, &l->apps[hide_tile].m, l->apps[hide_tile].stem, NULL, fb_dev, touch_dev);
     } else if (act == HD_SETTINGS) {
         /* settings=<command> [args]: run as the tile's exec is, then `[args] <apps dir> <stem>`; back to the grid after. */
         AppManifest sm = l->apps[hide_tile].m;
@@ -961,19 +1036,20 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             snprintf(sm.exec_path, sizeof sm.exec_path, "%s", words[0]);
             snprintf(sm.name, sizeof sm.name, "%.40s settings", l->apps[hide_tile].m.name);
             sm.cpu_max = false;
+            sm.privileged = false;   /* the settings screen runs as the launcher does; the helper carries no arguments */
             const char *extra[6];
             int ne = 0;
             for (int w = 1; w < nw; w++) extra[ne++] = words[w];
             extra[ne++] = apps_dir;
             extra[ne++] = l->apps[hide_tile].stem;
             extra[ne] = NULL;
-            launch_app(l, &sm, extra, fb_dev, touch_dev);
+            launch_app(l, &sm, NULL, extra, fb_dev, touch_dev);
         }
     } else if (act == HD_ADDHOME) {
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
         char sstem[64];
-        if (si < 0 || shortcut_write_wine(APPS_DIR, &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+        if (si < 0 || shortcut_write_wine(arca_launcher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
             LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
         else
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
@@ -993,7 +1069,8 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             LOG_WARN(&l->logger, "Apps page not runnable: %s", cp.exec_path);
         } else {
             const char *const extra[] = { "apps", "--grid", apps_dir, grid_list, NULL };
-            launch_app(l, &cp, extra, fb_dev, touch_dev);
+            cp.privileged = false;   /* as for a mark: the Control Panel runs as the user */
+            launch_app(l, &cp, "control_panel", extra, fb_dev, touch_dev);
         }
     } else {
         int si = tile_set_visible_at(&tiles, hide_tile);
@@ -1134,6 +1211,24 @@ static void handle_move_mode(Launcher *l, const TouchState *ts, uint32_t now) {
 /* Graceful SIGTERM handling for clean shutdown from init script */
 static void on_sigterm(int sig) { (void)sig; quit_flag = 1; }
 
+/* A fresh image has no administrator chosen yet: the helper says so (users-status), and the Control Panel's first-boot
+ * page asks.  Without the helper, or when it answers anything else, nothing is shown. */
+static void first_boot_check(Launcher *l, const char *fb_dev, const char *touch_dev) {
+    char out[160] = "";
+    const char *const av[] = { "users-status", NULL };
+    if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !strstr(out, "firstboot=yes")) return;
+    AppManifest app;
+    memset(&app, 0, sizeof app);
+    snprintf(app.name, sizeof app.name, "%s", "Users");
+    snprintf(app.exec_path, sizeof app.exec_path, "%s", "/opt/games/control_panel");
+    app.args = ARG_FB_TOUCH;
+    struct stat st;
+    if (stat(app.exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return;
+    const char *const extra[] = { "--first-boot", NULL };   /* the two-button dialog, not the whole Users page */
+    launch_app(l, &app, "control_panel", extra, fb_dev, touch_dev);
+    l->needs_redraw = true;
+}
+
 int main(int argc, char *argv[]) {
     /* ⚠️ **stdout is a FILE at boot, so it is block-buffered and the receipt below
      * does not arrive.** `/etc/init.d/arca-app` redirects us into
@@ -1151,6 +1246,7 @@ int main(int argc, char *argv[]) {
     const char *touch_dev = "/dev/input/touchscreen0";
     if (argc > 1) fb_dev    = argv[1];
     if (argc > 2) touch_dev = argv[2];
+    snprintf(grid_list, sizeof grid_list, "%s", hidden_apps_default_path());   /* the home's list; a folder replaces it below */
     if (argc > 3) {
         if (argc != 6 || strcmp(argv[3], "--folder") != 0 || argv[4][0] != '/' || !argv[5][0]) {
             fprintf(stderr, "usage: app_launcher [FB [TOUCH [--folder DIR TITLE]]]\n");
@@ -1239,6 +1335,7 @@ int main(int argc, char *argv[]) {
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
     power_dialog_setup(false);
+    first_boot_check(&launcher, fb_dev, touch_dev);
 
     /* A rollback leaves one sentence for us: show it once, then delete it.  The
      * flag keeps it to once per process even if the unlink fails. */
@@ -1329,7 +1426,7 @@ int main(int argc, char *argv[]) {
                 modal_dialog_update(&notice_dialog, ts.x, ts.y, ts.pressed, now);
             if (!modal_dialog_is_active(&notice_dialog) && notice_is_revert) {
                 notice_is_revert = false;
-                if (!update_trial_remove_notice())
+                if (!ack_revert_notice())
                     LOG_WARN(&launcher.logger, "could not delete the revert notice");
             if (!modal_dialog_is_active(&notice_dialog) && reboot_after_notice) {
                 reboot_after_notice = false;
@@ -1371,7 +1468,7 @@ int main(int argc, char *argv[]) {
                 /* Back from the child, the selection is the tile that was used. */
                 icon_grid_focus_land(&grid, &launcher.focus,
                                      &launcher.current_page, result);
-                launch_app(&launcher, &launcher.apps[result].m, NULL, fb_dev, touch_dev);
+                launch_app(&launcher, &launcher.apps[result].m, launcher.apps[result].stem, NULL, fb_dev, touch_dev);
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);
@@ -1383,7 +1480,7 @@ int main(int argc, char *argv[]) {
             int gp_result = modal_dialog_is_active(&hide_dialog)
                           ? -1 : handle_gamepad_input(&launcher, ts.pressed, now);
             if (gp_result >= 0) {
-                launch_app(&launcher, &launcher.apps[gp_result].m, NULL, fb_dev, touch_dev);
+                launch_app(&launcher, &launcher.apps[gp_result].m, launcher.apps[gp_result].stem, NULL, fb_dev, touch_dev);
                 launcher.needs_redraw = true;  /* State changed after launch return */
             } else if (gp_result == TOUCH_MESSAGE) {
                 launch_message(&launcher, fb_dev, touch_dev);

@@ -104,9 +104,13 @@ Reported on a Pi 400: opening Brick Breaker shows about 2 s of black before its 
 
 Today `rootfs/board/arca/overlay/etc/inittab` line 12 (`::ctrlaltdel:/sbin/reboot`) reboots within seconds of the chord (measured by the operator on a Pi 400). The hang case that this key also stands for is in B113. **Wanted:** a full-screen blue text screen in the style of an old Windows 3.x one (own wording). Esc returns to the running app unchanged; Enter closes the foreground app and returns to the launcher; a second Ctrl+Alt+Del reboots. Under it, a few read-only lines from the ArcaMon ring (`native_apps/sysmon/mon_ring.h`, `MON_RING_N` 120 samples at 1 Hz, filled by arcamond): average and peak CPU over the two minutes, memory, temperature. **Constraints:** it must work while the app is frozen, so it cannot depend on the foreground app; `native_apps/winwatch/winwatch.c:217` takes `EVIOCGRAB` on the keyboard, so the screen must not depend on that grab being released (grep: no other app grabs), and a SIGSTOPped app must be continued or killed by the screen; killing the app and rebooting need privilege, which must fit the normal-user model in the entry titled "Users other than root"; the RW20 normally has no keyboard, so there it is a keyboard-path case only. **Done when** on a Pi 400: the chord shows the screen within about 1 s, Esc resumes the app unchanged, Enter returns to the launcher, a second chord reboots, and the screen also appears with the app SIGSTOPped first (negative control).
 
-### F137. Users other than root: the launcher, apps and Wine without uid 0 — open, operator request; a measured Wine escape (2026-12-17, Pi 400) is the strongest reason
+### F194. Wine chroot: bind only the `/dev` nodes Wine needs — open, hardening, 2026-12-20
 
-Units have only root, and SSH is key-only (`rootfs/board/arca/overlay/etc/ssh/sshd_config`: `PasswordAuthentication no`, `PermitRootLogin prohibit-password`, enforced by `rootfs/check-rootfs.sh`), so every app, and Wine, runs as uid 0. **Why it matters, measured** from a shell in the Wine chroot started the way `windows_apps/run.sh` starts Wine (`chroot` with no user change, lines 49 and 71): it is uid 0. `Z:` maps to the chroot's `/` (line 42), which alone does not reach the unit's `/etc`, but `run.sh` mounts `proc` and binds the whole `/dev` into the chroot (lines 13-15), so `/proc/1/root/etc/arca-update-pubkey.pem`, `/etc/arca-update-pubkey-mldsa.pem` and `arca-update.conf` are the unit's own files and `test -w` passes on them, and the raw root partition `/dev/mmcblk0p3` is there too. `device-files/arca-update` sources `/etc/arca-update.conf` as shell (line 89; it sets `UPDATE_REPO`, the base URL is line 91) and verifies every download against those two keys (lines 58-59), so a Windows program can redirect updates and replace the keys that check them. A Windows program reaching them as `Z:\proc\1\root\etc\…` is **inferred** (not opened through `wine`). Root in a chroot cannot be confined by mounts alone. **Wanted**, designed with the operator: a normal user for the launcher, apps and Wine; root kept for system tasks behind one narrow, sudo-like path; Wine's chroot binding only the `/dev` nodes it needs. Phase 1 (launcher and games as an unprivileged user) is untested work on branch `work/f137-nonroot`. **Done when** the launcher, apps and Wine run without uid 0 with display, touch, pad, audio and storage working, and Wine is shown unable to write those three files or the raw partitions.
+`windows_apps/run.sh:53` binds the whole `/dev` into the Wine chroot. Wine runs as its own unprivileged account, and on a Pi 400 (measured 2026-12-20, `su` to that account, `test -w`) it can write none of `/etc/arca-update.conf`, the two update public keys, `/dev/mmcblk0*`, `/dev/sda`, `/dev/mem` or `/proc/1/root/etc/…`, so file permissions are what protect them today. **Wanted:** a `/dev` in the chroot holding only what Wine uses (null, zero, random, urandom, tty, the framebuffer, input, sound and DRI nodes it opens), so a permission mistake on any other node is not reachable. **Done when** a Windows program, a game with sound and a pad still run, and the raw disks are absent inside the chroot.
+
+### F193. Profiles: per-person favourites, pins, hidden tiles and looks over shared programs, with an optional PIN — open, operator request 2026-12-19
+
+**Wanted:** a "who's playing?" screen at launcher start; each profile has its own retro favourites, pinned shortcuts, hidden tiles and personalisation, while emulators, Wine and its bottles stay installed once and shared (operator: no duplication). **Proposed route [inferred, not built]:** one device account with a folder per profile under its home, selected by pointing the one home resolver (`arca_home_join`, used by `native_apps/common/config.c:138`) at the chosen profile and restarting the launcher, so apps need no per-profile code; real accounts per person stay possible later because the users model resolves names through `rootfs/board/arca/users.table`. **Optional PIN per profile**, off by default: 4 digits, stored hashed in the profile, entry by touch, pad and keyboard, 5 wrong tries lock for a minute, a forgotten PIN is reset with the admin password. It is a lock against tapping, not privacy: every app and Wine run as the same account and can read every profile, so the UI says "lock", never "private"; admin protection stays with the admin password. **Known limit:** Windows game saves live in the shared bottle, so they stay shared unless each profile's Windows user folder is redirected (out of scope at first). High scores stay one shared table with the player's name. **Done when** on a Pi 400 two profiles show different favourites, pins and hidden tiles after switching, a PIN-locked profile refuses a wrong PIN and opens with the right one, and the admin password resets it.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
@@ -124,6 +128,33 @@ was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1
 `/proc/<pid>/wchan` and `stat` of each `wine`/`box86` thread, and a short `WINEDEBUG=+seh,+timestamp` log of the session. The
 pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
 **Done when** the state during a freeze is measured and its cause is filed or fixed.
+
+### B116. Wine Cellar: starting a session ends a bottle copy or folder refresh that is still running — open, 2026-12-19
+
+Before it starts Xorg, `wine_kill` in `windows_apps/run.sh` ends every process of the wine account and refuses to go on if one
+survives, because a leftover Wine process could reach the new session. A bottle being made or copied from the Control Panel, or a
+folder refresh, runs as that account too, and nothing marks it, so a game started meanwhile kills it part-way [inferred from the
+code; not reproduced]. **Next:** have those jobs hold a marker (a lock under the lab's `/run`) and make the session start refuse
+with a message while it is held. **Done when** a session start during a bottle copy says the copy is running and leaves it intact.
+
+### B114. Wine Cellar: some 16-bit installers hang at "Detecting DirectX"; Age of Empires hangs at Start Game — open, measured 2026-12-18 (Pi 400)
+
+Age of Empires 1 Gold's 16-bit `AOESETUP.EXE` stopped at "Detecting DirectX" and went no further. Whether otvdm
+(`windows_apps/winevdm-shim.c`) ran it was not recorded. Workaround that works: unpack the CD's `GAME` folder with `7z` into
+`C:\Games\AoE` and set `HKLM` and `HKCU` `Software\Microsoft\Games\Age of Empires\1.00` (`CDPath`, `InstallationDirectory`) by
+hand. The game then reaches its main and Single Player menus, but Start Game hangs for over 4 minutes (cause not found), and the
+Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Next:** run the setup through otvdm with `WINEDEBUG=+file,+seh` and
+note the last DirectX probe it makes; take the same log during the Start Game hang.
+**Done when** the setup completes and a game starts, or each cause is written down in `windows_apps/README.md`.
+
+### B115. Release: the Docker bundle signs whatever Wine Cellar sits in its output volume, however old — open, measured 2026-12-19
+
+`build-env/build-release.sh` adds `--winlab "$OUT/winlab"` when `winlab-rpi4.tar` and `winlab.id` are present in the `arca-out`
+volume; nothing rebuilds them or compares them with the commit being released, because the component is built outside Docker by
+`windows_apps/build-component.sh` and copied in by hand. Measured: a bundle built from a branch whose Wine Cellar ran Wine as a
+normal user carried an older, root-Wine Cellar, and its install failed on the Pi 400. **Next:** record the source commit in the
+component's output next to `winlab.id`, and make the release refuse (or rebuild) when it differs from the commit it builds.
+**Done when** a stale `arca-out/winlab` stops the release with a message naming both commits.
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 

@@ -1,0 +1,11 @@
+# Buildroot users table (BR2_ROOTFS_USERS_TABLES): the one place the default accounts and their numbers live.
+# Fields: username uid group gid password home shell groups comment   ("-" in username = a group only)
+# The arca password is the sha512 crypt hash of "arca", made with:  openssl passwd -6 -salt arcaLudbox1 arca
+# (a changeable default; the fixed salt only keeps the image reproducible). root is not here: post-build.sh
+# keeps it key-only. Buildroot creates the home directory and owns it by the user.
+- -1 arcapriv -1 - - - - may execute the setuid helper /opt/games/arca_priv
+- -1 media -1 - - - - files on USB sticks, shared by arca and wine
+- -1 input -1 - - - - evdev nodes (udev gives them this group)
+- -1 render -1 - - - - DRM render nodes, the Pi's V3D (udev gives them this group; membership for wine is inferred, check on a unit)
+arca 1000 arca 1000 $6$arcaLudbox1$i513y7WS.zMVYdJ8ZZpVDshs3dcGssW710kzeepwjsOECrLH5PbecklJ0aL/bx7tZ42/x/kT2vl9/MVqXuVkx. /home/arca /bin/sh video,audio,input,arcapriv,media Ludbox user
+wine 1001 wine 1001 * /home/wine - video,audio,render,media Windows programs (no login)

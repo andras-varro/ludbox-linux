@@ -12,6 +12,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <libgen.h>
+#include <pwd.h>
+#include "safe_write.h"
+#include "arca_user.h"
 
 /* ── Atomic file writes (see config.h) ───────────────────────────────────── */
 
@@ -41,13 +44,20 @@ FILE *file_write_atomic_open(const char *path, char *tmp_path, size_t tmp_sz) {
     parent_dir(path, dir, sizeof(dir));
     mkdir(dir, 0755);   /* ok if it already exists */
 
-    int n = snprintf(tmp_path, tmp_sz, "%s.tmp", path);
+    int n = snprintf(tmp_path, tmp_sz, "%s.XXXXXX", path);
     if (n < 0 || (size_t)n >= tmp_sz) {
         tmp_path[0] = '\0';
         return NULL;    /* would truncate the temp name onto the real one */
     }
 
-    return fopen(tmp_path, "w");
+    /* mkstemp creates with O_CREAT|O_EXCL: an entry planted at the name (a symlink
+     * included) is never opened, unlike fopen("<path>.tmp", "w"). */
+    int fd = mkstemp(tmp_path);
+    if (fd < 0) { tmp_path[0] = '\0'; return NULL; }
+    (void)fchmod(fd, 0644);     /* mkstemp's 0600 would hide the file from other readers */
+    FILE *f = fdopen(fd, "w");
+    if (!f) { close(fd); unlink(tmp_path); tmp_path[0] = '\0'; }
+    return f;
 }
 
 int file_write_atomic_commit(FILE *f, const char *tmp_path, const char *path) {
@@ -110,12 +120,70 @@ static int find_key(const Config *cfg, const char *key) {
     return -1;
 }
 
+/* ── Paths and key classes (see config.h) ───────────────────────────────── */
+
+static char system_path_buf[128] = CONFIG_SYSTEM_PATH;
+static char legacy_path_buf[128] = CONFIG_LEGACY_PATH;
+static ConfigSystemWriter system_writer;
+
+void config_set_paths(const char *system_path, const char *legacy_path) {
+    snprintf(system_path_buf, sizeof(system_path_buf), "%s", system_path ? system_path : CONFIG_SYSTEM_PATH);
+    snprintf(legacy_path_buf, sizeof(legacy_path_buf), "%s", legacy_path ? legacy_path : CONFIG_LEGACY_PATH);
+}
+
+void config_set_system_writer(ConfigSystemWriter fn) { system_writer = fn; }
+
+static int skip_user_file;
+void config_set_skip_user(int skip) { skip_user_file = skip; }
+
+const char *config_user_path(void) {
+    static char buf[256];
+    if (arca_home_join(buf, sizeof buf, ".config/arca/arca_config.conf") != 0)
+        snprintf(buf, sizeof(buf), "%s/.config/arca/arca_config.conf", CONFIG_FALLBACK_HOME);
+    return buf;
+}
+
+/* User preferences by exact name; everything else (and the system names below, listed
+ * for the reader and the test) is system.  Add a key here only if NO root process reads it. */
+static const char *const user_keys[] = {
+    "agc", "apps_hide_hidden", "attempted", "audio_bt_addr", "audio_device", "audio_enabled",
+    "audio_index", "audio_lang", "backlight_brightness", "blank_minutes", "clock_24h",
+    "effects_enabled", "enh", "eq", "file_manager_expert", "launcher_title", "led_brightness",
+    "led_enabled", "log_follow", "music_enabled", "notice_ack", "onboard_cards",
+    "onboard_pcm", "usb_pcm", "rotation", "shuffle", "tap_action", "visu_detail", "visu_flash",
+    "volume_step", "topbar_audio", "topbar_bt", "topbar_cpu", "topbar_net", "theremin_reverb",
+    "theremin_sustain", NULL
+};
+/* Prefixes of user key families: slot_p1..4 (gamepad pins), fx_* (effect paths), sub_*,
+ * library*, jf_* and the like belong to apps that run as the user. */
+static const char *const user_prefixes[] = {
+    "slot_p", "fx_", "sub_", "library", "jf_", "visu_", "topbar_", "theremin_", NULL
+};
+#ifdef CONFIG_TESTING
+const char *const config_system_keys_documented[] = {
+    "wifi", "screen_mirror", "screen_mirror_control", "remote_tap", "ssh_mode",
+    "ssh_root_login", "usb_modules", "update_source", "update_channel", NULL
+};
+#endif
+
+bool config_key_is_system(const char *key) {
+    if (!key || !*key) return true;
+    for (int i = 0; user_keys[i]; i++)
+        if (strcmp(key, user_keys[i]) == 0) return false;
+    for (int i = 0; user_prefixes[i]; i++)
+        if (strncmp(key, user_prefixes[i], strlen(user_prefixes[i])) == 0) return false;
+    return true;
+}
+
 /* ── Lifecycle ───────────────────────────────────────────────────────────── */
 
 void config_init(Config *cfg) {
-    memset(cfg, 0, sizeof(*cfg));
-    strncpy(cfg->filepath, CONFIG_FILE_PATH, sizeof(cfg->filepath) - 1);
-    cfg->count = 0;
+    config_init_path(cfg, config_user_path());
+}
+
+/* Split mode is chosen by the path: the user file's own path is the default store. */
+static bool is_split(const Config *cfg) {
+    return strcmp(cfg->filepath, config_user_path()) == 0;
 }
 
 void config_init_path(Config *cfg, const char *path) {
@@ -138,10 +206,10 @@ int config_load_sound_set(Config *cfg, const char *tag) {
 
 /* ── File I/O ────────────────────────────────────────────────────────────── */
 
-int config_load(Config *cfg) {
-    cfg->count = 0;
-
-    FILE *f = fopen(cfg->filepath, "r");
+/* filter: 0 = every key, 1 = user-class keys only, 2 = system-class keys only.
+ * Appends to cfg.  Returns -1 when the file cannot be opened. */
+static int parse_file(Config *cfg, const char *path, int filter) {
+    FILE *f = fopen(path, "r");
     if (!f) return -1;
 
     char line[CONFIG_KEY_LEN + CONFIG_VAL_LEN + 16];
@@ -166,6 +234,7 @@ int config_load(Config *cfg) {
         char *val = trim(eq + 1);
 
         if (*key == '\0') continue;
+        if (filter && config_key_is_system(key) != (filter == 2)) continue;
 
         /* Store entry */
         if (cfg->count < CONFIG_MAX_KEYS) {
@@ -181,25 +250,77 @@ int config_load(Config *cfg) {
     return 0;
 }
 
-int config_save(const Config *cfg) {
-    char tmp_path[160];
-    FILE *f = file_write_atomic_open(cfg->filepath, tmp_path, sizeof(tmp_path));
-    if (!f) return -1;
+/* One half of the default store: its own file when that exists, else the legacy file. */
+static int load_half(Config *cfg, const char *own, int filter) {
+    if (parse_file(cfg, own, filter) == 0) return 0;
+    if (errno != ENOENT) return -1;     /* unreadable is not absent: never fall back past it */
+    return parse_file(cfg, legacy_path_buf, filter);
+}
 
-    if (fprintf(f, "# Configuration\n") < 0 ||
-        fprintf(f, "# Auto-generated — edit with control_panel\n\n") < 0) {
-        file_write_atomic_abort(f, tmp_path);
-        return -1;
+int config_load(Config *cfg) {
+    cfg->count = 0;
+    if (!is_split(cfg)) return parse_file(cfg, cfg->filepath, 0);
+
+    if (skip_user_file) return load_half(cfg, system_path_buf, 2);
+    int u = load_half(cfg, cfg->filepath, 1);
+    int s = load_half(cfg, system_path_buf, 2);
+    return (u == 0 || s == 0) ? 0 : -1;
+}
+
+/* Serialise the entries of one class (0 = all) into buf; returns the length. */
+static size_t render(const Config *cfg, int filter, char *buf, size_t sz) {
+    size_t n = (size_t)snprintf(buf, sz, "# Configuration\n# Auto-generated — edit with control_panel\n\n");
+    for (int i = 0; i < cfg->count && n < sz; i++) {
+        if (filter && config_key_is_system(cfg->entries[i].key) != (filter == 2)) continue;
+        n += (size_t)snprintf(buf + n, sz - n, "%s=%s\n", cfg->entries[i].key, cfg->entries[i].value);
+    }
+    return n < sz ? n : sz - 1;
+}
+
+/* mkdir -p for the parent of path. */
+static void mkdir_parents(const char *path) {
+    char d[256];
+    parent_dir(path, d, sizeof(d));
+    for (char *p = d + 1; *p; p++)
+        if (*p == '/') { *p = '\0'; mkdir(d, 0755); *p = '/'; }
+    mkdir(d, 0755);
+}
+
+int config_save(const Config *cfg) {
+    static char buf[CONFIG_MAX_KEYS * (CONFIG_KEY_LEN + CONFIG_VAL_LEN + 4) + 256];
+
+    if (!is_split(cfg)) {
+        char tmp_path[160];
+        FILE *f = file_write_atomic_open(cfg->filepath, tmp_path, sizeof(tmp_path));
+        if (!f) return -1;
+        size_t n = render(cfg, 0, buf, sizeof(buf));
+        if (fwrite(buf, 1, n, f) != n) { file_write_atomic_abort(f, tmp_path); return -1; }
+        return file_write_atomic_commit(f, tmp_path, cfg->filepath);
     }
 
-    for (int i = 0; i < cfg->count; i++) {
-        if (fprintf(f, "%s=%s\n", cfg->entries[i].key, cfg->entries[i].value) < 0) {
-            file_write_atomic_abort(f, tmp_path);
-            return -1;
+    int rc = 0;
+    mkdir_parents(cfg->filepath);
+    size_t n = render(cfg, 1, buf, sizeof(buf));
+    if (safe_write_file(cfg->filepath, buf, n, 0644, 0) != 0) rc = -1;
+
+    if (geteuid() == 0) {
+        /* Root writes the system file below a root-owned directory, never through a link. */
+        mkdir_parents(system_path_buf);
+        n = render(cfg, 2, buf, sizeof(buf));
+        if (safe_write_file(system_path_buf, buf, n, 0644, SAFE_WRITE_NOFOLLOW_DIR) != 0) rc = -1;
+    } else {
+        /* Hand each system key that differs from what is stored to the helper. */
+        Config cur;
+        cur.count = 0;
+        (void)load_half(&cur, system_path_buf, 2);
+        for (int i = 0; i < cfg->count; i++) {
+            const ConfigEntry *e = &cfg->entries[i];
+            if (!config_key_is_system(e->key)) continue;
+            if (strcmp(config_get(&cur, e->key, "\x01"), e->value) == 0) continue;
+            if (!system_writer || system_writer(e->key, e->value) != 0) { errno = EACCES; rc = -1; }
         }
     }
-
-    return file_write_atomic_commit(f, tmp_path, cfg->filepath);
+    return rc;
 }
 
 /* ── Getters ─────────────────────────────────────────────────────────────── */

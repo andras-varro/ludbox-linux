@@ -2,7 +2,7 @@
 # play.sh - run one Windows program on the panel from a shell, outside the launcher: stop the unit's app,
 # run a session (winsession run in the lab chroot), and when it ends start the unit's app again. setup.sh
 # installs it as <lab>/play.sh. WINLAB names the lab directory (default /home/root/winlab). The program's
-# output goes to /root/session.log in the chroot.
+# output goes to session.log in the wine home.
 # Usage: play.sh <directory under C:\> <program>.exe [<argument>...]
 LAB="${WINLAB:-/home/root/winlab}"
 if [ $# -lt 2 ]; then
@@ -17,11 +17,13 @@ for a in "$@"; do
 done
 
 restore() {
-    "$LAB/run.sh" "winsession stop"
+    "$LAB/run.sh" --xstop "winsession stop"
+    "$LAB/run.sh" --cd eject
     /etc/init.d/arca-app start
 }
 trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 /etc/init.d/arca-app stop
-"$LAB/run.sh" "$cmd"
+"$LAB/run.sh" --cd drives
+"$LAB/run.sh" --x "$cmd"

@@ -4,10 +4,16 @@
 # Usage:
 #   arca-backup items                        list the backup items this unit declares
 #   arca-backup export <dir> <id>...         write <dir>/ludbox-backup-<host>-<stamp>[-<n>].tar.gz (never overwrites)
+#                                            (export --system-tars <dir>: adds the tars in <dir> as the one member ludbox-system.tar)
 #                                            (files=yes items: copied into <dir>/ludbox-files-<host>/ instead)
 #   arca-backup archives <dir>               list the backup archives in <dir>, newest first
 #   arca-backup contents <archive>           what an archive holds, as THIS unit understands it
 #   arca-backup import <archive> <id>...     restore the selected items from an archive
+#                                            (import --system-out <dir>: the system part is not written but handed back as <dir>/sys-N.tar, see systemtar)
+#   arca-backup export-system-ids <id>...    the ids among them that have a system part (the caller fetches that part through the helper)
+#   arca-backup restore-system-stream <id>... (root, run by the helper verb restore-system) system part of a restore, tar on stdin
+#   arca-backup export-system-stream <id>...  (root, run by the helper verb backup-system) system part of an export, tar on stdout
+#   arca-backup keyclass <key>               user|system: which part of a config a setting key belongs to
 #
 # Stdout is a contract that callers parse, one line per fact:
 #   item <id> unit=<yes|no> secret=<yes|no> reboot=<yes|no> [default=no] <name...>   (default=no only for such items)
@@ -19,7 +25,11 @@
 #   files copied=<n> unchanged=<n> skipped=<n>   (export/import with a files=yes item, before exported/done)
 #   skipped <name|size|case|link> <path>      (after files: at most ten, a file not copied and why)
 #   board <id> skipped: made on <b>, this is <b2>   (import: a board=yes item whose archive is from another board; not restored)
+#   line skipped <path> locked    (a line= item whose shadow line has a locked or empty password: not saved, not written back)
 #   imported <id>
+#   system <id>                   (export-system-ids: one line per item with a system part)
+#   systemtar <file> <id>...      (import --system-out: a tar for the helper verb restore-system, at most nine ids per tar)
+#   system skipped <id>...        (import without --system-out, as a user: no way to write them)
 #   done reboot=<yes|no>
 #   error <text>                  (and a nonzero exit; nothing is written after it)
 #
@@ -50,16 +60,41 @@ TMP=""
 PART=""
 LINESTAGED=""
 
+# The user part of the state lives in the user's home, the system part outside it. An item's paths= may
+# name the home as "~/": it is expanded here to the running user's home (HOMEREL, relative to /), so
+# one item file serves any user name. Without the default user the home is root's, as before.
+# Home resolution: a non-root caller's own $HOME (the real unit); otherwise the default user (name from
+# /usr/lib/arca/user.sh, the one home of it) looked up in the unit's own passwd; otherwise /home/root (the fallback).
+HOMEREL=home/root
+if [ -z "$ROOT" ] && [ "$(id -u)" != 0 ] && [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then
+  HOMEREL=${HOME#/}
+else
+  ARCA_USER_NAME=$(ARCA_USER=${ARCA_USER:-}; # shellcheck disable=SC1090
+    . "${ARCA_USER_LIB:-$ROOT/usr/lib/arca/user.sh}" > /dev/null 2>&1; echo "${ARCA_USER:-arca}")
+  ARCA_USER_HOME=$(awk -F: -v u="$ARCA_USER_NAME" '$1 == u { print $6; exit }' "$ROOT/etc/passwd" 2> /dev/null)
+  [ -n "$ARCA_USER_HOME" ] && HOMEREL=${ARCA_USER_HOME#/}
+fi
+# System writes go straight to the tree when this runs as root (or ARCA_BACKUP_DIRECT=1, for the host
+# test; =0 forces the user path there). A user cannot write them: import hands them back for the privilege helper.
+SYSMEMBER=tmp/ludbox-system.tar
+# su drops root for a write inside another account's home (restore-system-stream); the host test names a stand-in.
+SU=${ARCA_BACKUP_SU:-su}
+STAGE=""
+SYSSTAGED=""
+
 die() {
-  echo "error $*"
+  # A stream command owns stdout, so its refusal goes to stderr (DIE_ERR=1).
+  if [ -n "${DIE_ERR:-}" ]; then echo "error $*" >&2; else echo "error $*"; fi
   exit 1
 }
 
 cleanup() {
   [ -n "$TMP" ] && rm -rf "$TMP"
   [ -n "$PART" ] && rm -f "$PART"
+  [ -n "$STAGE" ] && rm -rf "$STAGE"
   rm -f "$ROOT/$INFO"
   [ -n "$LINESTAGED" ] && rm -f "$ROOT/tmp/ludbox-line-"*
+  [ -n "$SYSSTAGED" ] && rm -f "$ROOT/$SYSMEMBER"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -108,6 +143,87 @@ item_file() {
   valid_id "$1" || return 1
   [ -f "$ITEMDIR/$1.item" ] || return 1
   echo "$ITEMDIR/$1.item"
+}
+
+# expand_home <words>: each word with a leading "~/" turned into the user's home (HOMEREL). Globbing is
+# off for the loop: the words are patterns, not files of the current directory.
+expand_home() {
+  set -f
+  eh_o=""
+  for eh_w in $1; do
+    # shellcheck disable=SC2088
+    case "$eh_w" in "~/"*) eh_w="$HOMEREL/${eh_w#"~/"}" ;; esac
+    eh_o="$eh_o $eh_w"
+  done
+  set +f
+  echo "${eh_o# }"
+}
+
+# item_paths <id>: the item's paths= with the home expanded (relative to /)
+item_paths() {
+  expand_home "$(getkey "$ITEMDIR/$1.item" paths)"
+}
+
+# home_owner <name relative to />: the account (passwd uid >= 1000) whose home holds the name, else nothing
+home_owner() {
+  awk -F: -v n="$1" '$3 >= 1000 && $6 ~ /^\/./ { h = substr($6, 2); if (n == h || index(n, h "/") == 1) { print $1; exit } }' "$ROOT/etc/passwd" 2> /dev/null
+}
+
+# own_tree <uid:gid> <path>: give the restored files to the user without following a link: chown -h on every
+# entry find lists (find does not follow links, links themselves are skipped). A directory swapped for a link
+# between find and chown is still a race of the root-only import (no helper verb runs it); the import path
+# proper writes as the user.
+own_tree() {
+  find "$2" ! -type l -exec chown -h "$1" {} + 2> /dev/null
+}
+
+# under_home <name>: true when the name is the home or lies in it, i.e. belongs to the user part
+under_home() {
+  case "$1" in "$HOMEREL" | "$HOMEREL"/*) return 0 ;; esac
+  return 1
+}
+
+# sys_direct: true when system members are written straight into the tree
+sys_direct() {
+  case "${ARCA_BACKUP_DIRECT:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [ "$(id -u)" = 0 ]
+}
+
+# key_is_system <key>: whether a setting key belongs to the system part (a root process reads it) or to
+# the user's own config. This mirrors the table in native_apps/common/config.c (user_keys, user_prefixes);
+# tests/arca_backup_test.sh fails when the two disagree. An unclassified key is system.
+key_is_system() {
+  case "$1" in
+    "") return 0 ;;
+    agc | apps_hide_hidden | attempted | audio_bt_addr | audio_device | audio_enabled | audio_index | audio_lang \
+      | backlight_brightness | blank_minutes | clock_24h | effects_enabled | enh | eq | file_manager_expert \
+      | launcher_title | led_brightness | led_enabled | log_follow | music_enabled | notice_ack | onboard_cards \
+      | onboard_pcm | usb_pcm | rotation | shuffle | tap_action | visu_detail | visu_flash | volume_step \
+      | topbar_audio | topbar_bt | topbar_cpu | topbar_net | theremin_reverb | theremin_sustain) return 1 ;;
+    slot_p* | fx_* | sub_* | library* | jf_* | visu_* | topbar_* | theremin_*) return 1 ;;
+  esac
+  return 0
+}
+
+# conf_part <file> <user|system>: the key=value lines of a legacy config that belong to that part
+conf_part() {
+  while IFS= read -r cp_l || [ -n "$cp_l" ]; do
+    cp_l=${cp_l%"$CR"}
+    case "$cp_l" in "" | "#"*) continue ;; *=*) ;; *) continue ;; esac
+    cp_k=${cp_l%%=*}
+    cp_k=$(echo "$cp_k" | tr -d ' \t')
+    if key_is_system "$cp_k"; then [ "$2" = system ] && echo "$cp_l"; else [ "$2" = user ] && echo "$cp_l"; fi
+  done < "$1"
+}
+
+# merge_conf <current> <fragment>: <current> with each key of <fragment> replaced (or appended)
+merge_conf() {
+  awk '
+    function key(l,   k) { k = l; sub(/=.*/, "", k); gsub(/[ \t]/, "", k); return k }
+    NR == FNR { if ($0 ~ /=/) { f[key($0)] = $0; o[++n] = key($0) } next }
+    { k = key($0); if ($0 ~ /=/ && k in f) { print f[k]; done[k] = 1 } else print }
+    END { for (i = 1; i <= n; i++) if (!(o[i] in done)) { print f[o[i]]; done[o[i]] = 1 } }
+  ' "$2" "$1"
 }
 
 # this_board: the board id this unit runs on, or nothing when it cannot be read (then nothing is
@@ -186,11 +302,39 @@ line_spec() {
   [ -n "$LPFX" ]
 }
 
+# line_locked <line>: succeeds when LPATH is a shadow file and the line's password field (the second) is empty,
+# `*` or starts with `!`. Restoring such a line over a root that has a password would lock root out, and every
+# admin verb needs that password, so a locked or empty line is neither saved nor written back.
+line_locked() {
+  [ "$LPATH" = etc/shadow ] || return 1
+  ll_p=$(printf '%s\n' "$1" | awk -F: '{ print $2 }')
+  case "$ll_p" in "" | '*' | '!'*) return 0 ;; esac
+  return 1
+}
+
 # line_stage <id>: writes tmp/ludbox-line-<id> under the root with the first line of LPATH that
 # starts with LPFX (nothing if there is none); the member the archive carries for a line= item.
+# The name is fixed (the archive member is) and /tmp is shared, so another account can plant a file or a link
+# there: any existing entry is removed first and the new file is created exclusively (noclobber, O_EXCL), mode
+# 0600. When that fails the line is not staged (returns 1) and nothing at that path is trusted or archived.
 line_stage() {
-  ( umask 077; awk -v p="$LPFX" 'index($0, p) == 1 { print; exit }' "$ROOT/$LPATH" 2> /dev/null > "$ROOT/tmp/ludbox-line-$1" )
-  [ -s "$ROOT/tmp/ludbox-line-$1" ] || rm -f "$ROOT/tmp/ludbox-line-$1"
+  ls_f="$ROOT/tmp/ludbox-line-$1"
+  rm -f "$ls_f" 2> /dev/null
+  if [ -e "$ls_f" ] || [ -L "$ls_f" ]; then return 1; fi
+  if ! ( umask 077; set -C; awk -v p="$LPFX" 'index($0, p) == 1 { print; exit }' "$ROOT/$LPATH" 2> /dev/null > "$ls_f" ) 2> /dev/null; then
+    rm -f "$ls_f" 2> /dev/null
+    return 1
+  fi
+  if [ -s "$ls_f" ] && [ ! -L "$ls_f" ]; then
+    if line_locked "$(head -n 1 "$ls_f")"; then
+      rm -f "$ls_f"
+      echo "line skipped $LPATH locked"
+      return 1
+    fi
+    return 0
+  fi
+  rm -f "$ls_f"
+  return 1
 }
 
 # line_restore <member-file>: replaces (or adds) that one line in LPATH, atomically: a copy
@@ -198,6 +342,7 @@ line_stage() {
 line_restore() {
   lr_l=$(head -n 1 "$1")
   case "$lr_l" in "$LPFX"*) ;; *) return 0 ;; esac
+  if line_locked "$lr_l"; then echo "line skipped $LPATH locked"; return 0; fi
   lr_t="$ROOT/$LPATH"
   lr_n="$lr_t.new"
   if [ -f "$lr_t" ]; then cp -p "$lr_t" "$lr_n" || return 1; else : > "$lr_n" && chmod 600 "$lr_n" || return 1; fi
@@ -338,7 +483,54 @@ files_report() {
   sed -n 's/^S /skipped /p' "$TMP/sf.plan" | head -n 10
 }
 
+# sys_tar_check <tar>: refuses (die) a tar with anything but regular files and directories, or a name that is
+# absolute or climbs out; the system part of an archive is only ever such a tar.
+sys_tar_check() {
+  tar -tf "$1" > "$TMP/stc.names" 2> "$TMP/stc.err" || die "not a tar in the system part"
+  [ -z "$(sed -n "s/^tar: [Rr]emoving leading.*/x/p" "$TMP/stc.err" | head -n 1)" ] || die "unsafe member in the system part"
+  tar -tvf "$1" 2> /dev/null | awk '{ t = substr($0, 1, 1); if (t != "-" && t != "d") print $6 }' > "$TMP/stc.bad"
+  [ ! -s "$TMP/stc.bad" ] || die "unsafe member $(head -n 1 "$TMP/stc.bad")"
+  while IFS= read -r stc_m; do
+    case "${stc_m#./}" in /* | .. | ../* | */.. | */../*) die "unsafe member $stc_m" ;; esac
+  done < "$TMP/stc.names"
+}
+
+# sys_member_id <member> <id>: the member is one the item may have in the system part: its staged line, a
+# path it declares outside every home, or a directory above such a path.
+sys_member_id() {
+  if line_spec "$2" && [ "$1" = "tmp/ludbox-line-$2" ]; then return 0; fi
+  for smp in $(item_paths "$2"); do
+    if ! under_home "${smp%%[*?[]*}" && member_matches "$1" "$smp"; then return 0; fi
+    case "$smp" in "$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# has_system_part <id>: the item declares a path outside every home, or a line= file
+has_system_part() {
+  line_spec "$1" && return 0
+  for hsp in $(item_paths "$1"); do
+    under_home "${hsp%%[*?[]*}" || return 0
+  done
+  return 1
+}
+
+cmd_export_system_ids() {
+  [ $# -ge 1 ] || die "usage: export-system-ids <id>..."
+  for id in "$@"; do
+    item_file "$id" > /dev/null || die "unknown item $id"
+    has_system_part "$id" && echo "system $id"
+  done
+  return 0
+}
+
 cmd_export() {
+  systars=""
+  if [ "${1:-}" = --system-tars ]; then
+    [ $# -ge 2 ] || die "usage: export [--system-tars <dir>] <dir> <id>..."
+    systars=$2
+    shift 2
+  fi
   [ $# -ge 2 ] || die "usage: export <dir> <id>..."
   dir=$1
   shift
@@ -356,18 +548,17 @@ cmd_export() {
   mktmp
   : > "$TMP/list"
   for id in $tids; do
-    paths=$(getkey "$ITEMDIR/$id.item" paths)
+    paths=$(item_paths "$id")
     # shellcheck disable=SC2086
     (cd "${ROOT:-/}" && for p in $paths; do
       for g in $p; do
-        { [ -e "$g" ] || [ -L "$g" ]; } && echo "$g"
+        if [ -L "$g" ] || [ -r "$g" ]; then echo "$g"; elif [ -e "$g" ]; then echo "$g" >> "$TMP/unread"; fi
       done
     done) >> "$TMP/list"
   done
   mkdir -p "$ROOT/tmp" || die "cannot create $ROOT/tmp"
   for id in $tids; do
-    line_spec "$id" && line_stage "$id" && LINESTAGED=1
-    [ -f "$ROOT/tmp/ludbox-line-$id" ] && echo "tmp/ludbox-line-$id" >> "$TMP/list"
+    if line_spec "$id" && line_stage "$id"; then LINESTAGED=1; echo "tmp/ludbox-line-$id" >> "$TMP/list"; fi
   done
   host=$(host_name)
   host=${host:-unit}
@@ -381,6 +572,7 @@ cmd_export() {
     echo "host=$host"
     echo "version=$(os_version)"
     echo "date=$stamp"
+    echo "home=$HOMEREL"
     [ -n "$board" ] && echo "board=$board"
     echo "ids=$*"
     if [ -n "$fids" ]; then
@@ -395,7 +587,7 @@ cmd_export() {
     mkdir -p "$dir/$fdir" 2> "$TMP/mkerr" || die "$(err_reason stick "cannot create $fdir" "$TMP/mkerr")"
     find "$dir/$fdir" -type l | grep -q . && die "unsafe link in $fdir"
     fpaths=""
-    for id in $fids; do fpaths="$fpaths $(getkey "$ITEMDIR/$id.item" paths)"; done
+    for id in $fids; do fpaths="$fpaths $(item_paths "$id")"; done
     # shellcheck disable=SC2086
     sync_files "${ROOT:-/}" "$dir/$fdir" stick $fpaths
   fi
@@ -408,6 +600,25 @@ cmd_export() {
   # The info member goes FIRST: read_info stops reading after it, so opening a multi-GB archive costs
   # a few KB of gzip, not the whole stream. It is added here, not to list, so sort cannot move it.
   { echo "$INFO"; sort -u "$TMP/list" | prune_covered | awk -v i="$INFO" '$0 != i'; } > "$TMP/list.u"
+  # The system part, fetched by the caller through the privilege helper, is one tar member of its own: the
+  # tars in the --system-tars folder are merged into it (BusyBox tar cannot join archives). Their members
+  # are checked like a restore checks them: regular files and directories under a relative name.
+  if [ -n "$systars" ]; then
+    sysx="$TMP/sysx"
+    mkdir -p "$sysx"
+    for st in "$systars"/*.tar; do
+      [ -f "$st" ] || continue
+      sys_tar_check "$st"
+      tar -xf "$st" -C "$sysx" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+    done
+    chmod -R u+rwX "$sysx" 2> /dev/null
+    (cd "$sysx" && find . ! -name . | head -n 1) > "$TMP/sys.list"
+    if [ -s "$TMP/sys.list" ]; then
+      tar -cf "$ROOT/$SYSMEMBER" -C "$sysx" . 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+      SYSSTAGED=1
+      echo "$SYSMEMBER" >> "$TMP/list.u"
+    fi
+  fi
   # Stream tar into gzip. POSIX sh has no pipefail: tar's status goes to a file from inside the left
   # side of the pipe, gzip's is the pipeline's own. A missing or non-zero status file is a failure.
   # Both stderrs are kept (gzip's braced, so a redirect the shell cannot open lands there too) and the
@@ -423,6 +634,7 @@ cmd_export() {
   fi
   PART=""
   [ -n "$fids" ] && files_report
+  [ -s "$TMP/unread" ] && [ -z "$systars" ] && sed "s/^/system skipped unreadable /" "$TMP/unread"
   echo "exported $out"
 }
 
@@ -462,6 +674,7 @@ read_info() {
   INFO_IDS=$(getkey "$TMP/$INFO" ids)
   INFO_FILES=$(getkey "$TMP/$INFO" files)
   INFO_FILEIDS=$(getkey "$TMP/$INFO" fileids)
+  INFO_HOME=$(getkey "$TMP/$INFO" home)
 }
 
 cmd_contents() {
@@ -535,7 +748,29 @@ check_safe() {
   fi
 }
 
+# sys_emit_chunk <id>...: tars the staged system members those items may have as $sysout/sys-<n>.tar and
+# prints "systemtar <file> <id>..."; nothing when the stage holds none of theirs.
+sys_emit_chunk() {
+  : > "$TMP/chunk.list"
+  while IFS= read -r sec_m; do
+    for sec_id in "$@"; do
+      if sys_member_id "$sec_m" "$sec_id"; then echo "$sec_m" >> "$TMP/chunk.list"; break; fi
+    done
+  done < "$TMP/sys.list"
+  prune_covered < "$TMP/chunk.list" > "$TMP/chunk.p"
+  [ -s "$TMP/chunk.p" ] || return 0
+  sec_n=$((sec_n + 1))
+  tar -cf "$sysout/sys-$sec_n.tar" -C "$TMP/sys" -T "$TMP/chunk.p" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+  echo "systemtar $sysout/sys-$sec_n.tar $*"
+}
+
 cmd_import() {
+  sysout=""
+  if [ "${1:-}" = --system-out ]; then
+    [ $# -ge 2 ] || die "usage: import [--system-out <dir>] <archive> <id>..."
+    sysout=$2
+    shift 2
+  fi
   [ $# -ge 2 ] || die "usage: import <archive> <id>..."
   arc=$1
   shift
@@ -572,7 +807,7 @@ cmd_import() {
     case " $INFO_FILEIDS " in
       *" $id "*)
         fsel="$fsel $id"
-        fpaths="$fpaths $(getkey "$ITEMDIR/$id.item" paths)"
+        fpaths="$fpaths $(item_paths "$id")"
         ;;
     esac
   done
@@ -582,31 +817,174 @@ cmd_import() {
     case "$arc" in */*) fsrc=${arc%/*}/$INFO_FILES ;; *) fsrc=$INFO_FILES ;; esac
     [ -d "$fsrc" ] || die "missing folder $INFO_FILES"
   fi
-  # One extract pass for every selected item: each pass decompresses the whole
-  # archive, which is minutes on this CPU once retro games are in it.
+  # What goes where. An archive from a unit with another home (or none recorded: made before the user
+  # model, so root's home) is mapped onto this unit's home member by member. Members under the home are
+  # the user part, written by this process; every other member is the system part, extracted straight
+  # when this runs as root and handed to the privilege helper's restore-system verb otherwise.
+  AH=${INFO_HOME:-home/root}
   reboot=no
-  : > "$TMP/sel"
+  : > "$TMP/sel.u"
+  : > "$TMP/sel.s"
+  SYSIDS=""
   for id in "$@"; do
     [ "$(getkey "$ITEMDIR/$id.item" reboot)" = yes ] && reboot=yes
     case " $fsel " in *" $id "*) continue ;; esac
-    paths=$(getkey "$ITEMDIR/$id.item" paths)
+    paths=$(item_paths "$id")
     while IFS= read -r m; do
       s=${m#./}
       s=${s%/}
       [ -n "$s" ] || continue
       [ "$s" = "$INFO" ] && continue
+      case "$s" in
+        "$AH") t=$HOMEREL ;;
+        "$AH"/*) t="$HOMEREL/${s#"$AH"/}" ;;
+        *) t=$s ;;
+      esac
       for p in $paths; do
-        if member_matches "$s" "$p"; then
-          echo "$m" >> "$TMP/sel"
+        if member_matches "$t" "$p"; then
+          if under_home "$t"; then
+            echo "$m" >> "$TMP/sel.u"
+            echo "$t" >> "$TMP/sel.ut"
+          else
+            echo "$m" >> "$TMP/sel.s"
+            case " $SYSIDS " in *" $id "*) ;; *) SYSIDS="$SYSIDS $id" ;; esac
+          fi
           break
         fi
       done
     done < "$TMP/members"
   done
-  if [ -s "$TMP/sel" ]; then
-    sort -u "$TMP/sel" | prune_covered > "$TMP/sel.p"
-    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "${ROOT:-/}" -T "$TMP/sel.p" 2> "$TMP/tarerr" \
-      || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+  # legacy=<old>><action>: a member an archive made before the user model carries under a path this unit
+  # no longer lists. Action split-config: a whole config file whose keys are sorted by key_is_system into
+  # the user's config and the system config (the file itself is never restored).
+  : > "$TMP/splits"
+  for id in "$@"; do
+    for le in $(getkey "$ITEMDIR/$id.item" legacy); do
+      case "$le" in *">split-config") ;; *) continue ;; esac
+      old=${le%%>*}
+      grep -qx "$old" "$TMP/members" || continue
+      echo "$old" >> "$TMP/splits"
+      case " $SYSIDS " in *" $id "*) ;; *) SYSIDS="$SYSIDS $id" ;; esac
+    done
+  done
+  # legacy=<old>>~/<new>: a single file an archive made before the user model carries at a system path
+  # (opt/ludfin/ludfin.conf) and this unit keeps in the user's home; restored to <new> under the home.
+  : > "$TMP/moves"
+  for id in "$@"; do
+    for le in $(getkey "$ITEMDIR/$id.item" legacy); do
+      case "$le" in *">~/"*) ;; *) continue ;; esac
+      old=${le%%>*}
+      grep -qx "$old" "$TMP/members" || continue
+      echo "$old ${le#*>~/}" >> "$TMP/moves"
+    done
+  done
+  SYSIDS=${SYSIDS# }
+  mkdir -p "$TMP/sys"
+  # ludbox-system.tar: the system part of an archive a user made, fetched through the privilege helper. Its
+  # members are checked, then only those of the selected items are extracted into the system stage.
+  if grep -qx "$SYSMEMBER" "$TMP/members"; then
+    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP" "$SYSMEMBER" || die "tar failed"
+    sys_tar_check "$TMP/$SYSMEMBER"
+    : > "$TMP/nsel"
+    while IFS= read -r m; do
+      s=${m#./}
+      s=${s%/}
+      [ -n "$s" ] || continue
+      for id in "$@"; do
+        if sys_member_id "$s" "$id"; then
+          echo "$m" >> "$TMP/nsel"
+          case " $SYSIDS " in *" $id "*) ;; *) SYSIDS="${SYSIDS:+$SYSIDS }$id" ;; esac
+          break
+        fi
+      done
+    done < "$TMP/stc.names"
+    prune_covered < "$TMP/nsel" > "$TMP/nsel.p"
+    if [ -s "$TMP/nsel.p" ]; then
+      tar -xf "$TMP/$SYSMEMBER" -C "$TMP/sys" -T "$TMP/nsel.p" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+    fi
+    rm -f "$TMP/$SYSMEMBER"
+  fi
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP" "$old" || die "tar failed"
+    conf_part "$TMP/$old" user > "$TMP/lc.user"
+    conf_part "$TMP/$old" system > "$TMP/lc.sys"
+    uc="$ROOT/$HOMEREL/.config/arca/arca_config.conf"
+    if [ -s "$TMP/lc.user" ]; then
+      mkdir -p "${uc%/*}" || die "cannot write $uc"
+      [ -f "$uc" ] || : > "$uc"
+      # shellcheck disable=SC2015
+      merge_conf "$uc" "$TMP/lc.user" > "$uc.new" && mv "$uc.new" "$uc" || die "cannot write $uc"
+    fi
+    if [ -s "$TMP/lc.sys" ]; then
+      sc="$ROOT/etc/arca/system.conf"
+      [ -f "$sc" ] || sc=/dev/null
+      if sys_direct; then
+        mkdir -p "$ROOT/etc/arca" || die "cannot write etc/arca/system.conf"
+        # shellcheck disable=SC2015
+        merge_conf "$sc" "$TMP/lc.sys" > "$ROOT/etc/arca/system.conf.new" \
+          && mv "$ROOT/etc/arca/system.conf.new" "$ROOT/etc/arca/system.conf" || die "cannot write etc/arca/system.conf"
+      else
+        mkdir -p "$TMP/sys/etc/arca"
+        merge_conf "$sc" "$TMP/lc.sys" > "$TMP/sys/etc/arca/system.conf"
+      fi
+    fi
+  done < "$TMP/splits"
+  # One extract pass for every selected item: each pass decompresses the whole
+  # archive, which is minutes on this CPU once retro games are in it.
+  if [ -s "$TMP/sel.u" ]; then
+    sort -u "$TMP/sel.u" | prune_covered > "$TMP/sel.p"
+    if [ "$AH" = "$HOMEREL" ]; then
+      gzip -dc "$arc" 2> /dev/null | tar -xf - -C "${ROOT:-/}" -T "$TMP/sel.p" 2> "$TMP/tarerr" \
+        || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+    else
+      # No tar --transform in BusyBox: extract beside the destination (same filesystem, so a rename, not a
+      # second copy) and move each file to the mapped name. Links in the stage are never followed.
+      STAGE="$ROOT/$HOMEREL/.arca-restore.$$"
+      rm -rf "$STAGE"
+      mkdir -p "$STAGE" || die "cannot write $HOMEREL"
+      gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$STAGE" -T "$TMP/sel.p" 2> "$TMP/tarerr" \
+        || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+      if [ -d "$STAGE/$AH" ]; then
+        (cd "$STAGE/$AH" && find . -type f) | while IFS= read -r mf; do
+          mf=${mf#./}
+          mkdir -p "$ROOT/$HOMEREL/${mf%/*}" 2> /dev/null
+          mv -f "$STAGE/$AH/$mf" "$ROOT/$HOMEREL/$mf" || echo "$mf" >> "$TMP/mverr"
+        done
+        [ -s "$TMP/mverr" ] && die "cannot write $HOMEREL/$(head -n 1 "$TMP/mverr")"
+      fi
+      rm -rf "$STAGE"
+      STAGE=""
+    fi
+    # Run as root (the unit before the user model, or a recovery): the restored files belong to the user.
+    if [ "$(id -u)" = 0 ] && [ -d "$ROOT/$HOMEREL" ]; then
+      own=$(stat -c %u:%g "$ROOT/$HOMEREL" 2> /dev/null)
+      if [ -n "$own" ] && [ "$own" != 0:0 ]; then
+        sort -u "$TMP/sel.ut" | while IFS= read -r ct; do
+          [ -e "$ROOT/$ct" ] && own_tree "$own" "$ROOT/$ct"
+        done
+      fi
+    fi
+  fi
+  while read -r old new; do
+    [ -n "$old" ] || continue
+    gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP" "$old" || die "tar failed"
+    mkdir -p "$ROOT/$HOMEREL/${new%/*}" || die "cannot write $HOMEREL/$new"
+    cp "$TMP/$old" "$ROOT/$HOMEREL/$new" || die "cannot write $HOMEREL/$new"
+    if [ "$(id -u)" = 0 ]; then
+      own=$(stat -c %u:%g "$ROOT/$HOMEREL" 2> /dev/null)
+      [ -n "$own" ] && [ "$own" != 0:0 ] && own_tree "$own" "$ROOT/$HOMEREL/${new%%/*}"
+    fi
+  done < "$TMP/moves"
+  if [ -s "$TMP/sel.s" ]; then
+    sort -u "$TMP/sel.s" | prune_covered > "$TMP/sel.sp"
+    if sys_direct; then
+      gzip -dc "$arc" 2> /dev/null | tar -xf - -C "${ROOT:-/}" -T "$TMP/sel.sp" 2> "$TMP/tarerr" \
+        || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+    else
+      gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP/sys" -T "$TMP/sel.sp" 2> "$TMP/tarerr" \
+        || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+    fi
   fi
   # line= items: the member is one staged line, merged into the target file, never extracted over it.
   # An archive without the member (or with a line that lacks the prefix) leaves the file untouched.
@@ -614,13 +992,171 @@ cmd_import() {
     line_spec "$id" || continue
     grep -qx "tmp/ludbox-line-$id" "$TMP/members" || continue
     gzip -dc "$arc" 2> /dev/null | tar -xf - -C "$TMP" "tmp/ludbox-line-$id" || die "tar failed"
-    line_restore "$TMP/tmp/ludbox-line-$id" || die "cannot write $LPATH"
     [ "$(getkey "$ITEMDIR/$id.item" reboot)" = yes ] && reboot=yes
+    if sys_direct; then
+      line_restore "$TMP/tmp/ludbox-line-$id" || die "cannot write $LPATH"
+    else
+      mkdir -p "$TMP/sys/tmp"
+      cp "$TMP/tmp/ludbox-line-$id" "$TMP/sys/tmp/ludbox-line-$id"
+      case " $SYSIDS " in *" $id "*) ;; *) SYSIDS="${SYSIDS:+$SYSIDS }$id" ;; esac
+    fi
   done
+  if [ -n "$SYSIDS" ]; then
+    (cd "$TMP/sys" && find . ! -type l \( -type f -o -type d \) ! -name . | sed 's,^\./,,') > "$TMP/sys.list"
+    (cd "$TMP/sys" && find . ! -type f ! -type d | sed 's,^\./,,') | sed 's/^/system skipped link /'
+    if sys_direct; then
+      # Only the ludbox-system.tar part can be waiting in the stage here (everything else was written above).
+      for id in $SYSIDS; do
+        line_spec "$id" || continue
+        [ -f "$TMP/sys/tmp/ludbox-line-$id" ] || continue
+        line_restore "$TMP/sys/tmp/ludbox-line-$id" || die "cannot write $LPATH"
+        rm -f "$TMP/sys/tmp/ludbox-line-$id"
+        grep -vx "tmp/ludbox-line-$id" "$TMP/sys.list" > "$TMP/sys.list.n"
+        mv "$TMP/sys.list.n" "$TMP/sys.list"
+      done
+      if [ -s "$TMP/sys.list" ]; then
+        tar -cf - -C "$TMP/sys" -T "$TMP/sys.list" | tar -xf - -C "${ROOT:-/}" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+      fi
+    elif [ -z "$sysout" ]; then
+      echo "system skipped $SYSIDS"
+    else
+      # The system part goes back to the caller as tars of at most nine ids each, the most the helper verb takes.
+      mkdir -p "$sysout" || die "cannot create $sysout"
+      sec_n=0
+      sec_k=0
+      sec_ids=""
+      for id in $SYSIDS; do
+        sec_ids="$sec_ids $id"
+        sec_k=$((sec_k + 1))
+        if [ "$sec_k" -ge 9 ]; then
+          # shellcheck disable=SC2086
+          sys_emit_chunk $sec_ids
+          sec_k=0
+          sec_ids=""
+        fi
+      done
+      # shellcheck disable=SC2086
+      [ -n "$sec_ids" ] && sys_emit_chunk $sec_ids
+    fi
+  fi
   # shellcheck disable=SC2086
   [ -n "$fsel" ] && sync_files "$fsrc" "${ROOT:-/}" unit $fpaths && files_report
   for id in "$@"; do echo "imported $id"; done
   echo "done reboot=$reboot"
+}
+
+# The system part of a restore, run as root by the privilege helper (verb restore-system) with the
+# archive's system members as an uncompressed tar on stdin: restore-system-stream <id>...
+# Format of that stream: ustar, regular files and directories only, member names relative to / (an
+# optional leading "./" is stripped), plus tmp/ludbox-line-<id> for a line= item. A member is accepted
+# only when it lies under a system path (not under any home) of one of the named items, or is that
+# line member; anything else, a link, a device, an absolute or ".." name refuses the whole stream
+# before a byte is written. Each file is copied to a root-owned temp name beside its target and renamed
+# over it, never through a link; its mode is the existing target's, or the stream's with setuid, setgid
+# and sticky removed. Existing files are overwritten, nothing is deleted.
+cmd_restore_system_stream() {
+  DIE_ERR=1
+  [ $# -ge 1 ] || die "usage: restore-system-stream <id>..."
+  for id in "$@"; do
+    item_file "$id" > /dev/null || die "unknown item $id"
+  done
+  mktmp
+  cat > "$TMP/in.tar" || die "cannot read the stream"
+  tar -tf "$TMP/in.tar" > "$TMP/members" 2> "$TMP/tarerr" || die "not a tar stream"
+  [ -z "$(sed -n "s/^tar: [Rr]emoving leading.*/x/p" "$TMP/tarerr" | head -n 1)" ] || die "unsafe member"
+  tar -tvf "$TMP/in.tar" 2> /dev/null | awk '{ t = substr($0, 1, 1); if (t != "-" && t != "d") print $6 }' > "$TMP/badtype"
+  [ ! -s "$TMP/badtype" ] || die "unsafe member $(head -n 1 "$TMP/badtype")"
+  while IFS= read -r m; do
+    s=${m#./}
+    s=${s%/}
+    [ -n "$s" ] || continue
+    case "$s" in /* | .. | ../* | */.. | */../*) die "unsafe member $m" ;; esac
+    ok=""
+    for id in "$@"; do
+      if sys_member_id "$s" "$id"; then ok=1; break; fi
+    done
+    [ -n "$ok" ] || die "member not allowed $m"
+  done < "$TMP/members"
+  mkdir -p "$TMP/x"
+  tar -xf "$TMP/in.tar" -C "$TMP/x" 2> "$TMP/tarerr" || die "tar failed"
+  (cd "$TMP/x" && find . -type f | sed 's,^\./,,') > "$TMP/files"
+  while IFS= read -r n; do
+    case "$n" in tmp/ludbox-line-*) continue ;; esac
+    # A member inside another account's home (any passwd entry with uid >= 1000, e.g. the wine account's bottles)
+    # is written AS that account: root must not open, create or rename anything in a tree the account can change
+    # (a link swapped in after a check would be followed with root's rights). The account's own rights bound
+    # what a swap can reach, and the files come out owned by it.
+    ou=$(home_owner "$n")
+    if [ -n "$ou" ]; then
+      mode=$(stat -c %a "$TMP/x/$n")
+      mode=${mode#"${mode%???}"}
+      # shellcheck disable=SC2016
+      $SU -s /bin/sh "$ou" -c '
+        d=$1; mode=$2
+        [ -L "$d" ] && exit 1
+        mkdir -p "${d%/*}" || exit 1
+        [ -f "$d" ] && mode=$(stat -c %a "$d")
+        rm -f "$d.new"
+        cat > "$d.new" && chmod "$mode" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
+      ' _ "$ROOT/$n" "$mode" < "$TMP/x/$n" 2> /dev/null || die "cannot write $n"
+      continue
+    fi
+    d="$ROOT/$n"
+    # No link anywhere on the way to the target, and none as the target itself.
+    chk=$ROOT
+    rest=${n%/*}
+    while [ -n "$rest" ]; do
+      chk="$chk/${rest%%/*}"
+      case "$rest" in */*) rest=${rest#*/} ;; *) rest="" ;; esac
+      [ -L "$chk" ] && die "refusing a link at ${chk#"$ROOT"/}"
+    done
+    [ -L "$d" ] && die "refusing a link at $n"
+    mkdir -p "${d%/*}" || die "cannot write $n"
+    if [ -f "$d" ]; then
+      mode=$(stat -c %a "$d")
+    else
+      mode=$(stat -c %a "$TMP/x/$n")
+      mode=${mode#"${mode%???}"}
+    fi
+    # shellcheck disable=SC2015
+    cp "$TMP/x/$n" "$d.new" && chmod "$mode" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; die "cannot write $n"; }
+  done < "$TMP/files"
+  for id in "$@"; do
+    line_spec "$id" || continue
+    [ -f "$TMP/x/tmp/ludbox-line-$id" ] || continue
+    line_restore "$TMP/x/tmp/ludbox-line-$id" || die "cannot write $LPATH"
+  done
+  echo "system-done"
+}
+
+# The system part of an export, run as root by the privilege helper (verb backup-system): every
+# non-home path of the named items as an uncompressed tar on stdout, in the format above. Unreadable
+# paths cannot occur as root; an absent path is simply not in the stream.
+cmd_export_system_stream() {
+  DIE_ERR=1
+  [ $# -ge 1 ] || die "usage: export-system-stream <id>..."
+  for id in "$@"; do
+    item_file "$id" > /dev/null || die "unknown item $id"
+  done
+  mktmp
+  mkdir -p "$ROOT/tmp" || die "cannot create $ROOT/tmp"
+  : > "$TMP/list"
+  for id in "$@"; do
+    # shellcheck disable=SC2046
+    (cd "${ROOT:-/}" && for p in $(item_paths "$id"); do
+      case "$p" in "$HOMEREL"/*) continue ;; esac
+      for g in $p; do { [ -e "$g" ] || [ -L "$g" ]; } && echo "$g"; done
+    done) >> "$TMP/list"
+    if line_spec "$id" && line_stage "$id"; then LINESTAGED=1; echo "tmp/ludbox-line-$id" >> "$TMP/list"; fi
+  done
+  sort -u "$TMP/list" | prune_covered > "$TMP/list.u"
+  [ -s "$TMP/list.u" ] || exit 0
+  tar -cf - -C "${ROOT:-/}" -T "$TMP/list.u" || die "tar failed"
+}
+
+# keyclass <key>: user or system, by key_is_system (the host test compares it with config.c)
+cmd_keyclass() {
+  if key_is_system "$1"; then echo system; else echo user; fi
 }
 
 cmd=$1
@@ -631,5 +1167,9 @@ case "$cmd" in
   archives) cmd_archives "$@" ;;
   contents) cmd_contents "$@" ;;
   import) cmd_import "$@" ;;
+  restore-system-stream) cmd_restore_system_stream "$@" ;;
+  export-system-stream) cmd_export_system_stream "$@" ;;
+  export-system-ids) cmd_export_system_ids "$@" ;;
+  keyclass) cmd_keyclass "$@" ;;
   *) die "usage: arca-backup items | export <dir> <id>... | archives <dir> | contents <archive> | import <archive> <id>..." ;;
 esac

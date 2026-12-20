@@ -1,5 +1,5 @@
 name=Pictures library
-paths=home/root/data/pictures
+paths=~/data/pictures
 unit=no
 secret=no
 reboot=no

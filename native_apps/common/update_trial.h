@@ -63,5 +63,10 @@ const char *update_keep_command(bool pending, UpdateBlChoice choice);
 /* What to do with keep's exit code: 0 reboot; 12 = kept but the boot-loader
  * write failed (old boot loader intact): reboot after a warning; else an error. */
 UpdateKeepAction update_keep_outcome(int exit_code);
+/* The same command as update_keep_command() as an argv for the setuid helper
+ * (no shell): {"arca_priv","update","keep"[,"--bootloader=yes|no"],NULL}.  Fills
+ * av (room for 5 entries + NULL), returns the argc, or -1 when the answer is a
+ * cancel with a boot-loader part pending. */
+int update_keep_priv_argv(bool pending, UpdateBlChoice choice, const char *av[6]);
 
 #endif

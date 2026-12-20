@@ -166,6 +166,27 @@ static void in_player(long start_ms)
 
 /* ── tests ─────────────────────────────────────────────────────────────── */
 
+/* a login saved before the user model sits at an old path: START reads it from there, and nothing is written to the old path or created at the new one by reading */
+static void test_login_read_old_path(void)
+{
+    char oldp[300]; snprintf(oldp, sizeof oldp, "%s.old", own);
+    JfLogin l; memset(&l, 0, sizeof l);
+    snprintf(l.server, sizeof l.server, "10.0.0.1:8096"); snprintf(l.user, sizeof l.user, "bob");
+    snprintf(l.user_id, sizeof l.user_id, "0000000000000000000000000000abcd"); snprintf(l.token, sizeof l.token, "oldtok");
+    snprintf(l.device_id, sizeof l.device_id, "arca-t-v");
+    jf_login_save(&l, oldp);
+    unlink(own);
+    fresh();
+    jv_core_set_read_path(&core, oldp);
+    step(JV_EV_START, 0);
+    CHECK(core.screen != JV_SCR_SIGNIN && STREQ(core.login.token, "oldtok"), "login read from the old path");
+    CHECK(access(own, F_OK) != 0, "reading the old path writes nothing at the new one");
+    unlink(oldp);
+    fresh();
+    step(JV_EV_START, 0);
+    CHECK(core.screen == JV_SCR_SIGNIN, "without a set read path only conf_path is read");
+}
+
 static void test_login_reuse(void)
 {
     JfLogin m; memset(&m, 0, sizeof m);
@@ -918,6 +939,7 @@ int main(void)
     if (!mkdtemp(dir)) { printf("FAIL mkdtemp\n"); return 1; }
     snprintf(own, sizeof own, "%s/own.conf", dir);
     snprintf(other, sizeof other, "%s/other.conf", dir);
+    test_login_read_old_path();
     test_login_reuse();
     test_home();
     test_nav_superseded();

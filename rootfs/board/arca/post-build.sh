@@ -115,6 +115,11 @@ ln -s /home/root/data/ssh/ssh_host_ed25519_key.pub "$TARGET/etc/ssh/ssh_host_ed2
 printf 'Arca root filesystem, built from rootfs/ (Buildroot)\n' > "$TARGET/etc/arca-rootfs"
 chmod 0644 "$TARGET/etc/arca-rootfs"
 
+# /etc/arca holds the unit's own state files (system.conf, admin-mode, first-boot-done), written by arca_priv. Without the
+# directory every settings write and the admin-mode switch fail; the helper also creates it if it is missing.
+mkdir -p "$TARGET/etc/arca"
+chmod 0755 "$TARGET/etc/arca"
+
 # The product name and the image's own version. Buildroot's target-finalize writes usr/lib/os-release
 # (NAME=Buildroot) and an /etc/os-release link BEFORE it copies the overlay and runs this hook
 # (Makefile, 2025.02), so this hook has the last word: lib/arca-os-release.sh (our name file plus
@@ -129,14 +134,44 @@ ln -sfn ../usr/lib/os-release "$TARGET/etc/os-release"
 grep -q '^NAME=' "$TARGET/etc/os-release" || { echo "post-build: os-release not installed" >&2; exit 1; }
 grep -q '^VERSION_ID="[^"]\{1,\}"$' "$TARGET/etc/os-release" || { echo "post-build: VERSION_ID not written" >&2; exit 1; }
 
+# The user-model marker: which generation of the user model this image is (lib/arca-model.sh; the repo file
+# rootfs/board/arca/model-gen is the one home). An image without the file is generation 1; arca-update
+# refuses to move a unit to another generation, because that takes a flash.
+# shellcheck disable=SC1090,SC1091  # a path built from REPO_ROOT; arca-model.sh is exercised by tests/arca_model_gate_test.sh
+. "$REPO_ROOT/lib/arca-model.sh"
+mkdir -p "$TARGET/usr/lib/arca"
+MODEL_GEN=$(arca_model_gen "$REPO_ROOT") || { echo "post-build: model-gen is unreadable" >&2; exit 1; }
+printf '%s\n' "$MODEL_GEN" > "$TARGET/usr/lib/arca/model"
+chmod 0644 "$TARGET/usr/lib/arca/model"
+
 # The board helper, at the path the board-gated boot scripts source it from (hwclock.sh here, the
 # RoomWizard-only device files from the provision rules).
 install -D -m 0644 "$REPO_ROOT/lib/arca-board.sh" "$TARGET/usr/lib/arca/arca-board.sh"
+# The default user's name, for every shell script that needs it (device-files/arca-user.sh).
+install -D -m 0644 "$REPO_ROOT/device-files/arca-user.sh" "$TARGET/usr/lib/arca/user.sh"
+
+# The shared retro folder (device-files/arca-perms makes the same at first boot and re-asserts it on a unit
+# that was provisioned): cores and systems are root's, system (BIOS) and games are the default user's group
+# and setgid, so the user's own files in them inherit the group. The group is the default user's own, from
+# the users table (the account does not exist yet: Buildroot runs mkusers later). This hook runs unprivileged,
+# so chgrp can fail here; the modes and the setgid bit are what the image carries, arca-perms sets the group.
+RETRO="$TARGET/opt/arca/retro"
+mkdir -p "$RETRO/cores" "$RETRO/systems" "$RETRO/system" "$RETRO/games"
+chmod 0755 "$RETRO" "$RETRO/cores" "$RETRO/systems"
+chmod 2775 "$RETRO/system" "$RETRO/games"
+# shellcheck disable=SC2016  # sed script text, the $ are literal
+RETRO_USER=$(sed -n 's/^ARCA_USER=\${ARCA_USER:-\(.*\)}$/\1/p' "$REPO_ROOT/device-files/arca-user.sh")
+RETRO_GID=$(awk -v u="$RETRO_USER" '$1 == u { print $4; exit }' "$(dirname "$0")/users.table")
+[ -n "$RETRO_GID" ] || { echo "post-build: the default user is not in users.table" >&2; exit 1; }
+chgrp "$RETRO_GID" "$RETRO/system" "$RETRO/games" 2> /dev/null || echo "post-build: chgrp $RETRO_GID not permitted here, arca-perms sets the group at first boot"
 
 # Root: home on the card's tree, bash as the login shell (the skeleton gives BusyBox
 # ash via /bin/sh), password locked (key-only login).
 sed -i 's|^root:\([^:]*\):0:0:root:[^:]*:[^:]*$|root:\1:0:0:root:/home/root:/bin/bash|' "$TARGET/etc/passwd"
 grep -q '^root:[^:]*:0:0:root:/home/root:/bin/bash$' "$TARGET/etc/passwd" || { echo "post-build: root passwd line not rewritten" >&2; exit 1; }
 sed -i 's|^root:[^:]*:|root:*:|' "$TARGET/etc/shadow"
+grep -q "^root:\*:" "$TARGET/etc/shadow" || { echo "post-build: root is not locked" >&2; exit 1; }
+# The app user is not visible here: Buildroot runs mkusers on the users table later, inside the
+# filesystem-image step (fs/common.mk), so rootfs/check-rootfs.sh checks the finished tar for it.
 
 exit 0

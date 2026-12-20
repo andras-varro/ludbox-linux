@@ -131,7 +131,8 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 | Update | Shows the installed version and checks for a newer release (CHECK FOR UPDATE); INSTALL UPDATE asks first, then downloads, verifies, backs up and applies it, and the unit reboots. While the download runs a dialog shows how much has arrived and offers CANCEL, which stops it and removes the partial files (the page cannot be left until then; the dialog has no CANCEL once the download is done and the update is being checked and applied). A failed run shows its message and can be retried. Shown only on a unit that has been provisioned with `arca-update`. |
 | Input | Touch calibration and diagnostics; keyboard, mouse and pad testers; which pad is player 1 to 4. |
 | Network | Gateway, DNS, and each interface's state, IP address and MAC. |
-| SSH | Remote login: mode, root login, root password, host name. |
+| SSH | Remote login: mode, root login, host name. Passwords are set on the Users page. |
+| Users | Administration: the admin password, the user's password, and whether the user is admin. Shows **Security: off** until an admin password is set. |
 | Monitor | Uptime, load, temperature, memory and storage, with graphs. |
 | System, Log | Date, time and time zone; the unit's logs, read-only. |
 | Wine Cellar | Raspberry Pi 4 and 400 only (shown on a Pi 3 as untested; not on the RoomWizard): install, update or remove the Windows-programs add-on (below). |
@@ -150,21 +151,35 @@ the settings. VNC passwords are cut to 8 characters, so use a throwaway LAN pass
 ## 5. Reaching the unit over SSH (optional)
 
 You need SSH only to add ScummVM games or copy files off; the screen is enough for
-everything else. The image ships with **root locked and SSH closed to everyone**. The
-root password is first set **on the unit itself: Control Panel, SSH page, PASSWORD** (typed
-twice on the on-screen keyboard, 6 to 32 characters). The Terminal app prints the same
-hint while root is locked ("bad salt" means exactly this).
+everything else. Apps run as an ordinary user (`arca`), not as root. The image ships with
+**root locked and SSH closed to everyone**: the unit asks you once, at the first start of
+the launcher (and again at every start until you choose), how it is administered:
 
-1. SSH page: **PASSWORD**, set one.
-2. **ROOT LOGIN**: tap **ALLOW** and confirm.
-3. **MODE**: choose **KEY + PASSWORD** and confirm.
-4. From your PC run `ssh-copy-id root@<ip>` (Linux, macOS, WSL) and give the password. The
+- **Make this user admin (not secure)**: anyone at the screen may change system settings
+  with no password, as on a unit without accounts. Root stays locked.
+- **Set admin password**: opens the Control Panel **Users** page; the admin (root) password
+  protects system changes (SSH, restoring a backup, installing Wine Cellar) and the debug
+  tools. Everyday actions (Wi-Fi, Bluetooth, power, reboot, the clock, touch calibration)
+  never ask. You can set the user's own password there too.
+
+Until you choose, the unit behaves as the first option, and the Users page shows
+**Security: off**. This is **[unverified]** on a unit: it has run in host tests only.
+
+The Terminal app asks `login:`. Type `arca` and its password for the ordinary shell, or
+`root` and the admin password for the root shell (no password when the user is admin).
+
+1. Users page: set the **user's password** (typed twice on the on-screen keyboard); the
+   default account is called `arca`.
+2. SSH page, **MODE**: choose **KEY + PASSWORD** and confirm. (Root login over SSH stays
+   **KEY ONLY** unless you tap **ROOT LOGIN**, **ALLOW**.)
+3. From your PC run `ssh-copy-id arca@<ip>` (Linux, macOS, WSL) and give the password. The
    IP is on the Control Panel **Network** page, the host name on **Information**;
-   `ssh root@arca-xxxx.local` may work too.
+   `ssh arca@arca-xxxx.local` may work too.
    [unverified: that `.local` names resolve from Windows and macOS PCs, and a Windows
    command for copying the key without `ssh-copy-id`]
-5. Check that `ssh root@<ip>` logs in with the key, then on the SSH page choose
-   **KEY ONLY**. **OFF** closes the port instead, also across reboots. With no screen (a headless Pi), put your public key on the card's boot partition (the one a PC can read) as a file named `authorized_keys`: the next boot adds it for root and renames the file `authorized_keys.imported`; then `ssh root@<ip>` works with no password.
+4. Check that `ssh arca@<ip>` logs in with the key, then on the SSH page choose
+   **KEY ONLY** (refused unless an account that may log in has a key: root with root login
+   allowed, or `arca`). **OFF** closes the port instead, also across reboots. With no screen (a headless Pi), put your public key on the card's boot partition (the one a PC can read) as a file named `authorized_keys`: the next boot adds it for root and renames the file `authorized_keys.imported`; then `ssh root@<ip>` works with no password.
 
 After you flash a card again, the unit has a new host key: run `ssh-keygen -R <ip>` or SSH
 refuses with a warning.

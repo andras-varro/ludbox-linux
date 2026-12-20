@@ -296,11 +296,11 @@ static void last_submit(const JvLast *r, bool clear)
     last_pending = true;
     pthread_cond_signal(&last_cv);
     pthread_mutex_unlock(&last_mu);
-    if (failed) LOG_WARN(&logger, "last: cannot write " JF_LAST_PATH);
+    if (failed) LOG_WARN(&logger, "last: cannot write %s", JF_LAST_PATH);
     if (!last_th_up) last_th_up = pthread_create(&last_th, NULL, last_worker, NULL) == 0;
     if (!last_th_up) {   /* no thread: write here, as it always was */
         if (clear) jv_last_clear(JF_LAST_PATH);
-        else if (jv_last_save(r, JF_LAST_PATH) < 0) LOG_WARN(&logger, "last: cannot write " JF_LAST_PATH);
+        else if (jv_last_save(r, JF_LAST_PATH) < 0) LOG_WARN(&logger, "last: cannot write %s", JF_LAST_PATH);
         pthread_mutex_lock(&last_mu);
         last_pending = false;
         pthread_mutex_unlock(&last_mu);
@@ -464,9 +464,16 @@ int main(int argc, char *argv[])
         }
     }
     logger_init(&logger, JF_APP_BIN, LOG_LEVEL_INFO, false);
+    arca_mkdirs(JF_DATA_DIR);   /* the user's data and config dirs: created before the first write */
+    arca_mkdirs(JF_CONF_DIR);
     for (int k = 0; k < API_N; k++) api[k].log = &logger;
 
-    jv_core_init(&core, JF_CONF_PATH, JV_REUSE_LOGIN_PATH, JV_DEVICE_ID_SUFFIX);
+    char reuse_path[256];
+    arca_pick_readable(reuse_path, sizeof reuse_path, JV_REUSE_LOGIN_PATH, JV_REUSE_LOGIN_OLD_PATH);
+    jv_core_init(&core, JF_CONF_PATH, reuse_path, JV_DEVICE_ID_SUFFIX);
+    char login_path[256];   /* the login is read from the new path, else from where it was saved before the user model; saved to the new path only */
+    arca_pick_readable(login_path, sizeof login_path, JF_CONF_PATH, JF_CONF_OLD_PATH);
+    jv_core_set_read_path(&core, login_path);
     jv_settings_load(&core.set, JF_SETTINGS_PATH);
     jv_last_load(&core.last, JF_LAST_PATH);
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate keeps the core default */

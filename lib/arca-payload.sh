@@ -21,8 +21,8 @@
 arca_payload_table() {
     if [ -n "${ARCA_PAYLOAD_TABLE:-}" ]; then cat "$ARCA_PAYLOAD_TABLE"; return; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' gpu rpi4 rpi4-gpu/gpu-rpi4.tar rootfs/board/rpi4/build-gpu.sh \
-        'usr/lib,usr/lib/dri,usr/share/drirc.d,usr/share/doc/arca-licenses/gpu,home/root/data/retro/cores,home/root/data/retro/systems' \
-        'usr/lib/dri/v3d_dri\.so,usr/lib/libEGL\.so\.1,usr/lib/libGLESv2\.so\.2,usr/lib/libdrm\.so\.2,usr/share/doc/arca-licenses/gpu/mesa-license\.rst,usr/share/doc/arca-licenses/gpu/libdrm-license\.txt,home/root/data/retro/systems/[^/]*\.sys' \
+        'usr/lib,usr/lib/dri,usr/share/drirc.d,usr/share/doc/arca-licenses/gpu,opt/arca/retro/cores,opt/arca/retro/systems' \
+        'usr/lib/dri/v3d_dri\.so,usr/lib/libEGL\.so\.1,usr/lib/libGLESv2\.so\.2,usr/lib/libdrm\.so\.2,usr/share/doc/arca-licenses/gpu/mesa-license\.rst,usr/share/doc/arca-licenses/gpu/libdrm-license\.txt,opt/arca/retro/systems/[^/]*\.sys' \
         'the licence texts of the GPU payload (Mesa, libdrm) and the N64 core'
 }
 
@@ -46,13 +46,14 @@ arca_payload_default_tar() {
 }
 
 # arca_update_target_ok PATH: 0 when arca-update's trial_prepare would accept PATH (absolute, no .. component,
-# nothing under /home/root/data or /home/root/log except the shipped retro cores and systems). ONE RULE IN TWO
+# nothing under /home/root/data, /home/root/log or the user-writable /opt/arca/retro/{system,games}). ONE RULE IN TWO
 # LANGUAGES: device-files/arca-update's case is the other copy, which cannot source this file; each carries this
 # note and tests/arca_payload_test.sh compares their patterns.
 arca_update_target_ok() {
     case "$1" in
         */../*|*/..|/..*|[!/]*) return 1 ;;
-        /home/root/data/retro/cores/*|/home/root/data/retro/systems/*) return 0 ;;
+        /opt/arca/retro/cores/*|/opt/arca/retro/systems/*) return 0 ;;
+        /opt/arca/retro/system|/opt/arca/retro/system/*|/opt/arca/retro/games|/opt/arca/retro/games/*) return 1 ;;
         /home/root/data|/home/root/data/*|/home/root/log|/home/root/log/*) return 1 ;;
     esac
     return 0
@@ -98,10 +99,10 @@ arca_payload_install() {
     if [ -n "$odd" ]; then
         echo "special files, set-id or sticky modes, or links out of their directory: $(printf '%s' "$odd" | head -n 3 | tr '\n' ' ')" >&2; return 1
     fi
-    for s in "$g"/home/root/data/retro/systems/*.sys; do
+    for s in "$g"/opt/arca/retro/systems/*.sys; do
         [ -f "$s" ] || continue
         c=$(sed -n 's/^core=//p' "$s")
-        if [ ! -f "$g/home/root/data/retro/cores/$c" ]; then
+        if [ ! -f "$g/opt/arca/retro/cores/$c" ]; then
             echo "$(basename "$s") names core $c, which the payload does not carry" >&2; return 1
         fi
     done

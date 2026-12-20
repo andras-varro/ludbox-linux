@@ -80,6 +80,9 @@ static inline int shortcut__manifest(const char *dir, const char *stem, const ch
 
 static inline bool shortcut__clean(const char *s) { return s && s[0] && !strchr(s, '\n') && !strchr(s, '\r'); }
 
+/* The user shortcut directory is made on the first shortcut (the image carries only the home). */
+static inline void shortcut__ensure_dir(const char *dir) { char probe[700]; snprintf(probe, sizeof probe, "%s/x", dir); (void)hidden_apps__mkparent(probe); }
+
 /* The wrapper's single-quoted word: ' becomes '\''. */
 static inline void shortcut__quote(FILE *f, const char *s) {
     fputc('\'', f);
@@ -97,6 +100,7 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
     char seed[900], stem[64], wrap[640], icon[640], text[1500];
     snprintf(seed, sizeof seed, "%s\t%s", sysid, file);
     shortcut_stem(stem, sizeof stem, "retro", seed);
+    shortcut__ensure_dir(dir);
     snprintf(wrap, sizeof wrap, "%s/%s.sh", dir, stem);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(icon_sys && shortcut__copy(icon_sys, icon) == 0) &&
@@ -125,15 +129,18 @@ static inline int shortcut_write_retro(const char *dir, const char *name, const 
  * open, and removes it with the game), so the shortcut dies with the game. */
 static inline int shortcut_write_wine(const char *dir, const AppManifest *src, const char *src_dir, const char *src_stem,
                                       char *stem_out, size_t stem_cap) {
+    /* The source folder is written by another account: only a tile the launcher would show there is copied (tile_set.h). */
+    if (!tile_set_folder_ok(src, src_stem)) return -1;
     if (!shortcut__clean(src->name) || !shortcut__clean(src->exec_path) || !shortcut__clean(src_stem) || !shortcut__clean(src_dir)) return -1;
     char seed[400], stem[64], icon[640], text[1900];
-    snprintf(seed, sizeof seed, "%s", src->exec_path);
+    snprintf(seed, sizeof seed, "%s\t%s", src->exec_path, src_stem);   /* every Wine tile names the same helper: the game is the key */
     shortcut_stem(stem, sizeof stem, "wine", seed);
+    shortcut__ensure_dir(dir);
     snprintf(icon, sizeof icon, "%s/%s.ppm", dir, stem);
     if (!(src->icon_path[0] && shortcut__copy(src->icon_path, icon) == 0) && shortcut__window_icon(icon) != 0) return -1;
     const char *am = src->args == ARG_NONE ? "none" : src->args == ARG_FB ? "fb" : src->args == ARG_TOUCH ? "touch" : "fb,touch";
-    int tn = snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%sshortcut=yes\ntarget=%s/%s.app\n", src->name, src->exec_path,
-                      icon, am, src->cpu_max ? "cpu=max\n" : "", src_dir, src_stem);
+    int tn = snprintf(text, sizeof text, "name=%s\nexec=%s\nicon=%s\nargs=%s\n%s%sshortcut=yes\ntarget=%s/%s.app\n", src->name, src->exec_path,
+                      icon, am, src->privileged ? "privileged=yes\n" : "", src->cpu_max ? "cpu=max\n" : "", src_dir, src_stem);
     if (tn < 0 || (size_t)tn >= sizeof text) return -1;   /* same rule as the retro shortcut */
     if (shortcut__manifest(dir, stem, text) != 0) return -1;
     if (stem_out) snprintf(stem_out, stem_cap, "%s", stem);

@@ -61,6 +61,36 @@ int sys_ssh_set_mode(const char *text, SshMode mode, char *out, size_t out_len);
 /* The same for PermitRootLogin: KEY writes prohibit-password, PASSWORD yes,
  * UNKNOWN is refused.  Nothing else is touched. */
 int sys_ssh_set_root_login(const char *text, SshRootLogin root, char *out, size_t out_len);
+/* The two words the helper verb `ssh-apply <off|key|password|keep> <prohibit-password|yes|keep>` takes for a
+ * target: mode UNKNOWN and root UNKNOWN both mean "keep" (leave that part alone). */
+void sys_ssh_apply_words(SshMode mode, SshRootLogin root, const char **mode_word, const char **root_word);
+/* Root's password state from the open verb `users-status` (one line `root=set|locked user=... `):
+ * 1 set, 0 locked, -1 when the text has no root= field or an unknown value. */
+int sys_users_status_root(const char *line);
+/* The optional `keys=yes|no` field of the same line (root has an authorized key; the file is unreadable to the
+ * normal user, so the helper says): 1 yes, 0 no, -1 absent or unknown. */
+int sys_users_status_keys(const char *line);
+/* Whether the lockout guard may count a key: the readable file says so (1), or the helper does (1).  Unknown
+ * (-1 or 0 from both) counts as NO key: KEY ONLY is then refused rather than risked. */
+int sys_ssh_has_key(int helper_keys, int file_key);
+/* The optional `ukeys=yes|no` field: the default user has an authorized key (its home comes from the passwd
+ * entry; the file is unreadable to other users, so the helper says): 1 yes, 0 no, -1 absent or unknown. */
+int sys_users_status_ukeys(const char *line);
+/* The optional `defpw=yes|no` field: the default user's password is still the image default: 1 yes, 0 no, -1 absent or unknown. */
+int sys_users_status_defpw(const char *line);
+/* The KEY ONLY rule: a key login is possible when root may log in (root_login_on) and has a key, or the default
+ * user has a key.  Each argument is 1 yes, 0 no, -1 unknown; unknown counts as no. */
+int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key);
+/* The refusal text when sys_ssh_keyonly_allowed() is 0 and says which key is missing; NULL when allowed. */
+const char *sys_ssh_keyonly_missing(int root_login_on, int root_key, int user_key);
+#define SYS_SSH_WHY_NOKEY          "NO AUTHORIZED KEY"                       /* generic, from sys_ssh_refuse() */
+#define SYS_SSH_WHY_NOKEY_PW       "NO KEY AND ROOT LOGIN IS KEY ONLY"
+#define SYS_SSH_WHY_NOKEY_ANY      "NO KEY FOR ROOT OR THE USER"
+#define SYS_SSH_WHY_NOKEY_USER     "NO USER KEY (NO ROOT PASSWORD LOGIN)"
+/* sys_ssh_refuse_change() with the key state judged separately for the current root login (cur_has_key) and
+ * the target one (has_key): turning root login off takes root's key out of the count. */
+const char *sys_ssh_refuse_change_k(SshMode cur_mode, SshRootLogin cur_root, SshMode mode, SshRootLogin root,
+                                    bool cur_has_key, bool has_key, bool has_password);
 
 /* Rewrite sshd_config text so PasswordAuthentication is `yes` or `no` alone
  * (the primitive under sys_ssh_set_mode; same policy and return). */

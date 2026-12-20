@@ -3,15 +3,17 @@
  * home grid.  Like --grid, leaving it exits the process so the launcher resumes and
  * re-scans its folder.
  *
- * Browse C: (the lab's drive_c) and each mounted USB stick, pick an .exe, name it on the
- * keyboard, then `winadd.sh size` says what the copy needs and the operator picks what to
- * copy; `winadd.sh add` runs as a detached job behind a progress modal.  The script owns
+ * Browse C: (the Wine account's drive_c) and each mounted USB stick, pick an .exe, name it on the
+ * keyboard, then `arca_priv wine-add size` (winadd.sh as root) says what the copy needs and the operator picks what to
+ * copy; `wine-add add` runs as a detached job behind a progress modal.  The script owns
  * every rule about what may be added; this page only asks it and shows its answer.  The
  * pure parts (entry filter, sort, parsers) are winadd_logic.c, host-tested.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
+#include "../common/priv_client.h"
+#include "../common/wine_paths.h"
 #include "winadd_logic.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
@@ -35,8 +37,6 @@
 
 typedef struct { char name[128]; bool dir; } Ent;
 
-static char lab[PATH_MAX_];
-static bool lab_set;
 
 enum { V_ROOT, V_DIR, V_JOB };
 static int view;
@@ -65,15 +65,20 @@ static ModalDialog dlg;
 static bool      dlg_up;
 
 void cp_winadd_set(const char *dir) {
-    snprintf(lab, sizeof lab, "%s", dir);
-    lab_set = true;
+    (void)dir;   /* the lab directory the tile passes is no longer read: the helper knows the lab, wine_paths the Wine home */
 }
 
+/* `wine-add size ...` through the helper: it runs winadd.sh as root and checks the program's place.  The
+ * script's stdout lands in buf, the helper's one stderr line in err. */
 static void script(char *buf, size_t n, const char *a, const char *b, const char *c, char *err, size_t en) {
-    char sh[PATH_MAX_ + 16];
-    snprintf(sh, sizeof sh, "%s/winadd.sh", lab);
-    char *argv[6] = { sh, (char *)a, (char *)b, (char *)c, NULL, NULL };
-    (void)cp_exec(argv, NULL, buf, n, err, en);
+    const char *argv[5] = { "wine-add", a, b, c, NULL };
+    if (!c) argv[3] = NULL;
+    buf[0] = '\0';
+    if (priv_run(argv, NULL, 0, NULL, buf, n) != 0) {
+        const char *e = priv_client_last_error();
+        snprintf(err, en, "%s", e ? e : "");
+        buf[0] = '\0';
+    } else if (en) err[0] = '\0';
 }
 
 /* ---- the list ---- */
@@ -123,10 +128,10 @@ static void read_dir(const char *path) {
 }
 
 static void scan_roots(void) {
-    char *argv[] = { (char *)STORAGE_CLI, (char *)"mount", NULL };
-    (void)cp_exec(argv, NULL, NULL, 0, NULL, 0);          /* best effort: mounts the sticks */
+    const char *const argv[] = { "usb-mount", NULL };
+    (void)priv_run(argv, NULL, 0, NULL, NULL, 0);          /* best effort: mounts the sticks */
     n_roots = 0;
-    snprintf(roots[0], sizeof roots[0], "%.400s/root/root/.wine/drive_c", lab);
+    if (!wine_paths_drive_c(roots[0], sizeof roots[0])) roots[0][0] = '\0';
     snprintf(root_labels[0], sizeof root_labels[0], "C: drive");
     n_roots = 1;
     FILE *f = fopen("/proc/mounts", "r");
@@ -192,16 +197,8 @@ static void show_job(int pct, const char *msg) {
 }
 
 static void start_add(bool file_only) {
-    char sh[PATH_MAX_ + 16];
-    snprintf(sh, sizeof sh, "%s/winadd.sh", lab);
     char *argv[8];
-    int n = 0;
-    argv[n++] = sh;
-    argv[n++] = (char *)"add";
-    if (file_only) argv[n++] = (char *)"--file-only";
-    argv[n++] = exe_path;
-    argv[n++] = prog_name;
-    argv[n] = NULL;
+    wine_paths_add_argv(argv, file_only, exe_path, prog_name);
     if (!job_start(argv)) { cp_status("COULD NOT START", false); return; }
     view = V_JOB;
     job_poll = 0;

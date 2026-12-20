@@ -1,5 +1,5 @@
 /*
- * terminal -- a text terminal: /bin/login in a pty, drawn with libvterm.
+ * terminal -- a text terminal: the user's shell, or the helper's root shell, in a pty, drawn with libvterm.
  *
  * It runs login, not a shell: access is exactly what the accounts on the unit
  * grant, so with a locked root nobody gets in, and this app carries no security
@@ -22,7 +22,7 @@
  *     on-screen keyboard, Select tapped = Ctrl-C, Select held 1 s = leave;
  *     the right stick moves a mouse arrow and R3 clicks (the toolbar).
  *
- * With --exec the program runs instead of login (TERM=xterm, HOME=/home/root, optional
+ * With --exec the program runs instead of the shell (TERM=xterm, HOME the user's own, optional
  * --cwd DIR); when it exits so does terminal, with its status. Parsing: common/term_args.h.
  *
  * Run on device (the launcher passes the first two):
@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -56,7 +57,9 @@
 #include "../common/keyboard.h"
 #include "../common/pointer.h"
 #include "../common/touch_input.h"
-#include "control_panel/sys_settings.h"
+#include <pwd.h>
+#include "../common/priv_client.h"
+#include "../common/term_mode.h"
 #include "../common/term_keymap.h"
 #include "../common/term_args.h"
 
@@ -75,6 +78,9 @@
 static volatile bool running = true;
 static const TermArgs *g_args;   /* parsed command line */
 static int g_exit_code;          /* terminal's own status: the --exec program's */
+static int g_verb;               /* TERM_VERB_ROOT or TERM_VERB_LOGIN: the helper verb that fills the pty (term_mode.h) */
+static char g_login[TERM_NAME_MAX + 1];   /* the name typed at the prompt */
+static char g_home[256];         /* the user's own home, from passwd (term_mode.h) */
 static void sig_handler(int s) { (void)s; running = false; }
 
 /* ── terminal state ──────────────────────────────────────────────────────── */
@@ -226,23 +232,6 @@ static void set_pty_size(void) {
 
 /* ── the pty and its child ───────────────────────────────────────────────── */
 
-/* BusyBox login answers a locked root ("root:*" in /etc/shadow, the image's
- * state until a password is set) with "bad salt".  Say what to do instead; other
- * accounts may still log in, so login runs regardless. */
-static void hint_if_root_locked(void) {
-    static char shadow[8192];
-    int fd = open("/etc/shadow", O_RDONLY);
-    if (fd < 0) return;
-    ssize_t n = read(fd, shadow, sizeof shadow - 1);
-    close(fd);
-    if (n <= 0) return;
-    shadow[n] = '\0';
-    if (!sys_shadow_root_has_password(shadow))
-        say("root has no password yet. Set one in Control Panel > SSH,\r\n"
-            "then log in as root. (\"bad salt\" means exactly this.)\r\n\r\n");
-    memset(shadow, 0, sizeof shadow);
-}
-
 /* 0 on success; -1 with errno set, and a line already written to the screen. */
 static int start_session(void) {
     const bool exec_mode = g_args && g_args->exec_argv;
@@ -266,7 +255,10 @@ static int start_session(void) {
     ws.ws_col = (unsigned short)T.cols;
     ioctl(m, TIOCSWINSZ, &ws);
 
-    if (!exec_mode) hint_if_root_locked();
+    /* A root or login session is typed through this process's end of the pty. The kernel here has no Yama,
+     * so without this any process of the same account could ptrace us and type into a root shell. Not
+     * dumpable makes a same-uid ptrace fail; it is kept for the life of the process, which ends with the session. */
+    if (g_verb == TERM_VERB_ROOT || g_verb == TERM_VERB_LOGIN) prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     pid_t pid = fork();
     if (pid < 0) {
         int e = errno;
@@ -289,12 +281,13 @@ static int start_session(void) {
         signal(SIGTERM, SIG_DFL);
         setenv("TERM", TERM_NAME, 1);
         if (exec_mode) {
-            setenv("HOME", "/home/root", 1);
+            setenv("HOME", g_home, 1);
             if (g_args->cwd && chdir(g_args->cwd) != 0) _exit(126);
             execvp(g_args->exec_argv[0], g_args->exec_argv);
             _exit(127);
         }
-        execl("/bin/login", "login", (char *)NULL);
+        if (g_verb == TERM_VERB_ROOT) { execl(priv_client_helper_path(), "arca_priv", "terminal-root", (char *)NULL); _exit(127); }
+        if (g_verb == TERM_VERB_LOGIN) { execl(priv_client_helper_path(), "arca_priv", "terminal-login", g_login, (char *)NULL); }
         _exit(127);
     }
     int fl = fcntl(m, F_GETFL, 0);
@@ -771,6 +764,19 @@ static void type_line(Framebuffer *fb, TouchInput *touch, GamepadManager *gp) {
     }
 }
 
+/* The classic "login:" prompt on the on-screen keyboard (a USB keyboard and the pad work as in any
+ * keyboard_enter).  Asks again for a name the helper would refuse; false when cancelled. */
+static bool ask_login(Framebuffer *fb, TouchInput *touch, GamepadManager *gp, int admin) {
+    const char *title = "login:";
+    for (;;) {
+        g_login[0] = '\0';
+        if (keyboard_enter(fb, touch, gp, title, g_login, TERM_NAME_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+        g_verb = term_login_verb(g_login, admin);
+        if (g_verb != TERM_VERB_BAD) return true;
+        title = "login: a-z 0-9 _ - only";
+    }
+}
+
 /* ── main ────────────────────────────────────────────────────────────────── */
 
 int main(int argc, char *argv[]) {
@@ -836,7 +842,19 @@ int main(int argc, char *argv[]) {
     T.need_full = true;
 
     kbd_scan();
-    if (start_session() < 0) { T.waiting_exit = true; if (args.exec_argv) g_exit_code = 1; }
+    {   /* the normal user's own passwd entry: only its home (for --exec), no hardcoded name */
+        struct passwd *pw = getpwuid(getuid());
+        term_pick_home(pw ? pw->pw_dir : NULL, getenv("HOME"), g_home, sizeof g_home);
+    }
+    if (!args.exec_argv) {
+        char st[160] = "";
+        const char *const sv[] = { "users-status", NULL };
+        int admin = priv_run(sv, NULL, 0, NULL, st, sizeof st) == 0 ? term_admin_mode(st) : -1;
+        if (!ask_login(&fb, &touch, &gp, admin)) running = false;
+        T.need_full = true;
+    }
+    if (!running) T.waiting_exit = false;
+    else if (start_session() < 0) { T.waiting_exit = true; if (args.exec_argv) g_exit_code = 1; }
 
     Repeat rep[BTN_ID_COUNT];
     memset(rep, 0, sizeof rep);

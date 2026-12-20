@@ -1,15 +1,73 @@
 #!/bin/sh
-# xstart.sh - installed as /usr/local/bin/xstart in the lab chroot: start a bare Xorg on /dev/fb0 as :0
-# and wait until it answers. The configuration is xorg-fbdev.conf, which adds keyboards and mice as they come
+# xstart.sh - installed as /usr/local/bin/xstart in the lab chroot: start a bare Xorg on /dev/fb0 as :0 and
+# wait until its socket is there; `xstart stop` stops it. Xorg is the one root process of a Wine session (it
+# needs the console and the framebuffer; the unit's Debian does the same through Xorg.wrap), so run.sh --x runs
+# this as root before the session, which runs as the wine account, and again with stop afterwards. Every X
+# client (the programs, winsession's desktop centring) is the wine account's. Xorg's log is /var/log/xorg.log
+# and /var/log/xorg.out, its pid /run/xstart.pid (a directory only root writes, so the account cannot point
+# `stop` at another process). The configuration is xorg-fbdev.conf, which adds keyboards and mice as they come
 # and go through the unit's udev; without udev data, one evdev device per keyboard and mouse present now. A
 # game pad (a js handler) is left out either way. Nothing else may draw to the framebuffer
 # meanwhile: the unit's launcher waits for its child (win.sh), or /etc/init.d/arca-app is stopped. The
 # screen is the framebuffer's size at the start. The largest desktop size that held while this Xorg runs is
-# kept in /tmp/xstart-desktop as "<width> <height>".
-DESKTOP_MAX=/tmp/xstart-desktop
+# kept in /tmp/xstart-desktop as "<width> <height>" (winsession writes it).
+PIDFILE=/run/xstart.pid
+LOG=/var/log/xorg.log
+OUT=/var/log/xorg.out
+
+# stop_xorg: the Xorg this script started (the pid file names it; /proc says it is an Xorg), TERM then KILL.
+stop_xorg() {
+    pid=$(cat "$PIDFILE" 2>/dev/null) || pid=
+    rm -f "$PIDFILE"
+    case $pid in
+    "" | *[!0-9]*) return 0 ;;
+    esac
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = Xorg ] || return 0
+    kill "$pid" 2>/dev/null
+    i=0
+    while [ -d "/proc/$pid" ] && [ "$i" -lt 20 ]; do
+        sleep 0.5
+        i=$((i + 1))
+    done
+    [ -d "/proc/$pid" ] && kill -9 "$pid" 2>/dev/null
+    return 0
+}
+
+if [ "${1:-}" = stop ]; then
+    stop_xorg
+    exit 0
+fi
+
+stop_xorg
 pkill -x Xorg 2>/dev/null && sleep 1
-rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 "$DESKTOP_MAX"
-conf=/tmp/xorg-lab.conf
+# The wine account owns /tmp too (1777): root never follows or reuses anything it finds there. A name that is not
+# what root would make is removed with GNU rm, which follows no link (a rename would land INSIDE a directory the
+# account planted a link to as the new name). x_aside <path>: leave <path> as it is only when it is a real root-owned
+# <type> (d or f); else remove it.
+x_uid=0
+x_aside() {
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+    if [ ! -L "$1" ] && [ "$(stat -c %u "$1" 2>/dev/null)" = "$x_uid" ]; then
+        case $2 in
+        d) [ -d "$1" ] && return 0 ;;
+        f) [ -f "$1" ] && return 0 ;;
+        esac
+    fi
+    rm -rf -- "$1" 2>/dev/null
+    [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+x_aside /tmp/.X11-unix d || { echo "xstart: cannot remove /tmp/.X11-unix" >&2; exit 1; }
+[ -d /tmp/.X11-unix ] || mkdir -m 1777 /tmp/.X11-unix || { echo "xstart: cannot make /tmp/.X11-unix" >&2; exit 1; }
+if [ -L /tmp/.X11-unix ] || [ "$(stat -c %u /tmp/.X11-unix 2>/dev/null)" != "$x_uid" ]; then
+    echo "xstart: /tmp/.X11-unix is not root's" >&2
+    exit 1
+fi
+x_aside /tmp/.X0-lock f || exit 1
+rm -f /tmp/.X0-lock /tmp/.X11-unix/X0 /tmp/xstart-desktop
+# The configuration is made fresh in /run, which only root writes (the pid file is there for the same reason).
+mkdir -p /run /var/log
+conf=/run/xorg-lab.conf
+rm -f "$conf"
 if [ -d /run/udev/data ]; then
     # Xorg adds and removes the keyboards and mice itself (xorg-fbdev.conf), including the ones present now.
     cp /etc/X11/xorg-fbdev.conf "$conf"
@@ -33,65 +91,24 @@ else
     ' /proc/bus/input/devices
 } > "$conf"
 fi
-Xorg :0 -config "$conf" -nolisten tcp -noreset -novtswitch -sharevts vt1 \
-    -logfile /root/xorg.log >/root/xorg.out 2>&1 &
-xorg=$!
-
-# Wine resizes its virtual desktop to the display mode a program sets, and with no window manager the
-# window stays in the screen's top-left corner. While this Xorg runs, a desktop that fits the screen is
-# kept centred.
-centre_desktops() {
-    mw=0
-    mh=0
-    seen=
-    while kill -0 "$xorg" 2>/dev/null; do
-        geo=$(xdotool getdisplaygeometry 2>/dev/null) || geo=
-        now=
-        for w in $(xdotool search --name 'Wine desktop$' 2>/dev/null); do
-            eval "$(xdotool getwindowgeometry --shell "$w")"
-            now="$now $w:${WIDTH}x$HEIGHT"
-            # A new desktop window has the screen's size until Wine sets its own, so a size counts once two
-            # samples in a row agree.
-            case "$seen " in
-            *" $w:${WIDTH}x$HEIGHT "*)
-                if [ "$WIDTH" -gt "$mw" ] || [ "$HEIGHT" -gt "$mh" ]; then
-                    if [ "$WIDTH" -gt "$mw" ]; then
-                        mw=$WIDTH
-                    fi
-                    if [ "$HEIGHT" -gt "$mh" ]; then
-                        mh=$HEIGHT
-                    fi
-                    echo "$mw $mh" > "$DESKTOP_MAX"
-                fi
-                ;;
-            esac
-            x=$(( (${geo% *} - WIDTH) / 2 ))
-            y=$(( (${geo#* } - HEIGHT) / 2 ))
-            if [ "$x" -lt 0 ]; then
-                x=0
-            fi
-            if [ "$y" -lt 0 ]; then
-                y=0
-            fi
-            if [ "$X" != "$x" ] || [ "$Y" != "$y" ]; then
-                xdotool windowmove "$w" "$x" "$y"
-            fi
-        done
-        seen=$now
-        sleep 1
-    done
-}
+# -nolisten local: the filesystem socket in the chroot's /tmp only, not the abstract one every process of the unit reaches.
+Xorg :0 -config "$conf" -nolisten tcp -nolisten local -noreset -novtswitch -sharevts vt1 \
+    -logfile "$LOG" > "$OUT" 2>&1 < /dev/null &
+echo $! > "$PIDFILE"
 
 i=0
 while [ "$i" -lt 30 ]; do
-    if DISPLAY=:0 xset q >/dev/null 2>&1; then
-        DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &
+    if [ -S /tmp/.X11-unix/X0 ]; then
         echo "X up"
         exit 0
+    fi
+    if ! kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        break
     fi
     sleep 1
     i=$((i + 1))
 done
 echo "X failed" >&2
-tail -20 /root/xorg.log >&2
+tail -20 "$LOG" >&2
+stop_xorg
 exit 1

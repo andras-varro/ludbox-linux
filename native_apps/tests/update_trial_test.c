@@ -10,7 +10,7 @@
  *      missing directory or file is TRIAL_NONE;
  *   C  the banner and the Keep button are wanted for trial-passed and for no
  *      other state;
- *   D  the revert notice is read trimmed, an empty or absent one is "none",
+  *   D  the revert notice is read trimmed, an empty or absent one is "none",
  *      and removing it works, twice (an absent file counts as removed).
  */
 #include "common/update_trial.h"
@@ -112,6 +112,19 @@ int main(void) {
         if (*q == '\n') { lines++; len = 0; } else if (++len > maxlen) maxlen = len;
     }
     CHECK(maxlen <= 32 && lines == 4, "longest notice: %d lines, longest %d", lines, maxlen);
+
+    /* E  the helper's argv for Keep: same answers as update_keep_command, no shell. */
+    {
+        const char *av[6];
+        CHECK(update_keep_priv_argv(false, BLC_YES, av) == 3 && !strcmp(av[0], "arca_priv") &&
+              !strcmp(av[1], "update") && !strcmp(av[2], "keep") && av[3] == NULL,
+              "priv keep plain: ignores the answer");
+        CHECK(update_keep_priv_argv(true, BLC_YES, av) == 4 && !strcmp(av[3], "--bootloader=yes") && av[4] == NULL,
+              "priv keep bootloader yes");
+        CHECK(update_keep_priv_argv(true, BLC_NO, av) == 4 && !strcmp(av[3], "--bootloader=no"),
+              "priv keep bootloader no");
+        CHECK(update_keep_priv_argv(true, BLC_CANCEL, av) == -1, "priv keep cancelled: nothing kept");
+    }
 
     snprintf(p, sizeof p, "%s/state", dir); unlink(p);
     rmdir(dir);

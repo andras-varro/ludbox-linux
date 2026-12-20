@@ -62,6 +62,8 @@ REPO_ROOT="$SCRIPT_DIR"
 . "$REPO_ROOT/lib/arca-ssh.sh"
 # shellcheck source=lib/product.sh
 . "$REPO_ROOT/lib/product.sh"
+# shellcheck source=lib/arca-model.sh
+. "$REPO_ROOT/lib/arca-model.sh"
 
 # ── the non-positional flags are extracted before positional parsing ────────
 #
@@ -369,6 +371,17 @@ BOARD=$(ssh -n "$DEVICE" cat /proc/device-tree/compatible | arca_board_from_comp
     || err "could not tell the board of $DEVICE from its /proc/device-tree/compatible"
 BOARD_GROUPS=$(arca_provision_board_groups "$BOARD") || err "no provision groups for board '$BOARD'"
 info "Board: $BOARD"
+
+# A unit never moves between user-model generations by an update (lib/arca-model.sh): the tree this
+# script installs has its generation in rootfs/board/arca/model-gen, the unit's is /usr/lib/arca/model
+# (absent = generation 1). The same test arca-update applies; refused before anything is written, so a
+# unit is never half-converted (new scripts over an old account layout).
+TREE_GEN=$(arca_model_gen "$REPO_ROOT") || err "rootfs/board/arca/model-gen is unreadable"
+UNIT_GEN=$(ssh -n "$DEVICE" 'head -n 1 /usr/lib/arca/model 2>/dev/null | tr -d " \r"') || err "could not read the user-model marker of $DEVICE"
+case "$UNIT_GEN" in ''|*[!0-9]*) UNIT_GEN=1 ;; esac
+if [[ "$UNIT_GEN" != "$TREE_GEN" ]]; then
+    err "refused: $DEVICE is user-model generation $UNIT_GEN and this tree is generation $TREE_GEN. A unit moves between generations only by a flash (back up, flash, restore). Nothing was written."
+fi
 
 PROV_GROUPS="base"
 for _g in $(arca_provision_optional_groups); do

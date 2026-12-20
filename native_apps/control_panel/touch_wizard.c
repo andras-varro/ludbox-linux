@@ -692,16 +692,14 @@ void touch_wizard_run(Framebuffer *fb, TouchInput *touch, bool edges_only,
              * the live dimensions rather than the entry-time ones. */
             WizBtn keep = wiz_keep_btn(fb);
             if (press && wiz_hit(&keep, st.x, st.y)) {
-                char bak[256] = "";
-                touch_calib_backup(CALIB_FILE, bak, sizeof(bak));
                 touch->calib.bezel_top    = bez_t;
                 touch->calib.bezel_bottom = bez_b;
                 touch->calib.bezel_left   = bez_l;
                 touch->calib.bezel_right  = bez_r;
-                saved = (touch_save_calibration(touch, CALIB_FILE) == 0);
+                saved = cp_save_calibration(touch);
                 snprintf(msg, sizeof(msg),
                          saved ? "SAVED - PREVIOUS CONFIG BACKED UP"
-                               : "SAVE FAILED - RUN AS ROOT");
+                               : "SAVE FAILED");
                 step = WIZ_EXIT;
             }
         }

@@ -66,7 +66,7 @@ private:
 	ArcaEventSource *_eventSource;
 	timeval _startTime;
 
-	// File logger — writes to /var/log/arca/scummvm.log
+	// File logger — writes to scummvm.log in the user's log directory (arca_log_path)
 	// Stored as void* to avoid leaking <stdio.h> into other translation units
 	// (which would conflict with ScummVM's FORBIDDEN_SYMBOL mechanism).
 	void *_logFile;

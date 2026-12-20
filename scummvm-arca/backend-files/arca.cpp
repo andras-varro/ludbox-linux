@@ -38,6 +38,13 @@
 #define FORBIDDEN_SYMBOL_EXCEPTION_setvbuf
 #define FORBIDDEN_SYMBOL_EXCEPTION_mkdir
 #define FORBIDDEN_SYMBOL_EXCEPTION_rename
+// native_apps/common/arca_user.h (the one home of the user-directory rule) calls these
+#define FORBIDDEN_SYMBOL_EXCEPTION_getpwuid
+#define FORBIDDEN_SYMBOL_EXCEPTION_getpwnam
+#define FORBIDDEN_SYMBOL_EXCEPTION_snprintf
+#define FORBIDDEN_SYMBOL_EXCEPTION_access
+#define FORBIDDEN_SYMBOL_EXCEPTION_fread
+#define FORBIDDEN_SYMBOL_EXCEPTION_fwrite
 
 #include "backends/platform/arca/arca.h"
 #include "backends/platform/arca/arca-graphics.h"
@@ -71,6 +78,7 @@
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "arca_user.h"   // arca_data_path / arca_log_path / arca_config_path: the user's home rule lives there only
 
 // _logFile is void* in the header to avoid leaking <stdio.h>.
 // Cast helper for use in this file.
@@ -162,8 +170,10 @@ OSystem_Arca::~OSystem_Arca() {
 
 void OSystem_Arca::initBackend() {
 	// Initialize file logger
-	mkdir("/var/log/arca", 0755);
-	_logFile = fopen("/var/log/arca/scummvm.log", "a");
+	arca_mkdirs(arca_log_path(""));   // the user's log directory; /var/log/arca stays root's
+	static char logPath[512];
+	snprintf(logPath, sizeof logPath, "%s", arca_log_path("scummvm.log"));
+	_logFile = fopen(logPath, "a");
 	if (_logFile) {
 		setvbuf(LOG_FP, nullptr, _IOLBF, 0);  // line-buffered for crash safety
 		fseek(LOG_FP, 0, SEEK_END);
@@ -184,13 +194,15 @@ void OSystem_Arca::initBackend() {
 	_timerManager = new DefaultTimerManager();
 	
 	// Create save file manager
-	// Saves go to /home/root/data/scummvm-saves, a plain directory on the root
+	// Saves go to ~/data/scummvm-saves (the user's home, arca_data_path), a plain directory on the root
 	// partition p3 (a reflash wipes it; captured by
 	// the ScummVM backup item).  The constructor argument is upstream's idiom: it does
 	// ConfMan.registerDefault("savepath", ...), so an explicit savepath in
 	// scummvm.ini still wins.  Without it saves landed in the process cwd
-	// ("/" at boot, /home/root from SSH).
-	static const char *const kSavePath = "/home/root/data/scummvm-saves";
+	// ("/" at boot, the home from SSH).
+	static char kSavePath[512];
+	snprintf(kSavePath, sizeof kSavePath, "%s", arca_data_path("scummvm-saves"));
+	arca_mkdirs(arca_data_path(""));
 	if (mkdir(kSavePath, 0755) != 0 && errno != EEXIST) {
 		if (_logFile)
 			fprintf(LOG_FP, "WARNING: cannot create savepath %s: errno %d\n", kSavePath, errno);
@@ -345,11 +357,29 @@ void OSystem_Arca::quit() {
 // $HOME/.config path, but this backend derives from ModularGraphicsBackend, not
 // from OSystem_POSIX, so it inherited the relative name instead.
 //
-// /opt/games is the natural home: it is next to the binary, the icons and the
-// game data, it is writable, and it does not depend on $HOME — which the init
-// script's environment does not set.
+// The user's .config/arca (arca_config_path) is the home now: the app runs as a normal user, who cannot write /opt/games,
+// and the path comes from the passwd database, not from $HOME — which the init
+// script's environment does not set.  A scummvm.ini saved to /opt/games before the user model is copied over once, so the settings follow.
 Common::Path OSystem_Arca::getDefaultConfigFileName() {
-	return "/opt/games/scummvm.ini";
+	static char ini[512];
+	snprintf(ini, sizeof ini, "%s", arca_config_path("scummvm.ini"));
+	arca_mkdirs(arca_config_path(""));
+	// Read the old file when there is no new one; every save goes to the new path.  ConfigManager uses one
+	// name for both, so the old file is copied once and the new path returned.
+	const char *oldIni = "/opt/games/scummvm.ini";
+	if (access(ini, R_OK) != 0 && access(oldIni, R_OK) == 0) {
+		FILE *in = fopen(oldIni, "r");
+		FILE *out = in ? fopen(ini, "w") : nullptr;
+		if (in && out) {
+			char buf[1024];
+			size_t n;
+			while ((n = fread(buf, 1, sizeof buf, in)) > 0)
+				fwrite(buf, 1, n, out);
+		}
+		if (out) fclose(out);
+		if (in) fclose(in);
+	}
+	return ini;
 }
 
 static const char *logTypeTag(LogMessageType::Type type) {
@@ -365,10 +395,12 @@ static const char *logTypeTag(LogMessageType::Type type) {
 void OSystem_Arca::logRotate() {
 	if (!_logFile || _logBytes < 256 * 1024)
 		return;
+	char cur[512], old[520];
+	snprintf(cur, sizeof cur, "%s", arca_log_path("scummvm.log"));
+	snprintf(old, sizeof old, "%s.1", cur);
 	fclose(LOG_FP);
-	rename("/var/log/arca/scummvm.log",
-	       "/var/log/arca/scummvm.log.1");
-	_logFile = fopen("/var/log/arca/scummvm.log", "a");
+	rename(cur, old);
+	_logFile = fopen(cur, "a");
 	_logBytes = 0;
 	if (_logFile)
 		setvbuf(LOG_FP, nullptr, _IOLBF, 0);

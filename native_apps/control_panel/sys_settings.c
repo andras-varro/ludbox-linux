@@ -203,10 +203,10 @@ int sys_ssh_set_root_login(const char *text, SshRootLogin root, char *out, size_
 const char *sys_ssh_refuse(SshMode mode, SshRootLogin root, bool has_key, bool has_password) {
     if (mode == SSH_MODE_UNKNOWN || root == SSH_ROOT_UNKNOWN) return "SETTING NOT UNDERSTOOD";
     if (root == SSH_ROOT_PASSWORD && !has_password) return "ROOT LOGIN NEEDS A PASSWORD FIRST";
-    if (mode == SSH_MODE_KEY_ONLY && !has_key) return "NO AUTHORIZED KEY FOR ROOT";
+    if (mode == SSH_MODE_KEY_ONLY && !has_key) return SYS_SSH_WHY_NOKEY;
     if (mode == SSH_MODE_PASSWORD) {
         if (!has_password) return "SET A PASSWORD FIRST";
-        if (!has_key && root != SSH_ROOT_PASSWORD) return "NO KEY AND ROOT LOGIN IS KEY ONLY";
+        if (!has_key && root != SSH_ROOT_PASSWORD) return SYS_SSH_WHY_NOKEY_PW;
     }
     return NULL;
 }
@@ -219,13 +219,7 @@ const char *sys_ssh_refuse(SshMode mode, SshRootLogin root, bool has_key, bool h
 const char *sys_ssh_refuse_change(SshMode cur_mode, SshRootLogin cur_root,
                                   SshMode mode, SshRootLogin root,
                                   bool has_key, bool has_password) {
-    const char *why = sys_ssh_refuse(mode, root, has_key, has_password);
-    if (why == NULL || mode == SSH_MODE_UNKNOWN || root == SSH_ROOT_UNKNOWN) return why;
-    if (root == SSH_ROOT_PASSWORD && !has_password) return why;
-    if (mode == SSH_MODE_PASSWORD && !has_password) return why;
-    bool cur_open = cur_mode != SSH_MODE_OFF && cur_mode != SSH_MODE_UNKNOWN &&
-                    sys_ssh_refuse(cur_mode, cur_root, has_key, has_password) == NULL;
-    return cur_open ? why : NULL;
+    return sys_ssh_refuse_change_k(cur_mode, cur_root, mode, root, has_key, has_key, has_password);
 }
 
 /* ── The root shadow line ───────────────────────────────────────────────── */
@@ -411,4 +405,89 @@ int sys_tz_from_link(const char *target) {
 int sys_tz_step(int idx, int dir) {
     if (idx < 0 || idx >= TZ_N) return dir < 0 ? TZ_N - 1 : 0;
     return (idx + (dir < 0 ? TZ_N - 1 : 1)) % TZ_N;
+}
+
+/* ── The helper's words ─────────────────────────────────────────────────── */
+
+void sys_ssh_apply_words(SshMode mode, SshRootLogin root, const char **mode_word, const char **root_word) {
+    *mode_word = mode == SSH_MODE_OFF ? "off" : mode == SSH_MODE_KEY_ONLY ? "key"
+               : mode == SSH_MODE_PASSWORD ? "password" : "keep";
+    *root_word = root == SSH_ROOT_KEY ? "prohibit-password" : root == SSH_ROOT_PASSWORD ? "yes" : "keep";
+}
+
+int sys_users_status_root(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "root=")) != NULL; p += 5) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 5;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "set", 3) == 0) return 1;
+        if (n == 6 && strncmp(v, "locked", 6) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+int sys_users_status_keys(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "keys=")) != NULL; p += 5) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 5;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "yes", 3) == 0) return 1;
+        if (n == 2 && strncmp(v, "no", 2) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+int sys_ssh_has_key(int helper_keys, int file_key) {
+    return file_key == 1 || helper_keys == 1;
+}
+
+int sys_users_status_ukeys(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "ukeys=")) != NULL; p += 6) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 6;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "yes", 3) == 0) return 1;
+        if (n == 2 && strncmp(v, "no", 2) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+/* defpw=yes: the default user still has the image's published password; -1 when the field is absent. */
+int sys_users_status_defpw(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "defpw=")) != NULL; p += 6) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 6;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "yes", 3) == 0) return 1;
+        if (n == 2 && strncmp(v, "no", 2) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key) {
+    return (root_login_on == 1 && root_key == 1) || user_key == 1;
+}
+
+const char *sys_ssh_keyonly_missing(int root_login_on, int root_key, int user_key) {
+    if (sys_ssh_keyonly_allowed(root_login_on, root_key, user_key)) return NULL;
+    return root_login_on == 1 ? SYS_SSH_WHY_NOKEY_ANY : SYS_SSH_WHY_NOKEY_USER;
+}
+
+const char *sys_ssh_refuse_change_k(SshMode cur_mode, SshRootLogin cur_root, SshMode mode, SshRootLogin root,
+                                    bool cur_has_key, bool has_key, bool has_password) {
+    const char *why = sys_ssh_refuse(mode, root, has_key, has_password);
+    if (why == NULL || mode == SSH_MODE_UNKNOWN || root == SSH_ROOT_UNKNOWN) return why;
+    if (root == SSH_ROOT_PASSWORD && !has_password) return why;
+    if (mode == SSH_MODE_PASSWORD && !has_password) return why;
+    bool cur_open = cur_mode != SSH_MODE_OFF && cur_mode != SSH_MODE_UNKNOWN &&
+                    sys_ssh_refuse(cur_mode, cur_root, cur_has_key, has_password) == NULL;
+    return cur_open ? why : NULL;
 }

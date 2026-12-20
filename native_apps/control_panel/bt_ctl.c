@@ -12,6 +12,7 @@
  * newline.
  */
 #include "bt_ctl.h"
+#include "common/priv_client.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -708,7 +709,9 @@ bool bt_ctl_start(BtState *s)
         dup2(out[1], 2);
         for (fd = 3; fd < 256; fd++) close(fd);   /* framebuffer, evdev, ... */
         signal(SIGPIPE, SIG_DFL);
-        execl("/usr/bin/bluetoothctl", "bluetoothctl", "--agent", "DisplayYesNo", (char *)NULL);
+        /* The helper execs bluetoothctl as root (the agent and pairing are root-only now) with
+         * these pipes as its stdio. */
+        execl(priv_client_helper_path(), "arca_priv", "bt-session", (char *)NULL);
         _exit(127);
     }
     close(in[0]);
@@ -802,6 +805,10 @@ void bt_ctl_stop(BtState *s)
         }
         if (reap(s, WNOHANG)) return;
     }
+    /* The child runs as root (started through the helper), so these signals are refused with EPERM for
+     * the app's own user: closing its stdin is the ask that still works (bluetoothctl exits on EOF),
+     * and the final wait is bounded instead of blocking on a child that cannot be killed from here. */
+    close_fd(&s->to_child);
     kill(s->pid, SIGTERM);
     for (i = 0; i < 4; i++) {           /* ~200 ms more, then no more asking */
         struct timespec ts = { 0, 50L * 1000 * 1000 };
@@ -809,5 +816,10 @@ void bt_ctl_stop(BtState *s)
         nanosleep(&ts, NULL);
     }
     kill(s->pid, SIGKILL);
-    reap(s, 0);
+    for (i = 0; i < 20; i++) {          /* up to ~1 s, then give the child up */
+        struct timespec ts = { 0, 50L * 1000 * 1000 };
+        if (reap(s, WNOHANG)) return;
+        nanosleep(&ts, NULL);
+    }
+    closed_down(s);
 }

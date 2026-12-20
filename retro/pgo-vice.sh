@@ -22,7 +22,7 @@
 #                 may contain one, nor a single quote); STATE "-" (or empty) means no state: the run boots and
 #                 loads the content itself, which is how the drive CPU gets trained (with OPTS
 #                 vice_drive_true_emulation=enabled, replacing --opts for that pair). A relative path is under
-#                 /home/root/data/retro.
+#                 /home/root/data/retro (the user's own folder).
 #     --frames N  frames per pair (default 3000, ~64 ms each when instrumented)
 #     --opts      core options for the run (default: drive emulation off, 11025 Hz,
 #                 FastSID, i.e. what retro/systems/c64.sys sets plus the frontend's SID)
@@ -35,7 +35,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-REMOTE_DIR=/home/root/data/retro
+REMOTE_DIR=/home/root/data/retro   # the user's own content and states
+SHARED_DIR=/opt/arca/retro      # shipped cores, systems and the libretro system dir
 TMP=/tmp/pgo-vice
 
 ts()  { echo "[$(date '+%H:%M:%S')] $*"; }
@@ -123,7 +124,7 @@ for p in "${PAIRS[@]}"; do
     # One process at a time; the run ends by itself. GCOV_PREFIX keeps the .gcda off the read-only-ish tree.
     # A pair with no state boots and loads the content itself (needed to train the drive CPU).
     # shellcheck disable=SC2029
-    ssh "$DEVICE" "cd $REMOTE_DIR && GCOV_PREFIX=$TMP/gcov RETRO_SYS=$REMOTE_DIR/system ${state:+RETRO_STATE='$state'} RETRO_OPTS='$popts' $TMP/retro_bench $TMP/vice_x64_libretro.so '$content' $FRAMES" \
+    ssh "$DEVICE" "cd $REMOTE_DIR && GCOV_PREFIX=$TMP/gcov RETRO_SYS=$SHARED_DIR/system ${state:+RETRO_STATE='$state'} RETRO_OPTS='$popts' $TMP/retro_bench $TMP/vice_x64_libretro.so '$content' $FRAMES" \
         >"$WORK/pgo/run$n.log" 2>&1 || die "training run $n failed, see $WORK/pgo/run$n.log"
     grep -E 'unser|frames run' "$WORK/pgo/run$n.log" || true
     [ -z "$state" ] || grep -q 'unser [0-9]* -> 1' "$WORK/pgo/run$n.log" || die "state of pair $n did not load (see $WORK/pgo/run$n.log)"

@@ -22,6 +22,7 @@
 #include "../common/top_pick.h"
 #include "../common/list_view.h"
 #include "../common/tile_set.h"
+#include "../common/priv_ui.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -152,6 +153,7 @@ extern const CpPage cp_log_page;       /* log_page.c */
 extern const CpPage cp_info_page;      /* info_page.c */
 extern const CpPage cp_network_page;   /* network_page.c */
 extern const CpPage cp_ssh_page;       /* ssh_page.c */
+extern const CpPage cp_users_page;     /* users_page.c */
 extern const CpPage cp_usb_page;       /* usb_page.c */
 extern const CpPage cp_input_page;     /* input_page.c */
 extern const CpPage cp_audio_page;     /* audio_page.c */
@@ -162,6 +164,7 @@ extern const CpPage cp_backup_page;    /* backup_page.c */
 extern const CpPage cp_wifi_page;      /* wifi_page.c */
 void cp_apps_set_grid(const char *dir, const char *list);   /* apps_page.c: the grid it edits */
 void cp_winadd_set(const char *dir);   /* winadd_page.c: the lab directory for --wine-add */
+void cp_users_first_boot(void);        /* users_page.c: show the first-boot dialog instead of the Users page (--first-boot) */
 void cp_winset_set(const char *apps_dir, const char *tile);   /* winset_page.c: the apps dir and tile stem for --game-settings */
 void cp_quit(void);                    /* control_panel.c: leave the process (the caller resumes) */
 extern const CpPage cp_apps_page;      /* apps_page.c */
@@ -169,8 +172,9 @@ extern const CpPage cp_cpset_page;     /* apps_page.c: CONTROL PANEL SETTINGS, t
 
 /* The Control Panel home tiles (the CpPage table in control_panel.c) and where their lists live; the
  * directory is created on the first save (hidden_apps / grid_view saves do not create it). */
-#define CP_TILES_DIR  "/opt/games/cp_tiles"
-#define CP_TILES_LIST CP_TILES_DIR "/hidden_apps.list"
+/* The Control Panel home tiles' lists: the launcher directory of the user's home, a folder of their own (the home grid keeps its lists beside it). */
+#define CP_TILES_DIR  arca_launcher_path("cp_tiles")
+#define CP_TILES_LIST arca_launcher_path("cp_tiles/hidden_apps.list")
 /* Implemented in control_panel.c: fills s (already tile_set_init-ed with CP_TILES_LIST) with
  * tile_set_add_table over the board's home pages, keep = the cp_cpset_page tile. */
 void cp_home_tiles(TileSet *s);
@@ -231,6 +235,17 @@ void cp_status(const char *msg, bool ok);
  * the title bar until the page posts another message, the bar is tapped (not
  * on BACK), or the page is left (BACK or another view clears every message). */
 void cp_status_keep(const char *msg, bool ok);
+
+/* Runs one privileged-helper verb (words in argv, NULL-terminated; stdin data and stdout capture optional),
+ * asking for the admin password on the keyboard when it is needed.  On any failure it posts the reason with
+ * cp_status() (nothing for a cancel) and returns false; true = exit 0. */
+bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap);
+
+/* Streaming form of cp_priv, see control_panel.c: in_fd / out_fd are the verb's stdin / stdout, nothing is posted. */
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd);
+
+/* Saves the touch calibration through the helper (calib-save), which keeps the previous file as .bakN. */
+bool cp_save_calibration(TouchInput *touch);
 
 /* Asks before doing something: the panel's one confirmation dialog, ok_text
  * and CANCEL side by side, drawn

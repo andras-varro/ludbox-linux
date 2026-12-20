@@ -1,5 +1,5 @@
 name=Wine Cellar bottles (large)
-paths=home/root/data/winecellar/bottles
+paths=home/wine/bottles
 unit=no
 secret=no
 reboot=no

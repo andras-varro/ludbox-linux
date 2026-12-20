@@ -11,6 +11,7 @@
  * E  which items start marked (secret never, unit-bound only on the same unit,
  *    default=no ones never in the export view but marked when restored).
  * F  the "note <id> <text>" line (bounded, truncated, malformed refused);
+ * G  the "system" / "systemtar" / "system skipped" lines of the system part;
  * It cannot see the page: drawing, focus and the engine itself.
  */
 #include "control_panel/backup_parse.h"
@@ -92,6 +93,28 @@ int main(void) {
     CHECK(!bk_parse_note("item games unit=no secret=no reboot=no x", nid, sizeof nid, nt, sizeof nt));
     CHECK(bk_parse_note("note g 0123456789abcdef", nid, sizeof nid, nt, 10) && !strcmp(nt, "012345678"));   /* truncated, terminated */
     CHECK(bk_parse_item("item g unit=no secret=no reboot=no G", &it) && it.note[0] == 0);
+
+    /* G  system part lines */
+    char sid[BK_ID_MAX], sfile[BK_FILE_MAX + 64];
+    char sids[BK_SYS_IDS][BK_ID_MAX];
+    CHECK(bk_parse_system("system wifi\n", sid, sizeof sid) && !strcmp(sid, "wifi"));
+    CHECK(!bk_parse_system("system skipped wifi", sid, sizeof sid));
+    CHECK(!bk_parse_system("system -x", sid, sizeof sid));
+    CHECK(!bk_parse_system("system", sid, sizeof sid));
+    CHECK(!bk_parse_system("imported wifi", sid, sizeof sid));
+    CHECK(bk_parse_systemtar("systemtar /home/u/tmp/x/sys-1.tar wifi ssh-keys\n", sfile, sizeof sfile, sids) == 2);
+    CHECK(!strcmp(sfile, "/home/u/tmp/x/sys-1.tar") && !strcmp(sids[0], "wifi") && !strcmp(sids[1], "ssh-keys"));
+    CHECK(bk_parse_systemtar("systemtar /t/sys-2.tar a b c d e f g h i", sfile, sizeof sfile, sids) == 9);
+    CHECK(bk_parse_systemtar("systemtar /t/sys-2.tar a b c d e f g h i j", sfile, sizeof sfile, sids) == 0);   /* over the verb's limit */
+    CHECK(bk_parse_systemtar("systemtar /t/sys-1.tar", sfile, sizeof sfile, sids) == 0);   /* no ids */
+    CHECK(bk_parse_systemtar("systemtar /t/sys-1.tar wifi -x", sfile, sizeof sfile, sids) == 0);   /* a bad id refuses the line */
+    CHECK(bk_parse_systemtar("systemtar sys-1.tar wifi", sfile, sizeof sfile, sids) == 0);   /* not absolute */
+    CHECK(bk_parse_systemtar("systemtar /t/../etc/x.tar wifi", sfile, sizeof sfile, sids) == 0);
+    CHECK(bk_parse_systemtar("system wifi", sfile, sizeof sfile, sids) == 0);
+    CHECK(bk_parse_system_skipped("system skipped wifi ssh-keys\n") == 2);
+    CHECK(bk_parse_system_skipped("system skipped") == 0);
+    CHECK(bk_parse_system_skipped("system skipped -x") == 0);
+    CHECK(bk_parse_system_skipped("system wifi") == 0);
 
     printf("backup_parse_test: %d checks, %d failed\n", checks, fails);
     return fails != 0;

@@ -425,6 +425,10 @@ LIST
     install -m 755 "$SRC/winsession.sh" "$RT/usr/local/bin/winsession"
     install -m 755 "$SRC/winentries.sh" "$RT/usr/local/bin/winentries"
     install -m 755 "$SRC/wincd.sh" "$RT/usr/local/bin/wincd"
+    # The Wine Cellar tile icon is made here, as root: the wine account cannot write /ludbox (arca-winlab copies it to the launcher).
+    mkdir -p "$RT/ludbox"
+    chroot "$RT" env HOME=/root winentries folder-icon /ludbox/windows_games.ppm
+    chmod 644 "$RT/ludbox/windows_games.ppm"
     install -m 755 "$SRC/winnine.sh" "$RT/usr/local/bin/winnine"
     install -m 644 "$SRC/xorg-fbdev.conf" "$RT/etc/X11/xorg-fbdev.conf"
     # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge into a
@@ -441,7 +445,7 @@ LIST
     install -m 644 "$SRC/backup.d/winecellar-bottles.item" "$RT/usr/local/share/winlab/winecellar-bottles.item"
     # The unit-side scripts travel in the tree, so arca-winlab (rootfs/board/rpi4/overlay/usr/sbin) installs from the tar alone.
     mkdir -p "$RT/usr/local/share/winlab/unit"
-    for f in run.sh play.sh win.sh folder.sh winadd.sh; do
+    for f in run.sh play.sh win.sh folder.sh wine-add.sh winadd.sh launch.sh; do
         install -m 755 "$SRC/$f" "$RT/usr/local/share/winlab/unit/$f"
     done
 
@@ -520,7 +524,7 @@ LIST
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf drirc prefix.reg \
-            winevdm-shim.c run.sh play.sh win.sh folder.sh winadd.sh backup.d/winecellar-bottles.item
+            winevdm-shim.c run.sh play.sh win.sh folder.sh wine-add.sh winadd.sh launch.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
                  "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
@@ -530,6 +534,8 @@ LIST
     # The tree carries its own id, so the unit can say which component it holds without the build output.
     install -m 644 /out/winlab.id "$RT/usr/local/share/winlab/component.id"
 
+    # The wine account runs box86 /root/wine/bin/wine, so it must reach /root (Wine binaries only, no secrets).
+    chmod 755 "$RT/root"
     tar --numeric-owner -C "$RT" -cf /out/winlab-rpi4.tar .
 
     if [ -d /sources ]; then

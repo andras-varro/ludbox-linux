@@ -294,6 +294,76 @@ int main(void) {
     CHECK(tile_set_visible_count(&s) == 5);
     tile_set_free(&s);
 
+    /* J  privileged=yes: a folder (tile_set_scan) keeps it, as the Wine Cellar folder needs; a user directory on
+     * the home grid (tile_set_scan_merged) never does. */
+    {
+        char fd[600], ud[600], p[700];
+        snprintf(fd, sizeof fd, "%s/privfolder", root);
+        snprintf(ud, sizeof ud, "%s/privuser", root);
+        mkdir(fd, 0755); mkdir(ud, 0755);
+        snprintf(p, sizeof p, "%s/w-game.app", fd);
+        put(p, "name=Game\nexec=/bin/sh\nprivileged=yes\n");
+        snprintf(p, sizeof p, "%s/w-evil.app", ud);
+        put(p, "name=Evil\nexec=/bin/sh\nprivileged=yes\n");
+        snprintf(p, sizeof p, "%s/w-fine.app", ud);
+        put(p, "name=Fine\nexec=/bin/sh\n");
+        TileSet s;
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan(&s, fd, true) == 1 && s.t[0].m.privileged);
+        tile_set_free(&s);
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan_merged(&s, fd, ud, true) == 2 && tile_set_find(&s, "w-evil") < 0 && tile_set_find(&s, "w-fine") >= 0
+              && s.t[tile_set_find(&s, "w-game")].m.privileged);
+        tile_set_free(&s);
+    }
+
+    /* K  folder mode: a manifest in another account's folder is shown only when it cannot choose the program the
+     * launcher runs as the default user (the helper with privileged=yes and a stem, or a fixed wrapper), and an icon
+     * outside the folder is dropped. */
+    {
+        char fd[600], p[700], t[900];
+        snprintf(fd, sizeof fd, "%s/kfolder", root);
+        mkdir(fd, 0755);
+        tile_set_folder_helper = "/bin/sh";            /* a runnable file stands in for the helper on the host */
+        static const char *wr[] = { "/bin/true", NULL };
+        tile_set_folder_wrappers[0] = wr[0];
+        snprintf(p, sizeof p, "%s/w-good.app", fd);
+        snprintf(t, sizeof t, "name=Good\nexec=/bin/sh\nprivileged=yes\nicon=%s/w-good.ppm\n", fd);
+        put(p, t);
+        snprintf(p, sizeof p, "%s/add.app", fd);
+        put(p, "name=Add\nexec=/bin/true\n");
+        snprintf(p, sizeof p, "%s/w-evil1.app", fd);       /* plain tile naming another program */
+        put(p, "name=Evil1\nexec=/bin/ls\n");
+        snprintf(p, sizeof p, "%s/w-evil2.app", fd);       /* privileged but naming another program: the launcher could exec it */
+        put(p, "name=Evil2\nexec=/bin/ls\nprivileged=yes\n");
+        snprintf(p, sizeof p, "%s/w-evil3.app", fd);       /* the helper without privileged=yes */
+        put(p, "name=Evil3\nexec=/bin/sh\n");
+        snprintf(p, sizeof p, "%s/w-icon.app", fd);
+        put(p, "name=Icon\nexec=/bin/sh\nprivileged=yes\nicon=/etc/passwd\n");
+        snprintf(p, sizeof p, "%s/w-set1.app", fd);        /* a foreign settings= would be exec'd as the default user by GAME SETTINGS */
+        put(p, "name=Set1\nexec=/bin/sh\nprivileged=yes\nsettings=/home/x/p.sh\n");
+        snprintf(p, sizeof p, "%s/w-set2.app", fd);        /* the one value winentries.sh writes is kept */
+        put(p, "name=Set2\nexec=/bin/sh\nprivileged=yes\nsettings=/opt/games/control_panel --game-settings\n");
+        snprintf(p, sizeof p, "%s/w-icon2.app", fd);
+        snprintf(t, sizeof t, "name=Icon2\nexec=/bin/sh\nprivileged=yes\nicon=%s/../x.ppm\n", fd);
+        put(p, t);
+        TileSet s;
+        int refused = -1;
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan_folder(&s, fd, true, &refused) == 6 && refused == 3);
+        CHECK(tile_set_find(&s, "w-good") >= 0 && tile_set_find(&s, "add") >= 0 && tile_set_find(&s, "w-icon") >= 0);
+        CHECK(tile_set_find(&s, "w-evil1") < 0 && tile_set_find(&s, "w-evil2") < 0 && tile_set_find(&s, "w-evil3") < 0);
+        CHECK(s.t[tile_set_find(&s, "w-good")].m.icon_path[0] != '\0');
+        CHECK(s.t[tile_set_find(&s, "w-icon")].m.icon_path[0] == '\0' && s.t[tile_set_find(&s, "w-icon2")].m.icon_path[0] == '\0');
+        CHECK(s.t[tile_set_find(&s, "w-set1")].m.settings[0] == '\0' && strcmp(s.t[tile_set_find(&s, "w-set2")].m.settings, "/opt/games/control_panel --game-settings") == 0);
+        tile_set_free(&s);
+        CHECK(tile_set_icon_in_dir("/a/b/c.ppm", "/a/b") && tile_set_icon_in_dir("/a/b/c.ppm", "/a/b/"));
+        CHECK(!tile_set_icon_in_dir("/a/bc/c.ppm", "/a/b") && !tile_set_icon_in_dir("/a/b/../c.ppm", "/a/b") &&
+              !tile_set_icon_in_dir("/a/b/x/c.ppm", "/a/b") && !tile_set_icon_in_dir("/a/b/", "/a/b"));
+        /* the shipped values name the helper and the Add program wrapper */
+        CHECK(strcmp(ARCA_PRIV_PATH, "/opt/games/arca_priv") == 0);
+    }
+
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     if (system(cmd) != 0) printf("cleanup failed\n");

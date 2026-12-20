@@ -9,7 +9,7 @@
 #   stage/          the install tree with headers and pkg-config files (what build-cores.sh links against)
 #   gpu-rpi4.tar    the runtime files, stripped, owner 0: usr/lib (Mesa, libdrm, dri/v3d_dri.so),
 #                   usr/share/drirc.d, usr/share/doc/arca-licenses/gpu (the licence texts of the stack and
-#                   the cores), and home/root/data/retro/{cores,systems} (the GPU cores, their .sys)
+#                   the cores), and opt/arca/retro/{cores,systems} (the GPU cores, their .sys)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -190,7 +190,7 @@ find "${RT}/usr/lib/dri" -name '*_dri.so' ! -name v3d_dri.so -delete
 [ -f "${RT}/usr/lib/dri/v3d_dri.so" ] || die "no v3d_dri.so in the Mesa install"
 [ -e "${RT}/usr/lib/libEGL.so.1" ] || die "no libEGL.so.1 in the Mesa install"
 find "${RT}/usr/lib" -type f -name '*.so*' -exec "${H}/bin/${T}-strip" --strip-unneeded {} +
-RD="${RT}/home/root/data/retro"
+RD="${RT}/opt/arca/retro"
 install -d -m 0755 "${RD}/cores" "${RD}/systems"
 for s in $GPU_SYSTEMS; do
     sys="${REPO_DIR}/retro/systems/${s}"
@@ -210,7 +210,7 @@ install -m 0644 "${RETRO_WORK}/mupen64plus-next/LICENSE" "${LD}/mupen64plus-next
 install -m 0644 "${RETRO_WORK}/mupen64plus-next/GLideN64/LICENSE" "${LD}/GLideN64-LICENSE.txt"
 install -m 0644 "${RETRO_WORK}/flycast/LICENSE" "${LD}/flycast-LICENSE.txt"
 chmod 0644 "${LD}/libdrm-license.txt"
-# usr and home as members, never ".": an entry for "./" would set the mode and time of p3's root.
-tar --owner=0 --group=0 --numeric-owner --sort=name -cf "${OUT_DIR}/gpu-rpi4.tar" -C "$RT" usr home
+# usr and opt as members, never ".": an entry for "./" would set the mode and time of p3's root.
+tar --owner=0 --group=0 --numeric-owner --sort=name -cf "${OUT_DIR}/gpu-rpi4.tar" -C "$RT" usr opt
 echo "  ${OUT_DIR}/gpu-rpi4.tar ($(stat -c %s "${OUT_DIR}/gpu-rpi4.tar") bytes):"
 tar -tvf "${OUT_DIR}/gpu-rpi4.tar" | awk '$1 !~ /^d/ {print "    " $3 "  " $6 ($7 == "->" ? " -> " $8 : "")}'

@@ -31,9 +31,7 @@
  * boot-time /dev/mem enable script this used to fork is gone with the 4.14
  * kernel, and the 7.3.4 image enables host mode in-kernel (kernel/patches). */
 #define USB_MUSB_DRIVER   "/sys/bus/platform/drivers/musb-hdrc"
-#define USB_MUSB_DEVICE   "musb-hdrc.0.auto"
 #define USB_RECOVER_TRIES 3      /* RESCAN: one rebind is not always enough */
-#define USB_RECOVER_SETTLE_S 2   /* VBUS decays while the driver is unbound */
 #define USB_RECOVER_BIND_S   3   /* time for the bind to enumerate */
 
 #define USB_COLOR_PANEL        RGB(30, 30, 45)
@@ -67,13 +65,13 @@ static void usb_scan_bus(UsbState *s) {
     s->bus_cnt = usb_bus_scan(USB_BUS_ROOT, s->bus, USB_BUS_MAX);
 }
 
-/* Write the MUSB device name to a driver node (unbind/bind). The write can
- * fail while the device is already unbound; that is not an error here. */
-static void usb_musb_write(const char *node) {
-    FILE *f = fopen(node, "w");
-    if (!f) return;
-    fputs(USB_MUSB_DEVICE, f);
-    fclose(f);
+/* One unbind + bind of the MUSB device.  The sysfs nodes are root-only, so the privileged helper does
+ * the writes (verb usb-rebind, open class: no password); its failure line goes to the page bar.  The helper
+ * itself waits 2 s between the unbind and the bind (VBUS decays while the driver is unbound; a wait before the
+ * whole call would let it decay with the port still powered).  False when the helper refused or failed. */
+static bool usb_musb_rebind(void) {
+    static const char *const argv[] = { "usb-rebind", NULL };
+    return cp_priv(argv, NULL, 0, NULL, 0);
 }
 
 /* Bring a dead USB port back, then re-enumerate.
@@ -138,17 +136,18 @@ static bool usb_recover_port(Framebuffer *fb, UsbState *s, bool once) {
     fb_swap(fb);
 
     int found = 0;
+    bool refused = false;
     int tries = once ? 1 : USB_RECOVER_TRIES;
     for (int attempt = 0; attempt < tries && found == 0; attempt++) {
-        usb_musb_write(USB_MUSB_DRIVER "/unbind");
-        sleep(USB_RECOVER_SETTLE_S);
-        usb_musb_write(USB_MUSB_DRIVER "/bind");
+        if (!usb_musb_rebind()) { refused = true; break; }
         sleep(USB_RECOVER_BIND_S);
         usb_scan_bus(s);
         found = usb_bus_peripherals(s->bus, s->bus_cnt);
     }
 
-    if (found > 0)
+    if (refused)
+        usb_status(s, false, "USB RE-PROBE REFUSED BY THE HELPER");
+    else if (found > 0)
         usb_status(s, true, "PORT RECOVERED - %d DEVICE(S)", found);
     else
         usb_status(s, false, "STILL NOTHING - IS A DEVICE PLUGGED IN?");

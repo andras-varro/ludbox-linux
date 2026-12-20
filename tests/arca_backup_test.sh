@@ -10,6 +10,7 @@
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINE="${ARCA_BACKUP:-$HERE/device-files/arca-backup}"
+export ARCA_BACKUP_DIRECT=1   # the test runs as an ordinary user: system writes go straight into the fake root unless a case says 0
 PASS=0
 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "  ok   $1"; }
@@ -41,7 +42,7 @@ echo auth > "$R/home/root/.ssh/authorized_keys"
 echo unrelated > "$R/etc/unrelated"
 mkdir -p "$R/home/root/data/pictures"; echo jpg > "$R/home/root/data/pictures/a.jpg"
 
-run() { PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" "$@" 2>&1; }
+run() { PATH="${SHIM:+$SHIM:}$PATH" ARCA_BACKUP_DIRECT=1 ARCA_ROOT="$R" TMPDIR="$W/tmp" dash "$ENGINE" "$@" 2>&1; }
 
 echo "== items"
 check "items sorted, flags and names" "item docs unit=no secret=no reboot=no Docs
@@ -234,6 +235,14 @@ ARCS=${OUTS#exported }
 check "export carries only the staged root line, not the shadow file" "tmp/ludbox-line-rootpw" "$(tar -tzf "$ARCS" 2> /dev/null | grep -v 'ludbox-backup.info\|\.hig$')"
 check "the staged line is root's, one line" "root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(tar -xzOf "$ARCS" tmp/ludbox-line-rootpw 2> /dev/null)"
 check "no staged line left in the root's tmp" "" "$(find "$R/tmp" -name "ludbox-line*")"
+# A link planted at the fixed staging name (another account can write the shared /tmp) must not be written through
+# or archived: the line goes into a fresh file and the link's target is untouched.
+echo "decoy" > "$W/decoy"
+ln -s "$W/decoy" "$R/tmp/ludbox-line-rootpw"
+OUTS2=$(run export "$W/stickpw/c" rootpw scores)
+ARCS2=${OUTS2#exported }
+check "a planted link at the staging name is not written through" "decoy" "$(cat "$W/decoy")"
+check "the planted link does not change the staged line" "root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(tar -xzOf "$ARCS2" tmp/ludbox-line-rootpw 2> /dev/null)"
 # shellcheck disable=SC2016
 printf 'root:$6$NEW$zzzz:9:0:99999:7:::\ndaemon:*:5:0:99999:7:::\nother:$6$Y$cccc:2:0:99999:7:::\n' > "$R/etc/shadow"
 chmod 640 "$R/etc/shadow"
@@ -253,6 +262,26 @@ root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(cat "$R/etc/shadow")"
 OUTN=$(run export "$W/stickpw/n" scores)
 cp "$R/etc/shadow" "$W/shadow.before"
 check "an archive without the member: import of rootpw refused (item not in it)" "error item not in archive rootpw" "$(run import "${OUTN#exported }" rootpw)"
+echo "== line= item: a locked or empty root password is neither saved nor restored"
+printf 'name=Root password\nline=etc/shadow:root:\nunit=yes\nsecret=yes\nreboot=no\ndefault=no\n' > "$R/opt/arca/backup.d/rootpw.item"
+# shellcheck disable=SC2016
+for lk in '*' '!' '!$6$OLD$aaaa' ''; do
+  printf 'root:%s:1:0:99999:7:::\ndaemon:*:1:0:99999:7:::\n' "$lk" > "$R/etc/shadow"
+  OUTL=$(run export "$W/stickpw/l" rootpw scores)
+  ARCL=${OUTL##*exported }
+  check "export skips a root line with password field '$lk' and says so" "line skipped etc/shadow locked" "$(printf '%s\n' "$OUTL" | grep '^line skipped')"
+  check "export of locked '$lk' carries no root line" "" "$(tar -tzf "$ARCL" 2> /dev/null | grep ludbox-line)"
+done
+mkdir -p "$W/lk/tmp"; printf 'root:*:1:0:99999:7:::\n' > "$W/lk/tmp/ludbox-line-rootpw"
+printf "host=h\nversion=v\ndate=d\nhome=home/root\nids=rootpw\n" > "$W/lk/tmp/ludbox-backup.info"
+tar -czf "$W/lk.tar.gz" -C "$W/lk" tmp/ludbox-backup.info tmp/ludbox-line-rootpw
+# shellcheck disable=SC2016
+printf 'root:$6$KEEP$kkkk:1:0:99999:7:::\ndaemon:*:1:0:99999:7:::\n' > "$R/etc/shadow"
+cp "$R/etc/shadow" "$W/shadow.before"
+OUTR=$(run import "$W/lk.tar.gz" rootpw)
+check "import of an archive carrying a locked root line leaves shadow untouched" "same" "$(cmp -s "$W/shadow.before" "$R/etc/shadow" && echo same)"
+check "import of a locked root line says it skipped" "line skipped etc/shadow locked" "$(printf '%s\n' "$OUTR" | grep '^line skipped')"
+rm -f "$R/opt/arca/backup.d/rootpw.item"
 rm -f "$R/opt/arca/backup.d/rootpw.item"
 echo "== files=yes items: copied beside the archive, never into it"
 # The games item (files=yes) goes to <dir>/ludbox-files-<host>/ as plain files; the tar holds only the rest.
@@ -389,6 +418,226 @@ check "trailing blanks kept" "item edgetrail unit=no secret=no reboot=no Trail  
 check "last line without newline is read" "item edgenonl unit=yes secret=no reboot=no NoNL" "$(run items | grep '^item edgenonl ')"
 check "note value keeps '='" "note edgenote a=b c" "$(run items | grep '^note edgenote ')"
 rm -f "$B"/edge*.item
+echo "== user model: home mapping, legacy archives, system part"
+REPO_ITEMS="$HERE/native_apps/backup.d"
+# mkunit <root> [<home>]: a fake unit with the repo's real items; with <home>, a default user whose home it is
+mkunit() {
+  mkdir -p "$1/opt/arca/backup.d" "$1/etc/arca" "$1/tmp" "$1/usr/lib/arca" "$1/opt/arca"
+  cp "$REPO_ITEMS"/*.item "$HERE"/device-files/backup.d/*.item "$1/opt/arca/backup.d/"
+  cp "$HERE/device-files/arca-user.sh" "$1/usr/lib/arca/user.sh"
+  echo newhost > "$1/etc/hostname"
+  : > "$1/etc/passwd"
+  [ -n "${2:-}" ] && echo "arca:x:1000:1000::$2:/bin/sh" > "$1/etc/passwd"
+  return 0
+}
+urun() { # urun <root> <direct 0|1> args...
+  ur_r=$1; ur_d=$2; shift 2
+  PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$ur_r" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT="$ur_d" dash "$ENGINE" "$@" 2>&1
+}
+# A legacy archive, as a unit before the user model wrote it: data under /home/root, one shared config
+LG="$W/legacy"
+mkdir -p "$LG/home/root/data/ludfin" "$LG/opt/games" "$LG/opt/arca" "$LG/etc" "$LG/tmp"
+echo 77 > "$LG/home/root/data/snake.hig"
+echo q > "$LG/home/root/data/ludfin/queue.txt"
+printf '# old\nrotation=1\nwifi=on\nvolume_step=5\nssh_mode=on\nsomething_new=7\nfx_path=/x\n' > "$LG/opt/games/arca_config.conf"
+echo ludfin > "$LG/opt/arca/default-app"
+echo oldhost > "$LG/etc/hostname"
+printf 'host=oldhost\nversion=3.4.0\ndate=20261201-1200\nids=scores ludfin-queue settings hostname\n' > "$LG/tmp/ludbox-backup.info"
+(cd "$LG" && tar -cf - tmp/ludbox-backup.info home etc opt | gzip -c > "$W/legacy.tar.gz")
+check "a legacy archive lists its items" "item scores unit=no secret=no reboot=no High scores
+item ludfin-queue unit=no secret=no reboot=no Ludfin queue (saved play queue)
+item settings unit=no secret=no reboot=no Settings and boot app
+item hostname unit=yes secret=no reboot=yes Host name" "$(mkunit "$W/u1" /home/arca; urun "$W/u1" 1 contents "$W/legacy.tar.gz" | grep '^item')"
+mkunit "$W/u1" /home/arca
+mkdir -p "$W/u1/home/arca/.config/arca"; echo 'audio_enabled=1' > "$W/u1/home/arca/.config/arca/arca_config.conf"
+echo 'ssh_mode=off' > "$W/u1/etc/arca/system.conf"; echo 'remote_tap=on' >> "$W/u1/etc/arca/system.conf"
+check "legacy import (as root) reports the items" "imported scores
+imported ludfin-queue
+imported settings
+imported hostname
+done reboot=yes" "$(urun "$W/u1" 1 import "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
+check "legacy data lands in the user's home" "77 q" "$(cat "$W/u1/home/arca/data/snake.hig") $(cat "$W/u1/home/arca/data/ludfin/queue.txt")"
+check "legacy import leaves /home/root alone" "no" "$([ -e "$W/u1/home/root" ] && echo yes || echo no)"
+check "no restore stage is left in the home" "" "$(find "$W/u1/home/arca" -name '.arca-restore*')"
+# Settings an archive made before the user model carries at system paths (a login under /opt, the ScummVM ini
+# beside the binary, the VNC client file) are restored into the user's .config/arca, one case per mapping.
+L2="$W/legacy2"
+mkdir -p "$L2/opt/ludfin" "$L2/opt/ludkino" "$L2/opt/vnc_client" "$L2/opt/games" "$L2/tmp"
+echo fin > "$L2/opt/ludfin/ludfin.conf"; echo kino > "$L2/opt/ludkino/ludkino.conf"
+echo vnc > "$L2/opt/vnc_client/vnc_client.conf"; echo ini > "$L2/opt/games/scummvm.ini"
+printf 'host=oldhost\nversion=3.4.0\ndate=20261201-1200\nids=ludfin ludkino vnc scummvm-config\n' > "$L2/tmp/ludbox-backup.info"
+(cd "$L2" && tar -cf - tmp/ludbox-backup.info opt | gzip -c > "$W/legacy2.tar.gz")
+mkunit "$W/u9" /home/arca
+cp "$HERE"/vnc_client/backup.d/*.item "$HERE"/scummvm-arca/backup.d/*.item "$W/u9/opt/arca/backup.d/"
+urun "$W/u9" 1 import "$W/legacy2.tar.gz" ludfin ludkino vnc scummvm-config > "$W/legacy2.out"
+check "legacy Ludfin login lands under the user's config" "fin" "$(cat "$W/u9/home/arca/.config/arca/ludfin/ludfin.conf" 2> /dev/null)"
+check "legacy Ludkino login lands under the user's config" "kino" "$(cat "$W/u9/home/arca/.config/arca/ludkino/ludkino.conf" 2> /dev/null)"
+check "legacy VNC client file lands under the user's config" "vnc" "$(cat "$W/u9/home/arca/.config/arca/vnc_client.conf" 2> /dev/null)"
+check "legacy ScummVM ini lands under the user's config" "ini" "$(cat "$W/u9/home/arca/.config/arca/scummvm.ini" 2> /dev/null)"
+check "user keys go to the user config, merged" "audio_enabled=1
+rotation=1
+volume_step=5
+fx_path=/x" "$(cat "$W/u1/home/arca/.config/arca/arca_config.conf")"
+check "system keys go to the system config, merged" "ssh_mode=on
+remote_tap=on
+wifi=on
+something_new=7" "$(cat "$W/u1/etc/arca/system.conf")"
+check "the legacy config file itself is not written back" "no" "$([ -e "$W/u1/opt/games/arca_config.conf" ] && echo yes || echo no)"
+check "boot app and host name restored as system members" "ludfin oldhost" "$(cat "$W/u1/opt/arca/default-app") $(cat "$W/u1/etc/hostname")"
+# the same archive as the user: the engine never runs the helper, it hands the system part back as tar files
+# (one per nine ids) in a directory the caller names, and the page runs the helper verb on each
+mkunit "$W/u2" /home/arca
+echo 'ssh_mode=off' > "$W/u2/etc/arca/system.conf"
+rm -rf "$W/so1"
+check "legacy import as the user: items, reboot flag, and the system tar handed back" "systemtar $W/so1/sys-1.tar settings hostname
+imported scores
+imported ludfin-queue
+imported settings
+imported hostname
+done reboot=yes" "$(urun "$W/u2" 0 import --system-out "$W/so1" "$W/legacy.tar.gz" scores ludfin-queue settings hostname)"
+cat > "$W/applyst" <<'APPLY'
+#!/bin/sh
+# applyst <root> <tarfile> <id>...: what the helper does with one tar (restore-system-stream, as root)
+r=$1; t=$2; shift 2
+ARCA_ROOT="$r" TMPDIR="$W_TMP" dash "$W_ENGINE" restore-system-stream "$@" < "$t"
+APPLY
+chmod +x "$W/applyst"
+W_TMP="$W/tmp" W_ENGINE="$ENGINE" PATH="${SHIM:+$SHIM:}$PATH" "$W/applyst" "$W/u2" "$W/so1/sys-1.tar" settings hostname > /dev/null
+check "user part written directly, system part from the tar" "77 oldhost ludfin" "$(cat "$W/u2/home/arca/data/snake.hig") $(cat "$W/u2/etc/hostname") $(cat "$W/u2/opt/arca/default-app")"
+check "system keys reached the system config through the tar" "ssh_mode=on
+wifi=on
+something_new=7" "$(cat "$W/u2/etc/arca/system.conf")"
+check "no system key in the user config, no user key in the system config" "0
+0" "$(grep -c 'wifi\|ssh_mode' "$W/u2/home/arca/.config/arca/arca_config.conf"; grep -c 'rotation\|volume_step' "$W/u2/etc/arca/system.conf" | tr -d '\n')"
+check "the tar holds no member under the home" "0" "$(tar -tf "$W/so1/sys-1.tar" | grep -c 'home/')"
+rm -rf "$W/u3"; mkunit "$W/u3" /home/arca
+check "no --system-out as the user: the system items are reported skipped, the user part is written" "system skipped hostname
+imported scores
+imported hostname
+done reboot=yes
+77" "$(urun "$W/u3" 0 import "$W/legacy.tar.gz" scores hostname; cat "$W/u3/home/arca/data/snake.hig")"
+# export as the user: ask which items have a system part, add the helper's tar as one nested member
+check "export-system-ids names the items with a system part" "system hostname" "$(mkunit "$W/u1" /home/arca; urun "$W/u1" 1 export-system-ids hostname scores)"
+mkunit "$W/u7" /home/arca
+mkdir -p "$W/u7/home/arca/data" "$W/st7" "$W/sx7/etc"
+echo 55 > "$W/u7/home/arca/data/snake.hig"; echo sysval > "$W/sx7/etc/hostname"
+tar -cf "$W/st7/sys-1.tar" -C "$W/sx7" etc
+chmod 000 "$W/u7/etc/hostname" 2> /dev/null
+check "export with --system-tars adds the nested member and reports nothing unreadable" "0" "$(urun "$W/u7" 0 export --system-tars "$W/st7" "$W/stick7" hostname scores | grep -c 'unreadable')"
+chmod 644 "$W/u7/etc/hostname"
+check "the archive carries the system part as one member" "1" "$(tar -tzf "$W/stick7"/ludbox-backup-*.tar.gz | grep -c '^tmp/ludbox-system.tar$')"
+check "the nested member is the helper's tar" "etc/hostname" "$(tar -xzOf "$W/stick7"/ludbox-backup-*.tar.gz tmp/ludbox-system.tar | tar -tf - | sed 's,^\./,,' | grep -v '/$\|^$')"
+check "no stage is left in the unit's tmp" "0" "$(find "$W/u7/tmp" -name 'ludbox-*' | grep -c .)"
+# restore of that archive: as the user the nested part comes back as a tar for the helper; as root it is written
+mkunit "$W/u8" /home/arca
+rm -rf "$W/so8"
+check "restore as the user hands the nested system part back" "systemtar $W/so8/sys-1.tar hostname
+imported scores
+imported hostname
+done reboot=yes" "$(urun "$W/u8" 0 import --system-out "$W/so8" "$W/stick7"/ludbox-backup-*.tar.gz scores hostname)"
+check "that tar holds the nested member and the user part is written" "etc/hostname 55" "$(tar -tf "$W/so8/sys-1.tar" | sed 's,^\./,,' | grep -v '/$\|^$') $(cat "$W/u8/home/arca/data/snake.hig")"
+mkunit "$W/u10" /home/arca
+urun "$W/u10" 1 import "$W/stick7"/ludbox-backup-*.tar.gz hostname > /dev/null
+check "restore as root writes the nested system part" "sysval" "$(cat "$W/u10/etc/hostname")"
+# a link in the system part is refused when it is added, and again when an archive that carries one is restored
+mkdir -p "$W/sx11/etc" "$W/st11"
+ln -s /etc/passwd "$W/sx11/etc/hostname"
+tar -cf "$W/st11/sys-1.tar" -C "$W/sx11" etc
+mkunit "$W/u11" /home/arca
+check "export refuses a link in a system tar" "error unsafe member etc/hostname" "$(urun "$W/u11" 0 export --system-tars "$W/st11" "$W/stick11" hostname)"
+mkdir -p "$W/ev/tmp"
+tar -xzOf "$W/stick7"/ludbox-backup-*.tar.gz tmp/ludbox-backup.info > "$W/ev/tmp/ludbox-backup.info"
+cp "$W/st11/sys-1.tar" "$W/ev/tmp/ludbox-system.tar"
+mkdir -p "$W/stick12"
+(cd "$W/ev" && tar -cf - tmp/ludbox-backup.info tmp/ludbox-system.tar | gzip -c > "$W/stick12/ludbox-backup-evil-1.tar.gz")
+mkunit "$W/u12" /home/arca
+check "restore refuses a link in the nested tar and writes nothing" "error unsafe member etc/hostname
+newhost" "$(urun "$W/u12" 1 import "$W/stick12"/ludbox-backup-evil-1.tar.gz hostname; cat "$W/u12/etc/hostname")"
+# more than nine system items go back as several tars
+mkunit "$W/u13" /home/arca
+for n in 1 2 3 4 5 6 7 8 9 10 11; do printf "name=X\npaths=etc/x%s\nunit=yes\n" "$n" > "$W/u13/opt/arca/backup.d/x$n.item"; done
+check "export-system-ids lists every item with a system part" "11" "$(urun "$W/u13" 1 export-system-ids x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 | grep -c '^system ')"
+for n in 1 2 3 4 5 6 7 8 9 10 11; do echo "v$n" > "$W/u13/etc/x$n"; done
+urun "$W/u13" 1 export "$W/stick13" x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 > /dev/null
+mkunit "$W/u14" /home/arca
+cp "$W/u13"/opt/arca/backup.d/x*.item "$W/u14/opt/arca/backup.d/"
+check "eleven system items come back as a tar of nine ids and a tar of two" "systemtar $W/so14/sys-1.tar x1 x2 x3 x4 x5 x6 x7 x8 x9
+systemtar $W/so14/sys-2.tar x10 x11" "$(urun "$W/u14" 0 import --system-out "$W/so14" "$W/stick13"/ludbox-backup-*.tar.gz x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 | grep '^systemtar')"
+# a unit without the default user behaves as before: root's home, same names
+mkunit "$W/u4"
+check "no default user: legacy data stays under /home/root" "77" "$(urun "$W/u4" 1 import "$W/legacy.tar.gz" scores > /dev/null; cat "$W/u4/home/root/data/snake.hig")"
+check "no default user: the config is still split" "rotation=1
+volume_step=5
+fx_path=/x" "$(urun "$W/u4" 1 import "$W/legacy.tar.gz" settings > /dev/null; cat "$W/u4/home/root/.config/arca/arca_config.conf")"
+# a new archive records its home and maps onto another user's home
+check "export records the home" "home=home/arca" "$(urun "$W/u1" 1 export "$W/stickh" scores > /dev/null; tar -xzOf "$W/stickh"/ludbox-backup-*.tar.gz tmp/ludbox-backup.info | grep '^home=')"
+mkunit "$W/u5" /home/bob
+check "a new archive from another home is mapped onto this one" "77" "$(urun "$W/u5" 1 import "$W/stickh"/ludbox-backup-*.tar.gz scores > /dev/null; cat "$W/u5/home/bob/data/snake.hig")"
+# the system part of an export, and the stream's own gatekeeping (the helper runs this as root)
+check "export-system-stream: system paths only, none under a home" "etc/hostname etc/hosts" "$(echo hosts > "$W/u1/etc/hosts"; urun "$W/u1" 1 export-system-stream hostname | tar -tf - | tr '\n' ' ' | sed 's/ $//')"
+mkunit "$W/u6" /home/arca
+sysstream() { # sysstream <dir> <member>... -> stream path
+  sd=$1; shift; (cd "$sd" && tar -cf "$W/s.tar" "$@"); echo "$W/s.tar"
+}
+rm -rf "$W/st"; mkdir -p "$W/st/etc" "$W/st/home/arca"; echo evil > "$W/st/etc/shadow"
+check "stream: a member outside the named items is refused" "error member not allowed etc/shadow" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/shadow)" 2>&1 | head -n 1)"
+check "stream: nothing written on refusal" "no" "$([ -e "$W/u6/etc/shadow" ] && echo yes || echo no)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc" "$W/st/home/arca/data"; echo evil > "$W/st/home/arca/data/x.hig"
+check "stream: a member under the home is refused (root never writes the home)" "error member not allowed home/arca/data/x.hig" "$(urun "$W/u6" 1 restore-system-stream scores < "$(sysstream "$W/st" home/arca/data/x.hig)" 2>&1 | head -n 1)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; ln -s /etc/passwd "$W/st/etc/hostname"
+check "stream: a link member is refused" "error unsafe member" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" 2>&1 | head -n 1 | cut -c1-19)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; echo ok > "$W/st/etc/hostname"
+rm -rf "$W/u6/etc/hostname" "$W/linkdst"; mkdir "$W/linkdst"; rm -rf "$W/u6/etc"; ln -s "$W/linkdst" "$W/u6/etc"
+check "stream: a link in the target path is refused" "error refusing a link at etc" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" 2>&1 | head -n 1 | cut -c1-28)"
+check "stream: nothing landed through the link" "0" "$(find "$W/linkdst" -type f | grep -c .)"
+rm -f "$W/u6/etc"; mkdir -p "$W/u6/etc"; echo old > "$W/u6/etc/hostname"; chmod 600 "$W/u6/etc/hostname"
+check "stream: a good member replaces the file and keeps its mode" "ok 600" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" > /dev/null; echo "$(cat "$W/u6/etc/hostname") $(stat -c %a "$W/u6/etc/hostname")")"
+# the key table here must match native_apps/common/config.c
+CFGC="$HERE/native_apps/common/config.c"
+CKEYS=$(sed -n '/user_keys\[\] = {/,/};/p' "$CFGC" | grep -o '"[a-z0-9_]*"' | tr -d '"')
+CPFX=$(sed -n '/user_prefixes\[\] = {/,/};/p' "$CFGC" | grep -o '"[a-z0-9_]*"' | tr -d '"')
+wrong=0; n=0
+for k in $CKEYS; do n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "$k")" = user ] || wrong=$((wrong + 1)); done
+for k in $CPFX; do n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "${k}zz")" = user ] || wrong=$((wrong + 1)); done
+for k in wifi screen_mirror screen_mirror_control remote_tap ssh_mode ssh_root_login usb_modules update_source update_channel never_heard_of_it; do
+  n=$((n + 1)); [ "$(urun "$W/u1" 1 keyclass "$k")" = system ] || wrong=$((wrong + 1))
+done
+check "the key table matches config.c (keys checked: more than 40)" "0 yes" "$wrong $([ "$n" -gt 40 ] && echo yes || echo "no ($n)")"
+# the system part inside another account's home (the wine account's bottles) is written as that account, never as root
+mkunit "$W/u7" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/u7/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/u7/opt/arca/backup.d/"
+mkdir -p "$W/u7/home/wine/bottles/b1"
+cat > "$W/su" <<'SUSTUB'
+#!/bin/sh
+# stand-in for "su -s /bin/sh <user> -c <cmd> <args>": logs the user, runs the command with the current rights
+echo "$3" >> "$SU_LOG"
+shift 4
+cmd=$1; shift
+exec sh -c "$cmd" "$@"
+SUSTUB
+chmod +x "$W/su"
+rm -rf "$W/st7"; mkdir -p "$W/st7/home/wine/bottles/b1"; echo reg > "$W/st7/home/wine/bottles/b1/system.reg"
+(cd "$W/st7" && tar -cf "$W/s7.tar" home)
+: > "$W/su.log"
+st7=$(SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/s7.tar" 2>&1 | head -n 1)
+check "stream: a bottle member lands, written through the account's own su" "wine reg" "$(cat "$W/su.log") $(cat "$W/u7/home/wine/bottles/b1/system.reg" 2>/dev/null)"
+check "stream: the restore of a bottle did not fail" "system-done" "$st7"
+mkdir -p "$W/u7/home/wine/bottles/b2"; ln -s "$W/u7/etc" "$W/u7/home/wine/bottles/b2/system.reg"
+rm -rf "$W/st7"; mkdir -p "$W/st7/home/wine/bottles/b2"; echo evil > "$W/st7/home/wine/bottles/b2/system.reg"
+(cd "$W/st7" && tar -cf "$W/s7.tar" home)
+check "stream: a link at the target of a bottle member is refused" "error cannot write home/wine/bottles/b2/system.reg" "$(SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/s7.tar" 2>&1 | head -n 1)"
+: > "$W/su.log"
+SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream hostname < "$(sysstream "$W/u1" etc/hostname)" > /dev/null 2>&1
+check "stream: control, a member outside every home does not use su" "0" "$(wc -l < "$W/su.log" | tr -d ' ')"
+# ownership of imported files never follows a link (own_tree), and no chown -R is left
+awk '/^own_tree\(\) \{/,/^}/' "$ENGINE" > "$W/own_fn.sh"
+mkdir -p "$W/chs" "$W/own/t" "$W/outside"; : > "$W/own/t/f"; : > "$W/outside/victim"; ln -s "$W/outside" "$W/own/t/lnk"
+printf '#!/bin/sh\necho "$*" >> "%s/chs.log"\n' "$W" > "$W/chs/chown"; chmod +x "$W/chs/chown"; : > "$W/chs.log"
+# shellcheck disable=SC1090  # the function is cut out of the engine into a scratch file
+(PATH="$W/chs:$PATH"; . "$W/own_fn.sh"; own_tree 1000:1000 "$W/own/t")
+check "own_tree: chown -h on the files, the link and its target are not touched" "-h 1000:1000 $W/own/t $W/own/t/f" "$(tr '\n' ' ' < "$W/chs.log" | sed 's/ $//')"
+check "no chown -R is left in the engine" "0" "$(grep -c 'chown -R' "$ENGINE")"
 rm -f "$R/opt/arca/backup.d/games.item"
 rm -rf "$W"
 }

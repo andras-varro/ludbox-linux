@@ -37,7 +37,9 @@
 #include "../native_apps/common/touch_input.h"
 #include "../native_apps/common/hardware.h"
 #include "../native_apps/common/logger.h"
+#include "../native_apps/common/arca_user.h"
 #include "../native_apps/common/product.h"
+#include "../native_apps/common/priv_client.h"
 
 static Logger g_logger;
 
@@ -823,6 +825,18 @@ static int vnc_session(const char *host, int port, int attempt) {
 
 /* ── Main application ──────────────────────────────────────────────── */
 
+/* Points the boot target back at the launcher so the respawn loop leaves this app. The boot target file
+ * belongs to root; the helper's boot-target-launcher verb (open to this account, fixed content) writes it. */
+static void respawn_to_launcher(void) {
+    const char *const argv[] = { "boot-target-launcher", NULL };
+    if (priv_run(argv, NULL, 0, NULL, NULL, 0) != 0) {
+        LOG_WARN(&g_logger, "Cannot point the boot target at the launcher: the boot loop will restart this app");
+        return;
+    }
+    LOG_INFO(&g_logger, "Boot target set to the launcher");
+}
+
+
 static int run_vnc_client(const char *host, int port) {
     int ret = -1;
 
@@ -890,13 +904,7 @@ static int run_vnc_client(const char *host, int port) {
 
             if (settings_result == SETTINGS_EXIT) {
                 /* Exit to launcher */
-                FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-                if (f) {
-                    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                    fclose(f);
-                    LOG_INFO(&g_logger, "Wrote %s to %s",
-                             APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-                }
+                respawn_to_launcher();
                 ret = 0;
                 break;
             }
@@ -912,13 +920,7 @@ static int run_vnc_client(const char *host, int port) {
 
         if (result == 1) {
             /* Direct exit (fallback — shouldn't normally happen with settings) */
-            FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-            if (f) {
-                fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                fclose(f);
-                LOG_INFO(&g_logger, "Wrote %s to %s",
-                         APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-            }
+            respawn_to_launcher();
             ret = 0;
             break;
         }
@@ -974,13 +976,7 @@ static int run_vnc_client(const char *host, int port) {
                                                     g_config_path);
 
             if (settings_result == SETTINGS_EXIT) {
-                FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-                if (f) {
-                    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-                    fclose(f);
-                    LOG_INFO(&g_logger, "Wrote %s to %s",
-                             APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
-                }
+                respawn_to_launcher();
                 ret = 0;
                 break;
             }
@@ -1072,14 +1068,23 @@ int main(int argc, char *argv[]) {
     g_config.content_full   = VNC_DEFAULT_CONTENT_FULL;
 
     /* 2. Config file overrides */
-    const char *config_path = VNC_CONFIG_FILE;
+    char default_buf[256];
+    snprintf(default_buf, sizeof default_buf, "%s", VNC_CONFIG_FILE);
+    const char *default_path = default_buf;
+    const char *config_path = default_path;
     for (int i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "--config") == 0) {
             config_path = argv[i + 1];
             break;
         }
     }
-    load_config_file(&g_config, config_path);
+    char read_path[256];   /* the new path, else the file saved before the user model; every save goes to config_path */
+    snprintf(read_path, sizeof read_path, "%s", config_path);
+    if (config_path == default_path) {
+        arca_mkdirs(arca_config_path(""));
+        arca_pick_readable(read_path, sizeof read_path, config_path, VNC_CONFIG_OLD_FILE);
+    }
+    load_config_file(&g_config, read_path);
     g_config_path = config_path;
 
     /* Publish the content-area choice to the renderer.  Only the remote

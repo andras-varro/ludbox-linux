@@ -365,6 +365,59 @@ int main(void) {
         rmdir(sshdir);
         rmdir(home);
         rmdir(tmpdir);
+
+    /* M: the words the helper's ssh-apply verb takes, and the users-status line */
+    {
+        const char *m, *r;
+        sys_ssh_apply_words(SSH_MODE_OFF, SSH_ROOT_UNKNOWN, &m, &r);
+        CHECK(!strcmp(m, "off") && !strcmp(r, "keep"), "M1 off, root kept");
+        sys_ssh_apply_words(SSH_MODE_KEY_ONLY, SSH_ROOT_UNKNOWN, &m, &r);
+        CHECK(!strcmp(m, "key") && !strcmp(r, "keep"), "M2 key only");
+        sys_ssh_apply_words(SSH_MODE_PASSWORD, SSH_ROOT_KEY, &m, &r);
+        CHECK(!strcmp(m, "password") && !strcmp(r, "prohibit-password"), "M3 password + root key");
+        sys_ssh_apply_words(SSH_MODE_UNKNOWN, SSH_ROOT_PASSWORD, &m, &r);
+        CHECK(!strcmp(m, "keep") && !strcmp(r, "yes"), "M4 mode kept, root yes");
+        CHECK(sys_users_status_root("root=set user=locked admin=off firstboot=no\n") == 1, "M5 root set");
+        CHECK(sys_users_status_root("root=locked user=set admin=on firstboot=yes\n") == 0, "M6 root locked");
+        CHECK(sys_users_status_root("user=set root=set\n") == 1, "M7 root not first");
+        CHECK(sys_users_status_root("user=set\n") == -1, "M8 no root field");
+        CHECK(sys_users_status_root("root=maybe\n") == -1, "M9 unknown value");
+        CHECK(sys_users_status_root("") == -1 && sys_users_status_root(NULL) == -1, "M10 empty and NULL");
+        CHECK(sys_users_status_root("xroot=set\n") == -1, "M11 substring of another key");
+        CHECK(sys_users_status_keys("root=set keys=yes\n") == 1, "M12 key present");
+        CHECK(sys_users_status_keys("root=set keys=no admin=off\n") == 0, "M13 no key");
+        CHECK(sys_users_status_keys("root=set admin=off\n") == -1, "M14 absent field is unknown");
+        CHECK(sys_users_status_keys("keys=maybe\n") == -1 && sys_users_status_keys(NULL) == -1, "M15 bad value, NULL");
+        CHECK(sys_users_status_keys("xkeys=yes\n") == -1, "M16 substring of another key");
+        CHECK(sys_users_status_keys("root=set keys=yes\n") == 1 && sys_ssh_has_key(-1, 0) == 0, "M17 unknown counts as no key");
+        CHECK(sys_ssh_has_key(-1, 1) == 1 && sys_ssh_has_key(1, 0) == 1 && sys_ssh_has_key(0, 0) == 0, "M18 file or helper says key");
+    }
+    }
+
+    /* the default user's key field and the KEY ONLY rule */
+    {
+        CHECK(sys_users_status_ukeys("root=set keys=no ukeys=yes\n") == 1, "U1 user key present");
+        CHECK(sys_users_status_ukeys("root=set keys=yes ukeys=no admin=off\n") == 0, "U2 user has no key");
+        CHECK(sys_users_status_ukeys("root=set keys=yes\n") == -1, "U3 absent field is unknown");
+        CHECK(sys_users_status_defpw("root=set defpw=yes ukeys=no\n") == 1 && sys_users_status_defpw("defpw=no\n") == 0 && sys_users_status_defpw("root=set\n") == -1 && sys_users_status_defpw("xdefpw=yes\n") == -1, "defpw field: yes, no, absent, not a prefix match");
+        CHECK(sys_users_status_ukeys("ukeys=maybe\n") == -1 && sys_users_status_ukeys(NULL) == -1, "U4 bad value, NULL");
+        CHECK(sys_users_status_keys("root=set keys=no ukeys=yes\n") == 0, "U5 root's keys= is not fooled by ukeys=");
+        CHECK(sys_users_status_ukeys("root=set keys=yes\n") == -1 && sys_users_status_ukeys("xukeys=yes\n") == -1, "U6 keys= is not ukeys=");
+        /* sys_ssh_keyonly_allowed(root_login_on, root_key, user_key): (root login on AND root key) OR user key; unknown (-1) is no */
+        int want[8] = { 0, 1, 0, 1, 0, 1, 1, 1 };   /* index = root_login*4 + root_key*2 + user_key */
+        int bad = 0;
+        for (int i = 0; i < 8; i++) bad += sys_ssh_keyonly_allowed((i >> 2) & 1, (i >> 1) & 1, i & 1) != want[i];
+        CHECK(bad == 0, "U7 keyonly rule, all eight combinations");
+        CHECK(sys_ssh_keyonly_allowed(-1, 1, 0) == 0 && sys_ssh_keyonly_allowed(1, -1, 0) == 0 && sys_ssh_keyonly_allowed(1, 1, -1) == 1
+              && sys_ssh_keyonly_allowed(0, 0, -1) == 0 && sys_ssh_keyonly_allowed(-1, -1, 1) == 1, "U8 unknown counts as no");
+        /* turning root login off from "open by root's key only" must be refused: the target has no key, the current state has one */
+        CHECK(sys_ssh_refuse_change_k(SSH_MODE_KEY_ONLY, SSH_ROOT_PASSWORD, SSH_MODE_KEY_ONLY, SSH_ROOT_KEY, true, false, true) != NULL,
+              "U9 root login off with only root's key is a lockout");
+        CHECK(sys_ssh_refuse_change_k(SSH_MODE_KEY_ONLY, SSH_ROOT_PASSWORD, SSH_MODE_KEY_ONLY, SSH_ROOT_KEY, true, true, true) == NULL,
+              "U10 root login off with a user key is fine");
+        CHECK(sys_ssh_keyonly_missing(1, 1, 0) == NULL && sys_ssh_keyonly_missing(0, 1, 1) == NULL, "U11 allowed: no text");
+        CHECK(strcmp(sys_ssh_keyonly_missing(1, 0, 0), SYS_SSH_WHY_NOKEY_ANY) == 0 && strcmp(sys_ssh_keyonly_missing(0, 1, 0), SYS_SSH_WHY_NOKEY_USER) == 0, "U12 the text names the missing key");
+        CHECK(strstr(SYS_SSH_WHY_NOKEY_USER, "ROOT LOGIN OFF") == NULL, "U12b the user-key refusal does not claim root login is off (it may be prohibit-password)");
     }
 
     if (fails) { printf("%d failure(s)\n", fails); return 1; }

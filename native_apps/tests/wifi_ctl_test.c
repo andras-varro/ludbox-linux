@@ -22,10 +22,13 @@
  *      and NUL-terminates;
  *   G  a missing socket: open fails ENOENT; a stale socket (daemon gone):
  *      open fails ECONNREFUSED, or a request on a live client does;
- *   H  close unlinks the client socket and the event queue is bounded.
+ *   H  close unlinks the client socket and the event queue is bounded;
+ *   I  helper mode (not root): events from a fake `arca_priv wifi-events`, commands through a fake
+ *      `wifi-ctl`, ATTACH answered locally, EOF of the events helper reads as a dead socket.
  */
 #define _GNU_SOURCE
 #include "control_panel/wifi_ctl.h"
+#include "common/priv_client.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -37,6 +40,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -131,9 +135,115 @@ static int count_arca_sockets(void)
     return n;
 }
 
+
+/* Helper mode (not root): events from `arca_priv wifi-events`, commands through `arca_priv wifi-ctl`.  The
+ * helper is a shell script standing in for arca_priv. */
+static void write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+    chmod(path, 0755);
+}
+
+static int wait_event(WifiCtl *c, char *ev, size_t cap)
+{
+    for (int i = 0; i < 100; i++) {
+        if (wifi_ctl_poll_event(c, ev, cap)) return 1;
+        usleep(20000);
+    }
+    return 0;
+}
+
+static void helper_mode_tests(void)
+{
+    char hd[128], fake[160], hlog[160], ctrl[160], sock[200], r[WIFI_CTL_REPLY_MAX], ev[300];
+    WifiCtl c;
+    const char *tmp = getenv("TMPDIR");
+    int n;
+
+    snprintf(hd, sizeof hd, "%s/wcht-XXXXXX", tmp ? tmp : "/tmp");
+    if (!mkdtemp(hd)) { CHECK(0, "mkdtemp"); return; }
+    snprintf(fake, sizeof fake, "%s/arca_priv", hd);
+    snprintf(hlog, sizeof hlog, "%s/log", hd);
+    snprintf(ctrl, sizeof ctrl, "%s/ctrl", hd);
+    snprintf(sock, sizeof sock, "%s/wlan0", ctrl);
+    mkdir(ctrl, 0755);
+    setenv("WCHT_LOG", hlog, 1);
+    write_file(fake,
+        "#!/bin/sh\n"
+        "case \"$1\" in\n"
+        " wifi-events)\n"
+        "  echo \"<3>CTRL-EVENT-SCAN-RESULTS\"; echo \"<3>CTRL-EVENT-CONNECTED\"\n"
+        "  [ -n \"$WCHT_ONESHOT\" ] && exit 0\n"
+        "  while sleep 1; do echo \"<4>tick\"; done ;;\n"
+        " wifi-ctl)\n"
+        "  read -r cmd; echo \"$2 $cmd\" >> \"$WCHT_LOG\"\n"
+        "  case \"$cmd\" in\n"
+        "   PING) echo PONG ;;\n"
+        "   STATUS) printf 'wpa_state=COMPLETED\\nssid=x\\n' ;;\n"
+        "   SET_NETWORK*) echo OK ;;\n"
+        "   *) exit 2 ;;\n"
+        "  esac ;;\n"
+        "esac\n");
+    wifi_ctl_set_mode(WIFI_CTL_HELPER);
+    priv_client_set_helper_path(fake);
+
+    n = wifi_ctl_open(&c, ctrl, "wlan0", NULL);
+    CHECK(n == -1 && errno == ENOENT, "helper mode: no socket file -> ENOENT (rc=%d errno=%d)", n, errno);
+    write_file(sock, "");
+    CHECK(wifi_ctl_open(&c, ctrl, "wlan0", NULL) == 0 && wifi_ctl_is_open(&c), "helper mode: open");
+
+    CHECK(wait_event(&c, ev, sizeof ev) && !strcmp(ev, "CTRL-EVENT-SCAN-RESULTS"), "first event from the helper, got '%s'", ev);
+    CHECK(wifi_ctl_poll_event(&c, ev, sizeof ev) == 1 && !strcmp(ev, "CTRL-EVENT-CONNECTED"), "second event, got '%s'", ev);
+
+    n = wifi_ctl_request(&c, "PING", r, sizeof r, 150);
+    CHECK(n == 4 && !strcmp(r, "PONG"), "PING through wifi-ctl (n=%d '%s')", n, n > 0 ? r : "");
+    n = wifi_ctl_status(&c, r, sizeof r);
+    CHECK(n > 0 && strstr(r, "wpa_state=COMPLETED"), "STATUS through wifi-ctl");
+    CHECK(wifi_ctl_set_network(&c, 0, "ssid", "\"abc\"") == 0, "SET_NETWORK accepted");
+    n = wifi_ctl_request(&c, "BOGUS", r, sizeof r, 150);
+    CHECK(n == -1, "refused command fails (n=%d)", n);
+    CHECK(wifi_ctl_attach(&c) == 0 && c.attached, "ATTACH is answered locally");
+    {
+        char log[1024] = "";
+        FILE *f = fopen(hlog, "r");
+        if (f) { size_t k = fread(log, 1, sizeof log - 1, f); log[k] = 0; fclose(f); }
+        CHECK(strstr(log, "wlan0 PING\n") && strstr(log, "wlan0 SET_NETWORK 0 ssid \"abc\"\n"), "wire text reached the helper: %s", log);
+        CHECK(!strstr(log, "ATTACH"), "ATTACH never reaches wifi-ctl");
+    }
+
+    CHECK(wifi_ctl_send_nb(&c, "ATTACH") == 0, "send_nb ATTACH");
+    n = wifi_ctl_reply_nb(&c, r, sizeof r);
+    CHECK(n == 2 && !strcmp(r, "OK"), "reply_nb gives OK (n=%d)", n);
+    n = wifi_ctl_reply_nb(&c, r, sizeof r);
+    CHECK(n == -1 && errno == EAGAIN, "nothing pending -> EAGAIN");
+    CHECK(wifi_ctl_send_nb(&c, "STATUS") == 0, "send_nb STATUS");
+    n = wifi_ctl_reply_nb(&c, r, sizeof r);
+    CHECK(n > 0 && strstr(r, "ssid=x"), "reply_nb gives the status text");
+    wifi_ctl_close_nb(&c);
+    CHECK(!wifi_ctl_is_open(&c), "closed");
+
+    /* the events helper exits: EOF reads as a dead socket */
+    setenv("WCHT_ONESHOT", "1", 1);
+    CHECK(wifi_ctl_open(&c, ctrl, "wlan0", NULL) == 0, "reopen with a one-shot helper");
+    CHECK(wait_event(&c, ev, sizeof ev), "event before EOF");
+    for (int i = 0; i < 100 && !c.eof; i++) { wifi_ctl_poll_event(&c, ev, sizeof ev); usleep(20000); }
+    n = wifi_ctl_send_nb(&c, "STATUS");
+    CHECK(n == -1 && errno == ECONNREFUSED, "send_nb after EOF -> ECONNREFUSED (rc=%d errno=%d)", n, errno);
+    n = wifi_ctl_reply_nb(&c, r, sizeof r);
+    CHECK(n == -1 && errno == ECONNREFUSED, "reply_nb after EOF -> ECONNREFUSED");
+    wifi_ctl_close(&c);
+    unsetenv("WCHT_ONESHOT");
+
+    wifi_ctl_set_mode(WIFI_CTL_DIRECT);
+    priv_client_set_helper_path(NULL);
+    unlink(sock); rmdir(ctrl); unlink(fake); unlink(hlog); rmdir(hd);
+}
+
 int main(void)
 {
     WifiCtl c, c2;
+    wifi_ctl_set_mode(WIFI_CTL_DIRECT);
     char r[WIFI_CTL_REPLY_MAX], ev[300];
     const char *tmp = getenv("TMPDIR");
     struct sockaddr_un a;
@@ -259,6 +369,7 @@ int main(void)
     CHECK(n == -1 && errno == ECONNREFUSED, "stale socket: rc=%d errno=%d", n, errno);
     CHECK(wifi_ctl_open(&c, dir, "a/b", dir) == -1 && errno == EINVAL, "iface with a slash refused");
 
+    helper_mode_tests();
     unlink(sockpath);
     unlink(logpath);
     rmdir(dir);

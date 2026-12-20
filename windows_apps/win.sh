@@ -11,9 +11,33 @@
 # Usage: win.sh play <tile id> | win.sh install | win.sh uninstall | win.sh files
 LAB="${WINLAB:-/home/root/winlab}"
 R=$LAB/root
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
+# The tiles folder is the wine account's and the Control Panel writes it too: only read as data here
+# (a size that matches NxN), never sourced or run.
+APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
+# The tile's screen size reaches fbset as root, and the wine account writes it: exactly "<w>x<h>", digits only,
+# one line (a second line or a trailing word fails), each side 1 to 4 digits and 1 to 4096.
+screen_ok() {
+    case $1 in ''|*[!0-9x]*|*x*x*|x*|*x) return 1 ;; esac
+    _w=${1%x*}
+    _h=${1#*x}
+    [ "${#_w}" -le 4 ] && [ "${#_h}" -le 4 ] && [ "$_w" -ge 1 ] && [ "$_w" -le 4096 ] && [ "$_h" -ge 1 ] && [ "$_h" -le 4096 ]
+}
 screen=
 pad=
+padcopy=
+discs=
+ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
+
+# wine_read <file> <bytes>: at most <bytes> of a regular, non-link file, read AS the wine account (the helper drops
+# root first). A link, a FIFO or a missing file gives nothing and never blocks; root does not open the file.
+wine_read() {
+    f=$(printf '%s' "$1" | sed "s/'/'\\\\''/g")
+    "$ARCA_PRIV" wine-exec / "[ -f '$f' ] && [ ! -L '$f' ] && head -c $2 '$f'"
+}
 
 case ${1:-} in
 play)
@@ -24,12 +48,19 @@ play)
         ;;
     esac
     cmd="winsession play $2"
-    pad="$R/ludbox/apps/$2.pad"
-    screen=$(cat "$R/ludbox/apps/$2.size" 2>/dev/null) || screen=
-    if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
-        screen=$(cat "$R/ludbox/apps/$2.screen" 2>/dev/null) || screen=
+    # The tile's files are the wine account's: root never opens them (a link or a FIFO there would be followed
+    # with root's rights). They are read as wine, size-capped, and winwatch gets a root-owned copy of the pad file.
+    padcopy=$(mktemp /tmp/winpad.XXXXXX) || padcopy=
+    if [ -n "$padcopy" ]; then
+        wine_read "$APPS/$2.pad" 2048 > "$padcopy" 2>/dev/null || : > "$padcopy"
+        pad=$padcopy
     fi
-    if ! printf '%s' "$screen" | grep -qxE '[0-9]+x[0-9]+'; then
+    discs=$(wine_read "$APPS/$2.cd" 8192 2>/dev/null) || discs=
+    screen=$(wine_read "$APPS/$2.size" 32 2>/dev/null) || screen=
+    if ! screen_ok "$screen"; then
+        screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
+    fi
+    if ! screen_ok "$screen"; then
         screen=$PROBE_SCREEN
     fi
     ;;
@@ -52,7 +83,9 @@ binds=
 watcher=
 restore() {
     [ -n "$watcher" ] && kill "$watcher" 2>/dev/null
-    "$LAB/run.sh" "winsession stop"
+    [ -n "$padcopy" ] && rm -f "$padcopy"
+    "$LAB/run.sh" --xstop "winsession stop"
+    "$LAB/run.sh" --cd eject
     for m in $binds; do
         umount "$R$m" 2>/dev/null || umount -l "$R$m"
     done
@@ -61,13 +94,7 @@ trap restore EXIT
 trap 'exit 130' INT TERM HUP
 
 /usr/sbin/arca-storage mount >/dev/null 2>&1
-while IFS= read -r m; do
-    if [ -n "$m" ] && ! grep -qF " $R$m " /proc/mounts && mkdir -p "$R$m" && mount --bind "$m" "$R$m"; then
-        binds="$binds $m"
-    fi
-done <<EOF
-$(awk '$2 ~ "^/media/usb[0-9]+$" { print $2 }' /proc/mounts)
-EOF
+# The sticks are in the chroot already: run.sh binds /media recursively.
 # Wine plays through the chroot's ALSA "default", which on its own is card 0 (HDMI on a Pi) and knows nothing of
 # the unit's audio routing. The unit's own resolver (the same one every native app and ScummVM use, honouring
 # the Control Panel's fixed device) names the PCM for this moment, and the chroot's /etc/asound.conf points
@@ -99,4 +126,15 @@ if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1
 fi
-"$LAB/run.sh" "$cmd"
+# The CD drives need root (loop device, mount): the tile's discs (<id>.cd, one Unix path per line, read as the wine
+# account) go through run.sh --cd, which mounts only regular files the wine account can read; restore unmounts them.
+set --
+while IFS= read -r img; do
+    case $img in
+    /*) set -- "$@" "$img" ;;
+    esac
+done << DISCS
+$discs
+DISCS
+"$LAB/run.sh" --cd drives "$@"
+"$LAB/run.sh" --x "$cmd"

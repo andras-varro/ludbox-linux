@@ -606,9 +606,9 @@ A touch instrument; needs a touchscreen and is hidden without one. Touch and sli
 
 ### Retro
 
-Plays games of older consoles and computers through emulators. No games or BIOS files are included: copy your own into `/home/root/data/retro/roms/<folder>/` (Files app or a USB stick), one folder per system. The title bar drop-down picks "All games" or one system. Use a pad or keyboard in the emulator (no touch play). A sub-folder counts as one game.
+Plays games of older consoles and computers through emulators. No games or BIOS files are included: copy your own into `/opt/arca/retro/games/<folder>/` (shared by every user) or `~/data/retro/roms/<folder>/` (yours only; Files app or a USB stick), one folder per system. The title bar drop-down picks "All games" or one system. Use a pad or keyboard in the emulator (no touch play). A sub-folder counts as one game.
 
-| System | Folder | File types | BIOS (in `/home/root/data/retro/system`) |
+| System | Folder | File types | BIOS (in `/opt/arca/retro/system`) |
 |---|---|---|---|
 | NES (and Famicom Disk System) | `nes` | .nes .fds .unf .zip | Only for disk games: `disksys.rom` |
 | SNES | `snes` | .sfc .smc .swc .fig .bs .st .zip | None |

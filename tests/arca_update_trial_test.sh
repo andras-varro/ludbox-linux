@@ -95,14 +95,14 @@ fresh; run run >/dev/null 2>&1; echo installing > "$T/trial/state"; run boot >/d
 mkasset 'echo the launcher died; exit 1'; fresh; run run >/dev/null 2>&1; run boot >/dev/null 2>&1; run trialtest >/dev/null 2>&1
 grep -q 'self-test failed: the launcher died' "$T/trial/revert-notice" && [ "$(tstate)" = reverted ] && cmp -s "$T/inst/opt/x/file" "$T/orig.file" && [ "$(reboots)" -eq 2 ]; ok $? "e: a failing self-test reverts, names the reason and reboots"
 # (f) a target under user data is refused
-for bad in /home/root/data/x/f /home/root/log/f /home/root/data/retro/roms/f /home/root/data/retro/system/f /home/root/data/retro/cores/../f; do
+for bad in /home/root/data/x/f /home/root/log/f /home/root/data/retro/roms/f /home/root/data/retro/system/f /home/root/data/retro/cores/f /home/root/data/retro/systems/f.sys /opt/arca/retro/cores/../f /opt/arca/retro/system/f /opt/arca/retro/games/f; do
     mkasset 'exit 0' "$bad"; fresh
     run run >"$T/out" 2>&1; rc=$?
     [ "$rc" -eq 6 ] && [ "$(head -n 1 "$T/inst/opt/x/file")" = old ] && [ ! -e "$T/inst/opt/x/added" ] && [ ! -e "$T/inst$bad" ] && [ -z "$(tstate)" ] && [ ! -e "$T/rebooted" ]; ok $? "f: a target under ${bad%/*} is refused (exit 6), nothing installed, no trial state"
 done
 [ ! -e "$T/w/asset.sig" ]; ok $? "f: the refusal removed asset.sig"
-# (f2) the retro cores and system definitions are shipped software under /home/root/data: installed, and reverted like any file
-for good in /home/root/data/retro/cores/a_libretro.so /home/root/data/retro/systems/a.sys; do
+# (f2) the retro cores and system definitions are shipped software under /opt/arca/retro: installed, and reverted like any file
+for good in /opt/arca/retro/cores/a_libretro.so /opt/arca/retro/systems/a.sys; do
     mkasset 'exit 0' "$good"; fresh
     run run >"$T/out" 2>&1; rc=$?
     [ "$rc" -eq 0 ] && [ -e "$T/inst$good" ] && [ "$(tstate)" = pending ]; ok $? "f2: a target under ${good%/*} is installed (exit 0, trial pending)"

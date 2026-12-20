@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include "app_manifest.h"
+#include "arca_priv_path.h"
 #include "hidden_apps.h"
 
 #define TILE_SET_MAX 64
@@ -51,6 +52,7 @@ typedef struct {
     bool        hidden;     /* in the hidden list */
     bool        forced;     /* hidden, but shown by the fallback */
     int         seq;        /* the order it was added in (the default order of a table set) */
+    bool        user;       /* read from the user directory (tile_set_scan_merged): its files live there */
 } Tile;
 
 typedef struct {
@@ -60,6 +62,7 @@ typedef struct {
     char  list_path[512];   /* the hidden list; the order list sits beside it */
     char *hidden;           /* the hidden list as last read (heap) */
     char  dir[512];         /* the directory tile_set_scan read (a shortcut's files are removed from it) */
+    char  user_dir[512];    /* the user directory tile_set_scan_merged read ("" = none) */
     bool  by_fill;          /* a table set (tile_set_add_table): the default order is the fill order */
 } TileSet;
 
@@ -130,10 +133,30 @@ static inline int tile_set_find(const TileSet *s, const char *stem) {
     return -1;
 }
 
+/* The helper the launcher starts a privileged tile through.  A variable only so a host test can point it at a file that
+ * exists there. */
+static const char *tile_set_folder_helper = ARCA_PRIV_PATH;
+
+/* The one privileged manifest a user directory may hold: a Wine Cellar shortcut (ADD TO HOME, shortcut.h).  It must name
+ * the helper as its exec (never a program), be a shortcut, and target <dir>/<stem>.app with a plain stem: the launcher
+ * hands only that stem to the helper's wine-launch verb, whose own table decides what runs.  Anything else privileged in
+ * a directory the user can write is refused. */
+static inline bool tile_set__user_priv_ok(const AppManifest *m) {
+    if (!m->shortcut || strcmp(m->exec_path, tile_set_folder_helper) != 0) return false;
+    const char *b = strrchr(m->target, '/');
+    b = b ? b + 1 : m->target;
+    size_t bl = strlen(b);
+    if (bl < 5 || bl - 4 >= 64 || strcmp(b + bl - 4, ".app") != 0 || b[0] == '-') return false;
+    for (size_t i = 0; i < bl - 4; i++) {
+        char c = b[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+    }
+    return true;
+}
+
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
  * false (an absent option is removed, not greyed).  Returns the number added. */
-static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
-    snprintf(s->dir, sizeof s->dir, "%s", dir);
+static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch, bool user) {
     DIR *d = opendir(dir);
     if (!d) return 0;
     int added = 0;
@@ -147,9 +170,76 @@ static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
         AppManifest m;
         if (app_manifest_load(path, &m) != 0) continue;
         if (!hidden_apps_listed(stem[0] ? stem : "-", m.needs_touch, has_touch)) continue;
-        if (tile_set_add(s, stem, &m)) added++;
+        if (user) {
+            /* THE TWO-DIRECTORY RULES: a user file never shadows a shipped tile of the same name (so it
+             * cannot swap in its own exec=), and carries privileged=yes unless it is a Wine Cellar shortcut (other root-needing tiles are
+             * the system directory's alone). */
+            if ((m.privileged && !tile_set__user_priv_ok(&m)) || !stem[0] || tile_set_find(s, stem) >= 0) continue;
+        }
+        int before = s->n;
+        if (tile_set_add(s, stem, &m)) { added++; s->t[before].user = user; }
     }
     closedir(d);
+    return added;
+}
+
+static inline int tile_set_scan(TileSet *s, const char *dir, bool has_touch) {
+    snprintf(s->dir, sizeof s->dir, "%s", dir);
+    return tile_set__scan_dir(s, dir, has_touch, false);
+}
+
+/* FOLDER MODE: a folder's directory belongs to another account (the Wine Cellar's is written by the wine account), so
+ * a manifest there is data from a less trusted writer.  The launcher would execv its exec= as the default user, so a
+ * tile is accepted only when it cannot choose a program: a privileged one, which the launcher starts as the helper's
+ * wine-launch <stem> and whose exec= merely names the helper, or one whose exec= is a fixed root-owned wrapper.  The two
+ * values are variables only so a host test can point them at files that exist there. */
+static const char *tile_set_folder_wrappers[] = { "/opt/arca/wine-add.sh", NULL };
+/* The one settings= a folder tile may keep: winentries.sh writes it, and GAME SETTINGS execs a settings= command as the
+ * default user, so any other value in another account's manifest would be a program that account chose. */
+static const char *tile_set_folder_settings = "/opt/games/control_panel --game-settings";
+
+static inline bool tile_set_folder_ok(const AppManifest *m, const char *stem) {
+    if (m->privileged) return stem && stem[0] && strcmp(m->exec_path, tile_set_folder_helper) == 0;
+    for (int i = 0; tile_set_folder_wrappers[i]; i++)
+        if (strcmp(m->exec_path, tile_set_folder_wrappers[i]) == 0) return true;
+    return false;
+}
+
+/* True when icon names a file directly inside dir (no "..", no other directory): a folder's icons are its own. */
+static inline bool tile_set_icon_in_dir(const char *icon, const char *dir) {
+    size_t dl = strlen(dir);
+    while (dl > 1 && dir[dl - 1] == '/') dl--;
+    if (strncmp(icon, dir, dl) != 0 || icon[dl] != '/') return false;
+    const char *name = icon + dl + 1;
+    return name[0] && !strchr(name, '/') && strcmp(name, "..") != 0 && strcmp(name, ".") != 0;
+}
+
+/* tile_set_scan for a folder: the tiles tile_set_folder_ok refuses are dropped (their number goes to *refused, which
+ * may be NULL), and an icon outside dir is cleared so the tile draws its letter instead. */
+static inline int tile_set_scan_folder(TileSet *s, const char *dir, bool has_touch, int *refused) {
+    int first = s->n;
+    tile_set_scan(s, dir, has_touch);
+    int out = first, bad = 0;
+    for (int i = first; i < s->n; i++) {
+        if (!tile_set_folder_ok(&s->t[i].m, s->t[i].stem)) { bad++; continue; }
+        if (s->t[i].m.icon_path[0] && !tile_set_icon_in_dir(s->t[i].m.icon_path, dir)) s->t[i].m.icon_path[0] = '\0';
+        if (strcmp(s->t[i].m.settings, tile_set_folder_settings) != 0) s->t[i].m.settings[0] = '\0';
+        if (out != i) s->t[out] = s->t[i];
+        out++;
+    }
+    s->n = out;
+    if (refused) *refused = bad;
+    return out - first;
+}
+
+/* The home grid's scan: the system directory first, then the user's (shortcuts the user added).  The
+ * system entry wins a name collision and a privileged=yes manifest in the user directory is ignored unless it is a Wine shortcut. */
+static inline int tile_set_scan_merged(TileSet *s, const char *sys_dir, const char *user_dir, bool has_touch) {
+    int added = tile_set_scan(s, sys_dir, has_touch);
+    if (user_dir && user_dir[0]) {
+        snprintf(s->user_dir, sizeof s->user_dir, "%s", user_dir);
+        added += tile_set__scan_dir(s, user_dir, has_touch, true);
+    }
     return added;
 }
 
@@ -275,11 +365,12 @@ static inline bool tile_set_can_remove(const TileSet *s, int i) {
 static inline int tile_set_remove(TileSet *s, int i) {
     if (!tile_set_can_remove(s, i)) return -1;
     char p[640];
-    snprintf(p, sizeof p, "%s/%s.app", s->dir, s->t[i].stem);
+    const char *dir = s->t[i].user ? s->user_dir : s->dir;
+    snprintf(p, sizeof p, "%s/%s.app", dir, s->t[i].stem);
     if (unlink(p) != 0) return -1;
-    snprintf(p, sizeof p, "%s/%s.sh", s->dir, s->t[i].stem);
+    snprintf(p, sizeof p, "%s/%s.sh", dir, s->t[i].stem);
     unlink(p);
-    snprintf(p, sizeof p, "%s/%s.ppm", s->dir, s->t[i].stem);
+    snprintf(p, sizeof p, "%s/%s.ppm", dir, s->t[i].stem);
     unlink(p);
     char *disk = hidden_apps_load(s->list_path);
     char *next = disk ? hidden_apps_with(disk, s->t[i].stem, false) : NULL;

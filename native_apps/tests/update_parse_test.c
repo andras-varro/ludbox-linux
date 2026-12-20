@@ -97,6 +97,18 @@ int main(void) {
     CHECK(strcmp(msg, "FREE UP 57 MB STORAGE TO UPDATE") == 0);
     CHECK(strlen(msg) <= 32);
 
+    /* G  the boot-loader word and the failure line of `update apply` */
+    char fl[80];
+    CHECK(strcmp(up_bootloader_word(false, true), "none") == 0 && strcmp(up_bootloader_word(false, false), "none") == 0);
+    CHECK(strcmp(up_bootloader_word(true, true), "yes") == 0 && strcmp(up_bootloader_word(true, false), "no") == 0);
+    CHECK(up_apply_fail_text("arca-update: already running (pid 123)\n", fl, sizeof fl) && strcmp(fl, "ALREADY RUNNING") == 0);
+    CHECK(up_apply_fail_text("arca-update: locked\n", fl, sizeof fl) && strcmp(fl, "ALREADY RUNNING") == 0);
+    CHECK(up_apply_fail_text("arca-update: Free up 40 MB storage to update\nmore\n", fl, sizeof fl) && strcmp(fl, "Free up 40 MB storage to update") == 0);
+    CHECK(up_apply_fail_text("arca-update: a very long refusal that cannot possibly fit", fl, 20) && strlen(fl) == 19);
+    fl[0] = 'x'; fl[1] = '\0';
+    CHECK(!up_apply_fail_text("arca_priv: wrong password\n", fl, sizeof fl) && !up_apply_fail_text("", fl, sizeof fl));
+    CHECK(!up_apply_fail_text(NULL, fl, sizeof fl) && !up_apply_fail_text("arca-update: \n", fl, sizeof fl) && fl[0] == 'x');
+
     printf("%d passed, %d failed\n", total - fails, fails);
     return fails != 0;
 }

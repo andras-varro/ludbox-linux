@@ -1,5 +1,6 @@
 name=Ludkino login (server, user, token)
-paths=opt/ludkino/ludkino.conf
+paths=~/.config/arca/ludkino/ludkino.conf
+legacy=opt/ludkino/ludkino.conf>~/.config/arca/ludkino/ludkino.conf
 unit=no
 secret=yes
 reboot=no

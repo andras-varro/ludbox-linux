@@ -1,6 +1,6 @@
 /* hidden_apps.h — the launcher's hidden-apps list: which manifests get no tile.
  *
- * Its own file (HIDDEN_APPS_PATH), one manifest STEM per line: the .app file
+ * Its own file (hidden_apps_default_path()), one manifest STEM per line: the .app file
  * name without ".app", which is stable where the display name is not.
  * app_launcher skips a listed manifest when it scans; the Control Panel's Apps
  * page edits the list.  There is no length limit: the list is read into a heap
@@ -21,9 +21,65 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-#define HIDDEN_APPS_PATH "/opt/games/hidden_apps.list"
+#include "arca_user.h"
+
+/* The launcher lists live in the user's home (arca_user.h): <home>/.config/arca/launcher/.  A unit that
+ * carries the old files keeps working: a list absent there is read from the pre-move homes (see
+ * hidden_apps__legacy), which the user cannot write. */
+#define HIDDEN_APPS_FILE        "hidden_apps.list"
+#ifndef HIDDEN_APPS_LEGACY_DIR1
+#define HIDDEN_APPS_LEGACY_DIR1 "/var/lib/arca"
+#endif
+#ifndef HIDDEN_APPS_LEGACY_DIR2
+#define HIDDEN_APPS_LEGACY_DIR2 "/opt/games"
+#endif
+
+static inline const char *hidden_apps_dir(void)  { return arca_launcher_path(""); }
+/* The home grid's list (a folder keeps its own, DIR/hidden_apps.list).  Static buffer, valid until the next
+ * arca_user_path calls wrap around: copy it to keep it. */
+static inline const char *hidden_apps_default_path(void) { return arca_launcher_path(HIDDEN_APPS_FILE); }
+
+/* mkdir -p of the directory holding path (EEXIST is fine); 0 when it exists afterwards. */
+static inline int hidden_apps__mkparent(const char *path) {
+    char d[512];
+    if ((size_t)snprintf(d, sizeof d, "%s", path) >= sizeof d) return -1;
+    char *slash = strrchr(d, '/');
+    if (!slash || slash == d) return 0;
+    *slash = '\0';
+    for (char *p = d + 1; *p; p++)
+        if (*p == '/') { *p = '\0'; (void)mkdir(d, 0755); *p = '/'; }
+    (void)mkdir(d, 0755);
+    struct stat st;
+    return (stat(d, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
+}
+
+/* The pre-move file that stands in for path (a file of the launcher directory: hidden_apps.list, app_order.list,
+ * grid_view, cp_tiles/...), when path is absent and one of the old homes has it. */
+static inline bool hidden_apps__legacy(const char *path, char *out, size_t cap) {
+    const char *base = hidden_apps_dir();
+    size_t bl = strlen(base);
+    if (!bl || strncmp(path, base, bl) != 0 || path[bl] == '\0') return false;
+    const char *rel = path + bl;
+    while (*rel == '/') rel++;
+    static const char *const dirs[] = { HIDDEN_APPS_LEGACY_DIR1, HIDDEN_APPS_LEGACY_DIR2 };
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; i++) {
+        if ((size_t)snprintf(out, cap, "%s/%s", dirs[i], rel) >= cap) continue;
+        if (access(out, F_OK) == 0) return true;
+    }
+    return false;
+}
+
+/* fopen "r" of path, falling back to the legacy file only when path itself is absent. */
+static inline FILE *hidden_apps__open_read(const char *path) {
+    FILE *f = fopen(path, "r");
+    char old[512];
+    if (!f && errno == ENOENT && hidden_apps__legacy(path, old, sizeof old)) f = fopen(old, "r");
+    return f;
+}
 
 static inline bool hidden_apps__blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 
@@ -107,7 +163,7 @@ static inline char *hidden_apps_load(const char *path) {
     size_t cap = 256, len = 0;
     char *buf = (char *)malloc(cap);
     if (!buf) return NULL;
-    FILE *f = fopen(path, "r");
+    FILE *f = hidden_apps__open_read(path);   /* an unmigrated unit keeps its lists at the old homes */
     if (f) {
         size_t got;
         while ((got = fread(buf + len, 1, cap - 1 - len, f)) > 0) {
@@ -129,8 +185,12 @@ static inline char *hidden_apps_load(const char *path) {
  * leaves the old list or the new one; an empty list deletes the file.
  * 0 on success, -1 on failure (path untouched). */
 static inline int hidden_apps_save(const char *path, const char *list) {
-    if (hidden_apps_empty(list)) return (unlink(path) == 0 || access(path, F_OK) != 0) ? 0 : -1;
+    char old[512];
+    /* An old-home file would show through a deleted one, so an empty list over it is an empty file. */
+    bool shadow = hidden_apps_empty(list) && hidden_apps__legacy(path, old, sizeof old);
+    if (hidden_apps_empty(list) && !shadow) return (unlink(path) == 0 || access(path, F_OK) != 0) ? 0 : -1;
     char tmp[512];
+    (void)hidden_apps__mkparent(path);
     if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp) return -1;
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;

@@ -32,6 +32,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
+#include "../common/priv_client.h"
 #include "backup_parse.h"
 #include "../common/common.h"
 #include "../common/list_view.h"
@@ -42,6 +43,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #define ENGINE        "/usr/sbin/arca-backup"
 #define STORAGE       "/usr/sbin/arca-storage"
@@ -215,10 +219,11 @@ static void find_stick(void) {
         snprintf(stick_note, sizeof stick_note, "NO USB SUPPORT ON THIS SYSTEM");
         return;
     }
-    char *const argv[] = { (char *)STORAGE, "mount", NULL };
+    const char *const argv[] = { "usb-mount", NULL };
     char err[64];
     out_buf[0] = '\0';
-    if (cp_exec(argv, NULL, out_buf, sizeof out_buf, err, sizeof err) < 0) return;
+    (void)err;
+    if (priv_run(argv, NULL, 0, NULL, out_buf, sizeof out_buf) < 0) return;
     for (char *l = out_buf; l && *l; ) {
         char *nl = strchr(l, '\n');
         if (nl) *nl = '\0';
@@ -469,6 +474,11 @@ static void line_contents(const char *l) {
     }
 }
 
+/* The system tars an import handed back ("systemtar <file> <id>..."), and how many system ids stayed unwritten. */
+typedef struct { char file[256]; char ids[BK_SYS_IDS][BK_ID_MAX]; int n; } SysTar;
+static SysTar tars[MAX_ITEMS];
+static int    n_tars;
+static int    sys_skipped_n;
 static int imported_seen;
 static int files_skipped;   /* from the engine's "files" line: plain files it could not copy */
 static void line_imported(const char *l) {
@@ -477,20 +487,97 @@ static void line_imported(const char *l) {
     int copied;
     if (bk_parse_imported(l, id, sizeof id)) imported_seen++;
     else if (bk_parse_done(l, &rb)) imp_reboot_wanted = rb;
+    else if (n_tars < MAX_ITEMS && (tars[n_tars].n = bk_parse_systemtar(l, tars[n_tars].file, sizeof tars[n_tars].file,
+                                                                        tars[n_tars].ids)) > 0) n_tars++;
+    else if ((copied = bk_parse_system_skipped(l)) > 0) sys_skipped_n += copied;
     else bk_parse_files(l, &copied, &files_skipped);
 }
 
-/* argv = engine, verb, target, then the marked ids of it[]; returns the id count. */
-static int marked_argv(char *argv[], int cap, const char *verb, const char *target,
-                       const BkItem *it) {
+/* argv = engine, verb, [opt, optdir,] target, then the marked ids of it[]; returns the id count. */
+static int marked_argv(char *argv[], int cap, const char *verb, const char *opt, const char *optdir,
+                       const char *target, const BkItem *it) {
     int k = 0;
     argv[k++] = (char *)ENGINE;
     argv[k++] = (char *)verb;
+    if (opt) { argv[k++] = (char *)opt; argv[k++] = (char *)optdir; }
+    int first = k + 1;
     argv[k++] = (char *)target;
     for (int i = lv_marked_next(&lv, 0); i >= 0 && k < cap - 1; i = lv_marked_next(&lv, i + 1))
         if (bk_name_ok(it[i].id)) argv[k++] = (char *)it[i].id;
     argv[k] = NULL;
-    return k - 3;
+    return k - first;
+}
+
+/* ── The system part, through the privilege helper ──────────────────────── */
+
+/* The engine cannot give the helper the admin password, so the page carries the system part: tars in a
+ * private folder (0700, under the user's home, removed afterwards), at most BK_SYS_IDS items per helper call. */
+#define ARGV_MAX (MAX_ITEMS + 8)
+
+static char sys_dir[192];
+static char sys_why[48];                    /* short text of the last helper refusal */
+
+static void sys_why_set(PrivState s) {
+    snprintf(sys_why, sizeof sys_why, "%s", priv_state_text(s));
+}
+
+static bool sys_dir_make(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return false;
+    snprintf(sys_dir, sizeof sys_dir, "%s/.ludbox-bk-XXXXXX", home);
+    if (!mkdtemp(sys_dir)) { sys_dir[0] = '\0'; return false; }
+    return true;
+}
+
+static void sys_dir_remove(void) {
+    if (!sys_dir[0]) return;
+    DIR *d = opendir(sys_dir);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            char p[sizeof sys_dir + 300];
+            snprintf(p, sizeof p, "%s/%s", sys_dir, e->d_name);
+            unlink(p);
+        }
+        closedir(d);
+    }
+    rmdir(sys_dir);
+    sys_dir[0] = '\0';
+}
+
+static char sys_ids[MAX_ITEMS][BK_ID_MAX];
+static int  n_sys_ids;
+static void line_system(const char *l) {
+    char id[BK_ID_MAX];
+    if (n_sys_ids < MAX_ITEMS && bk_parse_system(l, id, sizeof id)) strcpy(sys_ids[n_sys_ids++], id);
+}
+
+/* Runs `verb <ids>` (backup-system / restore-system) through the helper with in/out the given files. */
+static PrivState helper_chunk(const char *verb, char ids[][BK_ID_MAX], int n, int in_fd, int out_fd) {
+    const char *argv[BK_SYS_IDS + 2];
+    int k = 0;
+    argv[k++] = verb;
+    for (int i = 0; i < n && k < BK_SYS_IDS + 1; i++) argv[k++] = ids[i];
+    argv[k] = NULL;
+    return cp_priv_fds(argv, in_fd, out_fd);
+}
+
+/* Fetches the system part of the marked items' ids (n_sys_ids of them) into sys_dir/sys-N.tar.
+ * true = every chunk came; false = refused or failed (sys_why says why), the folder may hold partial files. */
+static bool sys_fetch(void) {
+    int chunk = 0;
+    for (int i = 0; i < n_sys_ids; i += BK_SYS_IDS, chunk++) {
+        int n = n_sys_ids - i < BK_SYS_IDS ? n_sys_ids - i : BK_SYS_IDS;
+        char path[sizeof sys_dir + 24];
+        snprintf(path, sizeof path, "%s/sys-%d.tar", sys_dir, chunk);
+        int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) { snprintf(sys_why, sizeof sys_why, "NO TEMP SPACE"); return false; }
+        PrivState s = helper_chunk("backup-system", &sys_ids[i], n, -1, fd);
+        close(fd);
+        if (s != PRIV_OK) { sys_why_set(s); return false; }
+    }
+    return true;
 }
 
 static void fail_status(const char *what, const char *why) {
@@ -510,24 +597,47 @@ static void do_export(void) {
     find_stick();
     if (!stick_ok) { cp_status_keep(stick_note, false); return; }
     char dir[200], why[64];
-    char *argv[MAX_ITEMS + 4];
+    char *argv[ARGV_MAX], *iargv[ARGV_MAX];
     backup_dir(dir, sizeof dir);
-    if (marked_argv(argv, MAX_ITEMS + 4, "export", dir, home_items) == 0) {
+    if (marked_argv(argv, ARGV_MAX, "export", NULL, NULL, dir, home_items) == 0) {
         cp_status_keep("NOTHING MARKED", false);
         return;
     }
-    if (run_engine(argv, why, sizeof why) != 0) { fail_status("EXPORT FAILED", why); return; }
+    /* Which marked items have a system part?  Fetch it through the helper first; if that is refused the
+     * export still happens without it. */
+    bool sys_skipped = false;
+    n_sys_ids = 0;
+    sys_why[0] = '\0';
+    iargv[0] = (char *)ENGINE;
+    iargv[1] = (char *)"export-system-ids";
+    int ni = 2;
+    for (int k = 3; argv[k]; k++) iargv[ni++] = argv[k];
+    iargv[ni] = NULL;
+    if (run_engine(iargv, why, sizeof why) == 0) each_line(out_buf, line_system);
+    if (n_sys_ids > 0) {
+        if (sys_dir_make() && sys_fetch()) {
+            marked_argv(argv, ARGV_MAX, "export", "--system-tars", sys_dir, dir, home_items);
+        } else {
+            if (!sys_why[0]) snprintf(sys_why, sizeof sys_why, "NO TEMP FOLDER");
+            sys_skipped = true;
+        }
+    }
+    int rc = run_engine(argv, why, sizeof why);
+    sys_dir_remove();
+    if (rc != 0) { fail_status("EXPORT FAILED", why); return; }
     exported_path[0] = '\0';
     files_skipped = 0;
     each_line(out_buf, line_exported);
     if (!exported_path[0]) { cp_status_keep("EXPORT GAVE NO FILE NAME", false); return; }
     char msg[64];
-    if (files_skipped > 0)
+    if (sys_skipped)
+        snprintf(msg, sizeof msg, "EXPORTED, SYSTEM ITEMS SKIPPED: %.24s", sys_why);
+    else if (files_skipped > 0)
         snprintf(msg, sizeof msg, "EXPORTED, BUT %d FILE%s NOT COPIED", files_skipped,
                  files_skipped == 1 ? " WAS" : "S WERE");
     else
         snprintf(msg, sizeof msg, "EXPORTED %.52s", fm_base(exported_path));
-    cp_status_keep(msg, files_skipped == 0);
+    cp_status_keep(msg, files_skipped == 0 && !sys_skipped);
 }
 
 static void do_archives(void) {
@@ -561,27 +671,50 @@ static void do_contents(void) {
 
 static void do_import(void) {
     char dir[200], path[320], why[64];
-    char *argv[MAX_ITEMS + 4];
+    char *argv[ARGV_MAX];
     backup_dir(dir, sizeof dir);
     snprintf(path, sizeof path, "%s/%s", dir, arch[arch_sel]);
-    if (marked_argv(argv, MAX_ITEMS + 4, "import", path, imp_items) == 0) {
+    bool have_dir = sys_dir_make();
+    if (marked_argv(argv, ARGV_MAX, "import", have_dir ? "--system-out" : NULL, sys_dir, path, imp_items) == 0) {
+        sys_dir_remove();
         cp_status_keep("NOTHING MARKED", false);
         return;
     }
     imported_seen = 0;
     files_skipped = 0;
     imp_reboot_wanted = false;
-    if (run_engine(argv, why, sizeof why) != 0) { fail_status("IMPORT FAILED", why); return; }
+    n_tars = 0;
+    sys_skipped_n = 0;
+    sys_why[0] = '\0';
+    if (!have_dir) snprintf(sys_why, sizeof sys_why, "NO TEMP FOLDER");
+    if (run_engine(argv, why, sizeof why) != 0) { sys_dir_remove(); fail_status("IMPORT FAILED", why); return; }
     each_line(out_buf, line_imported);
+    /* The user part is written; each system tar goes to the helper (which asks for the admin password once
+     * and keeps nothing).  After a refusal the rest are not tried. */
+    size_t dl = strlen(sys_dir);
+    bool stop = false;
+    for (int t = 0; t < n_tars; t++) {
+        if (stop) { sys_skipped_n += tars[t].n; continue; }
+        int fd = -1;
+        if (dl && !strncmp(tars[t].file, sys_dir, dl) && tars[t].file[dl] == '/')
+            fd = open(tars[t].file, O_RDONLY);
+        if (fd < 0) { snprintf(sys_why, sizeof sys_why, "NO TEMP FILE"); sys_skipped_n += tars[t].n; continue; }
+        PrivState s = helper_chunk("restore-system", tars[t].ids, tars[t].n, fd, -1);
+        close(fd);
+        if (s != PRIV_OK) { sys_why_set(s); sys_skipped_n += tars[t].n; stop = true; }
+    }
+    sys_dir_remove();
     done_n = imported_seen;
     char msg[64];
-    if (files_skipped > 0)
+    if (sys_skipped_n > 0)
+        snprintf(msg, sizeof msg, "IMPORTED %d, SYSTEM SKIPPED: %.28s", done_n, sys_why[0] ? sys_why : "NO ACCESS");
+    else if (files_skipped > 0)
         snprintf(msg, sizeof msg, "IMPORTED %d ITEM%s, %d FILE%s NOT COPIED", done_n,
                  done_n == 1 ? "" : "S", files_skipped, files_skipped == 1 ? "" : "S");
     else
         snprintf(msg, sizeof msg, "IMPORTED %d ITEM%s", done_n, done_n == 1 ? "" : "S");
     go_view(V_DONE);
-    cp_status_keep(msg, true);
+    cp_status_keep(msg, sys_skipped_n == 0);
 }
 
 static void run_pending(void) {
@@ -614,8 +747,8 @@ static void confirmed_import(Config *cfg) { (void)cfg; queue(OP_IMPORT, "IMPORTI
 
 static void confirmed_reboot(Config *cfg) {
     (void)cfg;
-    char *const argv[] = { "reboot", NULL };
-    if (cp_exec(argv, NULL, NULL, 0, NULL, 0) != 0) cp_status("REBOOT FAILED", false);
+    const char *const argv[] = { "power", "reboot", NULL };
+    (void)cp_priv(argv, NULL, 0, NULL, 0);
 }
 
 /* ── Input ──────────────────────────────────────────────────────────────── */

@@ -1,17 +1,19 @@
 #!/bin/sh
 # arca-winlab - install, update, remove and report the Wine Cellar (the Windows-programs lab) from
-# the ready-made component tarball (build-component.sh), and keep its bottles. Runs on the unit as root,
-# with BusyBox ash and no network. The tree holds everything: the chroot, the unit-side scripts
-# (/usr/local/share/winlab/unit), the registry file for the Wine prefix and the component id. Outside the
-# lab directory only the tile manifest /opt/arca/apps/windows_games.app, the backup item, the installer
-# folder /home/root/data/windows (drive D:) and the cellar are used.
+# the ready-made component tarball (build-component.sh), and keep its bottles. install, remove, status
+# and bottle clear run as root (the lab is root's); every other bottle command runs as the wine account:
+# called as root it re-runs itself through "arca_priv wine-exec /", so the bottles are never root-owned and
+# no Windows code or prefix file is made by root. BusyBox ash, no network. The tree holds everything: the
+# chroot, the unit-side scripts (/usr/local/share/winlab/unit), the registry file for the Wine prefix and
+# the component id. Outside the lab directory only the tile manifest /opt/arca/apps/windows_games.app, the
+# backup item, the installer folder (drive D:, the default user's data/windows) and the cellar are used.
 # Bottles: a bottle is one Wine prefix plus the launcher tiles of its programs. All bottles live in ONE
-# folder outside the installed tree, the cellar /home/root/data/winecellar/bottles/<name>/ (prefix, apps,
-# added, desktop-held), so removing or updating the component never touches them. The lab reaches the
-# active one through links: <lab>/root/root/.wine and <lab>/root/ludbox/{apps,added,desktop-held} point at
-# the cellar by absolute path, and run.sh binds the cellar at that same path in the chroot, so the path
-# resolves on the unit and inside. Switching a bottle re-points the links while no session runs; the
-# active name is in /home/root/data/winecellar/active.
+# folder outside the installed tree, the cellar: the wine account's home, <home>/bottles/<name>/ (prefix,
+# added, desktop-held), so removing or updating the component never touches them. The home holds the links
+# to the active one (.wine, added, desktop-held), run.sh binds the home at that same path in the chroot,
+# so the path resolves on the unit and inside. Switching a bottle re-points the links while no session
+# runs; the active name is in <home>/active. A new bottle is a copy of <home>/prefix-template, a prefix
+# the install made once through run.sh (the wine account has no Wine outside the chroot).
 # Each step prints one "arca-winlab: <step>" line, so a screen can show progress; making a Wine
 # prefix is the long one (about 45 s).
 # An install is made in <lab>.new and moved to <lab> only when every step worked, so a failed install
@@ -38,10 +40,18 @@
 set -eu
 
 DEFAULT_LAB=/home/root/winlab
-DATA_DIR=/home/root/data/windows
-CELLAR=/home/root/data/winecellar
+# shellcheck source=/dev/null
+. "${ARCA_USER_SH:-/usr/lib/arca/user.sh}"
+DATA_DIR=$ARCA_HOME/data/windows
+CELLAR=$ARCA_WINE_HOME
 BOTTLES=$CELLAR/bottles
+TEMPLATE=$CELLAR/prefix-template
+HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
+SELF=${ARCA_WINLAB_SELF:-/usr/sbin/arca-winlab}
+SU=${ARCA_WINLAB_SU:-su}
 TILE=/opt/arca/apps/windows_games.app
+FOLDER_SH_DIR=/opt/arca
+ICON_DIR=/opt/arca/icons
 BACKUP_DIR=/opt/arca/backup.d
 BACKUP_ITEM=winecellar-bottles.item
 SHARE=/usr/local/share/winlab
@@ -76,8 +86,8 @@ lab_mounts() {
 
 # lab_busy <lab>: success while any process has the chroot of this lab as its root (Xorg, Wine, a shell).
 lab_busy() {
-    for p in /proc/[0-9]*; do
-        [ "${p#/proc/}" = "$$" ] && continue
+    for p in "${ARCA_WINLAB_PROC:-/proc}"/[0-9]*; do
+        [ "${p##*/}" = "$$" ] && continue
         r=$(readlink "$p/root" 2>/dev/null) || continue
         case $r in
         "$1/root" | "$1/root/"*) return 0 ;;
@@ -139,11 +149,54 @@ safe_rm() {
 # lab_unmount <lab>: the guard before anything in the cellar is deleted: no mount of this lab may remain
 # (the cellar is bound below it), and none may sit below the folder about to go (cellar_rm checks that).
 lab_unmount() {
+    is_root || return 0
     unmount_tree "$(cd "$1" && pwd -P)" || die "refusing: a mount remains below $1"
 }
 
+# ARCA_WINLAB_UID: the host test pretends to be the wine account (or root) whatever user it runs as.
+is_root() { [ "${ARCA_WINLAB_UID:-$(id -u)}" = 0 ]; }
+
+# need_root: the commands that mount, unmount or enter the chroot as root.
+need_root() {
+    is_root || die "$1 needs root"
+}
+
+# sq <word>: the word as one single-quoted shell word.
+sq() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# mk_data_dir: the installer folder, made AS the default user (its home holds a "data" the user can turn into a link,
+# and root's mkdir -p would then create a folder wherever that points).
+mk_data_dir() {
+    # shellcheck disable=SC2016  # the user's shell expands $0
+    $SU -s /bin/sh "$ARCA_USER" -c 'mkdir -p "$0"' "$DATA_DIR"
+}
+
+# as_wine <bottle args...>: run "arca-winlab bottle <args>" as the wine account. A root caller goes through
+# the helper (chroot "/" = none), which drops root before anything is made.
+as_wine() {
+    cmd="$SELF bottle"
+    for w in "$@"; do cmd="$cmd $(sq "$w")"; done
+    exec "$HELPER" wine-exec / "$cmd"
+}
+
+# wine_fs <op> [args]: one file operation inside the wine home (the cellar), always AS the wine account. The home is
+# wine's to write, so root must never open, create, move, chown or delete anything below it: a link, a FIFO or a hard
+# link planted there would be followed with root's rights. A root caller goes through "arca_priv wine-exec /" into
+# the internal "wfs" entry below (every word quoted); the wine account runs the operation itself.
+wine_fs() {
+    if is_root; then
+        cmd="$SELF wfs"
+        for w in "$@"; do cmd="$cmd $(sq "$w")"; done
+        "$HELPER" wine-exec / "$cmd"
+    else
+        wfs "$@"
+    fi
+}
+
 # cellar_rm <dir>: delete a folder below the cellar. Callers unmounted the lab first. Refuses a path
-# outside the cellar, a link, and a mount at or below the folder.
+# outside the cellar, a link, and a mount at or below the folder. The delete itself runs as wine.
 cellar_rm() {
     case $1 in
     "$CELLAR"/?*) ;;
@@ -159,6 +212,10 @@ cellar_rm() {
         echo "arca-winlab: mounted at or below $1:" >&2
         echo "$m" >&2
         die "refusing to delete $1: a mount remains"
+    fi
+    if is_root; then
+        wine_fs rm "$1"
+        return
     fi
     rm -rf "$1"
 }
@@ -177,19 +234,31 @@ need_name() {
 
 # active_name: the active bottle's name, or nothing when none is set or its folder is gone.
 active_name() {
+    if is_root; then
+        # the file is wine's: root takes the answer from a wine-side read (a link or a FIFO there stays wine's)
+        a=$(wine_fs active-name 2>/dev/null) || a=
+        if [ -n "$a" ] && valid_name "$a"; then printf '%s' "$a"; fi
+        return 0
+    fi
     a=$(head -n 1 "$CELLAR/active" 2>/dev/null) || a=
     if [ -n "$a" ] && valid_name "$a" && [ -d "$BOTTLES/$a" ]; then
         printf '%s' "$a"
     fi
 }
 
+# set_active <name>: record the active bottle (written and renamed by the wine account).
 set_active() {
-    printf '%s\n' "$1" > "$CELLAR/active.tmp"
-    mv "$CELLAR/active.tmp" "$CELLAR/active"
+    wine_fs set-active "$1"
 }
 
-# first_bottle: "Default" if it exists, else the first folder in the cellar.
+# first_bottle: "Default" if it exists, else the first folder in the cellar whose name is a valid bottle name
+# (a root caller gets the answer from a wine-side listing and checks the name again).
 first_bottle() {
+    if is_root; then
+        n=$(wine_fs first-bottle 2>/dev/null) || n=
+        if [ -n "$n" ] && valid_name "$n"; then printf '%s' "$n"; fi
+        return 0
+    fi
     if [ -d "$BOTTLES/Default" ]; then
         printf 'Default'
         return 0
@@ -197,6 +266,7 @@ first_bottle() {
     for d in "$BOTTLES"/*/; do
         [ -d "$d" ] || continue
         d=${d%/}
+        valid_name "${d##*/}" || continue
         printf '%s' "${d##*/}"
         return 0
     done
@@ -214,17 +284,24 @@ relink() {
     ln -s "$2" "$1"
 }
 
+# fix_drives <prefix>: the drive links a restored bottle lacks (arca-backup copies regular files only):
+# C: and Z: always, D: the installer folder, as the wine account. run.sh does the same on every session entry.
+fix_drives() {
+    [ -d "$1/drive_c" ] || return 0
+    mkdir -p "$1/dosdevices"
+    [ -L "$1/dosdevices/c:" ] || ln -sfn ../drive_c "$1/dosdevices/c:"
+    [ -L "$1/dosdevices/z:" ] || ln -sfn / "$1/dosdevices/z:"
+    [ -L "$1/dosdevices/d:" ] || ln -sfn /mnt/d "$1/dosdevices/d:"
+    [ -L "$1/dosdevices/com1" ] || ln -sfn /dev/ttyS0 "$1/dosdevices/com1"
+}
+
 # link_bottle <chroot root> <name>: point the prefix and the tile folders of the lab at the bottle.
 link_bottle() {
-    b=$BOTTLES/$2
-    mkdir -p "$1/root" "$1/ludbox" "$b/apps" "$b/added" "$b/desktop-held"
-    relink "$1/root/.wine" "$b/prefix"
-    relink "$1/ludbox/apps" "$b/apps"
-    relink "$1/ludbox/added" "$b/added"
-    relink "$1/ludbox/desktop-held" "$b/desktop-held"
+    wine_fs link-bottle "$2"
 }
 
 # make_prefix <lab> <prefix path>: a Wine prefix there (the path is the same in the chroot); one step line each.
+# Root only: run.sh enters the chroot and drops to the wine account for every command.
 make_prefix() {
     say "creating the Wine prefix (about 45 s)"
     WINLAB=$1 "$1/run.sh" "WINEPREFIX='$2' WINEDLLOVERRIDES='mscoree,mshtml=' wine wineboot -i" || return 1
@@ -233,22 +310,117 @@ make_prefix() {
     WINLAB=$1 "$1/run.sh" "WINEPREFIX='$2' wineserver -w" || return 1
 }
 
-# new_bottle <lab> <name>: an empty bottle, built as .tmp-<name> and renamed when it is whole.
+# ensure_template <lab>: the empty prefix every new bottle is copied from. The wine account has no Wine
+# outside the chroot, so root makes it once through run.sh, which runs Wine as the wine account: the files are
+# wine's from the first byte, so nothing is chowned afterwards. The moves and deletes around it run as wine.
+ensure_template() {
+    [ -d "$TEMPLATE/drive_c" ] && return 0
+    is_root || die "no prefix template ($TEMPLATE); install or update the Wine Cellar as root once"
+    [ -e "$TEMPLATE.new" ] && cellar_rm "$TEMPLATE.new"
+    make_prefix "$1" "$TEMPLATE.new" || return 1
+    wine_fs template-promote
+}
+
+# new_bottle <lab> <name>: an empty bottle (a copy of the template), built as .tmp-<name> and renamed when it is whole.
 new_bottle() {
     t=$BOTTLES/.tmp-$2
     [ -e "$t" ] && cellar_rm "$t"
-    mkdir -p "$t/apps" "$t/added" "$t/desktop-held"
-    make_prefix "$1" "$t/prefix" || return 1
-    mv "$t" "$BOTTLES/$2"
+    ensure_template "$1" || return 1
+    wine_fs bottle-from-template "$2"
 }
 
+# wfs <op> [args]: the file operations inside the wine home, run as the wine account only (wine_fs reaches it).
+# Each op validates its names, so a caller cannot name a path outside the cellar.
+wfs() {
+    is_root && die "wfs runs as the wine account only"
+    op=${1:?wfs needs an operation}
+    shift
+    case $op in
+    set-active)
+        valid_name "${1-}" || die "bad bottle name"
+        rm -f "$CELLAR/active.tmp"
+        printf '%s\n' "$1" > "$CELLAR/active.tmp"
+        mv "$CELLAR/active.tmp" "$CELLAR/active"
+        ;;
+    link-bottle)
+        valid_name "${1-}" || die "bad bottle name"
+        b=$BOTTLES/$1
+        mkdir -p "$b/added" "$b/desktop-held" "$CELLAR/apps"
+        relink "$CELLAR/.wine" "$b/prefix"
+        relink "$CELLAR/added" "$b/added"
+        relink "$CELLAR/desktop-held" "$b/desktop-held"
+        ;;
+    rm) cellar_rm "${1-}" ;;
+    active-name) active_name ;;
+    first-bottle) first_bottle ;;
+    bottles-dir) mkdir -p "$BOTTLES" ;;
+    mkbottle)
+        valid_name "${1-}" || die "bad bottle name"
+        mkdir -p "$BOTTLES/$1"
+        ;;
+    migrate)
+        # <name> <old lab>: the old lab's wine-owned prefix and folders, copied (cp -a keeps links as links) into the
+        # bottle. Root cannot rename them out (it must not touch wine's tree), and wine cannot rename out of the
+        # root-owned old chroot, so the copy is wine's; the old tree is deleted whole afterwards.
+        valid_name "${1-}" || die "bad bottle name"
+        b=$BOTTLES/$1
+        old=${2:?migrate needs the old lab}
+        for pair in ".wine:prefix" "../ludbox/added:added" "../ludbox/desktop-held:desktop-held"; do
+            s=$old/root/root/${pair%%:*}
+            { [ -d "$s" ] && [ ! -L "$s" ]; } || { [ "${pair%%:*}" = .wine ] && die "no old prefix at $s"; continue; }
+            rm -rf "${b:?}/${pair#*:}"
+            cp -a "$s" "$b/${pair#*:}" || die "cannot copy $s"
+        done
+        ;;
+    bottle-dirs)
+        valid_name "${1-}" || die "bad bottle name"
+        mkdir -p "$BOTTLES/$1/added" "$BOTTLES/$1/desktop-held"
+        ;;
+    template-promote)
+        [ -e "$TEMPLATE" ] && cellar_rm "$TEMPLATE"
+        mv "$TEMPLATE.new" "$TEMPLATE"
+        ;;
+    bottle-from-template)
+        valid_name "${1-}" || die "bad bottle name"
+        t=$BOTTLES/.tmp-$1
+        mkdir -p "$t/added" "$t/desktop-held"
+        say "copying the prefix template"
+        cp -a "$TEMPLATE" "$t/prefix" || return 1
+        mv "$t" "$BOTTLES/$1"
+        ;;
+    copy-template)
+        valid_name "${1-}" || die "bad bottle name"
+        cp -a "$TEMPLATE" "$BOTTLES/$1/prefix.new" || die "could not copy the prefix template"
+        mv "$BOTTLES/$1/prefix.new" "$BOTTLES/$1/prefix"
+        ;;
+    purge)
+        # The whole cellar content, for "remove --delete-bottles": the bottles, the prefix template, the links that
+        # point into them and the active name. The home itself stays: it is the wine account's, and run.sh binds it.
+        [ -e "$BOTTLES" ] && cellar_rm "$BOTTLES"
+        [ -e "$TEMPLATE" ] && cellar_rm "$TEMPLATE"
+        [ -e "$TEMPLATE.new" ] && cellar_rm "$TEMPLATE.new"
+        rm -f "$CELLAR/.wine" "$CELLAR/added" "$CELLAR/desktop-held" "$CELLAR/active" "$CELLAR/active.tmp"
+        ;;
+    *) die "unknown wfs operation $op" ;;
+    esac
+}
+
+# write_tile <lab>: the home tile, which starts a script that runs as the default user (never the root-only lab):
+# the folder script and the Add program wrapper are installed beside the tile, and the icon is copied where a
+# non-root launcher can read it (the lab sits under root's home).
 write_tile() {
-    cat > "$TILE" <<EOF
+    mkdir -p "$FOLDER_SH_DIR" "$ICON_DIR"
+    cp "$1/root$SHARE/unit/folder.sh" "$FOLDER_SH_DIR/wine-folder.sh"
+    cp "$1/root$SHARE/unit/wine-add.sh" "$FOLDER_SH_DIR/wine-add.sh"
+    chmod 755 "$FOLDER_SH_DIR/wine-folder.sh" "$FOLDER_SH_DIR/wine-add.sh"
+    cp "$1/root/ludbox/windows_games.ppm" "$ICON_DIR/windows_games.ppm" 2>/dev/null || true
+    chmod 644 "$ICON_DIR/windows_games.ppm" 2>/dev/null || true
+    cat > "$TILE" <<EOT
 name=Wine Cellar
-exec=$1/folder.sh
-icon=$1/root/ludbox/windows_games.ppm
+exec=$FOLDER_SH_DIR/wine-folder.sh
+icon=$ICON_DIR/windows_games.ppm
 args=fb,touch
-EOF
+EOT
 }
 
 # split_args: LAB, A1, A2 (words that are not options), DELB (--delete-bottles).
@@ -279,8 +451,14 @@ split_args() {
 
 # need_lab: the lab must be an installed component; LABR is its resolved path.
 need_lab() {
-    [ -f "$LAB/root$SHARE/component.id" ] || die "no Wine Cellar lab at $LAB"
-    LABR=$(cd "$LAB" && pwd -P)
+    if is_root; then
+        [ -f "$LAB/root$SHARE/component.id" ] || die "no Wine Cellar lab at $LAB"
+        LABR=$(cd "$LAB" && pwd -P)
+    else
+        # The lab is root's and may not be readable here, and this account cannot read the root of root's processes: a
+        # root caller already ran the busy check (cmd_bottle). The path is still resolved so a lab reached through a link matches.
+        LABR=$(readlink -f "$LAB" 2>/dev/null) || LABR=$LAB
+    fi
 }
 
 # need_idle: switching, deleting and clearing change what a running session uses.
@@ -291,6 +469,7 @@ need_idle() {
 }
 
 cmd_install() {
+    need_root install
     split_args "$@"
     TAR=$A1
     [ -n "$TAR" ] || die "usage: install <winlab-rpi4.tar[.gz]> [--lab DIR]"
@@ -333,13 +512,17 @@ cmd_install() {
     *) tar -x -C "$NEW/root" -f "$TAR" ;;
     esac
     R=$NEW/root
+    # The tar may carry /root as 0700; the wine account must reach /root/wine (binaries only, no secrets).
+    chmod 755 "$R/root"
     [ -f "$R$SHARE/component.id" ] || die "$TAR is not a winlab component (no component.id)"
     say "installing the unit scripts"
-    for f in run.sh play.sh win.sh folder.sh winadd.sh; do
+    for f in run.sh play.sh win.sh winadd.sh launch.sh; do
         cp "$R$SHARE/unit/$f" "$NEW/$f"
         chmod 755 "$NEW/$f"
     done
-    mkdir -p "$DATA_DIR" "$BOTTLES" "$R/ludbox"
+    mk_data_dir || die "cannot make $DATA_DIR"
+    mkdir -p "$R/ludbox"
+    wine_fs bottles-dir
     cat /etc/resolv.conf > "$R/etc/resolv.conf"
     cat /etc/hosts > "$R/etc/hosts"
     # The final path: winentries bakes it into the entries it writes.
@@ -392,22 +575,18 @@ cmd_install() {
     ok=1
     if [ -n "$migrate" ]; then
         say "moving the prefix of the old lab into the bottle $migrate"
-        b=$BOTTLES/$migrate
-        mkdir -p "$b"
-        mv "$OLD/root/root/.wine" "$b/prefix"
-        for d in apps added desktop-held; do
-            if [ -d "$OLD/root/ludbox/$d" ] && [ ! -L "$OLD/root/ludbox/$d" ]; then
-                mv "$OLD/root/ludbox/$d" "$b/$d"
-            else
-                mkdir -p "$b/$d"
-            fi
-        done
+        # The old prefix is wine's and the bottle folders are wine's: root renames or opens nothing there. Wine copies
+        # the prefix in (wfs migrate); the old tree, still whole, is deleted by safe_rm below.
+        wine_fs mkbottle "$migrate"
+        wine_fs migrate "$migrate" "$OLD" || die "could not move the old prefix into the bottle $migrate"
+        wine_fs bottle-dirs "$migrate"
     fi
     set_active "$act"
     if [ -n "$update" ]; then
         say "deleting the old tree"
         safe_rm "$OLD"
     fi
+    ensure_template "$LAB" || say "no prefix template made; new bottles need one (run install again)"
     say "making the program entries"
     WINLAB=$LAB "$LAB/run.sh" winentries
     unmount_tree "$(cd "$LAB" && pwd -P)" || die "mounts remain below $LAB"
@@ -417,6 +596,7 @@ cmd_install() {
 }
 
 cmd_remove() {
+    need_root remove
     split_args "$@"
     if [ ! -e "$LAB" ]; then
         say "no lab at $LAB"
@@ -427,17 +607,15 @@ cmd_remove() {
     stop_lab "$LAB"
     say "deleting $LAB (the cellar is kept unless --delete-bottles)"
     safe_rm "$LAB"
-    if grep -qx "exec=$LAB/folder.sh" "$TILE" 2>/dev/null; then
+    if grep -qx "exec=$FOLDER_SH_DIR/wine-folder.sh" "$TILE" 2>/dev/null; then
         say "removing the home tile"
-        rm -f "$TILE"
+        rm -f "$TILE" "$FOLDER_SH_DIR/wine-folder.sh" "$FOLDER_SH_DIR/wine-add.sh" "$ICON_DIR/windows_games.ppm"
     fi
     rm -f /opt/arca/backup.d/winecellar-bottles.item
     if [ -n "$DELB" ] && [ -e "$CELLAR" ]; then
         say "deleting the cellar $CELLAR"
-        # cellar_rm takes only folders below the cellar, so the cellar itself goes as its parts.
-        cellar_rm "$BOTTLES"
-        rm -f "$CELLAR/active"
-        rmdir "$CELLAR" 2>/dev/null || true
+        # as the wine account (the home is its own); the home itself is never removed
+        wine_fs purge
     fi
     say "removed (the installer folder $DATA_DIR is kept)"
 }
@@ -475,14 +653,13 @@ bottle_new() {
     need_idle
     [ -e "$BOTTLES/$A1" ] && die "the bottle '$A1' exists"
     mkdir -p "$BOTTLES"
-    trap 'unmount_tree "$LABR" || true; cellar_rm "$BOTTLES/.tmp-$A1" || true' EXIT
+    trap 'cellar_rm "$BOTTLES/.tmp-$A1" || true' EXIT
     say "making the bottle $A1"
     new_bottle "$LABR" "$A1" || die "could not make the bottle $A1"
     if [ -z "$(active_name)" ]; then
         link_bottle "$LABR/root" "$A1"
         set_active "$A1"
     fi
-    unmount_tree "$LABR" || die "mounts remain below $LAB"
     say "bottle $A1 made"
 }
 
@@ -515,8 +692,7 @@ bottle_switch() {
     link_bottle "$LABR/root" "$A1"
     set_active "$A1"
     # run.sh makes the drive links a restored bottle lacks.
-    WINLAB=$LABR "$LABR/run.sh" true
-    unmount_tree "$LABR" || die "mounts remain below $LAB"
+    fix_drives "$CELLAR/.wine"
     say "bottle $A1 is active"
 }
 
@@ -537,7 +713,7 @@ bottle_import() {
     say "copying $src into the cellar as $name"
     mkdir -p "$t"
     cp -R "$src/prefix" "$t/prefix"
-    for d in apps added desktop-held; do
+    for d in added desktop-held; do
         if [ -d "$src/$d" ]; then
             cp -R "$src/$d" "$t/$d"
         else
@@ -563,6 +739,7 @@ bottle_delete() {
 
 # bottle_clear: the active bottle's Wine prefix is made again, empty (the old "reset").
 bottle_clear() {
+    need_root "bottle clear"
     split_args "$@"
     need_lab
     need_idle
@@ -572,10 +749,8 @@ bottle_clear() {
     say "deleting the C: drive of $act"
     cellar_rm "$BOTTLES/$act/prefix.new"
     cellar_rm "$BOTTLES/$act/prefix"
-    # run.sh rebuilds its mounts as needed.
-    # Not through the /root/.wine link: Wine cannot make a prefix behind a link that points nowhere yet.
-    make_prefix "$LABR" "$BOTTLES/$act/prefix.new" || die "could not make the prefix"
-    mv "$BOTTLES/$act/prefix.new" "$BOTTLES/$act/prefix"
+    ensure_template "$LABR" || die "could not make the prefix template"
+    wine_fs copy-template "$act"
     say "making the program entries"
     WINLAB=$LABR "$LABR/run.sh" winentries
     say "unmounting"
@@ -587,6 +762,26 @@ cmd_bottle() {
     [ $# -ge 1 ] || die "usage: bottle list|new|copy|switch|import|delete|clear ..."
     sub=$1
     shift
+    # Before the hand-over below the busy check runs here, as root: the wine account cannot read /proc/PID/root of root's
+    # processes (Xorg, the session watcher), so only this side sees every process inside the chroot.
+    if is_root; then
+        case $sub in
+        new | switch | delete)
+            split_args "$@"
+            need_lab
+            need_idle
+            ;;
+        copy)
+            split_args "$@"
+            need_lab
+            if [ "$A1" = "$(wine_fs active-name 2>/dev/null)" ]; then need_idle; fi
+            ;;
+        esac
+    fi
+    # Everything but clear belongs to the wine account: a root caller is handed over to it.
+    case $sub in
+    list | new | copy | switch | import | delete) ! is_root || as_wine "$sub" "$@" ;;
+    esac
     case $sub in
     list) bottle_list "$@" ;;
     new) bottle_new "$@" ;;
@@ -608,5 +803,6 @@ remove) cmd_remove "$@" ;;
 reset) bottle_clear "$@" ;;
 status) cmd_status "$@" ;;
 bottle) cmd_bottle "$@" ;;
+wfs) wfs "$@" ;;
 *) die "unknown command $op" ;;
 esac

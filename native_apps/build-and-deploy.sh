@@ -354,7 +354,7 @@ step "26/40" "platformer"
 $CC "${WARN[@]}" -O2 platformer/platformer.c platformer/platformer_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
 
 step "27/40" "app_launcher"
-$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
 
 step "28/40" "theremin"
 $CC "${WARN[@]}" -O2 -I. \
@@ -366,7 +366,7 @@ $CC "${WARN[@]}" -O2 -I. \
 # The standalone unified_calibrate was folded into it and deleted — it was a
 # second, independent copy of the same 9-tap fit, carrying the same defect.
 step "29/40" "control_panel"
-$CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control_panel/cp_page_name.c control_panel/usb_bus.c control_panel/touch_wizard.c control_panel/led_page.c control_panel/monitor_page.c control_panel/cpu_load.c control_panel/soc_temp.c control_panel/mon_graph.c sysmon/mon_ring.c control_panel/info_page.c control_panel/network_page.c control_panel/usb_page.c control_panel/input_page.c control_panel/audio_page.c control_panel/display_page.c control_panel/bluetooth_page.c control_panel/system_page.c control_panel/log_page.c control_panel/log_filter.c control_panel/log_sources.c common/icons.c control_panel/ssh_page.c control_panel/mirror_page.c control_panel/mirror_logic.c control_panel/customization_page.c control_panel/cp_exec.c control_panel/backup_page.c control_panel/backup_parse.c common/usb_watch.c file_manager/fm_core.c build/list_view.o control_panel/sys_settings.c control_panel/bt_ctl.c control_panel/apps_page.c control_panel/update_page.c control_panel/update_parse.c control_panel/winlab_page.c control_panel/winlab_parse.c control_panel/winadd_page.c control_panel/winadd_logic.c control_panel/winset_page.c control_panel/winset_logic.c control_panel/wifi_page.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c common/status_line.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_layout.o build/ui_flow.o build/ui_focus.o build/ppm.o build/icon_grid.o build/top_bar.o build/top_pick.o build/product.o build/customization.o -o build/control_panel -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control_panel/cp_page_name.c control_panel/usb_bus.c control_panel/touch_wizard.c control_panel/led_page.c control_panel/monitor_page.c control_panel/cpu_load.c control_panel/soc_temp.c control_panel/mon_graph.c sysmon/mon_ring.c control_panel/info_page.c control_panel/network_page.c control_panel/usb_page.c control_panel/input_page.c control_panel/audio_page.c control_panel/display_page.c control_panel/bluetooth_page.c control_panel/system_page.c control_panel/log_page.c control_panel/log_filter.c control_panel/log_sources.c common/icons.c control_panel/ssh_page.c control_panel/users_page.c control_panel/users_logic.c control_panel/mirror_page.c control_panel/mirror_logic.c control_panel/customization_page.c control_panel/cp_exec.c control_panel/backup_page.c control_panel/backup_parse.c common/usb_watch.c file_manager/fm_core.c build/list_view.o control_panel/sys_settings.c control_panel/bt_ctl.c control_panel/apps_page.c control_panel/update_page.c control_panel/update_parse.c control_panel/winlab_page.c common/wine_paths.c control_panel/winlab_parse.c control_panel/winadd_page.c control_panel/winadd_logic.c control_panel/winset_page.c control_panel/winset_logic.c control_panel/wifi_page.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/priv_ui.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c common/status_line.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_layout.o build/ui_flow.o build/ui_focus.o build/ppm.o build/icon_grid.o build/top_bar.o build/top_pick.o build/product.o build/customization.o -o build/control_panel -lm "${AUDIO_LIBS[@]}"
 
 # Touch diagnostic. It was previously absent from this script, which is why a
 # deployed copy of the old trace tool was stale (pre-bezel); that tool now lives in
@@ -375,7 +375,7 @@ $CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control
 # path, so it announced success and delivered nothing to any reader. Injection
 # needs /dev/uinput and this kernel has none — ../CLAUDE.md carries the rule.
 step "30/40" "touch_raw"
-$CC "${WARN[@]}" -O2 -I. tests/touch_raw.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_focus.o -o build/touch_raw -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. tests/touch_raw.c common/priv_client.c common/priv_ui.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_focus.o -o build/touch_raw -lm "${AUDIO_LIBS[@]}"
 # arca_tap: scripted touch (tap/hold/swipe) through a uinput device; gated by the
 # Input page's REMOTE TAP setting. Links like touch_raw: it inverts the calibration.
 $CC "${WARN[@]}" -O2 -I. arca_tap/arca_tap.c common/remote_tap.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ -o build/arca_tap -lm "${AUDIO_LIBS[@]}"
@@ -396,6 +396,14 @@ $CC "${WARN[@]}" -O2 -I. sysmon/arcamond.c sysmon/mon_ring.c control_panel/cpu_l
 # wifi_country: the Wi-Fi boot script reads wpa_supplicant's country from the
 # timezone with it; libc only (links nothing from common/).
 $CC "${WARN[@]}" -O2 -I. wifi_country.c control_panel/wifi_logic.c -o build/wifi_country
+# The image default password hash of the default user (ARCA_USER, device-files/arca-user.sh), from the users table (its one home): that
+# user's row, never another account's.  arca_priv refuses password SSH logins while the stored hash still equals it.
+mkdir -p build/gen
+( . ../device-files/arca-user.sh; awk -v u="$ARCA_USER" '$1 == u && $5 ~ /^\$6\$/ { print "#define ARCA_DEFAULT_PW_HASH \"" $5 "\""; found = 1; exit } END { exit !found }' \
+    ../rootfs/board/arca/users.table ) > build/gen/arca_default_pw.h || { echo "no default password hash in users.table" >&2; exit 1; }
+# arca_priv: the setuid-root helper of the unprivileged app user; its whole whitelist is
+# arca_priv/arca_priv_verbs.c (host test tests/arca_priv_test.c). libc only.
+$CC "${WARN[@]}" -O2 -static -I arca_priv -I build/gen arca_priv/arca_priv.c arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c -o build/arca_priv
 
 # The on-device updater tools (no UI, links no framebuffer): arca_fetch downloads one https URL
 # with bounded redirects; arca_sigtool is verify-only here (its signing half is -DARCA_SIGNER,
@@ -413,13 +421,13 @@ $CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test
 # tests/term_keymap_test.c).  -lvterm goes after the objects that need it.
 step "33/40" "terminal"
-$CC "${WARN[@]}" -O2 -I. "${VTERM_CFLAGS[@]}" terminal/terminal.c control_panel/sys_settings.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/terminal -lm "${VTERM_LIBS[@]}" "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. "${VTERM_CFLAGS[@]}" terminal/terminal.c common/priv_client.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/terminal -lm "${VTERM_LIBS[@]}" "${AUDIO_LIBS[@]}"
 
 # The file manager: two list_view panes over the data, games, audio and USB roots.
 # fm_core.c is its screen-free half (host test tests/file_manager_test.c); the top
 # bar, the pointer and the list widget are the shared objects built above.
 step "34/40" "file_manager"
-$CC "${WARN[@]}" -O2 -I. file_manager/file_manager.c file_manager/fm_core.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/list_view.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o build/ui_zone.o control_panel/cpu_load.c common/status_line.c common/usb_watch.c -o build/file_manager -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. file_manager/file_manager.c file_manager/fm_core.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/list_view.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o build/ui_zone.o control_panel/cpu_load.c common/status_line.c common/usb_watch.c common/priv_client.c -o build/file_manager -lm "${AUDIO_LIBS[@]}"
 
 # ludfin: music client (jellyfin/ sources + the generic Jellyfin layer in jf_shared/).  jf_core/jf_api/jf_model/jf_url/jf_login are screen-free (host tests);
 # jf_ui.c draws, jellyfin.c is the loop.  http.o and json.o come from the common block above.
@@ -446,6 +454,10 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iframe frame/frame.c frame/frame_core.c frame
 # clock: the full-screen clock (alarm, timer, night dim); clock_core.c is its host-tested logic.
 step "40/40" "clock"
 $CC "${WARN[@]}" -O2 -I. -Icommon -Iclock clock/clock.c clock/clock_core.c clock/seg7.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/clock -lm "${AUDIO_LIBS[@]}"
+
+# arca_rescue: the root rescue screen the respawn loop starts when the launcher keeps failing
+# (a fixed binary reading only root-owned inputs; host test tests/arca_rescue_test.c on rescue_core.c).
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_rescue/rescue_core.c arca_priv/sha512crypt.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_rescue -lm "${AUDIO_LIBS[@]}"
 
 # wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
 step " +" "winwatch"
@@ -501,7 +513,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue)
 
 echo ""
 echo "Build sizes:"
@@ -829,6 +841,13 @@ info "Setting permissions..."
 ssh "$DEVICE" bash -s -- "${#DEPLOYED_EXECUTABLES[@]}" "${DEPLOYED_EXECUTABLES[@]}" <<'REMOTE'
 nexe="$1"; shift
 chmod +x "${@:1:$nexe}"
+# The helper is setuid root and runnable only by the app user's helper group.  A unit whose
+# image predates that group keeps it root-only (mode 0700), which the launcher never needs there.
+if grep -q '^arcapriv:' /etc/group; then
+    chown root:arcapriv /opt/games/arca_priv && chmod 4750 /opt/games/arca_priv
+else
+    chown root:root /opt/games/arca_priv && chmod 0700 /opt/games/arca_priv
+fi
 shift "$nexe"
 
 # Retired names: the binary that was folded into control_panel's Display tab,

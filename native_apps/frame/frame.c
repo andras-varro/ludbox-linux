@@ -1,12 +1,12 @@
 /*
- * frame — the picture frame.  A library of panel-sized JPEG copies in /home/root/data/pictures/,
+ * frame — the picture frame.  A library of panel-sized JPEG copies in ~/data/pictures/ (the user's home),
  * filled from a USB stick or from a Jellyfin photo library (the originals are not kept), shown as a
  * slideshow.
  *
  *   frame                    start menu: START SLIDESHOW, INTERVAL, ORDER, IMPORT FROM USB, FROM JELLYFIN, EXIT
  *   frame --import <dir>     import <dir> without the stick lookup or the notice, then the menu
  *   frame --show <file>      show that one picture fitted to the screen; a tap, Esc, B or Enter exits
- *   frame --session <conf>   read the saved Jellyfin sign-in from <conf> (default /opt/ludfin/ludfin.conf);
+ *   frame --session <conf>   read the saved Jellyfin sign-in from <conf> (default: the user's .config/arca/ludfin/ludfin.conf, else the old /opt/ludfin/ludfin.conf);
  *                            the file is only read, this app never signs in
  *
  * The decode and the stored format are frame_core.c; the file key and the walk order are
@@ -36,6 +36,7 @@
 #include "../common/pointer.h"
 #include "../common/start_menu.h"
 #include "../common/config.h"
+#include "../common/arca_user.h"
 #include "frame_core.h"
 #include "frame_logic.h"
 #include "frame_grid.h"
@@ -46,14 +47,15 @@
 #include "../jf_shared/jf_login.h"
 #include "../jf_shared/jf_url.h"
 
-#define LIB_DIR        "/home/root/data/pictures"
-#define CONF_PATH      "/home/root/data/frame.conf"
+#define LIB_DIR        arca_data_path("pictures")
+#define CONF_PATH      arca_data_path("frame.conf")
 #define STORAGE_TOOL   "/usr/sbin/arca-storage mount 2>/dev/null"
 #define MAX_FILES      5000
 #define MAX_DEPTH      4
 #define MAX_MOUNTS     4
 #define HINT_MS        3000u
-#define SESSION_PATH   "/opt/ludfin/ludfin.conf"
+#define SESSION_PATH   arca_config_path("ludfin/ludfin.conf")
+#define SESSION_OLD_PATH "/opt/ludfin/ludfin.conf"   /* read-only fallback: the login saved before the user model */
 #define JF_CLIENT      "Ludfin"       /* the name the saved token was issued to (the server keys it on the device id) */
 #define JF_PAGE        100
 #define JF_MAX_ALBUMS  1000
@@ -164,9 +166,7 @@ static void draw_centered(const char *text, int y, int scale, uint32_t color)
 
 static void make_lib_dir(void)
 {
-    mkdir("/home/root", 0755);
-    mkdir("/home/root/data", 0755);
-    mkdir(LIB_DIR, 0755);
+    arca_mkdirs(LIB_DIR);   /* the user's data dir and the picture library under it */
 }
 
 typedef struct { char src[300]; char key[100]; char id[33]; } Item;   /* id: the server item of a download (src is then its name) */
@@ -205,7 +205,8 @@ static void scan_dir(const char *dir, int depth)
 
 /* ── Jellyfin: session and requests ─────────────────────────────────────── */
 
-static const char *g_session = SESSION_PATH;
+static char        g_session_buf[256];          /* SESSION_PATH or its fallback, picked at start (main) */
+static const char *g_session = g_session_buf;
 static bool        g_job_jf;                  /* import_items runs the Jellyfin fetch, not frame_import */
 static JfLogin     g_jl;
 static char        g_host[JF_HOST_MAX + 1], g_auth[512];
@@ -885,7 +886,9 @@ static void slideshow(int interval_s, bool shuffle, const char *start_name)
 
 static void thumb_dir(void)
 {
-    mkdir(LIB_DIR "/" FRAME_THUMB_DIR, 0755);
+    char d[300];
+    snprintf(d, sizeof d, "%s/%s", LIB_DIR, FRAME_THUMB_DIR);
+    mkdir(d, 0755);
 }
 
 /* The grid tile: 160x120 at the RW20, the same physical size (scaled) on a bigger screen.  The sidecar thumbnail is made at
@@ -1309,6 +1312,7 @@ static int show_one(const char *path)
 int main(int argc, char *argv[])
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    arca_pick_readable(g_session_buf, sizeof g_session_buf, SESSION_PATH, SESSION_OLD_PATH);
     const char *import_dir = NULL, *show_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--import") == 0 && i + 1 < argc) import_dir = argv[++i];
