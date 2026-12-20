@@ -387,6 +387,11 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->no_setsid = 1;
         return 0;
     }
+    if (strcmp(verb, "boot-target-launcher") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_BOOT_TARGET_LAUNCHER; out->cls = PRIV_OPEN;
+        return 0;
+    }
     if (strcmp(verb, "boot-target-set") == 0) {
         if (argc != 3 || !priv_stem_ok(argv[2])) return refuse(out);
         out->kind = PRIV_BOOT_TARGET_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2];

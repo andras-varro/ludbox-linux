@@ -38,6 +38,7 @@ SRCS = vnc_client.c \
        $(COMMON_DIR)/ppm.c \
        $(COMMON_DIR)/ui_zone.c \
        $(COMMON_DIR)/common.c \
+       $(COMMON_DIR)/priv_client.c \
        $(COMMON_DIR)/status_line.c \
        $(COMMON_DIR)/../control_panel/cpu_load.c
 
