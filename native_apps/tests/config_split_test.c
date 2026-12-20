@@ -100,6 +100,19 @@ int main(void) {
     check("E save ok", config_save(&c) == 0);
     check("E both keys in the one file", has(D "/other.conf", "wifi=on") && has(D "/other.conf", "audio_enabled=1"));
 
+
+    printf("F  a root-run app can skip the user's file\n");
+    fresh();
+    put(USERF, "audio_enabled=1\nlauncher_title=FROMUSER\n");
+    put(SYSF, "wifi=on\n");
+    config_init(&c); config_load(&c);
+    check("F default: the user file is read", strcmp(config_get(&c, "launcher_title", "-"), "FROMUSER") == 0);
+    config_set_skip_user(1);
+    config_init(&c);
+    check("F skipped: load still succeeds from the system file", config_load(&c) == 0);
+    check("F skipped: no user key reaches the config", strcmp(config_get(&c, "launcher_title", "-"), "-") == 0);
+    check("F skipped: the system file is still read", strcmp(config_get(&c, "wifi", "-"), "on") == 0);
+    config_set_skip_user(0);
     (void)system("rm -rf " D);
     printf("\n%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);
     return failures ? 1 : 0;

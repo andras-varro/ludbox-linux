@@ -2,6 +2,9 @@
 #include "rescue_core.h"
 #include <stdio.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 int rescue_exit_for(RescueAction a, int ok)
 {
@@ -78,11 +81,57 @@ int rescue_field_locked(const char *field)
 }
 
 int rescue_password_ok(const char *field, const char *password,
-                       const char *(*crypt_fn)(const char *, const char *))
+                       int (*verify)(const char *pw, const char *field))
 {
-    if (rescue_field_locked(field) || !password || !crypt_fn) return 0;
-    const char *h = crypt_fn(password, field);
-    return h && strcmp(h, field) == 0;
+    if (rescue_field_locked(field) || !password || !verify) return 0;
+    return verify(password, field) ? 1 : 0;
+}
+
+/* The file is locked from read to update; the open is O_NOFOLLOW so a planted link is no counter. */
+static int lock_open(const char *path)
+{
+    int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0 && flock(fd, LOCK_EX) != 0) { close(fd); return -1; }
+    return fd;
+}
+
+static void lock_read(int fd, unsigned *count, long *last)
+{
+    char b[64];
+    ssize_t got = pread(fd, b, sizeof b - 1, 0);
+    *count = 0; *last = 0;
+    if (got > 0) { b[got] = 0; if (sscanf(b, "%u %ld", count, last) != 2) *count = 0; }
+}
+
+int rescue_lock_active(const char *path, long now)
+{
+    int fd = lock_open(path);
+    if (fd < 0) return 0;
+    unsigned count; long last;
+    lock_read(fd, &count, &last);
+    close(fd);
+    return count >= 5 && last <= now && now - last < 60;
+}
+
+void rescue_lock_fail(const char *path, long now)
+{
+    int fd = lock_open(path);
+    if (fd < 0) return;
+    unsigned count; long last;
+    lock_read(fd, &count, &last);
+    count = count >= 5 ? 1 : count + 1;
+    char b[64];
+    int n = snprintf(b, sizeof b, "%u %ld\n", count, now);
+    if (ftruncate(fd, 0) == 0 && pwrite(fd, b, (size_t)n, 0) < 0) { /* the counter stays as it was */ }
+    close(fd);
+}
+
+void rescue_lock_clear(const char *path)
+{
+    int fd = lock_open(path);
+    if (fd < 0) return;
+    if (ftruncate(fd, 0) != 0) { /* nothing more to do */ }
+    close(fd);
 }
 
 int rescue_reset_launcher(const RescueOps *ops, const char *user, const char *stamp)

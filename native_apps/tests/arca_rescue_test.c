@@ -4,6 +4,9 @@
 #include "rescue_core.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include "sha512crypt.h"
 
 static int fails = 0, passes = 0;
 #define CHECK(c, msg) do { if (c) passes++; else { fails++; printf("FAIL: %s\n", msg); } } while (0)
@@ -29,12 +32,11 @@ static int has_path_touch_before_drop(void)
     return 0;
 }
 
-static const char *fake_crypt(const char *pw, const char *salt)
+static int fake_verify(const char *pw, const char *field)
 {
-    static char buf[64];
-    (void)salt;
+    char buf[64];
     snprintf(buf, sizeof buf, "$6$s$%s", pw);
-    return buf;
+    return strcmp(buf, field) == 0;
 }
 
 int main(void)
@@ -82,11 +84,11 @@ int main(void)
         CHECK(rescue_shadow_field(shadow, "root", f, sizeof f) == 0 && strcmp(f, "$6$s$secret") == 0, "shadow: root field");
         CHECK(rescue_shadow_field(shadow, "roo", f, sizeof f) == -1, "shadow: a prefix of a name is not the name");
         CHECK(rescue_shadow_field(shadow, "nobody", f, sizeof f) == -1, "shadow: absent user");
-        CHECK(rescue_password_ok("$6$s$secret", "secret", fake_crypt) == 1, "password: right one");
-        CHECK(rescue_password_ok("$6$s$secret", "wrong", fake_crypt) == 0, "password: wrong one");
-        CHECK(rescue_password_ok("!", "!", fake_crypt) == 0 && rescue_password_ok("", "", fake_crypt) == 0 &&
-              rescue_password_ok("*", "x", fake_crypt) == 0, "password: a locked or empty field never matches");
-        CHECK(rescue_password_ok("$6$s$secret", NULL, fake_crypt) == 0, "password: none given");
+        CHECK(rescue_password_ok("$6$s$secret", "secret", fake_verify) == 1, "password: right one");
+        CHECK(rescue_password_ok("$6$s$secret", "wrong", fake_verify) == 0, "password: wrong one");
+        CHECK(rescue_password_ok("!", "!", fake_verify) == 0 && rescue_password_ok("", "", fake_verify) == 0 &&
+              rescue_password_ok("*", "x", fake_verify) == 0, "password: a locked or empty field never matches");
+        CHECK(rescue_password_ok("$6$s$secret", NULL, fake_verify) == 0, "password: none given");
     }
 
     /* reset: drop first, then paths */
@@ -115,6 +117,41 @@ int main(void)
     g_pw.pw_dir = "relative";
     ntrace = 0; rename_rc = 0;
     CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_NO_USER && ntrace == 1, "reset: a non-absolute home is refused before the drop");
+
+    /* ---- the password check is the in-process sha512crypt, rounds= included ---- */
+    {
+        char h5[300], h10[300];
+        CHECK(sha512crypt_with_salt("secret", "abcdefgh", 5000, h5, sizeof h5) == 0, "verify: made a default-rounds hash");
+        CHECK(sha512crypt_with_salt("secret", "abcdefgh", 10000, h10, sizeof h10) == 0 && strstr(h10, "rounds=10000$") != NULL, "verify: made a rounds= hash");
+        CHECK(rescue_password_ok(h5, "secret", sha512crypt_verify) == 1, "verify: default rounds, right password");
+        CHECK(rescue_password_ok(h10, "secret", sha512crypt_verify) == 1, "verify: rounds= hash, right password");
+        CHECK(rescue_password_ok(h10, "Secret", sha512crypt_verify) == 0, "verify: rounds= hash, wrong password");
+        CHECK(rescue_password_ok("$1$abc$xyz", "secret", sha512crypt_verify) == 0, "verify: a non-sha512 field never matches");
+        CHECK(rescue_password_ok("!", "secret", sha512crypt_verify) == 0, "verify: a locked field never matches");
+    }
+
+    /* ---- the wrong-password count survives a restart of the screen ---- */
+    {
+        char path[] = "/tmp/rescue_lock_XXXXXX";
+        int fd = mkstemp(path);
+        if (fd >= 0) close(fd);
+        CHECK(rescue_lock_active(path, 1000) == 0, "lock: a fresh file is open");
+        for (int i = 0; i < 4; i++) rescue_lock_fail(path, 1000 + i);
+        CHECK(rescue_lock_active(path, 1010) == 0, "lock: four failures do not lock");
+        rescue_lock_fail(path, 1004);
+        CHECK(rescue_lock_active(path, 1010) == 1, "lock: the fifth failure locks, as a later process sees it");
+        CHECK(rescue_lock_active(path, 1063) == 1, "lock: still locked inside the 60 s window");
+        CHECK(rescue_lock_active(path, 1064) == 0, "lock: open after 60 s");
+        CHECK(rescue_lock_active(path, 900) == 0, "lock: a stamp in the future is no lock");
+        rescue_lock_fail(path, 2000);
+        CHECK(rescue_lock_active(path, 2001) == 0, "lock: the count restarts after a lockout window");
+        for (int i = 0; i < 4; i++) rescue_lock_fail(path, 2001);
+        CHECK(rescue_lock_active(path, 2002) == 1, "lock: and locks again at five");
+        rescue_lock_clear(path);
+        CHECK(rescue_lock_active(path, 2002) == 0, "lock: a right password clears it");
+        CHECK(rescue_lock_active("/nonexistent-dir/x", 1) == 0, "lock: an unreadable file is no lock here (the shadow check still decides)");
+        unlink(path);
+    }
 
     printf("%d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;

@@ -27,15 +27,18 @@
 #include "../common/framebuffer.h"
 #include "../common/touch_input.h"
 #include "../common/hardware.h"
+#include "../common/config.h"
 #include "../common/common.h"
 #include "../common/gamepad.h"
 #include "../common/keyboard.h"
 #include "../common/product.h"
 #include "../common/arca_user.h"
+#include "../arca_priv/sha512crypt.h"
 #include "rescue_core.h"
 
 #define LOG_PATH     "/var/log/arca/respawn.log"
 #define SHADOW_PATH  "/etc/shadow"
+#define LOCK_PATH    "/run/arca-priv/fail"   /* the helper's counter: one lockout for both ways to guess the root password */
 #define ADMIN_MODE   "/etc/arca/admin-mode"
 #define SSHD_OFF     "/etc/ssh/sshd_off"
 #define UPDATE_BIN   "/usr/sbin/arca-update"
@@ -47,7 +50,6 @@ static InputState g_in;
 static TouchState g_ts;
 static const char *g_fb_dev = "/dev/fb0", *g_touch_dev = "/dev/input/touchscreen0", *g_log = LOG_PATH;
 static char g_msg[96] = "";
-static int g_bad_pw;
 static volatile sig_atomic_t g_running = 1;
 static void on_signal(int s) { (void)s; g_running = 0; }
 
@@ -115,44 +117,20 @@ static int reset_launcher(void)
     return WIFEXITED(st) ? WEXITSTATUS(st) : RESCUE_RESET_FAIL;
 }
 
-/* crypt(3) is not in the cross toolchain's libc, so the hash is made by the image's own mkpasswd
- * (the tool that set the password), with the stored salt and the typed password on its stdin
- * (never argv).  Only sha512 ("$6$") fields are checked; anything else never matches. */
-static const char *mkpasswd_crypt(const char *pw, const char *field)
+/* The counter lives in the helper's root-owned directory under /run (a reboot clears it).  The directory is
+ * created here when the helper has not run yet; one that is not a root-owned directory is not trusted. */
+static int lock_ready(void)
 {
-    static char hash[300];
-    if (strncmp(field, "$6$", 3) != 0) return NULL;
-    char salt[40];
-    size_t sl = strcspn(field + 3, "$");
-    if (sl == 0 || sl >= sizeof salt || field[3 + sl] != '$') return NULL;
-    memcpy(salt, field + 3, sl);
-    salt[sl] = '\0';
-    int in[2], out[2];
-    if (pipe2(in, O_CLOEXEC) != 0) return NULL;
-    if (pipe2(out, O_CLOEXEC) != 0) { close(in[0]); close(in[1]); return NULL; }
-    pid_t p = fork();
-    if (p < 0) { close(in[0]); close(in[1]); close(out[0]); close(out[1]); return NULL; }
-    if (p == 0) {
-        dup2(in[0], 0); dup2(out[1], 1);
-        char *const envp[] = { "PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL };
-        char *const argv[] = { "mkpasswd", "-m", "sha512", "-S", salt, NULL };
-        execve("/usr/bin/mkpasswd", argv, envp);
-        _exit(127);
-    }
-    close(in[0]); close(out[1]);
-    char line[80];
-    int n = snprintf(line, sizeof line, "%s\n", pw);
-    if (write(in[1], line, (size_t)n) < 0) { /* mkpasswd gone: the read below fails */ }
-    memset(line, 0, sizeof line);
-    close(in[1]);
-    ssize_t r = read(out[0], hash, sizeof hash - 1);
-    close(out[0]);
-    int st;
-    while (waitpid(p, &st, 0) < 0) if (errno != EINTR) break;
-    if (r <= 0) return NULL;
-    hash[r] = '\0';
-    hash[strcspn(hash, "\n")] = '\0';
-    return hash;
+    struct stat st;
+    mkdir("/run/arca-priv", 0700);
+    return lstat("/run/arca-priv", &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == 0;
+}
+
+static long boot_now(void)
+{
+    struct timespec ts = { 0, 0 };
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (long)ts.tv_sec;
 }
 
 static int is_admin_mode(void)
@@ -222,14 +200,16 @@ static void ask_ssh(void)
             return;
         }
         memset(shadow, 0, sizeof shadow);
-        if (g_bad_pw >= 5) { set_msg("TOO MANY WRONG PASSWORDS, REBOOT TO TRY AGAIN"); return; }
+        if (!lock_ready()) { set_msg("CANNOT RECORD PASSWORD ATTEMPTS, SO SSH STAYS OFF"); return; }
+        if (rescue_lock_active(LOCK_PATH, boot_now())) { set_msg("TOO MANY WRONG PASSWORDS, WAIT A MINUTE"); return; }
         char pw[64] = "";
         int r = keyboard_enter_masked(&g_dev.fb, &g_dev.touch, &g_dev.gp, "ADMIN PASSWORD (ROOT)", pw, (int)sizeof pw - 1, KB_LAYOUT_FULL);
         if (r != KB_RESULT_OK) { memset(pw, 0, sizeof pw); set_msg("CANCELLED"); return; }
-        int ok = rescue_password_ok(field, pw, mkpasswd_crypt);
+        int ok = rescue_password_ok(field, pw, sha512crypt_verify);
         memset(pw, 0, sizeof pw);
         memset(field, 0, sizeof field);
-        if (!ok) { g_bad_pw++; sleep(2); set_msg("WRONG PASSWORD"); return; }
+        if (!ok) { rescue_lock_fail(LOCK_PATH, boot_now()); sleep(2); set_msg("WRONG PASSWORD"); return; }
+        rescue_lock_clear(LOCK_PATH);
     }
     if (unlink(SSHD_OFF) != 0 && errno != ENOENT) { set_msg("COULD NOT TURN SSH ON"); return; }
     set_msg(run_fixed(SSHD_INIT, "start") == 0 ? "SSH IS ON" : "SSH SWITCH IS ON BUT SSHD DID NOT START");
@@ -275,6 +255,7 @@ int main(int argc, char *argv[])
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     umask(077);
+    config_set_skip_user(1);   /* root: never parse a config file the default user can write */
     hw_init();
     memset(&g_dev, 0, sizeof g_dev);
     fb_set_bpp(g_fb_dev, 32);
