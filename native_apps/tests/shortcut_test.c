@@ -140,6 +140,31 @@ int main(void) {
     snprintf(p, sizeof p, "%s/%s.ppm", home, stem2);
     CHECK(size_of(p) > 96 * 96 * 3);                            /* D: generated, a 96x96 P6 */
     CHECK(strcmp(stem, stem2) != 0);
+    /* D2: the home grid's merged scan shows the Wine shortcut (privileged, helper exec, target stem) and nothing else privileged */
+    {
+        char sysd[700], q[700];
+        snprintf(sysd, sizeof sysd, "%s/emptysys", root);
+        mkdir(sysd, 0755);
+        TileSet ms;
+        tile_set_init(&ms, list);
+        CHECK(tile_set_scan_merged(&ms, sysd, home, true) == 2);
+        int wi = -1;
+        for (int k = 0; k < ms.n; k++) if (ms.t[k].m.shortcut && ms.t[k].m.privileged) wi = k;
+        CHECK(wi >= 0 && strcmp(ms.t[wi].stem, stem) == 0);
+        tile_set_free(&ms);
+        snprintf(q, sizeof q, "%s/evil1.app", home);       /* privileged, not a shortcut */
+        put(q, "name=E1\nexec=/bin/sh\nprivileged=yes\n");
+        snprintf(q, sizeof q, "%s/evil2.app", home);       /* privileged shortcut naming another program */
+        snprintf(p, sizeof p, "%s/w-abc.app", cellar);
+        { char t[900]; snprintf(t, sizeof t, "name=E2\nexec=/bin/ls\nprivileged=yes\nshortcut=yes\ntarget=%s\n", p); put(q, t); }
+        snprintf(q, sizeof q, "%s/evil3.app", home);       /* helper exec, but a target that is not a plain stem */
+        { char t[900]; snprintf(t, sizeof t, "name=E3\nexec=/bin/sh\nprivileged=yes\nshortcut=yes\ntarget=%s/a b.app\n", cellar); snprintf(p, sizeof p, "%s/a b.app", cellar); put(p, "x"); put(q, t); }
+        tile_set_init(&ms, list);
+        CHECK(tile_set_scan_merged(&ms, sysd, home, true) == 2);
+        tile_set_free(&ms);
+        snprintf(q, sizeof q, "%s/evil1.app", home); unlink(q); snprintf(q, sizeof q, "%s/evil2.app", home); unlink(q);
+        snprintf(q, sizeof q, "%s/evil3.app", home); unlink(q); unlink(p);
+    }
 
     /* E: removable rule */
     CHECK(load_tiles(&s, home) == 2);
