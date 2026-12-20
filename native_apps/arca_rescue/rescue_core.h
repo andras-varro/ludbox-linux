@@ -66,6 +66,15 @@ int rescue_lock_active(const char *path, long now);
 void rescue_lock_fail(const char *path, long now);
 void rescue_lock_clear(const char *path);
 
+/* One guess under the lock: the counter file is held from the check through the verify to the update, the way the
+ * helper holds it, so guesses made at the same moment by this screen and the helper cannot both slip under the
+ * limit.  Pass the password after it was typed (the lock is not held while the user types).
+ * RESCUE_GUESS_OK (counter cleared), _WRONG (recorded), _LOCKED (verify not called), _NOLOCK (the counter could not
+ * be opened or locked: no guess is made). */
+enum { RESCUE_GUESS_OK = 1, RESCUE_GUESS_WRONG = 0, RESCUE_GUESS_LOCKED = -1, RESCUE_GUESS_NOLOCK = -2 };
+int rescue_lock_guess(const char *path, long now, const char *field, const char *password,
+                      int (*verify)(const char *pw, const char *field));
+
 /* Everything the privilege-dropping reset does to the system goes through these hooks, so the test
  * can record the order.  Real implementations are in arca_rescue.c. */
 typedef struct {

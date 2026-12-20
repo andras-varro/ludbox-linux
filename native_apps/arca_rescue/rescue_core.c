@@ -148,3 +148,24 @@ int rescue_reset_launcher(const RescueOps *ops, const char *user, const char *st
     if (!ops->exists(from)) return RESCUE_RESET_NOTHING;
     return ops->rename_to(from, to) == 0 ? RESCUE_RESET_OK : RESCUE_RESET_FAIL;
 }
+
+int rescue_lock_guess(const char *path, long now, const char *field, const char *password,
+                      int (*verify)(const char *pw, const char *field))
+{
+    int fd = lock_open(path);
+    if (fd < 0) return RESCUE_GUESS_NOLOCK;
+    unsigned count; long last;
+    lock_read(fd, &count, &last);
+    if (count >= 5 && last <= now && now - last < 60) { close(fd); return RESCUE_GUESS_LOCKED; }
+    if (rescue_password_ok(field, password, verify)) {
+        if (ftruncate(fd, 0) != 0) { /* nothing more to do */ }
+        close(fd);
+        return RESCUE_GUESS_OK;
+    }
+    count = count >= 5 ? 1 : count + 1;
+    char b[64];
+    int n = snprintf(b, sizeof b, "%u %ld\n", count, now);
+    if (ftruncate(fd, 0) == 0 && pwrite(fd, b, (size_t)n, 0) < 0) { /* the counter stays as it was */ }
+    close(fd);
+    return RESCUE_GUESS_WRONG;
+}

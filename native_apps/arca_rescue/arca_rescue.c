@@ -205,11 +205,12 @@ static void ask_ssh(void)
         char pw[64] = "";
         int r = keyboard_enter_masked(&g_dev.fb, &g_dev.touch, &g_dev.gp, "ADMIN PASSWORD (ROOT)", pw, (int)sizeof pw - 1, KB_LAYOUT_FULL);
         if (r != KB_RESULT_OK) { memset(pw, 0, sizeof pw); set_msg("CANCELLED"); return; }
-        int ok = rescue_password_ok(field, pw, sha512crypt_verify);
+        int g = rescue_lock_guess(LOCK_PATH, boot_now(), field, pw, sha512crypt_verify);
         memset(pw, 0, sizeof pw);
         memset(field, 0, sizeof field);
-        if (!ok) { rescue_lock_fail(LOCK_PATH, boot_now()); sleep(2); set_msg("WRONG PASSWORD"); return; }
-        rescue_lock_clear(LOCK_PATH);
+        if (g == RESCUE_GUESS_LOCKED) { set_msg("TOO MANY WRONG PASSWORDS, WAIT A MINUTE"); return; }
+        if (g == RESCUE_GUESS_NOLOCK) { set_msg("CANNOT RECORD PASSWORD ATTEMPTS, SO SSH STAYS OFF"); return; }
+        if (g != RESCUE_GUESS_OK) { sleep(2); set_msg("WRONG PASSWORD"); return; }
     }
     if (unlink(SSHD_OFF) != 0 && errno != ENOENT) { set_msg("COULD NOT TURN SSH ON"); return; }
     set_msg(run_fixed(SSHD_INIT, "start") == 0 ? "SSH IS ON" : "SSH SWITCH IS ON BUT SSHD DID NOT START");

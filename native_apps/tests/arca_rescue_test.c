@@ -39,6 +39,9 @@ static int fake_verify(const char *pw, const char *field)
     return strcmp(buf, field) == 0;
 }
 
+static int lock_stub_calls;
+static int lock_stub(const char *pw, const char *field) { (void)field; lock_stub_calls++; return strcmp(pw, "good") == 0; }
+
 int main(void)
 {
     char out[RESCUE_TAIL_LINES][RESCUE_LINE_MAX];
@@ -150,6 +153,15 @@ int main(void)
         rescue_lock_clear(path);
         CHECK(rescue_lock_active(path, 2002) == 0, "lock: a right password clears it");
         CHECK(rescue_lock_active("/nonexistent-dir/x", 1) == 0, "lock: an unreadable file is no lock here (the shadow check still decides)");
+        /* the guess itself runs under the lock: check, verify and update are one step */
+        rescue_lock_clear(path);
+        CHECK(rescue_lock_guess(path, 3000, "F", "good", lock_stub) == RESCUE_GUESS_OK, "guess: a right password passes");
+        for (int i = 0; i < 5; i++) CHECK(rescue_lock_guess(path, 3001, "F", "bad", lock_stub) == RESCUE_GUESS_WRONG, "guess: a wrong password is recorded");
+        lock_stub_calls = 0;
+        CHECK(rescue_lock_guess(path, 3002, "F", "good", lock_stub) == RESCUE_GUESS_LOCKED && lock_stub_calls == 0,
+              "guess: five failures lock, and the right password is not even tried");
+        CHECK(rescue_lock_guess(path, 3062, "F", "good", lock_stub) == RESCUE_GUESS_OK, "guess: open again after 60 s");
+        CHECK(rescue_lock_guess("/nonexistent-dir/x", 1, "F", "good", lock_stub) == RESCUE_GUESS_NOLOCK, "guess: no counter, no guess");
         unlink(path);
     }
 
