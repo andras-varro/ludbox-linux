@@ -854,7 +854,7 @@ an Inkscape export path from the SVG images.  Source:
 
 retro
 -----
-The libretro cores in /home/root/data/retro/cores are third-party emulators, each under
+The libretro cores in /opt/arca/retro/cores are third-party emulators, each under
 its own licence: FCEUmm, PCSX-ReARMed, uae4arm, DOSBox Pure, a5200 and gpSP under the GPL
 (version 2 or later, or 2 only for FCEUmm and PCSX-ReARMed); the AROS Kickstart replacement inside
 uae4arm under the AROS Public License; the open replacement GBA BIOS inside gpSP under the

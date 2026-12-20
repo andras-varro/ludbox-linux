@@ -1,5 +1,5 @@
-name=Retro games (large)
-paths=~/data/retro/roms
+name=Retro games and BIOS (large)
+paths=~/data/retro/roms opt/arca/retro/games opt/arca/retro/system
 unit=no
 secret=no
 reboot=no

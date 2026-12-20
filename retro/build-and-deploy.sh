@@ -1,13 +1,13 @@
 #!/bin/bash
 # shellcheck source-path=SCRIPTDIR
 # build-and-deploy.sh — deploy the retro station's libretro cores, system
-# definitions and libretro system-dir config to a unit: /home/root/data/retro/cores,
-# /home/root/data/retro/systems (the *.sys files) and /home/root/data/retro/system (the
+# definitions and libretro system-dir config to a unit: /opt/arca/retro/cores,
+# /opt/arca/retro/systems (the *.sys files) and /opt/arca/retro/system (the
 # files under retro/system/, relative paths kept).
 #
 # ⚠️ An image and a release carry every core EXCEPT the ones in IMAGE_EXCLUDE (below), which
 # stay deployable from source over SSH. This script writes only
-# /home/root/data/retro/{cores,systems,system} and the backup items in /opt/arca/backup.d on the unit. It never writes content/ or roms/,
+# /opt/arca/retro/{cores,systems,system} and the backup items in /opt/arca/backup.d on the unit. It never writes content/ or roms/,
 # and it deletes nothing except symlinks in cores/.
 #
 # Usage:
@@ -41,7 +41,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 OUT="$(realpath -m "${RETRO_OUT:-$HOME/retro-build/out}")"
-REMOTE_DIR=/home/root/data/retro
+REMOTE_DIR=/opt/arca/retro
 
 # ── what an image / release does NOT carry ──────────────────────────────────
 # THE one list. Each entry is <build id>:<core file>:<system-dir subfolder or empty>. These cores
@@ -82,8 +82,8 @@ Usage: retro/build-and-deploy.sh <ip> [--no-build] [--no-pgo] [core ...]
 
 Enterprise (ep128emu-core), Spectrum (fuse) and C64 (vice) embed ROMs without a
 redistribution grant: --bundle leaves them out (IMAGE_EXCLUDE in this script); the
-deploy to a unit below always includes them. Writes only /home/root/data/retro/cores,
-/home/root/data/retro/systems and /home/root/data/retro/system on the unit, plus the retro-*.item backup items in /opt/arca/backup.d; never
+deploy to a unit below always includes them. Writes only /opt/arca/retro/cores,
+/opt/arca/retro/systems and /opt/arca/retro/system on the unit, plus the retro-*.item backup items in /opt/arca/backup.d; never
 content/ or roms/.
 
 Run it in WSL: wsl.exe -e bash -lc "cd /mnt/c/work/roomwizard && retro/build-and-deploy.sh <ip>"
@@ -252,6 +252,8 @@ ts "removing symlinks in $REMOTE_DIR/cores (test copies in retro-bench are left 
 # shellcheck disable=SC2029  # $REMOTE_DIR is ours, expanded on purpose
 ssh "$DEVICE" "mkdir -p $REMOTE_DIR/cores $REMOTE_DIR/systems; for f in $REMOTE_DIR/cores/*; do if [ -L \"\$f\" ]; then rm -f \"\$f\"; fi; done" \
     || die "could not prepare $REMOTE_DIR on $DEVICE"
+# The unit's arca-perms owns the modes of these folders (cores/systems root 0755, system/games shared 2775).
+ssh "$DEVICE" "/etc/init.d/arca-perms start >/dev/null 2>&1; true"
 
 ts "copying ${#SOS[@]} core(s), ${#SYSS[@]} system file(s) and ${#CFGS[@]} system-dir file(s)"
 scp -q "${SOS[@]}" "$DEVICE:$REMOTE_DIR/cores/" || die "scp of cores failed"

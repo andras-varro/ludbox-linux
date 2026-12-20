@@ -277,7 +277,7 @@ sp_isize_mb() {
 sp_est_shadow() {   # what the asset overlays today (an upper bound of what is shadowed), summed from the installed directories
     if [ -n "${ARCA_UPDATE_EST_SHADOW_MB:-}" ]; then echo "$ARCA_UPDATE_EST_SHADOW_MB"; return; fi
     sp_kb=0
-    for sp_p in /opt/games /opt/arca/apps /opt/arca/icons /usr/sbin /usr/lib/arca /etc /home/root/data/retro/cores /home/root/data/retro/systems; do
+    for sp_p in /opt/games /opt/arca/apps /opt/arca/icons /usr/sbin /usr/lib/arca /etc /opt/arca/retro/cores /opt/arca/retro/systems; do
         [ -d "$ROOT$sp_p" ] || continue
         sp_k=$(du -sk "$ROOT$sp_p" 2>/dev/null | awk '{print $1}'); sp_kb=$((sp_kb + ${sp_k:-0}))
     done
@@ -641,13 +641,15 @@ trial_prepare() {
     trial_clear; mkdir -p "$TRIAL/shadow"
     trial_targets | LC_ALL=C sort -u > "$TRIAL/targets.list"
     while read -r p; do
-        # The three patterns below are mirrored by lib/arca-payload.sh arca_update_target_ok; tests/arca_payload_test.sh holds them equal.
+        # The four patterns below are mirrored by lib/arca-payload.sh arca_update_target_ok; tests/arca_payload_test.sh holds them equal.
         case "$p" in
             */../*|*/..|/..*|[!/]*)
                 trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
-            # Shipped software that lives under data (retro/build-and-deploy.sh writes these two); shadowed like any file.
-            # The user's roms/, saves and system/ (BIOS files) stay refused.
-            /home/root/data/retro/cores/*|/home/root/data/retro/systems/*) ;;
+            # Shipped software under /opt/arca/retro (retro/build-and-deploy.sh writes these two); shadowed like any file.
+            # The shared system/ (BIOS) and games/ are user-writable and stay refused.
+            /opt/arca/retro/cores/*|/opt/arca/retro/systems/*) ;;
+            /opt/arca/retro/system|/opt/arca/retro/system/*|/opt/arca/retro/games|/opt/arca/retro/games/*)
+                trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
             /home/root/data|/home/root/data/*|/home/root/log|/home/root/log/*)
                 trial_clear; fail "refused: the update touches $p (user data or a bad path), nothing installed" 6 ;;
         esac

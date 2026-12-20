@@ -283,12 +283,12 @@ STUBOFFER
 PLR="$TMP/plroot"
 plroot() {
     local p
-    rm -rf "$PLR"; mkdir -p "$PLR/usr/lib/dri" "$PLR/usr/share/drirc.d" "$PLR/usr/share/doc/arca-licenses/gpu" "$PLR/home/root/data/retro/cores" "$PLR/home/root/data/retro/systems"
+    rm -rf "$PLR"; mkdir -p "$PLR/usr/lib/dri" "$PLR/usr/share/drirc.d" "$PLR/usr/share/doc/arca-licenses/gpu" "$PLR/opt/arca/retro/cores" "$PLR/opt/arca/retro/systems"
     for p in usr/lib/dri/v3d_dri.so usr/lib/libEGL.so.1.0.0 usr/lib/libGLESv2.so.2.0.0 usr/lib/libdrm.so.2.124.0 usr/share/drirc.d/00-mesa-defaults.conf \
              usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt; do echo x > "$PLR/$p"; done
     ln -s libEGL.so.1.0.0 "$PLR/usr/lib/libEGL.so.1"; ln -s libGLESv2.so.2.0.0 "$PLR/usr/lib/libGLESv2.so.2"; ln -s libdrm.so.2.124.0 "$PLR/usr/lib/libdrm.so.2"
-    echo x > "$PLR/home/root/data/retro/cores/x_libretro.so"; chmod 0755 "$PLR/home/root/data/retro/cores/x_libretro.so"
-    printf 'core=x_libretro.so\nrequires=gles3\n' > "$PLR/home/root/data/retro/systems/x.sys"
+    echo x > "$PLR/opt/arca/retro/cores/x_libretro.so"; chmod 0755 "$PLR/opt/arca/retro/cores/x_libretro.so"
+    printf 'core=x_libretro.so\nrequires=gles3\n' > "$PLR/opt/arca/retro/systems/x.sys"
 }
 PLHOME="$TMP/plhome"; mkdir -p "$PLHOME/rpi4-gpu"
 plroot; (cd "$PLR" && tar -cf "$PLHOME/rpi4-gpu/gpu-rpi4.tar" --sort=name -- *)
@@ -1351,11 +1351,11 @@ echo "J. board payloads in the update asset (lib/arca-payload.sh): GPU stack and
 gclean; run_g j1
 assert_eq "0" "$ST" "J1 a release with the fixture payload stages"
 JP="$TMP/jp"; rm -rf "$JP"; mkdir -p "$JP"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz" -C "$JP" 2>/dev/null
-for f in usr/lib/dri/v3d_dri.so home/root/data/retro/cores/x_libretro.so home/root/data/retro/systems/x.sys usr/lib/libEGL.so.1 \
+for f in usr/lib/dri/v3d_dri.so opt/arca/retro/cores/x_libretro.so opt/arca/retro/systems/x.sys usr/lib/libEGL.so.1 \
          usr/share/doc/arca-licenses/LICENSE.md usr/share/doc/arca-licenses/SOURCE-OFFER.txt usr/share/doc/arca-licenses/gpu/mesa-license.rst; do
     exists "$JP/root/$f" "J2 the rpi4 asset carries /$f"
 done
-for f in usr/lib/dri/v3d_dri.so home/root/data/retro/cores/x_libretro.so usr/share/doc/arca-licenses/LICENSE.md usr/share/doc/arca-licenses/SOURCE-OFFER.txt usr/share/doc/arca-licenses/gpu/mesa-license.rst; do
+for f in usr/lib/dri/v3d_dri.so opt/arca/retro/cores/x_libretro.so usr/share/doc/arca-licenses/LICENSE.md usr/share/doc/arca-licenses/SOURCE-OFFER.txt usr/share/doc/arca-licenses/gpu/mesa-license.rst; do
     assert_eq "1" "$(grep -c " root/$f\$" "$JP/update/MANIFEST.md5")" "J3 MANIFEST.md5 lists /$f"
 done
 assert_eq "0" "$(cd "$JP" && md5sum -c update/MANIFEST.md5 >/dev/null 2>&1; echo $?)" "J3b and the manifest verifies"
@@ -1365,7 +1365,7 @@ grep -q 'gpu/' "$JP/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt"; assert_e
 JW="$TMP/jw"; rm -rf "$JW"; mkdir -p "$JW"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rw20.tar.gz" -C "$JW" 2>/dev/null
 exists "$JW/root/usr/share/doc/arca-licenses/LICENSE.md" "J6 the rw20 asset carries LICENSE.md"
 exists "$JW/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt" "J6b and SOURCE-OFFER.txt"
-if [ ! -e "$JW/root/usr/lib/dri" ] && [ ! -e "$JW/root/home/root/data/retro" ] && [ ! -e "$JW/root/usr/share/doc/arca-licenses/gpu" ]; then ok "J6c (control) the rw20 asset has no payload file"; else bad "J6c the rw20 asset carries payload files"; fi
+if [ ! -e "$JW/root/usr/lib/dri" ] && [ ! -e "$JW/root/opt/arca/retro" ] && [ ! -e "$JW/root/usr/share/doc/arca-licenses/gpu" ]; then ok "J6c (control) the rw20 asset has no payload file"; else bad "J6c the rw20 asset carries payload files"; fi
 if ! grep -q 'gpu/' "$JW/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt"; then ok "J6d (control) and its offer does not list gpu"; else bad "J6d the rw20 offer lists gpu"; fi
 
 # no payload tar: refused before anything is built; --no-payload is the control
@@ -1375,7 +1375,7 @@ if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -q 'no gpu payload for boa
 gclean; ARCA_PAYLOAD_HOME="$EMPTYH" run_g j7b --no-payload gpu
 assert_eq "0" "$ST" "J7b (control) --no-payload gpu builds without the tar"
 JN="$TMP/jn"; rm -rf "$JN"; mkdir -p "$JN"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rpi4.tar.gz" -C "$JN" 2>/dev/null
-if [ ! -e "$JN/root/usr/lib/dri" ] && [ ! -e "$JN/root/home/root/data/retro" ]; then ok "J7c and that rpi4 asset has no payload file"; else bad "J7c the opted-out asset carries payload files"; fi
+if [ ! -e "$JN/root/usr/lib/dri" ] && [ ! -e "$JN/root/opt/arca/retro" ]; then ok "J7c and that rpi4 asset has no payload file"; else bad "J7c the opted-out asset carries payload files"; fi
 printf '%s\n' "$OUT_TXT" | grep -q 'Update payloads (rpi4): none (--no-payload gpu)'; assert_eq "0" "$?" "J7d the receipt says none (--no-payload gpu)"
 gclean; run_g j7e --no-payload wine
 if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -q 'wine: no such payload'; then ok "J7e a --no-payload name outside the table is refused"; else bad "J7e st=$ST"; fi
@@ -1392,7 +1392,7 @@ if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -q 'gpu payload .* refused
 # the asset-wide assertion on its own: the BUNDLE stages a file under /home/root/data (payload check passes)
 gclean; ARCA_STUB_EXTRA_TARGET=/home/root/data/oops run_g j9
 if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -q 'update asset (rw20): /home/root/data/oops is a target arca-update would refuse'; then ok "J9 a bundle file arca-update would refuse is refused by the asset-wide assertion"; else bad "J9 st=$ST: $(printf '%s\n' "$OUT_TXT" | tail -3)"; fi
-gclean; ARCA_STUB_EXTRA_TARGET=/home/root/data/retro/cores/ok_libretro.so run_g j9b
+gclean; ARCA_STUB_EXTRA_TARGET=/opt/arca/retro/cores/ok_libretro.so run_g j9b
 assert_eq "0" "$ST" "J9b (control) a bundle file in an allowed target stages"
 
 echo ""

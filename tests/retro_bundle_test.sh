@@ -61,15 +61,15 @@ leaks() {
     local b="$1" so sys c
     for so in ep128emu_core_libretro.so fuse_libretro.so vice_x64_libretro.so; do
         grep -q "/cores/$so\$" "$b"/manifest.d/retro.list 2>/dev/null && echo "manifest names $so"
-        [ -e "$b/root/home/root/data/retro/cores/$so" ] && echo "tree holds $so"
+        [ -e "$b/root/opt/arca/retro/cores/$so" ] && echo "tree holds $so"
     done
     for sys in "$REPO_DIR"/retro/systems/*.sys; do
         c=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
         case "$c" in ep128emu_core_libretro.so|fuse_libretro.so|vice_x64_libretro.so)
-            [ -e "$b/root/home/root/data/retro/systems/$(basename "$sys")" ] && echo "tree holds $(basename "$sys")" ;;
+            [ -e "$b/root/opt/arca/retro/systems/$(basename "$sys")" ] && echo "tree holds $(basename "$sys")" ;;
         esac
     done
-    [ -d "$b/root/home/root/data/retro/system/ep128emu" ] && echo "tree holds system/ep128emu"
+    [ -d "$b/root/opt/arca/retro/system/ep128emu" ] && echo "tree holds system/ep128emu"
     return 0
 }
 
@@ -85,13 +85,13 @@ for sys in "$REPO_DIR"/retro/systems/*.sys; do
     c=$(sed -n 's/^core=//p' "$sys" | tr -d '\r')
     if [ "$(sed -n 's/^requires=//p' "$sys" | tr -d '\r')" = gles3 ]; then
         ngles3=$((ngles3 + 1))
-        [ ! -e "$TMP/b1/root/home/root/data/retro/systems/$(basename "$sys")" ] || gleak="$gleak $(basename "$sys")"
-        [ ! -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || gleak="$gleak $c"
+        [ ! -e "$TMP/b1/root/opt/arca/retro/systems/$(basename "$sys")" ] || gleak="$gleak $(basename "$sys")"
+        [ ! -e "$TMP/b1/root/opt/arca/retro/cores/$c" ] || gleak="$gleak $c"
         continue
     fi
     printf '%s\n' "$EXCL" | grep -q ":$c:" && continue
-    [ -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || missing="$missing $c"
-    [ -e "$TMP/b1/root/home/root/data/retro/systems/$(basename "$sys")" ] || missing="$missing $(basename "$sys")"
+    [ -e "$TMP/b1/root/opt/arca/retro/cores/$c" ] || missing="$missing $c"
+    [ -e "$TMP/b1/root/opt/arca/retro/systems/$(basename "$sys")" ] || missing="$missing $(basename "$sys")"
 done
 t "B3 every other core and its .sys is in the bundle (missing:$missing)" test -z "$missing"
 t "B3d the systems hold at least one requires=gles3 .sys" test "$ngles3" -gt 0
@@ -100,7 +100,7 @@ nboard=0; missing=""
 for sys in "$REPO_DIR"/retro/systems/*.sys; do
     for c in $(sed -n 's/^core\.[a-z0-9]*=//p' "$sys" | tr -d '\r'); do
         nboard=$((nboard + 1))
-        [ -e "$TMP/b1/root/home/root/data/retro/cores/$c" ] || missing="$missing $c"
+        [ -e "$TMP/b1/root/opt/arca/retro/cores/$c" ] || missing="$missing $c"
     done
 done
 t "B3b the .sys files name at least one core.<board> core" test "$nboard" -gt 0
@@ -144,7 +144,7 @@ else
     ok "E1 the sabotaged copy differs from the script"
 fi
 stage "$SAB4/retro/build-and-deploy.sh" "$TMP/b4" || true
-t "E2 the sabotaged copy stages n64.sys, which the real one leaves out" test -e "$TMP/b4/root/home/root/data/retro/systems/n64.sys"
+t "E2 the sabotaged copy stages n64.sys, which the real one leaves out" test -e "$TMP/b4/root/opt/arca/retro/systems/n64.sys"
 
 echo ""
 echo "  $PASS passed, $FAIL failed, $((PASS + FAIL)) total"
