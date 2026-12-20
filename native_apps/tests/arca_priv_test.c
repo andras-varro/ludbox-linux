@@ -366,6 +366,38 @@ int main(void) {
             if (chown(P("/etc/shadow"), (uid_t)-1, getegid()) != 0) { }
         } else printf("note: no supplementary group, shadow owner check skipped\n");
     }
+    {   /* a shadow that does not fit the read buffer is refused, never truncated and written back */
+        char *keep = strdup(get("/etc/shadow"));
+        static char big[40000];
+        size_t o = 0;
+        o = (size_t)snprintf(big, sizeof big, "%s", keep);   /* root first, so a cut loses accounts after it */
+        for (int i = 0; o < 20000; i++) o += (size_t)snprintf(big + o, sizeof big - o, "pad%d:!:19000:0:99999:7:::\n", i);
+        put("/etc/shadow", big, 0640);
+        CHECK(call("zz\nzz\n", NULL, 0, "users-passwd root") != 0 && strcmp(get("/etc/shadow"), big) == 0, "users-passwd: an oversized shadow is refused and left whole");
+        put("/etc/shadow", keep, 0640);
+        CHECK(call("newpw\nnewpw\n", NULL, 0, "users-passwd root") == 0, "control: the normal shadow is rewritten again");
+        free(keep);
+    }
+    {   /* every fd >= 3 is closed on entry, including one above the old 1024 bound */
+        pid_t hp = fork();
+        if (hp == 0) {
+            struct rlimit rl = { 8192, 8192 };
+            setrlimit(RLIMIT_NOFILE, &rl);
+            int hi = fcntl(1, F_DUPFD, 3000), lo = fcntl(1, F_DUPFD, 7);
+            if (hi < 0 || lo < 0) _exit(2);
+            hygiene();
+            _exit(fcntl(hi, F_GETFD) < 0 && fcntl(lo, F_GETFD) < 0 ? 0 : 1);
+        }
+        int hs = 0; waitpid(hp, &hs, 0);
+        CHECK(WIFEXITED(hs) && WEXITSTATUS(hs) == 0, "hygiene closes fds both below and above 1024");
+    }
+    {   /* wine-install --from: realpath confinement, as update apply has */
+        mkdir(P("/media"), 0755); mkdir(P("/media/usb1"), 0755); mkdir(P("/media/usb1/g"), 0755);
+        mkdir(P("/media/usb2"), 0755);
+        symlink(P("/etc"), P("/media/usb2/out"));
+        CHECK(call(NULL, NULL, 0, "wine-install --from /media/usb2/out") == 1, "wine-install --from a link out of /media refused");
+        CHECK(call(NULL, NULL, 0, "wine-install --from /media/usb1/g") != 1, "control: wine-install --from a real directory is not refused by the confinement");
+    }
     (void)before;
     /* stdin cap, wifi-ctl refusal */
     static char huge[PRIV_STDIN_CAP + 100];

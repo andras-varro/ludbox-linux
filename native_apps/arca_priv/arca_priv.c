@@ -43,6 +43,7 @@
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -96,6 +97,31 @@ static void audit(const char *result) {
 
 static int done(int code, const char *result) { audit(result); return code; }
 
+/* Close every descriptor >= 3 whatever the caller's RLIMIT_NOFILE allowed: close_range where the kernel has it, else the
+ * /proc listing, else a bounded sweep.  A fixed 1024 bound left an fd the caller had dup'ed higher open in every root child. */
+static void close_from_3(void) {
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, 3U, ~0U, 0U) == 0) return;
+#endif
+    DIR *d = opendir("/proc/self/fd");
+    if (d) {
+        int self = dirfd(d), fds[4096], n = 0;
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL && n < 4096) {
+            int fd = atoi(e->d_name);
+            if (e->d_name[0] != '.' && fd >= 3 && fd != self) fds[n++] = fd;
+        }
+        for (int i = 0; i < n; i++) close(fds[i]);
+        int more = n == 4096;
+        closedir(d);
+        if (!more) return;
+    }
+    struct rlimit rl;
+    long top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_max != RLIM_INFINITY ? (long)rl.rlim_max : 65536;
+    if (top > 1048576) top = 1048576;
+    for (long fd = 3; fd < top; fd++) close((int)fd);
+}
+
 /* Entry hygiene (design 5.5).  The password is read from fd 3 first, then every fd >= 3 is closed. */
 static char pwbuf[1024];
 static size_t pwlen;
@@ -105,7 +131,7 @@ static void hygiene(void) {
         if (fcntl(fd, F_GETFD) < 0) { int n = open("/dev/null", O_RDWR); if (n != fd && n >= 0) close(n); }
     ssize_t r = fcntl(3, F_GETFD) < 0 ? -1 : read(3, pwbuf, sizeof pwbuf - 1);
     pwlen = r > 0 ? (size_t)r : 0;
-    for (int fd = 3; fd < 1024; fd++) close(fd);   /* /proc may be absent; a fixed bound keeps it simple */
+    close_from_3();
     if (chdir("/") != 0) { /* "/" always exists */ }
     static const int lims[] = { RLIMIT_FSIZE, RLIMIT_CORE, RLIMIT_NOFILE, RLIMIT_AS, RLIMIT_DATA, RLIMIT_CPU };
     for (size_t i = 0; i < sizeof lims / sizeof *lims; i++) {
@@ -252,7 +278,8 @@ static int users_passwd(const char *who, const char *lines, int nlines) {
     if (sha512crypt_hash(p1, hash, sizeof hash) != 0) return 3;
     const char *path = rp("/etc/shadow");
     struct stat st;
-    if (stat(path, &st) != 0 || read_all(path, sh, sizeof sh) < 0) return 3;
+    int shn = stat(path, &st) != 0 ? -1 : read_all(path, sh, sizeof sh);
+    if (shn < 0 || shn >= (int)sizeof sh - 1) { fprintf(stderr, "arca_priv: shadow too large to rewrite safely\n"); return 3; }   /* a cut copy written back would drop accounts */
     size_t ul = strlen(user), o = 0;
     int found = 0;
     for (const char *p = sh; *p;) {
@@ -893,6 +920,11 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    /* Every verb that hands a --from directory to a root child (update apply, wine-install) gets the realpath check: the
+     * lexical check in the plan cannot see a link on the stick that points anywhere. */
+    for (int i = 0; plan.argv[i]; i++)
+        if (strcmp(plan.argv[i], "--from") == 0 && (!plan.argv[i + 1] || !in_media(plan.argv[i + 1]))) { fprintf(stderr, "arca_priv: --from outside /media\n"); return done(1, "refused"); }
+
     int rc = 0;
     switch (plan.kind) {
     case PRIV_CONSOLE_GRAPHICS: {
@@ -959,8 +991,6 @@ int main(int argc, char *argv[]) {
         break;
     }
     case PRIV_UPDATE_APPLY:
-        for (int i = 0; plan.argv[i]; i++)
-            if (strcmp(plan.argv[i], "--from") == 0 && !in_media(plan.argv[i + 1])) { fprintf(stderr, "arca_priv: --from outside /media\n"); return done(1, "refused"); }
         if (write_record(plan.a[0]) != 0) return done(3, "failed");
         break;
     case PRIV_WINE_EXEC:
