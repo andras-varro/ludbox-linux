@@ -133,6 +133,9 @@ void config_set_paths(const char *system_path, const char *legacy_path) {
 
 void config_set_system_writer(ConfigSystemWriter fn) { system_writer = fn; }
 
+static int skip_user_file;
+void config_set_skip_user(int skip) { skip_user_file = skip; }
+
 const char *config_user_path(void) {
     static char buf[256];
     if (arca_home_join(buf, sizeof buf, ".config/arca/arca_config.conf") != 0)
@@ -258,6 +261,7 @@ int config_load(Config *cfg) {
     cfg->count = 0;
     if (!is_split(cfg)) return parse_file(cfg, cfg->filepath, 0);
 
+    if (skip_user_file) return load_half(cfg, system_path_buf, 2);
     int u = load_half(cfg, cfg->filepath, 1);
     int s = load_half(cfg, system_path_buf, 2);
     return (u == 0 || s == 0) ? 0 : -1;

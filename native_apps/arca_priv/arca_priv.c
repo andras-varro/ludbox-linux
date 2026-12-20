@@ -694,6 +694,13 @@ static int boot_target_set(const char *stem) {
     return 1;
 }
 
+/* Points the boot loop back at the launcher: the same fixed file and write as boot_target_set, with a fixed
+ * content, so it is open to the default user (a remote session that ends cannot choose anything). */
+static int boot_target_launcher(void) {
+    static const char t[] = "/opt/games/app_launcher\n";
+    return safe_write_file(rp("/opt/arca/default-app"), t, sizeof t - 1, 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
+}
+
 static int mirror_password(char *frame, size_t len) {
     while (len && (frame[len - 1] == '\n' || frame[len - 1] == '\r')) len--;
     if (len < 1 || len > 64) { fprintf(stderr, "arca_priv: password length\n"); return 1; }
@@ -981,6 +988,7 @@ int main(int argc, char *argv[]) {
     case PRIV_TIMEZONE_SET: rc = timezone_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
     case PRIV_USB_REBIND: rc = usb_rebind(); return done(rc, rc ? "failed" : "ok");
     case PRIV_BOOT_TARGET_SET: rc = boot_target_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
+    case PRIV_BOOT_TARGET_LAUNCHER: rc = boot_target_launcher(); return done(rc, rc ? "failed" : "ok");
     case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv); return done(rc, rc ? "failed" : "ok");
     case PRIV_MIRROR_PASSWORD: rc = mirror_password(frame, flen); return done(rc, rc ? "failed" : "ok");
     case PRIV_CALIB_SAVE: rc = calib_save(frame, flen); return done(rc, rc ? "failed" : "ok");

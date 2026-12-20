@@ -436,6 +436,7 @@ int main(void) {
     refused("terminal-login Arca", "terminal-login uppercase"); refused("terminal-login 1abc", "terminal-login leading digit"); refused("terminal-login a12345678901234567890123456789012", "terminal-login 33 chars");
     refused("terminal-login arca root", "terminal-login extra word"); refused("terminal-login a/b", "terminal-login slash"); refused("terminal-login a;id", "terminal-login metachar");
     { char *av[] = { "arca_priv", "terminal-login", "", NULL }; PrivPlan q; CHECK(priv_plan(3, av, &q) == -1, "terminal-login empty name refused"); }
+    cls("boot-target-launcher", PRIV_OPEN, "boot-target-launcher"); refused("boot-target-launcher x", "boot-target-launcher takes no argument");
     cls("boot-target-set app_launcher", PRIV_ADMIN, "boot-target-set"); refused("boot-target-set ../x", "boot-target dotdot"); refused("boot-target-set -x", "boot-target dash"); refused("boot-target-set a/b", "boot-target slash");
     CHECK(plan(&p, "restore-system settings scores") == 0 && p.kind == PRIV_RESTORE_SYSTEM && p.cls == PRIV_ADMIN && !p.needs_stdin && strcmp(p.path, "/usr/sbin/arca-backup") == 0
           && strcmp(p.argv[1], "restore-system-stream") == 0 && strcmp(p.argv[2], "settings") == 0 && strcmp(p.argv[3], "scores") == 0 && !p.argv[4], "restore-system argv shape");
@@ -598,6 +599,8 @@ int main(void) {
     put("/opt/arca/apps/games.app", "name=Games\nexec=/opt/games/app_launcher\n", 0644); put("/opt/arca/apps/evil.app", "exec=/etc/x\n", 0644);
     CHECK(call(NULL, NULL, 0, "boot-target-set games") == 0 && strcmp(get("/opt/arca/default-app"), "/opt/games/app_launcher\n") == 0, "boot-target-set writes the manifest's exec path");
     CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-set nothere") == 1, "boot target outside /opt or without a manifest refused");
+    put("/opt/arca/default-app", "/opt/games/other\n", 0644);
+    CHECK(call(NULL, NULL, 0, "boot-target-set evil") == 1 && call(NULL, NULL, 0, "boot-target-launcher") == 0 && strcmp(get("/opt/arca/default-app"), "/opt/games/app_launcher\n") == 0, "boot-target-launcher writes the launcher path");
     CHECK(call(NULL, "pw-secret\n", 0, "mirror-password") == 0 && strcmp(get("/opt/screen_mirror/password"), "pw-secret\n") == 0, "mirror-password written");
     { static char big[80]; memset(big, 'p', 70); CHECK(call(NULL, big, 0, "mirror-password") == 1, "mirror-password over 64 refused"); }
     /* --- calib-save: one file, line 1 numeric, 4 KB, the old file kept as .bakN; update notice-ack removes only the notice --- */

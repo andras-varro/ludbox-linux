@@ -457,7 +457,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iclock clock/clock.c clock/clock_core.c clock
 
 # arca_rescue: the root rescue screen the respawn loop starts when the launcher keeps failing
 # (a fixed binary reading only root-owned inputs; host test tests/arca_rescue_test.c on rescue_core.c).
-$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_rescue/rescue_core.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_rescue -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_rescue/rescue_core.c arca_priv/sha512crypt.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_rescue -lm "${AUDIO_LIBS[@]}"
 
 # wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
 step " +" "winwatch"

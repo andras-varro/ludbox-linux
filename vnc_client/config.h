@@ -105,9 +105,6 @@ typedef enum {
 #define RECONNECT_INITIAL_CONNECT_TIMEOUT 10  // seconds before first-connect gives up
 #define RECONNECT_CONNECT_TIMEOUT    5   // seconds TCP connect timeout during reconnect
 
-// Respawn integration: on exit gesture, switch default-app back to launcher
-#define RESPAWN_CONFIG_FILE    "/opt/arca/default-app"
-#define APP_LAUNCHER_PATH     "/opt/arca/app_launcher"
 
 // Reconnect UI button geometry.  The row is anchored to the bottom of the
 // TOUCH-SAFE rectangle at runtime (SCREEN_SAFE_BOTTOM - RECONNECT_BTN_H -

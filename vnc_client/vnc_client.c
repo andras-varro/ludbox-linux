@@ -39,6 +39,7 @@
 #include "../native_apps/common/logger.h"
 #include "../native_apps/common/arca_user.h"
 #include "../native_apps/common/product.h"
+#include "../native_apps/common/priv_client.h"
 
 static Logger g_logger;
 
@@ -824,17 +825,15 @@ static int vnc_session(const char *host, int port, int attempt) {
 
 /* ── Main application ──────────────────────────────────────────────── */
 
-/* Points the boot target back at the launcher so the respawn loop leaves this app.  /opt/arca is root-owned, so
- * as the default user the open fails; say so, the loop then restarts this app until the launcher is made the target. */
+/* Points the boot target back at the launcher so the respawn loop leaves this app. The boot target file
+ * belongs to root; the helper's boot-target-launcher verb (open to this account, fixed content) writes it. */
 static void respawn_to_launcher(void) {
-    FILE *f = fopen(RESPAWN_CONFIG_FILE, "w");
-    if (!f) {
-        LOG_WARN(&g_logger, "Cannot write %s: the boot loop will restart this app", RESPAWN_CONFIG_FILE);
+    const char *const argv[] = { "boot-target-launcher", NULL };
+    if (priv_run(argv, NULL, 0, NULL, NULL, 0) != 0) {
+        LOG_WARN(&g_logger, "Cannot point the boot target at the launcher: the boot loop will restart this app");
         return;
     }
-    fprintf(f, "%s\n", APP_LAUNCHER_PATH);
-    fclose(f);
-    LOG_INFO(&g_logger, "Wrote %s to %s", APP_LAUNCHER_PATH, RESPAWN_CONFIG_FILE);
+    LOG_INFO(&g_logger, "Boot target set to the launcher");
 }
 
 

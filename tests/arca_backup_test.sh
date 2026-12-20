@@ -262,6 +262,26 @@ root:\$6\$OLD\$aaaa:1:0:99999:7:::" "$(cat "$R/etc/shadow")"
 OUTN=$(run export "$W/stickpw/n" scores)
 cp "$R/etc/shadow" "$W/shadow.before"
 check "an archive without the member: import of rootpw refused (item not in it)" "error item not in archive rootpw" "$(run import "${OUTN#exported }" rootpw)"
+echo "== line= item: a locked or empty root password is neither saved nor restored"
+printf 'name=Root password\nline=etc/shadow:root:\nunit=yes\nsecret=yes\nreboot=no\ndefault=no\n' > "$R/opt/arca/backup.d/rootpw.item"
+# shellcheck disable=SC2016
+for lk in '*' '!' '!$6$OLD$aaaa' ''; do
+  printf 'root:%s:1:0:99999:7:::\ndaemon:*:1:0:99999:7:::\n' "$lk" > "$R/etc/shadow"
+  OUTL=$(run export "$W/stickpw/l" rootpw scores)
+  ARCL=${OUTL##*exported }
+  check "export skips a root line with password field '$lk' and says so" "line skipped etc/shadow locked" "$(printf '%s\n' "$OUTL" | grep '^line skipped')"
+  check "export of locked '$lk' carries no root line" "" "$(tar -tzf "$ARCL" 2> /dev/null | grep ludbox-line)"
+done
+mkdir -p "$W/lk/tmp"; printf 'root:*:1:0:99999:7:::\n' > "$W/lk/tmp/ludbox-line-rootpw"
+printf "host=h\nversion=v\ndate=d\nhome=home/root\nids=rootpw\n" > "$W/lk/tmp/ludbox-backup.info"
+tar -czf "$W/lk.tar.gz" -C "$W/lk" tmp/ludbox-backup.info tmp/ludbox-line-rootpw
+# shellcheck disable=SC2016
+printf 'root:$6$KEEP$kkkk:1:0:99999:7:::\ndaemon:*:1:0:99999:7:::\n' > "$R/etc/shadow"
+cp "$R/etc/shadow" "$W/shadow.before"
+OUTR=$(run import "$W/lk.tar.gz" rootpw)
+check "import of an archive carrying a locked root line leaves shadow untouched" "same" "$(cmp -s "$W/shadow.before" "$R/etc/shadow" && echo same)"
+check "import of a locked root line says it skipped" "line skipped etc/shadow locked" "$(printf '%s\n' "$OUTR" | grep '^line skipped')"
+rm -f "$R/opt/arca/backup.d/rootpw.item"
 rm -f "$R/opt/arca/backup.d/rootpw.item"
 echo "== files=yes items: copied beside the archive, never into it"
 # The games item (files=yes) goes to <dir>/ludbox-files-<host>/ as plain files; the tar holds only the rest.

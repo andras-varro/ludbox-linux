@@ -565,6 +565,41 @@ check "M session starts with stop_wine, not the stop that ejects" m_sess_first
 sed '/^session() {/,/^}/s/^    stop_wine$/    stop/' "$WS" > "$WSD/ws_old.sh"
 m_sess_old() { [ "$(awk '/^session\(\) \{/{p=1;next} p&&NF{print $1; exit}' "$WSD/ws_old.sh")" = stop_wine ]; }
 control "M control: the session-start assertion fails against a session that calls stop first" m_sess_old
+# ---- N  remove --delete-bottles stays out of the wine home as root; the busy check resolves the lab path and sees root's sessions
+# nrun <dir> <uid> <lab> args...: like wl, but with the lab named by the caller and a fake /proc root for lab_busy
+nrun() {
+    local d="$1" u="$2" lab="$3"; shift 3
+    ARCA_WINLAB_PROC="$d/proc" ARCA_USER_SH="$d/user.sh" ARCA_PRIV="$d/helper" ARCA_WINLAB_SELF="${WL_RUN:-$WL}" ARCA_WINLAB_UID="$u" sh "${WL_RUN:-$WL}" "$@" --lab "$lab" > "$d/out" 2>&1
+}
+# mkbusy <dir>: a fake /proc with one process whose root is the lab's chroot (a root-owned Xorg that the wine account could not read)
+mkbusy() { mkdir -p "$1/proc/4242"; ln -s "$(cd "$1/lab" && pwd -P)/root" "$1/proc/4242/root"; }
+N1="$TMP/n1"; mkfix "$N1"; wl "$N1" 1001 bottle new One; wl "$N1" 1001 bottle new Two
+ln -s "$N1/lab" "$N1/labalias"; mkbusy "$N1"
+nrun "$N1" 0 "$N1/labalias" bottle switch Two; RC=$?
+check "N a root caller's switch is refused while a session runs, though the lab is named through a link" test "$RC" != 0
+check "N the refusal changed nothing: One is still active" test "$(cat "$N1/home/wine/active")" = One
+nrun "$N1" 0 "$N1/labalias" bottle delete Two; RC=$?
+check "N a root caller's delete is refused while a session runs" test "$RC" != 0 -a -d "$N1/home/wine/bottles/Two"
+nrun "$N1" 0 "$N1/labalias" bottle new Three; RC=$?
+check "N a root caller's new is refused while a session runs" test "$RC" != 0 -a ! -d "$N1/home/wine/bottles/Three"
+rm -rf "$N1/proc/4242"
+nrun "$N1" 0 "$N1/labalias" bottle switch Two; RC=$?
+check "N control: with no session the same switch goes through" test "$RC" = 0 -a "$(cat "$N1/home/wine/active")" = Two
+NJ="$TMP/n2"; mkfix "$NJ"; mkbusy "$NJ"
+nrun "$NJ" 1001 "$NJ/lab" bottle new One; RC=$?
+check "N a wine-account switch with the lab path given plainly still sees the session" test "$RC" != 0
+# remove --delete-bottles
+N3="$TMP/n3"; mkfix "$N3"; wl "$N3" 1001 bottle new One; wl "$N3" 1001 bottle new Two
+mkdir -p "$N3/home/wine/added"; : > "$N3/home/wine/keep-me"
+nrun "$N3" 0 "$N3/lab" remove --delete-bottles; RC=$?
+check "N remove --delete-bottles succeeds" test "$RC" = 0
+check "N it removed the bottles, the template and the links (no dangling link is left)" test ! -e "$N3/home/wine/bottles" -a ! -e "$N3/home/wine/prefix-template" -a ! -L "$N3/home/wine/.wine" -a ! -L "$N3/home/wine/added" -a ! -L "$N3/home/wine/desktop-held" -a ! -e "$N3/home/wine/active"
+check "N the wine home itself is never removed" test -d "$N3/home/wine"
+check "N the deletes inside the home went through the helper as the wine account" grep -q "wine-exec / .* wfs 'purge'" "$N3/helper.log"
+N4="$TMP/n4"; mkfix "$N4"; wl "$N4" 1001 bottle new One; rm -rf "$N4/home/wine/prefix-template" ; mkdir -p "$N4/home/wine/prefix-template/drive_c"
+nrun "$N4" 0 "$N4/lab" remove; RC=$?
+check "N control: remove without --delete-bottles keeps the bottles and the template" test "$RC" = 0 -a -d "$N4/home/wine/bottles/One" -a -d "$N4/home/wine/prefix-template"
+
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

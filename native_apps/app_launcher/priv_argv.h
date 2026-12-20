@@ -6,7 +6,7 @@
 #define PRIV_ARGV_H
 
 /* Fills out (NULL-terminated, at most cap entries including the terminator) with
- * "arca_priv", "launch", stem.  Returns the entry count excluding the terminator, or -1 when stem is
+ * "arca_priv", "wine-launch", stem.  Returns the entry count excluding the terminator, or -1 when stem is
  * empty or cap is too small. */
 static inline int launcher_priv_argv(const char *stem, const char **out, int cap) {
     if (!stem || !stem[0] || !out || cap < 4) return -1;

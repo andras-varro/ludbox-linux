@@ -53,10 +53,18 @@ int rescue_shadow_field(const char *shadow, const char *user, char *field, size_
 /* A field that no password can match: empty, or starting with '!' or '*'. */
 int rescue_field_locked(const char *field);
 
-/* The password check.  `crypt_fn` is crypt(3) in production, a stub in the test.  Returns 1 on a
- * match, 0 on a wrong password or a locked field. */
+/* The password check.  `verify` is sha512crypt_verify in production (in-process, rounds= handled), a stub
+ * in the test.  Returns 1 on a match, 0 on a wrong password or a locked field. */
 int rescue_password_ok(const char *field, const char *password,
-                       const char *(*crypt_fn)(const char *, const char *));
+                       int (*verify)(const char *pw, const char *field));
+
+/* The wrong-password counter, a root-owned file in /run so a restart of the screen does not reset it.  Same
+ * format as the privileged helper's counter ("<count> <CLOCK_BOOTTIME seconds>"): five failures lock for 60 s.
+ * rescue_lock_active: 1 while locked; an unreadable file, a stamp in the future or an old stamp is no lock.
+ * rescue_lock_fail records one wrong password at `now`; rescue_lock_clear forgets them. */
+int rescue_lock_active(const char *path, long now);
+void rescue_lock_fail(const char *path, long now);
+void rescue_lock_clear(const char *path);
 
 /* Everything the privilege-dropping reset does to the system goes through these hooks, so the test
  * can record the order.  Real implementations are in arca_rescue.c. */
