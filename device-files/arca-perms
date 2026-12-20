@@ -7,6 +7,8 @@
 #     except the one-time move below; there is no loop over user directories;
 #   - once, at the first boot after an update from the root era: /home/root/data/* moves into $ARCA_HOME/data
 #     (root_data_move below; marker /etc/arca/root-data-moved);
+#   - /opt/arca/retro, the retro folder every user shares (retro_shared_dirs, and the once-only retro_shared_move
+#     of shipped cores, systems and BIOS out of the older per-user layout; marker /etc/arca/retro-shared-moved);
 #   - $ARCA_HOME/data/windows and $ARCA_WINE_HOME/apps (group media, 2775), made as their owners the same way;
 #   - /var/log/arca, root 0755: the only place root opens log files (respawn.log, priv.log);
 #   - the user's group on the LED, backlight and cpufreq governor files in sysfs, which the kernel
@@ -97,6 +99,72 @@ root_data_move() {
     mkdir -p "$R/etc/arca" && : > "$MARK"
 }
 root_data_move
+
+# The shared retro folder, /opt/arca/retro, one for every user (and every profile): cores/ and systems/ are
+# the shipped emulators and system definitions, root-owned and read-only to the apps (the image, an update
+# and the retro deploy write them); system/ (BIOS, core config) and games/ are group-writable by the user's
+# group (setgid) so they can be added through Files. The user's own retro data (saves, states, favourites,
+# settings, own games) stays in ~/data/retro. The folders are made and re-asserted at every boot.
+# Once, with its own marker: what an older layout put in /home/root/data/retro and ~/data/retro moves here
+# (cores, systems, system). A name the shared folder has already wins: the old copy is deleted when it is
+# byte-identical, else renamed <name>.old and left where it was; a top-level symlink is refused, not followed;
+# the games, saves and settings stay put. One log line per item; the marker only when every item was dealt with.
+SHR="$R/opt/arca/retro"
+SMARK="$R/etc/arca/retro-shared-moved"
+retro_shared_dirs() {
+    [ -L "$R/opt/arca" ] || [ -L "$SHR" ] && return 0
+    mkdir -p "$SHR/cores" "$SHR/systems" "$SHR/system" "$SHR/games" || return 0
+    "$CHOWN" root:root "$SHR" "$SHR/cores" "$SHR/systems"
+    chmod 0755 "$SHR" "$SHR/cores" "$SHR/systems"
+    "$CHOWN" "root${GROUP:+:$GROUP}" "$SHR/system" "$SHR/games"
+    chmod 2775 "$SHR/system" "$SHR/games"
+}
+retro_shared_move() {
+    [ -e "$SMARK" ] && return 0
+    if [ ! -d "$SHR/cores" ] || [ -L "$SHR/cores" ]; then return 0; fi
+    ok=1
+    for base in "$R/home/root/data/retro" "$R$ARCA_HOME/data/retro" "$R$ARCA_HOME/data/retro.root-era"; do
+        if [ ! -d "$base" ] || [ -L "$base" ]; then continue; fi
+        for sub in cores systems system; do
+            if [ ! -d "$base/$sub" ] || [ -L "$base/$sub" ]; then continue; fi
+            for s in "$base/$sub"/* "$base/$sub"/.[!.]* "$base/$sub"/..?*; do
+                [ -e "$s" ] || [ -L "$s" ] || continue
+                name=${s##*/}
+                case "$name" in *.old) continue ;; esac
+                [ -L "$s" ] && {
+                    echo "arca-perms: retro: refused ${s#"$R"} (a symlink)"
+                    continue
+                }
+                d="$SHR/$sub/$name"
+                if [ -e "$d" ] || [ -L "$d" ]; then
+                    if [ -f "$s" ] && [ -f "$d" ] && cmp -s "$s" "$d"; then
+                        rm -f "$s" && echo "arca-perms: retro: dropped ${s#"$R"} (identical to $SHR/$sub/$name)"
+                    elif mv "$s" "$s.old"; then
+                        echo "arca-perms: retro: kept ${s#"$R"} as $name.old (the shared folder has a different $name)"
+                    else
+                        ok=0
+                    fi
+                    continue
+                fi
+                if mv "$s" "$d"; then
+                    case "$sub" in
+                        system) "$CHOWN" -R -h "$ARCA_USER${GROUP:+:$GROUP}" "$d" ;;
+                        *) "$CHOWN" -R -h root:root "$d" ;;
+                    esac
+                    echo "arca-perms: retro: moved ${s#"$R"} -> /opt/arca/retro/$sub/$name"
+                else
+                    echo "arca-perms: retro: could not move ${s#"$R"}" >&2
+                    ok=0
+                fi
+            done
+            rmdir "$base/$sub" 2> /dev/null
+        done
+    done
+    [ "$ok" = 1 ] || return 0
+    mkdir -p "$R/etc/arca" && : > "$SMARK"
+}
+retro_shared_dirs
+retro_shared_move
 
 # root-owned log directory; chmod and chown on the path only when it is a real directory
 if [ ! -L "$R/var/log/arca" ]; then

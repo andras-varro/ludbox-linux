@@ -92,14 +92,14 @@ control "C control: a decoy that ignores the missing user acts" test ! -s "$CD/c
 D="$TMP/d"; mkfix "$D"
 rm "$D/r/opt/games/arca_priv" "$D/r/sys/class/leds/backlight/brightness"
 mkdir -p "$D/r/elsewhere"; : > "$D/r/elsewhere/x"
-ln -s ../elsewhere/x "$D/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$D/r/sys/class/leds/backlight/brightness"
+ln -s ../elsewhere/x "$D/r/opt/games/arca_priv"; ln -s ../../../../../elsewhere/x "$D/r/sys/class/leds/backlight/brightness"
 mkdir -p "$D/r/var/log"; ln -s ../../elsewhere "$D/r/var/log/arca"
 run "$D" "$PERMS"
 d_links() { ! grep -q 'arca_priv\|leds/backlight\|var/log/arca' "$D/calls" && [ "$(stat -c %a "$D/r/elsewhere/x")" = 644 ] && [ "$(stat -c %a "$D/r/elsewhere")" = 755 ]; }
 check "D links are not followed (no chown/chgrp/chmod through them)" d_links
 DF="$TMP/df"; mkfix "$DF"
 rm "$DF/r/opt/games/arca_priv" "$DF/r/sys/class/leds/backlight/brightness"; mkdir -p "$DF/r/elsewhere" "$DF/r/var/log"; : > "$DF/r/elsewhere/x"
-ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
+ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
 run "$DF" "$TMP/d-follow.sh"
 control "D control: a decoy that follows links reaches the targets" test "$(stat -c %a "$DF/r/elsewhere")" = 755 -a "$(stat -c %a "$DF/r/elsewhere/x")" = 644
 
@@ -138,7 +138,7 @@ mkfix_root() { # <dir>
 }
 FM=etc/arca/root-data-moved
 F="$TMP/f"; mkfix_root "$F"; run "$F" "$PERMS"
-f_moved() { [ "$(cat "$F/r/home/arca/data/retro/systems/c64.sys")" = sys ] && [ -f "$F/r/home/arca/data/photos/a.jpg" ] && [ -f "$F/r/home/arca/data/customization.conf" ] && [ -f "$F/r/home/arca/data/.hidden" ] && [ ! -e "$F/r/$RD/retro" ] && [ ! -e "$F/r/$RD/photos" ]; }
+f_moved() { [ "$(cat "$F/r/opt/arca/retro/systems/c64.sys")" = sys ] && [ -f "$F/r/home/arca/data/photos/a.jpg" ] && [ -f "$F/r/home/arca/data/customization.conf" ] && [ -f "$F/r/home/arca/data/.hidden" ] && [ ! -e "$F/r/$RD/retro" ] && [ ! -e "$F/r/$RD/photos" ]; }
 f_system() { [ -f "$F/r/$RD/ssh/key" ] && [ -f "$F/r/$RD/update/w" ] && [ -f "$F/r/$RD/clock" ] && [ ! -e "$F/r/home/arca/data/ssh" ] && [ ! -e "$F/r/home/arca/data/update" ] && [ ! -e "$F/r/home/arca/data/clock" ]; }
 f_log() { [ "$(cat "$F/r/home/root/log/respawn.log")" = L ] && [ ! -e "$F/r/home/arca/data/respawn.log" ]; }
 f_chown() { grep -q '^chown -R -h arca:arca .*/home/arca/data/retro$' "$F/calls" && grep -q '^chown -R -h arca:arca .*/home/arca/data/photos$' "$F/calls"; }
@@ -162,7 +162,7 @@ control "F control: a decoy without the marker moves again on a second run" test
 # a name already in the destination is never overwritten: the old one is kept beside it
 G="$TMP/g"; mkfix_root "$G"; mkdir -p "$G/r/home/arca/data/retro"; echo mine > "$G/r/home/arca/data/customization.conf"
 run "$G" "$PERMS"
-g_clash() { [ "$(cat "$G/r/home/arca/data/customization.conf")" = mine ] && [ "$(cat "$G/r/home/arca/data/customization.conf.root-era")" = "title=x" ] && [ "$(cat "$G/r/home/arca/data/retro.root-era/systems/c64.sys")" = sys ] && [ -f "$G/r/home/arca/data/photos/a.jpg" ]; }
+g_clash() { [ "$(cat "$G/r/home/arca/data/customization.conf")" = mine ] && [ "$(cat "$G/r/home/arca/data/customization.conf.root-era")" = "title=x" ] && [ "$(cat "$G/r/opt/arca/retro/systems/c64.sys")" = sys ] && [ -f "$G/r/home/arca/data/photos/a.jpg" ]; }
 check "F a name already in the destination is kept, the old one moved aside as .root-era" g_clash
 # shellcheck disable=SC2016  # sed script text
 sed -e 's|^ *\[ -e "\$d" \] && d=.*||' -e 's|^ *if \[ -e "\$d" \] \|\| \[ -L "\$d" \]; then|            if false; then|' "$PERMS" > "$TMP/d-clobber.sh"
@@ -182,6 +182,57 @@ control "F control: a decoy that follows links moves the link" test -L "$HC/r/$R
 K="$TMP/k"; mkfix "$K"; run "$K" "$PERMS"
 check "F fresh unit: no output, marker written" test ! -s "$K/out" -a -f "$K/r/$FM"
 
+
+# L the shared retro folder /opt/arca/retro: cores and systems root-owned 0755, system and games setgid 2775 for the
+# user's group; the shipped content of the older per-user layout moves there once (own marker), the user's games,
+# saves and settings stay; a name the shared folder has wins (identical: dropped, different: kept as .old)
+SH=opt/arca/retro; UD=home/arca/data/retro
+mkfix_shared() { # <dir>
+    mkfix "$1"
+    mkdir -p "$1/r/$RD/retro/cores" "$1/r/$RD/retro/systems" "$1/r/$RD/retro/system/ep128emu" "$1/r/$RD/retro/roms/c64" "$1/r/$RD/retro/saves"
+    echo core1 > "$1/r/$RD/retro/cores/a_libretro.so"; echo bios > "$1/r/$RD/retro/system/kick.rom"
+    echo cfg > "$1/r/$RD/retro/system/ep128emu/c.cfg"; echo game > "$1/r/$RD/retro/roms/c64/g.d64"; echo sav > "$1/r/$RD/retro/saves/s.srm"
+    [ "${2:-}" = own ] && { mkdir -p "$1/r/$UD/cores" "$1/r/$UD/systems"; echo core2 > "$1/r/$UD/cores/b_libretro.so"; echo sys2 > "$1/r/$UD/systems/x.sys"; }
+    printf 'core=a_libretro.so\n' > "$1/r/$RD/retro/systems/c64.sys"
+}
+LM=etc/arca/retro-shared-moved
+L="$TMP/l"; mkfix_shared "$L"; run "$L" "$PERMS"
+l_dirs() { [ "$(stat -c %a "$L/r/$SH")" = 755 ] && [ "$(stat -c %a "$L/r/$SH/cores")" = 755 ] && [ "$(stat -c %a "$L/r/$SH/systems")" = 755 ] && [ "$(stat -c %a "$L/r/$SH/system")" = 2775 ] && [ "$(stat -c %a "$L/r/$SH/games")" = 2775 ]; }
+l_own() { grep -q "^chown root:root .*/$SH/cores" "$L/calls" && grep -q "^chown root:arca .*/$SH/system" "$L/calls" && grep -q "^chown -R -h root:root .*/$SH/cores/a_libretro.so$" "$L/calls" && grep -q "^chown -R -h arca:arca .*/$SH/system/kick.rom$" "$L/calls"; }
+l_moved() { [ "$(cat "$L/r/$SH/cores/a_libretro.so")" = core1 ] && [ "$(cat "$L/r/$SH/systems/c64.sys")" != "" ] && [ -f "$L/r/$SH/system/kick.rom" ] && [ -f "$L/r/$SH/system/ep128emu/c.cfg" ]; }
+l_stay() { [ "$(cat "$L/r/$UD/roms/c64/g.d64")" = game ] && [ "$(cat "$L/r/$UD/saves/s.srm")" = sav ] && [ ! -e "$L/r/$UD/cores" ] && [ ! -e "$L/r/$UD/systems" ] && [ ! -e "$L/r/$UD/system" ]; }
+check "L the shared folder has the modes: cores/systems 0755, system/games 2775" l_dirs
+check "L cores and systems are chowned root, system to the user and group" l_own
+check "L cores, systems and BIOS of both older layouts moved into the shared folder" l_moved
+check "L the user's games and saves stay, the emptied source folders are gone" l_stay
+check "L one log line per moved item, its own marker written" test "$(grep -c '^arca-perms: retro: moved' "$L/out")" = 4 -a -f "$L/r/$LM"
+LS1=$(snap "$L"); : > "$L/calls"; run "$L" "$PERMS"
+check "L a second run is a no-op (tree unchanged, no log line)" test "$(snap "$L")" = "$LS1" -a "$(grep -c 'moved' "$L/out")" = 0
+LN="$TMP/ln"; mkfix_shared "$LN"; sed 's|^retro_shared_move$||' "$PERMS" > "$TMP/d-noshared.sh"; run "$LN" "$TMP/d-noshared.sh"
+control "L control: a decoy without the move leaves the cores behind" test -e "$LN/r/$SH/cores/a_libretro.so"
+
+# an existing marker from root_data_move does not stop it; a name the shared folder has wins
+LC="$TMP/lc"; mkfix_shared "$LC" own; mkdir -p "$LC/r/$SH/cores"; echo core1 > "$LC/r/$SH/cores/a_libretro.so"; echo newer > "$LC/r/$SH/cores/b_libretro.so"
+mkdir -p "$LC/r/etc/arca"; : > "$LC/r/$FM"; run "$LC" "$PERMS"
+l_clash() { [ "$(cat "$LC/r/$SH/cores/b_libretro.so")" = newer ] && [ "$(cat "$LC/r/$UD/cores/b_libretro.so.old")" = core2 ] && [ ! -e "$LC/r/$RD/retro/cores/a_libretro.so" ] && [ "$(cat "$LC/r/$SH/cores/a_libretro.so")" = core1 ]; }
+check "L a clash: identical old copy dropped, different one kept as .old, shared copy untouched" l_clash
+# shellcheck disable=SC2016  # sed script text
+sed 's|^ *if \[ -f "\$s" \] \&\& \[ -f "\$d" \] \&\& cmp -s "\$s" "\$d"; then|            if false; then|; s|elif mv "\$s" "\$s.old"; then|elif rm -f "$s"; then|' "$PERMS" > "$TMP/d-lclash.sh"
+LD="$TMP/ld"; mkfix_shared "$LD" own; mkdir -p "$LD/r/$SH/cores"; echo newer > "$LD/r/$SH/cores/b_libretro.so"; run "$LD" "$TMP/d-lclash.sh"
+control "L control: a decoy that deletes a differing old copy leaves no .old" test -e "$LD/r/$UD/cores/b_libretro.so.old"
+
+# a symlink at the top level of a shipped folder is refused
+LL="$TMP/ll"; mkfix_shared "$LL" own; mkdir -p "$LL/r/elsewhere"; echo e > "$LL/r/elsewhere/x"; ln -s ../../../../../elsewhere "$LL/r/$UD/cores/lnk"
+run "$LL" "$PERMS"
+l_link() { [ -L "$LL/r/$UD/cores/lnk" ] && [ ! -e "$LL/r/$SH/cores/lnk" ] && grep -q 'retro: refused.*cores/lnk' "$LL/out"; }
+check "L a symlink in cores is refused: left in place and logged" l_link
+sed 's|\[ -L "\$s" \] \&\& {|false \&\& {|' "$PERMS" > "$TMP/d-llink.sh"
+LK="$TMP/lk"; mkfix_shared "$LK" own; mkdir -p "$LK/r/elsewhere"; ln -s ../../../../../elsewhere "$LK/r/$UD/cores/lnk"; run "$LK" "$TMP/d-llink.sh"
+control "L control: a decoy that follows links moves the link" test -L "$LK/r/$UD/cores/lnk"
+
+# a fresh unit: the folders exist, nothing is logged, the marker is written
+LF="$TMP/lf"; mkfix "$LF"; run "$LF" "$PERMS"
+check "L fresh unit: shared folders made, no output, marker written" test -d "$LF/r/$SH/games" -a ! -s "$LF/out" -a -f "$LF/r/$LM"
 echo ""
 echo "arca_perms_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

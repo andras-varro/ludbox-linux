@@ -8,8 +8,8 @@
  * (retro_input.c).  Pause menu (save/load state, quit): pad Select+Start, keyboard F12.
  *
  * Env: RETRO_VIDEO=sw|overlay (the -v flag wins; default from
- * /home/root/data/retro/retro.cfg line "video=...", else sw), RETRO_SYS
- * (system dir), RETRO_SAVES, RETRO_OPTS="k=v,k=v", RETRO_LOGLEVEL (core log
+ * ~/data/retro/retro.cfg line "video=...", else sw), RETRO_SYS
+ * (system dir; default /opt/arca/retro/system, shared by every user, else ~/data/retro/system), RETRO_SAVES, RETRO_OPTS="k=v,k=v", RETRO_LOGLEVEL (core log
  * threshold 0 debug..3 error, default 2), RETRO_FRAMES=N (exit after N frames).
  * Core options: legacy SET_VARIABLES defaults, then built-in defaults for the
  * slow cores below, then <opts dir>/<core>.opt (key=value lines), then RETRO_OPTS, then
@@ -32,6 +32,7 @@
 #include <unistd.h>
 
 #define DATA_SUB(s) arca_data_path("retro" s)   /* the user's retro data (common/arca_user.h): a call, so no static initialiser or literal join */
+#define SHARED_SYSDIR "/opt/arca/retro/system"   /* shipped/shared libretro system dir (root-owned parent, group-writable dir) */
 
 struct sysinfo_ { const char *name, *version, *exts; bool need_fullpath, block_extract; };
 struct geom { unsigned bw, bh, mw, mh; float aspect; };
@@ -49,7 +50,7 @@ double now_s(void)
 }
 
 static int pixfmt = PF_0RGB1555, loglevel = 2;
-static const char *sysdir, *savedir;   /* set in main: ~/data/retro/system and /saves unless RETRO_SYS / RETRO_SAVES */
+static const char *sysdir, *savedir;   /* set in main: the shared /opt/arca/retro/system (BIOS), else ~/data/retro/system; saves in ~/data/retro/saves; RETRO_SYS / RETRO_SAVES override */
 static char corename[64];
 static struct ftcb_ ftcb;
 static void (*abs_cb)(bool, unsigned, bool);   /* core's audio-buffer-status callback (env 62): lets "auto" frameskip skip only when audio runs low */
@@ -322,6 +323,7 @@ int main(int argc, char **argv)
     static char sys_buf[256], save_buf[256];   /* the helper's buffers rotate; these two are kept for the run */
     snprintf(sys_buf, sizeof sys_buf, "%s", DATA_SUB("/system"));
     snprintf(save_buf, sizeof save_buf, "%s", DATA_SUB("/saves"));
+    if (access(SHARED_SYSDIR, F_OK) == 0) snprintf(sys_buf, sizeof sys_buf, "%s", SHARED_SYSDIR);   /* BIOS and core config: one copy for every user */
     sysdir = sys_buf; savedir = save_buf;
     if (getenv("RETRO_SYS")) sysdir = getenv("RETRO_SYS");
     if (getenv("RETRO_SAVES")) savedir = getenv("RETRO_SAVES");
