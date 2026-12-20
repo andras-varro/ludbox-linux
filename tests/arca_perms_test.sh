@@ -92,14 +92,14 @@ control "C control: a decoy that ignores the missing user acts" test ! -s "$CD/c
 D="$TMP/d"; mkfix "$D"
 rm "$D/r/opt/games/arca_priv" "$D/r/sys/class/leds/backlight/brightness"
 mkdir -p "$D/r/elsewhere"; : > "$D/r/elsewhere/x"
-ln -s ../elsewhere/x "$D/r/opt/games/arca_priv"; ln -s ../../../../../elsewhere/x "$D/r/sys/class/leds/backlight/brightness"
+ln -s ../elsewhere/x "$D/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$D/r/sys/class/leds/backlight/brightness"
 mkdir -p "$D/r/var/log"; ln -s ../../elsewhere "$D/r/var/log/arca"
 run "$D" "$PERMS"
 d_links() { ! grep -q 'arca_priv\|leds/backlight\|var/log/arca' "$D/calls" && [ "$(stat -c %a "$D/r/elsewhere/x")" = 644 ] && [ "$(stat -c %a "$D/r/elsewhere")" = 755 ]; }
 check "D links are not followed (no chown/chgrp/chmod through them)" d_links
 DF="$TMP/df"; mkfix "$DF"
 rm "$DF/r/opt/games/arca_priv" "$DF/r/sys/class/leds/backlight/brightness"; mkdir -p "$DF/r/elsewhere" "$DF/r/var/log"; : > "$DF/r/elsewhere/x"
-ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
+ln -s ../elsewhere/x "$DF/r/opt/games/arca_priv"; ln -s ../../../../elsewhere/x "$DF/r/sys/class/leds/backlight/brightness"; ln -s ../../elsewhere "$DF/r/var/log/arca"
 run "$DF" "$TMP/d-follow.sh"
 control "D control: a decoy that follows links reaches the targets" test "$(stat -c %a "$DF/r/elsewhere")" = 755 -a "$(stat -c %a "$DF/r/elsewhere/x")" = 644
 
