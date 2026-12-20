@@ -25,6 +25,7 @@
 #   files copied=<n> unchanged=<n> skipped=<n>   (export/import with a files=yes item, before exported/done)
 #   skipped <name|size|case|link> <path>      (after files: at most ten, a file not copied and why)
 #   board <id> skipped: made on <b>, this is <b2>   (import: a board=yes item whose archive is from another board; not restored)
+#   line skipped <path> locked    (a line= item whose shadow line has a locked or empty password: not saved, not written back)
 #   imported <id>
 #   system <id>                   (export-system-ids: one line per item with a system part)
 #   systemtar <file> <id>...      (import --system-out: a tar for the helper verb restore-system, at most nine ids per tar)
@@ -301,6 +302,16 @@ line_spec() {
   [ -n "$LPFX" ]
 }
 
+# line_locked <line>: succeeds when LPATH is a shadow file and the line's password field (the second) is empty,
+# `*` or starts with `!`. Restoring such a line over a root that has a password would lock root out, and every
+# admin verb needs that password, so a locked or empty line is neither saved nor written back.
+line_locked() {
+  [ "$LPATH" = etc/shadow ] || return 1
+  ll_p=$(printf '%s\n' "$1" | awk -F: '{ print $2 }')
+  case "$ll_p" in "" | '*' | '!'*) return 0 ;; esac
+  return 1
+}
+
 # line_stage <id>: writes tmp/ludbox-line-<id> under the root with the first line of LPATH that
 # starts with LPFX (nothing if there is none); the member the archive carries for a line= item.
 # The name is fixed (the archive member is) and /tmp is shared, so another account can plant a file or a link
@@ -314,7 +325,14 @@ line_stage() {
     rm -f "$ls_f" 2> /dev/null
     return 1
   fi
-  [ -s "$ls_f" ] && [ ! -L "$ls_f" ] && return 0
+  if [ -s "$ls_f" ] && [ ! -L "$ls_f" ]; then
+    if line_locked "$(head -n 1 "$ls_f")"; then
+      rm -f "$ls_f"
+      echo "line skipped $LPATH locked"
+      return 1
+    fi
+    return 0
+  fi
   rm -f "$ls_f"
   return 1
 }
@@ -324,6 +342,7 @@ line_stage() {
 line_restore() {
   lr_l=$(head -n 1 "$1")
   case "$lr_l" in "$LPFX"*) ;; *) return 0 ;; esac
+  if line_locked "$lr_l"; then echo "line skipped $LPATH locked"; return 0; fi
   lr_t="$ROOT/$LPATH"
   lr_n="$lr_t.new"
   if [ -f "$lr_t" ]; then cp -p "$lr_t" "$lr_n" || return 1; else : > "$lr_n" && chmod 600 "$lr_n" || return 1; fi
