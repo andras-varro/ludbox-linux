@@ -111,7 +111,7 @@ Enterprise configuration among it) to `/opt/arca/retro/system` (root-owned cores
 
 The ROMs of these three cores are compiled in from the pinned upstream clone, so a build needs no ROM file placed anywhere; a
 BIOS or firmware a core loads from disk (the FDS BIOS for NES, a real Kickstart or PlayStation BIOS) goes in
-`/opt/arca/retro/system (the picker never reads the user's own `system/` once the shared one exists)` on the unit. Whether a user-supplied ROM can replace the built-in one in these three cores is not checked. Content goes in `/opt/arca/retro/games/<system>/ or ~/data/retro/roms/<system>/` as for every system.
+`/opt/arca/retro/system` on the unit (the frontend reads the user's own `~/data/retro/system` only when no shared one exists). Whether a user-supplied ROM can replace the built-in one in these three cores is not checked. Content goes in `/opt/arca/retro/games/<system>/` or `~/data/retro/roms/<system>/` as for every system.
 
 ## 4. Display
 
