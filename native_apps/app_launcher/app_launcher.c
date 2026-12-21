@@ -1072,6 +1072,7 @@ static void run_lone_prompt(Launcher *l, const Profile *p) {
             text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 - 30, p->name, COLOR_WHITE, 3);
             text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 + 20, "TAP TO ENTER THE PIN", COLOR_WHITE, 2);
             fb_swap(&l->fb);
+            pointer_invalidate(&l->pointer);   /* the full frame lacks the arrow */
             prev_pressed = true;   /* the finger of the last tap must lift first */
         }
         touch_poll(&l->touch);
@@ -1079,8 +1080,11 @@ static void run_lone_prompt(Launcher *l, const Profile *p) {
         gamepad_poll(&l->gamepad, &l->input, ts.x, ts.y, ts.pressed);
         gamepad_tick(&l->gamepad, get_time_ms());
         const ButtonState *b = l->input.buttons;
+        /* A mouse click is a touch here too (pointer_update writes it into ts): a click asks for the PIN. */
+        pointer_update(&l->pointer, &l->input, ts.pressed, b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed, &ts);
         if ((ts.pressed && !prev_pressed) || b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) ask = true;
         prev_pressed = ts.pressed;
+        pointer_paint(&l->pointer, &l->fb);
         usleep(FRAME_DELAY_ACTIVE_US);
     }
 }

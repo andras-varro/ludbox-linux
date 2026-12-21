@@ -12,6 +12,7 @@
 #include "icon_grid.h"
 #include "lock_decide.h"
 #include "pin_gate.h"
+#include "pointer.h"
 #include "arca_user.h"
 #include "profile_pick.h"
 #include "app_manifest.h"
@@ -133,6 +134,7 @@ typedef struct {
     GamepadManager gm;
     InputState in;
     TouchState ts;
+    Pointer ptr;     /* the mouse: this screen is not the home, so it keeps its own arrow */
 } LockIo;
 
 static void lock_poll(LockIo *io) {
@@ -140,6 +142,22 @@ static void lock_poll(LockIo *io) {
     io->ts = touch_get_state(&io->touch);
     gamepad_poll(&io->gm, &io->in, io->ts.x, io->ts.y, io->ts.pressed);
     gamepad_tick(&io->gm, get_time_ms());
+}
+
+/* The mouse for one interactive frame: a click becomes this frame's touch (pointer.h), so the widgets below take it
+ * as a tap.  Called after lock_poll in the two loops that wait for an answer, not in lock_wait_lift. */
+static void lock_mouse(LockIo *io) {
+    const ButtonState *k = io->in.buttons;
+    bool nav = k[BTN_ID_UP].pressed || k[BTN_ID_DOWN].pressed || k[BTN_ID_LEFT].pressed ||
+               k[BTN_ID_RIGHT].pressed || k[BTN_ID_JUMP].pressed || k[BTN_ID_ACTION].pressed ||
+               k[BTN_ID_BACK].pressed || k[BTN_ID_PAUSE].pressed;
+    pointer_update(&io->ptr, &io->in, io->ts.pressed, nav, &io->ts);
+}
+
+/* Every frame here ends in a full fb_swap, which wipes the arrow from the panel: draw it again after it. */
+static void lock_arrow(LockIo *io) {
+    pointer_invalidate(&io->ptr);
+    pointer_paint(&io->ptr, io->fb);
 }
 
 static void lock_wait_lift(LockIo *io) {
@@ -168,10 +186,12 @@ static bool lock_confirm_switch(LockIo *io, const char *app) {
     while (ans == MODAL_ACTION_NONE && modal_dialog_is_active(&dlg)) {
         modal_dialog_draw(&dlg, io->fb);
         fb_swap(io->fb);
+        lock_arrow(io);
         lock_poll(io);
+        lock_mouse(io);
         ans = modal_dialog_input(&dlg, &io->in, 1);
         if (ans == MODAL_ACTION_NONE)
-            ans = modal_dialog_update(&dlg, io->ts.x, io->ts.y, io->ts.held, get_time_ms());
+            ans = modal_dialog_update(&dlg, io->ts.x, io->ts.y, io->ts.pressed || io->ts.held, get_time_ms());
         usleep(LOCK_FRAME_US);
     }
     /* The dialog acts on the press: the next screen (the parent gate) must not
@@ -200,6 +220,7 @@ void idle_lock_run(Framebuffer *fb, long long dark_ms) {
     io.fb = fb;
     touch_init(&io.touch, LOCK_TOUCH_DEV);   /* none: the pad and keyboard still work */
     touch_set_screen_size(&io.touch, (int)fb->width, (int)fb->height);
+    pointer_init(&io.ptr);   /* after touch_init: SCREEN_SAFE_* */
     gamepad_init(&io.gm);
 
     char app[64] = "";
@@ -252,8 +273,10 @@ void idle_lock_run(Framebuffer *fb, long long dark_ms) {
         } else {
             fb_swap(fb);   /* keeps blanking and the wake repaint going */
         }
+        lock_arrow(&io);
         usleep(LOCK_FRAME_US);
         lock_poll(&io);
+        lock_mouse(&io);
         const ButtonState *b = io.in.buttons;
         int act = -1;
         if (io.ts.pressed && down_on == -2) {
