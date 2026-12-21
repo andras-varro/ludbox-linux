@@ -12,7 +12,16 @@ typedef enum {
     KB_LAYOUT_ALPHANUM,     /* A-Z, 0-9, common symbols, space */
     KB_LAYOUT_FULL,         /* A-Z/a-z (shift toggle), 0-9, symbols */
     KB_LAYOUT_NUMERIC,      /* 0-9, dot, colon (for IP/port) */
+    KB_LAYOUT_PIN,          /* big digit keys 0-9, DEL, CLEAR, CANCEL, OK: a PIN of
+                             * KB_PIN_MIN..KB_PIN_MAX digits.  OK stays greyed until
+                             * the entry is that long, and the length is capped at
+                             * KB_PIN_MAX whatever max_len says.  Meant for
+                             * keyboard_enter_masked(). */
 } KeyboardLayout;
+
+/* A PIN is this many digits, at least and at most. */
+#define KB_PIN_MIN 4
+#define KB_PIN_MAX 8
 
 /* Result codes */
 #define KB_RESULT_OK        0

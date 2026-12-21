@@ -47,6 +47,8 @@
 #include "common/app_manifest.h"
 #include "common/grid_menu.h"
 #include "common/profile_pick.h"
+#include "common/pin_gate.h"
+#include "control_panel/profiles_logic.h"
 #include "common/cpu_hold.h"
 #include "common/arca_priv_path.h"
 #include "priv_argv.h"
@@ -311,6 +313,12 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
  * without restarting the launcher.  The bar holds l->title, a copy that only
  * this function writes. */
 static void refresh_title(Launcher *l) {
+    /* A rename in the Control Panel happened in another process: take the registry again (a failed read keeps the
+     * old one) so the name below is the current one. */
+    if (!folder_title && g_reg_ok) {
+        ProfileRegistry fresh;
+        if (profiles_load(&fresh) == 0) g_reg = fresh;
+    }
     snprintf(l->title, sizeof(l->title), "%s",
              folder_title ? folder_title : customization_launcher_title());
     /* With two or more profiles the active one's name sits beside the title. */
@@ -1005,11 +1013,55 @@ static void activate_profile(const char *id) {
     setenv("ARCA_PROFILE", id, 1);
 }
 
-/* The gate for leaving the current profile: true to go on.  Phases that add a restricted profile or a PIN check it
- * here, before anything is removed. */
+/* The gate for leaving the current profile: true to go on.  A restricted profile may not hand the device to someone
+ * else on its own: the parent decides (profiles_resolve_auth: the parent PIN when one is set, else the admin password,
+ * as a restricted profile exists by definition).  A normal profile leaves freely. */
 static bool profile_switch_allowed(Launcher *l) {
-    (void)l;
-    return true;
+    const Profile *ap = g_reg_ok ? profiles_find(&g_reg, arca_profile_id()) : NULL;
+    if (!ap || ap->kind != PROFILE_RESTRICTED) return true;
+    char pin[PROFILE_PIN_MAX];
+    ProfAuth need = profiles_resolve_auth(PROF_AUTH_PARENT, profiles_parent_pin_get(pin, sizeof pin) == 0, true);
+    if (need == PROF_AUTH_NONE) return true;
+    if (need == PROF_AUTH_ROOT) return pin_gate_admin_check(&l->fb, &l->touch, &l->gamepad);
+    return pin_gate_ask(&l->fb, &l->touch, &l->gamepad, "PARENT PIN", PIN_WHO_PARENT, NULL) == PIN_GATE_OK;
+}
+
+/* The profile's own PIN, asked before it is activated: true when it has none or the PIN (or the admin password) was
+ * accepted.  Cancel, a locked PIN and a failure all refuse: nothing activates without it. */
+static bool profile_pin_passed(Launcher *l, const Profile *p) {
+    ProfileConf c;
+    if (profiles_conf_load(p->id, &c) != 0 || !c.pin[0]) return true;
+    return pin_gate_ask(&l->fb, &l->touch, &l->gamepad, p->name, PIN_WHO_PROFILE, p->id) == PIN_GATE_OK;
+}
+
+/* A lone profile with a PIN: the picker has nothing to choose, so ask for the PIN on a plain screen, again after a
+ * cancel or a lock, until it is right.  Activates and re-execs on success; returns only when asked to quit. */
+static void run_lone_prompt(Launcher *l, const Profile *p) {
+    bool prev_pressed = true;
+    bool ask = true;
+    while (!quit_flag) {
+        if (ask) {
+            ask = false;
+            if (profile_pin_passed(l, p)) {
+                LOG_INFO(&l->logger, "Profile unlocked: %s", p->id);
+                activate_profile(p->id);
+                reexec_launcher(l);
+            }
+            fb_clear(&l->fb, BG_COLOR);
+            text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 - 30, p->name, COLOR_WHITE, 3);
+            text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 + 20, "TAP TO ENTER THE PIN", COLOR_WHITE, 2);
+            fb_swap(&l->fb);
+            prev_pressed = true;   /* the finger of the last tap must lift first */
+        }
+        touch_poll(&l->touch);
+        TouchState ts = touch_get_state(&l->touch);
+        gamepad_poll(&l->gamepad, &l->input, ts.x, ts.y, ts.pressed);
+        gamepad_tick(&l->gamepad, get_time_ms());
+        const ButtonState *b = l->input.buttons;
+        if ((ts.pressed && !prev_pressed) || b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) ask = true;
+        prev_pressed = ts.pressed;
+        usleep(FRAME_DELAY_ACTIVE_US);
+    }
 }
 
 static void switch_profile(Launcher *l) {
@@ -1083,6 +1135,11 @@ static int run_picker(Launcher *l) {
         }
         if (pf.sel != old.sel || pf.shown != old.shown) redraw = true;
 
+        if (chosen >= 0 && !profile_pin_passed(l, &g_reg.p[chosen])) {
+            chosen = -1;            /* cancelled, locked or failed: back to the picker, nothing activates */
+            prev_pressed = true;    /* the finger of the PIN screen's last tap must lift first */
+            redraw = true;
+        }
         if (chosen >= 0) {
             LOG_INFO(&l->logger, "Profile chosen: %s", g_reg.p[chosen].id);
             for (int i = 0; i < count; i++) free(icons[i]);
@@ -1428,6 +1485,7 @@ int main(int argc, char *argv[]) {
     /* Profiles (the home only; a folder inherits the home's choice through the environment).  With one profile it is
      * activated without a screen; with two or more and no valid active one the picker runs once the screen is up. */
     bool want_picker = false;
+    const Profile *lone_ask = NULL;   /* the lone profile that has a PIN: asked for it before it is activated */
     if (!folder_title && profiles_load(&g_reg) == 0) {
         g_reg_ok = true;
         char rline[16] = "";
@@ -1435,6 +1493,13 @@ int main(int argc, char *argv[]) {
         if (rf) { if (!fgets(rline, sizeof rline, rf)) rline[0] = '\0'; fclose(rf); }
         const char *auto_id = NULL;
         ProfilePickMode pm = profile_pick_decide(&g_reg, getenv("ARCA_PROFILE"), rline, &auto_id);
+        if (pm == PROFILE_PICK_AUTO) {
+            ProfileConf lc;
+            if (profiles_conf_load(auto_id, &lc) == 0 && profile_pick_auto_asks(pm, lc.pin)) {
+                lone_ask = profiles_find(&g_reg, auto_id);   /* asked once the screen is up */
+                pm = PROFILE_PICK_NONE;
+            }
+        }
         if (pm == PROFILE_PICK_AUTO) {
             activate_profile(auto_id);
             reexec_launcher(NULL);
@@ -1505,6 +1570,7 @@ int main(int argc, char *argv[]) {
 
     power_dialog_setup(false);
     if (want_picker) run_picker(&launcher);   /* re-execs on a choice; returns only when asked to quit */
+    if (lone_ask && !quit_flag) run_lone_prompt(&launcher, lone_ask);
     if (!quit_flag) first_boot_check(&launcher, fb_dev, touch_dev);
 
     /* A rollback leaves one sentence for us: show it once, then delete it.  The

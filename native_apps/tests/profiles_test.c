@@ -313,6 +313,46 @@ static void test_files(void)
     CHECK(profiles_parent_pin_get(pin, sizeof pin) == 0 && eq(pin, "hashvalue"));
     CHECK(profiles_parent_pin_set("") == 0);
     CHECK(profiles_parent_pin_get(pin, sizeof pin) == 1);
+
+    /* set_pin keeps idle_min, replaces the hash, and resets the lockout pair. */
+    CHECK(profiles_conf_load("p2", &c) == 0);
+    c.pin_fails = 3; c.pin_locked_until = 5000;
+    CHECK(profiles_conf_save("p2", &c) == 0);
+    CHECK(profiles_conf_load("p2", &d) == 0 && d.pin_fails == 3 && d.pin_locked_until == 5000 && d.idle_min == 15);
+    CHECK(profiles_set_pin("p2", "$6$new$hash") == 0);
+    CHECK(profiles_conf_load("p2", &d) == 0 && eq(d.pin, "$6$new$hash") && d.idle_min == 15 &&
+          d.pin_fails == 0 && d.pin_locked_until == 0);
+    CHECK(profiles_set_pin("p2", "") == 0);
+    CHECK(profiles_conf_load("p2", &d) == 0 && !d.pin[0] && d.idle_min == 15);
+    CHECK(profiles_set_pin("p9", "x") != 0 && profiles_set_pin("../x", "x") != 0);
+    CHECK(profiles_set_pin("p2", "bad\nvalue") == PROFILES_E_BAD_VALUE);
+
+    /* the parent PIN's lock file: set and clear both reset it. */
+    int pf; long pu;
+    CHECK(profiles_parent_lock_load(&pf, &pu) == 0 && pf == 0 && pu == 0);
+    CHECK(profiles_parent_lock_save(2, 700) == 0);
+    CHECK(profiles_parent_lock_load(&pf, &pu) == 0 && pf == 2 && pu == 700);
+    CHECK(profiles_parent_pin_set("hashvalue") == 0);
+    CHECK(profiles_parent_lock_load(&pf, &pu) == 0 && pf == 0 && pu == 0 && gone("profiles/parent.lock"));
+    CHECK(profiles_parent_lock_save(4, 0) == 0);
+    CHECK(profiles_parent_pin_set("") == 0);
+    CHECK(profiles_parent_lock_load(&pf, &pu) == 0 && pf == 0 && pu == 0);
+}
+
+static void test_avatar(void)
+{
+    ProfileRegistry r;
+    memset(&r, 0, sizeof r);
+    CHECK(profiles_lowest_free_avatar(&r) == 1);
+    r.count = 2; r.p[0].avatar = 1; r.p[1].avatar = 2;
+    CHECK(profiles_lowest_free_avatar(&r) == 3);
+    r.p[0].avatar = 1; r.p[1].avatar = 3;
+    CHECK(profiles_lowest_free_avatar(&r) == 2);
+    r.count = 1; r.p[0].avatar = 2;
+    CHECK(profiles_lowest_free_avatar(&r) == 1);
+    r.count = 12;
+    for (int i = 0; i < 12; i++) r.p[i].avatar = 12 - i;
+    CHECK(profiles_lowest_free_avatar(&r) == 1 + 12 % 12);
 }
 
 int main(void)
@@ -327,6 +367,7 @@ int main(void)
     test_delete();
     test_cap();
     test_files();
+    test_avatar();
     printf(fails ? "profiles_test: %d FAILED\n" : "profiles_test: all passed\n", fails);
     return fails ? 1 : 0;
 }

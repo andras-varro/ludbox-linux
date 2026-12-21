@@ -4,7 +4,8 @@
  * The decision: with fewer than two profiles there is nothing to choose.  With a registry, the active profile is
  * $ARCA_PROFILE, else the first line of the tmpfs runtime file (arca_user.h's rule, arca_profile_pick); if that id
  * is in the registry the launcher goes straight to its home, otherwise it asks.  Exactly one profile is activated
- * without a screen, because its data lives under profiles/<id>/ and the account paths no longer hold it. */
+ * without a screen (unless it has a PIN, profile_pick_auto_asks), because its data lives under profiles/<id>/ and the
+ * account paths no longer hold it. */
 #ifndef ARCA_PROFILE_PICK_H
 #define ARCA_PROFILE_PICK_H
 #include <stdio.h>
@@ -39,26 +40,20 @@ static inline ProfilePickMode profile_pick_decide(const ProfileRegistry *reg, co
     return PROFILE_PICK_SHOW;
 }
 
+
+/* A lone profile that has a PIN is not activated silently: the launcher asks for the PIN first.  pin is the profile's
+ * stored hash (ProfileConf.pin), NULL or empty for none.  1 = ask, 0 = go on as the mode says. */
+static inline int profile_pick_auto_asks(ProfilePickMode mode, const char *pin)
+{
+    return mode == PROFILE_PICK_AUTO && pin && pin[0];
+}
+
 /* The power dialog offers SWITCH PROFILE only when there is someone to switch to. */
 static inline int profile_pick_switch_offered(const ProfileRegistry *reg) { return reg && reg->count >= 2; }
 
-/* Focus: sel = tile, shown = ring drawn.  The first key only reveals the ring.  dir: 0 up, 1 down, 2 left, 3 right.
- * Left/Right step through reading order and wrap; Up/Down move a row and stop at an edge or an empty slot. */
+/* Focus: sel = tile, shown = ring drawn (the launcher moves it; the first key only reveals the ring). */
 typedef struct { int sel; int shown; } ProfilePickFocus;
 
-static inline void profile_pick_step(ProfilePickFocus *f, int count, int dir)
-{
-    if (count < 1) return;
-    if (!f->shown) { f->shown = 1; if (f->sel < 0 || f->sel >= count) f->sel = 0; return; }
-    int s = f->sel;
-    switch (dir) {
-    case 0: if (s - PROFILE_PICK_COLS >= 0) s -= PROFILE_PICK_COLS; break;
-    case 1: if (s + PROFILE_PICK_COLS < count) s += PROFILE_PICK_COLS; break;
-    case 2: s = (s + count - 1) % count; break;
-    case 3: s = (s + 1) % count; break;
-    }
-    f->sel = s;
-}
 
 /* The tile Enter acts on: -1 while the ring is hidden (the first Enter, like the home grid, only shows it). */
 static inline int profile_pick_enter(const ProfilePickFocus *f, int count)

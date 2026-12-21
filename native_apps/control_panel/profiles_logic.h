@@ -3,13 +3,33 @@
 #ifndef PROFILES_LOGIC_H
 #define PROFILES_LOGIC_H
 #include <stdbool.h>
+#include <stddef.h>
+#include "../common/profiles.h"
 
 typedef enum { PROF_EDIT_NAME, PROF_EDIT_AVATAR, PROF_EDIT_KIND } ProfEdit;
-typedef enum { PROF_AUTH_NONE, PROF_AUTH_PARENT, PROF_AUTH_ROOT } ProfAuth;
+/* PROF_AUTH_PARENT is the unresolved "the parent must agree" (profiles_edit_auth); profiles_resolve_auth turns it into
+ * what is actually asked.  PROF_AUTH_PARENT_PIN: the parent PIN prompt (the admin password is accepted too, as the
+ * way back when the PIN is forgotten).  PROF_AUTH_PROFILE_PIN: the acting profile's own PIN prompt (admin password
+ * also accepted).  PROF_AUTH_ROOT: the admin password only. */
+typedef enum { PROF_AUTH_NONE, PROF_AUTH_PARENT, PROF_AUTH_ROOT, PROF_AUTH_PARENT_PIN, PROF_AUTH_PROFILE_PIN } ProfAuth;
 
 /* Who must authorize an edit.  A person may change their own name and avatar freely; the kind, and the name or
  * avatar of someone else, need the parent. */
 ProfAuth profiles_edit_auth(ProfEdit what, bool target_is_own);
+
+/* Resolves PROF_AUTH_PARENT: PROF_AUTH_PARENT_PIN when a parent PIN is set, else PROF_AUTH_ROOT when a restricted
+ * profile exists (someone needs protecting from), else PROF_AUTH_NONE.  Every other value passes through. */
+ProfAuth profiles_resolve_auth(ProfAuth need, bool parent_pin_set, bool restricted_exists);
+/* The same decision for "the parent agrees", spelled out.  root_set does not change it: with no admin password a
+ * root prompt cannot succeed and the page says so, which keeps the gate closed rather than open. */
+ProfAuth profiles_parent_auth(bool parent_pin_set, bool root_set, bool restricted_exists);
+
+/* Setting the parent PIN the first time needs the admin password; changing an existing one the old PIN (or admin);
+ * removing it, or resetting a forgotten one, the admin password. */
+ProfAuth profiles_parent_pin_change_auth(bool parent_pin_set);
+ProfAuth profiles_parent_pin_reset_auth(void);
+/* A profile's own PIN: the first one is free to set, changing or clearing an existing one asks the current PIN. */
+ProfAuth profiles_own_pin_auth(bool own_pin_set);
 
 /* Adding and deleting always need the admin (root) password. */
 ProfAuth profiles_add_auth(void);
@@ -26,4 +46,19 @@ int profiles_add_check(int count);
 /* The root password gate: true when ADD and DELETE are offered, i.e. a root password exists.  Admin mode and the
  * undecided first boot are NOT a bypass. */
 bool profiles_admin_ops_enabled(bool root_set);
+
+
+/* Who must authorize setting, changing or clearing a profile's PIN.  One's own: free while none is set, else the
+ * current PIN.  Another person's (a reset by the parent): the parent. */
+ProfAuth profiles_pin_edit_auth(bool target_is_own, bool target_pin_set);
+
+/* The picker lets anyone choose any profile that has no PIN, so once a restricted profile exists every NORMAL
+ * profile without a PIN is a way round the restriction.  Fills idx[] (at most max) with the registry indices of
+ * those profiles and returns how many; 0 when no profile is restricted or every normal one has a PIN.
+ * has_pin[i] says whether reg->p[i] has a PIN. */
+int profiles_unprotected(const ProfileRegistry *reg, const bool *has_pin, int *idx, int max);
+
+/* The warning line for those profiles: "NO PIN: ANNA, BEN" and, when it does not
+ * fit max_chars, as many names as fit then " +N MORE" (the first name is cut if even it does not fit).  An empty string when n is 0. */
+void profiles_unprotected_text(const ProfileRegistry *reg, const int *idx, int n, int max_chars, char *out, size_t cap);
 #endif

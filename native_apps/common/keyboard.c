@@ -105,7 +105,26 @@ static const char *numeric_keys[] = {
     NULL
 };
 
+/* KB_LAYOUT_PIN: 5 cols × 2 rows of big digit keys */
+static const char *pin_keys[] = {
+    "12345",
+    "67890",
+    NULL
+};
+
 /* ── Helpers ─────────────────────────────────────────────────────────────── */
+
+/* Is OK allowed with `len` characters entered?  Only the PIN layout restricts
+ * it: KB_PIN_MIN..KB_PIN_MAX digits. */
+static bool kb_ok_allowed(KeyboardLayout layout, int len) {
+    if (layout != KB_LAYOUT_PIN) return true;
+    return len >= KB_PIN_MIN && len <= KB_PIN_MAX;
+}
+
+/* The entry length limit: the caller's, and for a PIN never past KB_PIN_MAX. */
+static int kb_max_len(KeyboardLayout layout, int max_len) {
+    return (layout == KB_LAYOUT_PIN && max_len > KB_PIN_MAX) ? KB_PIN_MAX : max_len;
+}
 
 /* The letter order, kept for the life of the process so a reopened keyboard
  * keeps the player's choice.  QWERTY is the default. */
@@ -126,6 +145,7 @@ static const char **kb_letter_keys(KeyboardLayout layout, bool qwerty, bool shif
     case KB_LAYOUT_FULL:
         if (shifted) return qwerty ? full_upper_qwerty_keys : full_upper_abc_keys;
         return qwerty ? full_lower_qwerty_keys : full_lower_abc_keys;
+    case KB_LAYOUT_PIN:      return pin_keys;
     case KB_LAYOUT_NUMERIC:  break;
     }
     return numeric_keys;
@@ -224,6 +244,8 @@ static char kb_typed_char(KeyboardLayout layout, const GamepadKeyEv *k) {
     if (o.kind != TK_CHAR || o.ch < 0x20 || o.ch > 0x7e) return 0;
     char c = (char)o.ch;
     switch (layout) {
+    case KB_LAYOUT_PIN:
+        return (c >= '0' && c <= '9') ? c : 0;
     case KB_LAYOUT_NUMERIC:
         return (c >= '0' && c <= '9') || c == '.' || c == ':' ? c : 0;
     case KB_LAYOUT_ALPHA:
@@ -271,6 +293,9 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                   bool mask) {
 
     /* ── Select key layout ───────────────────────────────────────────── */
+    max_len = kb_max_len(layout, max_len);
+    bool         pin       = (layout == KB_LAYOUT_PIN);
+    bool         hint_hot  = false;         /* PIN: OK was pressed while too short */
     bool         shifted   = true;          /* FULL starts upper */
     bool         symbols   = false;         /* FULL: showing the symbols page */
     bool         is_alpha  = (layout == KB_LAYOUT_ALPHA);   /* ALPHA _ → space mapping */
@@ -291,7 +316,8 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
     int safe_w = SCREEN_SAFE_WIDTH;
 
     int btn_w  = safe_w / cols;
-    int btn_h  = 52;
+    int btn_h  = pin ? 64 : 52;                /* the PIN keys are big */
+    int key_scale = pin ? 3 : 2;
     int kb_y   = 120;                          /* top of key grid */
     int action_y = kb_y + rows * btn_h + 10;   /* action button row */
 
@@ -317,7 +343,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                              btn_w - 3, btn_h - 3,
                              label,
                              RGB(30, 30, 70), COLOR_WHITE, RGB(80, 80, 200),
-                             2);
+                             key_scale);
         }
     }
 
@@ -325,7 +351,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
     bool has_shift = (layout == KB_LAYOUT_FULL);
     bool has_space = (layout == KB_LAYOUT_FULL);   /* the others keep a space on a key */
     bool has_sym   = (layout == KB_LAYOUT_FULL);
-    bool has_order = (layout != KB_LAYOUT_NUMERIC);   /* every letter layout */
+    bool has_order = (layout != KB_LAYOUT_NUMERIC && !pin);   /* every letter layout */
     int n_action = 4 + (has_shift ? 1 : 0) + (has_sym ? 1 : 0) + (has_order ? 1 : 0) + (has_space ? 1 : 0);   /* DEL CLEAR [SHIFT] [#+=] [ABC/QWE] [SPACE] CANCEL OK */
     int aw = safe_w / n_action;
 
@@ -467,6 +493,14 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                 fb_draw_text(fb, safe_l, kb_y - 18, "TAP _ FOR SPACE",
                              RGB(80, 80, 80), 1);
             }
+            /* PIN: the length rule, lit once OK was pressed too early */
+            if (pin) {
+                char hint[32];
+                snprintf(hint, sizeof(hint), "%d TO %d DIGITS", KB_PIN_MIN, KB_PIN_MAX);
+                int hw = text_measure_width(hint, 1);
+                fb_draw_text(fb, box_x + (box_w - hw) / 2, 108, hint,
+                             (hint_hot && !kb_ok_allowed(layout, cursor)) ? COLOR_YELLOW : RGB(120, 120, 120), 1);
+            }
 
             /* Key grid */
             for (int r = 0; r < rows; r++) {
@@ -499,6 +533,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             if (has_space)
                 button_draw(fb, &btn_space);
             button_draw(fb, &btn_cancel);
+            btn_ok.disabled = !kb_ok_allowed(layout, cursor);   /* greyed; cleared again before the hit-test */
             button_draw(fb, &btn_ok);
             if (mask) {
                 strncpy(btn_eye.text, reveal ? "HIDE" : "SHOW", sizeof(btn_eye.text) - 1);
@@ -551,6 +586,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
         /* What was pressed this frame, by finger or by key: a letter cell
          * (pick_r, pick_c) or an action id (pick_a). */
         int pick_r = -1, pick_c = -1, pick_a = -1;
+        btn_ok.disabled = false;   /* a greyed OK still takes the tap, to light the hint */
 
         if (state.pressed && (now - last_press) > 180) {
             /* A real touch hides the focus frame; the next key shows it. */
@@ -664,6 +700,8 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             }
         } else if (pick_a == KA_CANCEL) {
             return KB_RESULT_CANCEL;   /* buf unchanged */
+        } else if (pick_a == KA_OK && !kb_ok_allowed(layout, cursor)) {
+            if (!hint_hot) { hint_hot = true; dirty = true; }   /* too short: show the rule */
         } else if (pick_a == KA_OK) {
             /* Trim trailing spaces -- but not from FULL, whose SPACE key is typed on
              * purpose (a password may end in one). */

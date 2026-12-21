@@ -19,6 +19,8 @@
 #include "../common/keyboard.h"
 #include "../common/list_view.h"
 #include "../common/ppm.h"
+#include "../common/pin_gate.h"
+#include "../common/pin_hash.h"
 #include "../common/priv_client.h"
 #include "../common/priv_ui.h"
 #include "../common/profiles.h"
@@ -32,14 +34,16 @@
 #define BTN_GAP    8
 #define ROW_H      40
 #define ROW_ICON   32
+#define WARN_H     28
+#define NBTN       9
 #define AVATARS    12
 #define AV_COLS    4
 #define ICON_SRC   96
 #define ICON_PATH  "/opt/arca/icons/profile_%02d.ppm"
 
-typedef enum { AUTH_ROOT, AUTH_PARENT } AuthScope;
 typedef enum { V_LIST, V_AVATAR } View;
-typedef enum { ACT_NONE, ACT_ADD, ACT_RENAME, ACT_KIND, ACT_DELETE, ACT_AVATAR } Action;
+typedef enum { ACT_NONE, ACT_ADD, ACT_RENAME, ACT_KIND, ACT_DELETE, ACT_AVATAR, ACT_PIN, ACT_PIN_CLEAR, ACT_PARENT_PIN,
+               ACT_PARENT_RESET } Action;
 
 static ProfileRegistry reg;
 static int have_reg;                   /* profiles_load() == 0 */
@@ -54,8 +58,13 @@ static uint32_t *icons[AVATARS + 1];   /* [1..12], ICON_SRC square ARGB, NULL wh
 
 static Button rows[PROFILES_MAX];
 static Button rename_btn, avatar_btn, kind_btn, delete_btn, add_btn;
+static Button pin_btn, pinclr_btn, ppin_btn, pprst_btn, warn_btn;
 static Button av_btn[AVATARS], av_cancel;
-static int sec_y, msg_y, list_y, list_bottom, rows_vis, cols, col_w;
+static int sec_y, msg_y, list_y, list_bottom, rows_vis, cols, col_w, warn_y;
+static bool pin_set[PROFILES_MAX];     /* reg.p[i] has a PIN */
+static bool parent_pin_set;
+static int warn_idx[PROFILES_MAX], warn_n;   /* normal profiles without a PIN while a restricted one exists */
+static bool notice_warn;               /* a profile was just made restricted: input() posts the warning next frame */
 
 static void wipe(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
 
@@ -70,6 +79,14 @@ static void refresh_reg(void) {
     have_reg = profiles_load(&reg) == 0;
     if (!have_reg) reg.count = 0;
     if (sel >= reg.count) sel = reg.count - 1;
+    char hash[PROFILE_PIN_MAX];
+    parent_pin_set = profiles_parent_pin_get(hash, sizeof hash) == 0;
+    wipe(hash, sizeof hash);
+    for (int i = 0; i < PROFILES_MAX; i++) {
+        ProfileConf c;
+        pin_set[i] = i < reg.count && profiles_conf_load(reg.p[i].id, &c) == 0 && c.pin[0] != 0;
+    }
+    warn_n = profiles_unprotected(&reg, pin_set, warn_idx, PROFILES_MAX);
 }
 
 static const Profile *selected(void) { return (have_reg && sel >= 0 && sel < reg.count) ? &reg.p[sel] : NULL; }
@@ -103,22 +120,32 @@ static void build_buttons(void) {
     }
     int per_row = CONTENT_WIDTH >= 600 ? 5 : 3;
     int bw = (CONTENT_WIDTH - 10 - (per_row - 1) * BTN_GAP) / per_row;
-    int nrows = (5 + per_row - 1) / per_row;
+    int nrows = (NBTN + per_row - 1) / per_row;
     int y0 = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP);
-    Button *b[5] = { &rename_btn, &avatar_btn, &kind_btn, &delete_btn, &add_btn };
-    const char *t[5] = { "RENAME", "AVATAR", "KIND", "DELETE", "ADD PROFILE" };
-    char kt[24];
-    if (p) snprintf(kt, sizeof kt, "%s", p->kind == PROFILE_RESTRICTED ? "SET NORMAL" : "SET LIMITED");
-    else snprintf(kt, sizeof kt, "KIND");
-    t[2] = kt;
-    uint32_t col[5] = { RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(160, 40, 40), RGB(0, 120, 60) };
-    for (int i = 0; i < 5; i++)
+    Button *b[NBTN] = { &rename_btn, &avatar_btn, &kind_btn, &pin_btn, &pinclr_btn, &ppin_btn, &pprst_btn, &delete_btn, &add_btn };
+    const char *t[NBTN] = { "RENAME", "AVATAR", "KIND", "SET PIN", "CLEAR PIN", "SET PARENT PIN", "RESET PARENT PIN", "DELETE",
+                            "ADD PROFILE" };
+    if (p) t[2] = p->kind == PROFILE_RESTRICTED ? "SET NORMAL" : "SET RESTRICTED";
+    if (p && sel >= 0 && pin_set[sel]) t[3] = "CHANGE PIN";
+    if (parent_pin_set) t[5] = "CHANGE PARENT PIN";
+    uint32_t col[NBTN] = { RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160),
+                           RGB(0, 90, 160), RGB(0, 90, 160), RGB(160, 40, 40), RGB(0, 120, 60) };
+    for (int i = 0; i < NBTN; i++) {
+        /* scale 2 when the label fits the button, else 1 (the long ones: SET RESTRICTED, CHANGE PARENT PIN) */
+        int scale = (int)strlen(t[i]) * 6 * 2 <= bw - 8 ? 2 : 1;
         button_init_full(b[i], CONTENT_LEFT + 5 + (i % per_row) * (bw + BTN_GAP), y0 + (i / per_row) * (BTN_H + BTN_GAP),
-                         bw, BTN_H, t[i], col[i], COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+                         bw, BTN_H, t[i], col[i], COLOR_WHITE, BTN_COLOR_HIGHLIGHT, scale);
+    }
     bool ops = st.valid && profiles_admin_ops_enabled(st.root_set);
-    rename_btn.disabled = avatar_btn.disabled = kind_btn.disabled = !p;
+    rename_btn.disabled = avatar_btn.disabled = kind_btn.disabled = pin_btn.disabled = !p;
+    pinclr_btn.disabled = !p || !pin_set[sel];
+    ppin_btn.disabled = !have_reg;
+    pprst_btn.disabled = !parent_pin_set;
     delete_btn.disabled = !p || !ops;
     add_btn.disabled = !ops;
+    button_init_full(&warn_btn, CONTENT_LEFT + 5, warn_y, CONTENT_WIDTH - 10, WARN_H - 2, "", RGB(70, 45, 10), COLOR_WHITE,
+                     BTN_COLOR_HIGHLIGHT, 1);
+    warn_btn.disabled = warn_n == 0;
 
     int cell = 72, gap = 8;
     int gx = CONTENT_LEFT + (CONTENT_WIDTH - (AV_COLS * cell + (AV_COLS - 1) * gap)) / 2;
@@ -136,8 +163,9 @@ static void profiles_layout(void) {
     msg_y = sec_y + 28;
     list_y = msg_y + 26;
     int per_row = CONTENT_WIDTH >= 600 ? 5 : 3;
-    int nrows = (5 + per_row - 1) / per_row;
-    list_bottom = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP) - BTN_GAP;
+    int nrows = (NBTN + per_row - 1) / per_row;
+    warn_y = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP) - BTN_GAP - WARN_H + 2;
+    list_bottom = warn_y;
     rows_vis = (list_bottom - list_y) / ROW_H;
     if (rows_vis < 1) rows_vis = 1;
     cols = (PROFILES_MAX + rows_vis - 1) / rows_vis;
@@ -196,6 +224,18 @@ static void profiles_draw(Framebuffer *fb) {
     button_draw(fb, &kind_btn);
     button_draw(fb, &delete_btn);
     button_draw(fb, &add_btn);
+    button_draw(fb, &pin_btn);
+    button_draw(fb, &pinclr_btn);
+    button_draw(fb, &ppin_btn);
+    button_draw(fb, &pprst_btn);
+    if (warn_n > 0) {
+        /* a restricted profile exists and these normal ones have no PIN: anyone can pick them at the picker */
+        char wt[96];
+        button_draw(fb, &warn_btn);
+        profiles_unprotected_text(&reg, warn_idx, warn_n, (warn_btn.width - 16 - 14 * 6) / 6, wt, sizeof wt);
+        fb_draw_text(fb, warn_btn.x + 8, warn_btn.y + (warn_btn.height - 7) / 2, wt, COLOR_ORANGE, 1);
+        fb_draw_text(fb, warn_btn.x + warn_btn.width - 8 - 14 * 6, warn_btn.y + (warn_btn.height - 7) / 2, "TAP: SET A PIN", COLOR_WHITE, 1);
+    }
 }
 
 /* --- dialog callbacks: they only queue, the blocking work runs in run_fullscreen --- */
@@ -226,6 +266,16 @@ static CpPageResult press_delete(const Profile *p) {
 static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     (void)cfg;
     if (queued_fs) { queued_fs = false; return CP_PAGE_FULLSCREEN; }
+    if (notice_warn) {
+        notice_warn = false;
+        if (warn_n > 0) {
+            char names[96], msg[192];
+            profiles_unprotected_text(&reg, warn_idx, warn_n, 55, names, sizeof names);
+            snprintf(msg, sizeof msg, "THESE PROFILES HAVE NO PIN, SO ANYONE CAN PICK THEM AT THE PICKER. %s", names);
+            cp_notice("SET PINS", msg);
+            return CP_PAGE_IDLE;
+        }
+    }
     if (view == V_AVATAR) {
         for (int i = 0; i < AVATARS; i++)
             if (button_update(&av_btn[i], tx, ty, touching, now)) { queued = ACT_AVATAR; queued_avatar = i + 1; return CP_PAGE_FULLSCREEN; }
@@ -240,6 +290,15 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
     if (button_update(&rename_btn, tx, ty, touching, now) && p) { queued = ACT_RENAME; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&avatar_btn, tx, ty, touching, now) && p) { view = V_AVATAR; act = CP_PAGE_REDRAW; }
     if (button_update(&kind_btn, tx, ty, touching, now) && p) { queued = ACT_KIND; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&pin_btn, tx, ty, touching, now) && p) { queued = ACT_PIN; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&pinclr_btn, tx, ty, touching, now) && p) { queued = ACT_PIN_CLEAR; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&ppin_btn, tx, ty, touching, now)) { queued = ACT_PARENT_PIN; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&pprst_btn, tx, ty, touching, now)) { queued = ACT_PARENT_RESET; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&warn_btn, tx, ty, touching, now) && warn_n > 0) {
+        sel = warn_idx[0];   /* the first named profile: SET PIN acts on the selection */
+        queued = ACT_PIN;
+        act = CP_PAGE_FULLSCREEN;
+    }
     if (button_update(&delete_btn, tx, ty, touching, now) && p) act = press_delete(p) == CP_PAGE_IDLE ? act : CP_PAGE_REDRAW;
     if (button_update(&add_btn, tx, ty, touching, now)) {
         CpPageResult r = press_add();
@@ -248,26 +307,22 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
     return act;
 }
 
-/* The one authorization gate.  AUTH_ROOT: the root password, checked by the helper's auth-check (which asks for it
- * even in admin mode).  AUTH_PARENT: today the same root password check, because the parent PIN does not exist
- * yet. */
-static bool profiles_authorize(Framebuffer *fb, TouchInput *touch, AuthScope scope) {
-    char pw[PW_MAX + 2] = "", buf[PW_MAX + 4], out[64];
-    const char *const av[] = { "auth-check", NULL };
-    bool ok = false;
-    if (scope == AUTH_PARENT) {
-        /* SEAM: when the parent PIN exists, check it here (profiles_parent_pin_get) and return, falling back to the
-         * root password only when no PIN is set. */
-    }
-    if (keyboard_enter_masked(fb, touch, cp_gamepad(), "ADMIN PASSWORD", pw, PW_MAX, KB_LAYOUT_FULL) == KB_RESULT_OK) {
-        snprintf(buf, sizeof buf, "%s\n", pw);
-        PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
-        if (s == PRIV_OK) ok = true;
-        else if (s == PRIV_AUTH || s == PRIV_BAD_PASSWORD) cp_status("WRONG PASSWORD", false);
-        else cp_status(priv_state_text(s), false);
-    }
-    wipe(pw, sizeof pw); wipe(buf, sizeof buf);
-    return ok;
+static bool restricted_exists(void) {
+    for (int i = 0; have_reg && i < reg.count; i++) if (reg.p[i].kind == PROFILE_RESTRICTED) return true;
+    return false;
+}
+
+/* The one authorization gate: asks what `need` (already resolved, see profiles_resolve_auth) names, through the
+ * shared PIN screen.  Root: the admin password, checked by the helper's auth-check (which asks for it even in admin
+ * mode).  Parent PIN, or the profile's own PIN (profile_id): the PIN with its lockout, or the admin password instead. */
+static bool profiles_authorize(Framebuffer *fb, TouchInput *touch, ProfAuth need, const char *profile_id) {
+    if (need == PROF_AUTH_NONE) return true;
+    if (need == PROF_AUTH_ROOT) return pin_gate_admin_check(fb, touch, cp_gamepad());
+    bool parent = need != PROF_AUTH_PROFILE_PIN;
+    PinGateResult r = pin_gate_ask(fb, touch, cp_gamepad(), parent ? "PARENT PIN" : "PROFILE PIN", parent ? PIN_WHO_PARENT : PIN_WHO_PROFILE,
+                                   parent ? NULL : profile_id);
+    if (r == PIN_GATE_FAILED) cp_status(parent ? "PARENT PIN UNREADABLE" : "PROFILE PIN UNREADABLE", false);
+    return r == PIN_GATE_OK;
 }
 
 /* A name on the plain keyboard; false = cancelled or invalid (posted). */
@@ -278,9 +333,11 @@ static bool ask_name(Framebuffer *fb, TouchInput *touch, const char *title, char
 }
 
 static bool authorize_edit(Framebuffer *fb, TouchInput *touch, ProfEdit what, const Profile *p) {
-    ProfAuth need = profiles_edit_auth(what, is_own(p));
-    if (need == PROF_AUTH_NONE) return true;
-    return profiles_authorize(fb, touch, need == PROF_AUTH_ROOT ? AUTH_ROOT : AUTH_PARENT);
+    char pin[PROFILE_PIN_MAX];
+    bool have_ppin = profiles_parent_pin_get(pin, sizeof pin) == 0;
+    wipe(pin, sizeof pin);
+    ProfAuth need = profiles_resolve_auth(profiles_edit_auth(what, is_own(p)), have_ppin, restricted_exists());
+    return profiles_authorize(fb, touch, need, p->id);
 }
 
 static void report(int rc, const char *ok_msg) {
@@ -295,10 +352,10 @@ static void report(int rc, const char *ok_msg) {
 static void do_add(Framebuffer *fb, TouchInput *touch) {
     char first[PROFILE_NAME_MAX + 2] = "", name[PROFILE_NAME_MAX + 2] = "", id[8];
     if (profiles_add_check(have_reg ? reg.count : 0)) { cp_status("PROFILES FULL", false); return; }
-    if (!profiles_authorize(fb, touch, AUTH_ROOT)) return;
+    if (!profiles_authorize(fb, touch, PROF_AUTH_ROOT, NULL)) return;
     if (!have_reg && !ask_name(fb, touch, "NAME OF PROFILE 1", first)) return;
     if (!ask_name(fb, touch, "NAME OF NEW PROFILE", name)) return;
-    int avatar = (have_reg ? reg.count : 1) % AVATARS + 1;
+    int avatar = have_reg ? profiles_lowest_free_avatar(&reg) : 2;   /* the first profile (just migrated) takes 1 */
     report(profiles_add(name, avatar, PROFILE_NORMAL, first, id, sizeof id), "PROFILE ADDED");
 }
 
@@ -320,7 +377,9 @@ static void do_kind(Framebuffer *fb, TouchInput *touch) {
     snprintf(id, sizeof id, "%s", p->id);
     ProfileKind to = p->kind == PROFILE_RESTRICTED ? PROFILE_NORMAL : PROFILE_RESTRICTED;
     if (!authorize_edit(fb, touch, PROF_EDIT_KIND, p)) return;
-    report(profiles_set_kind(id, to), "KIND CHANGED");
+    int rc = profiles_set_kind(id, to);
+    report(rc, "KIND CHANGED");
+    if (rc == PROFILES_OK && to == PROFILE_RESTRICTED) notice_warn = true;
 }
 
 static void do_avatar(Framebuffer *fb, TouchInput *touch) {
@@ -336,8 +395,68 @@ static void do_delete(Framebuffer *fb, TouchInput *touch) {
     /* Re-check: the registry may have changed since the confirmation was asked. */
     int c = profiles_delete_check(have_reg ? reg.count : 0, queued_id, arca_profile_id());
     if (c) { report(c, ""); return; }
-    if (!profiles_authorize(fb, touch, AUTH_ROOT)) return;
+    if (!profiles_authorize(fb, touch, PROF_AUTH_ROOT, NULL)) return;
     report(profiles_delete(queued_id, arca_profile_id()), "PROFILE DELETED");
+}
+
+/* A new PIN asked twice on the masked digit keyboard; true with its hash in `hash` only when both entries are valid and
+ * equal.  A mismatch is posted; a cancel is silent. */
+static bool ask_new_pin(Framebuffer *fb, TouchInput *touch, const char *title, char *hash, size_t cap) {
+    char a[KB_PIN_MAX + 2] = "", b[KB_PIN_MAX + 2] = "";
+    bool ok = false;
+    if (keyboard_enter_masked(fb, touch, cp_gamepad(), title, a, KB_PIN_MAX, KB_LAYOUT_PIN) == KB_RESULT_OK && pin_valid(a)) {
+        if (keyboard_enter_masked(fb, touch, cp_gamepad(), "ENTER THE PIN AGAIN", b, KB_PIN_MAX, KB_LAYOUT_PIN) == KB_RESULT_OK) {
+            if (strcmp(a, b) != 0) cp_status("PINS DO NOT MATCH", false);
+            else if (pin_hash(a, hash, cap) != 0) cp_status("PIN NOT SAVED", false);
+            else ok = true;
+        }
+    }
+    wipe(a, sizeof a);
+    wipe(b, sizeof b);
+    return ok;
+}
+
+/* Who must agree before the PIN of profile index i is set, changed or cleared (pin_set[] is the registry's state). */
+static bool authorize_pin_edit(Framebuffer *fb, TouchInput *touch, int i) {
+    ProfAuth need = profiles_resolve_auth(profiles_pin_edit_auth(is_own(&reg.p[i]), pin_set[i]), parent_pin_set, restricted_exists());
+    return profiles_authorize(fb, touch, need, reg.p[i].id);
+}
+
+static void do_pin(Framebuffer *fb, TouchInput *touch) {
+    const Profile *p = selected();
+    if (!p) return;
+    char id[8], title[40], hash[PROFILE_PIN_MAX];
+    int i = sel;
+    snprintf(id, sizeof id, "%s", p->id);
+    snprintf(title, sizeof title, "NEW PIN FOR %.14s", p->name);
+    if (!authorize_pin_edit(fb, touch, i)) return;
+    if (!ask_new_pin(fb, touch, title, hash, sizeof hash)) return;
+    report(profiles_set_pin(id, hash), "PIN SET");
+    wipe(hash, sizeof hash);
+}
+
+static void do_pin_clear(Framebuffer *fb, TouchInput *touch) {
+    const Profile *p = selected();
+    if (!p) return;
+    char id[8];
+    snprintf(id, sizeof id, "%s", p->id);
+    if (!pin_set[sel]) return;
+    if (!authorize_pin_edit(fb, touch, sel)) return;
+    report(profiles_set_pin(id, ""), "PIN REMOVED");
+}
+
+static void do_parent_pin(Framebuffer *fb, TouchInput *touch) {
+    char hash[PROFILE_PIN_MAX];
+    if (!profiles_authorize(fb, touch, profiles_parent_pin_change_auth(parent_pin_set), NULL)) return;
+    if (!ask_new_pin(fb, touch, "NEW PARENT PIN", hash, sizeof hash)) return;
+    report(profiles_parent_pin_set(hash) == 0 ? PROFILES_OK : PROFILES_E_IO, "PARENT PIN SET");
+    wipe(hash, sizeof hash);
+}
+
+static void do_parent_reset(Framebuffer *fb, TouchInput *touch) {
+    if (!parent_pin_set) return;
+    if (!profiles_authorize(fb, touch, profiles_parent_pin_reset_auth(), NULL)) return;
+    report(profiles_parent_pin_set("") == 0 ? PROFILES_OK : PROFILES_E_IO, "PARENT PIN REMOVED");
 }
 
 static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
@@ -347,6 +466,10 @@ static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     else if (a == ACT_RENAME) do_rename(fb, touch);
     else if (a == ACT_KIND) do_kind(fb, touch);
     else if (a == ACT_DELETE) do_delete(fb, touch);
+    else if (a == ACT_PIN) do_pin(fb, touch);
+    else if (a == ACT_PIN_CLEAR) do_pin_clear(fb, touch);
+    else if (a == ACT_PARENT_PIN) do_parent_pin(fb, touch);
+    else if (a == ACT_PARENT_RESET) do_parent_reset(fb, touch);
     else if (a == ACT_AVATAR) { do_avatar(fb, touch); view = V_LIST; }
     refresh_status();
     refresh_reg();
@@ -360,9 +483,14 @@ static int profiles_focusables(UiRect *out, int max) {
         return focus_add_button(out, n, max, &av_cancel);
     }
     for (int i = 0; i < (have_reg ? reg.count : 0); i++) n = focus_add_button(out, n, max, &rows[i]);
+    if (warn_n > 0) n = focus_add_button(out, n, max, &warn_btn);
     n = focus_add_button(out, n, max, &rename_btn);
     n = focus_add_button(out, n, max, &avatar_btn);
     n = focus_add_button(out, n, max, &kind_btn);
+    n = focus_add_button(out, n, max, &pin_btn);
+    n = focus_add_button(out, n, max, &pinclr_btn);
+    n = focus_add_button(out, n, max, &ppin_btn);
+    n = focus_add_button(out, n, max, &pprst_btn);
     n = focus_add_button(out, n, max, &delete_btn);
     return focus_add_button(out, n, max, &add_btn);
 }

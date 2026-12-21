@@ -339,6 +339,7 @@ int profiles_conf_load(const char *id, ProfileConf *c)
         if (!strncmp(l, "pin=", 4)) snprintf(c->pin, sizeof c->pin, "%s", l + 4);
         else if (!strncmp(l, "idle_min=", 9)) c->idle_min = atoi(l + 9);
         else if (!strncmp(l, "pin_fails=", 10)) c->pin_fails = atoi(l + 10);
+        else if (!strncmp(l, "pin_locked_until=", 17)) c->pin_locked_until = atol(l + 17);
     }
     return PROFILES_OK;
 }
@@ -348,10 +349,25 @@ int profiles_conf_save(const char *id, const ProfileConf *c)
     if (!*path) return PROFILES_E_BAD_ID;
     for (const char *s = c->pin; *s; s++) if ((unsigned char)*s < 0x20) return PROFILES_E_BAD_VALUE;
     char buf[512];
-    int n = snprintf(buf, sizeof buf, "pin=%s\nidle_min=%d\npin_fails=%d\n", c->pin, c->idle_min, c->pin_fails);
+    int n = snprintf(buf, sizeof buf, "pin=%s\nidle_min=%d\npin_fails=%d\npin_locked_until=%ld\n",
+                     c->pin, c->idle_min, c->pin_fails, c->pin_locked_until);
     if (n < 0 || n >= (int)sizeof buf) return PROFILES_E_BAD_VALUE;
     if (arca_mkdirs(profiles_id_path(id, NULL)) != 0) return PROFILES_E_IO;
     return write_atomic(path, buf, (size_t)n);
+}
+int profiles_set_pin(const char *id, const char *hash)
+{
+    if (!hash || strlen(hash) >= PROFILE_PIN_MAX) return PROFILES_E_BAD_VALUE;
+    ProfileRegistry reg; Profile *p;
+    int rc = with_profile(id, &p, &reg);       /* only a registered profile gets a conf file */
+    if (rc) return rc;
+    ProfileConf c;
+    rc = profiles_conf_load(id, &c);
+    if (rc) return rc;
+    snprintf(c.pin, sizeof c.pin, "%s", hash);
+    c.pin_fails = 0;
+    c.pin_locked_until = 0;
+    return profiles_conf_save(id, &c);
 }
 int profiles_set_idle(const char *id, int minutes)
 {
@@ -408,11 +424,56 @@ int profiles_parent_pin_get(char *out, size_t cap)
 int profiles_parent_pin_set(const char *pin)
 {
     const char *path = profiles_parent_pin_path();
-    if (!pin || !*pin) return (unlink(path) == 0 || errno == ENOENT) ? PROFILES_OK : PROFILES_E_IO;
+    if (!pin || !*pin) {
+        int gone = unlink(path) == 0 || errno == ENOENT;
+        profiles_parent_lock_save(0, 0);
+        return gone ? PROFILES_OK : PROFILES_E_IO;
+    }
     if (strlen(pin) >= PROFILE_PIN_MAX) return PROFILES_E_BAD_VALUE;
     for (const char *s = pin; *s; s++) if ((unsigned char)*s < 0x20) return PROFILES_E_BAD_VALUE;
     char buf[PROFILE_PIN_MAX + 2];
     int n = snprintf(buf, sizeof buf, "%s\n", pin);
     if (arca_mkdirs(profiles_dir_path()) != 0) return PROFILES_E_IO;
+    int rc = write_atomic(path, buf, (size_t)n);
+    if (rc == PROFILES_OK) profiles_parent_lock_save(0, 0);
+    return rc;
+}
+
+const char *profiles_parent_lock_path(void)
+{
+    static char b[512];
+    path_profiles(b, sizeof b, "parent.lock");
+    return b;
+}
+int profiles_parent_lock_load(int *fails, long *locked_until)
+{
+    char buf[128];
+    *fails = 0; *locked_until = 0;
+    int n = read_whole(profiles_parent_lock_path(), buf, sizeof buf);
+    if (n < 0) return errno == ENOENT ? PROFILES_OK : PROFILES_E_IO;
+    char *save = NULL;
+    for (char *l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        if (!strncmp(l, "fails=", 6)) *fails = atoi(l + 6);
+        else if (!strncmp(l, "locked_until=", 13)) *locked_until = atol(l + 13);
+    }
+    return PROFILES_OK;
+}
+int profiles_parent_lock_save(int fails, long locked_until)
+{
+    const char *path = profiles_parent_lock_path();
+    if (fails == 0 && locked_until == 0) return (unlink(path) == 0 || errno == ENOENT) ? PROFILES_OK : PROFILES_E_IO;
+    char buf[96];
+    int n = snprintf(buf, sizeof buf, "fails=%d\nlocked_until=%ld\n", fails, locked_until);
+    if (arca_mkdirs(profiles_dir_path()) != 0) return PROFILES_E_IO;
     return write_atomic(path, buf, (size_t)n);
+}
+
+int profiles_lowest_free_avatar(const ProfileRegistry *reg)
+{
+    for (int a = 1; a <= 12; a++) {            /* twelve avatar icons */
+        int used = 0;
+        for (int i = 0; i < reg->count; i++) if (reg->p[i].avatar == a) used = 1;
+        if (!used) return a;
+    }
+    return 1 + reg->count % 12;
 }

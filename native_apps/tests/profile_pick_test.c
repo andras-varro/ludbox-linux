@@ -59,22 +59,19 @@ int main(void)
     mkreg(&r, 1); CHECK(!profile_pick_switch_offered(&r));
     mkreg(&r, 2); CHECK(profile_pick_switch_offered(&r));
 
-    /* focus: first key reveals, no move; Enter on a hidden ring acts on nothing */
+    /* a lone profile that has a PIN is asked for it, not activated silently; one without keeps the silent path */
+    CHECK(profile_pick_auto_asks(PROFILE_PICK_AUTO, "1234$hash") == 1);
+    CHECK(profile_pick_auto_asks(PROFILE_PICK_AUTO, "") == 0);
+    CHECK(profile_pick_auto_asks(PROFILE_PICK_AUTO, NULL) == 0);
+    CHECK(profile_pick_auto_asks(PROFILE_PICK_SHOW, "x") == 0);
+    CHECK(profile_pick_auto_asks(PROFILE_PICK_NONE, "x") == 0);
+
+    /* Enter on a hidden ring acts on nothing; on a shown ring it acts on the selected tile */
     ProfilePickFocus f = { 0, 0 };
     mkreg(&r, 6);
     CHECK(profile_pick_enter(&f, r.count) == -1);
-    profile_pick_step(&f, r.count, 1);
-    CHECK(f.shown && f.sel == 0);
+    f.shown = 1; f.sel = 0;
     CHECK(profile_pick_enter(&f, r.count) == 0);
-    profile_pick_step(&f, r.count, 1); CHECK(f.sel == 4);          /* down a row */
-    profile_pick_step(&f, r.count, 1); CHECK(f.sel == 4);          /* nothing below */
-    profile_pick_step(&f, r.count, 0); CHECK(f.sel == 0);
-    profile_pick_step(&f, r.count, 0); CHECK(f.sel == 0);          /* stop at the top */
-    profile_pick_step(&f, r.count, 2); CHECK(f.sel == 5);          /* wrap left */
-    profile_pick_step(&f, r.count, 3); CHECK(f.sel == 0);          /* wrap right */
-    f.sel = 5; profile_pick_step(&f, r.count, 1); CHECK(f.sel == 5);
-    f.sel = 3; profile_pick_step(&f, r.count, 1); CHECK(f.sel == 3);   /* slot 7 is empty: stay */
-    profile_pick_step(&f, 0, 1); CHECK(f.sel == 3);
 
 
     /* the runtime file */
