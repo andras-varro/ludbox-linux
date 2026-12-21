@@ -250,6 +250,20 @@ static void free_icons(Launcher *l) {
  * visible tiles in order, each with its icon; scanned on every call so a change made by a child
  * shows when it exits. */
 static TileSet tiles;
+/* True when the active profile is a restricted one: its grid is the allowed list plus its own pins, and every launch goes
+ * through profile_access_denied() again.  A folder (the Wine Cellar) never loads the registry for the picker, so it reads
+ * it here: otherwise a privileged tile inside it would start for a restricted profile. */
+static bool restricted_active(void) {
+    ProfileRegistry folder_reg;
+    const ProfileRegistry *r = &g_reg;
+    if (!g_reg_ok) {
+        if (!folder_title || profiles_load(&folder_reg) != 0) return false;
+        r = &folder_reg;
+    }
+    const Profile *ap = profiles_find(r, arca_profile_id());
+    return ap && ap->kind == PROFILE_RESTRICTED;
+}
+
 
 static int scan_apps(Launcher *l) {
     /* The view (NORMAL / SMALL / LIST) is the Apps page's to change, so it is re-read with the list. */
@@ -274,6 +288,11 @@ static int scan_apps(Launcher *l) {
         tile_set_scan_folder(&tiles, apps_dir, touch_present(&l->touch), &refused);
         if (refused > 0) LOG_WARN(&l->logger, "%d manifest(s) in %s do not name the helper or a fixed wrapper: not shown", refused, apps_dir);
     } else tile_set_scan_merged(&tiles, apps_dir, arca_plauncher_path("apps"), touch_present(&l->touch));
+    if (!folder_title && restricted_active()) {
+        static char allowed[PROFILE_ALLOWED_MAX][PROFILE_STEM_MAX];
+        int na = profiles_allowed_load(arca_profile_id(), allowed, PROFILE_ALLOWED_MAX);
+        tile_set_restrict(&tiles, allowed, na < 0 ? 0 : na);   /* an unreadable list shows nothing */
+    }
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -434,6 +453,11 @@ static void draw_launcher(Launcher *l) {
     if (l->app_count == 0 && folder_title) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "This folder is empty", RGB(150, 150, 150), 3);
+    } else if (l->app_count == 0 && restricted_active()) {
+        text_draw_centered(&l->fb, l->fb.width / 2, 220,
+                           "No apps here yet", RGB(150, 150, 150), 3);
+        text_draw_centered(&l->fb, l->fb.width / 2, 260,
+                           "Ask a parent to choose apps", RGB(100, 100, 100), 2);
     } else if (l->app_count == 0) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "No apps installed", RGB(150, 150, 150), 3);
@@ -668,6 +692,11 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
             tstem[bl - 4] = '\0';
             stem = tstem;
         }
+    }
+    /* The second check of the restricted deny list (the tile set already left these out): whatever path got here. */
+    if (restricted_active() && profile_access_denied(stem, app)) {
+        LOG_WARN(&l->logger, "Refused for a restricted profile: %s (%s)", app->name, app->exec_path);
+        return;
     }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 

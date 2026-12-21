@@ -477,3 +477,23 @@ int profiles_lowest_free_avatar(const ProfileRegistry *reg)
     }
     return 1 + reg->count % 12;
 }
+
+int profiles_allowed_set(const char *id, const char *stem, int on)
+{
+    static char list[PROFILE_ALLOWED_MAX + 1][PROFILE_STEM_MAX];
+    if (!stem || !stem_valid(stem)) return PROFILES_E_BAD_VALUE;
+    int n = profiles_allowed_load(id, list, PROFILE_ALLOWED_MAX);
+    if (n < 0) return n;
+    int at = -1;
+    for (int i = 0; i < n; i++) if (strcmp(list[i], stem) == 0) { at = i; break; }
+    if (on) {
+        if (at >= 0) return PROFILES_OK;
+        if (n >= PROFILE_ALLOWED_MAX) return PROFILES_E_FULL;
+        snprintf(list[n++], PROFILE_STEM_MAX, "%s", stem);
+    } else {
+        if (at < 0) return PROFILES_OK;
+        for (int i = at; i < n - 1; i++) memcpy(list[i], list[i + 1], PROFILE_STEM_MAX);
+        n--;
+    }
+    return profiles_allowed_save(id, (const char (*)[PROFILE_STEM_MAX])list, n);
+}

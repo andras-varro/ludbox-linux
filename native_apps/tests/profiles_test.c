@@ -307,6 +307,17 @@ static void test_files(void)
     CHECK(profiles_allowed_save("p2", badstem, 1) == PROFILES_E_BAD_VALUE);
     CHECK(profiles_allowed_load("p2", out, 8) == 3);                 /* the refused save changed nothing */
 
+    /* set: add is idempotent, remove drops one stem and keeps the order, a bad stem and an unknown profile are refused */
+    CHECK(profiles_allowed_set("p2", "tetris", 1) == 0);
+    CHECK(profiles_allowed_set("p2", "tetris", 1) == 0);
+    CHECK(profiles_allowed_load("p2", out, 8) == 4 && eq(out[3], "tetris"));
+    CHECK(profiles_allowed_set("p2", "retro", 0) == 0);
+    CHECK(profiles_allowed_load("p2", out, 8) == 3 && eq(out[0], "snake") && eq(out[1], "clock") && eq(out[2], "tetris"));
+    CHECK(profiles_allowed_set("p2", "nothere", 0) == 0 && profiles_allowed_load("p2", out, 8) == 3);
+    CHECK(profiles_allowed_set("p2", "a/b", 1) == PROFILES_E_BAD_VALUE);
+    CHECK(profiles_allowed_set("zz", "snake", 1) == PROFILES_E_BAD_ID);
+    CHECK(profiles_allowed_load("p2", out, 8) == 3);
+
     char pin[64];
     CHECK(profiles_parent_pin_get(pin, sizeof pin) == 1);
     CHECK(profiles_parent_pin_set("hashvalue") == 0);

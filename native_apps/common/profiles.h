@@ -102,6 +102,9 @@ int profiles_lowest_free_avatar(const ProfileRegistry *reg);
 /* The allowed stems of a restricted profile.  load returns the count (>= 0, 0 for a missing file) or a negative error. */
 int profiles_allowed_load(const char *id, char out[][PROFILE_STEM_MAX], int max);
 int profiles_allowed_save(const char *id, const char stems[][PROFILE_STEM_MAX], int n);
+/* Adds (on) or removes (off) one stem and saves; adding a stem already there, or removing one that is not, is a success
+ * that writes nothing.  Full list: PROFILES_E_FULL.  0 or a negative error. */
+int profiles_allowed_set(const char *id, const char *stem, int on);
 
 /* The parent PIN string: get copies it (0, or 1 when none is set); set with "" removes it. */
 int profiles_parent_pin_get(char *out, size_t cap);
