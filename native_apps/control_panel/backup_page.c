@@ -4,7 +4,7 @@
  * Exposed only as cp_backup_page (cp_page.h).  What is state is not decided
  * here: /usr/sbin/arca-backup reads the item files in /opt/arca/backup.d and
  * this page lists what `arca-backup items` prints as a marked list_view (the
- * first Control Panel user of common/list_view).  Secret items start unmarked, and so
+ * first Control Panel user of common/list_view).  Secret items start unmarked and ticking one asks for the root password (pin_gate_admin_check, once per visit), and so
  * do default=no items (the pictures library) in the export view.
  *   HOME      the unit's items; EXPORT TO USB, IMPORT FROM USB
  *   ARCHIVES  the stick's archives, newest first; a tap opens one
@@ -37,6 +37,8 @@
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/usb_watch.h"
+#include "../common/pin_gate.h"
+#include "users_logic.h"
 #include "../file_manager/fm_core.h"
 
 #include <stdio.h>
@@ -100,6 +102,12 @@ static bool   prev_touch;
 #define BTN_H      44
 #define INFO_PITCH 18
 #define SEL_H      36   /* the SELECT ALL strip under the IMPORT list */
+
+/* Ticking a secret item asks for the root password (bk_tick_auth): once per visit, forgotten on leave.  The
+ * tap only queues it (auth_row, or AUTH_ALL for SELECT ALL); the ask is a full-screen run (run_fullscreen). */
+#define AUTH_ALL (-2)
+static bool root_authed;
+static int  auth_row = -1;
 
 /* ── The list source ────────────────────────────────────────────────────── */
 
@@ -266,13 +274,36 @@ static void apply_list_geometry(void) {
                      RGB(60, 60, 90), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
 }
 
-/* SELECT ALL / SELECT NONE: every row marked -> clear them all, else mark the rest.  A row the unit
- * does not know never reached the list (do_contents counts it in n_skipped), so nothing here can
+/* SELECT ALL / SELECT NONE: every row in scope marked -> clear them all, else mark the rest.  The scope is
+ * every row once the root password was given this visit (secrets), else the rows that are not secret.  A row
+ * the unit does not know never reached the list (do_contents counts it in n_skipped), so nothing here can
  * mark one. */
+static bool row_secret(int i) {
+    int n;
+    const BkItem *it = cur_items(&n);
+    return i < n && it[i].secret;
+}
+
 static void select_all_toggle(void) {
-    bool all = lv.count > 0 && lv_mark_count(&lv) == lv.count;
+    bool all = lv.count > 0;
     for (int i = 0; i < lv.count; i++)
-        lv_mark_set(&lv, i, !all);
+        if ((root_authed || !row_secret(i)) && !lv_is_marked(&lv, i)) all = false;
+    for (int i = 0; i < lv.count; i++) {
+        if (all) lv_mark_set(&lv, i, false);
+        else if (root_authed || !row_secret(i)) lv_mark_set(&lv, i, true);
+    }
+}
+
+/* Would SELECT ALL mark a secret row the root password has not yet been given for? */
+static bool select_all_needs_auth(void) {
+    if (root_authed) return false;
+    bool all = lv.count > 0;
+    for (int i = 0; i < lv.count; i++)
+        if (!row_secret(i) && !lv_is_marked(&lv, i)) all = false;
+    if (all) return false;                      /* this tap clears, it never asks */
+    for (int i = 0; i < lv.count; i++)
+        if (row_secret(i) && !lv_is_marked(&lv, i)) return true;
+    return false;
 }
 
 static void apply_view_buttons(void) {
@@ -363,6 +394,8 @@ static void backup_enter(void) {
      * frame after it ends, behind a "READING USB..." frame.  BACK answers throughout. */
     cp_proc_cancel(&items_proc);
     loading = false;
+    root_authed = false;
+    auth_row = -1;
     go_view(V_HOME);
     prev_touch = false;
     if (start_items() == 0) {
@@ -377,6 +410,8 @@ static void backup_enter(void) {
 static void backup_leave(void) {
     cp_proc_cancel(&items_proc);
     loading = false;
+    root_authed = false;
+    auth_row = -1;
     pending = OP_NONE;
     view = V_HOME;
 }
@@ -412,7 +447,7 @@ static void backup_draw(Framebuffer *fb) {
         } else {
             info_line(fb, 1, stick_note, COLOR_YELLOW);
         }
-        info_line(fb, 2, "SECRET ITEMS START UNMARKED", COLOR_LABEL);
+        info_line(fb, 2, "SECRET ITEMS NEED ADMIN PASSWORD", COLOR_LABEL);
         break;
     case V_ARCHIVES:
         draw_section_header(fb, hdr_y, "CHOOSE A BACKUP");
@@ -753,13 +788,9 @@ static void confirmed_reboot(Config *cfg) {
 
 /* ── Input ──────────────────────────────────────────────────────────────── */
 
-/* A row was tapped (or focused and activated). */
-static CpPageResult row_tapped(int row) {
-    if (view == V_ARCHIVES) {
-        arch_sel = row;
-        queue(OP_CONTENTS, "READING...");
-        return CP_PAGE_REDRAW;
-    }
+/* Marks (or unmarks) a row and tells the user what a noted item means; the shared end of a tap and of the
+ * authorised retry. */
+static void row_toggle(int row) {
     lv_move_to(&lv, row);
     lv_key(&lv, LV_KEY_MARK);
     apply_view_buttons();
@@ -767,7 +798,45 @@ static CpPageResult row_tapped(int row) {
      * tap, Enter and the pad all arrive here; the automatic marks at list build do not. */
     if (view == V_HOME && row < n_home && home_items[row].note[0] && lv_is_marked(&lv, row))
         cp_notice("NOTE", home_items[row].note);
+}
+
+/* A row was tapped (or focused and activated).  Ticking a secret row first needs the root password
+ * (bk_tick_auth); that ask is a full-screen run, queued here. */
+static CpPageResult row_tapped(int row) {
+    if (view == V_ARCHIVES) {
+        arch_sel = row;
+        queue(OP_CONTENTS, "READING...");
+        return CP_PAGE_REDRAW;
+    }
+    int n;
+    const BkItem *it = cur_items(&n);
+    if (row < n && bk_tick_auth(&it[row], !lv_is_marked(&lv, row), root_authed, true) == BK_TICK_ASK) {
+        auth_row = row;
+        return CP_PAGE_FULLSCREEN;
+    }
+    row_toggle(row);
     return CP_PAGE_REDRAW;
+}
+
+/* The queued ask (CpPage.run_fullscreen): is a root password set at all, then the shared admin-password
+ * screen (masked keyboard; pad, keyboard and touch; the helper's wrong-try lock).  Cancel or a wrong
+ * password leaves the row unticked. */
+static void backup_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
+    int row = auth_row;
+    auth_row = -1;
+    prev_touch = false;
+    if (row == -1) return;
+    UsersStatus st;
+    char out[160] = "";
+    const char *const av[] = { "users-status", NULL };
+    bool root_set = priv_run(av, NULL, 0, NULL, out, sizeof out) == 0 && users_parse_status(out, &st) && st.root_set;
+    if (!root_set) {
+        cp_status("NO ADMIN PASSWORD SET - SEE USERS PAGE", false);
+    } else if (pin_gate_admin_check(fb, touch, cp_gamepad())) {
+        root_authed = true;
+    }
+    if (row == AUTH_ALL) { select_all_toggle(); apply_view_buttons(); }
+    else if (root_authed) row_toggle(row);
 }
 
 /* BACK (cp_page.h CpPage.back): one level up, the way the sub-view's own button goes.
@@ -840,6 +909,7 @@ static CpPageResult backup_input(Config *cfg, int tx, int ty, bool touching, uin
         break;
     case V_IMPORT:
         if (button_update(&btn_sel, tx, ty, touching, now)) {
+            if (select_all_needs_auth()) { auth_row = AUTH_ALL; return CP_PAGE_FULLSCREEN; }
             select_all_toggle();
             apply_view_buttons();
             act = CP_PAGE_REDRAW;
@@ -897,6 +967,7 @@ const CpPage cp_backup_page = {
     .icon       = "cp_backup",
     .load       = backup_load,
     .layout     = backup_layout,
+    .run_fullscreen = backup_run_fullscreen,
     .enter      = backup_enter,
     .leave      = backup_leave,
     .draw       = backup_draw,

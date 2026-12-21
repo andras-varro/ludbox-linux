@@ -213,3 +213,8 @@ int bk_parse_system_skipped(const char *line) {
     int k = id_words(p, NULL, 1 << 20);
     return k > 0 ? k : 0;
 }
+
+BkTick bk_tick_auth(const BkItem *it, bool marking, bool authed, bool root_set) {
+    if (!marking || !it->secret || authed) return BK_TICK_FREE;
+    return root_set ? BK_TICK_ASK : BK_TICK_NO_ROOT;
+}
