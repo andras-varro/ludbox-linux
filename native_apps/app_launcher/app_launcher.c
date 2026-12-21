@@ -46,6 +46,7 @@
 #include "common/grid_view.h"
 #include "common/app_manifest.h"
 #include "common/grid_menu.h"
+#include "common/profile_pick.h"
 #include "common/cpu_hold.h"
 #include "common/arca_priv_path.h"
 #include "priv_argv.h"
@@ -121,6 +122,11 @@ static IconGrid grid;
  * stack starts at the height ModalDialog draws a message, so one would collide. */
 /* PWR_KEEP is the fourth button, present only while an update is on trial. */
 enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
+static int pwr_switch_idx = -1;   /* the SWITCH PROFILE button, after KEEP when present; -1 with fewer than two profiles */
+static ProfileRegistry g_reg;      /* the profile registry, read once at start (profiles.h); g_reg_ok: it exists and loaded */
+static bool g_reg_ok;
+static int g_lock_fd = -1;         /* the instance lock, closed before a re-exec so the new image can take it */
+static char **g_argv;
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
 /* The boot-loader question at Keep: only while `arca-update status` says
@@ -176,7 +182,7 @@ typedef struct {
     TopBar      bar;
     StatusCtx   status_ctx;
     const StatusMsg *msg;           /* the message shown, NULL = none */
-    char        title[CUSTOM_TITLE_MAX + 1];  /* the title bar text: a copy, re-read after each app returns */
+    char        title[CUSTOM_TITLE_MAX + PROFILE_NAME_MAX + 4];  /* the title bar text (+ " - " and the profile name): a copy, re-read after each app returns */
 } Launcher;
 
 /* Prints the layout receipts ("launcher: safe …", "launcher: bar …") — see
@@ -307,6 +313,14 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
 static void refresh_title(Launcher *l) {
     snprintf(l->title, sizeof(l->title), "%s",
              folder_title ? folder_title : customization_launcher_title());
+    /* With two or more profiles the active one's name sits beside the title. */
+    if (!folder_title && g_reg_ok && g_reg.count >= 2) {
+        const Profile *ap = profiles_find(&g_reg, arca_profile_id());
+        if (ap) {
+            size_t n = strlen(l->title);
+            snprintf(l->title + n, sizeof l->title - n, " - %s", ap->name);
+        }
+    }
     l->bar.title = l->title;
     l->needs_redraw = true;
 }
@@ -468,12 +482,16 @@ static int handle_touch(Launcher *l, const TouchState *ts) {
  * reboot" is 22 glyphs, 264 px at text scale 2, in a 200 px button: it would
  * overrun, so the label is the shorter one.) */
 static void power_dialog_setup(bool keep) {
-    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, keep ? 4 : 3);
+    int n = keep ? 4 : 3;
+    pwr_switch_idx = profile_pick_switch_offered(g_reg_ok ? &g_reg : NULL) ? n++ : -1;
+    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, n);
     modal_dialog_set_button(&power_dialog, PWR_SHUTDOWN, "SHUT DOWN", BTN_COLOR_DANGER, COLOR_WHITE);
     modal_dialog_set_button(&power_dialog, PWR_REBOOT,   "REBOOT",    BTN_COLOR_WARNING, COLOR_WHITE);
     modal_dialog_set_button(&power_dialog, PWR_CANCEL,   "CANCEL",    RGB(100, 100, 100), COLOR_WHITE);
     if (keep)
         modal_dialog_set_button(&power_dialog, PWR_KEEP, "KEEP UPDATE", BTN_COLOR_PRIMARY, COLOR_WHITE);
+    if (pwr_switch_idx >= 0)
+        modal_dialog_set_button(&power_dialog, pwr_switch_idx, "SWITCH PROFILE", BTN_COLOR_PRIMARY, COLOR_WHITE);
 }
 
 /* The one-button notice: the revert notice at start-up, a failed Keep. */
@@ -963,12 +981,150 @@ static void start_keep(Launcher *l) {
     modal_dialog_show(&bl_dialog);
 }
 
+/* ── Profiles: the picker, and the launcher's restart into a profile ─────────────────────────────
+ * The active profile is $ARCA_PROFILE (inherited by every app the launcher starts) and, for a respawn, the tmpfs
+ * runtime file (arca_user.h).  A process never changes profile: choosing or switching writes both and re-execs the
+ * launcher, so every cached per-person path is recomputed.  The instance lock is an flock on an open file
+ * description that exec would keep, which would refuse the new image: it is closed first. */
+static void reexec_launcher(Launcher *l) {
+    if (l) {
+        logger_close(&l->logger);
+        gamepad_close(&l->gamepad);
+        touch_close(&l->touch);
+        fb_close(&l->fb);
+    }
+    if (g_lock_fd >= 0) close(g_lock_fd);
+    execv("/proc/self/exe", g_argv);
+    perror("app_launcher: re-exec failed");
+    _exit(1);   /* the respawn loop starts a fresh launcher; the runtime file carries the choice */
+}
+
+static void activate_profile(const char *id) {
+    if (profile_runtime_write(ARCA_PROFILE_RUNTIME_FILE, id) != 0)
+        fprintf(stderr, "app_launcher: could not write %s\n", ARCA_PROFILE_RUNTIME_FILE);
+    setenv("ARCA_PROFILE", id, 1);
+}
+
+/* The gate for leaving the current profile: true to go on.  Phases that add a restricted profile or a PIN check it
+ * here, before anything is removed. */
+static bool profile_switch_allowed(Launcher *l) {
+    (void)l;
+    return true;
+}
+
+static void switch_profile(Launcher *l) {
+    if (!profile_switch_allowed(l)) return;
+    LOG_INFO(&l->logger, "Switching profile");
+    profile_runtime_write(ARCA_PROFILE_RUNTIME_FILE, NULL);
+    unsetenv("ARCA_PROFILE");
+    reexec_launcher(l);
+}
+
+/* The picker's tile rectangle for slot i: 4 columns by 3 rows of the home grid's own tile. */
+static IconGrid pgrid;   /* the home grid's tile, narrowed so four fit across the screen */
+static void picker_tile_xy(const Launcher *l, int i, int *x, int *y) {
+    int gap = 14;
+    int total_w = PROFILE_PICK_COLS * pgrid.tile_w + (PROFILE_PICK_COLS - 1) * gap;
+    int total_h = PROFILE_PICK_ROWS * pgrid.tile_h + (PROFILE_PICK_ROWS - 1) * gap;
+    int top = 62;
+    if (top + total_h > (int)l->fb.height - 6) { gap = 6; top = 54; total_h = PROFILE_PICK_ROWS * pgrid.tile_h + 2 * gap; }
+    *x = ((int)l->fb.width - total_w) / 2 + (i % PROFILE_PICK_COLS) * (pgrid.tile_w + gap);
+    *y = top + (i / PROFILE_PICK_COLS) * (pgrid.tile_h + gap);
+}
+
+static int picker_hit(const Launcher *l, int count, int px, int py) {
+    for (int i = 0; i < count; i++) {
+        int x, y;
+        picker_tile_xy(l, i, &x, &y);
+        if (px >= x && px < x + pgrid.tile_w && py >= y && py < y + pgrid.tile_h) return i;
+    }
+    return -1;
+}
+
+/* "Who is playing?": blocks until a tile is chosen, then activates it and re-execs (does not return); returns -1
+ * only when asked to quit.  B and Esc do nothing here: there is nowhere to go back to. */
+static int run_picker(Launcher *l) {
+    int count = g_reg.count;
+    pgrid = grid;
+    if (pgrid.tile_w > ((int)l->fb.width - 40 - 3 * 14) / 4) pgrid.tile_w = ((int)l->fb.width - 40 - 3 * 14) / 4;
+    uint32_t *icons[PROFILES_MAX] = { NULL };
+    for (int i = 0; i < count; i++) {
+        char p[64];
+        snprintf(p, sizeof p, "/opt/arca/icons/profile_%02d.ppm", g_reg.p[i].avatar);
+        icons[i] = icon_grid_load_icon(p);
+    }
+    ProfilePickFocus pf = { 0, 0 };
+    bool prev_pressed = true;   /* a finger still down from the tap that brought us here must lift first */
+    int down_tile = -1;
+    bool redraw = true;
+    while (!quit_flag) {
+        touch_poll(&l->touch);
+        TouchState ts = touch_get_state(&l->touch);
+        gamepad_poll(&l->gamepad, &l->input, ts.x, ts.y, ts.pressed);
+        gamepad_tick(&l->gamepad, get_time_ms());
+        {
+            const ButtonState *kb = l->input.buttons;
+            bool nav = kb[BTN_ID_UP].pressed || kb[BTN_ID_DOWN].pressed || kb[BTN_ID_LEFT].pressed ||
+                       kb[BTN_ID_RIGHT].pressed || kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
+            pointer_update(&l->pointer, &l->input, ts.pressed, nav, &ts);
+        }
+        int chosen = -1;
+        /* a tap: pressed and released over the same tile */
+        if (ts.pressed && !prev_pressed) down_tile = picker_hit(l, count, ts.x, ts.y);
+        if (!ts.pressed && prev_pressed && down_tile >= 0) {
+            if (picker_hit(l, count, ts.x, ts.y) == down_tile) chosen = down_tile;
+            down_tile = -1;
+        }
+        if (ts.pressed && prev_pressed == false) { if (pf.shown) { pf.shown = 0; redraw = true; } }
+        prev_pressed = ts.pressed;
+
+        const ButtonState *b = l->input.buttons;
+        int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                      btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
+        ProfilePickFocus old = pf;
+        if (dir >= 0) profile_pick_step(&pf, count, dir == UI_DIR_UP ? 0 : dir == UI_DIR_DOWN ? 1 : dir == UI_DIR_LEFT ? 2 : 3);
+        if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
+            int e = profile_pick_enter(&pf, count);
+            if (e >= 0) chosen = e;
+            else if (!pf.shown) { pf.shown = 1; }
+        }
+        if (pf.sel != old.sel || pf.shown != old.shown) redraw = true;
+
+        if (chosen >= 0) {
+            LOG_INFO(&l->logger, "Profile chosen: %s", g_reg.p[chosen].id);
+            for (int i = 0; i < count; i++) free(icons[i]);
+            activate_profile(g_reg.p[chosen].id);
+            reexec_launcher(l);
+        }
+        if (redraw) {
+            fb_clear(&l->fb, BG_COLOR);
+            text_draw_centered(&l->fb, l->fb.width / 2, 30, "WHO IS PLAYING?", COLOR_WHITE, 3);
+            for (int i = 0; i < count; i++) {
+                int x, y;
+                picker_tile_xy(l, i, &x, &y);
+                icon_grid_draw_tile(&l->fb, &pgrid, x, y, g_reg.p[i].name, icons[i],
+                                    icon_grid_letter_color(g_reg.p[i].name), false);
+                if (pf.shown && pf.sel == i) icon_grid_draw_selection(&l->fb, &pgrid, x, y);
+            }
+            fb_swap(&l->fb);
+            pointer_invalidate(&l->pointer);
+            redraw = false;
+        }
+        pointer_paint(&l->pointer, &l->fb);
+        usleep(FRAME_DELAY_ACTIVE_US);
+    }
+    for (int i = 0; i < count; i++) free(icons[i]);
+    return -1;
+}
+
 static void choose_power(Launcher *l, int idx) {
     modal_dialog_hide(&power_dialog);
     power_press = -1;
     if (idx == PWR_SHUTDOWN || idx == PWR_REBOOT)
         execute_power_action(l, idx);
-    else if (idx == PWR_KEEP) {
+    else if (idx >= 0 && idx == pwr_switch_idx) {
+        switch_profile(l);
+    } else if (idx == PWR_KEEP) {
         start_keep(l);
     }
 }
@@ -1273,6 +1429,26 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    g_lock_fd = lock_fd;
+    g_argv = argv;
+
+    /* Profiles (the home only; a folder inherits the home's choice through the environment).  With one profile it is
+     * activated without a screen; with two or more and no valid active one the picker runs once the screen is up. */
+    bool want_picker = false;
+    if (!folder_title && profiles_load(&g_reg) == 0) {
+        g_reg_ok = true;
+        char rline[16] = "";
+        FILE *rf = fopen(ARCA_PROFILE_RUNTIME_FILE, "r");
+        if (rf) { if (!fgets(rline, sizeof rline, rf)) rline[0] = '\0'; fclose(rf); }
+        const char *auto_id = NULL;
+        ProfilePickMode pm = profile_pick_decide(&g_reg, getenv("ARCA_PROFILE"), rline, &auto_id);
+        if (pm == PROFILE_PICK_AUTO) {
+            activate_profile(auto_id);
+            reexec_launcher(NULL);
+        }
+        want_picker = pm == PROFILE_PICK_SHOW;
+    }
+
     signal(SIGTERM, on_sigterm);
     signal(SIGINT,  on_sigterm);
 
@@ -1335,7 +1511,8 @@ int main(int argc, char *argv[]) {
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
     power_dialog_setup(false);
-    first_boot_check(&launcher, fb_dev, touch_dev);
+    if (want_picker) run_picker(&launcher);   /* re-execs on a choice; returns only when asked to quit */
+    if (!quit_flag) first_boot_check(&launcher, fb_dev, touch_dev);
 
     /* A rollback leaves one sentence for us: show it once, then delete it.  The
      * flag keeps it to once per process even if the unlink fails. */
