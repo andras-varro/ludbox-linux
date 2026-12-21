@@ -278,6 +278,22 @@ step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o
                               $CC "${WARN[@]}" -O2 -c common/round_save.c      -o build/round_save.o
                               $CC "${WARN[@]}" -O2 -c common/game_pause.c      -o build/game_pause.o
                               $CC "${WARN[@]}" -O2 -c common/save_slots.c      -o build/save_slots.o
+                              $CC "${WARN[@]}" -O2 -c common/idle_lock.c       -o build/idle_lock.o
+# The idle lock screen (idle_lock.o, in COMMON_OBJ: framebuffer.o reaches it by a
+# WEAK reference, which never pulls a member out of an archive, so it is linked
+# as an object) needs the PIN gate and the picker's tile.  Those come from this
+# archive, named after every link line's sources (through AUDIO_LIBS, which
+# every COMMON_OBJ link line ends with): a binary that already compiles one of
+# them as a source (the launcher, the Control Panel) has the symbols defined by
+# then, so the archive's copy is never pulled and nothing is defined twice.
+mkdir -p build/idle_lock_deps
+for s in common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_client.c common/priv_ui.c \
+         common/profiles.c control_panel/profiles_logic.c; do
+    $CC "${WARN[@]}" -O2 -I. -c "$s" -o "build/idle_lock_deps/$(basename "${s%.c}").o"
+done
+rm -f build/libidlelock.a
+"$TC-ar" rcs build/libidlelock.a build/idle_lock_deps/*.o build/icon_grid.o build/ppm.o
+AUDIO_LIBS=(build/libidlelock.a "${AUDIO_LIBS[@]}")
 
 # gamepad.c finds its devices through input_scan.c (classifier + event* walk),
 # so every binary that links gamepad.o links it too, and input_slots.o (which
@@ -296,7 +312,7 @@ GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_nodes.o build/input_
 COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/font.o build/touch_input.o build/hardware.o build/board.o
             build/common.o build/highscore.o build/keyboard.o build/pointer.o
             build/audio.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/audio_out.o
-            build/audio_wav.o build/audio_bed.o build/config.o)
+            build/audio_wav.o build/audio_bed.o build/config.o build/idle_lock.o)
 
 # audio_gen.o rides with audio.o and is not optional: audio.c calls into it for
 # every frame count, every byte count, the envelope and the write loop.  Both are

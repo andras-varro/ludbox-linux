@@ -48,6 +48,7 @@
 #include "common/grid_menu.h"
 #include "common/profile_pick.h"
 #include "common/pin_gate.h"
+#include "common/idle_lock.h"
 #include "control_panel/profiles_logic.h"
 #include "common/cpu_hold.h"
 #include "common/arca_priv_path.h"
@@ -223,6 +224,8 @@ static void status_init(Launcher *l) {
 
 /* Open the page that fixes the shown message. */
 static void launch_message(Launcher *l, const char *fb_dev, const char *touch_dev);
+static Launcher *g_lock_home;   /* home_lock(): the launcher armed for the picker lock, NULL disarmed */
+static void recheck_profile(Launcher *l);
 
 /* ════════════════════════════════════════════════════════════════════════ */
 /*  Manifest parsing                                                       */
@@ -680,6 +683,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
                        const char *fb_dev, const char *touch_dev)
 {
+    g_lock_home = NULL;   /* the home loop re-arms the picker lock */
     /* A Wine Cellar shortcut on the home grid names the game's own tile (target=.../<stem>.app): the
      * helper starts that stem, not the shortcut's. */
     char tstem[64];
@@ -796,6 +800,7 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
 
     /* Re-init gamepad after child exits */
     gamepad_init(&l->gamepad);
+    recheck_profile(l);                  /* the app may have switched profile */
 
     /* Wait-for-release drain: prevent auto-relaunch from held Enter/A.
      *
@@ -1042,18 +1047,6 @@ static void activate_profile(const char *id) {
     setenv("ARCA_PROFILE", id, 1);
 }
 
-/* The gate for leaving the current profile: true to go on.  A restricted profile may not hand the device to someone
- * else on its own: the parent decides (profiles_resolve_auth: the parent PIN when one is set, else the admin password,
- * as a restricted profile exists by definition).  A normal profile leaves freely. */
-static bool profile_switch_allowed(Launcher *l) {
-    const Profile *ap = g_reg_ok ? profiles_find(&g_reg, arca_profile_id()) : NULL;
-    if (!ap || ap->kind != PROFILE_RESTRICTED) return true;
-    char pin[PROFILE_PIN_MAX];
-    ProfAuth need = profiles_resolve_auth(PROF_AUTH_PARENT, profiles_parent_pin_get(pin, sizeof pin) == 0, true);
-    if (need == PROF_AUTH_NONE) return true;
-    if (need == PROF_AUTH_ROOT) return pin_gate_admin_check(&l->fb, &l->touch, &l->gamepad);
-    return pin_gate_ask(&l->fb, &l->touch, &l->gamepad, "PARENT PIN", PIN_WHO_PARENT, NULL) == PIN_GATE_OK;
-}
 
 /* The profile's own PIN, asked before it is activated: true when it has none or the PIN (or the admin password) was
  * accepted.  Cancel, a locked PIN and a failure all refuse: nothing activates without it. */
@@ -1094,7 +1087,8 @@ static void run_lone_prompt(Launcher *l, const Profile *p) {
 }
 
 static void switch_profile(Launcher *l) {
-    if (!profile_switch_allowed(l)) return;
+    if (!profile_switch_allowed(&l->fb, &l->touch, &l->gamepad,
+                                g_reg_ok ? profiles_find(&g_reg, arca_profile_id()) : NULL)) return;
     LOG_INFO(&l->logger, "Switching profile");
     profile_runtime_write(ARCA_PROFILE_RUNTIME_FILE, NULL);
     unsetenv("ARCA_PROFILE");
@@ -1194,6 +1188,35 @@ static int run_picker(Launcher *l) {
     }
     for (int i = 0; i < count; i++) free(icons[i]);
     return -1;
+}
+
+/* The idle lock on the home screen is the picker (framebuffer.h fb_set_lock_handler): the launcher never shows the
+ * apps' lock screen over itself.  Armed only while the home loop runs; any other screen just takes the wake. */
+
+static void home_lock(Framebuffer *fb, long long dark_ms) {
+    (void)fb;
+    if (g_lock_home && !quit_flag && idle_lock_due(dark_ms)) {
+        Launcher *l = g_lock_home;
+        g_lock_home = NULL;
+        run_picker(l);            /* re-execs on a choice; returns only when asked to quit */
+        l->needs_redraw = true;
+    }
+}
+
+/* An app's SWITCH PROFILE (idle_lock.c) cleared the runtime file; this process's $ARCA_PROFILE still names the old
+ * profile.  The home restarts into the picker, a folder ends so the home sees it. */
+static void recheck_profile(Launcher *l) {
+    const char *cur = arca_profile_id();
+    if (!cur) return;
+    char line[16] = "";
+    FILE *rf = fopen(ARCA_PROFILE_RUNTIME_FILE, "r");
+    if (rf) { if (!fgets(line, sizeof line, rf)) line[0] = '\0'; fclose(rf); }
+    const char *rid = arca_profile_pick(NULL, line);
+    if (rid && strcmp(rid, cur) == 0) return;
+    LOG_INFO(&l->logger, "Active profile cleared while an app ran");
+    if (folder_title) { quit_flag = 1; return; }
+    unsetenv("ARCA_PROFILE");
+    reexec_launcher(l);
 }
 
 static void choose_power(Launcher *l, int idx) {
@@ -1597,6 +1620,7 @@ int main(int argc, char *argv[]) {
 
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
+    if (!folder_title) fb_set_lock_handler(home_lock);   /* a folder shows the apps' lock screen */
     power_dialog_setup(false);
     if (want_picker) run_picker(&launcher);   /* re-execs on a choice; returns only when asked to quit */
     if (lone_ask && !quit_flag) run_lone_prompt(&launcher, lone_ask);
@@ -1624,6 +1648,7 @@ int main(int argc, char *argv[]) {
 
     /* ── Main loop — polling-based, with dirty-flag rendering ───── */
     while (!quit_flag) {
+        if (!folder_title) g_lock_home = &launcher;   /* the home screen: a lock shows the picker */
         /* Save visual state for dirty detection */
         IconGridFocus old_sel = launcher.focus;
         int old_page     = launcher.current_page;

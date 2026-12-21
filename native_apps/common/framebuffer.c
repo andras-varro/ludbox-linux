@@ -738,6 +738,9 @@ static int fb_surface_setup(Framebuffer *fb, const struct fb_var_screeninfo *vin
 static void fb_present_full(Framebuffer *fb);
 static void fb_wake_repaint(void *arg) { fb_present_full((Framebuffer *)arg); }
 
+/* The surface the idle lock draws on and restores: the last one fb_init gave. */
+static Framebuffer *fb_lock_target = NULL;
+
 int fb_init(Framebuffer *fb, const char *device) {
     struct fb_var_screeninfo vinfo;
     struct fb_fix_screeninfo finfo;
@@ -784,6 +787,7 @@ int fb_init(Framebuffer *fb, const char *device) {
 
     if (fb_surface_setup(fb, &vinfo, &finfo, device) < 0) return -1;
     hw_blank_set_wake_hook(fb_wake_repaint, fb);
+    fb_lock_target = fb;
     fb_announced = true;
     fb_note = LOG_LEVEL_INFO;   // a later explicit fb_load_bezel() still reports
     return 0;
@@ -810,6 +814,30 @@ void fb_close(Framebuffer *fb) {
     if (fb->fd != -1) {
         close(fb->fd);
     }
+    if (fb_lock_target == fb) fb_lock_target = NULL;
+}
+
+/* ── Idle lock hook (framebuffer.h) ─────────────────────────────────────── */
+
+/* Defined in idle_lock.c, which only the native apps link: weak, so ScummVM,
+ * vnc_client and the host tests resolve it to NULL. */
+extern void idle_lock_run(Framebuffer *fb, long long dark_ms) __attribute__((weak));
+
+static FbLockHandler fb_lock_handler = NULL;
+static bool fb_lock_running = false;
+
+void fb_set_lock_handler(FbLockHandler fn) { fb_lock_handler = fn; }
+bool fb_lock_active(void) { return fb_lock_running; }
+
+void fb_lock_check(void) {
+    if (fb_lock_running) return;
+    long long dark_ms = hw_blank_take_wake();
+    if (dark_ms < 0 || fb_lock_target == NULL) return;
+    FbLockHandler fn = fb_lock_handler ? fb_lock_handler : idle_lock_run;
+    if (fn == NULL) return;
+    fb_lock_running = true;
+    fn(fb_lock_target, dark_ms);
+    fb_lock_running = false;
 }
 
 int fb_set_size(Framebuffer *fb, int w, int h) {
@@ -1089,6 +1117,7 @@ void fb_overtemp_poll(Framebuffer *fb) {
 }
 
 void fb_swap(Framebuffer *fb) {
+    fb_lock_check();
     if (!fb->double_buffering || fb->back_buffer == NULL)
         return;
     fb_present_full(fb);
@@ -1098,6 +1127,7 @@ void fb_swap(Framebuffer *fb) {
 
 void fb_present_indexed(Framebuffer *fb, const uint8_t *src, int sw, int sh,
                         const uint32_t pal[256], int n) {
+    fb_lock_check();
     if (src == NULL || pal == NULL || sw < 0 || sh < 0 || n < 1)
         return;
     const int lw = (int)fb->width, lh = (int)fb->height;
@@ -1165,6 +1195,7 @@ void fb_present_indexed2x(Framebuffer *fb, const uint8_t *src, int sw, int sh,
 }
 
 void fb_swap_rect(Framebuffer *fb, int x, int y, int w, int h) {
+    fb_lock_check();
     fb_present_rect(fb, x, y, w, h);
     fb_overtemp_poll(fb);
     hw_blank_poll();

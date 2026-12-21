@@ -1596,6 +1596,14 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
         if (mouse_is_keyboard(gm, k)) state->keyboard_connected = true;
     state->mouse_connected    = (gm->mouse_count > 0) ? 1 : 0;
 
+    /* A pending idle lock runs before these reads (framebuffer.h); a lock
+     * screen that gave the screen back consumed every device's events since,
+     * so a key held before it may never report its release here. */
+    fb_lock_check();
+    if (gm->lock_epoch != hw_input_epoch()) {
+        gm->lock_epoch = hw_input_epoch();
+        memset(gm->held_latched, 0, sizeof(gm->held_latched));
+    }
     /* Read from each input source */
     hw_blank_poll();
     memset(gm->held_down_ev, 0, sizeof(gm->held_down_ev));

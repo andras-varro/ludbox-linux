@@ -71,6 +71,19 @@ void hw_blank_set_enabled(bool enabled);
  * black except where the mouse pointer repainted).  framebuffer.c registers a
  * full re-present of the back buffer; NULL unregisters. */
 void hw_blank_set_wake_hook(void (*fn)(void *arg), void *arg);
+/* How long the panel had been dark when an input last woke it, in ms, and
+ * forget it; -1 when no input woke it since the last call (a wake by
+ * set_enabled(false) or a process resume records nothing).  The idle lock's
+ * input: framebuffer.c fb_lock_check(). */
+long long hw_blank_take_wake(void);
+/* True while hw_blank_take_wake() would return a wake; consumes nothing. */
+bool hw_blank_wake_pending(void);
+/* Bumped after a lock screen gave the screen back: the input layers
+ * (touch_input.c, gamepad.c) see a new value and forget the per-device state
+ * they held for events the lock screen consumed (a swallowed waking press
+ * whose release never reaches them). */
+unsigned hw_input_epoch(void);
+void hw_input_epoch_bump(void);
 
 /**
  * Set individual LED brightness

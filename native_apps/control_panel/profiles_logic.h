@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include "../common/profiles.h"
 
-typedef enum { PROF_EDIT_NAME, PROF_EDIT_AVATAR, PROF_EDIT_KIND } ProfEdit;
+typedef enum { PROF_EDIT_NAME, PROF_EDIT_AVATAR, PROF_EDIT_KIND, PROF_EDIT_LOCK } ProfEdit;
 /* PROF_AUTH_PARENT is the unresolved "the parent must agree" (profiles_edit_auth); profiles_resolve_auth turns it into
  * what is actually asked.  PROF_AUTH_PARENT_PIN: the parent PIN prompt (the admin password is accepted too, as the
  * way back when the PIN is forgotten).  PROF_AUTH_PROFILE_PIN: the acting profile's own PIN prompt (admin password
@@ -14,7 +14,7 @@ typedef enum { PROF_EDIT_NAME, PROF_EDIT_AVATAR, PROF_EDIT_KIND } ProfEdit;
 typedef enum { PROF_AUTH_NONE, PROF_AUTH_PARENT, PROF_AUTH_ROOT, PROF_AUTH_PARENT_PIN, PROF_AUTH_PROFILE_PIN } ProfAuth;
 
 /* Who must authorize an edit.  A person may change their own name and avatar freely; the kind, and the name or
- * avatar of someone else, need the parent. */
+ * avatar of someone else, need the parent.  The lock delay follows name and avatar: one's own is free, another's needs the parent. */
 ProfAuth profiles_edit_auth(ProfEdit what, bool target_is_own);
 
 /* Resolves PROF_AUTH_PARENT: PROF_AUTH_PARENT_PIN when a parent PIN is set, else PROF_AUTH_ROOT when a restricted

@@ -290,14 +290,14 @@ static void test_files(void)
     CHECK(p && eq(p->name, "Kiddo") && p->avatar == 12 && p->kind == PROFILE_RESTRICTED);
 
     ProfileConf c;
-    CHECK(profiles_conf_load("p2", &c) == 0 && !c.pin[0] && c.idle_min == 0 && c.pin_fails == 0);
-    CHECK(profiles_set_idle("p2", 15) == 0);
-    CHECK(profiles_set_idle("p2", 601) == PROFILES_E_BAD_VALUE);
+    CHECK(profiles_conf_load("p2", &c) == 0 && !c.pin[0] && c.lock_min == 5 && c.pin_fails == 0);
+    CHECK(profiles_set_lock("p2", 15) == 0);
+    CHECK(profiles_set_lock("p2", 601) == PROFILES_E_BAD_VALUE && profiles_set_lock("p2", 7) == PROFILES_E_BAD_VALUE && profiles_set_lock("p2", -2) == PROFILES_E_BAD_VALUE);
     snprintf(c.pin, sizeof c.pin, "%s", "$6$salt$hash");
-    c.idle_min = 15; c.pin_fails = 2;
+    c.lock_min = 15; c.pin_fails = 2;
     CHECK(profiles_conf_save("p2", &c) == 0);
     ProfileConf d;
-    CHECK(profiles_conf_load("p2", &d) == 0 && eq(d.pin, "$6$salt$hash") && d.idle_min == 15 && d.pin_fails == 2);
+    CHECK(profiles_conf_load("p2", &d) == 0 && eq(d.pin, "$6$salt$hash") && d.lock_min == 15 && d.pin_fails == 2);
 
     char in[3][PROFILE_STEM_MAX] = { "snake", "retro", "clock" }, out[8][PROFILE_STEM_MAX];
     CHECK(profiles_allowed_load("p2", out, 8) == 0);
@@ -325,16 +325,16 @@ static void test_files(void)
     CHECK(profiles_parent_pin_set("") == 0);
     CHECK(profiles_parent_pin_get(pin, sizeof pin) == 1);
 
-    /* set_pin keeps idle_min, replaces the hash, and resets the lockout pair. */
+    /* set_pin keeps lock_min, replaces the hash, and resets the lockout pair. */
     CHECK(profiles_conf_load("p2", &c) == 0);
     c.pin_fails = 3; c.pin_locked_until = 5000;
     CHECK(profiles_conf_save("p2", &c) == 0);
-    CHECK(profiles_conf_load("p2", &d) == 0 && d.pin_fails == 3 && d.pin_locked_until == 5000 && d.idle_min == 15);
+    CHECK(profiles_conf_load("p2", &d) == 0 && d.pin_fails == 3 && d.pin_locked_until == 5000 && d.lock_min == 15);
     CHECK(profiles_set_pin("p2", "$6$new$hash") == 0);
-    CHECK(profiles_conf_load("p2", &d) == 0 && eq(d.pin, "$6$new$hash") && d.idle_min == 15 &&
+    CHECK(profiles_conf_load("p2", &d) == 0 && eq(d.pin, "$6$new$hash") && d.lock_min == 15 &&
           d.pin_fails == 0 && d.pin_locked_until == 0);
     CHECK(profiles_set_pin("p2", "") == 0);
-    CHECK(profiles_conf_load("p2", &d) == 0 && !d.pin[0] && d.idle_min == 15);
+    CHECK(profiles_conf_load("p2", &d) == 0 && !d.pin[0] && d.lock_min == 15);
     CHECK(profiles_set_pin("p9", "x") != 0 && profiles_set_pin("../x", "x") != 0);
     CHECK(profiles_set_pin("p2", "bad\nvalue") == PROFILES_E_BAD_VALUE);
 

@@ -14,6 +14,8 @@ int main(void) {
     CHECK(profiles_edit_auth(PROF_EDIT_AVATAR, false) == PROF_AUTH_PARENT, "P4 another's avatar needs the parent");
     CHECK(profiles_edit_auth(PROF_EDIT_KIND, true) == PROF_AUTH_PARENT, "P5 own kind needs the parent");
     CHECK(profiles_edit_auth(PROF_EDIT_KIND, false) == PROF_AUTH_PARENT, "P6 another's kind needs the parent");
+    CHECK(profiles_edit_auth(PROF_EDIT_LOCK, true) == PROF_AUTH_NONE, "P6a own lock delay is free");
+    CHECK(profiles_edit_auth(PROF_EDIT_LOCK, false) == PROF_AUTH_PARENT, "P6b another's lock delay needs the parent");
     CHECK(profiles_add_auth() == PROF_AUTH_ROOT, "P7 add needs root");
     CHECK(profiles_delete_auth() == PROF_AUTH_ROOT, "P8 delete needs root");
     CHECK(profiles_delete_check(3, "p2", "p1") == 0, "P9 another of several may be deleted");

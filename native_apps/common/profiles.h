@@ -6,7 +6,7 @@
  *                     kind = normal | restricted, avatar 1..12.  Written by write-temp-and-rename.
  *   parent.pin        the parent PIN string (hashing is the caller's business); absent = none.
  *   .migrating        present while the first add is moving the account's data into p1.
- *   <id>/profile.conf key=value lines: pin=<string or empty>, idle_min=<n>, pin_fails=<n>, pin_locked_until=<s>.
+ *   <id>/profile.conf key=value lines: pin=<string or empty>, lock_min=<n>, pin_fails=<n>, pin_locked_until=<s>.
  *   parent.lock       "fails=N" and "locked_until=T" lines: the parent PIN's lockout state; absent = none.
  *   <id>/allowed      the stems a restricted profile may show, one per line.
  *   <id>/<rel>        the profile-owned items of profile_items.h, at the same relative paths as under the home.
@@ -52,7 +52,7 @@ typedef struct {
 
 typedef struct {
     char pin[PROFILE_PIN_MAX];
-    int idle_min;
+    int lock_min;                    /* lock delay, lock_decide.h: -1 off, 0 immediately, else minutes; default LOCK_MIN_DEFAULT */
     int pin_fails;                   /* wrong tries so far; with pin_locked_until it is the pair a PinLock (pin_lock.h) loads and saves */
     long pin_locked_until;           /* wall-clock seconds, 0 = not locked */
 } ProfileConf;
@@ -90,10 +90,10 @@ int profiles_set_name(const char *id, const char *name);
 int profiles_set_avatar(const char *id, int avatar);
 int profiles_set_kind(const char *id, ProfileKind kind);
 
-int profiles_conf_load(const char *id, ProfileConf *c);      /* a missing file gives the defaults (no pin, idle 0, 0 fails) */
+int profiles_conf_load(const char *id, ProfileConf *c);      /* a missing file gives the defaults (no pin, lock delay 5, 0 fails); a stored lock_min that is not a lock_min_valid() choice gives 5 */
 int profiles_conf_save(const char *id, const ProfileConf *c);
-int profiles_set_idle(const char *id, int minutes);          /* 0..600 */
-/* Sets the stored PIN hash (pin_hash.h form, "" clears) and resets that profile's lockout; idle_min is kept. */
+int profiles_set_lock(const char *id, int minutes);          /* a lock_min_valid() choice, else PROFILES_E_BAD_VALUE */
+/* Sets the stored PIN hash (pin_hash.h form, "" clears) and resets that profile's lockout; lock_min is kept. */
 int profiles_set_pin(const char *id, const char *hash);
 
 /* The lowest avatar 1..12 no profile uses; with all twelve taken, 1 + count % 12. */

@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include "arca_user.h"
 #include "profile_items.h"
+#include "lock_decide.h"
 #include "profiles.h"
 
 static char g_home[256];
@@ -330,6 +331,7 @@ int profiles_set_kind(const char *id, ProfileKind kind)
 int profiles_conf_load(const char *id, ProfileConf *c)
 {
     memset(c, 0, sizeof *c);
+    c->lock_min = LOCK_MIN_DEFAULT;
     const char *path = profiles_id_path(id, "profile.conf");
     if (!*path) return PROFILES_E_BAD_ID;
     char buf[1024];
@@ -337,7 +339,7 @@ int profiles_conf_load(const char *id, ProfileConf *c)
     char *save = NULL;
     for (char *l = strtok_r(buf, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
         if (!strncmp(l, "pin=", 4)) snprintf(c->pin, sizeof c->pin, "%s", l + 4);
-        else if (!strncmp(l, "idle_min=", 9)) c->idle_min = atoi(l + 9);
+        else if (!strncmp(l, "lock_min=", 9)) { int v = atoi(l + 9); c->lock_min = lock_min_valid(v) ? v : LOCK_MIN_DEFAULT; }
         else if (!strncmp(l, "pin_fails=", 10)) c->pin_fails = atoi(l + 10);
         else if (!strncmp(l, "pin_locked_until=", 17)) c->pin_locked_until = atol(l + 17);
     }
@@ -349,8 +351,8 @@ int profiles_conf_save(const char *id, const ProfileConf *c)
     if (!*path) return PROFILES_E_BAD_ID;
     for (const char *s = c->pin; *s; s++) if ((unsigned char)*s < 0x20) return PROFILES_E_BAD_VALUE;
     char buf[512];
-    int n = snprintf(buf, sizeof buf, "pin=%s\nidle_min=%d\npin_fails=%d\npin_locked_until=%ld\n",
-                     c->pin, c->idle_min, c->pin_fails, c->pin_locked_until);
+    int n = snprintf(buf, sizeof buf, "pin=%s\nlock_min=%d\npin_fails=%d\npin_locked_until=%ld\n",
+                     c->pin, c->lock_min, c->pin_fails, c->pin_locked_until);
     if (n < 0 || n >= (int)sizeof buf) return PROFILES_E_BAD_VALUE;
     if (arca_mkdirs(profiles_id_path(id, NULL)) != 0) return PROFILES_E_IO;
     return write_atomic(path, buf, (size_t)n);
@@ -369,12 +371,12 @@ int profiles_set_pin(const char *id, const char *hash)
     c.pin_locked_until = 0;
     return profiles_conf_save(id, &c);
 }
-int profiles_set_idle(const char *id, int minutes)
+int profiles_set_lock(const char *id, int minutes)
 {
-    if (minutes < 0 || minutes > 600) return PROFILES_E_BAD_VALUE;
+    if (!lock_min_valid(minutes)) return PROFILES_E_BAD_VALUE;
     ProfileConf c; int rc = profiles_conf_load(id, &c);
     if (rc) return rc;
-    c.idle_min = minutes;
+    c.lock_min = minutes;
     return profiles_conf_save(id, &c);
 }
 

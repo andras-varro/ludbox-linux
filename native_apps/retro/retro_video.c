@@ -219,6 +219,7 @@ const VideoBackend video_sw = { "sw", sw_init, sw_frame, sw_present, fb0_fill, s
 static int fd1 = -1, ov_saved, ov_pages;
 static struct fb_var_screeninfo ov_orig, ov_var;
 static struct ofb_plane ov_porig;
+static struct ofb_plane ov_live;               /* the plane as configured and enabled: the idle lock puts it back */
 static struct ofb_mem ov_morig;
 static unsigned char *ov_map; static size_t ov_maplen; static unsigned ov_line;
 static unsigned ov_w, ov_h, ov_page; static float ov_aspect;
@@ -305,6 +306,7 @@ static int ov_config(unsigned w, unsigned h, float aspect)
     unsigned x, y, dw, dh;
     video_dst_rect(w, h, aspect, 0, &x, &y, &dw, &dh);
     pl = ov_porig; pl.pos_x = x; pl.pos_y = y; pl.out_width = dw; pl.out_height = dh; pl.enabled = 1;
+    ov_live = pl;
     if (ioctl(fd1, OMAPFB_SETUP_PLANE, &pl) < 0) { perror("retro: overlay plane"); return -1; }
     ov_w = w; ov_h = h; ov_aspect = aspect; ov_page = ov_pages > 1 ? 1 : 0;
     fprintf(stderr, "retro: video %ux%u -> %ux%u at %u,%u (overlay, %d page%s)\n",
@@ -335,6 +337,14 @@ static void ov_frame(const void *data, unsigned w, unsigned h, size_t pitch, int
 static void ov_present(void)
 {
     hw_blank_poll();   /* fb_swap does this on the sw path; the overlay never reaches it, so it never blanked */
+    if (hw_blank_wake_pending()) {
+        /* An input woke the panel and the idle lock may take the screen: the overlay plane sits above fb0,
+         * so it is switched off while the lock draws there and back on after. */
+        struct ofb_plane off = ov_live; off.enabled = 0;
+        if (fd1 >= 0) ioctl(fd1, OMAPFB_SETUP_PLANE, &off);
+        fb_lock_check();
+        if (fd1 >= 0) ioctl(fd1, OMAPFB_SETUP_PLANE, &ov_live);
+    }
     if (!ov_ready) return;
     double t0 = now_s();
     if (ov_pages > 1) {

@@ -71,8 +71,8 @@ int main(int argc, char **argv)
         if (!p) return fail("show", PROFILES_E_NOT_FOUND);
         ProfileConf c;
         profiles_conf_load(p->id, &c);
-        printf("id=%s\nname=%s\navatar=%d\nkind=%s\npin=%s\nidle_min=%d\npin_fails=%d\n", p->id, p->name, p->avatar,
-               p->kind == PROFILE_RESTRICTED ? "restricted" : "normal", c.pin[0] ? "set" : "none", c.idle_min, c.pin_fails);
+        printf("id=%s\nname=%s\navatar=%d\nkind=%s\npin=%s\nlock_min=%d\npin_fails=%d\n", p->id, p->name, p->avatar,
+               p->kind == PROFILE_RESTRICTED ? "restricted" : "normal", c.pin[0] ? "set" : "none", c.lock_min, c.pin_fails);
         return 0;
     }
     return usage();

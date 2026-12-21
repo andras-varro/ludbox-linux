@@ -272,6 +272,7 @@ typedef struct {
      * deliberately NOT in here: they are rebuilt per frame, which is what
      * stops them latching. */
     bool held_latched[GAMEPAD_BUCKETS][BTN_ID_COUNT];
+    unsigned lock_epoch;    /* hw_input_epoch() last seen: a change drops the latches */
     /* Per bucket, the buttons a down event latched during this poll.  A press
      * and release both inside one poll leave the level unchanged at the poll
      * boundary, so this is what gives such a tap its press and release.

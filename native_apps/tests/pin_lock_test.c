@@ -61,7 +61,7 @@ static void persistence(void)
 
     ProfileConf c;
     CHECK(profiles_conf_load(id, &c) == 0 && c.pin_fails == 0 && c.pin_locked_until == 0);
-    CHECK(profiles_set_idle(id, 15) == 0);
+    CHECK(profiles_set_lock(id, 15) == 0);
     PinLock l = { 0, 0 };
     long now = 2000000;
     for (int i = 0; i < PIN_LOCK_TRIES; i++) pin_lock_record_failure(&l, now);
@@ -72,9 +72,9 @@ static void persistence(void)
     ProfileConf d;
     CHECK(profiles_conf_load(id, &d) == 0);
     PinLock r = { d.pin_fails, d.pin_locked_until };
-    CHECK(r.locked_until == now + 60 && pin_lock_remaining(&r, now + 10) == 50 && d.idle_min == 15);
-    CHECK(profiles_set_pin(id, "$6$rounds=1000$x$y") == 0);           /* a new PIN lifts the lock, keeps idle_min */
-    CHECK(profiles_conf_load(id, &d) == 0 && d.pin_locked_until == 0 && d.pin_fails == 0 && d.idle_min == 15);
+    CHECK(r.locked_until == now + 60 && pin_lock_remaining(&r, now + 10) == 50 && d.lock_min == 15);
+    CHECK(profiles_set_pin(id, "$6$rounds=1000$x$y") == 0);           /* a new PIN lifts the lock, keeps lock_min */
+    CHECK(profiles_conf_load(id, &d) == 0 && d.pin_locked_until == 0 && d.pin_fails == 0 && d.lock_min == 15);
 
     /* an old profile.conf without the new key */
     char path[600];
@@ -82,7 +82,10 @@ static void persistence(void)
     FILE *f = fopen(path, "w");
     CHECK(f != NULL);
     if (f) { fputs("pin=abc\nidle_min=7\npin_fails=2\n", f); fclose(f); }
-    CHECK(profiles_conf_load(id, &d) == 0 && d.pin_fails == 2 && d.pin_locked_until == 0 && d.idle_min == 7);
+    CHECK(profiles_conf_load(id, &d) == 0 && d.pin_fails == 2 && d.pin_locked_until == 0 && d.lock_min == 5);   /* idle_min= is ignored */
+    f = fopen(path, "w");
+    if (f) { fputs("pin=abc\nlock_min=7\n", f); fclose(f); }
+    CHECK(profiles_conf_load(id, &d) == 0 && d.lock_min == 5);          /* not a choice: the default */
 
     /* the parent PIN */
     int pf; long pu;

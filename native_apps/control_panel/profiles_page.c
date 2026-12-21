@@ -17,6 +17,7 @@
 #include "users_logic.h"
 #include "../common/arca_user.h"
 #include "../common/common.h"
+#include "../common/lock_decide.h"
 #include "../common/keyboard.h"
 #include "../common/list_view.h"
 #include "../common/ppm.h"
@@ -36,7 +37,7 @@
 #define ROW_H      40
 #define ROW_ICON   32
 #define WARN_H     28
-#define NBTN       10
+#define NBTN       11
 #define AVATARS    12
 #define AV_COLS    4
 #define ICON_SRC   96
@@ -44,7 +45,7 @@
 
 typedef enum { V_LIST, V_AVATAR, V_ALLOWED } View;
 typedef enum { ACT_NONE, ACT_ADD, ACT_RENAME, ACT_KIND, ACT_DELETE, ACT_AVATAR, ACT_PIN, ACT_PIN_CLEAR, ACT_PARENT_PIN,
-               ACT_PARENT_RESET, ACT_ALLOWED } Action;
+               ACT_PARENT_RESET, ACT_ALLOWED, ACT_LOCK } Action;
 
 static ProfileRegistry reg;
 static int have_reg;                   /* profiles_load() == 0 */
@@ -63,6 +64,8 @@ static Button pin_btn, pinclr_btn, ppin_btn, pprst_btn, warn_btn;
 static Button av_btn[AVATARS], av_cancel;
 static int sec_y, msg_y, list_y, list_bottom, rows_vis, cols, col_w, warn_y;
 static bool pin_set[PROFILES_MAX];     /* reg.p[i] has a PIN */
+static int lock_val[PROFILES_MAX];     /* reg.p[i]'s lock delay (lock_decide.h) */
+static Button lock_btn;
 static bool parent_pin_set;
 static int warn_idx[PROFILES_MAX], warn_n;   /* normal profiles without a PIN while a restricted one exists */
 static bool notice_warn;               /* a profile was just made restricted: input() posts the warning next frame */
@@ -125,7 +128,9 @@ static void refresh_reg(void) {
     wipe(hash, sizeof hash);
     for (int i = 0; i < PROFILES_MAX; i++) {
         ProfileConf c;
-        pin_set[i] = i < reg.count && profiles_conf_load(reg.p[i].id, &c) == 0 && c.pin[0] != 0;
+        bool ok = i < reg.count && profiles_conf_load(reg.p[i].id, &c) == 0;
+        pin_set[i] = ok && c.pin[0] != 0;
+        lock_val[i] = ok ? c.lock_min : LOCK_MIN_DEFAULT;
     }
     warn_n = profiles_unprotected(&reg, pin_set, warn_idx, PROFILES_MAX);
 }
@@ -163,14 +168,16 @@ static void build_buttons(void) {
     int bw = (CONTENT_WIDTH - 10 - (per_row - 1) * BTN_GAP) / per_row;
     int nrows = (NBTN + per_row - 1) / per_row;
     int y0 = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP);
-    Button *b[NBTN] = { &rename_btn, &avatar_btn, &kind_btn, &allowed_btn, &pin_btn, &pinclr_btn, &ppin_btn, &pprst_btn, &delete_btn, &add_btn };
-    const char *t[NBTN] = { "RENAME", "AVATAR", "KIND", "ALLOWED", "SET PIN", "CLEAR PIN", "SET PARENT PIN", "RESET PARENT PIN", "DELETE",
+    Button *b[NBTN] = { &rename_btn, &avatar_btn, &kind_btn, &allowed_btn, &pin_btn, &pinclr_btn, &ppin_btn, &pprst_btn, &lock_btn, &delete_btn, &add_btn };
+    const char *t[NBTN] = { "RENAME", "AVATAR", "KIND", "ALLOWED", "SET PIN", "CLEAR PIN", "SET PARENT PIN", "RESET PARENT PIN", "LOCK", "DELETE",
                             "ADD PROFILE" };
     if (p) t[2] = p->kind == PROFILE_RESTRICTED ? "SET NORMAL" : "SET RESTRICTED";
     if (p && sel >= 0 && pin_set[sel]) t[4] = "CHANGE PIN";
     if (parent_pin_set) t[6] = "CHANGE PARENT PIN";
+    char lock_label[32] = "LOCK";
+    if (p && sel >= 0) { snprintf(lock_label, sizeof lock_label, "LOCK: %s", lock_min_label(lock_val[sel])); t[8] = lock_label; }
     uint32_t col[NBTN] = { RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160),
-                           RGB(0, 90, 160), RGB(0, 90, 160), RGB(160, 40, 40), RGB(0, 120, 60) };
+                           RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(160, 40, 40), RGB(0, 120, 60) };
     for (int i = 0; i < NBTN; i++) {
         /* scale 2 when the label fits the button, else 1 (the long ones: SET RESTRICTED, CHANGE PARENT PIN) */
         int scale = (int)strlen(t[i]) * 6 * 2 <= bw - 8 ? 2 : 1;
@@ -178,7 +185,7 @@ static void build_buttons(void) {
                          bw, BTN_H, t[i], col[i], COLOR_WHITE, BTN_COLOR_HIGHLIGHT, scale);
     }
     bool ops = st.valid && profiles_admin_ops_enabled(st.root_set);
-    rename_btn.disabled = avatar_btn.disabled = kind_btn.disabled = pin_btn.disabled = !p;
+    rename_btn.disabled = avatar_btn.disabled = kind_btn.disabled = pin_btn.disabled = lock_btn.disabled = !p;
     allowed_btn.disabled = !p || p->kind != PROFILE_RESTRICTED;   /* a normal profile starts everything: nothing to allow */
     pinclr_btn.disabled = !p || !pin_set[sel];
     ppin_btn.disabled = !have_reg;
@@ -289,6 +296,7 @@ static void profiles_draw(Framebuffer *fb) {
     button_draw(fb, &pinclr_btn);
     button_draw(fb, &ppin_btn);
     button_draw(fb, &pprst_btn);
+    button_draw(fb, &lock_btn);
     if (warn_n > 0) {
         /* a restricted profile exists and these normal ones have no PIN: anyone can pick them at the picker */
         char wt[96];
@@ -371,6 +379,7 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
     if (button_update(&pinclr_btn, tx, ty, touching, now) && p) { queued = ACT_PIN_CLEAR; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&ppin_btn, tx, ty, touching, now)) { queued = ACT_PARENT_PIN; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&pprst_btn, tx, ty, touching, now)) { queued = ACT_PARENT_RESET; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&lock_btn, tx, ty, touching, now) && p) { queued = ACT_LOCK; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&warn_btn, tx, ty, touching, now) && warn_n > 0) {
         sel = warn_idx[0];   /* the first named profile: SET PIN acts on the selection */
         queued = ACT_PIN;
@@ -494,6 +503,18 @@ static bool ask_new_pin(Framebuffer *fb, TouchInput *touch, const char *title, c
 }
 
 /* Who must agree before the PIN of profile index i is set, changed or cleared (pin_set[] is the registry's state). */
+/* LOCK: each press steps the selected profile's lock delay (OFF, IMMEDIATELY, 5, 15, 30 min).  One's own is free;
+ * another person's needs the parent, like their name and avatar. */
+static void do_lock(Framebuffer *fb, TouchInput *touch) {
+    const Profile *p = selected();
+    if (!p) return;
+    char id[8];
+    int next = lock_min_cycle(lock_val[sel], 1);
+    snprintf(id, sizeof id, "%s", p->id);
+    if (!authorize_edit(fb, touch, PROF_EDIT_LOCK, p)) return;
+    report(profiles_set_lock(id, next), "LOCK DELAY CHANGED");
+}
+
 static bool authorize_pin_edit(Framebuffer *fb, TouchInput *touch, int i) {
     ProfAuth need = profiles_resolve_auth(profiles_pin_edit_auth(is_own(&reg.p[i]), pin_set[i]), parent_pin_set, restricted_exists());
     return profiles_authorize(fb, touch, need, reg.p[i].id);
@@ -566,6 +587,7 @@ static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     else if (a == ACT_PARENT_RESET) do_parent_reset(fb, touch);
     else if (a == ACT_AVATAR) { do_avatar(fb, touch); view = V_LIST; }
     else if (a == ACT_ALLOWED) do_allowed(fb, touch);
+    else if (a == ACT_LOCK) do_lock(fb, touch);
     refresh_status();
     refresh_reg();
     build_buttons();
@@ -592,6 +614,7 @@ static int profiles_focusables(UiRect *out, int max) {
     n = focus_add_button(out, n, max, &pinclr_btn);
     n = focus_add_button(out, n, max, &ppin_btn);
     n = focus_add_button(out, n, max, &pprst_btn);
+    n = focus_add_button(out, n, max, &lock_btn);
     n = focus_add_button(out, n, max, &delete_btn);
     return focus_add_button(out, n, max, &add_btn);
 }
