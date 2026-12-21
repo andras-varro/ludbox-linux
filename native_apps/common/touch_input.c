@@ -563,6 +563,18 @@ static void mt_hide_update(TouchInput *touch) {
 }
 
 int touch_poll(TouchInput *touch) {
+    /* A pending idle lock runs before this read (framebuffer.h); a lock
+     * screen that gave the screen back consumed this device's events since,
+     * including the release of a swallowed waking press: forget that press. */
+    static unsigned seen_epoch = 0;
+    fb_lock_check();
+    if (seen_epoch != hw_input_epoch()) {
+        seen_epoch = hw_input_epoch();
+        touch->touching = false;
+        touch->state.pressed = touch->state.held = touch->state.released = false;
+        blank_swallow = false;
+        mt_clear(touch);
+    }
     hw_blank_poll();
     // Non-blocking poll. Process events in arrival order:
     //   1. ABS_X, ABS_Y → last_x/last_y (RAW)

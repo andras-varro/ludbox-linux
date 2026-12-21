@@ -68,4 +68,10 @@ int  bk_parse_system_skipped(const char *line);
  * view (exporting), where the user opts in, but yes when restoring it. */
 bool bk_start_marked(const BkItem *it, bool foreign, bool exporting);
 
+/* Does marking this row need the root password?  Secret items start unmarked and ticking one asks for it
+ * (export and import alike), once per visit to the page (authed = it was already given).  Unmarking never
+ * asks.  No root password set: refused, there is nothing to check against.  Pure; the page runs the ask. */
+typedef enum { BK_TICK_FREE, BK_TICK_ASK, BK_TICK_NO_ROOT } BkTick;
+BkTick bk_tick_auth(const BkItem *it, bool marking, bool authed, bool root_set);
+
 #endif

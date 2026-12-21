@@ -46,14 +46,14 @@ int main(void) {
         "#!/bin/sh\n"
         "case \"$1\" in\n"
         "open) exit 0;;\n"
-        "fdecho) pw=$(cat <&3 2>/dev/null); d=$(cat); echo \"junk-$d\"\n"
+        "fdecho) IFS= read -r pw <&3 2>/dev/null || pw=; d=$(cat); echo \"junk-$d\"\n"
         "  if [ \"$pw\" = pw ]; then echo \"ok-$d\"; exit 0; fi\n"
         "  exit 2;;\n"
         "closein) exec <&-; sleep 1; exit 0;;\n"
         "refuse) exit 1;;\n"
         "fail) exit 3;;\n"
         "noadmin) echo 'arca_priv: no admin password set' >&2; exit 2;;\n"
-        "admin) pw=$(cat <&3 2>/dev/null)\n"
+        "admin) IFS= read -r pw <&3 2>/dev/null || pw=\n"
         "  if [ \"$pw\" = pw ]; then echo done; exit 0; fi\n"
         "  if [ -n \"$pw\" ]; then echo 'arca_priv: wrong password' >&2; fi\n"
         "  exit 2;;\n"
@@ -128,6 +128,22 @@ int main(void) {
         CHECK(priv_run(v_closein, big, sizeof big, NULL, out, sizeof out) == 0);
         CHECK(sigpipes == 0);
         signal(SIGPIPE, SIG_DFL);
+
+    /* E2 a password the page already proved (known_pw) is tried first: no prompt; a stale one falls back to one prompt. */
+    {
+        char inp[] = "/tmp/priv_ui_in2_XXXXXX", outp[] = "/tmp/priv_ui_out2_XXXXXX";
+        int in_fd = mkstemp(inp), out_fd = mkstemp(outp);
+        CHECK(write(in_fd, "DATA", 4) == 4);
+        lseek(in_fd, 0, SEEK_SET);
+        const char *const v_fd[] = { "fdecho", NULL };
+        kb_result = KB_RESULT_OK; kb_text = "pw"; prompts = 0;
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "pw\n") == PRIV_OK && prompts == 0);
+        prompts = 0;
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "old\n") == PRIV_OK && prompts == 1);
+        prompts = 0;
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "") == PRIV_OK && prompts == 1);
+        close(in_fd); close(out_fd); unlink(inp); unlink(outp);
+    }
     }
     /* E  more argv words than the helper line holds is refused, not cut; */
     {
@@ -141,7 +157,7 @@ int main(void) {
         close(0);
         CHECK(priv_run(v_open, NULL, 0, NULL, out, sizeof out) == 0);
         const char *const v_ad[] = { "admin", NULL };
-        CHECK(priv_run(v_ad, NULL, 0, "pw", out, sizeof out) == 0 && strstr(out, "done"));
+        CHECK(priv_run(v_ad, NULL, 0, "pw\n", out, sizeof out) == 0 && strstr(out, "done"));
         int z = open("/dev/null", O_RDONLY); (void)z;
     }
 

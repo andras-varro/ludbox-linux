@@ -43,6 +43,7 @@
 #include "app_manifest.h"
 #include "arca_priv_path.h"
 #include "hidden_apps.h"
+#include "profile_access.h"
 
 #define TILE_SET_MAX 64
 
@@ -64,6 +65,7 @@ typedef struct {
     char  dir[512];         /* the directory tile_set_scan read (a shortcut's files are removed from it) */
     char  user_dir[512];    /* the user directory tile_set_scan_merged read ("" = none) */
     bool  by_fill;          /* a table set (tile_set_add_table): the default order is the fill order */
+    bool  restricted;       /* tile_set_restrict was applied: no hide list, no fallback, START is the only menu entry */
 } TileSet;
 
 static inline void tile_set_init(TileSet *s, const char *list_path) {
@@ -154,6 +156,14 @@ static inline bool tile_set__user_priv_ok(const AppManifest *m) {
     return true;
 }
 
+/* Does the system directory hold a manifest with this stem, listed or not?  A user pin never takes the stem of a
+ * shipped app even when the scan left that app out (requires=touch on a unit without touch): the set alone cannot say. */
+static inline bool tile_set__sys_has(const TileSet *s, const char *stem) {
+    char p[sizeof s->dir + 70];
+    if (!s->dir[0] || snprintf(p, sizeof p, "%s/%s.app", s->dir, stem) >= (int)sizeof p) return false;
+    return access(p, F_OK) == 0;
+}
+
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
  * false (an absent option is removed, not greyed).  Returns the number added. */
 static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch, bool user) {
@@ -174,7 +184,7 @@ static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch
             /* THE TWO-DIRECTORY RULES: a user file never shadows a shipped tile of the same name (so it
              * cannot swap in its own exec=), and carries privileged=yes unless it is a Wine Cellar shortcut (other root-needing tiles are
              * the system directory's alone). */
-            if ((m.privileged && !tile_set__user_priv_ok(&m)) || !stem[0] || tile_set_find(s, stem) >= 0) continue;
+            if ((m.privileged && !tile_set__user_priv_ok(&m)) || !stem[0] || tile_set_find(s, stem) >= 0 || tile_set__sys_has(s, stem)) continue;
         }
         int before = s->n;
         if (tile_set_add(s, stem, &m)) { added++; s->t[before].user = user; }
@@ -243,6 +253,22 @@ static inline int tile_set_scan_merged(TileSet *s, const char *sys_dir, const ch
     return added;
 }
 
+/* A restricted profile's grid (call after the scan, before tile_set_compose): a tile stays when it is not denied
+ * (profile_access.h) and is either one of the profile's own pins (read from the user directory) or named in allowed.  The
+ * hidden list no longer counts and the fallback is off, so an empty result is an empty grid. */
+static inline void tile_set_restrict(TileSet *s, const char (*allowed)[64], int n) {
+    int out = 0;
+    for (int i = 0; i < s->n; i++) {
+        const Tile *t = &s->t[i];
+        if (profile_access_denied(t->stem, &t->m)) continue;
+        if (!t->user && !profile_access_listed(allowed, n, t->stem)) continue;
+        if (out != i) s->t[out] = s->t[i];
+        out++;
+    }
+    s->n = out;
+    s->restricted = true;
+}
+
 static inline bool tile_set__before(const TileSet *s, const Tile *a, const Tile *b) {
     if (s->by_fill) return a->seq < b->seq;
     if (a->m.pinned != b->m.pinned) return a->m.pinned;
@@ -267,11 +293,11 @@ static inline void tile_set_compose(TileSet *s) {
     int shown = 0;
     for (int i = 0; i < s->n; i++) {
         Tile *t = &s->t[i];
-        t->hidden = t->stem[0] && hidden_apps_has(s->hidden, t->stem);
+        t->hidden = !s->restricted && t->stem[0] && hidden_apps_has(s->hidden, t->stem);
         t->forced = false;
         if (!t->hidden) shown++;
     }
-    if (shown == 0)                                 /* the fallback: the keep tiles, list untouched */
+    if (shown == 0 && !s->restricted)              /* the fallback: the keep tiles, list untouched */
         for (int i = 0; i < s->n; i++)
             if (s->t[i].hidden && s->t[i].m.keep) s->t[i].forced = true;
 }
@@ -400,6 +426,7 @@ typedef enum { TILE_ACT_START, TILE_ACT_HIDE, TILE_ACT_MOVE, TILE_ACT_SETTINGS, 
 static inline int tile_set_menu(const TileSet *s, int i, TileAct out[6]) {
     int n = 0;
     out[n++] = TILE_ACT_START;
+    if (s->restricted) return n;                    /* nothing to edit: the allowed file is the parent's to change */
     if (tile_set_can_hide(s, i)) out[n++] = TILE_ACT_HIDE;
     if (tile_set_visible_count(s) > 1) out[n++] = TILE_ACT_MOVE;
     if (i >= 0 && i < s->n && s->t[i].m.settings[0]) out[n++] = TILE_ACT_SETTINGS;

@@ -1081,7 +1081,7 @@ int main(int argc, char *argv[]) {
     char read_path[256];   /* the new path, else the file saved before the user model; every save goes to config_path */
     snprintf(read_path, sizeof read_path, "%s", config_path);
     if (config_path == default_path) {
-        arca_mkdirs(arca_config_path(""));
+        arca_mkdirs(arca_pconfig_path(""));
         arca_pick_readable(read_path, sizeof read_path, config_path, VNC_CONFIG_OLD_FILE);
     }
     load_config_file(&g_config, read_path);

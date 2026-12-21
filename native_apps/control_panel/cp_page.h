@@ -154,6 +154,7 @@ extern const CpPage cp_info_page;      /* info_page.c */
 extern const CpPage cp_network_page;   /* network_page.c */
 extern const CpPage cp_ssh_page;       /* ssh_page.c */
 extern const CpPage cp_users_page;     /* users_page.c */
+extern const CpPage cp_profiles_page;  /* profiles_page.c */
 extern const CpPage cp_usb_page;       /* usb_page.c */
 extern const CpPage cp_input_page;     /* input_page.c */
 extern const CpPage cp_audio_page;     /* audio_page.c */
@@ -173,8 +174,8 @@ extern const CpPage cp_cpset_page;     /* apps_page.c: CONTROL PANEL SETTINGS, t
 /* The Control Panel home tiles (the CpPage table in control_panel.c) and where their lists live; the
  * directory is created on the first save (hidden_apps / grid_view saves do not create it). */
 /* The Control Panel home tiles' lists: the launcher directory of the user's home, a folder of their own (the home grid keeps its lists beside it). */
-#define CP_TILES_DIR  arca_launcher_path("cp_tiles")
-#define CP_TILES_LIST arca_launcher_path("cp_tiles/hidden_apps.list")
+#define CP_TILES_DIR  arca_plauncher_path("cp_tiles")
+#define CP_TILES_LIST arca_plauncher_path("cp_tiles/hidden_apps.list")
 /* Implemented in control_panel.c: fills s (already tile_set_init-ed with CP_TILES_LIST) with
  * tile_set_add_table over the board's home pages, keep = the cp_cpset_page tile. */
 void cp_home_tiles(TileSet *s);
@@ -241,8 +242,9 @@ void cp_status_keep(const char *msg, bool ok);
  * cp_status() (nothing for a cancel) and returns false; true = exit 0. */
 bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap);
 
-/* Streaming form of cp_priv, see control_panel.c: in_fd / out_fd are the verb's stdin / stdout, nothing is posted. */
-PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd);
+/* Streaming form of cp_priv, see control_panel.c: in_fd / out_fd are the verb's stdin / stdout, nothing is posted.
+ * known_pw: a password frame the page already verified (NULL = none), tried before any prompt. */
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd, const char *known_pw);
 
 /* Saves the touch calibration through the helper (calib-save), which keeps the previous file as .bakN. */
 bool cp_save_calibration(TouchInput *touch);

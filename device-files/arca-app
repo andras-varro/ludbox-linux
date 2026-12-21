@@ -363,7 +363,7 @@ RESPAWN_EOF
 
     echo "  Launching: ${APP_EXEC:-(none — will fall back)} (with respawn)"
     start-stop-daemon --start --background --make-pidfile \
-        --pidfile "$PIDFILE" --exec "$RESPAWN_SCRIPT"
+        --pidfile "$PIDFILE" --exec "$RESPAWN_SCRIPT" 9>&-
     SSD_RC=$?
     if [ "$SSD_RC" -ne 0 ]; then
         # rc=1 also means "already running", and the old unconditional fallback
@@ -373,7 +373,7 @@ RESPAWN_EOF
             echo "  start-stop-daemon rc=$SSD_RC but the wrapper is running — not starting a second one"
         else
             echo "  start-stop-daemon failed (rc=$SSD_RC) — starting the wrapper directly"
-            "$RESPAWN_SCRIPT" &
+            "$RESPAWN_SCRIPT" 9>&- &
             echo $! > "$PIDFILE"
         fi
     fi
@@ -473,10 +473,26 @@ do_status() {
     fi
 }
 
+# start, stop and restart are mutually exclusive: one flock on fd 9 for the whole action.  Without it two
+# overlapping restarts each stopped, then each started a wrapper, and every wrapper's `kill -9 -1` (as the
+# app user, before an app start) killed the other wrapper's launcher - a SIGKILL storm that ended on the
+# Rescue screen (measured on a Pi 400).  A second caller now waits for the first to finish and then finds a
+# consistent state (restart: stops what the first started, then starts one wrapper).  The lock dies with the
+# script, so a crash leaves nothing stale.  fd 9 is closed for the wrapper (9>&- below): inherited, it would
+# hold the lock for as long as the wrapper lives.  No flock applet: runs unlocked, as before.
+LOCKFILE=/var/run/arca-app.lock
+take_lock() {
+    command -v flock >/dev/null 2>&1 || return 0
+    if ( : 9>"$LOCKFILE" ) 2>/dev/null; then
+        exec 9>"$LOCKFILE"
+        flock 9 2>/dev/null || true
+    fi
+}
+
 case "$1" in
-    start)                do_start ;;
-    stop)                 do_stop ;;
-    restart|force-reload) do_stop; sleep 2; do_start ;;
+    start)                take_lock; do_start ;;
+    stop)                 take_lock; do_stop ;;
+    restart|force-reload) take_lock; do_stop; sleep 2; do_start ;;
     status)               do_status ;;
     *)  echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
 esac

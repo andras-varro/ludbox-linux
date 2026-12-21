@@ -473,6 +473,23 @@ urun "$W/u9" 1 import "$W/legacy2.tar.gz" ludfin ludkino vnc scummvm-config > "$
 check "legacy Ludfin login lands under the user's config" "fin" "$(cat "$W/u9/home/arca/.config/arca/ludfin/ludfin.conf" 2> /dev/null)"
 check "legacy Ludkino login lands under the user's config" "kino" "$(cat "$W/u9/home/arca/.config/arca/ludkino/ludkino.conf" 2> /dev/null)"
 check "legacy VNC client file lands under the user's config" "vnc" "$(cat "$W/u9/home/arca/.config/arca/vnc_client.conf" 2> /dev/null)"
+# profiles/ is user data under the home: both profiles' saves travel, and a unit with none exports cleanly.
+mkunit "$W/pf" /home/arca
+mkdir -p "$W/pf/home/arca/profiles/p1/data/retro/saves" "$W/pf/home/arca/profiles/p2/data/scummvm-saves"
+printf 'next_id=3\np1\tGrown\t1\tnormal\np2\tKid\t2\tnormal\n' > "$W/pf/home/arca/profiles/profiles.conf"
+echo s1 > "$W/pf/home/arca/profiles/p1/data/retro/saves/a.srm"; echo s2 > "$W/pf/home/arca/profiles/p2/data/scummvm-saves/b.sav"
+mkdir -p "$W/pfout"
+urun "$W/pf" 1 export "$W/pfout" profiles > "$W/pf.exp"
+check "profiles export reports the archive" "exported" "$(grep -c '^exported ' "$W/pf.exp" | sed 's/^1$/exported/')"
+rm -rf "$W/pf/home/arca/profiles"
+PFA=$(sed -n 's/^exported //p' "$W/pf.exp")
+check "profiles import restores both profiles" "imported profiles
+done reboot=no" "$(urun "$W/pf" 1 import "$PFA" profiles)"
+check "profiles import brings back each profile's saves and the registry" "s1 s2 3" "$(cat "$W/pf/home/arca/profiles/p1/data/retro/saves/a.srm") $(cat "$W/pf/home/arca/profiles/p2/data/scummvm-saves/b.sav") $(wc -l < "$W/pf/home/arca/profiles/profiles.conf" | tr -d ' ')"
+mkunit "$W/pn" /home/arca
+mkdir -p "$W/pnout"
+check "a unit with no profiles exports the item without an error" "ok" "$(urun "$W/pn" 1 export "$W/pnout" profiles | grep -v '^exported ' | grep -c . | sed 's/^0$/ok/')"
+check "the profiles item is declared secret (it holds PINs and sign-ins)" "item profiles unit=no secret=yes reboot=no Profiles (saves, settings and sign-ins of each person)" "$(urun "$W/pn" 1 items | grep '^item profiles ')"
 check "legacy ScummVM ini lands under the user's config" "ini" "$(cat "$W/u9/home/arca/.config/arca/scummvm.ini" 2> /dev/null)"
 check "user keys go to the user config, merged" "audio_enabled=1
 rotation=1
@@ -592,6 +609,47 @@ check "stream: a link in the target path is refused" "error refusing a link at e
 check "stream: nothing landed through the link" "0" "$(find "$W/linkdst" -type f | grep -c .)"
 rm -f "$W/u6/etc"; mkdir -p "$W/u6/etc"; echo old > "$W/u6/etc/hostname"; chmod 600 "$W/u6/etc/hostname"
 check "stream: a good member replaces the file and keeps its mode" "ok 600" "$(urun "$W/u6" 1 restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" > /dev/null; echo "$(cat "$W/u6/etc/hostname") $(stat -c %a "$W/u6/etc/hostname")")"
+# the time zone: the zone NAME travels (etc/timezone); the localtime link is never archived and is recreated on restore
+tzunit() { # tzunit <dir> <zone> [<link zone>]: a unit whose zone is <zone>, its link pointing at <link zone> (default the same)
+  mkunit "$1" /home/arca
+  mkdir -p "$1/usr/share/zoneinfo/Europe" "$1/usr/share/zoneinfo/Etc"
+  echo z > "$1/usr/share/zoneinfo/Europe/Berlin"; echo z > "$1/usr/share/zoneinfo/Etc/UTC"
+  echo "$2" > "$1/etc/timezone"
+  ln -sf "/usr/share/zoneinfo/${3:-$2}" "$1/etc/localtime"
+}
+tzunit "$W/tz1" Europe/Berlin
+check "time zone export succeeds with a link at etc/localtime" "exported" "$(urun "$W/tz1" 1 export "$W/tzs" timezone | sed -n 's/^\(exported\) .*/\1/p')"
+check "the archive holds the name and no link" "etc/timezone" "$(tar -tzf "$W/tzs"/ludbox-backup-*.tar.gz | grep 'etc/')"
+tzunit "$W/tz2" Etc/UTC
+urun "$W/tz2" 1 import "$W/tzs"/ludbox-backup-*.tar.gz timezone > /dev/null
+check "direct restore recreates the link for the restored zone" "/usr/share/zoneinfo/Europe/Berlin Europe/Berlin" "$(readlink "$W/tz2/etc/localtime") $(cat "$W/tz2/etc/timezone")"
+tzunit "$W/tz3" Etc/UTC
+urun "$W/tz3" 0 import --system-out "$W/tzso" "$W/tzs"/ludbox-backup-*.tar.gz timezone > /dev/null
+urun "$W/tz3" 1 restore-system-stream timezone < "$W/tzso/sys-1.tar" > /dev/null
+check "restore through the helper stream recreates the link" "/usr/share/zoneinfo/Europe/Berlin" "$(readlink "$W/tz3/etc/localtime")"
+# a hostile archive: a link member, a traversing zone name, a link planted as the name file
+mkdir -p "$W/tzev/tmp" "$W/tzev/etc"
+tar -xzOf "$W/tzs"/ludbox-backup-*.tar.gz tmp/ludbox-backup.info > "$W/tzev/tmp/ludbox-backup.info"
+tzevil() { # tzevil <name> : archive <name> from $W/tzev
+  (cd "$W/tzev" && tar -cf - tmp/ludbox-backup.info etc | gzip -c > "$W/tzev-$1.tar.gz")
+}
+rm -rf "$W/tzev/etc"; mkdir "$W/tzev/etc"; ln -s /etc/shadow "$W/tzev/etc/localtime"; echo Europe/Berlin > "$W/tzev/etc/timezone"; tzevil link
+tzunit "$W/tz4" Etc/UTC
+urun "$W/tz4" 1 import "$W/tzev-link.tar.gz" timezone > /dev/null
+check "a link member at etc/localtime in an archive is never extracted" "/usr/share/zoneinfo/Europe/Berlin" "$(readlink "$W/tz4/etc/localtime")"
+rm -rf "$W/tzev/etc"; mkdir "$W/tzev/etc"; echo ../../../etc/shadow > "$W/tzev/etc/timezone"; tzevil trav
+tzunit "$W/tz5" Etc/UTC
+urun "$W/tz5" 1 import "$W/tzev-trav.tar.gz" timezone > /dev/null
+check "a traversing zone name leaves the link alone" "/usr/share/zoneinfo/Etc/UTC" "$(readlink "$W/tz5/etc/localtime")"
+rm -rf "$W/tzev/etc"; mkdir "$W/tzev/etc"; ln -s /etc/shadow "$W/tzev/etc/timezone"; tzevil nlink
+tzunit "$W/tz6" Etc/UTC
+urun "$W/tz6" 1 import "$W/tzev-nlink.tar.gz" timezone > /dev/null
+check "a link planted as the name file does not repoint the zone" "/usr/share/zoneinfo/Etc/UTC" "$(readlink "$W/tz6/etc/localtime")"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; ln -s /etc/shadow "$W/st/etc/localtime"
+tzunit "$W/tz7" Etc/UTC
+check "stream: a link member at etc/localtime is refused" "error unsafe member" "$(urun "$W/tz7" 1 restore-system-stream timezone < "$(sysstream "$W/st" etc/localtime)" 2>&1 | head -n 1 | cut -c1-19)"
+rm -rf "$W/st"; mkdir -p "$W/st/etc"; ln -s /etc/shadow "$W/st/etc/elsewhere"
+check "stream: a link member at another path is refused" "error unsafe member" "$(urun "$W/tz7" 1 restore-system-stream timezone < "$(sysstream "$W/st" etc/elsewhere)" 2>&1 | head -n 1 | cut -c1-19)"
 # the key table here must match native_apps/common/config.c
 CFGC="$HERE/native_apps/common/config.c"
 CKEYS=$(sed -n '/user_keys\[\] = {/,/};/p' "$CFGC" | grep -o '"[a-z0-9_]*"' | tr -d '"')

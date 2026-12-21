@@ -26,7 +26,7 @@ typedef struct VNCConfig {
 // Runtime config file (key=value format, lines starting with # are comments).
 // The file lives in the user's config directory (arca_config_path in native_apps/common/arca_user.h, the one home of the rule);
 // VNC_CONFIG_OLD_FILE is the read-only fallback for a file saved before the user model.
-#define VNC_CONFIG_FILE arca_config_path("vnc_client.conf")
+#define VNC_CONFIG_FILE arca_pconfig_path("vnc_client.conf")
 #define VNC_CONFIG_OLD_FILE "/opt/vnc_client/vnc_client.conf"
 
 // Device Paths

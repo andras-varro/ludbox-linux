@@ -116,6 +116,19 @@ int main(void) {
     CHECK(bk_parse_system_skipped("system skipped -x") == 0);
     CHECK(bk_parse_system_skipped("system wifi") == 0);
 
+    /* H  ticking a secret item asks for the root password */
+    {
+        BkItem sec = { .secret = true }, plain = { .secret = false };
+        CHECK(bk_tick_auth(&sec, true, false, true) == BK_TICK_ASK);        /* secret, not yet authorised: ask */
+        CHECK(bk_tick_auth(&sec, true, true, true) == BK_TICK_FREE);        /* once per visit */
+        CHECK(bk_tick_auth(&sec, false, false, true) == BK_TICK_FREE);      /* unticking never asks */
+        CHECK(bk_tick_auth(&sec, false, true, false) == BK_TICK_FREE);
+        CHECK(bk_tick_auth(&sec, true, false, false) == BK_TICK_NO_ROOT);   /* no root password: refused */
+        CHECK(bk_tick_auth(&sec, true, true, false) == BK_TICK_FREE);       /* already proved it */
+        CHECK(bk_tick_auth(&plain, true, false, true) == BK_TICK_FREE);     /* not secret: never */
+        CHECK(bk_tick_auth(&plain, true, false, false) == BK_TICK_FREE);
+    }
+
     printf("backup_parse_test: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

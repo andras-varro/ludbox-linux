@@ -46,6 +46,10 @@
 #include "common/grid_view.h"
 #include "common/app_manifest.h"
 #include "common/grid_menu.h"
+#include "common/profile_pick.h"
+#include "common/pin_gate.h"
+#include "common/idle_lock.h"
+#include "control_panel/profiles_logic.h"
 #include "common/cpu_hold.h"
 #include "common/arca_priv_path.h"
 #include "priv_argv.h"
@@ -121,6 +125,11 @@ static IconGrid grid;
  * stack starts at the height ModalDialog draws a message, so one would collide. */
 /* PWR_KEEP is the fourth button, present only while an update is on trial. */
 enum { PWR_SHUTDOWN = 0, PWR_REBOOT = 1, PWR_CANCEL = 2, PWR_KEEP = 3 };
+static int pwr_switch_idx = -1;   /* the SWITCH PROFILE button, after KEEP when present; -1 with fewer than two profiles */
+static ProfileRegistry g_reg;      /* the profile registry, read once at start (profiles.h); g_reg_ok: it exists and loaded */
+static bool g_reg_ok;
+static int g_lock_fd = -1;         /* the instance lock, closed before a re-exec so the new image can take it */
+static char **g_argv;
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
 /* The boot-loader question at Keep: only while `arca-update status` says
@@ -176,7 +185,7 @@ typedef struct {
     TopBar      bar;
     StatusCtx   status_ctx;
     const StatusMsg *msg;           /* the message shown, NULL = none */
-    char        title[CUSTOM_TITLE_MAX + 1];  /* the title bar text: a copy, re-read after each app returns */
+    char        title[CUSTOM_TITLE_MAX + PROFILE_NAME_MAX + 4];  /* the title bar text (+ " - " and the profile name): a copy, re-read after each app returns */
 } Launcher;
 
 /* Prints the layout receipts ("launcher: safe …", "launcher: bar …") — see
@@ -215,6 +224,8 @@ static void status_init(Launcher *l) {
 
 /* Open the page that fixes the shown message. */
 static void launch_message(Launcher *l, const char *fb_dev, const char *touch_dev);
+static Launcher *g_lock_home;   /* home_lock(): the launcher armed for the picker lock, NULL disarmed */
+static void recheck_profile(Launcher *l);
 
 /* ════════════════════════════════════════════════════════════════════════ */
 /*  Manifest parsing                                                       */
@@ -242,6 +253,20 @@ static void free_icons(Launcher *l) {
  * visible tiles in order, each with its icon; scanned on every call so a change made by a child
  * shows when it exits. */
 static TileSet tiles;
+/* True when the active profile is a restricted one: its grid is the allowed list plus its own pins, and every launch goes
+ * through profile_access_denied() again.  A folder (the Wine Cellar) never loads the registry for the picker, so it reads
+ * it here: otherwise a privileged tile inside it would start for a restricted profile. */
+static bool restricted_active(void) {
+    ProfileRegistry folder_reg;
+    const ProfileRegistry *r = &g_reg;
+    if (!g_reg_ok) {
+        if (!folder_title || profiles_load(&folder_reg) != 0) return false;
+        r = &folder_reg;
+    }
+    const Profile *ap = profiles_find(r, arca_profile_id());
+    return ap && ap->kind == PROFILE_RESTRICTED;
+}
+
 
 static int scan_apps(Launcher *l) {
     /* The view (NORMAL / SMALL / LIST) is the Apps page's to change, so it is re-read with the list. */
@@ -265,7 +290,12 @@ static int scan_apps(Launcher *l) {
         int refused = 0;
         tile_set_scan_folder(&tiles, apps_dir, touch_present(&l->touch), &refused);
         if (refused > 0) LOG_WARN(&l->logger, "%d manifest(s) in %s do not name the helper or a fixed wrapper: not shown", refused, apps_dir);
-    } else tile_set_scan_merged(&tiles, apps_dir, arca_launcher_path("apps"), touch_present(&l->touch));
+    } else tile_set_scan_merged(&tiles, apps_dir, arca_plauncher_path("apps"), touch_present(&l->touch));
+    if (!folder_title && restricted_active()) {
+        static char allowed[PROFILE_ALLOWED_MAX][PROFILE_STEM_MAX];
+        int na = profiles_allowed_load(arca_profile_id(), allowed, PROFILE_ALLOWED_MAX);
+        tile_set_restrict(&tiles, allowed, na < 0 ? 0 : na);   /* an unreadable list shows nothing */
+    }
     tile_set_compose(&tiles);
     if (tiles.over > 0)
         LOG_WARN(&l->logger, "%d manifest(s) in %s over the %d-tile cap not shown", tiles.over, apps_dir, TILE_SET_MAX);
@@ -305,8 +335,22 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
  * without restarting the launcher.  The bar holds l->title, a copy that only
  * this function writes. */
 static void refresh_title(Launcher *l) {
+    /* A rename in the Control Panel happened in another process: take the registry again (a failed read keeps the
+     * old one) so the name below is the current one. */
+    if (!folder_title && g_reg_ok) {
+        ProfileRegistry fresh;
+        if (profiles_load(&fresh) == 0) g_reg = fresh;
+    }
     snprintf(l->title, sizeof(l->title), "%s",
              folder_title ? folder_title : customization_launcher_title());
+    /* With two or more profiles the active one's name sits beside the title. */
+    if (!folder_title && g_reg_ok && g_reg.count >= 2) {
+        const Profile *ap = profiles_find(&g_reg, arca_profile_id());
+        if (ap) {
+            size_t n = strlen(l->title);
+            snprintf(l->title + n, sizeof l->title - n, " - %s", ap->name);
+        }
+    }
     l->bar.title = l->title;
     l->needs_redraw = true;
 }
@@ -412,6 +456,11 @@ static void draw_launcher(Launcher *l) {
     if (l->app_count == 0 && folder_title) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "This folder is empty", RGB(150, 150, 150), 3);
+    } else if (l->app_count == 0 && restricted_active()) {
+        text_draw_centered(&l->fb, l->fb.width / 2, 220,
+                           "No apps here yet", RGB(150, 150, 150), 3);
+        text_draw_centered(&l->fb, l->fb.width / 2, 260,
+                           "Ask a parent to choose apps", RGB(100, 100, 100), 2);
     } else if (l->app_count == 0) {
         text_draw_centered(&l->fb, l->fb.width / 2, 220,
                            "No apps installed", RGB(150, 150, 150), 3);
@@ -468,12 +517,16 @@ static int handle_touch(Launcher *l, const TouchState *ts) {
  * reboot" is 22 glyphs, 264 px at text scale 2, in a 200 px button: it would
  * overrun, so the label is the shorter one.) */
 static void power_dialog_setup(bool keep) {
-    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, keep ? 4 : 3);
+    int n = keep ? 4 : 3;
+    pwr_switch_idx = profile_pick_switch_offered(g_reg_ok ? &g_reg : NULL) ? n++ : -1;
+    modal_dialog_init(&power_dialog, "SHUT DOWN OR REBOOT?", NULL, n);
     modal_dialog_set_button(&power_dialog, PWR_SHUTDOWN, "SHUT DOWN", BTN_COLOR_DANGER, COLOR_WHITE);
     modal_dialog_set_button(&power_dialog, PWR_REBOOT,   "REBOOT",    BTN_COLOR_WARNING, COLOR_WHITE);
     modal_dialog_set_button(&power_dialog, PWR_CANCEL,   "CANCEL",    RGB(100, 100, 100), COLOR_WHITE);
     if (keep)
         modal_dialog_set_button(&power_dialog, PWR_KEEP, "KEEP UPDATE", BTN_COLOR_PRIMARY, COLOR_WHITE);
+    if (pwr_switch_idx >= 0)
+        modal_dialog_set_button(&power_dialog, pwr_switch_idx, "SWITCH PROFILE", BTN_COLOR_PRIMARY, COLOR_WHITE);
 }
 
 /* The one-button notice: the revert notice at start-up, a failed Keep. */
@@ -630,6 +683,7 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
                        const char *fb_dev, const char *touch_dev)
 {
+    g_lock_home = NULL;   /* the home loop re-arms the picker lock */
     /* A Wine Cellar shortcut on the home grid names the game's own tile (target=.../<stem>.app): the
      * helper starts that stem, not the shortcut's. */
     char tstem[64];
@@ -642,6 +696,11 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
             tstem[bl - 4] = '\0';
             stem = tstem;
         }
+    }
+    /* The second check of the restricted deny list (the tile set already left these out): whatever path got here. */
+    if (restricted_active() && profile_access_denied(stem, app)) {
+        LOG_WARN(&l->logger, "Refused for a restricted profile: %s (%s)", app->name, app->exec_path);
+        return;
     }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 
@@ -741,6 +800,7 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
 
     /* Re-init gamepad after child exits */
     gamepad_init(&l->gamepad);
+    recheck_profile(l);                  /* the app may have switched profile */
 
     /* Wait-for-release drain: prevent auto-relaunch from held Enter/A.
      *
@@ -963,12 +1023,215 @@ static void start_keep(Launcher *l) {
     modal_dialog_show(&bl_dialog);
 }
 
+/* ── Profiles: the picker, and the launcher's restart into a profile ─────────────────────────────
+ * The active profile is $ARCA_PROFILE (inherited by every app the launcher starts) and, for a respawn, the tmpfs
+ * runtime file (arca_user.h).  A process never changes profile: choosing or switching writes both and re-execs the
+ * launcher, so every cached per-person path is recomputed.  The instance lock is an flock on an open file
+ * description that exec would keep, which would refuse the new image: it is closed first. */
+static void reexec_launcher(Launcher *l) {
+    if (l) {
+        logger_close(&l->logger);
+        gamepad_close(&l->gamepad);
+        touch_close(&l->touch);
+        fb_close(&l->fb);
+    }
+    if (g_lock_fd >= 0) close(g_lock_fd);
+    execv("/proc/self/exe", g_argv);
+    perror("app_launcher: re-exec failed");
+    _exit(1);   /* the respawn loop starts a fresh launcher; the runtime file carries the choice */
+}
+
+static void activate_profile(const char *id) {
+    if (profile_runtime_write(ARCA_PROFILE_RUNTIME_FILE, id) != 0)
+        fprintf(stderr, "app_launcher: could not write %s\n", ARCA_PROFILE_RUNTIME_FILE);
+    setenv("ARCA_PROFILE", id, 1);
+}
+
+/* The profile's own PIN, asked before it is activated: true when it has none or the PIN (or the admin password) was
+ * accepted.  Cancel, a locked PIN and a failure all refuse: nothing activates without it. */
+static bool profile_pin_passed(Launcher *l, const Profile *p) {
+    ProfileConf c;
+    if (profiles_conf_load(p->id, &c) != 0 || !c.pin[0]) return true;
+    return pin_gate_ask(&l->fb, &l->touch, &l->gamepad, p->name, PIN_WHO_PROFILE, p->id) == PIN_GATE_OK;
+}
+
+/* A lone profile with a PIN: the picker has nothing to choose, so ask for the PIN on a plain screen, again after a
+ * cancel or a lock, until it is right.  Activates and re-execs on success; returns only when asked to quit. */
+static void run_lone_prompt(Launcher *l, const Profile *p) {
+    bool prev_pressed = true;
+    bool ask = true;
+    while (!quit_flag) {
+        if (ask) {
+            ask = false;
+            if (profile_pin_passed(l, p)) {
+                LOG_INFO(&l->logger, "Profile unlocked: %s", p->id);
+                activate_profile(p->id);
+                reexec_launcher(l);
+            }
+            fb_clear(&l->fb, BG_COLOR);
+            text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 - 30, p->name, COLOR_WHITE, 3);
+            text_draw_centered(&l->fb, l->fb.width / 2, l->fb.height / 2 + 20, "TAP TO ENTER THE PIN", COLOR_WHITE, 2);
+            fb_swap(&l->fb);
+            prev_pressed = true;   /* the finger of the last tap must lift first */
+        }
+        touch_poll(&l->touch);
+        TouchState ts = touch_get_state(&l->touch);
+        gamepad_poll(&l->gamepad, &l->input, ts.x, ts.y, ts.pressed);
+        gamepad_tick(&l->gamepad, get_time_ms());
+        const ButtonState *b = l->input.buttons;
+        if ((ts.pressed && !prev_pressed) || b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) ask = true;
+        prev_pressed = ts.pressed;
+        usleep(FRAME_DELAY_ACTIVE_US);
+    }
+}
+
+static void switch_profile(Launcher *l) {
+    if (!profile_switch_allowed(&l->fb, &l->touch, &l->gamepad,
+                                g_reg_ok ? profiles_find(&g_reg, arca_profile_id()) : NULL)) return;
+    LOG_INFO(&l->logger, "Switching profile");
+    profile_runtime_write(ARCA_PROFILE_RUNTIME_FILE, NULL);
+    unsetenv("ARCA_PROFILE");
+    reexec_launcher(l);
+}
+
+/* The picker's title, in one place, and the band under the screen top it occupies. */
+static const char PICKER_TITLE[] = "WHO'S HERE?";
+#define PICKER_TITLE_RESERVE 54
+/* The picker's grid view; GRID_VIEW_LIST here makes it a list, nothing else in the picker changes. */
+#define PICKER_VIEW GRID_VIEW_NORMAL
+
+/* The picker's tile block (a fixed PROFILE_PICK_COLS x PROFILE_PICK_ROWS of the home grid's tile, centred for the
+ * profiles present) and its touch state: the same widget and gesture the home grid uses. */
+static IconGrid pgrid;
+static IconGridTouch picker_touch;
+
+/* Blocks until a tile is chosen, then activates it and re-execs (does not return); returns -1
+ * only when asked to quit.  B and Esc do nothing here: there is nowhere to go back to. */
+static int run_picker(Launcher *l) {
+    int count = g_reg.count;
+    icon_grid_layout_block(&pgrid, &l->fb, PICKER_TITLE_RESERVE, "picker", PICKER_VIEW, PROFILE_PICK_COLS, PROFILE_PICK_ROWS, count);
+    int page0 = 0;
+    uint32_t *icons[PROFILES_MAX] = { NULL };
+    for (int i = 0; i < count; i++) {
+        char p[64];
+        snprintf(p, sizeof p, "/opt/arca/icons/profile_%02d.ppm", g_reg.p[i].avatar);
+        icons[i] = icon_grid_load_icon(p);
+    }
+    ProfilePickFocus pf = { 0, 0 };
+    bool prev_pressed = true;   /* a finger still down from the tap that brought us here must lift first */
+    bool redraw = true;
+    while (!quit_flag) {
+        touch_poll(&l->touch);
+        TouchState ts = touch_get_state(&l->touch);
+        gamepad_poll(&l->gamepad, &l->input, ts.x, ts.y, ts.pressed);
+        gamepad_tick(&l->gamepad, get_time_ms());
+        {
+            const ButtonState *kb = l->input.buttons;
+            bool nav = kb[BTN_ID_UP].pressed || kb[BTN_ID_DOWN].pressed || kb[BTN_ID_LEFT].pressed ||
+                       kb[BTN_ID_RIGHT].pressed || kb[BTN_ID_ACTION].pressed || kb[BTN_ID_JUMP].pressed;
+            pointer_update(&l->pointer, &l->input, ts.pressed, nav, &ts);
+        }
+        int chosen = -1;
+        /* a tap: the home grid's gesture (a swipe or sliding off the tile cancels) */
+        if (ts.pressed && !prev_pressed && pf.shown) { pf.shown = 0; redraw = true; }
+        {
+            int hit = icon_grid_touch(&picker_touch, &pgrid, count, &page0, &ts, -1);
+            if (hit >= 0 && hit < count) chosen = hit;
+        }
+        prev_pressed = ts.pressed;
+
+        const ButtonState *b = l->input.buttons;
+        int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
+                                      btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
+        ProfilePickFocus old = pf;
+        if (dir >= 0) {
+            if (!pf.shown) { pf.shown = 1; if (pf.sel < 0 || pf.sel >= count) pf.sel = 0; }   /* the first key only shows the ring */
+            else pf.sel = icon_grid_nav(&pgrid, count, pf.sel, (UiDir)dir,
+                                        icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
+                                                            b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed) >= 0);
+        }
+        if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
+            int e = profile_pick_enter(&pf, count);
+            if (e >= 0) chosen = e;
+            else if (!pf.shown) { pf.shown = 1; }
+        }
+        if (pf.sel != old.sel || pf.shown != old.shown) redraw = true;
+
+        if (chosen >= 0 && !profile_pin_passed(l, &g_reg.p[chosen])) {
+            chosen = -1;            /* cancelled, locked or failed: back to the picker, nothing activates */
+            prev_pressed = true;    /* the finger of the PIN screen's last tap must lift first */
+            redraw = true;
+        }
+        if (chosen >= 0) {
+            LOG_INFO(&l->logger, "Profile chosen: %s", g_reg.p[chosen].id);
+            for (int i = 0; i < count; i++) free(icons[i]);
+            activate_profile(g_reg.p[chosen].id);
+            reexec_launcher(l);
+        }
+        if (redraw) {
+            fb_clear(&l->fb, BG_COLOR);
+            text_draw_centered(&l->fb, l->fb.width / 2, 30, PICKER_TITLE, COLOR_WHITE, 3);
+            for (int i = 0; i < count; i++) {
+                int x, y;
+                icon_grid_tile_xy(&pgrid, i, &x, &y);
+                icon_grid_draw_tile(&l->fb, &pgrid, x, y, g_reg.p[i].name, icons[i],
+                                    icon_grid_letter_color(g_reg.p[i].name), false);
+                if (pf.shown && pf.sel == i) icon_grid_draw_selection(&l->fb, &pgrid, x, y);
+            }
+            fb_swap(&l->fb);
+            pointer_invalidate(&l->pointer);
+            redraw = false;
+        }
+        pointer_paint(&l->pointer, &l->fb);
+        usleep(FRAME_DELAY_ACTIVE_US);
+    }
+    for (int i = 0; i < count; i++) free(icons[i]);
+    return -1;
+}
+
+/* The idle lock on the home screen (framebuffer.h fb_set_lock_handler) is the picker, or the lock screen for a restricted
+ * profile (lock_decide.h): the launcher never shows the
+ * apps' lock screen over itself.  Armed only while the home loop runs; any other screen just takes the wake. */
+
+static void home_lock(Framebuffer *fb, long long dark_ms) {
+    if (g_lock_home && !quit_flag && idle_lock_due(dark_ms)) {
+        Launcher *l = g_lock_home;
+        g_lock_home = NULL;
+        /* A restricted profile gets the lock screen, never the picker: the picker would let the child pick any
+         * profile without the parent gate.  SWITCH PROFILE there asks the parent and ends this process; the
+         * respawn starts the launcher into the picker. */
+        if (idle_lock_home_view() == LOCK_VIEW_SCREEN)
+            idle_lock_run(fb, dark_ms);
+        else
+            run_picker(l);        /* re-execs on a choice; returns only when asked to quit */
+        l->needs_redraw = true;
+    }
+}
+
+/* An app's SWITCH PROFILE (idle_lock.c) cleared the runtime file; this process's $ARCA_PROFILE still names the old
+ * profile.  The home restarts into the picker, a folder ends so the home sees it. */
+static void recheck_profile(Launcher *l) {
+    const char *cur = arca_profile_id();
+    if (!cur) return;
+    char line[16] = "";
+    FILE *rf = fopen(ARCA_PROFILE_RUNTIME_FILE, "r");
+    if (rf) { if (!fgets(line, sizeof line, rf)) line[0] = '\0'; fclose(rf); }
+    const char *rid = arca_profile_pick(NULL, line);
+    if (rid && strcmp(rid, cur) == 0) return;
+    LOG_INFO(&l->logger, "Active profile cleared while an app ran");
+    if (folder_title) { quit_flag = 1; return; }
+    unsetenv("ARCA_PROFILE");
+    reexec_launcher(l);
+}
+
 static void choose_power(Launcher *l, int idx) {
     modal_dialog_hide(&power_dialog);
     power_press = -1;
     if (idx == PWR_SHUTDOWN || idx == PWR_REBOOT)
         execute_power_action(l, idx);
-    else if (idx == PWR_KEEP) {
+    else if (idx >= 0 && idx == pwr_switch_idx) {
+        switch_profile(l);
+    } else if (idx == PWR_KEEP) {
         start_keep(l);
     }
 }
@@ -1049,7 +1312,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
         char sstem[64];
-        if (si < 0 || shortcut_write_wine(arca_launcher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
+        if (si < 0 || shortcut_write_wine(arca_plauncher_path("apps"), &tiles.t[si].m, tiles.dir, tiles.t[si].stem, sstem, sizeof sstem) != 0)
             LOG_ERROR(&l->logger, "could not add %s to the home grid", l->apps[hide_tile].m.name);
         else
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
@@ -1273,6 +1536,34 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    g_lock_fd = lock_fd;
+    g_argv = argv;
+
+    /* Profiles (the home only; a folder inherits the home's choice through the environment).  With one profile it is
+     * activated without a screen; with two or more and no valid active one the picker runs once the screen is up. */
+    bool want_picker = false;
+    const Profile *lone_ask = NULL;   /* the lone profile that has a PIN: asked for it before it is activated */
+    if (!folder_title && profiles_load(&g_reg) == 0) {
+        g_reg_ok = true;
+        char rline[16] = "";
+        FILE *rf = fopen(ARCA_PROFILE_RUNTIME_FILE, "r");
+        if (rf) { if (!fgets(rline, sizeof rline, rf)) rline[0] = '\0'; fclose(rf); }
+        const char *auto_id = NULL;
+        ProfilePickMode pm = profile_pick_decide(&g_reg, getenv("ARCA_PROFILE"), rline, &auto_id);
+        if (pm == PROFILE_PICK_AUTO) {
+            ProfileConf lc;
+            if (profiles_conf_load(auto_id, &lc) == 0 && profile_pick_auto_asks(pm, lc.pin)) {
+                lone_ask = profiles_find(&g_reg, auto_id);   /* asked once the screen is up */
+                pm = PROFILE_PICK_NONE;
+            }
+        }
+        if (pm == PROFILE_PICK_AUTO) {
+            activate_profile(auto_id);
+            reexec_launcher(NULL);
+        }
+        want_picker = pm == PROFILE_PICK_SHOW;
+    }
+
     signal(SIGTERM, on_sigterm);
     signal(SIGINT,  on_sigterm);
 
@@ -1334,8 +1625,11 @@ int main(int argc, char *argv[]) {
 
     status_init(&launcher);   /* first reading: the bar is right on the first frame */
 
+    if (!folder_title) fb_set_lock_handler(home_lock);   /* a folder shows the apps' lock screen */
     power_dialog_setup(false);
-    first_boot_check(&launcher, fb_dev, touch_dev);
+    if (want_picker) run_picker(&launcher);   /* re-execs on a choice; returns only when asked to quit */
+    if (lone_ask && !quit_flag) run_lone_prompt(&launcher, lone_ask);
+    if (!quit_flag) first_boot_check(&launcher, fb_dev, touch_dev);
 
     /* A rollback leaves one sentence for us: show it once, then delete it.  The
      * flag keeps it to once per process even if the unlink fails. */
@@ -1359,6 +1653,7 @@ int main(int argc, char *argv[]) {
 
     /* ── Main loop — polling-based, with dirty-flag rendering ───── */
     while (!quit_flag) {
+        if (!folder_title) g_lock_home = &launcher;   /* the home screen: a lock shows the picker */
         /* Save visual state for dirty detection */
         IconGridFocus old_sel = launcher.focus;
         int old_page     = launcher.current_page;

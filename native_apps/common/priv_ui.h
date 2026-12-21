@@ -37,4 +37,10 @@ PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, cons
  * refused first try leaves nothing behind.  Both must be seekable files when given. */
 PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                         int in_fd, int out_fd);
+
+/* priv_call_fds() that first tries known_pw (a password frame, "<pw>\n", already verified by the caller; NULL or
+ * "" = none), so a page that proved the password earlier in its visit does not ask again.  If the helper still
+ * refuses it, the prompt runs as in priv_call_fds(). */
+PrivState priv_call_fds_pw(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
+                           int in_fd, int out_fd, const char *known_pw);
 #endif

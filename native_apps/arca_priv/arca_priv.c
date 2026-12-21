@@ -941,7 +941,9 @@ int main(int argc, char *argv[]) {
         pwbuf[pwlen] = '\0';
         /* users-passwd: [current\n]new\nnew\n; every other verb: current\n */
         int has_current = plan.kind == PRIV_USERS_PASSWD ? nlines >= 3 : nlines >= 1;
-        if (!auth_not_needed()) {
+        /* auth-check exists to prove the person at the screen knows the root password, so the two states that waive
+         * authentication for every other admin verb (admin-mode, the undecided first boot) must not waive it. */
+        if (plan.kind == PRIV_AUTH_CHECK || !auth_not_needed()) {
             char cur[SHA512CRYPT_MAX_PW + 2] = "";
             if (has_current) { snprintf(cur, sizeof cur, "%.*s", (int)strcspn(pwbuf, "\n"), pwbuf); }
             if (authenticate(has_current ? cur : NULL) != 0) return done(2, "auth");
@@ -961,6 +963,7 @@ int main(int argc, char *argv[]) {
         if (fd >= 0) close(fd);
         return done(rc, rc ? "failed" : "ok");
     }
+    case PRIV_AUTH_CHECK: return done(0, "ok");   /* authenticate() above already passed */
     case PRIV_USERS_STATUS: rc = users_status(); return done(rc, rc ? "failed" : "ok");
     case PRIV_SETTING_SET: rc = setting_set(plan.a[0], plan.a[1]); return done(rc, rc ? "failed" : "ok");
     case PRIV_USERS_PASSWD: {

@@ -129,6 +129,7 @@ static const CpPage *const all_home_pages[] = {
     &cp_network_page,
     &cp_ssh_page,
     &cp_users_page,
+    &cp_profiles_page,
     &cp_mirror_page,
     &cp_monitor_page,
     &cp_system_page,
@@ -764,8 +765,8 @@ bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out,
 /* Like cp_priv for a verb that streams through files: in_fd is its stdin and out_fd its stdout (-1 = none).
  * Posts nothing: the caller decides what a refusal means (the backup page carries on without the system
  * part).  Returns the state; priv_client_last_error() holds the helper's line. */
-PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd) {
-    return priv_call_fds(g_fb, g_touch, &g_pad, argv, in_fd, out_fd);
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd, const char *known_pw) {
+    return priv_call_fds_pw(g_fb, g_touch, &g_pad, argv, in_fd, out_fd, known_pw);
 }
 
 /* Saves the touch calibration (curve, bezel, reach) through the helper, which owns /etc and keeps the previous

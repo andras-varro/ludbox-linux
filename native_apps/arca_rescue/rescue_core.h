@@ -82,6 +82,7 @@ typedef struct {
     int (*drop)(const struct passwd *pw);                /* initgroups, setgid, setuid; 0 ok, verifies root cannot be regained */
     int (*exists)(const char *path);                     /* lstat, 1 if there */
     int (*rename_to)(const char *from, const char *to);  /* rename(2) */
+    int (*profile_ids)(const char *dir, char ids[][8], int max);  /* the profile folders (pN) directly in dir: count written to ids, 0 for none; a NULL hook means none */
     void *ctx;
 } RescueOps;
 
@@ -94,7 +95,11 @@ typedef struct {
 
 /* Look the user up, drop to it, and only then name any path: rename
  * <home>/.config/arca/launcher to launcher.bad-<stamp>.  Nothing is looked at, opened or renamed
- * before drop() has returned 0, and a failed drop ends the reset with no path touched. */
+ * before drop() has returned 0, and a failed drop ends the reset with no path touched.
+ * Launcher settings are per person once profiles exist, so the same rename is done for each
+ * <home>/profiles/<id>/.config/arca/launcher.  Nothing else is ever renamed or removed: profiles/
+ * (saved games, states, sign-ins, PINs) is user data and the reset only puts launcher folders aside.
+ * OK when at least one folder was moved and none failed, NOTHING when there was none, FAIL otherwise. */
 int rescue_reset_launcher(const RescueOps *ops, const char *user, const char *stamp);
 
 #endif

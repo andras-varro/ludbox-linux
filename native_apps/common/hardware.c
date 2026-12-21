@@ -2,6 +2,7 @@
 #include "config.h"
 #include "board.h"
 #include "blank_decide.h"
+#include "profile_blank.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,8 +32,9 @@ static void hw_load_config(void) {
         hw_led_enabled = config_led_enabled(&cfg);
         hw_led_brightness_pct = config_led_brightness(&cfg);
         hw_backlight_brightness_pct = config_backlight_brightness(&cfg);
-        hw_blank_minutes = config_blank_minutes(&cfg);
     }
+    /* the blank delay is the active profile's own (profile_blank.h); an empty cfg (no file) gives the default */
+    hw_blank_minutes = profile_blank_minutes(&cfg);
 }
 
 void hw_reload_config(void) {
@@ -427,6 +429,10 @@ static bool      blank_dark      = false;    /* the panel is dark because of us 
 static bool      blank_started   = false;
 static long long blank_last_in_ms = 0;
 static long long blank_last_poll_ms = 0;
+static long long blank_dark_since_ms = 0;   /* when the panel last went dark */
+/* How long the panel had been dark when an input woke it; -1: no such wake
+ * since hw_blank_take_wake() last asked (the idle lock, lock_decide.h). */
+static long long lock_wake_dark_ms = -1;
 
 /* A process that was not polling this long (the launcher, waiting on a game it
  * started) cannot say how long the panel has been idle: start the clock over. */
@@ -511,11 +517,15 @@ static void blank_resume(long long now) {
 static void blank_apply(BlankAction a) {
     if (a == BLANK_DO_BLANK) {
         if (!hw_backlight_present()) {
-            if (blank_fb(true)) blank_dark = true;   /* refused: stay lit, owe no wake */
+            if (blank_fb(true)) {                    /* refused: stay lit, owe no wake */
+                blank_dark = true;
+                blank_dark_since_ms = blank_now_ms();
+            }
             return;
         }
         hw_set_backlight_raw(0);
         blank_dark = true;
+        blank_dark_since_ms = blank_now_ms();
     } else if (a == BLANK_DO_WAKE || a == BLANK_WAKE_SWALLOW) {
         blank_wake_panel();
     }
@@ -550,9 +560,24 @@ bool hw_blank_note_activity(void) {
     blank_last_poll_ms = now;
     BlankAction a = blank_decide(0, hw_blank_minutes, blank_dark, true, blank_enabled);
     blank_last_in_ms = now;
+    if (a == BLANK_WAKE_SWALLOW) lock_wake_dark_ms = now - blank_dark_since_ms;
     blank_apply(a);
     return a == BLANK_WAKE_SWALLOW;
 }
+
+bool hw_blank_wake_pending(void) { return lock_wake_dark_ms >= 0; }
+long long hw_blank_peek_wake(void) { return lock_wake_dark_ms; }
+
+long long hw_blank_take_wake(void) {
+    long long d = lock_wake_dark_ms;
+    lock_wake_dark_ms = -1;
+    return d;
+}
+
+static unsigned input_epoch = 0;
+
+unsigned hw_input_epoch(void) { return input_epoch; }
+void hw_input_epoch_bump(void) { input_epoch++; }
 
 void hw_blank_keepalive(void) {
     if (!blank_dark) blank_last_in_ms = blank_now_ms();

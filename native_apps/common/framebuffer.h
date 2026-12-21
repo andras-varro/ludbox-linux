@@ -284,6 +284,25 @@ int fb_init(Framebuffer *fb, const char *device);
 // Close framebuffer
 void fb_close(Framebuffer *fb);
 
+// The idle lock (lock_decide.h).  When an input woke a panel that was dark
+// (hardware.h hw_blank_take_wake()), fb_lock_check() hands the last fb_init'd
+// surface and the dark time to the lock handler, on the caller's thread, and
+// returns when the handler does.  fb_swap() and the present paths call it, and
+// so do touch_poll() and gamepad_poll() at their entry, so an app is locked
+// before it reads the next input even if it does not draw.  Not re-entrant:
+// the handler itself presents and polls.  The handler is the one set here
+// (the launcher's profile picker), else idle_lock_run() when the binary links
+// idle_lock.o (every native app), else none (ScummVM, vnc_client: they never
+// blank, so never lock).
+typedef void (*FbLockHandler)(Framebuffer *fb, long long dark_ms);
+void fb_set_lock_handler(FbLockHandler fn);
+void fb_lock_check(void);
+// True when fb_lock_check() would show a lock now (a wake is pending and the lock is due); consumes nothing.
+// For a caller that must clear something off the screen before the lock draws: the retro overlay plane.
+bool fb_lock_due(void);
+// True while a lock handler runs.
+bool fb_lock_active(void);
+
 // Swap buffers (present back buffer to screen)
 void fb_swap(Framebuffer *fb);
 

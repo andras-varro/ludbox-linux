@@ -56,7 +56,8 @@ typedef enum {
     PRIV_WINE_EXEC,        /* root callers only: a[0]=rootdir, a[1]=command; drop to the Wine account, chroot, sh -c */
     PRIV_WINE_BOTTLE,      /* argv = arca-winlab bottle <op> ...; run as the Wine account, no chroot */
     PRIV_WINE_ADD,         /* argv = <lab>/winadd.sh size|add [--file-only] <exe> [<name>], as root; a[0]=exe, realpath-checked */
-    PRIV_UPDATE_NOTICE_ACK /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
+    PRIV_UPDATE_NOTICE_ACK, /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
+    PRIV_AUTH_CHECK        /* no action: succeeds only when the root password on fd 3 is right; admin-mode and the first-boot state never stand in for it */
 } PrivKind;
 
 typedef struct {

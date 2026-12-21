@@ -273,6 +273,11 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->kind = events ? PRIV_WIFI_EVENTS : PRIV_WIFI_CTL; out->cls = PRIV_OPEN; out->needs_stdin = !events; out->a[0] = i;
         return 0;
     }
+    if (strcmp(verb, "auth-check") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_AUTH_CHECK; out->cls = PRIV_ADMIN;
+        return 0;
+    }
     if (strcmp(verb, "users-status") == 0) {
         if (argc != 2) return refuse(out);
         out->kind = PRIV_USERS_STATUS; out->cls = PRIV_OPEN;

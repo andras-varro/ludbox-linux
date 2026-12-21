@@ -79,7 +79,7 @@ static void scan_rows(void) {
     tile_set_init(&ts_set, list_path());
     ts_ready = true;
     if (cp_mode) cp_home_tiles(&ts_set);
-    else if (strcmp(grid_dir, APPS_DIR) == 0) tile_set_scan_merged(&ts_set, grid_dir, arca_launcher_path("apps"), cp_caps().touch);
+    else if (strcmp(grid_dir, APPS_DIR) == 0) tile_set_scan_merged(&ts_set, grid_dir, arca_plauncher_path("apps"), cp_caps().touch);
     else tile_set_scan(&ts_set, grid_dir, cp_caps().touch);
     tile_set_compose(&ts_set);
 }

@@ -278,6 +278,22 @@ step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o
                               $CC "${WARN[@]}" -O2 -c common/round_save.c      -o build/round_save.o
                               $CC "${WARN[@]}" -O2 -c common/game_pause.c      -o build/game_pause.o
                               $CC "${WARN[@]}" -O2 -c common/save_slots.c      -o build/save_slots.o
+                              $CC "${WARN[@]}" -O2 -c common/idle_lock.c       -o build/idle_lock.o
+# The idle lock screen (idle_lock.o, in COMMON_OBJ: framebuffer.o reaches it by a
+# WEAK reference, which never pulls a member out of an archive, so it is linked
+# as an object) needs the PIN gate and the picker's tile.  Those come from this
+# archive, named after every link line's sources (through AUDIO_LIBS, which
+# every COMMON_OBJ link line ends with): a binary that already compiles one of
+# them as a source (the launcher, the Control Panel) has the symbols defined by
+# then, so the archive's copy is never pulled and nothing is defined twice.
+mkdir -p build/idle_lock_deps
+for s in common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_client.c common/priv_ui.c \
+         common/profiles.c control_panel/profiles_logic.c; do
+    $CC "${WARN[@]}" -O2 -I. -c "$s" -o "build/idle_lock_deps/$(basename "${s%.c}").o"
+done
+rm -f build/libidlelock.a
+"$TC-ar" rcs build/libidlelock.a build/idle_lock_deps/*.o build/icon_grid.o build/ppm.o
+AUDIO_LIBS=(build/libidlelock.a "${AUDIO_LIBS[@]}")
 
 # gamepad.c finds its devices through input_scan.c (classifier + event* walk),
 # so every binary that links gamepad.o links it too, and input_slots.o (which
@@ -296,7 +312,7 @@ GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_nodes.o build/input_
 COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/font.o build/touch_input.o build/hardware.o build/board.o
             build/common.o build/highscore.o build/keyboard.o build/pointer.o
             build/audio.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/audio_out.o
-            build/audio_wav.o build/audio_bed.o build/config.o)
+            build/audio_wav.o build/audio_bed.o build/config.o build/idle_lock.o)
 
 # audio_gen.o rides with audio.o and is not optional: audio.c calls into it for
 # every frame count, every byte count, the envelope and the write loop.  Both are
@@ -354,7 +370,7 @@ step "26/40" "platformer"
 $CC "${WARN[@]}" -O2 platformer/platformer.c platformer/platformer_save.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" "${SAVE_OBJ[@]}" -o build/platformer -lm "${AUDIO_LIBS[@]}"
 
 step "27/40" "app_launcher"
-$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. app_launcher/app_launcher.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/ppm.o build/icon_grid.o build/top_bar.o build/logger.o build/product.o build/customization.o common/cpu_hold.c common/status_line.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/update_trial.c control_panel/cpu_load.c -o build/app_launcher -lm "${AUDIO_LIBS[@]}"
 
 step "28/40" "theremin"
 $CC "${WARN[@]}" -O2 -I. \
@@ -366,7 +382,7 @@ $CC "${WARN[@]}" -O2 -I. \
 # The standalone unified_calibrate was folded into it and deleted — it was a
 # second, independent copy of the same 9-tap fit, carrying the same defect.
 step "29/40" "control_panel"
-$CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control_panel/cp_page_name.c control_panel/usb_bus.c control_panel/touch_wizard.c control_panel/led_page.c control_panel/monitor_page.c control_panel/cpu_load.c control_panel/soc_temp.c control_panel/mon_graph.c sysmon/mon_ring.c control_panel/info_page.c control_panel/network_page.c control_panel/usb_page.c control_panel/input_page.c control_panel/audio_page.c control_panel/display_page.c control_panel/bluetooth_page.c control_panel/system_page.c control_panel/log_page.c control_panel/log_filter.c control_panel/log_sources.c common/icons.c control_panel/ssh_page.c control_panel/users_page.c control_panel/users_logic.c control_panel/mirror_page.c control_panel/mirror_logic.c control_panel/customization_page.c control_panel/cp_exec.c control_panel/backup_page.c control_panel/backup_parse.c common/usb_watch.c file_manager/fm_core.c build/list_view.o control_panel/sys_settings.c control_panel/bt_ctl.c control_panel/apps_page.c control_panel/update_page.c control_panel/update_parse.c control_panel/winlab_page.c common/wine_paths.c control_panel/winlab_parse.c control_panel/winadd_page.c control_panel/winadd_logic.c control_panel/winset_page.c control_panel/winset_logic.c control_panel/wifi_page.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/priv_ui.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c common/status_line.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_layout.o build/ui_flow.o build/ui_focus.o build/ppm.o build/icon_grid.o build/top_bar.o build/top_pick.o build/product.o build/customization.o -o build/control_panel -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. control_panel/control_panel.c common/eq_panel.c control_panel/cp_page_name.c control_panel/usb_bus.c control_panel/touch_wizard.c control_panel/led_page.c control_panel/monitor_page.c control_panel/cpu_load.c control_panel/soc_temp.c control_panel/mon_graph.c sysmon/mon_ring.c control_panel/info_page.c control_panel/network_page.c control_panel/usb_page.c control_panel/input_page.c control_panel/audio_page.c control_panel/display_page.c control_panel/bluetooth_page.c control_panel/system_page.c control_panel/log_page.c control_panel/log_filter.c control_panel/log_sources.c common/icons.c control_panel/ssh_page.c control_panel/users_page.c control_panel/users_logic.c control_panel/profiles_page.c control_panel/profiles_logic.c control_panel/allowed_logic.c common/profiles.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c control_panel/mirror_page.c control_panel/mirror_logic.c control_panel/customization_page.c control_panel/cp_exec.c control_panel/backup_page.c control_panel/backup_parse.c common/usb_watch.c file_manager/fm_core.c build/list_view.o control_panel/sys_settings.c control_panel/bt_ctl.c control_panel/apps_page.c control_panel/update_page.c control_panel/update_parse.c control_panel/winlab_page.c common/wine_paths.c control_panel/winlab_parse.c control_panel/winadd_page.c control_panel/winadd_logic.c control_panel/winset_page.c control_panel/winset_logic.c control_panel/wifi_page.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/priv_ui.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c common/status_line.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" $CALIB_OBJ build/ui_layout.o build/ui_flow.o build/ui_focus.o build/ppm.o build/icon_grid.o build/top_bar.o build/top_pick.o build/product.o build/customization.o -o build/control_panel -lm "${AUDIO_LIBS[@]}"
 
 # Touch diagnostic. It was previously absent from this script, which is why a
 # deployed copy of the old trace tool was stale (pre-bezel); that tool now lives in
@@ -414,6 +430,8 @@ $CC "${WARN[@]}" -O2 -I. -Icommon "${SSL_CFLAGS[@]}" update/arca_sigtool.c -o bu
 $CC "${WARN[@]}" -O2 update/arca_tryboot.c -o build/arca_tryboot
 # arca_btlst: 2 s link supervision timeout on one Bluetooth link (run by device-files/bluetooth for input devices); libc only.
 $CC "${WARN[@]}" -O2 -I. arca_btlst/arca_btlst.c common/bt_lst.c -o build/arca_btlst
+# arca_profiles: admin/test CLI for the profile registry (no manifest, not a tile); libc only.
+$CC "${WARN[@]}" -O2 -I. -Icommon profiles_cli/arca_profiles.c common/profiles.c -o build/arca_profiles
 # arca-audio-pcm: prints the PCM the audio resolver picks now (the Wine Cellar reads it); the resolver half of audio.c, no framebuffer.
 $CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/config.o build/board.o build/hardware.o -o build/arca-audio-pcm -lm "${AUDIO_LIBS[@]}"
 
@@ -467,7 +485,8 @@ step " +" "wincue"
 $CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
 
 # Collect icon files from source dirs → build/icons/.  control_panel/icons/ holds
-# the control panel's home-grid icons (gen_cp_icons.py); control_panel reads them
+# the control panel's home-grid icons (gen_cp_icons.py); app_launcher/icons/ holds the
+# built-in profile avatars (gen_profile_icons.py); control_panel reads them
 # from /opt/arca/icons/ like the launcher reads a manifest's icon=.
 #
 # ⚠️ Emptied first, as build/apps/ is below: build/ is never cleaned, and both
@@ -477,7 +496,7 @@ $CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
 mkdir -p build/icons
 rm -f build/icons/*.ppm
 ICON_COUNT=0
-for ppm in *//*.ppm control_panel/icons/*.ppm jellyfin/icons/*.ppm; do
+for ppm in *//*.ppm control_panel/icons/*.ppm jellyfin/icons/*.ppm app_launcher/icons/*.ppm; do
     [ -f "$ppm" ] || continue
     cp "$ppm" build/icons/
     ICON_COUNT=$((ICON_COUNT + 1))
@@ -513,7 +532,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue arca_profiles)
 
 echo ""
 echo "Build sizes:"

@@ -97,6 +97,26 @@ int main(void) {
     icon_grid_drag_move(&d, rx, y);
     expect("back in the band: the timer starts anew", icon_grid_drag_edge(&d, 0, 3, 30000 + ICON_GRID_DRAG_DWELL_MS + 1), 0);
 
+    /* icon_grid_center_used: a short block is centred on the columns and rows it uses */
+    {
+        IconGrid c = { 0 };
+        c.cols = 4; c.rows = 3; c.per_page = 12;
+        c.tile_w = 150; c.tile_h = 120; c.gap_x = 14; c.gap_y = 14;
+        c.area_top = 54; c.area_h = 360;
+        icon_grid_center_used(&c, 12);
+        int full_left = c.left, full_top = c.top;
+        expect("centre: full block, left", full_left, SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - (4 * 150 + 3 * 14)) / 2);
+        expect("centre: full block, top", full_top, 54 + (360 - (3 * 120 + 2 * 14)) / 2);
+        icon_grid_center_used(&c, 2);
+        expect("centre: two profiles, left", c.left, SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - (2 * 150 + 14)) / 2);
+        expect("centre: two profiles, top", c.top, 54 + (360 - 120) / 2);
+        expect("centre (control): a short block moved right of the full one", c.left > full_left, 1);
+        expect("centre (control): a short block moved down", c.top > full_top, 1);
+        icon_grid_center_used(&c, 5);
+        expect("centre: five profiles use all four columns", c.left, full_left);
+        expect("centre: five profiles use two rows", c.top, 54 + (360 - (2 * 120 + 14)) / 2);
+    }
+
     printf(fails ? "icon_grid_drag_test: %d FAILED\n" : "icon_grid_drag_test: all passed\n", fails);
     return fails ? 1 : 0;
 }

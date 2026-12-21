@@ -956,6 +956,7 @@ group_c() {
 # 2026-12-01 (step 3): native_apps/CLAUDE.md 787 -> 830 (native-mode, fb_native and widget-scaling rows, ~5% over 792); new boards/rpi4/README.md 41 and kernel/rpi4/CLAUDE.md 8, ~10% over their counts (37 and 5).
 # 2026-12-06: boards/rpi4/README.md 41 -> 42 (the new "3D (V3D)" section: render-node overlay and its hardware measurements; the rest of the board facts are unchanged).
 # 2026-12-01: new MANUAL.md (user manual, one table per screen), 544 non-blank, ceiling ~10% over.
+# 2026-12-21: README.md 187 -> 190, the user guide for profiles (one Control Panel table row and one paragraph of PIN, restricted-profile, lock and backup instructions); no stale text in the file to cut. DEVELOPING.md took its arca_profiles paragraph into its one line of slack.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -966,7 +967,7 @@ ceilings() {
 224	boards/rw20/HARDWARE.md
 1335	boards/rw20/SYSTEM.md
 305	boards/rw20/STOCK_SYSTEM.md
-187	README.md
+190	README.md
 214	DEVELOPING.md
 342	CLAUDE.md
 830	native_apps/CLAUDE.md

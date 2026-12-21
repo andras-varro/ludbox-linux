@@ -3,6 +3,7 @@
 #include "priv_client.h"
 #include "keyboard.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -37,34 +38,51 @@ const char *priv_state_text(PrivState s) {
     return "FAILED";
 }
 
+/* The helper reads the password as a LINE: it counts newlines to tell a password from none, so a frame
+ * without one is read as no password at all (and counts as a wrong try).  Builds "<pw>\n". */
+static void pw_frame(char *dst, size_t cap, const char *pw)
+{
+    snprintf(dst, cap, "%s\n", pw);
+}
+
+static void wipe_buf(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
+
 PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                     const void *in, size_t in_len, char *out, size_t out_cap) {
     PrivState s = priv_state(priv_run(argv, in, in_len, NULL, out, out_cap), priv_client_last_error());
     if (s != PRIV_AUTH) return s;
-    char pw[PRIV_PW_MAX + 1] = "";
+    char pw[PRIV_PW_MAX + 1] = "", frame[PRIV_PW_MAX + 4];
     if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
-        volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+        wipe_buf(pw, sizeof pw);
         return PRIV_CANCEL;
     }
-    s = priv_state(priv_run(argv, in, in_len, pw, out, out_cap), priv_client_last_error());
-    volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+    pw_frame(frame, sizeof frame, pw);
+    s = priv_state(priv_run(argv, in, in_len, frame, out, out_cap), priv_client_last_error());
+    wipe_buf(pw, sizeof pw); wipe_buf(frame, sizeof frame);
     return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
 }
 
 /* One try of priv_call_fds: the helper reads in_fd and writes out_fd from their current offsets. */
-PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
-                        int in_fd, int out_fd) {
-    PrivState s = priv_state(priv_run_fds(argv, in_fd, out_fd, NULL), priv_client_last_error());
+PrivState priv_call_fds_pw(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
+                           int in_fd, int out_fd, const char *known_pw) {
+    PrivState s = priv_state(priv_run_fds(argv, in_fd, out_fd, known_pw && *known_pw ? known_pw : NULL),
+                             priv_client_last_error());
     if (s != PRIV_AUTH) return s;
-    char pw[PRIV_PW_MAX + 1] = "";
+    char pw[PRIV_PW_MAX + 1] = "", frame[PRIV_PW_MAX + 4];
     if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
-        volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+        wipe_buf(pw, sizeof pw);
         return PRIV_CANCEL;
     }
     /* The refused first try may have read part of in_fd or written to out_fd: start both over. */
     if (in_fd >= 0) (void)lseek(in_fd, 0, SEEK_SET);
     if (out_fd >= 0) { (void)lseek(out_fd, 0, SEEK_SET); if (ftruncate(out_fd, 0)) { /* best effort */ } }
-    s = priv_state(priv_run_fds(argv, in_fd, out_fd, pw), priv_client_last_error());
-    volatile char *v = pw; for (size_t i = 0; i < sizeof pw; i++) v[i] = 0;
+    pw_frame(frame, sizeof frame, pw);
+    s = priv_state(priv_run_fds(argv, in_fd, out_fd, frame), priv_client_last_error());
+    wipe_buf(pw, sizeof pw); wipe_buf(frame, sizeof frame);
     return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
+}
+
+PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
+                        int in_fd, int out_fd) {
+    return priv_call_fds_pw(fb, touch, gm, argv, in_fd, out_fd, NULL);
 }

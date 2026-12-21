@@ -17,13 +17,13 @@
 #define JF_APP_TITLE    "LUDFIN"     /**< the same, as a bar / dialog title */
 #define JF_APP_BIN      "ludfin"     /**< binary, instance lock, logger name (/var/log/arca/ludfin.log), directory names */
 
-#define JF_CONF_DIR     arca_config_path(JF_APP_BIN)   /* the user's config dir (common/arca_user.h): a call, not a constant */
-#define JF_DATA_DIR     arca_data_path(JF_APP_BIN)
+#define JF_CONF_DIR     arca_pconfig_path(JF_APP_BIN)   /* the user's config dir (common/arca_user.h): a call, not a constant */
+#define JF_DATA_DIR     arca_pdata_path(JF_APP_BIN)
 
 /* The app's own files, passed at run time to the jf_shared layer, which knows no app name. */
-#define JF_CONF_PATH     arca_config_path(JF_APP_BIN "/" JF_APP_BIN ".conf")   /**< the saved login (jf_login_load/save/clear take a path) */
+#define JF_CONF_PATH     arca_pconfig_path(JF_APP_BIN "/" JF_APP_BIN ".conf")   /**< the saved login (jf_login_load/save/clear take a path) */
 #define JF_CONF_OLD_PATH "/opt/" JF_APP_BIN "/" JF_APP_BIN ".conf"   /**< read-only fallback for a login saved before the user model */
-#define JF_SETTINGS_PATH arca_data_path(JF_APP_BIN "/settings.conf")
-#define JF_ART_CACHE_DIR arca_data_path(JF_APP_BIN "/art")                  /**< jf_art_init's cache_dir */
+#define JF_SETTINGS_PATH arca_pdata_path(JF_APP_BIN "/settings.conf")
+#define JF_ART_CACHE_DIR arca_pdata_path(JF_APP_BIN "/art")                  /**< jf_art_init's cache_dir */
 
 #endif
