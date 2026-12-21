@@ -536,6 +536,19 @@ static void draw_glyph(Framebuffer *fb, LvGlyph g, int x, int y, int s) {
         }
         break;
     }
+    case LV_GLYPH_UNCHECKED:
+    case LV_GLYPH_CHECKED: {
+        int b = s * 3 / 4, bx = x + (s - b) / 2, by = y + (s - b) / 2;
+        fb_fill_rect(fb, bx, by, b, b, RGB(25, 25, 35));
+        fb_draw_rect(fb, bx, by, b, b, RGB(200, 200, 215));
+        if (g == LV_GLYPH_CHECKED) {
+            uint32_t c = RGB(0, 200, 80);
+            int t = b / 6 > 1 ? b / 6 : 1, sx = bx + b / 5, sy = by + b / 2;
+            for (int i = 0; i < b / 4; i++) fb_fill_rect(fb, sx + i, sy + i, t, t, c);                   /* short stroke, down */
+            for (int i = 0; i < b / 2; i++) fb_fill_rect(fb, sx + b / 4 + i, sy + b / 4 - i, t, t, c);   /* long stroke, up */
+        }
+        break;
+    }
     case LV_GLYPH_BLANK:
         break;
     default:

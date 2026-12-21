@@ -33,9 +33,10 @@
 /* ── Data source ────────────────────────────────────────────────────────── */
 
 /* NONE draws a placeholder box; BLANK draws nothing (the icon column stays empty).
- * PLAYING is a green play triangle (apex right), the now-playing mark. */
+ * PLAYING is a green play triangle (apex right), the now-playing mark.  UNCHECKED / CHECKED are a tick box, empty or ticked,
+ * for a checklist whose row state lives in the caller. */
 typedef enum { LV_GLYPH_NONE, LV_GLYPH_FILE, LV_GLYPH_FOLDER, LV_GLYPH_UP, LV_GLYPH_BLANK,
-               LV_GLYPH_PLAYING } LvGlyph;
+               LV_GLYPH_PLAYING, LV_GLYPH_UNCHECKED, LV_GLYPH_CHECKED } LvGlyph;
 
 /* A caller-owned XRGB8888 tile (a thumbnail, album art); drawn scaled to fit
  * the icon square.  Must outlive the draw call. */

@@ -12,6 +12,7 @@
  * are wiped after use. */
 #include "cp_page.h"
 #include "cp_ui.h"
+#include "allowed_logic.h"
 #include "profiles_logic.h"
 #include "users_logic.h"
 #include "../common/arca_user.h"
@@ -35,15 +36,15 @@
 #define ROW_H      40
 #define ROW_ICON   32
 #define WARN_H     28
-#define NBTN       9
+#define NBTN       10
 #define AVATARS    12
 #define AV_COLS    4
 #define ICON_SRC   96
 #define ICON_PATH  "/opt/arca/icons/profile_%02d.ppm"
 
-typedef enum { V_LIST, V_AVATAR } View;
+typedef enum { V_LIST, V_AVATAR, V_ALLOWED } View;
 typedef enum { ACT_NONE, ACT_ADD, ACT_RENAME, ACT_KIND, ACT_DELETE, ACT_AVATAR, ACT_PIN, ACT_PIN_CLEAR, ACT_PARENT_PIN,
-               ACT_PARENT_RESET } Action;
+               ACT_PARENT_RESET, ACT_ALLOWED } Action;
 
 static ProfileRegistry reg;
 static int have_reg;                   /* profiles_load() == 0 */
@@ -57,7 +58,7 @@ static char queued_id[8];              /* the profile an action was confirmed fo
 static uint32_t *icons[AVATARS + 1];   /* [1..12], ICON_SRC square ARGB, NULL when the file is missing */
 
 static Button rows[PROFILES_MAX];
-static Button rename_btn, avatar_btn, kind_btn, delete_btn, add_btn;
+static Button rename_btn, avatar_btn, kind_btn, delete_btn, add_btn, allowed_btn, allowed_done;
 static Button pin_btn, pinclr_btn, ppin_btn, pprst_btn, warn_btn;
 static Button av_btn[AVATARS], av_cancel;
 static int sec_y, msg_y, list_y, list_bottom, rows_vis, cols, col_w, warn_y;
@@ -65,6 +66,46 @@ static bool pin_set[PROFILES_MAX];     /* reg.p[i] has a PIN */
 static bool parent_pin_set;
 static int warn_idx[PROFILES_MAX], warn_n;   /* normal profiles without a PIN while a restricted one exists */
 static bool notice_warn;               /* a profile was just made restricted: input() posts the warning next frame */
+
+/* The ALLOWED checklist of a restricted profile (allowed_logic.h): a shared ListView whose rows show a tick box. */
+#define ALLOWED_DIR "/opt/arca/apps"
+#define PIN_DIR_REL ".config/arca/launcher/apps"
+static ListView allowed_lv;
+static bool allowed_lv_ready, allowed_prev_touch;
+static UiRect allowed_rect;
+static AllowedItem allowed_items[ALLOWED_ITEMS_MAX];
+static int allowed_n;
+static char allowed_id[8], allowed_name[PROFILE_NAME_MAX + 1];   /* the profile being edited */
+static char allowed_sys[64], allowed_mgr_pins[512], allowed_tgt_pins[512], allowed_mgr_root[512], allowed_tgt_root[512];
+static AllowedCtx allowed_ctx;
+
+static int allowed_count(void *ctx) { (void)ctx; return allowed_n; }
+static void allowed_row(void *ctx, int i, LvRow *out) {
+    (void)ctx;
+    if (i < 0 || i >= allowed_n) return;
+    out->title = allowed_items[i].name;
+    out->detail = allowed_items[i].pin ? "PIN" : "";
+    out->glyph = allowed_items[i].on ? LV_GLYPH_CHECKED : LV_GLYPH_UNCHECKED;
+}
+
+/* The ctx for profile `id` managed by the active profile; the path helpers return ring buffers, so each is copied. */
+static void allowed_make_ctx(const char *id) {
+    const char *mgr = arca_profile_id();
+    snprintf(allowed_sys, sizeof allowed_sys, "%s", ALLOWED_DIR);
+    snprintf(allowed_tgt_pins, sizeof allowed_tgt_pins, "%s", profiles_id_path(id, PIN_DIR_REL));
+    snprintf(allowed_tgt_root, sizeof allowed_tgt_root, "%s", profiles_id_path(id, ""));
+    allowed_mgr_pins[0] = allowed_mgr_root[0] = '\0';
+    if (mgr) {   /* no active profile: no pins to offer */
+        snprintf(allowed_mgr_pins, sizeof allowed_mgr_pins, "%s", profiles_id_path(mgr, PIN_DIR_REL));
+        snprintf(allowed_mgr_root, sizeof allowed_mgr_root, "%s", profiles_id_path(mgr, ""));
+    }
+    allowed_ctx = (AllowedCtx){ allowed_id, allowed_sys, allowed_mgr_pins, allowed_tgt_pins, allowed_mgr_root, allowed_tgt_root };
+}
+
+static void allowed_rebuild(void) {
+    allowed_n = allowed_build(&allowed_ctx, allowed_items, ALLOWED_ITEMS_MAX);
+    if (allowed_lv_ready) lv_sync(&allowed_lv);
+}
 
 static void wipe(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
 
@@ -122,13 +163,13 @@ static void build_buttons(void) {
     int bw = (CONTENT_WIDTH - 10 - (per_row - 1) * BTN_GAP) / per_row;
     int nrows = (NBTN + per_row - 1) / per_row;
     int y0 = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP);
-    Button *b[NBTN] = { &rename_btn, &avatar_btn, &kind_btn, &pin_btn, &pinclr_btn, &ppin_btn, &pprst_btn, &delete_btn, &add_btn };
-    const char *t[NBTN] = { "RENAME", "AVATAR", "KIND", "SET PIN", "CLEAR PIN", "SET PARENT PIN", "RESET PARENT PIN", "DELETE",
+    Button *b[NBTN] = { &rename_btn, &avatar_btn, &kind_btn, &allowed_btn, &pin_btn, &pinclr_btn, &ppin_btn, &pprst_btn, &delete_btn, &add_btn };
+    const char *t[NBTN] = { "RENAME", "AVATAR", "KIND", "ALLOWED", "SET PIN", "CLEAR PIN", "SET PARENT PIN", "RESET PARENT PIN", "DELETE",
                             "ADD PROFILE" };
     if (p) t[2] = p->kind == PROFILE_RESTRICTED ? "SET NORMAL" : "SET RESTRICTED";
-    if (p && sel >= 0 && pin_set[sel]) t[3] = "CHANGE PIN";
-    if (parent_pin_set) t[5] = "CHANGE PARENT PIN";
-    uint32_t col[NBTN] = { RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160),
+    if (p && sel >= 0 && pin_set[sel]) t[4] = "CHANGE PIN";
+    if (parent_pin_set) t[6] = "CHANGE PARENT PIN";
+    uint32_t col[NBTN] = { RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160), RGB(0, 90, 160),
                            RGB(0, 90, 160), RGB(0, 90, 160), RGB(160, 40, 40), RGB(0, 120, 60) };
     for (int i = 0; i < NBTN; i++) {
         /* scale 2 when the label fits the button, else 1 (the long ones: SET RESTRICTED, CHANGE PARENT PIN) */
@@ -138,6 +179,7 @@ static void build_buttons(void) {
     }
     bool ops = st.valid && profiles_admin_ops_enabled(st.root_set);
     rename_btn.disabled = avatar_btn.disabled = kind_btn.disabled = pin_btn.disabled = !p;
+    allowed_btn.disabled = !p || p->kind != PROFILE_RESTRICTED;   /* a normal profile starts everything: nothing to allow */
     pinclr_btn.disabled = !p || !pin_set[sel];
     ppin_btn.disabled = !have_reg;
     pprst_btn.disabled = !parent_pin_set;
@@ -171,6 +213,15 @@ static void profiles_layout(void) {
     cols = (PROFILES_MAX + rows_vis - 1) / rows_vis;
     col_w = CONTENT_WIDTH / cols;
     build_buttons();
+    int dy = CONTENT_Y + CONTENT_H - BTN_H;
+    button_init_full(&allowed_done, CONTENT_LEFT + 5, dy, CONTENT_WIDTH - 10, BTN_H, "DONE", RGB(0, 120, 60), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    if (allowed_lv_ready) { lv_free(&allowed_lv); allowed_lv_ready = false; }
+    allowed_rect = (UiRect){ CONTENT_LEFT, msg_y, CONTENT_WIDTH - fb_ui_pc(LV_ARROW_COL), dy - BTN_GAP - msg_y };
+    lv_init(&allowed_lv, (LvSource){ allowed_count, allowed_row, NULL }, allowed_rect, ROW_H);
+    allowed_lv.jump_activates = true;   /* pad A toggles a row, like X / Enter */
+    allowed_lv.page_arrows = true;
+    allowed_lv.active = true;           /* until the panel says otherwise */
+    allowed_lv_ready = true;
 }
 
 static void profiles_enter(void) {
@@ -184,6 +235,14 @@ static void profiles_enter(void) {
 
 static void profiles_draw(Framebuffer *fb) {
     char l[96], fit[40];
+    if (view == V_ALLOWED) {
+        char hd[48];
+        snprintf(hd, sizeof hd, "ALLOWED APPS: %.24s", allowed_name);
+        draw_section_header(fb, sec_y, hd);
+        if (allowed_lv_ready) { lv_sync(&allowed_lv); lv_draw(fb, &allowed_lv, "NO APPS"); }
+        button_draw(fb, &allowed_done);
+        return;
+    }
     if (view == V_AVATAR) {
         draw_section_header(fb, sec_y, "CHOOSE AN AVATAR");
         for (int i = 0; i < AVATARS; i++) {
@@ -217,11 +276,13 @@ static void profiles_draw(Framebuffer *fb) {
             fb_draw_text(fb, b->x + ROW_ICON + 12, b->y + 4, fit, COLOR_WHITE, 2);
             snprintf(l, sizeof l, "%s%s", kind, act ? "  ACTIVE" : "");
             fb_draw_text(fb, b->x + ROW_ICON + 12, b->y + 22, l, act ? RGB(120, 230, 120) : COLOR_LABEL, 1);
+            if (pin_set[i]) fb_draw_text(fb, b->x + ROW_ICON + 12 + ((int)strlen(l) + 1) * 6, b->y + 22, "PIN", RGB(230, 200, 90), 1);
         }
     }
     button_draw(fb, &rename_btn);
     button_draw(fb, &avatar_btn);
     button_draw(fb, &kind_btn);
+    button_draw(fb, &allowed_btn);
     button_draw(fb, &delete_btn);
     button_draw(fb, &add_btn);
     button_draw(fb, &pin_btn);
@@ -276,6 +337,21 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
             return CP_PAGE_IDLE;
         }
     }
+    if (view == V_ALLOWED) {
+        TouchState ts = { tx, ty, touching && !allowed_prev_touch, !touching && allowed_prev_touch, touching };
+        allowed_prev_touch = touching;
+        if (button_update(&allowed_done, tx, ty, touching, now)) { view = V_LIST; return CP_PAGE_REDRAW; }
+        CpPageResult r = CP_PAGE_IDLE;
+        LvEvent e = lv_input(&allowed_lv, &ts, cp_list_keys(), now);
+        if (e != LV_EV_NONE) r = CP_PAGE_REDRAW;
+        if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && allowed_lv.cursor >= 0 && allowed_lv.cursor < allowed_n) {
+            const AllowedItem *it = &allowed_items[allowed_lv.cursor];
+            if (allowed_apply(&allowed_ctx, it, !it->on) != 0) cp_status("COULD NOT CHANGE", false);
+            allowed_rebuild();
+            r = CP_PAGE_REDRAW;
+        }
+        return r;
+    }
     if (view == V_AVATAR) {
         for (int i = 0; i < AVATARS; i++)
             if (button_update(&av_btn[i], tx, ty, touching, now)) { queued = ACT_AVATAR; queued_avatar = i + 1; return CP_PAGE_FULLSCREEN; }
@@ -290,6 +366,7 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
     if (button_update(&rename_btn, tx, ty, touching, now) && p) { queued = ACT_RENAME; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&avatar_btn, tx, ty, touching, now) && p) { view = V_AVATAR; act = CP_PAGE_REDRAW; }
     if (button_update(&kind_btn, tx, ty, touching, now) && p) { queued = ACT_KIND; act = CP_PAGE_FULLSCREEN; }
+    if (button_update(&allowed_btn, tx, ty, touching, now) && p) { queued = ACT_ALLOWED; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&pin_btn, tx, ty, touching, now) && p) { queued = ACT_PIN; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&pinclr_btn, tx, ty, touching, now) && p) { queued = ACT_PIN_CLEAR; act = CP_PAGE_FULLSCREEN; }
     if (button_update(&ppin_btn, tx, ty, touching, now)) { queued = ACT_PARENT_PIN; act = CP_PAGE_FULLSCREEN; }
@@ -459,6 +536,23 @@ static void do_parent_reset(Framebuffer *fb, TouchInput *touch) {
     report(profiles_parent_pin_set("") == 0 ? PROFILES_OK : PROFILES_E_IO, "PARENT PIN REMOVED");
 }
 
+/* ALLOWED: the parent agrees (as for the kind), then the checklist of the selected restricted profile opens. */
+static void do_allowed(Framebuffer *fb, TouchInput *touch) {
+    const Profile *p = selected();
+    if (!p || p->kind != PROFILE_RESTRICTED) return;
+    char pin[PROFILE_PIN_MAX];
+    bool have_ppin = profiles_parent_pin_get(pin, sizeof pin) == 0;
+    wipe(pin, sizeof pin);
+    if (!profiles_authorize(fb, touch, profiles_resolve_auth(PROF_AUTH_PARENT, have_ppin, restricted_exists()), p->id)) return;
+    snprintf(allowed_id, sizeof allowed_id, "%s", p->id);
+    snprintf(allowed_name, sizeof allowed_name, "%s", p->name);
+    allowed_make_ctx(allowed_id);
+    allowed_rebuild();
+    if (allowed_lv_ready) lv_reset(&allowed_lv);
+    allowed_prev_touch = false;
+    view = V_ALLOWED;
+}
+
 static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     Action a = queued;
     queued = ACT_NONE;
@@ -471,6 +565,7 @@ static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     else if (a == ACT_PARENT_PIN) do_parent_pin(fb, touch);
     else if (a == ACT_PARENT_RESET) do_parent_reset(fb, touch);
     else if (a == ACT_AVATAR) { do_avatar(fb, touch); view = V_LIST; }
+    else if (a == ACT_ALLOWED) do_allowed(fb, touch);
     refresh_status();
     refresh_reg();
     build_buttons();
@@ -478,6 +573,11 @@ static void profiles_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
 
 static int profiles_focusables(UiRect *out, int max) {
     int n = 0;
+    if (view == V_ALLOWED) {
+        int n0 = 0;
+        if (allowed_n > 0 && max >= 1) out[n0++] = allowed_rect;
+        return focus_add_button(out, n0, max, &allowed_done);
+    }
     if (view == V_AVATAR) {
         for (int i = 0; i < AVATARS; i++) n = focus_add_button(out, n, max, &av_btn[i]);
         return focus_add_button(out, n, max, &av_cancel);
@@ -487,12 +587,26 @@ static int profiles_focusables(UiRect *out, int max) {
     n = focus_add_button(out, n, max, &rename_btn);
     n = focus_add_button(out, n, max, &avatar_btn);
     n = focus_add_button(out, n, max, &kind_btn);
+    n = focus_add_button(out, n, max, &allowed_btn);
     n = focus_add_button(out, n, max, &pin_btn);
     n = focus_add_button(out, n, max, &pinclr_btn);
     n = focus_add_button(out, n, max, &ppin_btn);
     n = focus_add_button(out, n, max, &pprst_btn);
     n = focus_add_button(out, n, max, &delete_btn);
     return focus_add_button(out, n, max, &add_btn);
+}
+
+/* The checklist is the page's one scrolling list (cp_page.h CpPage.list); BACK closes it (CpPage.back). */
+static ListView *profiles_list(int *idx) {
+    if (view != V_ALLOWED || !allowed_lv_ready || allowed_n <= 0) return NULL;
+    *idx = 0;
+    return &allowed_lv;
+}
+
+static bool profiles_back(void) {
+    if (view != V_ALLOWED) return false;
+    view = V_LIST;
+    return true;
 }
 
 const CpPage cp_profiles_page = {
@@ -505,4 +619,6 @@ const CpPage cp_profiles_page = {
     .input          = profiles_input,
     .run_fullscreen = profiles_run_fullscreen,
     .focusables     = profiles_focusables,
+    .list           = profiles_list,
+    .back           = profiles_back,
 };
