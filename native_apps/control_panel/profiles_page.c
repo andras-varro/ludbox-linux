@@ -120,6 +120,10 @@ static void refresh_status(void) {
     if (priv_run(av, NULL, 0, NULL, out, sizeof out) != 0 || !users_parse_status(out, &st)) memset(&st, 0, sizeof st);
 }
 
+/* The admin-mode warning: two scale-1 lines (profiles_hints says when). */
+#define ADMIN_WARN_H 22
+static bool admin_warn_shown(void) { return profiles_hints(st.valid, st.root_set, st.admin).admin_warn; }
+
 static void refresh_reg(void) {
     memset(&reg, 0, sizeof reg);
     have_reg = profiles_load(&reg) == 0;
@@ -212,7 +216,8 @@ static void profiles_load_page(const Config *cfg) { (void)cfg; load_icons(); }
 static void profiles_layout(void) {
     sec_y = CONTENT_Y + CONTENT_TOP_GAP;
     msg_y = sec_y + 28;
-    list_y = msg_y + 26;
+    refresh_status();   /* the admin warning decides how far down the list starts */
+    list_y = msg_y + 26 + (admin_warn_shown() ? ADMIN_WARN_H : 0);
     int per_row = CONTENT_WIDTH >= 600 ? 5 : 3;
     int nrows = (NBTN + per_row - 1) / per_row;
     warn_y = CONTENT_Y + CONTENT_H - nrows * (BTN_H + BTN_GAP) - BTN_GAP - WARN_H + 2;
@@ -265,6 +270,11 @@ static void profiles_draw(Framebuffer *fb) {
     if (!st.valid) fb_draw_text(fb, CONTENT_LEFT + 5, msg_y, "PRIVILEGE HELPER MISSING", COLOR_ORANGE, 2);
     else if (!st.root_set) fb_draw_text(fb, CONTENT_LEFT + 5, msg_y, "SET AN ADMIN PASSWORD ON THE USERS PAGE FIRST.", COLOR_ORANGE, 2);
     else fb_draw_text(fb, CONTENT_LEFT + 5, msg_y, "ADD AND DELETE ASK FOR THE ADMIN PASSWORD.", COLOR_LABEL, 2);
+    if (admin_warn_shown()) {
+        /* Scale 1, two lines under the hint: the list starts below them (profiles_layout). */
+        fb_draw_text(fb, CONTENT_LEFT + 5, msg_y + 20, "ADMIN MODE IS ON: PROFILES WITH FULL ACCESS CAN", COLOR_ORANGE, 1);
+        fb_draw_text(fb, CONTENT_LEFT + 5, msg_y + 30, "CHANGE SYSTEM SETTINGS WITHOUT A PASSWORD.", COLOR_ORANGE, 1);
+    }
     if (!have_reg) {
         int y = list_y;
         fb_draw_text(fb, CONTENT_LEFT + 5, y, "PROFILES GIVE EACH PERSON THEIR OWN", COLOR_LABEL, 2);

@@ -65,4 +65,9 @@ void profiles_unprotected_text(const ProfileRegistry *reg, const int *idx, int n
  * games, saves and settings into profile 1 and the unit can never go back to having none. */
 bool profiles_add_note_needed(int count);
 
+/* Which lines the page shows under its title.  Several can hold at once: admin mode lets any normal profile change
+ * system settings (the Control Panel is closed to restricted ones, so they are not affected), and that matters
+ * whether or not an admin password exists. */
+typedef struct { bool helper_missing, no_root, add_delete, admin_warn; } ProfilesHints;
+ProfilesHints profiles_hints(bool helper_ok, bool root_set, bool admin_mode);
 #endif
