@@ -221,6 +221,11 @@ static struct fb_var_screeninfo ov_orig, ov_var;
 static struct ofb_plane ov_porig;
 static struct ofb_plane ov_live;               /* the plane as configured and enabled: the idle lock puts it back */
 static struct ofb_mem ov_morig;
+/* fb0 as a library Framebuffer, only so the idle lock has a surface (fb_init is what registers it).  Opened
+ * after fb0_open: fb_init's rotation step finds fb0 already at the landscape policy and PUTs nothing, and it
+ * takes the 16bpp the overlay keeps on fb0.  The lock draws on page 0, the page fb0_open leaves shown. */
+static Framebuffer ov_fb;
+static int ov_fb_open;
 static unsigned char *ov_map; static size_t ov_maplen; static unsigned ov_line;
 static unsigned ov_w, ov_h, ov_page; static float ov_aspect;
 static int ov_ready; static double ov_pan_t;
@@ -252,6 +257,8 @@ static int ov_init(void)
 {
     if (fb0_open()) return -1;
     pan0(0);
+    if (fb_init(&ov_fb, "/dev/fb0") < 0) fprintf(stderr, "retro: idle lock unavailable (fb_init on fb0 failed)\n");
+    else ov_fb_open = 1;
     fd1 = open("/dev/fb1", O_RDWR);
     if (fd1 < 0 || ioctl(fd1, FBIOGET_VSCREENINFO, &ov_orig) < 0 ||
         ioctl(fd1, OMAPFB_QUERY_PLANE, &ov_porig) < 0 || ioctl(fd1, OMAPFB_QUERY_MEM, &ov_morig) < 0) {
@@ -369,6 +376,7 @@ static void ov_close(void)
         ov_saved = 0;
         scale_mode_set(0);
     }
+    if (ov_fb_open) { fb_close(&ov_fb); ov_fb_open = 0; }
     fb0_restore();
 }
 
