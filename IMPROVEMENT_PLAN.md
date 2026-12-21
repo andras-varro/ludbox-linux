@@ -112,10 +112,6 @@ Today `rootfs/board/arca/overlay/etc/inittab` line 12 (`::ctrlaltdel:/sbin/reboo
 
 Profiles are built, but the ScummVM game list is the account's one `scummvm.ini` and only the saves are per profile (`scummvm-arca/backend-files/arca.cpp:205`, `arca_pdata_path("scummvm-saves")`), so a person cannot pin one game as a tile of their own. **Wanted:** "add to home" in ScummVM's launcher writes a pin (`arca_plauncher_path`, `apps/*.app`) whose exec runs `scummvm <target>`, so quitting the game returns to the Arca launcher. The icon is fetched on the device at add time into the profile's data and never committed or put in an image; an offline or missing icon is a generated letter tile. **Check first:** the scummvm-icons repository is labelled GPL-2.0 and its README says nothing of the icons' origin (checked 2026-12-20); if icons are ever bundled, `LICENSE.md` carries the attribution. **Done when** two profiles each show their own ScummVM game tile and a tap starts that game under that profile's saves.
 
-### F196. `arca-app` start and stop take no lock: overlapping restarts kill each other's launcher — open, measured 2026-12-21 (Pi 400)
-
-Two overlapping `/etc/init.d/arca-app restart` runs (`device-files/arca-app:101` `do_start`, `:384` `do_stop`) leave two respawn wrappers, and each wrapper's `kill -9 -1` (`:276`) kills the other's launcher: the launcher was SIGKILLed several times in five seconds and the Rescue screen came up (respawn log, 2026-12-21). A single restart behaves. **Hardening:** `flock` around start and stop, so a second caller waits. It is a device file, so it reaches a unit only through `provision.sh` or a new image. **Done when** two restarts issued together leave one wrapper and one launcher.
-
 ### F197. Profiles: six small defects found while building them — open, 2026-12-21
 
 - **A pinned shortcut copied to a restricted profile stays** when the parent later removes it from their own list: `native_apps/control_panel/allowed_logic.c:196` (`allowed_apply`) copies the manifest and nothing tracks the origin.

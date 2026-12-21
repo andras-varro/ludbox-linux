@@ -119,6 +119,20 @@ timeout 60 "$T/arca-app" start >"$T/out6" 2>&1; sleep 1
 timeout 60 "$T/arca-app" stop >"$T/out7" 2>&1
 assert_eq "$(exe_count "$T/opt/games/arcamond")" 1 "E stop leaves arcamond running"
 
+# G  two restarts issued together leave one wrapper and one app: start/stop/restart share a lock.
+#    Unlocked, both stopped, both started, and two wrappers remained.
+timeout 60 "$T/arca-app" start >"$T/outg0" 2>&1; sleep 1
+timeout 60 "$T/arca-app" restart >"$T/outg1" 2>&1 &
+p1=$!
+timeout 60 "$T/arca-app" restart >"$T/outg2" 2>&1 &
+p2=$!
+wait "$p1" "$p2"
+sleep 3
+assert_eq "$(loops)/$(apps)" "1/1" "G two concurrent restarts leave one wrapper and one app"
+timeout 60 "$T/arca-app" stop >"$T/outg3" 2>&1
+sleep 2
+assert_eq "$(loops)/$(apps)" "0/0" "G2 and stop clears them (the lock was not inherited by the wrapper)"
+
 # F  on a Pi (board file names raspberrypi) a dead app is followed by an fbset back to the
 #    boot mode; off a Pi (no such file) it is not run. The app is killed, so the wrapper
 #    sees the exit exactly as it does after a crash.
