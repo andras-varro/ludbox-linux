@@ -297,6 +297,9 @@ void fb_close(Framebuffer *fb);
 typedef void (*FbLockHandler)(Framebuffer *fb, long long dark_ms);
 void fb_set_lock_handler(FbLockHandler fn);
 void fb_lock_check(void);
+// True when fb_lock_check() would show a lock now (a wake is pending and the lock is due); consumes nothing.
+// For a caller that must clear something off the screen before the lock draws: the retro overlay plane.
+bool fb_lock_due(void);
 // True while a lock handler runs.
 bool fb_lock_active(void);
 

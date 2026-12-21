@@ -76,6 +76,12 @@ int main(void) {
     EXPECT("default", LOCK_MIN_DEFAULT, 5);
     EXPECT("nchoices", LOCK_MIN_NCHOICES, 5);
 
+    /* the home screen: a restricted profile never gets the plain picker, whose tiles would let the child pick any
+     * profile without the parent gate; it gets the lock screen, whose switch is gated.  A normal profile keeps the picker. */
+    EXPECT("home restricted", lock_home_view(true), LOCK_VIEW_SCREEN);
+    EXPECT("home normal", lock_home_view(false), LOCK_VIEW_PICKER);
+    EXPECT("home views differ", LOCK_VIEW_SCREEN != LOCK_VIEW_PICKER, true);
+
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("lock_decide_test: all passed\n");
     return 0;

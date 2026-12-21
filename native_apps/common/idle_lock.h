@@ -11,10 +11,15 @@
 #include "touch_input.h"
 #include "gamepad.h"
 #include "profiles.h"
+#include "lock_decide.h"
 
 /* Does a wake after dark_ms in the dark lock?  Reads the registry and the
  * active profile's lock delay (one read per wake); false without profiles. */
 bool idle_lock_due(long long dark_ms);
+
+/* What the launcher home shows for a lock: the lock screen for a restricted active profile, else the picker
+ * (lock_decide.h lock_home_view). */
+LockView idle_lock_home_view(void);
 
 /* The lock screen over the app's frozen frame (framebuffer.h fb_lock_check()).
  * Returns with the app's front and back buffers restored byte for byte and none

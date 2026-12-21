@@ -78,6 +78,8 @@ void hw_blank_set_wake_hook(void (*fn)(void *arg), void *arg);
 long long hw_blank_take_wake(void);
 /* True while hw_blank_take_wake() would return a wake; consumes nothing. */
 bool hw_blank_wake_pending(void);
+/* The dark time hw_blank_take_wake() would return, -1 when there is no wake; consumes nothing. */
+long long hw_blank_peek_wake(void);
 /* Bumped after a lock screen gave the screen back: the input layers
  * (touch_input.c, gamepad.c) see a new value and forget the per-device state
  * they held for events the lock screen consumed (a swallowed waking press

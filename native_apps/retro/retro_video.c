@@ -337,9 +337,10 @@ static void ov_frame(const void *data, unsigned w, unsigned h, size_t pitch, int
 static void ov_present(void)
 {
     hw_blank_poll();   /* fb_swap does this on the sw path; the overlay never reaches it, so it never blanked */
-    if (hw_blank_wake_pending()) {
-        /* An input woke the panel and the idle lock may take the screen: the overlay plane sits above fb0,
-         * so it is switched off while the lock draws there and back on after. */
+    if (fb_lock_due()) {
+        /* An input woke the panel and the idle lock will take the screen: the overlay plane sits above fb0,
+         * so it is switched off while the lock draws there and back on after.  A wake that locks nothing
+         * leaves the plane alone. */
         struct ofb_plane off = ov_live; off.enabled = 0;
         if (fd1 >= 0) ioctl(fd1, OMAPFB_SETUP_PLANE, &off);
         fb_lock_check();

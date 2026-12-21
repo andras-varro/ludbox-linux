@@ -1047,7 +1047,6 @@ static void activate_profile(const char *id) {
     setenv("ARCA_PROFILE", id, 1);
 }
 
-
 /* The profile's own PIN, asked before it is activated: true when it has none or the PIN (or the admin password) was
  * accepted.  Cancel, a locked PIN and a failure all refuse: nothing activates without it. */
 static bool profile_pin_passed(Launcher *l, const Profile *p) {
@@ -1190,15 +1189,21 @@ static int run_picker(Launcher *l) {
     return -1;
 }
 
-/* The idle lock on the home screen is the picker (framebuffer.h fb_set_lock_handler): the launcher never shows the
+/* The idle lock on the home screen (framebuffer.h fb_set_lock_handler) is the picker, or the lock screen for a restricted
+ * profile (lock_decide.h): the launcher never shows the
  * apps' lock screen over itself.  Armed only while the home loop runs; any other screen just takes the wake. */
 
 static void home_lock(Framebuffer *fb, long long dark_ms) {
-    (void)fb;
     if (g_lock_home && !quit_flag && idle_lock_due(dark_ms)) {
         Launcher *l = g_lock_home;
         g_lock_home = NULL;
-        run_picker(l);            /* re-execs on a choice; returns only when asked to quit */
+        /* A restricted profile gets the lock screen, never the picker: the picker would let the child pick any
+         * profile without the parent gate.  SWITCH PROFILE there asks the parent and ends this process; the
+         * respawn starts the launcher into the picker. */
+        if (idle_lock_home_view() == LOCK_VIEW_SCREEN)
+            idle_lock_run(fb, dark_ms);
+        else
+            run_picker(l);        /* re-execs on a choice; returns only when asked to quit */
         l->needs_redraw = true;
     }
 }

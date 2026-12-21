@@ -68,6 +68,13 @@ bool idle_lock_due(long long dark_ms) {
     return lock_decide(reg.count, p != NULL, conf.lock_min, dark_ms) == LOCK_SHOW;
 }
 
+LockView idle_lock_home_view(void) {
+    ProfileRegistry reg;
+    ProfileConf conf;
+    const Profile *p = lock_active(&reg, &conf);
+    return lock_home_view(p != NULL && p->kind == PROFILE_RESTRICTED);
+}
+
 /* The tile's name, upper-cased: the .app manifest whose exec= is this binary,
  * else the program name. */
 static void lock_app_name(char *out, size_t cap) {
@@ -146,7 +153,11 @@ static void lock_wait_lift(LockIo *io) {
 /* SWITCH PROFILE CLOSES <app>: the shared dialog over the lock screen.  true = switch. */
 static bool lock_confirm_switch(LockIo *io, const char *app) {
     char msg[96];
-    snprintf(msg, sizeof msg, "SWITCH PROFILE CLOSES %s", app);
+    /* At the home screen the launcher is the thing being left: no "closes <app>". */
+    if (strcmp(program_invocation_short_name, "app_launcher") == 0)
+        snprintf(msg, sizeof msg, "LEAVE THIS PROFILE");
+    else
+        snprintf(msg, sizeof msg, "SWITCH PROFILE CLOSES %s", app);
     ModalDialog dlg;
     modal_dialog_init_confirm(&dlg, "SWITCH PROFILE?", msg, "SWITCH", BTN_COLOR_PRIMARY,
                               "CANCEL", RGB(100, 100, 100));

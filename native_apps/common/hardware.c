@@ -564,6 +564,7 @@ bool hw_blank_note_activity(void) {
 }
 
 bool hw_blank_wake_pending(void) { return lock_wake_dark_ms >= 0; }
+long long hw_blank_peek_wake(void) { return lock_wake_dark_ms; }
 
 long long hw_blank_take_wake(void) {
     long long d = lock_wake_dark_ms;

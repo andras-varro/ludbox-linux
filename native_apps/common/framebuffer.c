@@ -822,6 +822,7 @@ void fb_close(Framebuffer *fb) {
 /* Defined in idle_lock.c, which only the native apps link: weak, so ScummVM,
  * vnc_client and the host tests resolve it to NULL. */
 extern void idle_lock_run(Framebuffer *fb, long long dark_ms) __attribute__((weak));
+extern bool idle_lock_due(long long dark_ms) __attribute__((weak));
 
 static FbLockHandler fb_lock_handler = NULL;
 static bool fb_lock_running = false;
@@ -838,6 +839,14 @@ void fb_lock_check(void) {
     fb_lock_running = true;
     fn(fb_lock_target, dark_ms);
     fb_lock_running = false;
+}
+
+bool fb_lock_due(void) {
+    if (fb_lock_running || fb_lock_target == NULL) return false;
+    long long dark_ms = hw_blank_peek_wake();
+    if (dark_ms < 0) return false;
+    if (fb_lock_handler) return true;               /* a handler of the app's own decides inside the call */
+    return idle_lock_run != NULL && idle_lock_due != NULL && idle_lock_due(dark_ms);
 }
 
 int fb_set_size(Framebuffer *fb, int w, int h) {

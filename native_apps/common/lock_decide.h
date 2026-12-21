@@ -2,7 +2,8 @@
  *
  * With profiles, a panel that stayed dark at least the active profile's lock
  * delay locks on the input that wakes it: the launcher shows the profile
- * picker, any other app a lock screen over its frozen frame.  hardware.c
+ * picker (a restricted profile: the lock screen, lock_home_view), any other app a
+ * lock screen over its frozen frame.  hardware.c
  * measures how long the panel was dark; this says only whether that locks.
  * Header-only and static inline like blank_decide.h, so the files ScummVM and
  * vnc_client compile gain no object.  Pure: no clock, no file;
@@ -65,6 +66,15 @@ static inline LockAction lock_decide(int profiles, bool active, int lock_min,
     if (profiles < 1 || !active || dark_ms < 0 || lock_min < 0)
         return LOCK_NONE;
     return dark_ms >= (long long)lock_min * 60000LL ? LOCK_SHOW : LOCK_NONE;
+}
+
+/* What the launcher's home screen shows for a lock.  A restricted profile must not meet the plain picker: its tiles
+ * hand the device to any profile with no gate, so the child could pick the parent.  It gets the lock screen
+ * instead, where SWITCH PROFILE asks the parent.  A normal profile leaves freely and keeps the picker. */
+typedef enum { LOCK_VIEW_PICKER, LOCK_VIEW_SCREEN } LockView;
+
+static inline LockView lock_home_view(bool active_restricted) {
+    return active_restricted ? LOCK_VIEW_SCREEN : LOCK_VIEW_PICKER;
 }
 
 #endif
