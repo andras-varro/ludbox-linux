@@ -114,7 +114,7 @@ Every native game (the ones under [Games](#games); not the emulated games in Ret
 
 ## Control Panel
 
-The settings app: a grid of page tiles under a "Control Panel" bar with a back arrow at top left. Tap a tile (or focus it and press Enter, Space or A). Back (Esc, Backspace, B do the same) closes a sub-view first (the Backup file picker, archive list and done screen, the Wine Cellar bottle picker, the Bluetooth pairing overlay), then returns to the grid; on the grid it leaves the panel. The grid has three pages (side arrows). Settings save as you change them; there is no Save button. Changes that reach into the system ask for confirmation first.
+The settings app: a grid of page tiles under a "Control Panel" bar with a back arrow at top left. Tap a tile (or focus it and press Enter, Space or A). Back (Esc, Backspace, B do the same) closes a sub-view first (the Backup file picker, archive list and done screen, the Wine Cellar bottle picker, the Bluetooth pairing overlay), then returns to the grid; on the grid it leaves the panel. The grid is paged (side arrows; 15 tiles a page on the 800x480 view). Settings save as you change them; there is no Save button. Changes that reach into the system ask for confirmation first.
 
 ![Control Panel home](docs/manual/cp-home.png)
 
@@ -122,7 +122,7 @@ Raspberry Pi home (no LED tile):
 
 ![Control Panel home (Raspberry Pi)](docs/manual/pi-cp-home.png)
 
-Tiles in grid order: Audio, Display, LED, USB, Bluetooth, Wi-Fi | Apps, Update, Input, Network, SSH, Monitor | System, Backup, Log, Information. The last tile, CP Settings, opens the Control Panel Settings page. Hold a tile (600 ms, or hold Enter or A) for a menu: START, HIDE THIS, MOVE (arrows or tap another tile; Enter, A or tap the tile ends), TILES... (opens Control Panel Settings). Tap outside the menu to close it, or press Esc or B. A hidden applet gets no tile but stays reachable from the top-bar marks and as `control_panel <page>`; hiding is about clutter, not access. If every applet is hidden, only the CP Settings tile remains.
+Tiles in grid order: Audio, Display, Customization, LED, USB, Bluetooth, Wi-Fi, Apps, Update, Wine Cellar, Input, Network, SSH, Users, Profiles, Screen Mirror, Monitor, System, Backup, Log, Information, CP Settings; a board leaves out the tiles it lacks (no LED tile on the Raspberry Pi; Wine Cellar only where it is offered). On the RW20 15 tiles fill page 1, ending at Screen Mirror, and Monitor onward is page 2. CP Settings, the last tile, opens the Control Panel Settings page. Hold a tile (600 ms, or hold Enter or A) for a menu: START, HIDE THIS, MOVE (arrows or tap another tile; Enter, A or tap the tile ends), TILES... (opens Control Panel Settings). Tap outside the menu to close it, or press Esc or B. A hidden applet gets no tile but stays reachable from the top-bar marks and as `control_panel <page>`; hiding is about clutter, not access. If every applet is hidden, only the CP Settings tile remains.
 
 ### Audio
 
