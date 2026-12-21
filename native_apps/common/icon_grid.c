@@ -63,6 +63,8 @@ void icon_grid_layout_view(IconGrid *g, const Framebuffer *fb, int top_reserve,
 
     g->left = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - g->content_w) / 2;
     g->top  = SCREEN_SAFE_TOP + top_reserve + (avail_h - g->content_h) / 2;
+    g->area_top = SCREEN_SAFE_TOP + top_reserve;
+    g->area_h = avail_h;
 
     /* ⚠️ The RECEIPT. A layout that puts a row past the bottom of the touchable
      * rect looks perfect in a framebuffer screenshot and is simply dead to a
@@ -73,6 +75,33 @@ void icon_grid_layout_view(IconGrid *g, const Framebuffer *fb, int top_reserve,
            tag, SCREEN_SAFE_WIDTH, SCREEN_SAFE_HEIGHT, SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP,
            g->cols, g->rows, g->tile_w, g->tile_h, g->top,
            g->content_h, fits ? "fits" : "⚠ PAST SAFE BOTTOM");
+}
+
+void icon_grid_center_used(IconGrid *g, int count) {
+    int used_cols = count < g->cols ? count : g->cols;
+    int used_rows = (count + g->cols - 1) / g->cols;
+    if (used_cols < 1) used_cols = 1;
+    if (used_rows < 1) used_rows = 1;
+    if (used_rows > g->rows) used_rows = g->rows;
+    int w = used_cols * g->tile_w + (used_cols - 1) * g->gap_x;
+    int h = used_rows * g->tile_h + (used_rows - 1) * g->gap_y;
+    g->left = SCREEN_SAFE_LEFT + (SCREEN_SAFE_WIDTH - w) / 2;
+    g->top  = g->area_top + (g->area_h - h) / 2;
+}
+
+void icon_grid_layout_block(IconGrid *g, const Framebuffer *fb, int top_reserve,
+                            const char *tag, GridView view, int cols, int rows, int count) {
+    icon_grid_layout_view(g, fb, top_reserve, tag, view);
+    if (view != GRID_VIEW_NORMAL) { icon_grid_center_used(g, count); return; }   /* a list or small view keeps its own dims */
+    int fit_w = (SCREEN_SAFE_WIDTH - 40 - (cols - 1) * g->gap_x) / cols;
+    if (g->tile_w > fit_w) g->tile_w = fit_w;
+    g->cols = cols;
+    g->rows = rows;
+    g->per_page = cols * rows;
+    if (rows * g->tile_h + (rows - 1) * g->gap_y > g->area_h) g->gap_y = 6;
+    g->content_w = cols * g->tile_w + (cols - 1) * g->gap_x;
+    g->content_h = rows * g->tile_h + (rows - 1) * g->gap_y;
+    icon_grid_center_used(g, count);
 }
 
 int icon_grid_pages(const IconGrid *g, int count) {

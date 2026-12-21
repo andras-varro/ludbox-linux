@@ -35,6 +35,7 @@ typedef struct {
     int gap_x, gap_y;               /* between tiles (the view's) */
     int icon_px;                    /* the icon edge the view draws: 96, 48 or 36 */
     GridView view;                  /* normal, small icons or list (grid_view.h) */
+    int area_top, area_h;           /* the band the block is placed in (under the reserve, above the dots) */
 } IconGrid;
 
 /* Derive the grid from the screen's current orientation and safe rectangle.
@@ -49,6 +50,19 @@ void icon_grid_layout(IconGrid *g, const Framebuffer *fb, int top_reserve,
  * column of rows.  icon_grid_layout() is this with GRID_VIEW_NORMAL. */
 void icon_grid_layout_view(IconGrid *g, const Framebuffer *fb, int top_reserve,
                            const char *tag, GridView view);
+
+/* For GRID_VIEW_NORMAL: a fixed `cols` x `rows` block for a screen that shows its few items on
+ * one page (the profile picker): the tile is narrowed (never widened) so `cols` fit across the
+ * safe width, the row gap shrinks when `rows` would not fit the band, then the block is centred
+ * for `count` items by icon_grid_center_used().  Any other view keeps its own dimensions (cols and
+ * rows are ignored) and is only centred.  The home grids do not call this. */
+void icon_grid_layout_block(IconGrid *g, const Framebuffer *fb, int top_reserve,
+                            const char *tag, GridView view, int cols, int rows, int count);
+
+/* Re-centre the tiles actually used by `count` items (page 0): only the columns holding a
+ * tile count horizontally, only the rows holding one vertically, within the band the layout
+ * was made for.  A full grid is unchanged (the layout already centres it). */
+void icon_grid_center_used(IconGrid *g, int count);
 
 /* Pages needed for `count` items (at least 1). */
 int  icon_grid_pages(const IconGrid *g, int count);

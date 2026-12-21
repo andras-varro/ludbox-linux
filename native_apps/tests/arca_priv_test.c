@@ -716,6 +716,37 @@ int main(void) {
         put("/etc/arca/admin-mode", "", 0644);
         free(shsave);
     }
+    /* --- auth-check: always the real root-password check, never skipped by admin-mode or the undecided first boot --- */
+    {
+        char hh[200], shw[600], *shs, lk[600];
+        sha512crypt_with_salt("rootpw", "abcdefgh", 5000, hh, sizeof hh);   /* earlier blocks changed root's password */
+        snprintf(shw, sizeof shw, "daemon:*:1:1\nroot:%s:19000:0:99999:7:::\narca:!:19000:0:99999:7:::\nwine:!:1\n", hh);
+        put("/etc/shadow", shw, 0640);
+        shs = strdup(shw);
+        snprintf(lk, sizeof lk, "daemon:*:1:1\nroot:!:19000:0:99999:7:::\narca:!:19000:0:99999:7:::\nwine:!:1\n");
+        cls("auth-check", PRIV_ADMIN, "auth-check is an admin verb");
+        refused("auth-check now", "auth-check takes no words");
+        unlink(P("/run/arca-priv/fail"));
+        put("/etc/arca/admin-mode", "", 0644);
+        CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "control: admin-mode lets an ordinary admin verb through unauthenticated");
+        CHECK(call(NULL, NULL, 0, "auth-check") == 2, "auth-check with admin-mode on and no password: refused");
+        CHECK(call("nope\n", NULL, 0, "auth-check") == 2, "auth-check with admin-mode on and a wrong password: refused");
+        CHECK(call("rootpw\n", NULL, 0, "auth-check") == 0, "auth-check with the right root password: ok");
+        CHECK(strstr(get("/var/log/arca/priv.log"), "auth-check") != NULL, "auth-check is audited");
+        unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
+        put("/etc/shadow", lk, 0640);
+        CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "control: the undecided first boot lets an admin verb through");
+        CHECK(call(NULL, NULL, 0, "auth-check") == 2, "auth-check in the undecided first boot, root locked: refused");
+        CHECK(call("anything\n", NULL, 0, "auth-check") == 2, "auth-check with no root password set refuses any password");
+        put("/etc/shadow", shs, 0640);
+        CHECK(call("rootpw\n", NULL, 0, "auth-check") == 0, "auth-check in the undecided first boot with a root password: needs and accepts it");
+        CHECK(call(NULL, NULL, 0, "auth-check") == 2, "auth-check undecided first boot, password set, none given: refused");
+        for (int i = 0; i < 5; i++) call("bad\n", NULL, 0, "auth-check");
+        CHECK(call("rootpw\n", NULL, 0, "auth-check") == 2, "auth-check shares the lock after 5 failures");
+        unlink(P("/run/arca-priv/fail"));
+        put("/etc/arca/admin-mode", "", 0644);
+        free(shs);
+    }
     /* --- users-status keys=: root's authorized_keys, a regular file, a line that is not blank or a comment --- */
     {
         const char *ak = "/home/root/.ssh/authorized_keys";

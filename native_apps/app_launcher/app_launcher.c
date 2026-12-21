@@ -1020,33 +1020,23 @@ static void switch_profile(Launcher *l) {
     reexec_launcher(l);
 }
 
-/* The picker's tile rectangle for slot i: 4 columns by 3 rows of the home grid's own tile. */
-static IconGrid pgrid;   /* the home grid's tile, narrowed so four fit across the screen */
-static void picker_tile_xy(const Launcher *l, int i, int *x, int *y) {
-    int gap = 14;
-    int total_w = PROFILE_PICK_COLS * pgrid.tile_w + (PROFILE_PICK_COLS - 1) * gap;
-    int total_h = PROFILE_PICK_ROWS * pgrid.tile_h + (PROFILE_PICK_ROWS - 1) * gap;
-    int top = 62;
-    if (top + total_h > (int)l->fb.height - 6) { gap = 6; top = 54; total_h = PROFILE_PICK_ROWS * pgrid.tile_h + 2 * gap; }
-    *x = ((int)l->fb.width - total_w) / 2 + (i % PROFILE_PICK_COLS) * (pgrid.tile_w + gap);
-    *y = top + (i / PROFILE_PICK_COLS) * (pgrid.tile_h + gap);
-}
+/* The picker's title, in one place, and the band under the screen top it occupies. */
+static const char PICKER_TITLE[] = "WHO'S HERE?";
+#define PICKER_TITLE_RESERVE 54
+/* The picker's grid view; GRID_VIEW_LIST here makes it a list, nothing else in the picker changes. */
+#define PICKER_VIEW GRID_VIEW_NORMAL
 
-static int picker_hit(const Launcher *l, int count, int px, int py) {
-    for (int i = 0; i < count; i++) {
-        int x, y;
-        picker_tile_xy(l, i, &x, &y);
-        if (px >= x && px < x + pgrid.tile_w && py >= y && py < y + pgrid.tile_h) return i;
-    }
-    return -1;
-}
+/* The picker's tile block (a fixed PROFILE_PICK_COLS x PROFILE_PICK_ROWS of the home grid's tile, centred for the
+ * profiles present) and its touch state: the same widget and gesture the home grid uses. */
+static IconGrid pgrid;
+static IconGridTouch picker_touch;
 
-/* "Who is playing?": blocks until a tile is chosen, then activates it and re-execs (does not return); returns -1
+/* Blocks until a tile is chosen, then activates it and re-execs (does not return); returns -1
  * only when asked to quit.  B and Esc do nothing here: there is nowhere to go back to. */
 static int run_picker(Launcher *l) {
     int count = g_reg.count;
-    pgrid = grid;
-    if (pgrid.tile_w > ((int)l->fb.width - 40 - 3 * 14) / 4) pgrid.tile_w = ((int)l->fb.width - 40 - 3 * 14) / 4;
+    icon_grid_layout_block(&pgrid, &l->fb, PICKER_TITLE_RESERVE, "picker", PICKER_VIEW, PROFILE_PICK_COLS, PROFILE_PICK_ROWS, count);
+    int page0 = 0;
     uint32_t *icons[PROFILES_MAX] = { NULL };
     for (int i = 0; i < count; i++) {
         char p[64];
@@ -1055,7 +1045,6 @@ static int run_picker(Launcher *l) {
     }
     ProfilePickFocus pf = { 0, 0 };
     bool prev_pressed = true;   /* a finger still down from the tap that brought us here must lift first */
-    int down_tile = -1;
     bool redraw = true;
     while (!quit_flag) {
         touch_poll(&l->touch);
@@ -1069,20 +1058,24 @@ static int run_picker(Launcher *l) {
             pointer_update(&l->pointer, &l->input, ts.pressed, nav, &ts);
         }
         int chosen = -1;
-        /* a tap: pressed and released over the same tile */
-        if (ts.pressed && !prev_pressed) down_tile = picker_hit(l, count, ts.x, ts.y);
-        if (!ts.pressed && prev_pressed && down_tile >= 0) {
-            if (picker_hit(l, count, ts.x, ts.y) == down_tile) chosen = down_tile;
-            down_tile = -1;
+        /* a tap: the home grid's gesture (a swipe or sliding off the tile cancels) */
+        if (ts.pressed && !prev_pressed && pf.shown) { pf.shown = 0; redraw = true; }
+        {
+            int hit = icon_grid_touch(&picker_touch, &pgrid, count, &page0, &ts, -1);
+            if (hit >= 0 && hit < count) chosen = hit;
         }
-        if (ts.pressed && prev_pressed == false) { if (pf.shown) { pf.shown = 0; redraw = true; } }
         prev_pressed = ts.pressed;
 
         const ButtonState *b = l->input.buttons;
         int dir = icon_grid_focus_dir(btn_step(&b[BTN_ID_UP]), btn_step(&b[BTN_ID_DOWN]),
                                       btn_step(&b[BTN_ID_LEFT]), btn_step(&b[BTN_ID_RIGHT]));
         ProfilePickFocus old = pf;
-        if (dir >= 0) profile_pick_step(&pf, count, dir == UI_DIR_UP ? 0 : dir == UI_DIR_DOWN ? 1 : dir == UI_DIR_LEFT ? 2 : 3);
+        if (dir >= 0) {
+            if (!pf.shown) { pf.shown = 1; if (pf.sel < 0 || pf.sel >= count) pf.sel = 0; }   /* the first key only shows the ring */
+            else pf.sel = icon_grid_nav(&pgrid, count, pf.sel, (UiDir)dir,
+                                        icon_grid_focus_dir(b[BTN_ID_UP].pressed, b[BTN_ID_DOWN].pressed,
+                                                            b[BTN_ID_LEFT].pressed, b[BTN_ID_RIGHT].pressed) >= 0);
+        }
         if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed) {
             int e = profile_pick_enter(&pf, count);
             if (e >= 0) chosen = e;
@@ -1098,10 +1091,10 @@ static int run_picker(Launcher *l) {
         }
         if (redraw) {
             fb_clear(&l->fb, BG_COLOR);
-            text_draw_centered(&l->fb, l->fb.width / 2, 30, "WHO IS PLAYING?", COLOR_WHITE, 3);
+            text_draw_centered(&l->fb, l->fb.width / 2, 30, PICKER_TITLE, COLOR_WHITE, 3);
             for (int i = 0; i < count; i++) {
                 int x, y;
-                picker_tile_xy(l, i, &x, &y);
+                icon_grid_tile_xy(&pgrid, i, &x, &y);
                 icon_grid_draw_tile(&l->fb, &pgrid, x, y, g_reg.p[i].name, icons[i],
                                     icon_grid_letter_color(g_reg.p[i].name), false);
                 if (pf.shown && pf.sel == i) icon_grid_draw_selection(&l->fb, &pgrid, x, y);

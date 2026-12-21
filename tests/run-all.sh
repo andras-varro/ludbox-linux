@@ -180,6 +180,7 @@ CTEST_ROWS=(
     "winlab_parse_test|-I.|control_panel/winlab_parse.c"
     "winadd_logic_test|-I.|control_panel/winadd_logic.c"
     "users_logic_test|-I.|control_panel/users_logic.c"
+    "profiles_logic_test|-I.|control_panel/profiles_logic.c"
     "winset_logic_test|-I.|control_panel/winset_logic.c"
     "wine_paths_test|-I.|common/wine_paths.c common/priv_client.c common/config.c"
     "wifi_ctl_test|-I.|control_panel/wifi_ctl.c common/priv_client.c common/config.c"
