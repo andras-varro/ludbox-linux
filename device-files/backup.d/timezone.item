@@ -1,5 +1,6 @@
 name=Time zone
-paths=etc/timezone etc/localtime
+paths=etc/timezone
+zonelink=etc/timezone:etc/localtime:usr/share/zoneinfo
 unit=no
 secret=no
 reboot=no

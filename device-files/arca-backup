@@ -39,6 +39,8 @@
 # for the host test and nothing else; ARCA_BACKUP_FS and ARCA_BACKUP_FREE stand in for the target's
 # filesystem type and free bytes there, which that test cannot produce.
 #
+# zonelink=<namefile>:<link>:<zonedir> in an item: the link is not archived; see zone_relink.
+#
 # Import writes ONLY paths the importing unit's own item files declare for the selected ids, and
 # an archive is refused whole if any member is absolute, has a ".." component, is a hard link, or
 # is a symlink that a later member is written through. Existing files are overwritten, never deleted.
@@ -300,6 +302,27 @@ line_spec() {
   LPFX=${ls_v#*:}
   case "$LPATH" in "" | /* | .. | ../* | */.. | */../*) return 1 ;; esac
   [ -n "$LPFX" ]
+}
+
+# zone_relink <id>: for an item with zonelink=<namefile>:<link>:<zonedir> (all relative to /), points <link> at
+# /<zonedir>/<zone>, <zone> being the name the restored <namefile> holds. The link is never archived (the
+# checkers refuse every link), so a tampered archive can only pick a zone, never a target: the name is
+# limited to [A-Za-z0-9_+-] with "/" between parts, no "..", and must be a file under <zonedir>. The link is
+# replaced through a temp name and a rename, as the helper's timezone verb does. Returns 1 on a write failure.
+zone_relink() {
+  zr_v=$(getkey "$ITEMDIR/$1.item" zonelink)
+  [ -n "$zr_v" ] || return 0
+  zr_nf=${zr_v%%:*}
+  zr_r=${zr_v#*:}
+  zr_lk=${zr_r%%:*}
+  zr_zd=${zr_r#*:}
+  case "$zr_nf$zr_lk$zr_zd" in "" | /* | *..*) return 1 ;; esac
+  { [ -f "$ROOT/$zr_nf" ] && [ ! -L "$ROOT/$zr_nf" ]; } || return 0
+  zr_z=$(head -n 1 "$ROOT/$zr_nf" 2> /dev/null)
+  case "$zr_z" in "" | /* | */ | *//* | *..* | *[!A-Za-z0-9_+/-]*) return 0 ;; esac
+  [ -f "$ROOT/$zr_zd/$zr_z" ] || return 0
+  rm -f "$ROOT/$zr_lk.new"
+  { ln -s "/$zr_zd/$zr_z" "$ROOT/$zr_lk.new" && mv -f "$ROOT/$zr_lk.new" "$ROOT/$zr_lk"; } || { rm -f "$ROOT/$zr_lk.new"; return 1; }
 }
 
 # line_locked <line>: succeeds when LPATH is a shadow file and the line's password field (the second) is empty,
@@ -1041,6 +1064,11 @@ cmd_import() {
   fi
   # shellcheck disable=SC2086
   [ -n "$fsel" ] && sync_files "$fsrc" "${ROOT:-/}" unit $fpaths && files_report
+  if sys_direct; then
+    for id in "$@"; do
+      zone_relink "$id" || die "cannot write the time zone link"
+    done
+  fi
   for id in "$@"; do echo "imported $id"; done
   echo "done reboot=$reboot"
 }
@@ -1125,6 +1153,9 @@ cmd_restore_system_stream() {
     line_spec "$id" || continue
     [ -f "$TMP/x/tmp/ludbox-line-$id" ] || continue
     line_restore "$TMP/x/tmp/ludbox-line-$id" || die "cannot write $LPATH"
+  done
+  for id in "$@"; do
+    zone_relink "$id" || die "cannot write the time zone link"
   done
   echo "system-done"
 }
