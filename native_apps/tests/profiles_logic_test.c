@@ -79,6 +79,20 @@ int main(void) {
         profiles_unprotected_text(&r, idx, 0, 40, t, sizeof t);
         CHECK(t[0] == 0, "P43 nothing to warn about: empty text");
     }
+    CHECK(profiles_add_note_needed(0), "P44 no profiles yet: the first add shows the note");
+    CHECK(!profiles_add_note_needed(1) && !profiles_add_note_needed(PROFILES_MAX - 1), "P45 once profiles exist: no note");
+    {
+        ProfilesHints h = profiles_hints(false, false, true);
+        CHECK(h.helper_missing && !h.no_root && !h.admin_warn && !h.add_delete, "P46 no helper: only that is said");
+        h = profiles_hints(true, false, false);
+        CHECK(h.no_root && !h.add_delete && !h.admin_warn && !h.helper_missing, "P47 no admin password: set one first");
+        h = profiles_hints(true, true, false);
+        CHECK(h.add_delete && !h.admin_warn && !h.no_root, "P48 password set, admin mode off: the ordinary hint");
+        h = profiles_hints(true, true, true);
+        CHECK(h.add_delete && h.admin_warn, "P49 admin mode on: the warning joins the hint");
+        h = profiles_hints(true, false, true);
+        CHECK(h.no_root && h.admin_warn && !h.add_delete, "P50 admin mode and no password: both warnings");
+    }
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("profiles_logic_test: all passed\n");
     return 0;

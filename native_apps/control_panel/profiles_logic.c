@@ -75,3 +75,16 @@ void profiles_unprotected_text(const ProfileRegistry *reg, const int *idx, int n
         }
     }
 }
+
+bool profiles_add_note_needed(int count) {
+    return count <= 0;
+}
+
+ProfilesHints profiles_hints(bool helper_ok, bool root_set, bool admin_mode) {
+    ProfilesHints h = { false, false, false, false };
+    if (!helper_ok) { h.helper_missing = true; return h; }
+    h.no_root = !root_set;
+    h.add_delete = root_set;
+    h.admin_warn = admin_mode;
+    return h;
+}

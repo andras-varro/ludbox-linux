@@ -4,6 +4,7 @@
 #include "keyboard.h"
 #include "pin_hash.h"
 #include "pin_lock.h"
+#include "pointer.h"
 #include "priv_client.h"
 #include "priv_ui.h"
 #include "profiles.h"
@@ -62,6 +63,8 @@ bool pin_gate_admin_check(Framebuffer *fb, TouchInput *touch, GamepadManager *gm
 static int run_dialog(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, ModalDialog *dlg, int (*on_tick)(ModalDialog *))
 {
     int answer = -1;
+    Pointer ptr;                 /* the mouse: this dialog is a full-screen run of its own, so it keeps its own arrow */
+    pointer_init(&ptr);
     modal_dialog_show(dlg);
     while (modal_dialog_is_active(dlg)) {
         ui_frame_service();
@@ -70,7 +73,14 @@ static int run_dialog(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Mo
         uint32_t now = get_time_ms();
         InputState in;
         memset(&in, 0, sizeof in);
-        if (gm) { gamepad_tick(gm, now); gamepad_poll(gm, &in, 0, 0, false); }
+        if (gm) {
+            gamepad_tick(gm, now); gamepad_poll(gm, &in, 0, 0, false);
+            const ButtonState *k = in.buttons;
+            bool nav = k[BTN_ID_UP].pressed || k[BTN_ID_DOWN].pressed || k[BTN_ID_LEFT].pressed ||
+                       k[BTN_ID_RIGHT].pressed || k[BTN_ID_JUMP].pressed || k[BTN_ID_ACTION].pressed ||
+                       k[BTN_ID_BACK].pressed || k[BTN_ID_PAUSE].pressed;
+            pointer_update(&ptr, &in, ts.pressed, nav, &ts);   /* a click becomes this frame's touch */
+        }
         ModalDialogAction a = modal_dialog_update(dlg, ts.x, ts.y, ts.held, now);
         if (a == MODAL_ACTION_NONE && gm) a = modal_dialog_input(dlg, &in, MODAL_ACTION_BTN2 + 1);
         if (a != MODAL_ACTION_NONE) { answer = a > MODAL_ACTION_BTN2 ? -1 : (int)a; break; }
@@ -78,6 +88,8 @@ static int run_dialog(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Mo
         fb_clear(fb, COLOR_BLACK);
         modal_dialog_draw(dlg, fb);
         fb_swap(fb);
+        pointer_invalidate(&ptr);   /* the full frame lacks the arrow */
+        pointer_paint(&ptr, fb);
         usleep(20000);
     }
     return answer;
