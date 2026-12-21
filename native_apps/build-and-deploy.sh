@@ -469,7 +469,8 @@ step " +" "wincue"
 $CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
 
 # Collect icon files from source dirs → build/icons/.  control_panel/icons/ holds
-# the control panel's home-grid icons (gen_cp_icons.py); control_panel reads them
+# the control panel's home-grid icons (gen_cp_icons.py); app_launcher/icons/ holds the
+# built-in profile avatars (gen_profile_icons.py); control_panel reads them
 # from /opt/arca/icons/ like the launcher reads a manifest's icon=.
 #
 # ⚠️ Emptied first, as build/apps/ is below: build/ is never cleaned, and both
@@ -479,7 +480,7 @@ $CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
 mkdir -p build/icons
 rm -f build/icons/*.ppm
 ICON_COUNT=0
-for ppm in *//*.ppm control_panel/icons/*.ppm jellyfin/icons/*.ppm; do
+for ppm in *//*.ppm control_panel/icons/*.ppm jellyfin/icons/*.ppm app_launcher/icons/*.ppm; do
     [ -f "$ppm" ] || continue
     cp "$ppm" build/icons/
     ICON_COUNT=$((ICON_COUNT + 1))

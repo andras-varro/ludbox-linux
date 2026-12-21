@@ -100,6 +100,7 @@ SUITE_ROWS=(
     "arca_release_test.sh|deploy"
     "leak_gate_test.sh|deploy"
     "profile_gate_test.sh|deploy"
+    "profile_icons_test.sh|deploy"
     "retro_bundle_test.sh|deploy"
     "arca_ssh_test.sh|deploy"
     "arca_state_test.sh|deploy"
