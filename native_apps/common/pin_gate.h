@@ -29,6 +29,11 @@ PinGateResult pin_gate_ask(Framebuffer *fb, TouchInput *touch, GamepadManager *g
  * helper accepts it; a failure shows its reason for a moment. */
 bool pin_gate_admin_check(Framebuffer *fb, TouchInput *touch, GamepadManager *gm);
 
+/* pin_gate_admin_check(), also handing back the verified password as a helper frame ("<pw>\n") in keep (keep_cap
+ * bytes; emptied first, left empty on failure or when it is too small), for priv_call_fds_pw().  The caller owns
+ * the secret: wipe it when done. */
+bool pin_gate_admin_check_keep(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, char *keep, size_t keep_cap);
+
 /* The wrong-PIN message's remaining tries, pure: "WRONG PIN - 3 TRIES LEFT" (one try: "1 TRY LEFT"). */
 void pin_gate_wrong_text(int tries_left, char *out, unsigned cap);
 #endif

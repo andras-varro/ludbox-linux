@@ -4,7 +4,7 @@
  * Exposed only as cp_backup_page (cp_page.h).  What is state is not decided
  * here: /usr/sbin/arca-backup reads the item files in /opt/arca/backup.d and
  * this page lists what `arca-backup items` prints as a marked list_view (the
- * first Control Panel user of common/list_view).  Secret items start unmarked and ticking one asks for the root password (pin_gate_admin_check, once per visit), and so
+ * first Control Panel user of common/list_view).  Secret items start unmarked and ticking one asks for the root password (pin_gate_admin_check_keep, once per visit: the export and import reuse that password), and so
  * do default=no items (the pictures library) in the export view.
  *   HOME      the unit's items; EXPORT TO USB, IMPORT FROM USB
  *   ARCHIVES  the stick's archives, newest first; a tap opens one
@@ -107,6 +107,8 @@ static bool   prev_touch;
  * tap only queues it (auth_row, or AUTH_ALL for SELECT ALL); the ask is a full-screen run (run_fullscreen). */
 #define AUTH_ALL (-2)
 static bool root_authed;
+static char root_frame[72];          /* the proven password as a helper frame, for the system part; wiped by root_forget */
+static void root_forget(void) { root_authed = false; explicit_bzero(root_frame, sizeof root_frame); }
 static int  auth_row = -1;
 
 /* ── The list source ────────────────────────────────────────────────────── */
@@ -394,7 +396,7 @@ static void backup_enter(void) {
      * frame after it ends, behind a "READING USB..." frame.  BACK answers throughout. */
     cp_proc_cancel(&items_proc);
     loading = false;
-    root_authed = false;
+    root_forget();
     auth_row = -1;
     go_view(V_HOME);
     prev_touch = false;
@@ -410,7 +412,7 @@ static void backup_enter(void) {
 static void backup_leave(void) {
     cp_proc_cancel(&items_proc);
     loading = false;
-    root_authed = false;
+    root_forget();
     auth_row = -1;
     pending = OP_NONE;
     view = V_HOME;
@@ -595,7 +597,7 @@ static PrivState helper_chunk(const char *verb, char ids[][BK_ID_MAX], int n, in
     argv[k++] = verb;
     for (int i = 0; i < n && k < BK_SYS_IDS + 1; i++) argv[k++] = ids[i];
     argv[k] = NULL;
-    return cp_priv_fds(argv, in_fd, out_fd);
+    return cp_priv_fds(argv, in_fd, out_fd, root_frame);
 }
 
 /* Fetches the system part of the marked items' ids (n_sys_ids of them) into sys_dir/sys-N.tar.
@@ -724,7 +726,7 @@ static void do_import(void) {
     if (!have_dir) snprintf(sys_why, sizeof sys_why, "NO TEMP FOLDER");
     if (run_engine(argv, why, sizeof why) != 0) { sys_dir_remove(); fail_status("IMPORT FAILED", why); return; }
     each_line(out_buf, line_imported);
-    /* The user part is written; each system tar goes to the helper (which asks for the admin password once
+    /* The user part is written; each system tar goes to the helper (which asks for the admin password only if the tick did not already prove it
      * and keeps nothing).  After a refusal the rest are not tried. */
     size_t dl = strlen(sys_dir);
     bool stop = false;
@@ -832,7 +834,7 @@ static void backup_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
     bool root_set = priv_run(av, NULL, 0, NULL, out, sizeof out) == 0 && users_parse_status(out, &st) && st.root_set;
     if (!root_set) {
         cp_status("NO ADMIN PASSWORD SET - SEE USERS PAGE", false);
-    } else if (pin_gate_admin_check(fb, touch, cp_gamepad())) {
+    } else if (pin_gate_admin_check_keep(fb, touch, cp_gamepad(), root_frame, sizeof root_frame)) {
         root_authed = true;
     }
     if (row == AUTH_ALL) { select_all_toggle(); apply_view_buttons(); }

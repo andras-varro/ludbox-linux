@@ -242,8 +242,9 @@ void cp_status_keep(const char *msg, bool ok);
  * cp_status() (nothing for a cancel) and returns false; true = exit 0. */
 bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out, size_t out_cap);
 
-/* Streaming form of cp_priv, see control_panel.c: in_fd / out_fd are the verb's stdin / stdout, nothing is posted. */
-PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd);
+/* Streaming form of cp_priv, see control_panel.c: in_fd / out_fd are the verb's stdin / stdout, nothing is posted.
+ * known_pw: a password frame the page already verified (NULL = none), tried before any prompt. */
+PrivState cp_priv_fds(const char *const argv[], int in_fd, int out_fd, const char *known_pw);
 
 /* Saves the touch calibration through the helper (calib-save), which keeps the previous file as .bakN. */
 bool cp_save_calibration(TouchInput *touch);

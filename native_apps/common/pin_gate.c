@@ -31,21 +31,30 @@ static void gate_message(Framebuffer *fb, const char *text, uint32_t color, int 
     while (get_time_ms() - t0 < (uint32_t)ms) { ui_frame_service(); usleep(10000); }
 }
 
-bool pin_gate_admin_check(Framebuffer *fb, TouchInput *touch, GamepadManager *gm)
+bool pin_gate_admin_check_keep(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, char *keep, size_t keep_cap)
 {
     char pw[ADMIN_PW_MAX + 2] = "", buf[ADMIN_PW_MAX + 4], out[64];
     const char *const av[] = { "auth-check", NULL };
     bool ok = false;
+    if (keep && keep_cap) keep[0] = '\0';
     if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, ADMIN_PW_MAX, KB_LAYOUT_FULL) == KB_RESULT_OK) {
         gate_message(fb, "CHECKING...", COLOR_WHITE, 0);      /* the helper call blocks; show why first */
         snprintf(buf, sizeof buf, "%s\n", pw);
         PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
-        if (s == PRIV_OK) ok = true;
+        if (s == PRIV_OK) {
+            ok = true;
+            if (keep && keep_cap > strlen(buf)) snprintf(keep, keep_cap, "%s", buf);
+        }
         else if (s == PRIV_AUTH || s == PRIV_BAD_PASSWORD) gate_message(fb, "WRONG PASSWORD", COLOR_RED, 1500);
         else gate_message(fb, priv_state_text(s), COLOR_RED, 1500);
     }
     wipe(pw, sizeof pw); wipe(buf, sizeof buf);
     return ok;
+}
+
+bool pin_gate_admin_check(Framebuffer *fb, TouchInput *touch, GamepadManager *gm)
+{
+    return pin_gate_admin_check_keep(fb, touch, gm, NULL, 0);
 }
 
 /* One dialog run to an answer: the button index, or -1 for cancel.  on_tick (may be NULL) runs each frame and
