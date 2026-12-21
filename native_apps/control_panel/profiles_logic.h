@@ -61,4 +61,8 @@ int profiles_unprotected(const ProfileRegistry *reg, const bool *has_pin, int *i
 /* The warning line for those profiles: "NO PIN: ANNA, BEN" and, when it does not
  * fit max_chars, as many names as fit then " +N MORE" (the first name is cut if even it does not fit).  An empty string when n is 0. */
 void profiles_unprotected_text(const ProfileRegistry *reg, const int *idx, int n, int max_chars, char *out, size_t cap);
+/* True when ADD PROFILE should explain itself first: no profile exists yet, so this add migrates the unit's shared
+ * games, saves and settings into profile 1 and the unit can never go back to having none. */
+bool profiles_add_note_needed(int count);
+
 #endif

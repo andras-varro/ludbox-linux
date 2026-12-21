@@ -79,6 +79,8 @@ int main(void) {
         profiles_unprotected_text(&r, idx, 0, 40, t, sizeof t);
         CHECK(t[0] == 0, "P43 nothing to warn about: empty text");
     }
+    CHECK(profiles_add_note_needed(0), "P44 no profiles yet: the first add shows the note");
+    CHECK(!profiles_add_note_needed(1) && !profiles_add_note_needed(PROFILES_MAX - 1), "P45 once profiles exist: no note");
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("profiles_logic_test: all passed\n");
     return 0;

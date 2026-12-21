@@ -75,3 +75,7 @@ void profiles_unprotected_text(const ProfileRegistry *reg, const int *idx, int n
         }
     }
 }
+
+bool profiles_add_note_needed(int count) {
+    return count <= 0;
+}

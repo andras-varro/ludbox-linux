@@ -316,8 +316,9 @@ static void ok_delete(Config *cfg) { (void)cfg; queued = ACT_DELETE; queued_fs =
 static CpPageResult press_add(void) {
     int c = profiles_add_check(have_reg ? reg.count : 0);
     if (c == PROFILES_E_FULL) { cp_notice("PROFILES FULL", "THE MAXIMUM NUMBER OF PROFILES IS REACHED. DELETE ONE FIRST."); return CP_PAGE_IDLE; }
-    if (!have_reg)
-        cp_confirm("ADD PROFILE", "THE CURRENT PERSON'S GAMES,\nSAVES AND SETTINGS MOVE INTO\nPROFILE 1. PROFILE 2 IS NEW.", "CONTINUE", ok_add);
+    /* Before the admin password, so a cancel costs nothing.  The dialog buffer holds 127 characters. */
+    if (profiles_add_note_needed(have_reg ? reg.count : 0))
+        cp_confirm("ADD PROFILE", "GAMES, SAVES AND SETTINGS MOVE\nINTO PROFILE 1. PROFILE 2 IS NEW.\nNO GOING BACK: THE UNIT ALWAYS\nKEEPS AT LEAST ONE PROFILE.", "CONTINUE", ok_add);
     else { queued = ACT_ADD; return CP_PAGE_FULLSCREEN; }
     return CP_PAGE_IDLE;
 }
