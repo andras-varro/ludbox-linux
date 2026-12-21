@@ -27,6 +27,9 @@ BOX86_PATCHES=(
     # BOX86_PERFMAP=1 writes one perf JIT-map line per dynarec block to /tmp/perf-<pid>.map, so perf names
     # the emulated code instead of showing anonymous memory.
     "$SRC/box86-perfmap.patch"
+    # x87 FIST/FISTP to 16, 32 and 64 bits pick an ARMv8 conversion by the control word's rounding instead of
+    # writing FPSCR twice per store; saturated and NaN results take the FPSCR path, 64-bit ones the C helper.
+    "$SRC/box86-x87-fist-round.patch"
 )
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl

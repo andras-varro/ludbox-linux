@@ -1,0 +1,299 @@
+diff -ruN a/src/dynarec/arm_emitter.h b/src/dynarec/arm_emitter.h
+--- a/src/dynarec/arm_emitter.h
++++ b/src/dynarec/arm_emitter.h
+@@ -661,6 +661,8 @@
+ #define VMSR_cond(cond, Rt)    EMIT(cond | (0b1110<<24) | (0b1110<<20) | (0b0001<<16) | ((Rt)<<12) | (0b1010<<8) | (0b0001<<4) | (0b0000))
+ // Move to FPSCR from Arm flags APSR
+ #define VMRS_APSR()    VMRS(15)
++// Move to FPSCR flags to Arm flags APSR with cond
++#define VMRS_APSR_cond(cond)    EMIT(cond | (0b1110<<24) | (0b1111<<20) | (0b0001<<16) | (15<<12) | (0b1010<<8) | (0b0001<<4) | (0b0000))
+ 
+ // Move between Rt to Sm
+ #define VMOVtoV(Sm, Rt) EMIT(c__ | (0b1110<<24) | (0b000<<21) | (0<<20) | ((((Sm)&0b11110)>>1)<<16) | ((Rt)<<12) | (0b1010<<8) | (((Sm)&1)<<7) |(0b00<<6) | (1<<4))
+@@ -737,6 +739,14 @@
+ #define VCVT_U32_F64(Sd, Dm)    EMIT(c__ | (0b1110<<24) | (1<<23) | (((Sd)&1)<<22) | (0b111<<19) | (0b100<<16) | ((((Sd)>>1)&15)<<12) | (0b101<<9) | (1<<8) | (1<<7) | (1<<6) | ((((Dm)>>4)&1)<<5) | ((Dm)&15) )
+ // Convert from double Dm to int32 Sd, with Round selection from FPSCR
+ #define VCVTR_S32_F64(Sd, Dm)   EMIT(c__ | (0b1110<<24) | (1<<23) | (((Sd)&1)<<22) | (0b111<<19) | (0b101<<16) | ((((Sd)>>1)&15)<<12) | (0b101<<9) | (1<<8) | (0<<7) | (1<<6) | ((((Dm)>>4)&1)<<5) | ((Dm)&15) )
++// ARMv8 only: convert to int32 Sd with the rounding in the opcode, FPSCR mode ignored (RM: 0b01 nearest, 0b10 +inf, 0b11 -inf)
++#define VCVTx_gen(RM, D, Vd, sz, M, Vm)    (0b111111101<<23 | (D)<<22 | 0b1111<<18 | (RM)<<16 | (Vd)<<12 | 0b101<<9 | (sz)<<8 | 1<<7 | 1<<6 | (M)<<5 | (Vm))
++#define VCVTN_S32_F64(Sd, Dm)   EMIT(VCVTx_gen(0b01, (Sd)&1, ((Sd)>>1)&15, 1, ((Dm)>>4)&1, (Dm)&15))
++#define VCVTP_S32_F64(Sd, Dm)   EMIT(VCVTx_gen(0b10, (Sd)&1, ((Sd)>>1)&15, 1, ((Dm)>>4)&1, (Dm)&15))
++#define VCVTM_S32_F64(Sd, Dm)   EMIT(VCVTx_gen(0b11, (Sd)&1, ((Sd)>>1)&15, 1, ((Dm)>>4)&1, (Dm)&15))
++#define VCVTN_S32_F32(Sd, Sm)   EMIT(VCVTx_gen(0b01, (Sd)&1, ((Sd)>>1)&15, 0, (Sm)&1, ((Sm)>>1)&15))
++#define VCVTP_S32_F32(Sd, Sm)   EMIT(VCVTx_gen(0b10, (Sd)&1, ((Sd)>>1)&15, 0, (Sm)&1, ((Sm)>>1)&15))
++#define VCVTM_S32_F32(Sd, Sm)   EMIT(VCVTx_gen(0b11, (Sd)&1, ((Sd)>>1)&15, 0, (Sm)&1, ((Sm)>>1)&15))
+ // Convert from int32 Sm to double Dd
+ #define VCVT_F64_S32(Dd, Sm)    EMIT(c__ | (0b1110<<24) | (1<<23) | ((((Dd)>>4)&1)<<22) | (0b111<<19) | (0b000<<16) | (((Dd)&15)<<12) | (0b101<<9) | (1<<8) | (1<<7) | (1<<6) | (((Sm)&1)<<5) | (((Sm)>>1)&15) )
+ // Convert from uint32 Sm to double Dd
+@@ -818,6 +828,10 @@
+ #define VCMP_F64_0(Dd)      EMIT(c__ | (0b1110<<24) | (1<<23) | ((((Dd)>>4)&1)<<22) | (0b11<<20) | (0b0101<<16) | (((Dd)&15)<<12) | (0b101<<9) | (1<<8) | (0<<7) | (1<<6) | (0<<5) | (0) )
+ // Cmp between 2 single Sd and Sm
+ #define VCMP_F32(Sd, Sm)    EMIT(c__ | (0b1110<<24) | (1<<23) | (((Sd)&1)<<22) | (0b11<<20) | (0b0100<<16) | ((((Sd)>>1)&15)<<12) | (0b101<<9) | (0<<8) | (0<<7) | (1<<6) | (((Sm)&1)<<5) | (((Sm)>>1)&15) )
++// Cmp between 2 double Dd and Dm with cond
++#define VCMP_F64_cond(cond, Dd, Dm)    EMIT(cond | (0b1110<<24) | (1<<23) | ((((Dd)>>4)&1)<<22) | (0b11<<20) | (0b0100<<16) | (((Dd)&15)<<12) | (0b101<<9) | (1<<8) | (0<<7) | (1<<6) | ((((Dm)>>4)&1)<<5) | ((Dm)&15) )
++// Cmp between 2 single Sd and Sm with cond
++#define VCMP_F32_cond(cond, Sd, Sm)    EMIT(cond | (0b1110<<24) | (1<<23) | (((Sd)&1)<<22) | (0b11<<20) | (0b0100<<16) | ((((Sd)>>1)&15)<<12) | (0b101<<9) | (0<<8) | (0<<7) | (1<<6) | (((Sm)&1)<<5) | (((Sm)>>1)&15) )
+ // Cmp between 1 single Sd and 0.0
+ #define VCMP_F32_0(Sd)      EMIT(c__ | (0b1110<<24) | (1<<23) | (((Sd)&1)<<22) | (0b11<<20) | (0b0101<<16) | ((((Sd)>>1)&15)<<12) | (0b101<<9) | (0<<8) | (0<<7) | (1<<6) | (0<<5) | (0) )
+ 
+diff -ruN a/src/dynarec/dynarec_arm_db.c b/src/dynarec/dynarec_arm_db.c
+--- a/src/dynarec/dynarec_arm_db.c
++++ b/src/dynarec/dynarec_arm_db.c
+@@ -223,28 +223,20 @@
+                 case 2:
+                     INST_NAME("FIST Ed, ST0");
+                     v1 = x87_get_st(dyn, ninst, x1, x2, 0, NEON_CACHE_ST_D);
+-                    u8 = x87_setround_reset(dyn, ninst, x1, x2, x14); // x1 have the modified RPSCR reg
+                     if((nextop&0xC0)==0xC0) {
+                         ed = xEAX+(nextop&7);
+                         wback = 0;
+                     } else {
+                         addr = geted(dyn, addr, ninst, nextop, &wback, x2, &fixedaddress, 4095, 0, 0, NULL);
+-                        ed = x1; // will not be writen immediatly, so x1 is safe for now
++                        ed = x1;
+                     }
+                     s0 = fpu_get_scratch_single(dyn);
+-                    MSR_nzcvq_0();
+-                    VCVTR_S32_F64(s0, v1);
+-                    VMRS(x3);   // get the FPCSR reg and test FPU execption (invalid operation only)
+-                    VMOVfrV(ed, s0);
+-                    TSTS_IMM8_ROR(x3, 0b00000001, 0);
+-                    MOV_IMM_COND(cNE, ed, 0b10, 1);   // 0x80000000
++                    x87_fist32(dyn, ninst, ed, v1, s0, x3, x14);
+                     WBACK;
+-                    x87_restoreround(dyn, ninst, u8);
+                     break;
+                 case 3:
+                     INST_NAME("FISTP Ed, ST0");
+                     v1 = x87_get_st(dyn, ninst, x1, x2, 0, NEON_CACHE_ST_D);
+-                    u8 = x87_setround_reset(dyn, ninst, x1, x2, x14); // x1 have the modified RPSCR reg
+                     if((nextop&0xC0)==0xC0) {
+                         ed = xEAX+(nextop&7);
+                         wback = 0;
+@@ -253,15 +245,9 @@
+                         ed = x1;
+                     }
+                     s0 = fpu_get_scratch_single(dyn);
+-                    MSR_nzcvq_0();
+-                    VCVTR_S32_F64(s0, v1);
+-                    VMRS(x3);   // get the FPCSR reg and test FPU execption (denormal and overflow only)
+-                    VMOVfrV(ed, s0);
+-                    TSTS_IMM8_ROR(x3, 0b00000001, 0);
+-                    MOV_IMM_COND(cNE, ed, 0b10, 1);   // 0x80000000
++                    x87_fist32(dyn, ninst, ed, v1, s0, x3, x14);
+                     WBACK;
+                     X87_POP_OR_FAIL(dyn, ninst, x3);
+-                    x87_restoreround(dyn, ninst, u8);
+                     break;
+                 case 5:
+                     INST_NAME("FLD tbyte");
+diff -ruN a/src/dynarec/dynarec_arm_df.c b/src/dynarec/dynarec_arm_df.c
+--- a/src/dynarec/dynarec_arm_df.c
++++ b/src/dynarec/dynarec_arm_df.c
+@@ -24,6 +24,9 @@
+ #include "dynarec_arm_helper.h"
+ 
+ static const void* round_map[4] = {arm_fist64_0, arm_fist64_1, arm_fist64_2, arm_fist64_3};
++
++extern int arm_v8;
++
+ uintptr_t dynarecDF(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst, int* ok, int* need_epilog)
+ {
+     uint8_t nextop = F8;
+@@ -203,47 +206,19 @@
+                 case 2:
+                     INST_NAME("FIST Ew, ST0");
+                     v1 = x87_get_st(dyn, ninst, x1, x2, 0, box86_dynarec_x87double?NEON_CACHE_ST_D:NEON_CACHE_ST_F);
+-                    u8 = x87_setround_reset(dyn, ninst, x1, x2, x14);
+                     addr = geted(dyn, addr, ninst, nextop, &wback, x2, &fixedaddress, 255, 0, 0, NULL);
+-                    ed = x1;
+                     s0 = fpu_get_scratch_single(dyn);
+-                    MSR_nzcvq_0();
+-                    if(ST_IS_F(0)) {
+-                        VCVTR_S32_F32(s0, v1);
+-                    } else {
+-                        VCVTR_S32_F64(s0, v1);
+-                    }
+-                    VMRS(x3);   // get the FPCSR reg and test FPU execption (invalid operation only)
+-                    VMOVfrV(ed, s0);
+-                    TSTS_IMM8_ROR(x3, 0b00000001, 0);
+-                    SSAT_REG_LSL_IMM5_COND(cEQ, x3, 16, ed, 0);
+-                    CMPS_REG_LSL_IMM5_COND(cEQ, ed, x3, 0);
+-                    MOVW_COND(cNE, x3, 0x8000); // saturated
++                    x87_fist16(dyn, ninst, x3, v1, ST_IS_F(0), s0, x1, x14);
+                     STRH_IMM8(x3, wback, fixedaddress);
+-                    x87_restoreround(dyn, ninst, u8);
+                     break;
+                 case 3:
+                     INST_NAME("FISTP Ew, ST0");
+                     v1 = x87_get_st(dyn, ninst, x1, x2, 0, box86_dynarec_x87double?NEON_CACHE_ST_D:NEON_CACHE_ST_F);
+-                    u8 = x87_setround_reset(dyn, ninst, x1, x2, x14);
+                     addr = geted(dyn, addr, ninst, nextop, &wback, x2, &fixedaddress, 255, 0, 0, NULL);
+-                    ed = x1;
+                     s0 = fpu_get_scratch_single(dyn);
+-                    MSR_nzcvq_0();
+-                    if(ST_IS_F(0)) {
+-                        VCVTR_S32_F32(s0, v1);
+-                    } else {
+-                        VCVTR_S32_F64(s0, v1);
+-                    }
+-                    VMRS(x3);   // get the FPCSR reg and test FPU execption (invalid operation only)
+-                    VMOVfrV(ed, s0);
+-                    TSTS_IMM8_ROR(x3, 0b00000001, 0);
+-                    SSAT_REG_LSL_IMM5_COND(cEQ, x3, 16, ed, 0);
+-                    CMPS_REG_LSL_IMM5_COND(cEQ, ed, x3, 0);
+-                    MOVW_COND(cNE, x3, 0x8000); // saturated
++                    x87_fist16(dyn, ninst, x3, v1, ST_IS_F(0), s0, x1, x14);
+                     STRH_IMM8(x3, wback, fixedaddress);
+                     X87_POP_OR_FAIL(dyn, ninst, x3);
+-                    x87_restoreround(dyn, ninst, u8);
+                     break;
+                 case 4:
+                     INST_NAME("FBLD ST0, tbytes");
+@@ -363,6 +338,19 @@
+                         LDRD_IMM8(x2, x14, offsetof(fpu_ll_t, sq));  // load ll
+                         B_MARK3(c__);
+                         MARK;
++                        if(arm_v8) {
++                            // int32 range is inline, the rest goes to the helper
++                            s0 = fpu_get_scratch_single(dyn);
++                            x87_cvtround_s32(dyn, ninst, s0, v1, 0, x2);
++                            VMOVfrV(x2, s0);
++                            CMNS_IMM8(x2, 1);               // V: 0x7fffffff, maybe saturated
++                            CMPS_IMM8_COND(cVC, x2, 1);     // V: 0x80000000, maybe saturated
++                            CMPS_IMM8_COND(cVC, x2, 0);     // Z: 0, maybe a NaN
++                            VCMP_F64_cond(cEQ, v1, v1);
++                            VMRS_APSR_cond(cEQ);            // V: NaN
++                            MOV_REG_ASR_IMM5(x3, x2, 31);
++                            B_MARK3(cVC);
++                        }
+                         // load round mode
+                         LDRH_IMM8(x14, xEmu, offsetof(x86emu_t, cw));    // hopefully cw is not too far for an imm8
+                         UBFX(x2, x14, 10, 2);    // extract round...
+diff -ruN a/src/dynarec/dynarec_arm_helper.c b/src/dynarec/dynarec_arm_helper.c
+--- a/src/dynarec/dynarec_arm_helper.c
++++ b/src/dynarec/dynarec_arm_helper.c
+@@ -27,6 +27,8 @@
+ #include "dynarec_arm_functions.h"
+ #include "dynarec_arm_helper.h"
+ 
++extern int arm_v8;
++
+ /* setup r2 to address pointed by ED, also fixaddress is an optionnal delta in the range [-absmax, +absmax], with delta&mask==0 to be added to ed for LDR/STR */
+ uintptr_t geted(dynarec_arm_t* dyn, uintptr_t addr, int ninst, uint8_t nextop, uint8_t* ed, uint8_t hint, int* fixaddress, uint32_t absmax, uint32_t mask, int getfixonly, int* l)
+ {
+@@ -1395,6 +1397,88 @@
+     VMSR(s1);               // put back fpscr
+ }
+ 
++// FPSCR writes serialize the pipeline, so the cw rounding picks one of the ARMv8 conversions instead
++void x87_cvtround_s32(dynarec_arm_t* dyn, int ninst, int s0, int v1, int is_f32, int s1)
++{
++    LDRH_IMM8(s1, xEmu, offsetof(x86emu_t, cw));
++    UBFX(s1, s1, 10, 2);    // nearest, down, up, zero
++    ADD_REG_LSL_IMM5(15, 15, s1, 3);    // pc reads 2 instructions ahead, each entry is 2 instructions
++    NOP;
++    if(is_f32) {
++        VCVTN_S32_F32(s0, v1);
++        Bcond(c__, 16);
++        VCVTM_S32_F32(s0, v1);
++        Bcond(c__, 8);
++        VCVTP_S32_F32(s0, v1);
++        Bcond(c__, 0);
++        VCVT_S32_F32(s0, v1);
++    } else {
++        VCVTN_S32_F64(s0, v1);
++        Bcond(c__, 16);
++        VCVTM_S32_F64(s0, v1);
++        Bcond(c__, 8);
++        VCVTP_S32_F64(s0, v1);
++        Bcond(c__, 0);
++        VCVT_S32_F64(s0, v1);
++    }
++}
++
++void x87_fist32(dynarec_arm_t* dyn, int ninst, int ed, int v1, int s0, int s1, int s2)
++{
++    int32_t j32;
++    MAYUSE(j32);
++    if(arm_v8) {
++        x87_cvtround_s32(dyn, ninst, s0, v1, 0, s1);
++        VMOVfrV(ed, s0);
++        CMNS_IMM8(ed, 1);               // V: 0x7fffffff, maybe saturated
++        CMPS_IMM8_COND(cVC, ed, 0);     // Z: 0, maybe a NaN
++        VCMP_F64_cond(cEQ, v1, v1);
++        VMRS_APSR_cond(cEQ);            // V: NaN
++        B_MARK2(cVC);
++    }
++    x87_setround_reset(dyn, ninst, ed, s1, s2);
++    VCVTR_S32_F64(s0, v1);
++    VMRS(s1);   // get the FPCSR reg and test FPU execption (invalid operation only)
++    VMOVfrV(ed, s0);
++    TSTS_IMM8_ROR(s1, 0b00000001, 0);
++    MOV_IMM_COND(cNE, ed, 0b10, 1);   // 0x80000000
++    VMSR(s2);
++    MARK2;
++}
++
++void x87_fist16(dynarec_arm_t* dyn, int ninst, int rd, int v1, int is_f32, int s0, int s1, int s2)
++{
++    if(arm_v8) {
++        x87_cvtround_s32(dyn, ninst, s0, v1, is_f32, s1);
++        VMOVfrV(s1, s0);
++        SSAT_REG_LSL_IMM5(rd, 16, s1, 0);
++        CMPS_REG_LSL_IMM5(s1, rd, 0);
++        MOVW_COND(cNE, rd, 0x8000);     // out of range
++        CMPS_IMM8_COND(cEQ, s1, 0);     // Z: 0, maybe a NaN
++        if(is_f32) {
++            VCMP_F32_cond(cEQ, v1, v1);
++        } else {
++            VCMP_F64_cond(cEQ, v1, v1);
++        }
++        VMRS_APSR_cond(cEQ);
++        MOVW_COND(cVS, rd, 0x8000);     // NaN
++        return;
++    }
++    x87_setround_reset(dyn, ninst, rd, s1, s2);
++    if(is_f32) {
++        VCVTR_S32_F32(s0, v1);
++    } else {
++        VCVTR_S32_F64(s0, v1);
++    }
++    VMRS(s1);   // get the FPCSR reg and test FPU execption (invalid operation only)
++    TSTS_IMM8_ROR(s1, 0b00000001, 0);
++    VMOVfrV(s1, s0);
++    SSAT_REG_LSL_IMM5_COND(cEQ, rd, 16, s1, 0);
++    CMPS_REG_LSL_IMM5_COND(cEQ, s1, rd, 0);
++    MOVW_COND(cNE, rd, 0x8000); // saturated
++    VMSR(s2);
++}
++
+ // MMX helpers
+ static int isx87Empty(dynarec_arm_t* dyn)
+ {
+diff -ruN a/src/dynarec/dynarec_arm_helper.h b/src/dynarec/dynarec_arm_helper.h
+--- a/src/dynarec/dynarec_arm_helper.h
++++ b/src/dynarec/dynarec_arm_helper.h
+@@ -608,6 +608,9 @@
+ #define x87_setround    STEPNAME(x87_setround)
+ #define x87_setround_reset    STEPNAME(x87_setround_reset)
+ #define x87_restoreround STEPNAME(x87_restoreround)
++#define x87_cvtround_s32 STEPNAME(x87_cvtround_s32)
++#define x87_fist32      STEPNAME(x87_fist32)
++#define x87_fist16      STEPNAME(x87_fist16)
+ #define x87_swapreg     STEPNAME(x87_swapreg)
+ #define sse_setround    STEPNAME(sse_setround)
+ #define sse_setround_reset    STEPNAME(sse_setround_reset)
+@@ -780,6 +783,12 @@
+ int x87_setround_reset(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3);
+ // Restore round flag
+ void x87_restoreround(dynarec_arm_t* dyn, int ninst, int s1);
++// Convert ST in v1 to int32 in s0 with the cw rounding, without writing FPSCR (ARMv8 only). Saturates, NaN gives 0
++void x87_cvtround_s32(dynarec_arm_t* dyn, int ninst, int s0, int v1, int is_f32, int s1);
++// ed = ST in v1 as int32 with the cw rounding, 0x80000000 if invalid (uses MARK2)
++void x87_fist32(dynarec_arm_t* dyn, int ninst, int ed, int v1, int s0, int s1, int s2);
++// rd = ST in v1 as int16 with the cw rounding, 0x8000 if invalid
++void x87_fist16(dynarec_arm_t* dyn, int ninst, int rd, int v1, int is_f32, int s0, int s1, int s2);
+ // swap 2 x87 regs
+ void x87_swapreg(dynarec_arm_t* dyn, int ninst, int s1, int s2, int a, int b);
+ // Set rounding according to mxcsr flags, return reg to restore flags
