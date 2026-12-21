@@ -18,6 +18,7 @@
 #include "../common/ui_flow.h"
 #include "../common/common.h"
 #include "../common/hardware.h"
+#include "../common/profile_blank.h"
 #include "../common/rotation.h"
 
 #include <stdio.h>
@@ -273,7 +274,7 @@ static void apply_backlight(int brightness_pct) {
 static void display_page_load(const Config *cfg) {
     backlight = clamp_backlight(config_get_int(cfg, "backlight_brightness",
                                                DEFAULT_BACKLIGHT_BRIGHTNESS));
-    blank_min = config_blank_minutes(cfg);
+    blank_min = profile_blank_minutes(cfg);   /* the active profile's own delay, else the account's */
     rot_deg   = rotation_from_degrees(config_rotation_stored()) * 90;
     rot_vrfb  = false;
     FILE *rt = fopen("/sys/class/graphics/fb0/rotate_type", "r");
@@ -305,6 +306,14 @@ static void backlight_persist(Config *mem) {
 /* Same shape as backlight_persist(): the key goes into the file by re-reading
  * it, then hardware.c's cache is reloaded so the new delay applies at once. */
 static void blank_persist(Config *mem) {
+    if (arca_profile_id()) {            /* the delay belongs to the active profile, like the lock delay */
+        if (profile_blank_save(blank_min) != 0) {
+            fprintf(stderr, "control_panel: blank_minutes save failed\n");
+            cp_status("SCREEN OFF SAVE FAILED", false);
+        }
+        hw_reload_config();
+        return;
+    }
     config_set_int(mem, "blank_minutes", blank_min);
 
     Config disk;
@@ -354,6 +363,7 @@ static void display_page_reset_defaults(Config *cfg) {
     if (config_load(&disk) == 0) {
         config_remove(&disk, "backlight_brightness");
         config_remove(&disk, "blank_minutes");
+        profile_blank_forget();
         config_remove(&disk, "rotation");
         if (config_save(&disk) != 0)
             fprintf(stderr, "control_panel: backlight default save failed\n");

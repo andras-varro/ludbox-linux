@@ -317,6 +317,22 @@ int main(void) {
         tile_set_free(&s);
     }
 
+    /* L  a user pin never takes the stem of a shipped app, even one the scan left out (requires=touch, no touchscreen) */
+    {
+        char sd[600], ud[600], p[700];
+        snprintf(sd, sizeof sd, "%s/shadsys", root);
+        snprintf(ud, sizeof ud, "%s/shaduser", root);
+        mkdir(sd, 0755); mkdir(ud, 0755);
+        snprintf(p, sizeof p, "%s/touchy.app", sd);
+        put(p, "name=Touchy\nexec=/bin/sh\nrequires=touch\n");
+        snprintf(p, sizeof p, "%s/touchy.app", ud);
+        put(p, "name=Pin\nexec=/bin/sh\n");
+        TileSet s;
+        tile_set_init(&s, list);
+        CHECK(tile_set_scan_merged(&s, sd, ud, false) == 0 && tile_set_find(&s, "touchy") < 0);
+        tile_set_free(&s);
+    }
+
     /* K  folder mode: a manifest in another account's folder is shown only when it cannot choose the program the
      * launcher runs as the default user (the helper with privileged=yes and a stem, or a fixed wrapper), and an icon
      * outside the folder is dropped. */

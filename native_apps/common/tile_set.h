@@ -156,6 +156,14 @@ static inline bool tile_set__user_priv_ok(const AppManifest *m) {
     return true;
 }
 
+/* Does the system directory hold a manifest with this stem, listed or not?  A user pin never takes the stem of a
+ * shipped app even when the scan left that app out (requires=touch on a unit without touch): the set alone cannot say. */
+static inline bool tile_set__sys_has(const TileSet *s, const char *stem) {
+    char p[sizeof s->dir + 70];
+    if (!s->dir[0] || snprintf(p, sizeof p, "%s/%s.app", s->dir, stem) >= (int)sizeof p) return false;
+    return access(p, F_OK) == 0;
+}
+
 /* Adds every usable manifest of dir; one that needs a touchscreen is left out when has_touch is
  * false (an absent option is removed, not greyed).  Returns the number added. */
 static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch, bool user) {
@@ -176,7 +184,7 @@ static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch
             /* THE TWO-DIRECTORY RULES: a user file never shadows a shipped tile of the same name (so it
              * cannot swap in its own exec=), and carries privileged=yes unless it is a Wine Cellar shortcut (other root-needing tiles are
              * the system directory's alone). */
-            if ((m.privileged && !tile_set__user_priv_ok(&m)) || !stem[0] || tile_set_find(s, stem) >= 0) continue;
+            if ((m.privileged && !tile_set__user_priv_ok(&m)) || !stem[0] || tile_set_find(s, stem) >= 0 || tile_set__sys_has(s, stem)) continue;
         }
         int before = s->n;
         if (tile_set_add(s, stem, &m)) { added++; s->t[before].user = user; }

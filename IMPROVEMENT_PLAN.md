@@ -112,14 +112,13 @@ Today `rootfs/board/arca/overlay/etc/inittab` line 12 (`::ctrlaltdel:/sbin/reboo
 
 Profiles are built, but the ScummVM game list is the account's one `scummvm.ini` and only the saves are per profile (`scummvm-arca/backend-files/arca.cpp:205`, `arca_pdata_path("scummvm-saves")`), so a person cannot pin one game as a tile of their own. **Wanted:** "add to home" in ScummVM's launcher writes a pin (`arca_plauncher_path`, `apps/*.app`) whose exec runs `scummvm <target>`, so quitting the game returns to the Arca launcher. The icon is fetched on the device at add time into the profile's data and never committed or put in an image; an offline or missing icon is a generated letter tile. **Check first:** the scummvm-icons repository is labelled GPL-2.0 and its README says nothing of the icons' origin (checked 2026-12-20); if icons are ever bundled, `LICENSE.md` carries the attribution. **Done when** two profiles each show their own ScummVM game tile and a tap starts that game under that profile's saves.
 
-### F197. Profiles: six small defects found while building them — open, 2026-12-21
+### F198. ScummVM: follow the system screen-blank setting instead of always staying on — open, operator ruling 2026-12-21
 
-- **A pinned shortcut copied to a restricted profile stays** when the parent later removes it from their own list: `native_apps/control_panel/allowed_logic.c:196` (`allowed_apply`) copies the manifest and nothing tracks the origin.
-- **A pinned shortcut's stem can shadow a system app's stem** in the tile set (`native_apps/common/tile_set.h`, the pins source near line 249), so a pin named like a system manifest hides or replaces it.
-- **The allowed-apps checklist's first tap toggles the row** under the finger (`native_apps/control_panel/profiles_page.c:355`); the Apps page selects first and toggles on the second tap. Make them agree.
-- **Apps with `requires=touch` are offered in the allowed list on a unit with no touchscreen**: the launcher filters them (`app_launcher.c:238`, `hidden_apps.h:216`), `native_apps/control_panel/allowed_logic.c` does not.
-- **An expired PIN lock file stays after an admin-password success**: `native_apps/common/pin_gate.c:125` and `:136` return without `pin_lock_clear()`/persist, which only the right-PIN path calls (`:145`). Harmless (the lock is expired) but untidy.
-- **The screen blank timeout is read from the account's own config, not the active profile's**: `native_apps/common/hardware.c:34` goes through `config_load()`, so a profile cannot have its own blank delay although the lock delay is per profile.
+`scummvm-arca/backend-files/arca-graphics.cpp:110` calls `hw_blank_set_enabled(false)`, so ScummVM never blanks and so never locks. **Ruling:** no separate ScummVM setting; ScummVM follows the profile's blank delay, and the lock only comes after that profile's lock delay, so a short blank during an intro is undone by a nudge of the stick or the mouse. **Two conditions before the opt-out is removed:** (1) ScummVM's own input reader (`arca-events.cpp`, on `common/input_scan.c`) must report activity to `hw_blank` for keyboard, pad and mouse, or a pad-only game goes dark mid-play; (2) the input that wakes the screen must be swallowed, so it does not click into the game. **Done when** on a unit with a one-minute blank delay an idle intro blanks, a stick nudge wakes it without a game input, and a pad-only game never blanks while played.
+
+### F199. vnc_client: a "keep screen on" setting — open, 2026-12-21
+
+`vnc_client/vnc_client.c:857` calls `hw_blank_set_enabled(false)`, so a remote session never blanks. A remote desktop is often watched without input (a dashboard, a camera), which is the reason to keep that, but it should be a choice. **Wanted:** a "keep screen on" setting in the VNC client, **default = follow the system setting** (blank and lock as everywhere else); on, it keeps today's behaviour. **Done when** with the setting at its default an idle session blanks after the profile's delay and a touch wakes it, and with it on the screen stays lit.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 

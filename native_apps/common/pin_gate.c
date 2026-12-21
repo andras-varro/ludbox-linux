@@ -131,7 +131,7 @@ PinGateResult pin_gate_ask(Framebuffer *fb, TouchInput *touch, GamepadManager *g
             wait_tick(&dlg);
             int a = run_dialog(fb, touch, gm, &dlg, wait_tick);
             if (a == -2) continue;                                  /* the wait is over: ask for the PIN again */
-            if (a == 0 && pin_gate_admin_check(fb, touch, gm)) return PIN_GATE_OK;
+            if (a == 0 && pin_gate_admin_check(fb, touch, gm)) { pin_lock_clear(&lock); persist(who, profile_id, &lock); return PIN_GATE_OK; }
             if (a == 0) continue;
             return PIN_GATE_LOCKED;
         }
@@ -141,7 +141,10 @@ PinGateResult pin_gate_ask(Framebuffer *fb, TouchInput *touch, GamepadManager *g
         modal_dialog_set_button(&dlg, 2, "CANCEL", COLOR_GRAY, COLOR_WHITE);
         modal_dialog_set_focus(&dlg, 0);
         int a = run_dialog(fb, touch, gm, &dlg, NULL);
-        if (a == 1) { if (pin_gate_admin_check(fb, touch, gm)) return PIN_GATE_OK; continue; }
+        if (a == 1) {
+            if (pin_gate_admin_check(fb, touch, gm)) { pin_lock_clear(&lock); persist(who, profile_id, &lock); return PIN_GATE_OK; }
+            continue;
+        }
         if (a != 0) return PIN_GATE_CANCEL;
 
         char pin[PIN_MAX_LEN + 2] = "";

@@ -27,6 +27,7 @@ typedef struct {
     const char *tgt_pin_dir;   /* the target's pin directory */
     const char *mgr_root;      /* the managing profile's folder: a manifest path inside it is a file to copy along */
     const char *tgt_root;      /* the target's folder: where such a file lands, at the same relative path */
+    bool        has_touch;     /* this unit has a touchscreen: an app with requires=touch is offered only then, as on the home grid */
 } AllowedCtx;
 
 /* Fills out (at most max) with the system apps that are usable and not denied (profile_access.h), then the managing

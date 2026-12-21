@@ -2,6 +2,7 @@
 #include "config.h"
 #include "board.h"
 #include "blank_decide.h"
+#include "profile_blank.h"
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,8 +32,9 @@ static void hw_load_config(void) {
         hw_led_enabled = config_led_enabled(&cfg);
         hw_led_brightness_pct = config_led_brightness(&cfg);
         hw_backlight_brightness_pct = config_backlight_brightness(&cfg);
-        hw_blank_minutes = config_blank_minutes(&cfg);
     }
+    /* the blank delay is the active profile's own (profile_blank.h); an empty cfg (no file) gives the default */
+    hw_blank_minutes = profile_blank_minutes(&cfg);
 }
 
 void hw_reload_config(void) {

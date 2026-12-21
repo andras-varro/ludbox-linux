@@ -75,7 +75,7 @@ int main(void) {
     snprintf(p, sizeof p, "%s/rpin.app", mpin); put(p, t, 0644);
     snprintf(p, sizeof p, "%s/profiles/p2/marker", home); put(p, "", 0644);
 
-    AllowedCtx c = { "p2", sys, mpin, tpin, mroot, troot };
+    AllowedCtx c = { "p2", sys, mpin, tpin, mroot, troot, true };
     AllowedItem it[ALLOWED_ITEMS_MAX];
     int n = allowed_build(&c, it, ALLOWED_ITEMS_MAX);
     CHECK(n == 4, "A1 two system apps and two pins are listed");
@@ -143,6 +143,28 @@ int main(void) {
     snprintf(p, sizeof p, "%s/evil.app", tpin); CHECK(!has(p), "G2 and nothing is written");
     AllowedItem dots = { "../x", "x", true, false };
     CHECK(allowed_apply(&c, &dots, true) == -1, "G3 a stem with a slash is refused");
+
+    /* H  needs_touch: the home grid's rule, on a unit with no touchscreen the app is not offered */
+    snprintf(t, sizeof t, "name=Touchy\nexec=%s/bin_ok\nrequires=touch\n", home);
+    snprintf(p, sizeof p, "%s/touchy.app", sys); put(p, t, 0644);
+    n = allowed_build(&c, it, ALLOWED_ITEMS_MAX);
+    CHECK(find(it, n, "touchy", false) >= 0, "H1 a touch app is offered on a unit with touch");
+    c.has_touch = false;
+    n = allowed_build(&c, it, ALLOWED_ITEMS_MAX);
+    CHECK(find(it, n, "touchy", false) < 0, "H2 and left out on a unit without");
+    c.has_touch = true;
+
+    /* I  a copied pin follows the allowed list: the manager unpins the original, the copy stays listed, ticked, removable */
+    r = find(it, n, "sc-retro-1", true);
+    CHECK(r >= 0 && allowed_apply(&c, &it[r], true) == 0, "I1 tick the pin again");
+    snprintf(p, sizeof p, "%s/sc-retro-1.app", mpin); unlink(p);
+    n = allowed_build(&c, it, ALLOWED_ITEMS_MAX);
+    r = find(it, n, "sc-retro-1", true);
+    CHECK(r >= 0 && it[r].on, "I2 the copy is still listed, ticked, with no original");
+    CHECK(r >= 0 && allowed_apply(&c, &it[r], false) == 0, "I3 unticking it removes the copy");
+    snprintf(p, sizeof p, "%s/sc-retro-1.app", tpin); CHECK(!has(p), "I4 the target's manifest is gone");
+    n = allowed_build(&c, it, ALLOWED_ITEMS_MAX);
+    CHECK(find(it, n, "sc-retro-1", true) < 0, "I5 and the row with it");
 
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", home); (void)!system(cmd);
     printf(fails ? "allowed_logic_test: %d FAILED\n" : "allowed_logic_test: all passed\n", fails);

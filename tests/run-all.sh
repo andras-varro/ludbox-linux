@@ -235,6 +235,7 @@ CTEST_ROWS=(
     "shortcut_test|-I common|"
     "user_files_test|-I common|"
     "profile_paths_test|-I common|"
+    "profile_blank_test|-I common|common/config.c"
     "profiles_test|-I common|common/profiles.c"
     "pin_hash_test|-I common|common/pin_hash.c arca_priv/sha512crypt.c"
     "pin_lock_test|-I common|common/profiles.c"

@@ -1,6 +1,7 @@
 /* allowed_logic.c - see allowed_logic.h. */
 #include "allowed_logic.h"
 #include "../common/app_manifest.h"
+#include "../common/hidden_apps.h"
 #include "../common/profile_access.h"
 #include "../common/profiles.h"
 
@@ -36,7 +37,7 @@ static bool stem_ok(const char *s) {
 }
 
 /* Every usable, non-denied manifest of dir, appended to out as pin or system rows; returns the new count. */
-static int scan(const char *dir, bool pin, AllowedItem *out, int n, int max) {
+static int scan(const char *dir, bool pin, bool has_touch, AllowedItem *out, int n, int max) {
     DIR *d = dir && dir[0] ? opendir(dir) : NULL;
     if (!d) return n;
     int first = n;
@@ -52,6 +53,7 @@ static int scan(const char *dir, bool pin, AllowedItem *out, int n, int max) {
         memcpy(stem, e->d_name, len - 4);
         stem[len - 4] = '\0';
         if (!stem_ok(stem) || profile_access_denied(stem, &m)) continue;
+        if (!hidden_apps_listed(stem, m.needs_touch, has_touch)) continue;   /* the home grid's rule: absent, not greyed */
         snprintf(out[n].stem, sizeof out[n].stem, "%s", stem);
         snprintf(out[n].name, sizeof out[n].name, "%s", m.name);
         out[n].pin = pin;
@@ -69,15 +71,32 @@ int allowed_build(const AllowedCtx *c, AllowedItem *out, int max) {
     char allowed[PROFILE_ALLOWED_MAX][PROFILE_STEM_MAX];
     int na = profiles_allowed_load(c->target_id, allowed, PROFILE_ALLOWED_MAX);
     if (na < 0) na = 0;
-    int n = scan(c->sys_dir, false, out, 0, max);
+    int n = scan(c->sys_dir, false, c->has_touch, out, 0, max);
     for (int i = 0; i < n; i++) out[i].on = profile_access_listed((const char (*)[64])allowed, na, out[i].stem);
     int pins = n;
-    n = scan(c->mgr_pin_dir, true, out, n, max);
+    n = scan(c->mgr_pin_dir, true, c->has_touch, out, n, max);
     for (int i = pins; i < n; i++) {
         char p[PATH_MAX_L];
         snprintf(p, sizeof p, "%s/%s.app", c->tgt_pin_dir, out[i].stem);
         out[i].on = exists(p);
     }
+    /* COPIED PINS FOLLOW THE ALLOWED LIST, NOT THE MANAGER'S LATER UNPINS: a copy is the target's own file, so when the
+     * managing profile unpins the original its row would vanish and the copy could never be unticked.  The target's
+     * copies with no original are therefore listed too, ticked, and unticking removes them.  The only way a pin leaves
+     * the target is this checklist. */
+    int mine = n;
+    n = scan(c->tgt_pin_dir, true, c->has_touch, out, n, max);
+    int keep = mine;
+    for (int i = mine; i < n; i++) {
+        bool dup = false;
+        for (int j = pins; j < mine && !dup; j++) dup = strcmp(out[j].stem, out[i].stem) == 0;
+        if (dup) continue;
+        out[i].on = true;
+        if (keep != i) out[keep] = out[i];
+        keep++;
+    }
+    n = keep;
+    qsort(out + pins, (size_t)(n - pins), sizeof out[0], item_cmp);
     return n;
 }
 

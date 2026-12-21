@@ -13,6 +13,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "allowed_logic.h"
+#include "cp_caps.h"
 #include "profiles_logic.h"
 #include "users_logic.h"
 #include "../common/arca_user.h"
@@ -75,6 +76,7 @@ static bool notice_warn;               /* a profile was just made restricted: in
 #define PIN_DIR_REL ".config/arca/launcher/apps"
 static ListView allowed_lv;
 static bool allowed_lv_ready, allowed_prev_touch;
+static bool allowed_row_armed;   /* the user has chosen the cursor row (lv_reset leaves it on row 0 unchosen), as the Apps page */
 static UiRect allowed_rect;
 static AllowedItem allowed_items[ALLOWED_ITEMS_MAX];
 static int allowed_n;
@@ -102,7 +104,7 @@ static void allowed_make_ctx(const char *id) {
         snprintf(allowed_mgr_pins, sizeof allowed_mgr_pins, "%s", profiles_id_path(mgr, PIN_DIR_REL));
         snprintf(allowed_mgr_root, sizeof allowed_mgr_root, "%s", profiles_id_path(mgr, ""));
     }
-    allowed_ctx = (AllowedCtx){ allowed_id, allowed_sys, allowed_mgr_pins, allowed_tgt_pins, allowed_mgr_root, allowed_tgt_root };
+    allowed_ctx = (AllowedCtx){ allowed_id, allowed_sys, allowed_mgr_pins, allowed_tgt_pins, allowed_mgr_root, allowed_tgt_root, cp_caps().touch };
 }
 
 static void allowed_rebuild(void) {
@@ -352,7 +354,12 @@ static CpPageResult profiles_input(Config *cfg, int tx, int ty, bool touching, u
         CpPageResult r = CP_PAGE_IDLE;
         LvEvent e = lv_input(&allowed_lv, &ts, cp_list_keys(), now);
         if (e != LV_EV_NONE) r = CP_PAGE_REDRAW;
-        if ((e == LV_EV_TAP || e == LV_EV_ACTIVATE) && allowed_lv.cursor >= 0 && allowed_lv.cursor < allowed_n) {
+        /* The Apps page's rule (apps_page.c): a tap only selects; the toggle is ACTIVATE (second tap on the cursor row,
+         * Enter, pad A).  A fresh list has its cursor on row 0 unchosen, so a first touch tap there reads as ACTIVATE:
+         * it selects instead. */
+        bool touch_act = ts.released && e == LV_EV_ACTIVATE && !allowed_row_armed;
+        if (e != LV_EV_NONE) allowed_row_armed = true;
+        if (e == LV_EV_ACTIVATE && !touch_act && allowed_lv.cursor >= 0 && allowed_lv.cursor < allowed_n) {
             const AllowedItem *it = &allowed_items[allowed_lv.cursor];
             if (allowed_apply(&allowed_ctx, it, !it->on) != 0) cp_status("COULD NOT CHANGE", false);
             allowed_rebuild();
@@ -571,6 +578,7 @@ static void do_allowed(Framebuffer *fb, TouchInput *touch) {
     allowed_rebuild();
     if (allowed_lv_ready) lv_reset(&allowed_lv);
     allowed_prev_touch = false;
+    allowed_row_armed = false;
     view = V_ALLOWED;
 }
 
