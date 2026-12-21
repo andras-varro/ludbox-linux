@@ -82,6 +82,8 @@ WIN32U_PATCHES=(
     # WINE_IDLE_POLL_US microseconds (default 1000, 0 off); the cursor position is asked of the X driver at most
     # every 50 ms.
     "$SRC/wine-win32u-idle-poll.patch"
+    # HALFTONE stretching steps through the source in 32.32 fixed point instead of float.
+    "$SRC/wine-win32u-halftone-fixed.patch"
 )
 # Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
 MESA_VER=24.3.4
