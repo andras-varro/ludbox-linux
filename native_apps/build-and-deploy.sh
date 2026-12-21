@@ -414,6 +414,8 @@ $CC "${WARN[@]}" -O2 -I. -Icommon "${SSL_CFLAGS[@]}" update/arca_sigtool.c -o bu
 $CC "${WARN[@]}" -O2 update/arca_tryboot.c -o build/arca_tryboot
 # arca_btlst: 2 s link supervision timeout on one Bluetooth link (run by device-files/bluetooth for input devices); libc only.
 $CC "${WARN[@]}" -O2 -I. arca_btlst/arca_btlst.c common/bt_lst.c -o build/arca_btlst
+# arca_profiles: admin/test CLI for the profile registry (no manifest, not a tile); libc only.
+$CC "${WARN[@]}" -O2 -I. -Icommon profiles_cli/arca_profiles.c common/profiles.c -o build/arca_profiles
 # arca-audio-pcm: prints the PCM the audio resolver picks now (the Wine Cellar reads it); the resolver half of audio.c, no framebuffer.
 $CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/config.o build/board.o build/hardware.o -o build/arca-audio-pcm -lm "${AUDIO_LIBS[@]}"
 
@@ -513,7 +515,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
-                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue)
+                wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue arca_profiles)
 
 echo ""
 echo "Build sizes:"
