@@ -35,6 +35,14 @@ bool profile_switch_allowed(Framebuffer *fb, TouchInput *touch, GamepadManager *
     char pin[PROFILE_PIN_MAX];
     ProfAuth need = profiles_resolve_auth(PROF_AUTH_PARENT, profiles_parent_pin_get(pin, sizeof pin) == 0, true);
     if (need == PROF_AUTH_NONE) return true;
+    /* The caller's dialog acts on the press: the gate must not take that same
+     * finger as its own first tap. */
+    for (int i = 0; i < 300; i++) {          /* at most ~5 s: a stuck reading must not hang */
+        touch_poll(touch);
+        TouchState ts = touch_get_state(touch);
+        if (!ts.pressed && !ts.held) break;
+        usleep(LOCK_FRAME_US);
+    }
     if (need == PROF_AUTH_ROOT) return pin_gate_admin_check(fb, touch, gm);
     return pin_gate_ask(fb, touch, gm, "PARENT PIN", PIN_WHO_PARENT, NULL) == PIN_GATE_OK;
 }
@@ -152,9 +160,12 @@ static bool lock_confirm_switch(LockIo *io, const char *app) {
         lock_poll(io);
         ans = modal_dialog_input(&dlg, &io->in, 1);
         if (ans == MODAL_ACTION_NONE)
-            ans = modal_dialog_update(&dlg, io->ts.x, io->ts.y, io->ts.pressed, get_time_ms());
+            ans = modal_dialog_update(&dlg, io->ts.x, io->ts.y, io->ts.held, get_time_ms());
         usleep(LOCK_FRAME_US);
     }
+    /* The dialog acts on the press: the next screen (the parent gate) must not
+     * take the same finger as its own first tap. */
+    lock_wait_lift(io);
     return ans == 0;
 }
 
