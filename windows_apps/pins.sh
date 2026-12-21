@@ -104,6 +104,9 @@ NINE_PATCHES=(
     # A present that shows the previous frame: a copy thread moves the current frame's dma-buf into one of two
     # MIT-SHM stages while the program renders on, and the next present puts that stage. Applies after the two above.
     "$SRC/nine-shm-defer.patch"
+    # When the adapter refuses a device, logs the refused present parameters and releases the present group
+    # through a bridge-side call: box86 has replaced the group's vtable entries with native functions by then.
+    "$SRC/nine-group-release.patch"
 )
 
 # Needed only while compiling. The shipped lab omits all of it.
