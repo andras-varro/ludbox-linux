@@ -77,6 +77,22 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 | REBOOT | Restarts the unit | |
 | CANCEL | Closes the dialog (preselected) | |
 
+## Profiles and the lock screen
+
+With two or more profiles (Control Panel, Profiles) the launcher opens on a **WHO'S HERE?** picker: tap a profile, or move the ring with the arrows or D-pad and press Enter or A. A profile with a PIN then shows the PIN pad. The power menu gets **SWITCH PROFILE**, which returns to the picker. With only one profile and a PIN set, the launcher shows its name and asks for the PIN at start (tap to enter it).
+
+**The PIN pad.** Type the PIN, or choose ADMIN PASSWORD to use the admin password instead; it always opens any profile. Five wrong PINs in a row lock that PIN for 60 seconds (TOO MANY TRIES - WAIT 60 SECONDS), then you get five more. ADMIN LOGIN stays available during the wait.
+
+**What is kept per profile:** favourites and pinned tiles, hidden tiles and their order, looks and the launcher title, Ludfin and Ludkino sign-ins and settings, the VNC server list, Retro favourites, recent games, saves, save states and options, and ScummVM saved games. Shared by everyone: the ScummVM game list, high scores, ROMs, cores and BIOS files, Wine programs, the Pictures library, the Clock settings, logs and system settings.
+
+**Restricted profiles.** A restricted profile shows only the apps ticked under ALLOWED, plus shortcuts it pinned itself. It never gets the Control Panel, Files or the Terminal, and no app that needs the admin password, however it is ticked. Leaving it (SWITCH PROFILE) needs the parent PIN, or the admin password when no parent PIN is set.
+
+**Blanking and locking.** The screen goes dark after the Control Panel Display setting SCREEN OFF. That alone locks nothing. If it stayed dark for at least the profile's LOCK delay, the next touch or key press locks: in the launcher you land on the picker (a restricted profile gets the lock screen instead, so it cannot just pick another profile); in an app, a lock screen appears over the frozen app. The lock screen shows UNLOCK if the profile has a PIN (the PIN pad opens) or CONTINUE (tap) if not, and SWITCH PROFILE, which asks to confirm because it closes the running app. Apps that keep the screen on (Clock, the picture frame, video playback, ScummVM, the VNC Client) and Windows programs never go dark, so they never lock.
+
+**Backup.** Saved games and sign-ins of every profile are in the **Profiles** backup item; it starts unticked because it holds sign-ins.
+
+**Profiles are a lock against tapping, not privacy.** Anyone with the admin password, SSH access or the card itself can read every profile's files; so can an unrestricted profile in Files, and a backup holds them all. A restart brings up the picker, where any profile without a PIN can be chosen.
+
 ## In-game menu
 
 Every native game (the ones under [Games](#games); not the emulated games in Retro) opens on the same arcade start menu: title, instruction lines and up to six entries in one column. Entries are plain text; the selected one is drawn as a boxed outline (some older pages say `> LABEL <`). Menu hint text varies per game and shows only the controls for the input you have.
@@ -300,6 +316,35 @@ Read-only, refreshes every 2 s. Use Wi-Fi to connect.
 | IP | The unit's IPv4 address | |
 
 The page refuses changes that would lock you out ("NO AUTHORIZED KEY FOR ROOT", "SET A PASSWORD FIRST" and similar); new sshd settings are tested before replacing the old ones. It does not list authorised keys.
+
+### Users
+
+Who administers the unit. The unit ships with root locked; the Users page sets the admin (root) password, the password of the ordinary user the apps run as, and whether that user counts as admin. It says SECURITY: OFF until an admin password is set. On a fresh unit the launcher opens this page once at start with a WELCOME choice: MAKE THIS USER ADMIN (NOT SECURE) or SET ADMIN PASSWORD. It asks again at every start until you choose.
+
+| Control | What it does | Only with |
+|---|---|---|
+| SET / CHANGE ADMIN PASSWORD | Types the new password twice on the masked on-screen keyboard. Once a password exists (and admin mode is off) it first asks for the current admin password | |
+| SET / CHANGE (user name) PASSWORD | The same for the ordinary user's password, which the Terminal and SSH ask for | |
+| (user name) IS ADMIN: YES / NO | Admin mode: while YES, anyone at the screen may change system settings with no password. Not secure; leave it NO once an admin password is set | |
+| MAKE THIS USER ADMIN (NOT SECURE) | First-start choice only: admin mode with no password asked. Its neighbour, SET ADMIN PASSWORD, is the secure choice | first start |
+
+### Profiles
+
+Lets several people share one unit, each with their own favourites, saved games, pinned shortcuts, hidden tiles, sign-ins and looks. How it behaves at the launcher is under Profiles and the lock screen, below. Adding and deleting a profile always ask for the admin password, so the page asks you to set one on the Users page first.
+
+| Control | What it does | Only with |
+|---|---|---|
+| Profile list | One row per profile (avatar, name, NORMAL or RESTRICTED, a marker on the active one). Tap a row to select it; the buttons act on the selected profile | |
+| ADD PROFILE | Asks for a name, then adds the profile (up to 12). The very first add explains that the unit's games and settings move into profile 1 and that there is no going back to no profiles | admin password |
+| DELETE | Removes a profile with its games, saves and settings, after a confirmation. The active profile and the last one cannot be deleted | admin password |
+| RENAME, AVATAR | Change the name, or pick one of twelve pictures. A person may change their own freely | |
+| SET RESTRICTED / SET NORMAL | Switches the kind (see Restricted profiles below). Changing it needs the parent PIN, or the admin password when no parent PIN is set | |
+| ALLOWED | Restricted profiles only: a checklist of apps, tap a row to tick or untick, DONE to leave | restricted profile |
+| SET / CHANGE PIN, CLEAR PIN | A PIN of 4 to 8 digits for the selected profile, typed twice; CLEAR PIN removes it | |
+| SET / CHANGE PARENT PIN, RESET PARENT PIN | One PIN for the whole unit that approves what a restricted profile may not do alone | |
+| LOCK: (delay) | Cycles OFF, IMMEDIATELY, 5, 15, 30 MIN: how long the screen must have been dark before the next touch or key press locks (below). The default is 5 minutes | |
+
+Notes: a warning button appears while some profiles have no PIN (tap it to set one), because anyone can pick such a profile at the picker. While admin mode is on, the page warns that profiles with full access can change system settings without a password.
 
 ### Monitor
 

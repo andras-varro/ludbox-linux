@@ -957,6 +957,7 @@ group_c() {
 # 2026-12-06: boards/rpi4/README.md 41 -> 42 (the new "3D (V3D)" section: render-node overlay and its hardware measurements; the rest of the board facts are unchanged).
 # 2026-12-01: new MANUAL.md (user manual, one table per screen), 544 non-blank, ceiling ~10% over.
 # 2026-12-21: README.md 187 -> 190, the user guide for profiles (one Control Panel table row and one paragraph of PIN, restricted-profile, lock and backup instructions); no stale text in the file to cut. DEVELOPING.md took its arca_profiles paragraph into its one line of slack.
+# 2026-12-21: MANUAL.md 600 -> 660: new Users and Profiles pages and the "Profiles and the lock screen" section (589 -> 633 non-blank); the README paragraph became a pointer.
 #
 ceilings() {
     # `CEILINGS_FILE` exists only so --self-test can drive this group over a fixture table.
@@ -982,7 +983,7 @@ ceilings() {
 42	boards/rpi4/README.md
 8	kernel/rpi4/CLAUDE.md
 76	rootfs/CLAUDE.md
-600	MANUAL.md
+660	MANUAL.md
 EOF
 }
 
