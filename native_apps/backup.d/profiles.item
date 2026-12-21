@@ -1,0 +1,6 @@
+name=Profiles (saves, settings and sign-ins of each person)
+paths=~/profiles
+unit=no
+secret=yes
+reboot=no
+note=Holds every profile: its saved games and settings, and also its PIN and sign-ins, so keep the file private.

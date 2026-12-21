@@ -473,6 +473,23 @@ urun "$W/u9" 1 import "$W/legacy2.tar.gz" ludfin ludkino vnc scummvm-config > "$
 check "legacy Ludfin login lands under the user's config" "fin" "$(cat "$W/u9/home/arca/.config/arca/ludfin/ludfin.conf" 2> /dev/null)"
 check "legacy Ludkino login lands under the user's config" "kino" "$(cat "$W/u9/home/arca/.config/arca/ludkino/ludkino.conf" 2> /dev/null)"
 check "legacy VNC client file lands under the user's config" "vnc" "$(cat "$W/u9/home/arca/.config/arca/vnc_client.conf" 2> /dev/null)"
+# profiles/ is user data under the home: both profiles' saves travel, and a unit with none exports cleanly.
+mkunit "$W/pf" /home/arca
+mkdir -p "$W/pf/home/arca/profiles/p1/data/retro/saves" "$W/pf/home/arca/profiles/p2/data/scummvm-saves"
+printf 'next_id=3\np1\tGrown\t1\tnormal\np2\tKid\t2\tnormal\n' > "$W/pf/home/arca/profiles/profiles.conf"
+echo s1 > "$W/pf/home/arca/profiles/p1/data/retro/saves/a.srm"; echo s2 > "$W/pf/home/arca/profiles/p2/data/scummvm-saves/b.sav"
+mkdir -p "$W/pfout"
+urun "$W/pf" 1 export "$W/pfout" profiles > "$W/pf.exp"
+check "profiles export reports the archive" "exported" "$(grep -c '^exported ' "$W/pf.exp" | sed 's/^1$/exported/')"
+rm -rf "$W/pf/home/arca/profiles"
+PFA=$(sed -n 's/^exported //p' "$W/pf.exp")
+check "profiles import restores both profiles" "imported profiles
+done reboot=no" "$(urun "$W/pf" 1 import "$PFA" profiles)"
+check "profiles import brings back each profile's saves and the registry" "s1 s2 3" "$(cat "$W/pf/home/arca/profiles/p1/data/retro/saves/a.srm") $(cat "$W/pf/home/arca/profiles/p2/data/scummvm-saves/b.sav") $(wc -l < "$W/pf/home/arca/profiles/profiles.conf" | tr -d ' ')"
+mkunit "$W/pn" /home/arca
+mkdir -p "$W/pnout"
+check "a unit with no profiles exports the item without an error" "ok" "$(urun "$W/pn" 1 export "$W/pnout" profiles | grep -v '^exported ' | grep -c . | sed 's/^0$/ok/')"
+check "the profiles item is declared secret (it holds PINs and sign-ins)" "item profiles unit=no secret=yes reboot=no Profiles (saves, settings and sign-ins of each person)" "$(urun "$W/pn" 1 items | grep '^item profiles ')"
 check "legacy ScummVM ini lands under the user's config" "ini" "$(cat "$W/u9/home/arca/.config/arca/scummvm.ini" 2> /dev/null)"
 check "user keys go to the user config, merged" "audio_enabled=1
 rotation=1

@@ -22,6 +22,18 @@ static int h_drop(const struct passwd *pw) { (void)pw; rec("drop"); return drop_
 static int h_exists(const char *p) { char b[64]; snprintf(b, sizeof b, "exists %s", p); rec(b); return exists_rc; }
 static int h_rename(const char *a, const char *b) { char t[64]; snprintf(t, sizeof t, "rename %s", b); (void)a; rec(t); return rename_rc; }
 
+static char prof_ids[8][8];
+static int nprof;
+static int h_profile_ids(const char *dir, char ids[][8], int max)
+{
+    char b[64]; snprintf(b, sizeof b, "list %s", dir); rec(b);
+    int n = nprof < max ? nprof : max;
+    for (int i = 0; i < n; i++) memcpy(ids[i], prof_ids[i], 8);
+    return n;
+}
+static int has_trace(const char *s) { for (int i = 0; i < ntrace; i++) if (strstr(trace[i], s)) return 1; return 0; }
+static int count_prefix(const char *p) { int c = 0; for (int i = 0; i < ntrace; i++) if (strncmp(trace[i], p, strlen(p)) == 0) c++; return c; }
+
 static int has_path_touch_before_drop(void)
 {
     int dropped = 0;
@@ -95,7 +107,7 @@ int main(void)
     }
 
     /* reset: drop first, then paths */
-    RescueOps ops = { h_lookup, h_drop, h_exists, h_rename, NULL };
+    RescueOps ops = { h_lookup, h_drop, h_exists, h_rename, NULL, NULL };
     memset(&g_pw, 0, sizeof g_pw);
     g_pw.pw_dir = "/home/u1";
     drop_rc = 0; exists_rc = 1; rename_rc = 0; ntrace = 0;
@@ -116,6 +128,44 @@ int main(void)
 
     exists_rc = 1; rename_rc = -1;
     CHECK(rescue_reset_launcher(&ops, "u1", "x") == RESCUE_RESET_FAIL, "reset: failed rename");
+
+    /* profiles: each person's launcher folder is put aside too, and nothing else under profiles/ is touched */
+    {
+        RescueOps pops = { h_lookup, h_drop, h_exists, h_rename, h_profile_ids, NULL };
+        g_pw.pw_dir = "/home/u1";
+        drop_rc = 0; exists_rc = 1; rename_rc = 0; ntrace = 0;
+        strcpy(prof_ids[0], "p1"); strcpy(prof_ids[1], "p2"); strcpy(prof_ids[2], "parent.pin"); strcpy(prof_ids[3], "p1x"); strcpy(prof_ids[4], "p../..");
+        nprof = 5;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_OK, "reset+profiles: ok");
+        CHECK(!has_path_touch_before_drop(), "reset+profiles: no path touched before the drop");
+        CHECK(count_prefix("rename ") == 3, "reset+profiles: the account's launcher folder and one per profile are moved");
+        CHECK(has_trace("rename /home/u1/profiles/p1/.config/arca/launcher.bad-s") &&
+              has_trace("rename /home/u1/profiles/p2/.config/arca/launcher.bad-s"), "reset+profiles: each profile's launcher folder is renamed beside itself");
+        int stray = 0;
+        for (int i = 0; i < ntrace; i++)
+            if (strncmp(trace[i], "rename ", 7) == 0 && !strstr(trace[i], "/.config/arca/launcher.bad-")) stray++;
+        CHECK(stray == 0, "reset+profiles: only launcher folders are ever renamed (saves, states, registry, PIN files stay)");
+        CHECK(!has_trace("rename /home/u1/profiles/parent.pin") && !has_trace("exists /home/u1/profiles/p1x/.config/arca/launcher") &&
+              !has_trace("exists /home/u1/profiles/p../../.config/arca/launcher"), "reset+profiles: a listed name that is not pN is never turned into a path");
+
+        /* only profiles have launcher settings: still a reset */
+        nprof = 2; ntrace = 0; exists_rc = 1; rename_rc = 0;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_OK && count_prefix("rename ") == 3, "reset+profiles: two profiles and the account");
+        /* one rename fails: reported, the others still tried */
+        ntrace = 0; rename_rc = -1;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_FAIL && count_prefix("rename ") == 3, "reset+profiles: a failed rename is reported and the rest are still tried");
+        /* nothing to move anywhere */
+        ntrace = 0; rename_rc = 0; exists_rc = 0;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_NOTHING && count_prefix("rename ") == 0, "reset+profiles: nothing to move aside");
+        /* no profiles: the plain account reset, one rename */
+        nprof = 0; ntrace = 0; exists_rc = 1;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_OK && count_prefix("rename ") == 1, "reset, no profiles: exactly the account's folder");
+        /* a failed drop lists no profile either */
+        nprof = 2; drop_rc = -1; ntrace = 0;
+        CHECK(rescue_reset_launcher(&pops, "u1", "s") == RESCUE_RESET_DROP_FAIL && !has_trace("profiles"), "reset+profiles: a failed drop reads no profile folder");
+        drop_rc = 0;
+    }
+
 
     g_pw.pw_dir = "relative";
     ntrace = 0; rename_rc = 0;

@@ -13,6 +13,7 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
@@ -101,7 +102,18 @@ static int real_drop(const struct passwd *pw)
     return 0;
 }
 static int real_exists(const char *p) { struct stat st; return lstat(p, &st) == 0; }
-static const RescueOps REAL_OPS = { getpwnam, real_drop, real_exists, rename, NULL };
+static int real_profile_ids(const char *dir, char ids[][8], int max)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    int n = 0;
+    struct dirent *e;
+    while (n < max && (e = readdir(d)) != NULL)
+        if (e->d_name[0] == 'p' && strlen(e->d_name) < 8) snprintf(ids[n++], 8, "%s", e->d_name);
+    closedir(d);
+    return n;
+}
+static const RescueOps REAL_OPS = { getpwnam, real_drop, real_exists, rename, real_profile_ids, NULL };
 
 static int reset_launcher(void)
 {

@@ -142,11 +142,30 @@ int rescue_reset_launcher(const RescueOps *ops, const char *user, const char *st
     if (snprintf(home, sizeof home, "%s", pw->pw_dir) >= (int)sizeof home) return RESCUE_RESET_NO_USER;
     if (ops->drop(pw) != 0) return RESCUE_RESET_DROP_FAIL;
     /* From here on the kernel enforces the user's own access on every path. */
+    int moved = 0, failed = 0;
     char from[300], to[340];
     if (snprintf(from, sizeof from, "%s/.config/arca/launcher", home) >= (int)sizeof from) return RESCUE_RESET_FAIL;
     if (snprintf(to, sizeof to, "%s.bad-%s", from, stamp) >= (int)sizeof to) return RESCUE_RESET_FAIL;
-    if (!ops->exists(from)) return RESCUE_RESET_NOTHING;
-    return ops->rename_to(from, to) == 0 ? RESCUE_RESET_OK : RESCUE_RESET_FAIL;
+    if (ops->exists(from)) { if (ops->rename_to(from, to) == 0) moved++; else failed++; }
+    /* Each profile keeps its own launcher folder at the same relative path. */
+    char ids[16][8];
+    char pdir[300];
+    int n = 0;
+    if (ops->profile_ids && snprintf(pdir, sizeof pdir, "%s/profiles", home) < (int)sizeof pdir)
+        n = ops->profile_ids(pdir, ids, 16);
+    for (int i = 0; i < n; i++) {
+        /* the hook lists names and is not trusted to vet them: only "p" and one to three digits get a path */
+        size_t l = strnlen(ids[i], 8);
+        int ok = l >= 2 && l <= 4 && ids[i][0] == 'p';
+        for (size_t k = 1; ok && k < l; k++) if (ids[i][k] < '0' || ids[i][k] > '9') ok = 0;
+        if (!ok) continue;
+        if (snprintf(from, sizeof from, "%s/%s/.config/arca/launcher", pdir, ids[i]) >= (int)sizeof from) { failed++; continue; }
+        if (snprintf(to, sizeof to, "%s.bad-%s", from, stamp) >= (int)sizeof to) { failed++; continue; }
+        if (!ops->exists(from)) continue;
+        if (ops->rename_to(from, to) == 0) moved++; else failed++;
+    }
+    if (failed) return RESCUE_RESET_FAIL;
+    return moved ? RESCUE_RESET_OK : RESCUE_RESET_NOTHING;
 }
 
 int rescue_lock_guess(const char *path, long now, const char *field, const char *password,
