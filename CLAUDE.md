@@ -361,8 +361,8 @@ shows `/home/root/log` as an EMPTY directory** — it is the mount point for p2 
 touched no log. All three:
 `lib/CLAUDE.md`.
 
-**A script's executable bit lives in the git index, so one bad commit breaks every fresh clone.** All
-`*.sh` are `100755` there — check with `git ls-files -s -- '*.sh'` after adding one. Belt and braces:
+**A script's executable bit lives in the git index, so one bad commit breaks every fresh clone.** Executed
+`*.sh` are `100755`, sourced ones (`profile.d/`, "Sourced, never executed") `100644` — check `git ls-files -s -- '*.sh'`. Belt and braces:
 `arca.sh` and `deploy-all.sh` invoke their children as `bash <script>`, never `./<script>`.
 
 **Stopping what is running belongs to the init script, and it matches on the executable.**
