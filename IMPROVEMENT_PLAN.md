@@ -80,7 +80,7 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 ### F175. Wine Cellar: two things still unexercised — open, 2026-12-09
 
-The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Not yet run: (1) a restored bottle's game starting after the import, with sound and a pad, under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; a 7-Zip session and installers from a stick and from D: were measured with it, a game with sound and a pad were not); (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
+The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). Not yet run: (1) a pad press reaching a restored bottle's game (the title went to demo play, which the attract timer could also cause); (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
 
 ### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, config done 2026-12-17
 
@@ -150,6 +150,14 @@ volume; nothing rebuilds them or compares them with the commit being released, b
 normal user carried an older, root-Wine Cellar, and its install failed on the Pi 400. **Next:** record the source commit in the
 component's output next to `winlab.id`, and make the release refuse when it differs from the commit it builds (operator ruling 2026-12-22: refuse, no auto-rebuild).
 **Done when** a stale `arca-out/winlab` stops the release with a message naming both commits.
+
+### B119. Backup import: the "winecellar-bottles" item cannot be restored as a user — open, measured 2026-12-22
+
+`arca-backup import <archive> winecellar-bottles` copies the item's files (`files=yes`, `unit=no`) in `sync_files` (`device-files/arca-backup:444`) as the calling account. As the `arca` account it fails with "cannot write to the unit: Permission denied"; as root it writes root-owned files the `wine` account cannot use. The write-as-owner logic (`home_owner`, defined at `device-files/arca-backup:170`, used at `:1117`) runs only on the system-restore path. Measured on a Pi 400. **Done when** an import run as the Control Panel's account restores a bottle owned by `wine` and the bottle's game starts.
+
+### B120. Wine Cellar import: a bottle inside a backup export is not found — open, measured 2026-12-22
+
+`scan_root` (`native_apps/control_panel/winlab_page.c:317`, with `has_prefix` at `:290`) looks only at a stick's root and its direct sub-folders for `prefix/drive_c`. The export nests the bottle at `ludbox-files-*/home/wine/bottles/<name>/prefix/drive_c`, so IMPORT reports "NO BOTTLES FOUND" (`winlab_page.c:695`) and the user moves the folder by hand; neither the backup item's note nor MANUAL.md says so. Measured on a Pi 400. **Done when** IMPORT lists a bottle straight from an export on a stick.
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
