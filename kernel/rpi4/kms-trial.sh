@@ -7,8 +7,9 @@
 #                             modules/lib/modules/<release>/ with depmod already run on the host. Writes p1 slot-kms/
 #                             and /lib/modules/<release>/.
 #   kms-trial.sh boot         writes tryboot.txt (config.txt with os_prefix=slot-kms/ and the KMS overlay) and restarts
-#                             with the tryboot flag.
-#   kms-trial.sh off          removes tryboot.txt; slot-kms/ and the module tree stay.
+#                             with the tryboot flag. Refuses a tryboot.txt it did not write (arca-update arms the same
+#                             file for a kernel update).
+#   kms-trial.sh off          removes its own tryboot.txt; slot-kms/ and the module tree stay.
 set -eu
 P1=/tmp/kms-trial-p1
 SLOT=slot-kms
@@ -35,6 +36,11 @@ committed_dir() {
     else
         echo "$P1"
     fi
+}
+
+# ours FILE: FILE exists and is this trial's tryboot file (first line os_prefix=slot-kms/).
+ours() {
+    [ "$(sed -n 1p "$1" 2>/dev/null)" = "os_prefix=$SLOT/" ]
 }
 
 case ${1:-} in
@@ -67,6 +73,9 @@ boot)
     mount_p1
     [ -f "$P1/$SLOT/kernel7l.img" ] || die "nothing staged"
     grep -q '^dtoverlay=v3d-only$' "$P1/config.txt" || die "config.txt has no dtoverlay=v3d-only line"
+    if [ -f "$P1/tryboot.txt" ] && ! ours "$P1/tryboot.txt"; then
+        die "p1 holds another tool's tryboot.txt (a pending update?)"
+    fi
     { echo "os_prefix=$SLOT/"; sed '/^os_prefix=/d; s/^dtoverlay=v3d-only$/dtoverlay=vc4-kms-v3d/' "$P1/config.txt"; } \
         > "$P1/tryboot.txt.tmp"
     mv "$P1/tryboot.txt.tmp" "$P1/tryboot.txt"
@@ -76,13 +85,22 @@ boot)
     ;;
 off)
     mount_p1
-    rm -f "$P1/tryboot.txt" "$P1/tryboot.txt.tmp"
+    for f in "$P1/tryboot.txt.tmp" "$P1/tryboot.txt"; do
+        if ours "$f"; then
+            rm -f "$f"
+        fi
+    done
     sync
+    if [ -f "$P1/tryboot.txt" ]; then
+        msg="tryboot.txt is another tool's and stays"
+    else
+        msg="no trial tryboot.txt left"
+    fi
     umount "$P1"
-    echo "tryboot.txt removed"
+    echo "$msg"
     ;;
 *)
-    sed -n '2,13p' "$0" >&2
+    sed -n '2,12p' "$0" >&2
     exit 2
     ;;
 esac
