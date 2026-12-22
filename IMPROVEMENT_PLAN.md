@@ -108,12 +108,9 @@ compressed archive the setup unpacks first. **Next:** rerun with `WINEDEBUG=+fil
 
 ### B113. Wine Cellar: a game freezes while the pointer still moves — open, operator report 2026-12-17 (Pi 400)
 
-The operator saw the same game freeze more than once: the picture stopped and the mouse pointer kept moving. A moving pointer only
-shows that Xorg is alive. It says nothing about the game, so the hang is in the game, Wine, box86 or the read-back. No measurement
-was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1` (which process spins or sleeps), the
-`/proc/<pid>/wchan` and `stat` of each `wine`/`box86` thread, and a short `WINEDEBUG=+seh,+timestamp` log of the session. The
-pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
-**Done when** the state during a freeze is measured and its cause is filed or fixed.
+The operator saw the same game, Civilization II, freeze more than once: the picture stopped and the mouse pointer kept moving. **Reproduced and measured 2026-12-22 on a Pi 400**: the Civ2 folder copied into the bottle through `winadd.sh` (its own installer does not run), started from the tile's command line, a new game on the small map, one city, then Sentry and Enter every few seconds. After about 20 turns (about 6 minutes) the window stopped: a click on a menu did nothing, only the pointer moved. A second sample 10 s later was identical, so it is a deadlock and not a spin. **Measured:** the load was 0 % and `wineserver` sat in `epoll_wait`, so no one waited on it. Every Wine process, and the Xorg process, slept. In the 16-bit host process (`otvdmw.exe`) the emulated main thread slept in `futex_wait` (`FUTEX_WAIT_PRIVATE`, value 0, no timeout, on an address in box86's own native mapping); its other threads sat in `pipe_read`, one in `poll`. Its `WINEDEBUG=+seh,+timestamp` log (32 MB, mostly `setjmp3` traces) ended with two threads of the process quiet, the worker 7 s before the main thread, with no exception in the last 14 s. **Inferred, not confirmed (no gdb on the unit):** a box86-internal lock wait, the same family as the signal-versus-mutex hang fixed by `box86-custommem-lock.patch`; it is not shown to be that lock or that the unit's box86 carries the patch. **Next:** install gdb in the chroot and take `thread apply all bt` during a freeze, to name the lock; rerun with `BOX86_LOG=1`.
+
+**Done when** the lock the thread waits on is named and the freeze is fixed, or the cause is shown to lie elsewhere.
 
 ### B114. Wine Cellar: some 16-bit installers hang at "Detecting DirectX"; Age of Empires hangs at Start Game — open, measured 2026-12-18 (Pi 400)
 
