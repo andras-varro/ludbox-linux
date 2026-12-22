@@ -75,7 +75,8 @@ start() {
     local ws=$1; shift
     branches "$ws" > "$T/branch.sh"
     rm -f "$T/year"
-    ( unset MESA_EXTENSION_MAX_YEAR; export T; export -f session screen_record; APPS=$A DRIVE_C=$T/c HOME=$T PATH="$BIN:$PATH" \
+    export T
+    ( unset MESA_EXTENSION_MAX_YEAR; export -f session screen_record; APPS=$A DRIVE_C=$T/c HOME=$T PATH="$BIN:$PATH" \
         bash "$T/branch.sh" "$@" > /dev/null 2>&1 )
     cat "$T/year" 2> /dev/null
 }
