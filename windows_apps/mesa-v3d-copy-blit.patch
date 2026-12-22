@@ -1,6 +1,6 @@
 diff -ruN a/src/gallium/drivers/v3d/v3d_resource.c b/src/gallium/drivers/v3d/v3d_resource.c
---- a/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 09:29:17.427819400 +0100
-+++ b/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 09:35:12.175913700 +0100
+--- a/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 11:51:06.565091400 +0100
++++ b/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 11:51:36.357469500 +0100
 @@ -23,6 +23,8 @@
   */
  
@@ -10,14 +10,14 @@ diff -ruN a/src/gallium/drivers/v3d/v3d_resource.c b/src/gallium/drivers/v3d/v3d
  #include "util/u_memory.h"
  #include "util/format/u_format.h"
  #include "util/perf/cpu_trace.h"
-@@ -1218,6 +1220,49 @@
+@@ -1218,6 +1220,54 @@
                                                              U_TRANSFER_HELPER_MSAA_MAP);
  }
  
 +/* Texture copies run on the GPU through v3d_blit. Buffers, raster sources
 + * (v3d_render_blit copies those through this hook), copies within one
-+ * resource and anything the blitter cannot draw take the CPU path, which
-+ * maps both sides and de-tiles and re-tiles every pixel.
++ * resource, multisampled resources and anything the blitter cannot draw take
++ * the CPU path, which maps both sides and de-tiles and re-tiles every pixel.
 + */
 +static void
 +v3d_resource_copy_region(struct pipe_context *pctx,
@@ -45,7 +45,7 @@ diff -ruN a/src/gallium/drivers/v3d/v3d_resource.c b/src/gallium/drivers/v3d/v3d
 +        if (dst->target == PIPE_BUFFER || src->target == PIPE_BUFFER ||
 +            src == dst || !v3d_resource(src)->tiled ||
 +            src->format != dst->format ||
-+            src->nr_samples != dst->nr_samples ||
++            src->nr_samples > 1 || dst->nr_samples > 1 ||
 +            util_format_is_compressed(src->format) ||
 +            util_format_is_depth_or_stencil(src->format) ||
 +            !util_blitter_is_blit_supported(v3d->blitter, &info)) {
@@ -54,13 +54,18 @@ diff -ruN a/src/gallium/drivers/v3d/v3d_resource.c b/src/gallium/drivers/v3d/v3d
 +                return;
 +        }
 +
++        /* v3d_blit's fast path stores the source from the tile buffer of its
++         * pending writer job, whichever layer and level that job renders, and
++         * does not wait for jobs that read the destination.
++         */
++        v3d_flush_jobs_writing_resource(v3d, src, V3D_FLUSH_DEFAULT, false);
 +        v3d_blit(pctx, &info);
 +}
 +
  void
  v3d_resource_context_init(struct pipe_context *pctx)
  {
-@@ -1230,7 +1275,7 @@
+@@ -1230,7 +1280,7 @@
          pctx->texture_subdata = v3d_texture_subdata;
          pctx->create_surface = v3d_create_surface;
          pctx->surface_destroy = v3d_surface_destroy;
