@@ -101,19 +101,10 @@ would not load there. The Pi kernel config (`kernel/rpi4/arca.config`) names nei
 
 The Game tab of Edit Game has a "Show in launcher" checkbox that pins the game as a tile of the current profile (`scummvm-arca/backend-files/arca-pin.cpp`, `native_apps/common/scummvm_pin.h`). Measured on an RW20 (no profile registry, a profile picked through the runtime file): the checkbox shows and the tile lands in that profile's launcher with the generic ScummVM icon (Lost Pig has none cached), it starts the game, and another profile shows no tile. **Not measured:** that a game saved from the tile writes to the profile's saves dir (the save dialog was reached, no file written), pinning in a second profile, unticking, removing the game in ScummVM, and the "remove the shortcut?" dialog on a pin whose game is gone.
 
-### F198. ScummVM: follow the system screen-blank setting — open, implemented, one check left
-
-ScummVM now follows the profile's blank delay (measured on an RW20 with a one-minute delay: an idle game blanks; a mouse nudge and a pad hat nudge, simulated through uinput, wake it; a pad hat nudge every 20 s kept it lit for 120 s). ScummVM links no idle lock, so the ruling's lock delay does not apply. **Left:** show that the waking input does not reach the game (the code discards it before processing; unmeasured), and measure a keyboard wake on a unit. Operator 2026-12-22 on the Pi 400: with the blank delay at one minute on Control Panel → Display, the screen never blanked during a ScummVM game (the measurement above was on the RW20); cause unknown. **Done when** the waking input is shown not to reach the game (log or screenshot) and a keyboard wake is measured.
-
 ### F202. Retro: "Please unzip" entries — implemented 2026-12-22, device check left
 
 Implemented: an archive (`.zip`, `.7z`, `.rar`) whose extension is not in the system's `.sys` `exts=` list is listed greyed after the playable games as "Please unzip: <file>"; selecting it shows an OK-only note and starts nothing (not recorded in Recent). The rule is the `.sys` `exts=` list (`retro_picker/unpack_hint.c`), not `retro_main`'s zip rule. Host tests cover both.
 **Done when** on the Pi 400 a zipped Dreamcast game shows greyed with its text, and a zipped game of a zip-capable system starts.
-
-### F203. Lock and login: PIN pad device check left — open, implemented 2026-12-22
-
-The shared pad (no intermediate dialog, USE PASSWORD and CANCEL in a side column, keypad Enter as ENTER) is in and was checked on a Pi 400 as the parent-PIN pad. **Not yet checked on a unit:** tapping a profile with a PIN in the picker, and the lock screen over an app (same `pin_gate_ask`).
-**Done when** both show the pad directly and ENTER with the keypad Enter confirms.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
