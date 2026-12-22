@@ -11,6 +11,7 @@
 #include "font.h"
 #include "utf8.h"
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -908,6 +909,23 @@ ModalDialogAction modal_dialog_update(ModalDialog *dlg, int touch_x, int touch_y
     return MODAL_ACTION_NONE;
 }
 
+/* Which button Esc / Start / pad B answers.  The label decides: the button
+ * named CANCEL or NO (any case), because a caller-passed index has been wrong
+ * (out of range on a three-button dialog, and naming CLEAR ALL on a five-button
+ * one).  Without such a label the caller's index stands (a pause dialog's
+ * RESUME, a CLOSE or BACK button); a lone button is the way out of a dialog
+ * that offers nothing else.  -1: nothing to answer. */
+static int modal_dialog_cancel_pick(const ModalDialog *dlg, int caller) {
+    for (int i = 0; i < dlg->button_count; i++) {
+        const char *t = dlg->buttons[i].text;
+        if (!dlg->buttons[i].disabled && (strcasecmp(t, "CANCEL") == 0 || strcasecmp(t, "NO") == 0))
+            return i;
+    }
+    if (caller >= 0 && caller < dlg->button_count) return caller;
+    if (dlg->button_count == 1) return 0;
+    return -1;
+}
+
 ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
                                      int cancel) {
     if (!dlg->active || in == NULL || dlg->button_count <= 0 || dlg->no_buttons)
@@ -917,7 +935,7 @@ ModalDialogAction modal_dialog_input(ModalDialog *dlg, const InputState *in,
     const ButtonState *b = in->buttons;
     int pick = -1;
     if (b[BTN_ID_PAUSE].pressed || b[BTN_ID_BACK].pressed || b[BTN_ID_CANCEL].pressed)
-        pick = cancel;
+        pick = modal_dialog_cancel_pick(dlg, cancel);
     else if (b[BTN_ID_JUMP].pressed || b[BTN_ID_ACTION].pressed)
         pick = dlg->focus;
     else if (btn_step(&b[BTN_ID_UP]))    modal_dialog_focus_step(dlg, UI_DIR_UP);

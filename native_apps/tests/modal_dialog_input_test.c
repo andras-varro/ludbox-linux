@@ -144,6 +144,60 @@ int main(void) {
     modal_dialog_focus_step(&d, UI_DIR_DOWN);
     CHECK(d.focus == 2, "focus_step skips disabled buttons to the one enabled");
 
+    /* Esc / pad B choose the button labelled CANCEL or NO, wherever it sits and
+     * whatever index the caller passed (a three-button lock-screen dialog whose
+     * CANCEL is index 2 was passed 3: out of range, dropped). */
+    {
+        const char *lab[3] = { "ENTER PIN", "ADMIN PASSWORD", "CANCEL" };
+        modal_dialog_init(&d, "LOCK", NULL, 3);
+        for (int i = 0; i < 3; i++) modal_dialog_set_button(&d, i, lab[i], COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        in = press(BTN_ID_BACK);
+        CHECK(modal_dialog_input(&d, &in, 3) == MODAL_ACTION_BTN2 && !d.active,
+              "Esc picks CANCEL although the caller index is out of range");
+    }
+    {
+        /* retro picker, recent list: caller passes 3, which is CLEAR ALL there. */
+        const char *lab[5] = { "FAVOURITE", "ADD TO HOME", "REMOVE", "CLEAR ALL", "Cancel" };
+        modal_dialog_init(&d, "GAME", NULL, 5);
+        for (int i = 0; i < 5; i++) modal_dialog_set_button(&d, i, lab[i], COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        in = press(BTN_ID_CANCEL);
+        CHECK(modal_dialog_input(&d, &in, 3) == MODAL_ACTION_BTN4,
+              "the CANCEL label (any case) beats a caller index that names a destructive button");
+    }
+    {
+        modal_dialog_init(&d, "QUEUE", NULL, 2);
+        modal_dialog_set_button(&d, 0, "YES", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_set_button(&d, 1, "no", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        in = press(BTN_ID_PAUSE);
+        CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_BTN1, "Esc picks NO");
+    }
+    {
+        modal_dialog_init(&d, "NOTE", NULL, 1);
+        modal_dialog_set_button(&d, 0, "OK", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        in = press(BTN_ID_BACK);
+        CHECK(modal_dialog_input(&d, &in, 7) == MODAL_ACTION_BTN0 && !d.active,
+              "a one-button OK dialog closes on Esc whatever the caller index");
+    }
+    {
+        /* no CANCEL/NO label: the caller's index stands (pause dialog RESUME). */
+        modal_dialog_init(&d, "PAUSED", NULL, 2);
+        modal_dialog_set_button(&d, 0, "RESUME", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_set_button(&d, 1, "EXIT", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        in = press(BTN_ID_BACK);
+        CHECK(modal_dialog_input(&d, &in, 0) == MODAL_ACTION_BTN0, "no CANCEL label: caller index stands");
+        modal_dialog_init(&d, "X", NULL, 2);
+        modal_dialog_set_button(&d, 0, "NOW", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_set_button(&d, 1, "LATER", COLOR_WHITE, COLOR_BLACK);
+        modal_dialog_show(&d);
+        CHECK(modal_dialog_input(&d, &in, 9) == MODAL_ACTION_NONE && d.active,
+              "no label, bad index, two buttons: nothing");
+    }
+
     printf("modal_dialog_input_test: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

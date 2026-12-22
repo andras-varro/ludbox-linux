@@ -62,11 +62,9 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 Typing a PIN on the lock-screen PIN pad, the numeric keypad's Enter (`KEY_KPENTER`) is ignored; the main Enter works. Measured: `grep KPENTER native_apps/common/*.c` finds nothing, so it is probably unmapped everywhere in the shared library and not only in the PIN pad [inferred]. **F203 covers this:** its shared pad takes keypad Enter as ENTER, so B117 closes with F203 (`native_apps/common/keyboard.c:621` handles only `KEY_ENTER`).
 **Done when** keypad Enter confirms a PIN on the lock screen and in the profile PIN dialogs, with a host test, and keypad Enter acts as Enter wherever the main Enter does.
 
-### B118. Dialogs: Esc and pad B do not choose Cancel, even where the dialog has a Cancel button — open, operator report 2026-12-22
+### B118. Dialogs: Esc and pad B on a Cancel button — fixed, device check open
 
-Reported on the dialog a user-tile tap opens. That dialog is the lock screen's method choice: `native_apps/common/pin_gate.c:150-158` builds a `ModalDialog` with ENTER PIN, ADMIN PASSWORD and CANCEL, reached from `native_apps/app_launcher/app_launcher.c:1062` and `native_apps/common/idle_lock.c:299` (both via `pin_gate_ask`). The shared control `modal_dialog_input` (`native_apps/common/common.c:911-920`) turns BACK, PAUSE and CANCEL into the index the caller passes as `cancel`. `pin_gate.c:85` passes `MODAL_ACTION_BTN2 + 1` (3), so for a three-button dialog whose CANCEL is index 2 the pick is out of range and is dropped. Other callers pass a fixed index that may not be the cancel button: `app_launcher.c:1732` passes 0, and `retro_picker.c:1255` passes 1 or 3. [inferred from the code; not reproduced on a unit]
-**Ruling (operator, 2026-12-22):** fix it in the shared control, not per dialog: Esc and pad B choose the button labelled CANCEL or NO; a dialog with only OK closes on them.
-**Done when** every dialog reached from the lock screen, the launcher and the Control Panel closes on Esc and on pad B, with a host test on the shared control (`native_apps/tests/modal_dialog_input_test.c` extended).
+Fixed in the shared control (`modal_dialog_input`: Esc and pad B choose the button labelled CANCEL or NO, else the caller's index, else a lone button), with host tests. **Unverified on a device:** the lock-screen method dialog and the retro picker's game menu closing on Esc and pad B (key injection with `arca_tap key KEY_ESC` works on the Pi once `remote_tap=on` is in `/etc/arca/system.conf`). Delete this entry once seen.
 
 ---
 
