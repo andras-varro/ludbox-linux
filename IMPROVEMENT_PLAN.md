@@ -134,14 +134,6 @@ was taken during a freeze. **Next:** during a freeze, from SSH, take `top -b -n1
 pad Select+Start hold leaves a hung session, and so does Ctrl+Alt+Del.
 **Done when** the state during a freeze is measured and its cause is filed or fixed.
 
-### B116. Wine Cellar: starting a session ends a bottle copy or folder refresh that is still running — open, 2026-12-19
-
-Before it starts Xorg, `wine_kill` in `windows_apps/run.sh` ends every process of the wine account and refuses to go on if one
-survives, because a leftover Wine process could reach the new session. A bottle being made or copied from the Control Panel, or a
-folder refresh, runs as that account too, and nothing marks it, so a game started meanwhile kills it part-way [inferred from the
-code; not reproduced]. **Ruling (operator, 2026-12-22): refuse with a message, never kill the job** (suckless). **Check first** whether a bottle copy or folder refresh can outlive the Control Panel page at all (apps are foreground-only); if not, the entry closes without code. Otherwise have those jobs hold a marker (a lock under the lab's `/run`) and make the session start refuse
-with a message while it is held. **Done when** a session start during a bottle copy says the copy is running and leaves it intact, or the check shows no copy can outlive its page.
-
 ### B114. Wine Cellar: some 16-bit installers hang at "Detecting DirectX"; Age of Empires hangs at Start Game — open, measured 2026-12-18 (Pi 400)
 
 Age of Empires 1 Gold's 16-bit `AOESETUP.EXE` stopped at "Detecting DirectX" and went no further. Whether otvdm
