@@ -46,6 +46,8 @@
 // Device classification and the /dev/input/event* walk are common/input_scan.c's.
 extern "C" {
 #include "input_scan.h"
+#include "hardware.h"       // hw_blank_note_activity / hw_blank_keepalive: the shared idle clock
+#include "blank_decide.h"   // blank_abs_is_input: which axis readings count as input
 
 // The gamepad node is a Bluetooth pad (bt_ping, input_scan.h); set where it is adopted.
 static bool s_padBt = false;
@@ -619,6 +621,12 @@ bool ArcaEventSource::pollKeyboardFd(int slot, Common::Event &event) {
 		bt_ping_input(false);   // a keyboard event: a silent Bluetooth pad is reported from here
 		if (ev.type != EV_KEY) continue;
 
+		// Screen blanking (common/hardware.c, the one implementation): a press
+		// wakes a dark panel and is swallowed; any other key event only
+		// refreshes the idle clock.
+		if (ev.value == 1 && hw_blank_note_activity()) continue;
+		hw_blank_keepalive();
+
 		// value: 0=release, 1=press, 2=auto-repeat (ignored — ScummVM repeats internally)
 		if (ev.value == 2) continue;
 		bool pressed = (ev.value == 1);
@@ -740,6 +748,16 @@ bool ArcaEventSource::pollMouseFd(int slot, Common::Event &event) {
 	while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd, &ev)) continue;
 		bt_ping_input(false);   // a mouse event
+		// Screen blanking, as gamepad.c's mouse path: a move or press wakes a dark
+		// panel and is swallowed; a release only refreshes the idle clock; an
+		// absolute pointer wakes it but its position still applies.
+		if (ev.type == EV_REL || (ev.type == EV_KEY && ev.value == 1)) {
+			if (hw_blank_note_activity()) continue;
+		} else if (ev.type == EV_KEY) {
+			hw_blank_keepalive();
+		} else if (ev.type == EV_ABS && _mouseAbs[slot].on) {
+			hw_blank_note_activity();
+		}
 		if (ev.type == EV_REL) {
 			if (ev.code == REL_X) accumDx += ev.value;
 			else if (ev.code == REL_Y) accumDy += ev.value;
@@ -1006,6 +1024,20 @@ bool ArcaEventSource::pollGamepad(Common::Event &event) {
 	while (read(_gamepadFd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
 		if (input_syn_drop_skip(&sd, &ev)) continue;
 		bt_ping_input(s_padBt);   // a pad event; a Bluetooth pad is what bt_ping watches
+		// Screen blanking, as gamepad.c: a hat deflection, a stick beyond its dead
+		// zone (blank_decide.h) or a button press wakes a dark panel and is
+		// swallowed; any other button edge refreshes the idle clock.
+		if (ev.type == EV_ABS) {
+			bool isHat = (ev.code == _gamepadMap.hatXAxis || ev.code == _gamepadMap.hatYAxis);
+			bool isStick = (ev.code == _gamepadMap.stickXAxis || ev.code == _gamepadMap.stickYAxis);
+			bool real = isHat ? blank_abs_is_input(ev.value, -1, 1, 0, 0)
+			          : isStick && blank_abs_is_input(ev.value, _gamepadAxisMin, _gamepadAxisMax,
+			                                          _gamepadAxisCenter, _gamepadDeadzonePct);
+			if (real && hw_blank_note_activity()) continue;
+		} else if (ev.type == EV_KEY) {
+			if (ev.value == 1 && hw_blank_note_activity()) continue;
+			hw_blank_keepalive();
+		}
 		if (ev.type == EV_ABS) {
 			if (ev.code == _gamepadMap.stickXAxis)      _gamepadAxisX = ev.value;
 			else if (ev.code == _gamepadMap.stickYAxis)  _gamepadAxisY = ev.value;
@@ -1062,6 +1094,13 @@ bool ArcaEventSource::pollGamepad(Common::Event &event) {
 		if (_gamepadMap.hatYAxis >= 0 && ioctl(_gamepadFd, EVIOCGABS(_gamepadMap.hatYAxis), &info) == 0)
 			_gamepadHatY = info.value;
 	}
+
+	// A stick or hat held steady reports nothing, so a game played that way would
+	// blank: while one is deflected, keep the idle clock fresh (never wakes).
+	if (blank_abs_is_input(_gamepadHatX, -1, 1, 0, 0) || blank_abs_is_input(_gamepadHatY, -1, 1, 0, 0) ||
+	    blank_abs_is_input(_gamepadAxisX, _gamepadAxisMin, _gamepadAxisMax, _gamepadAxisCenter, _gamepadDeadzonePct) ||
+	    blank_abs_is_input(_gamepadAxisY, _gamepadAxisMin, _gamepadAxisMax, _gamepadAxisCenter, _gamepadDeadzonePct))
+		hw_blank_keepalive();
 
 	// Process button changes
 	for (int bit = 0; bit < 8; bit++) {

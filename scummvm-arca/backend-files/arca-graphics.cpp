@@ -106,8 +106,8 @@ void ArcaGraphicsManager::initFramebuffer() {
 		return;
 	}
 
-	// A game or video is watched, not touched: this port never blanks the panel.
-	hw_blank_set_enabled(false);
+	// Blanking follows the profile's delay: arca-events.cpp reports keyboard, mouse
+	// and pad input to hw_blank, and the waking input is swallowed there.
 	_fbInitialized = true;
 
 	debug("Arca: framebuffer %dx%d visible", fbWidth(), fbHeight());

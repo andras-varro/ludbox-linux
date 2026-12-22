@@ -568,7 +568,7 @@ parent sets a display title: `killall`/`pidof` match a process whose `cmdline` r
 Profiles (`native_apps/common/profiles.c`) give each person a folder `<home>/profiles/<id>/` for favourites, pins, hidden tiles, looks, retro and ScummVM saves, while programs stay installed once. **Every PIN, the parent PIN and the restricted-profile app list are enforced in the user interface only**, because every profile is the same account: a profile's files are readable over SSH, in a backup export (`native_apps/backup.d/profiles.item`) and in Files from any unrestricted profile. The text and the docs therefore say "lock", never "private". Four more edges, each from the code:
 
 - **A reboot lands on the picker**, and any profile without a PIN can be picked. A restricted profile is left only through the parent PIN (the admin password when none is set).
-- **The idle lock needs the panel to go dark** (`hardware.c` measures the dark time, `common/lock_decide.h` decides): an app that calls `hw_blank_set_enabled(false)` (Clock, Frame, Jellyfin and video playback while playing, Rescue) never blanks and so never locks, and ScummVM and `vnc_client` do the same, so they never lock.
+- **The idle lock needs the panel to go dark** (`hardware.c` measures the dark time, `common/lock_decide.h` decides): an app that calls `hw_blank_set_enabled(false)` (Clock, Frame, Jellyfin and video playback while playing, Rescue) never blanks and so never locks, and `vnc_client` does the same, so it never locks; ScummVM blanks like a native app but links no lock, so a wake only lights the panel.
 - **Wine programs run outside the shared library** as the `wine` account and have no lock screen.
 - **Windows game saves live in the shared bottle**, so they are shared by every profile.
 
