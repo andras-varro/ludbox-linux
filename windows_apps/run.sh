@@ -50,9 +50,53 @@ lab_private() {
 lab_private
 grep -q " $R/proc " /proc/mounts || mount -t proc proc "$R/proc"
 grep -q " $R/sys " /proc/mounts || mount -t sysfs sys "$R/sys"
-grep -q " $R/dev " /proc/mounts || mount --bind /dev "$R/dev"
-grep -q " $R/dev/pts " /proc/mounts || mount -t devpts devpts "$R/dev/pts"
-grep -q " $R/dev/shm " /proc/mounts || { mkdir -p "$R/dev/shm" && mount -t tmpfs -o mode=1777 shm "$R/dev/shm"; }
+# ---- The chroot's /dev: its own tmpfs holding only what Wine and Xorg open, each node or directory bound from the
+# unit's /dev (so the node is the unit's own, with its owner and mode, and the input and sound directories follow a
+# plugged device). The raw disks, /dev/mem, the mtd nodes and the watchdog are not there at all, so a permission
+# slip on one of them is not reachable from Windows code. null/zero/full/random/urandom/tty/ptmx are the usual set;
+# console, tty0 and tty1 are Xorg's (it is root, -sharevts vt1); fb0 is its display; input, snd and dri are the
+# pad, keyboard and mouse, ALSA and the V3D render node. A loop device is bound while a CD image is on it
+# (dev_node_bind, below); the list is DEV_NODES in dev_setup. PROC_MOUNTS and HOSTDEV only move for the host test (tests/win_dev_test.sh).
+dev_mounted() { grep -q " $1 " "${PROC_MOUNTS:-/proc/mounts}"; }
+# dev_node_bind <unit /dev node>: only a loop device; bound onto a file of the same name in the chroot's /dev.
+dev_node_bind() {
+    dn_src=$1
+    case ${1##*/} in
+    loop[0-9]*) ;;
+    *) return 1 ;;
+    esac
+    dev_mounted "$R/dev/${1##*/}" && return 0
+    [ -e "$dn_src" ] || return 1
+    : > "$R/dev/${1##*/}" && mount --bind "$dn_src" "$R/dev/${dn_src##*/}"
+}
+dev_node_unbind() {
+    dev_mounted "$R/dev/${1##*/}" && { umount "$R/dev/${1##*/}" 2> /dev/null || umount -l "$R/dev/${1##*/}"; }
+    rm -f "$R/dev/${1##*/}"
+}
+dev_setup() {
+    ds_host=${HOSTDEV:-/dev}
+    DEV_NODES="null zero full random urandom tty ptmx console tty0 tty1 fb0 input snd dri"
+    # An earlier run.sh bound the whole /dev (and left devpts and shm on it): take that down first.
+    if dev_mounted "$R/dev" && ! grep -q "^tmpfs $R/dev tmpfs " "${PROC_MOUNTS:-/proc/mounts}"; then
+        for ds_m in "$R/dev/shm" "$R/dev/pts" "$R/dev"; do
+            ! dev_mounted "$ds_m" || umount "$ds_m" 2> /dev/null || umount -l "$ds_m"
+        done
+    fi
+    dev_mounted "$R/dev" || mount -t tmpfs -o mode=755,nosuid,noexec,nodev,size=1m tmpfs "$R/dev" || return 1
+    for ds_n in $DEV_NODES; do
+        dev_mounted "$R/dev/$ds_n" && continue
+        [ -e "$ds_host/$ds_n" ] || continue
+        if [ -d "$ds_host/$ds_n" ]; then mkdir -p "$R/dev/$ds_n"; else : > "$R/dev/$ds_n"; fi
+        mount --bind "$ds_host/$ds_n" "$R/dev/$ds_n"
+    done
+    ln -sfn /proc/self/fd "$R/dev/fd"
+    ln -sfn /proc/self/fd/0 "$R/dev/stdin"
+    ln -sfn /proc/self/fd/1 "$R/dev/stdout"
+    ln -sfn /proc/self/fd/2 "$R/dev/stderr"
+    dev_mounted "$R/dev/pts" || { mkdir -p "$R/dev/pts" && mount -t devpts devpts "$R/dev/pts"; }
+    dev_mounted "$R/dev/shm" || { mkdir -p "$R/dev/shm" && mount -t tmpfs -o mode=1777 shm "$R/dev/shm"; }
+}
+dev_setup || { echo "run.sh: cannot set up the chroot's /dev" >&2; exit 1; }
 grep -q " $R/tmp " /proc/mounts || mount -t tmpfs -o mode=1777 tmp "$R/tmp"
 # The unit's udev database: Xorg reads it to add a keyboard or mouse plugged in during a session.
 if [ -d /run/udev ]; then
@@ -185,6 +229,7 @@ cd_release() {
     case $dev in
     /dev/loop[0-9]*)
         cd_unshare "$1" "$dev"
+        dev_node_unbind "$dev"
         losetup "$dev" > /dev/null 2>&1 && losetup -d "$dev" ;;
     esac
     rm -f "$CD_STATE/$1.loop"
@@ -283,6 +328,7 @@ cd_mount() {
         return 1
     fi
     cd_share "$1" "$cm_dev"
+    dev_node_bind "$cm_dev"
     printf '%s\n' "$cm_dev"
 }
 cd_drives() {
@@ -291,6 +337,7 @@ cd_drives() {
     if [ $# -eq 0 ]; then
         cd_dev=$(losetup -f) || { echo "run.sh: no free loop device" >&2; return 1; }
         echo "$cd_dev" > "$CD_STATE/i.loop"
+        dev_node_bind "$cd_dev"
         chroot_run "wincd link i $(shq "$cd_dev")"
         return 0
     fi
