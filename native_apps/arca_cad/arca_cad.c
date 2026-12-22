@@ -184,8 +184,11 @@ int main(void)
     signal(SIGPIPE, SIG_IGN);
 
     /* 1. freeze */
-    struct passwd *up = arca_user_pw(), *wp = getpwnam(ARCA_WINE_USER);
-    long user_uid = up ? (long)up->pw_uid : CAD_UID_NONE, wine_uid = wp ? (long)wp->pw_uid : CAD_UID_NONE;
+    /* getpwnam returns one static buffer: read the first uid before the second lookup overwrites it */
+    struct passwd *up = arca_user_pw();
+    long user_uid = up ? (long)up->pw_uid : CAD_UID_NONE;
+    struct passwd *wp = getpwnam(ARCA_WINE_USER);
+    long wine_uid = wp ? (long)wp->pw_uid : CAD_UID_NONE;
     int np = cad_proc_list("/proc", procs, CAD_MAX_PROCS);
     int nf = cad_freeze_set(procs, np, user_uid, wine_uid, (int)getpid(), frozen, MAX_FROZEN);
     g_nfrozen = nf;
