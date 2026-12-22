@@ -3,7 +3,7 @@
  * Reads the helper's open verb users-status and offers three things: set or change the admin (root)
  * password, set or change the default user's password, and "user is admin" (admin-mode).  On a fresh
  * image (firstboot=yes) the helper lets the first of "admin password" or "user is admin" through
- * without a password; the page says so at the top, and the launcher opens it once at start.
+ * without a password; the page says so at the top, and the launcher opens it at every start until one is chosen.
  * Passwords go to the helper on fd 3 only, typed on the masked on-screen keyboard (pad, keyboard and
  * touch all work there), and every buffer is wiped after use. */
 #include "cp_page.h"

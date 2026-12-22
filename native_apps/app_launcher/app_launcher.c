@@ -1052,7 +1052,9 @@ static void activate_profile(const char *id) {
 static bool profile_pin_passed(Launcher *l, const Profile *p) {
     ProfileConf c;
     if (profiles_conf_load(p->id, &c) != 0 || !c.pin[0]) return true;
-    return pin_gate_ask(&l->fb, &l->touch, &l->gamepad, p->name, PIN_WHO_PROFILE, p->id) == PIN_GATE_OK;
+    bool ok = pin_gate_ask(&l->fb, &l->touch, &l->gamepad, p->name, PIN_WHO_PROFILE, p->id) == PIN_GATE_OK;
+    pointer_drain(&l->pointer);   /* the dialog read the button's release: our pointer must not keep it held */
+    return ok;
 }
 
 /* A lone profile with a PIN: the picker has nothing to choose, so ask for the PIN on a plain screen, again after a
