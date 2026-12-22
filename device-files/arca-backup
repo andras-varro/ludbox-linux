@@ -171,6 +171,11 @@ home_owner() {
   awk -F: -v n="$1" '$3 >= 1000 && $6 ~ /^\/./ { h = substr($6, 2); if (n == h || index(n, h "/") == 1) { print $1; exit } }' "$ROOT/etc/passwd" 2> /dev/null
 }
 
+# home_ids <name relative to />: the uid:gid of the account home_owner names, else nothing
+home_ids() {
+  awk -F: -v n="$1" '$3 >= 1000 && $6 ~ /^\/./ { h = substr($6, 2); if (n == h || index(n, h "/") == 1) { print $3 ":" $4; exit } }' "$ROOT/etc/passwd" 2> /dev/null
+}
+
 # own_tree <uid:gid> <path>: give the restored files to the user without following a link: chown -h on every
 # entry find lists (find does not follow links, links themselves are skipped). A directory swapped for a link
 # between find and chown is still a race of the root-only import (no helper verb runs it); the import path
@@ -824,13 +829,24 @@ cmd_import() {
   fi
   # files= items come from the folder beside the archive (its name is in the info member), checked
   # before anything is written. Archives made before files= carry those items as members instead.
+  # A path inside another account's home (the wine account's bottles) is not this process's to write unless
+  # it is root: it goes to the privilege helper as a system tar (fsys), which writes it as that account.
   fsel=""
   fpaths=""
+  fsys=""
   for id in "$@"; do
     case " $INFO_FILEIDS " in
       *" $id "*)
         fsel="$fsel $id"
-        fpaths="$fpaths $(item_paths "$id")"
+        : > "$TMP/fsys.$id"
+        for fp in $(item_paths "$id"); do
+          if sys_direct || under_home "${fp%%[*?[]*}"; then
+            fpaths="$fpaths $fp"
+          else
+            echo "$fp" >> "$TMP/fsys.$id"
+          fi
+        done
+        [ -s "$TMP/fsys.$id" ] && fsys="$fsys $id"
         ;;
     esac
   done
@@ -1062,8 +1078,44 @@ cmd_import() {
       [ -n "$sec_ids" ] && sys_emit_chunk $sec_ids
     fi
   fi
+  # files= paths outside this account's home: the regular files (no links) become one system tar per item.
+  sec_n=${sec_n:-0}
+  for id in $fsys; do
+    if [ -z "$sysout" ]; then
+      echo "system skipped $id"
+      continue
+    fi
+    mkdir -p "$sysout" || die "cannot create $sysout"
+    : > "$TMP/fs.list"
+    : > "$TMP/fs.odd"
+    while IFS= read -r fp; do
+      (cd "$fsrc" 2> /dev/null || exit 0
+        for g in $fp; do
+          [ -e "$g" ] || [ -L "$g" ] || continue
+          find "$g" -type f
+          find "$g" ! -type f ! -type d | sed 's/^/L /'
+        done) | while IFS= read -r fl; do
+        case "$fl" in "L "*) echo "${fl#L }" >> "$TMP/fs.odd" ;; *) echo "$fl" >> "$TMP/fs.list" ;; esac
+      done
+    done < "$TMP/fsys.$id"
+    if [ -s "$TMP/fs.list" ]; then
+      sec_n=$((sec_n + 1))
+      tar -cf "$sysout/sys-f$sec_n.tar" -C "$fsrc" -T "$TMP/fs.list" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
+      echo "systemtar $sysout/sys-f$sec_n.tar $id"
+    fi
+    echo "files copied=0 unchanged=0 skipped=$(wc -l < "$TMP/fs.odd" | tr -d ' ')"
+    sed 's/^/skipped link /' "$TMP/fs.odd" | head -n 10
+  done
   # shellcheck disable=SC2086
-  [ -n "$fsel" ] && sync_files "$fsrc" "${ROOT:-/}" unit $fpaths && files_report
+  [ -n "$fpaths" ] && sync_files "$fsrc" "${ROOT:-/}" unit $fpaths && files_report
+  # Run as root: the restored files belong to the account whose home holds them, as the helper would write them.
+  if [ "$(id -u)" = 0 ]; then
+    for fp in $fpaths; do
+      fp=${fp%%[*?[]*}
+      fo=$(home_ids "$fp")
+      [ -n "$fo" ] && [ -e "$ROOT/$fp" ] && own_tree "$fo" "$ROOT/$fp"
+    done
+  fi
   if sys_direct; then
     for id in "$@"; do
       zone_relink "$id" || die "cannot write the time zone link"

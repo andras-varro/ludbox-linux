@@ -5,4 +5,4 @@ secret=no
 reboot=no
 default=no
 files=yes
-note=Only bottles in the Wine Cellar are backed up. Install Wine Cellar before restoring them. The installer folder (D:) is not included.
+note=Only bottles in the Wine Cellar are backed up. Install Wine Cellar before restoring them (Backup import, or Wine Cellar IMPORT straight from the export). The installer folder (D:) is not included.

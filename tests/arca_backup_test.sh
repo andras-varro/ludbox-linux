@@ -688,6 +688,27 @@ check "stream: a link at the target of a bottle member is refused" "error cannot
 : > "$W/su.log"
 SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/u7" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream hostname < "$(sysstream "$W/u1" etc/hostname)" > /dev/null 2>&1
 check "stream: control, a member outside every home does not use su" "0" "$(wc -l < "$W/su.log" | tr -d ' ')"
+# a files= item inside another account's home (the wine account's bottles), imported as the user, goes to the helper as a tar and is never written by the caller
+mkunit "$W/b1" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b1/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b1/opt/arca/backup.d/"
+mkdir -p "$W/b1/home/wine/bottles/g1/prefix/drive_c" "$W/b1/home/arca"
+rm -rf "$W/bstick"
+echo reg > "$W/b1/home/wine/bottles/g1/prefix/system.reg"; echo exe > "$W/b1/home/wine/bottles/g1/prefix/drive_c/g.exe"
+ln -s ../drive_c "$W/b1/home/wine/bottles/g1/prefix/dosdevices"
+urun "$W/b1" 1 export "$W/bstick" winecellar-bottles > /dev/null
+mkunit "$W/b2" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b2/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b2/opt/arca/backup.d/"
+mkdir -p "$W/b2/home/wine"
+rm -rf "$W/bso"
+OUTB=$(urun "$W/b2" 0 import --system-out "$W/bso" "$W/bstick"/ludbox-backup-*.tar.gz winecellar-bottles)
+check "bottle import as the user: handed back as a system tar" "1" "$(printf '%s\n' "$OUTB" | grep -c "^systemtar $W/bso/sys-f1.tar winecellar-bottles$")"
+check "bottle import as the user: nothing written to the wine home by the caller" "0" "$(find "$W/b2/home/wine" -type f | grep -c .)"
+check "bottle import as the user: the files are in the tar, the export holds no link" "home/wine/bottles/g1/prefix/drive_c/g.exe home/wine/bottles/g1/prefix/system.reg 0" "$(tar -tf "$W/bso/sys-f1.tar" 2> /dev/null | sed 's,^\./,,' | sort | tr '\n' ' ' | sed 's/ $//') $(printf '%s\n' "$OUTB" | grep -c '^skipped link .*dosdevices')"
+: > "$W/su.log"
+SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/b2" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/bso/sys-f1.tar" > /dev/null 2>&1
+check "bottle import: the helper stream writes the bottle through the wine account" "wine reg" "$(sort -u "$W/su.log") $(cat "$W/b2/home/wine/bottles/g1/prefix/system.reg" 2> /dev/null)"
 # ownership of imported files never follows a link (own_tree), and no chown -R is left
 awk '/^own_tree\(\) \{/,/^}/' "$ENGINE" > "$W/own_fn.sh"
 mkdir -p "$W/chs" "$W/own/t" "$W/outside"; : > "$W/own/t/f"; : > "$W/outside/victim"; ln -s "$W/outside" "$W/own/t/lnk"
