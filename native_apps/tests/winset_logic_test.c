@@ -2,7 +2,7 @@
  *   cd native_apps && gcc -Wall -Wextra -I. -o /tmp/winset_logic_test tests/winset_logic_test.c control_panel/winset_logic.c && /tmp/winset_logic_test
  *
  *   A  stem rule   B  screen list and text   C  .screen parse   D  pad_mouse read
- *   E  pad_mouse rewrite   F  files in a directory
+ *   E  pad_mouse rewrite   F  files in a directory   G  Windows version
  */
 #include "control_panel/winset_logic.h"
 #include <stdio.h>
@@ -92,6 +92,34 @@ int main(void) {
     CHECK(ws_write_pad(dir, "g1", false) && !ws_read_pad(dir, "g1"));
     CHECK(ws_write_pad(dir, "g1", true) && ws_read_pad(dir, "g1") && slurp(p, o, sizeof o) && !strcmp(o, "a=enter\nx=y\npad_mouse=1\n"));
     CHECK(!ws_write_pad(dir, "a b", true));
+
+    /* G  Windows version: the list, the common label out of user.reg, the .winver file */
+    CHECK(WS_VER_COUNT == 8 && !ws_ver_token(0) && !ws_ver_label(0) && !ws_ver_token(8) && !ws_ver_label(-1));
+    CHECK(!strcmp(ws_ver_label(1), "95") && !strcmp(ws_ver_label(4), "2000") && !strcmp(ws_ver_label(7), "10"));
+    CHECK(!strcmp(ws_ver_token(2), "win98") && !strcmp(ws_ver_token(4), "win2k") && !strcmp(ws_ver_token(5), "winxp"));
+    for (int i = 1; i < WS_VER_COUNT; i++) CHECK(ws_ver_parse(ws_ver_token(i)) == i);
+    CHECK(ws_ver_parse("win98\n") == 2 && ws_ver_parse("win98 \n") == 0 && ws_ver_parse("win98\nx") == 0);
+    CHECK(ws_ver_parse(NULL) == 0 && ws_ver_parse("") == 0 && ws_ver_parse("win9") == 0 && ws_ver_parse("win985") == 0);
+    ws_common_label("WINE REGISTRY Version 2\n\n[Software\\\\Wine] 1797\n\"Version\"=\"winxp\"\n\n[Software\\\\Wine\\\\X] 1\n\"Version\"=\"win98\"\n", o, sizeof o);
+    CHECK(!strcmp(o, "XP"));                                   /* the Wine section, not a sub-key */
+    ws_common_label("[Software\\\\Wine\\\\AppDefaults\\\\a.exe] 1\n\"Version\"=\"win98\"\n", o, sizeof o);
+    CHECK(!strcmp(o, "10"));                                   /* no common value: Wine's default */
+    ws_common_label("[Software\\\\Wine] 1\n\"Version\"=\"winvista\"\n", o, sizeof o);
+    CHECK(!strcmp(o, "WINVISTA"));
+    ws_common_label(NULL, o, sizeof o);
+    CHECK(!strcmp(o, "10"));
+    CHECK(!ws_common_label_file("/nonexistent/user.reg", o, sizeof o));
+    CHECK(ws_read_ver(dir, "g1") == 0);                        /* nothing: same as common */
+    CHECK(ws_write_ver(dir, "g1", 2) && ws_read_ver(dir, "g1") == 2);
+    ws_path(dir, "g1", "winver", p, sizeof p);
+    CHECK(slurp(p, o, sizeof o) && !strcmp(o, "win98\n"));
+    CHECK(ws_write_ver(dir, "g1", 7) && ws_read_ver(dir, "g1") == 7 && ws_read_ver(dir, "g2") == 0);
+    CHECK(ws_write_ver(dir, "g1", 0) && access(p, F_OK) != 0 && ws_read_ver(dir, "g1") == 0);   /* back to default: removed */
+    CHECK(ws_write_ver(dir, "g1", 0));
+    CHECK(!ws_write_ver(dir, "g1", 8) && !ws_write_ver(dir, "BAD", 1));
+    { FILE *sf = fopen(p, "w"); fputs("garbage\n", sf); fclose(sf); }
+    CHECK(ws_read_ver(dir, "g1") == 0);
+    ws_write_ver(dir, "g1", 0);
     snprintf(o, sizeof o, "rm -rf %s", dir);
     if (system(o)) puts("cleanup failed");
 

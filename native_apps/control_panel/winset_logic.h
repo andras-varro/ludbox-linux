@@ -1,10 +1,11 @@
 /* winset_logic.h — the pure half of the Wine Cellar "Game settings" page
  * (winset_page.c, `control_panel --game-settings <apps dir> <tile stem>`): the tile-stem
- * rule, the screen-size list, and the two per-tile files it edits in the apps dir:
+ * rule, the screen-size list, and the three per-tile files it edits in the apps dir:
  *   <stem>.size    "WxH\n", the user's choice; absent = Auto.  windows_apps/win.sh reads it first, then
  *                  the session-recorded <stem>.screen (never touched here), then its own probe.
  *   <stem>.pad     `key=value` lines read by winwatch (winwatch_core.c ww_cfg_parse); this
  *                  page owns only `pad_mouse=0|1` (default 1) and keeps every other line.
+ *   <stem>.winver  "win98\n": this tile's Windows version; absent = the common one (WS_VER_COUNT below).
  * The text builders touch no file; the read/write helpers take a directory, so
  * tests/winset_logic_test.c drives all of it. */
 #ifndef WINSET_LOGIC_H
@@ -39,4 +40,18 @@ bool        ws_write_screen(const char *dir, const char *stem, int choice);
 bool        ws_read_pad(const char *dir, const char *stem);             /* pad_mouse */
 bool        ws_write_pad(const char *dir, const char *stem, bool on);
 
+
+/* The Windows version of one tile: <stem>.winver holds a Wine version name ("win98"); absent = the
+ * common version (the prefix's HKCU\Software\Wine\Version).  windows_apps/winsession.sh reads it at each
+ * start and writes or removes that program's AppDefaults version key.  Row 0 is "same as common". */
+#define WS_VER_COUNT 8
+const char *ws_ver_label(int i);                  /* "95" ... "10"; NULL for 0 and out of range */
+const char *ws_ver_token(int i);                  /* "win95" ... "win10"; NULL for 0 and out of range */
+int         ws_ver_parse(const char *text);       /* the choice a .winver content names; 0 for anything else */
+/* The label of the common version, read from the text of the prefix's user.reg: the Version value of the
+ * [Software\\Wine] section; none there means Wine's own default (10).  An unlisted name is shown upper-cased. */
+void        ws_common_label(const char *userreg, char *out, size_t n);
+bool        ws_common_label_file(const char *path, char *out, size_t n);   /* false: file unreadable */
+int         ws_read_ver(const char *dir, const char *stem);                /* choice, 0 = same as common */
+bool        ws_write_ver(const char *dir, const char *stem, int choice);   /* 0 removes the file */
 #endif

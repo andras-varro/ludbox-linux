@@ -147,3 +147,58 @@ bool ws_write_pad(const char *dir, const char *stem, bool on) {
     if (!o[0]) return unlink(p) == 0 || access(p, F_OK) != 0;
     return write_file(p, o);
 }
+
+static const char *const ver_tok[WS_VER_COUNT] = { NULL, "win95", "win98", "winme", "win2k", "winxp", "win7", "win10" };
+static const char *const ver_lab[WS_VER_COUNT] = { NULL, "95", "98", "ME", "2000", "XP", "7", "10" };
+
+const char *ws_ver_label(int i) { return i >= 1 && i < WS_VER_COUNT ? ver_lab[i] : NULL; }
+const char *ws_ver_token(int i) { return i >= 1 && i < WS_VER_COUNT ? ver_tok[i] : NULL; }
+
+int ws_ver_parse(const char *text) {
+    if (!text) return 0;
+    for (int i = 1; i < WS_VER_COUNT; i++) {
+        size_t l = strlen(ver_tok[i]);
+        if (!strncmp(text, ver_tok[i], l) && (text[l] == '\0' || (text[l] == '\n' && text[l + 1] == '\0'))) return i;
+    }
+    return 0;
+}
+
+void ws_common_label(const char *reg, char *out, size_t n) {
+    char val[24] = "";
+    bool in = false;
+    while (reg && *reg) {
+        size_t l = strcspn(reg, "\n");
+        if (*reg == '[') in = !strncmp(reg, "[Software\\\\Wine] ", 17);
+        else if (in && l > 12 && !strncmp(reg, "\"Version\"=\"", 11) && reg[l - 1] == '"' && l - 12 < sizeof val) {
+            memcpy(val, reg + 11, l - 12);
+            val[l - 12] = 0;
+        }
+        reg += l + (reg[l] == '\n');
+    }
+    int i = ws_ver_parse(val);
+    if (!*val) i = WS_VER_COUNT - 1;
+    if (i) { snprintf(out, n, "%s", ver_lab[i]); return; }
+    snprintf(out, n, "%s", val);
+    for (char *p = out; *p; p++) *p = (char)toupper((unsigned char)*p);
+}
+
+bool ws_common_label_file(const char *path, char *out, size_t n) {
+    static char b[65536];                            /* a prefix's user.reg is tens of KB */
+    if (!slurp(path, b, sizeof b)) return false;
+    ws_common_label(b, out, n);
+    return true;
+}
+
+int ws_read_ver(const char *dir, const char *stem) {
+    char p[512], b[32];
+    if (!ws_path(dir, stem, "winver", p, sizeof p) || !slurp(p, b, sizeof b)) return 0;
+    return ws_ver_parse(b);
+}
+
+bool ws_write_ver(const char *dir, const char *stem, int choice) {
+    char p[512], t[32];
+    if (choice < 0 || choice >= WS_VER_COUNT || !ws_path(dir, stem, "winver", p, sizeof p)) return false;
+    if (choice == 0) return unlink(p) == 0 || access(p, F_OK) != 0;
+    snprintf(t, sizeof t, "%s\n", ver_tok[choice]);
+    return write_file(p, t);
+}

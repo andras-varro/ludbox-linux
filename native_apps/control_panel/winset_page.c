@@ -4,28 +4,32 @@
  * exits the process so the launcher resumes.
  *
  * One list: the screen size of that game (Auto or a fixed size, <stem>.size) and whether
- * the pad drives the mouse (<stem>.pad, `pad_mouse=`).  Activating a row writes at once.
+ * the pad drives the mouse (<stem>.pad, `pad_mouse=`), and its Windows version (<stem>.winver; a tap cycles
+ * "Same as common (<the prefix's version>)", 95 ... 10).  Activating a row writes at once.
  * The files and their rules are winset_logic.c, host-tested.
  *
  * Room for later: per-button mapping rows (the other keys of <stem>.pad, which
- * ws_pad_set already keeps) go below PAD AS MOUSE as more rows of this list.
+ * ws_pad_set already keeps) go below WINDOWS VERSION as more rows of this list.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "winset_logic.h"
 #include "../common/common.h"
+#include "../common/wine_paths.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #define ROW_H 30
 
-enum { ROW_PAD = WS_SCREEN_COUNT, ROW_COUNT };
+enum { ROW_PAD = WS_SCREEN_COUNT, ROW_VER, ROW_COUNT };
 
 static char dir[400], stem[64];
 static bool args_ok;
 static int  screen_sel;
 static bool pad_on;
+static int  ver_sel;
+static char common[24];
 
 static ListView lv;
 static bool     lv_ready, prev_touch;
@@ -41,6 +45,11 @@ void cp_winset_set(const char *apps_dir, const char *tile) {
 static void reread(void) {
     screen_sel = args_ok ? ws_read_screen(dir, stem) : 0;
     pad_on = args_ok ? ws_read_pad(dir, stem) : true;
+    ver_sel = args_ok ? ws_read_ver(dir, stem) : 0;
+    snprintf(common, sizeof common, "10");
+    char home[300], reg[400];
+    if (wine_paths_home(home, sizeof home) && snprintf(reg, sizeof reg, "%s/.wine/user.reg", home) < (int)sizeof reg)
+        (void)ws_common_label_file(reg, common, sizeof common);
 }
 
 static int src_count(void *ctx) { (void)ctx; return ROW_COUNT; }
@@ -48,6 +57,14 @@ static int src_count(void *ctx) { (void)ctx; return ROW_COUNT; }
 static void src_row(void *ctx, int i, LvRow *out) {
     (void)ctx;
     static char title[WS_SCREEN_COUNT][24];
+    if (i == ROW_VER) {
+        static char det[48];
+        out->title = "WINDOWS VERSION";
+        if (ver_sel) snprintf(det, sizeof det, "%s", ws_ver_label(ver_sel));
+        else snprintf(det, sizeof det, "SAME AS COMMON (%s)", common);
+        out->detail = det;
+        return;
+    }
     if (i == ROW_PAD) {
         out->title = "PAD AS MOUSE";
         out->detail = pad_on ? "ON" : "OFF";
@@ -83,7 +100,7 @@ static void winset_enter(void) {
 static void winset_draw(Framebuffer *fb) {
     char fit[160];
     draw_section_header(fb, hdr_y, "GAME SETTINGS");
-    fit_value(args_ok ? "SCREEN SIZE AND PAD, FOR THIS GAME" : "NO GAME GIVEN", CONTENT_LEFT, 1, fit, sizeof fit);
+    fit_value(args_ok ? "SCREEN, PAD AND WINDOWS VERSION, FOR THIS GAME" : "NO GAME GIVEN", CONTENT_LEFT, 1, fit, sizeof fit);
     fb_draw_text(fb, CONTENT_LEFT, text_y - 8, fit, COLOR_LABEL, 1);
     lv_sync(&lv);
     lv_draw(fb, &lv, "NOTHING HERE");
@@ -93,6 +110,7 @@ static void activate(int row) {
     if (!args_ok) { cp_status("NO GAME GIVEN", false); return; }
     bool ok;
     if (row == ROW_PAD) ok = ws_write_pad(dir, stem, !pad_on);
+    else if (row == ROW_VER) ok = ws_write_ver(dir, stem, (ver_sel + 1) % WS_VER_COUNT);
     else if (row >= 0 && row < WS_SCREEN_COUNT) ok = ws_write_screen(dir, stem, row);
     else return;
     reread();

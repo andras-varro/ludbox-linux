@@ -8,6 +8,7 @@
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
 #                                    (<id>.cd) in the CD drives, the Desktop shortcuts held (winentries
 #                                    hide) and its program's OpenGL extension year (<id>.gl, wingl), then
+#                                    set or remove its own Windows version (<id>.winver, version_apply), then
 #                                    record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows ME (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
@@ -23,6 +24,7 @@ DRIVE_C=$HOME/.wine/drive_c
 LOG=$HOME/session.log
 VERSION_OLD=/tmp/winsession-version
 INNO_KEYS=$HOME/winsession-inno
+VERKEYS=$HOME/winver-keys
 INSTALL_MARK=/tmp/winsession-install
 DESKTOP_MAX=/tmp/xstart-desktop
 
@@ -177,6 +179,40 @@ screen_record() {
     echo "$(( (sw + 7) / 8 * 8 ))x$h" > "$APPS/$1.screen"
 }
 
+# version_apply <id> <program>: the tile's own Windows version (<id>.winver, a Wine name such as win98, written by the
+# Control Panel's Game settings page) as an AppDefaults key named by the program's full path (path_key; C: for
+# drive_c), set at each start. No file, or a name outside the list, is the common version: the key this tile set
+# last time (recorded in VERKEYS/<id>) is removed. The file is the wine account's own and read as data only.
+version_apply() {
+    id=$1
+    prog=$2
+    want=$(head -c 16 "$APPS/$id.winver" 2>/dev/null | tr -d '\r\n')
+    case $want in
+    win95 | win98 | winme | win2k | winxp | win7 | win10) ;;
+    *) want= ;;
+    esac
+    rec=$VERKEYS/$id
+    old=$(head -n 1 "$rec" 2>/dev/null)
+    key=
+    if [ -n "$want" ] && [ -n "$prog" ]; then
+        case $prog in
+        "$DRIVE_C"/*) key=c:${prog#"$DRIVE_C"} ;;
+        *) key=$(path_key "$prog") || key= ;;
+        esac
+        if [ -z "$key" ]; then
+            echo "version_apply: no drive path for $prog" >> "$LOG"
+        fi
+    fi
+    if [ -n "$old" ] && [ "$old" != "$key" ]; then
+        WINEDEBUG=-all wine reg delete "HKCU\\Software\\Wine\\AppDefaults\\$old" /v Version /f >> "$LOG" 2>&1
+        rm -f "$rec"
+    fi
+    if [ -n "$key" ]; then
+        WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$key" /v Version /d "$want" /f >> "$LOG" 2>&1
+        mkdir -p "$VERKEYS" && echo "$key" > "$rec"
+    fi
+}
+
 # version_restore: the prefix's Windows version from before the install session, as `reg query` printed it to
 # VERSION_OLD; none there means the prefix had no version of its own.
 version_restore() {
@@ -325,19 +361,25 @@ play)
     esac
     path=$(winentries hide "$path") || exit 1
     # Finding a shortcut's program starts Wine (winentries target), so the tile keeps its year in <id>.gl until
-    # the shortcut or the program is newer.
+    # the shortcut or the program is newer. The tile's Windows version needs the same program, and only a tile with
+    # a version of its own (or one set last time) pays for it.
     gl=$APPS/$2.gl
-    if [ ! -f "$gl" ] || [ -n "$(find "$path" -newer "$gl")" ]; then
-        prog=$path
-        if [ "$kind" = lnk ]; then
+    prog=
+    if [ "$kind" = lnk ]; then
+        if [ ! -f "$gl" ] || [ -n "$(find "$path" -newer "$gl")" ] || [ -f "$APPS/$2.winver" ] || [ -f "$VERKEYS/$2" ]; then
             prog=$(winentries target "$path")
         fi
+    else
+        prog=$path
+    fi
+    if [ ! -f "$gl" ] || [ -n "$(find "$path" -newer "$gl")" ]; then
         {
             if [ -n "$prog" ]; then
                 wingl year "$prog"
             fi
         } > "$gl"
     fi
+    version_apply "$2" "$prog"
     gl_year "$(cat "$gl")"
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"
