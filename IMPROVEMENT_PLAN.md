@@ -129,9 +129,9 @@ note the last DirectX probe it makes; take the same log during the Start Game ha
 
 `arca-backup import <archive> winecellar-bottles` copies the item's files (`files=yes`, `unit=no`) in `sync_files` (`device-files/arca-backup:444`) as the calling account. As the `arca` account it fails with "cannot write to the unit: Permission denied"; as root it writes root-owned files the `wine` account cannot use. The write-as-owner logic (`home_owner`, defined at `device-files/arca-backup:170`, used at `:1117`) runs only on the system-restore path. Measured on a Pi 400. **Done when** an import run as the Control Panel's account restores a bottle owned by `wine` and the bottle's game starts.
 
-### B120. Wine Cellar import: a bottle inside a backup export is not found — open, measured 2026-12-22
+### B120. Wine Cellar import: two bottles with the same name look identical in the list — open, measured 2026-12-22
 
-`scan_root` (`native_apps/control_panel/winlab_page.c:317`, with `has_prefix` at `:290`) looks only at a stick's root and its direct sub-folders for `prefix/drive_c`. The export nests the bottle at `ludbox-files-*/home/wine/bottles/<name>/prefix/drive_c`, so IMPORT reports "NO BOTTLES FOUND" (`winlab_page.c:695`) and the user moves the folder by hand; neither the backup item's note nor MANUAL.md says so. Measured on a Pi 400. **Done when** IMPORT lists a bottle straight from an export on a stick.
+IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Done when** each row shows where it comes from (for example the export's folder name).
 
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 

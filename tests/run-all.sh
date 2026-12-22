@@ -185,6 +185,7 @@ CTEST_ROWS=(
     "bt_lst_test|-I.|common/bt_lst.c"
     "update_parse_test|-I.|control_panel/update_parse.c"
     "winlab_parse_test|-I.|control_panel/winlab_parse.c"
+    "winlab_scan_test|-I.|control_panel/winlab_parse.c"
     "winadd_logic_test|-I.|control_panel/winadd_logic.c"
     "users_logic_test|-I.|control_panel/users_logic.c"
     "profiles_logic_test|-I.|control_panel/profiles_logic.c"
