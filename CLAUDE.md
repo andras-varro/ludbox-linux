@@ -180,7 +180,7 @@ misparses. When in doubt, over-deploy — the failure mode is silent.
 
 | Changed | Redeploy |
 |---|---|
-| an app's own source, `common/gamepad.c`, `common/pointer.c`, `common/profiles.c`, `common/idle_lock.c`, `common/pin_hash.c`, `common/pin_gate.c` | `native_apps` — **measured**: none of the four `.c` is in `vnc_client/Makefile` `SRCS`, `configure.patch` or `screen_mirror/Makefile`; `framebuffer.c` reaches `idle_lock_run` through a weak reference, so ScummVM and `vnc_client` carry no lock |
+| an app's own source, `common/gamepad.c`, `common/pointer.c`, `common/profiles.c`, `common/idle_lock.c`, `common/pin_hash.c`, `common/pin_gate.c`, `common/fb_attach.c`, `common/omap_plane.c`, `sysmon/mon_stats.c` (+ their `.h`) | `native_apps` — **measured**: none of these `.c` is in `vnc_client/Makefile` `SRCS`, `configure.patch` or `screen_mirror/Makefile`; `framebuffer.c` reaches `idle_lock_run` through a weak reference, so ScummVM and `vnc_client` carry no lock |
 | `common/audio.c`, `common/audio_wav.c`, `common/audio_bed.c`, `common/audio.h` | `native_apps` only — **measured**: neither `vnc_client` (`Makefile` `SRCS`) nor ScummVM links `audio.o`; ScummVM reaches the device half through `audio_out.o` and never the mix-bus client layer |
 | `common/logger.c`, `common/ui_focus.c`, `common/common.c`, `common/top_bar.c`, `common/icon_grid.c`, `common/ppm.c`, `common/ui_zone.c`, `common/status_line.c`, `control_panel/cpu_load.c` | `native_apps` + `vnc_client` — **measured** 2026-12-13: `vnc_client/Makefile` `SRCS` links them, `configure.patch` names none of them |
 | `common/product.c` | `native_apps` + `vnc_client` + `screen_mirror` — `vnc_client/Makefile` `SRCS` and `screen_mirror/Makefile` link it, `configure.patch` does not name it |

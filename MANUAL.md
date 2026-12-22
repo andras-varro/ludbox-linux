@@ -77,6 +77,8 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 | REBOOT | Restarts the unit | |
 | CANCEL | Closes the dialog (preselected) | |
 
+**Ctrl+Alt+Del.** On a unit with a keyboard, the chord opens a blue screen over whatever is running, which stops while it is open, with the unit's CPU, memory and temperature of the last two minutes. **Esc** goes back to the app exactly where it was; **Enter** closes the running app (or the Windows session) and brings back the home screen; pressing **Ctrl+Alt+Del** again restarts the unit. Let go of the keys after the first chord: a held chord is ignored for the first 2 s. A unit on a card from before this screen existed (an RW20 that was not re-flashed) restarts at once instead.
+
 ## Profiles and the lock screen
 
 With two or more profiles (Control Panel, Profiles) the launcher opens on a **WHO'S HERE?** picker: tap a profile, or move the ring with the arrows or D-pad and press Enter or A. A profile with a PIN then shows the PIN pad. The power menu gets **SWITCH PROFILE**, which returns to the picker. With only one profile and a PIN set, the launcher shows its name and asks for the PIN at start (tap to enter it).
