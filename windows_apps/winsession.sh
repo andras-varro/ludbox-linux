@@ -353,14 +353,16 @@ install)
     # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, and
     # an InstallScript installer refuses Windows 95, 98 and NT 4, so the session reports Windows ME, and the
     # prefix's own version comes back afterwards (version_restore).
-    rm -f "$VERSION_OLD"
+    # A session killed before version_restore leaves the prefix at winme and its saved original here: keep that
+    # file, so a second install never records winme as the prefix's own version.
     # The drive links come first: path_key names each installer by them.
     drives
     inno_defaults
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
-    cd "$HOME" && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
+    cd "$HOME" && session sh -c ": > $INSTALL_MARK; [ -e $VERSION_OLD ] || wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
         wine reg add 'HKCU\\Software\\Wine' /v Version /d winme /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
+    rm -f "$VERSION_OLD"
     inno_clear
     discs=/tmp/winsession-discs
     wincd discs > "$discs"
