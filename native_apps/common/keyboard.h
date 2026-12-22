@@ -12,11 +12,12 @@ typedef enum {
     KB_LAYOUT_ALPHANUM,     /* A-Z, 0-9, common symbols, space */
     KB_LAYOUT_FULL,         /* A-Z/a-z (shift toggle), 0-9, symbols */
     KB_LAYOUT_NUMERIC,      /* 0-9, dot, colon (for IP/port) */
-    KB_LAYOUT_PIN,          /* big digit keys 0-9, DEL, CLEAR, CANCEL, OK: a PIN of
-                             * KB_PIN_MIN..KB_PIN_MAX digits.  OK stays greyed until
-                             * the entry is that long, and the length is capped at
-                             * KB_PIN_MAX whatever max_len says.  Meant for
-                             * keyboard_enter_masked(). */
+    KB_LAYOUT_PIN,          /* the PIN pad: 1 2 3 / 4 5 6 / 7 8 9 / BKSP 0 ENTER, and a side
+                             * column on the right with USE PASSWORD (returns
+                             * KB_RESULT_ALT) and CANCEL.  A PIN of KB_PIN_MIN..KB_PIN_MAX
+                             * digits: ENTER stays greyed until the entry is that long, and
+                             * the length is capped at KB_PIN_MAX whatever max_len says.
+                             * Keypad Enter is ENTER.  Meant for keyboard_enter_masked(). */
 } KeyboardLayout;
 
 /* A PIN is this many digits, at least and at most. */
@@ -26,6 +27,7 @@ typedef enum {
 /* Result codes */
 #define KB_RESULT_OK        0
 #define KB_RESULT_CANCEL    1
+#define KB_RESULT_ALT       2   /* KB_LAYOUT_PIN only: USE PASSWORD was chosen */
 
 /*
  * Show an on-screen keyboard and let the user type a string.

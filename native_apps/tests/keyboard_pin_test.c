@@ -5,7 +5,7 @@
  * Asserts: the physical keyboard types digits only (letters, marks, space and
  * Shift-ed digits add nothing), the on-screen key table holds each digit 0-9
  * exactly once and nothing else, and OK is allowed only for KB_PIN_MIN..KB_PIN_MAX
- * digits.  Fails to compile against the pre-change source (no KB_LAYOUT_PIN).
+ * digits.  Also the 4 x 4 pad (digits, BKSP, ENTER, side column USE PASSWORD and CANCEL), its cell-to-action map and keypad Enter. Fails to compile against the pre-change source.
  * Cannot see: the drawing (greyed OK, the hint line) or the blocking loop. */
 #include "../common/keyboard.c"
 
@@ -37,8 +37,26 @@ int main(void) {
     for (int r = 0; r < kb_row_count(keys); r++)
         for (int c = 0; c < kb_col_count(keys); c++)
             if (kb_cell_ok(keys, KB_LAYOUT_PIN, r, c)) { seen[(unsigned char)keys[r][c]]++; total++; }
-    CHECK(total == 10);
+    /* 12 grid cells (digits + BKSP, ENTER) and a side column (USE PASSWORD, CANCEL) */
+    CHECK(kb_row_count(keys) == 4);
+    CHECK(kb_col_count(keys) == 4);
+    CHECK(total == 14);
     for (int d = '0'; d <= '9'; d++) CHECK(seen[d] == 1);
+    CHECK(seen['B'] == 1 && seen['E'] == 1 && seen['U'] == 1 && seen['C'] == 1);
+    /* the layout the operator asked for: 123 / 456 / 789 / BKSP 0 ENTER, side column right */
+    CHECK(strncmp(keys[0], "123", 3) == 0 && strncmp(keys[1], "456", 3) == 0);
+    CHECK(strncmp(keys[2], "789", 3) == 0 && strncmp(keys[3], "B0E", 3) == 0);
+    CHECK(keys[0][3] == 'U' && keys[1][3] == 'C');
+    CHECK(kb_pin_cell_action('1') == -1 && kb_pin_cell_action('0') == -1);
+    CHECK(kb_pin_cell_action('B') == KA_DEL);
+    CHECK(kb_pin_cell_action('E') == KA_OK);
+    CHECK(kb_pin_cell_action('U') == KA_ALT);
+    CHECK(kb_pin_cell_action('C') == KA_CANCEL);
+    CHECK(kb_is_enter_key(KEY_ENTER) && kb_is_enter_key(KEY_KPENTER));
+    CHECK(!kb_is_enter_key(KEY_KP1) && !kb_is_enter_key(KEY_ESC) && !kb_is_enter_key(KEY_SPACE));
+    CHECK(kb_edge_action(true, false, false) == KA_CANCEL);       /* Esc, pad Start */
+    CHECK(kb_edge_action(false, true, false) == KA_CANCEL);       /* pad B */
+    CHECK(KB_RESULT_ALT != KB_RESULT_OK && KB_RESULT_ALT != KB_RESULT_CANCEL);
 
     for (int n = 0; n <= KB_PIN_MAX + 1; n++)
         CHECK(kb_ok_allowed(KB_LAYOUT_PIN, n) == (n >= KB_PIN_MIN && n <= KB_PIN_MAX));

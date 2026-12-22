@@ -147,21 +147,15 @@ PinGateResult pin_gate_ask(Framebuffer *fb, TouchInput *touch, GamepadManager *g
             if (a == 0) continue;
             return PIN_GATE_LOCKED;
         }
-        modal_dialog_init(&dlg, title, "ENTER YOUR PIN", 3);
-        modal_dialog_set_button(&dlg, 0, "ENTER PIN", COLOR_GREEN, COLOR_BLACK);
-        modal_dialog_set_button(&dlg, 1, "ADMIN PASSWORD", COLOR_BLUE, COLOR_WHITE);
-        modal_dialog_set_button(&dlg, 2, "CANCEL", COLOR_GRAY, COLOR_WHITE);
-        modal_dialog_set_focus(&dlg, 0);
-        int a = run_dialog(fb, touch, gm, &dlg, NULL);
-        if (a == 1) {
+        /* The pad itself, at once: ENTER a PIN, USE PASSWORD for the admin password, CANCEL. */
+        char pin[PIN_MAX_LEN + 2] = "";
+        int kr = keyboard_enter_masked(fb, touch, gm, title, pin, PIN_MAX_LEN, KB_LAYOUT_PIN);
+        if (kr == KB_RESULT_ALT) {
+            wipe(pin, sizeof pin);
             if (pin_gate_admin_check(fb, touch, gm)) { pin_lock_clear(&lock); persist(who, profile_id, &lock); return PIN_GATE_OK; }
             continue;
         }
-        if (a != 0) return PIN_GATE_CANCEL;
-
-        char pin[PIN_MAX_LEN + 2] = "";
-        int kr = keyboard_enter_masked(fb, touch, gm, title, pin, PIN_MAX_LEN, KB_LAYOUT_PIN);
-        if (kr != KB_RESULT_OK) { wipe(pin, sizeof pin); continue; }
+        if (kr != KB_RESULT_OK) { wipe(pin, sizeof pin); return PIN_GATE_CANCEL; }
         int good = pin_verify(pin, stored);
         wipe(pin, sizeof pin);
         now = (long)time(NULL);

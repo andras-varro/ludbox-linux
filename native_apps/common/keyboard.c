@@ -105,10 +105,14 @@ static const char *numeric_keys[] = {
     NULL
 };
 
-/* KB_LAYOUT_PIN: 5 cols × 2 rows of big digit keys */
+/* KB_LAYOUT_PIN: 4 cols × 4 rows.  Columns 0-2 are the pad, column 3 the side column.
+ * B = BKSP, E = ENTER, U = USE PASSWORD, C = CANCEL; the letters are cell codes
+ * (kb_pin_cell_action), never typed text.  A space is an empty slot. */
 static const char *pin_keys[] = {
-    "12345",
-    "67890",
+    "123U",
+    "456C",
+    "789 ",
+    "B0E ",
     NULL
 };
 
@@ -195,7 +199,7 @@ static void kb_drain_touches(TouchInput *touch) {
 /* Is (r, c) a real key?  NUMERIC leaves empty slots (spaces) and the QWERTY
  * letter pages leave KB_GAP slots; neither is rendered. */
 static bool kb_cell_ok(const char **keys, KeyboardLayout layout, int r, int c) {
-    return keys[r][c] != KB_GAP && !(layout == KB_LAYOUT_NUMERIC && keys[r][c] == ' ');
+    return keys[r][c] != KB_GAP && !((layout == KB_LAYOUT_NUMERIC || layout == KB_LAYOUT_PIN) && keys[r][c] == ' ');
 }
 
 static int kb_abs(int v) { return v < 0 ? -v : v; }
@@ -277,7 +281,32 @@ static bool kb_apply_key(KeyboardLayout layout, char *work, int *cursor, int max
     return true;
 }
 
-enum { KA_DEL, KA_CLEAR, KA_SHIFT, KA_SYM, KA_SPACE, KA_CANCEL, KA_OK, KA_ORDER, KA_EYE };
+enum { KA_DEL, KA_CLEAR, KA_SHIFT, KA_SYM, KA_SPACE, KA_CANCEL, KA_OK, KA_ORDER, KA_EYE, KA_ALT };
+
+/* What a PIN-pad cell code does: an action id, or -1 for a digit (which types itself). */
+static int kb_pin_cell_action(char ch) {
+    switch (ch) {
+    case 'B': return KA_DEL;
+    case 'E': return KA_OK;
+    case 'U': return KA_ALT;
+    case 'C': return KA_CANCEL;
+    }
+    return -1;
+}
+
+/* Enter on either key block. */
+static bool kb_is_enter_key(int code) { return code == KEY_ENTER || code == KEY_KPENTER; }
+
+/* The label a PIN-pad cell shows. */
+static const char *kb_pin_cell_label(char ch) {
+    switch (ch) {
+    case 'B': return "BKSP";
+    case 'E': return "ENTER";
+    case 'U': return "USE PASSWORD";
+    case 'C': return "CANCEL";
+    }
+    return NULL;
+}
 
 /* What a pad / keyboard button edge means on the keyboard screen: PAUSE
  * (Esc, pad Start) and CANCEL (pad B alone) cancel, BACK (Backspace, pad
@@ -315,7 +344,9 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
     int safe_l = SCREEN_SAFE_LEFT;
     int safe_w = SCREEN_SAFE_WIDTH;
 
-    int btn_w  = safe_w / cols;
+    /* The PIN pad: three digit columns and a wider side column on the right. */
+    int side_w = pin ? 190 : 0;
+    int btn_w  = pin ? (safe_w - side_w) / 3 : safe_w / cols;
     int btn_h  = pin ? 64 : 52;                /* the PIN keys are big */
     int key_scale = pin ? 3 : 2;
     int kb_y   = 120;                          /* top of key grid */
@@ -332,12 +363,27 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             char ch = row_str[c];
             char label[2] = { ch, '\0' };
 
-            /* For NUMERIC layout, spaces are empty slots — skip init */
-            if (layout == KB_LAYOUT_NUMERIC && ch == ' ') {
+            /* For NUMERIC and PIN layouts, spaces are empty slots — skip init */
+            if ((layout == KB_LAYOUT_NUMERIC || pin) && ch == ' ') {
                 memset(&letter_btns[r][c], 0, sizeof(Button));
                 continue;
             }
 
+            if (pin) {
+                int act = kb_pin_cell_action(ch);
+                int bx = safe_l + (c < 3 ? c * btn_w : 3 * btn_w);
+                int bw = (c < 3 ? btn_w : side_w) - 3;
+                uint32_t bg = RGB(30, 30, 70), hi = RGB(80, 80, 200);
+                int sc = key_scale;
+                if (act == KA_DEL)    { bg = RGB(80, 40, 0); hi = RGB(200, 100, 0); sc = 2; }
+                if (act == KA_OK)     { bg = RGB(0, 70, 0);  hi = RGB(0, 180, 0);   sc = 2; }
+                if (act == KA_ALT)    { bg = RGB(0, 40, 100); hi = RGB(40, 120, 255); sc = 2; }
+                if (act == KA_CANCEL) { bg = RGB(80, 0, 0);  hi = RGB(200, 0, 0);   sc = 2; }
+                const char *pl = kb_pin_cell_label(ch);
+                button_init_full(&letter_btns[r][c], bx, kb_y + r * btn_h, bw, btn_h - 3,
+                                 pl ? pl : label, bg, COLOR_WHITE, hi, sc);
+                continue;
+            }
             button_init_full(&letter_btns[r][c],
                              safe_l + c * btn_w, kb_y + r * btn_h,
                              btn_w - 3, btn_h - 3,
@@ -419,6 +465,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
     if (has_space) { act_btn[na] = &btn_space; act_id[na++] = KA_SPACE; }
     act_btn[na] = &btn_cancel; act_id[na++] = KA_CANCEL;
     act_btn[na] = &btn_ok;     act_id[na++] = KA_OK;
+    if (pin) na = 0;   /* the pad has no action row: BKSP, ENTER, USE PASSWORD and CANCEL are cells */
 
     /* Password show/hide key (masked entry only): right of the text field, 130x52,
      * so no grid or action key changes size.  `reveal` is per call.  Focus row -1
@@ -511,15 +558,22 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
 
                     /* Update label to reflect current shift state */
                     char label[2] = { ch, '\0' };
+                    if (pin) {
+                        letter_btns[r][c].disabled = (kb_pin_cell_action(ch) == KA_OK) && !kb_ok_allowed(layout, cursor);
+                        button_draw(fb, &letter_btns[r][c]);
+                        continue;
+                    }
                     strncpy(letter_btns[r][c].text, label, sizeof(letter_btns[r][c].text) - 1);
 
                     button_draw(fb, &letter_btns[r][c]);
                 }
             }
 
-            /* Action buttons */
+            /* Action buttons (the PIN pad has none: its keys are grid cells) */
+            if (!pin) {
             button_draw(fb, &btn_del);
             button_draw(fb, &btn_clear);
+            }
             if (has_shift)
                 button_draw(fb, &btn_shift);
             if (has_sym) {
@@ -532,9 +586,11 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             }
             if (has_space)
                 button_draw(fb, &btn_space);
+            if (!pin) {
             button_draw(fb, &btn_cancel);
             btn_ok.disabled = !kb_ok_allowed(layout, cursor);   /* greyed; cleared again before the hit-test */
             button_draw(fb, &btn_ok);
+            }
             if (mask) {
                 strncpy(btn_eye.text, reveal ? "HIDE" : "SHOW", sizeof(btn_eye.text) - 1);
                 button_draw(fb, &btn_eye);
@@ -545,7 +601,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                     const Button *fbtn = (frow < 0) ? &btn_eye : (frow == rows) ? act_btn[fcol] : &letter_btns[frow][fcol];
                     ui_focus_ring(fb, fbtn->x, fbtn->y, fbtn->width, fbtn->height, 4, false);
                 }
-                int hy = action_y + btn_h + 8;
+                int hy = (pin ? kb_y + rows * btn_h : action_y + btn_h) + 8;
                 if (hy + 10 <= SCREEN_VISIBLE_BOTTOM)
                     fb_draw_text(fb, safe_l, hy,
                                  "TYPE OR ARROWS+ENTER  BKSP DEL  ENTER OK  ESC CANCEL",
@@ -587,6 +643,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
          * (pick_r, pick_c) or an action id (pick_a). */
         int pick_r = -1, pick_c = -1, pick_a = -1;
         btn_ok.disabled = false;   /* a greyed OK still takes the tap, to light the hint */
+        if (pin) for (int r = 0; r < rows; r++) for (int c = 0; c < cols; c++) letter_btns[r][c].disabled = false;
 
         if (state.pressed && (now - last_press) > 180) {
             /* A real touch hides the focus frame; the next key shows it. */
@@ -618,7 +675,7 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             GamepadKeyEv typed[GAMEPAD_KEYQ_MAX];
             int nt = gamepad_take_keys(gm, typed, GAMEPAD_KEYQ_MAX);
             for (int t = 0; t < nt; t++) {
-                if (typed[t].code == KEY_ENTER) {
+                if (kb_is_enter_key(typed[t].code)) {
                     if (!typed[t].repeat && !focus_shown) pick_a = KA_OK;
                 } else if (kb_apply_key(layout, work, &cursor, max_len, &typed[t])) {
                     focus_shown = false;
@@ -648,12 +705,18 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             } else if (dir >= 0) {
                 int fr = frow, fc = fcol;
                 kb_focus_move(cur_keys, layout, rows, cols, na, btn_w, aw, &fr, &fc, dir);
+                if (pin && fr == rows) { fr = frow; fc = fcol; }   /* no action row below the pad */
                 if (fr != frow || fc != fcol) { frow = fr; fcol = fc; dirty = true; }
             } else if (act) {
                 if (frow < 0) pick_a = KA_EYE;
                 else if (frow == rows) pick_a = act_id[fcol];
                 else { pick_r = frow; pick_c = fcol; }
             }
+        }
+
+        if (pin && pick_r >= 0) {            /* a special pad cell is an action, a digit types itself */
+            int pa = kb_pin_cell_action(cur_keys[pick_r][pick_c]);
+            if (pa >= 0) { pick_a = pa; pick_r = -1; }
         }
 
         if (pick_r >= 0) {
@@ -700,7 +763,8 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
             }
         } else if (pick_a == KA_CANCEL) {
             return KB_RESULT_CANCEL;   /* buf unchanged */
-        } else if (pick_a == KA_OK && !kb_ok_allowed(layout, cursor)) {
+        } else if (pick_a == KA_ALT) {
+            return KB_RESULT_ALT;      /* buf unchanged */        } else if (pick_a == KA_OK && !kb_ok_allowed(layout, cursor)) {
             if (!hint_hot) { hint_hot = true; dirty = true; }   /* too short: show the rule */
         } else if (pick_a == KA_OK) {
             /* Trim trailing spaces -- but not from FULL, whose SPACE key is typed on

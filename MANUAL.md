@@ -83,7 +83,7 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 
 With two or more profiles (Control Panel, Profiles) the launcher opens on a **WHO'S HERE?** picker: tap a profile, or move the ring with the arrows or D-pad and press Enter or A. A profile with a PIN then shows the PIN pad. The power menu gets **SWITCH PROFILE**, which returns to the picker. With only one profile and a PIN set, the launcher shows its name and asks for the PIN at start (tap to enter it).
 
-**The PIN pad.** Type the PIN, or choose ADMIN PASSWORD to use the admin password instead; it always opens any profile. Five wrong PINs in a row lock that PIN for 60 seconds (TOO MANY TRIES - WAIT 60 SECONDS), then you get five more. ADMIN LOGIN stays available during the wait.
+**The PIN pad.** Tapping a profile with a PIN (or UNLOCK) shows the pad at once: type the PIN with the keys, the number keys or the keypad, and confirm with ENTER (the keypad Enter works too); BKSP deletes a digit and CANCEL (Esc, pad B) goes back. USE PASSWORD, in the column at the right, asks for the admin password instead; it always opens any profile. Five wrong PINs in a row lock that PIN for 60 seconds (TOO MANY TRIES - WAIT 60 SECONDS), then you get five more. ADMIN LOGIN stays available during the wait.
 
 **What is kept per profile:** favourites and pinned tiles, hidden tiles and their order, looks and the launcher title, Ludfin and Ludkino sign-ins and settings, the VNC server list, Retro favourites, recent games, saves, save states and options, and ScummVM saved games. Shared by everyone: the ScummVM game list, high scores, ROMs, cores and BIOS files, Wine programs, the Pictures library, the Clock settings, logs and system settings.
 

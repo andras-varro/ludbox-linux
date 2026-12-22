@@ -57,10 +57,6 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 **State 2026-12-17:** trigger built. `bt_ping_input`/`bt_ping_pad_gone` in `native_apps/common/input_scan.c` (called from `gamepad.c`, `retro_input.c`, `arca-events.cpp`) write `pad-silent` to the watcher's `probe.fifo` when a BT pad that was heard goes quiet while another input is used; `probe_loop` scans once per gap. Measured on a Pi 400 with a simulated BT pad (uinput, bus Bluetooth), from a native app, the retro frontend and ScummVM alike: pad heard, then silent while a keyboard is used, one probe logged per gap, none while the pad keeps sending. **Left:** a real hang recovered this way.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
-### B117. Lock screen: the PIN pad does not take keypad Enter as Enter — open, operator report 2026-12-22, low priority
-
-Typing a PIN on the lock-screen PIN pad, the numeric keypad's Enter (`KEY_KPENTER`) is ignored; the main Enter works. Measured: `grep KPENTER native_apps/common/*.c` finds nothing, so it is probably unmapped everywhere in the shared library and not only in the PIN pad [inferred]. **F203 covers this:** its shared pad takes keypad Enter as ENTER, so B117 closes with F203 (`native_apps/common/keyboard.c:621` handles only `KEY_ENTER`).
-**Done when** keypad Enter confirms a PIN on the lock screen and in the profile PIN dialogs, with a host test, and keypad Enter acts as Enter wherever the main Enter does.
 
 ---
 
@@ -114,10 +110,10 @@ ScummVM now follows the profile's blank delay (measured on an RW20 with a one-mi
 The picker lists only files whose extension is in the system's `exts=` (`native_apps/retro_picker/retro_picker.c:413`, `ext_rank` at `:208`; folders through `pick_in_folder` at `:412`). So a zipped Dreamcast game is invisible: `retro/systems/dreamcast.sys:4` is `exts=cdi,gdi,chd,cue`. Whether a system's core accepts zip is decided by `exts_list_zip` (`native_apps/retro/retro_main.c:297`, used at `:395`); the picker must use the same rule. **Ruling (operator, 2026-12-22):** do not unzip automatically (an archive can be 100 GB). A `.zip`, `.7z` or `.rar` that the system's core does not accept is listed greyed, labelled `Please unzip: <file>`; selecting it shows that it must be unpacked and starts nothing. A system whose core accepts zip lists zips as today. The picker reads the system list once at start (`load_systems`, `retro_picker.c:504`); a restart is acceptable, and re-reading when the system list opens is in scope only if it stays a small local change.
 **Done when** a host test covers greyed versus listed per system, and on the Pi 400 a zipped Dreamcast game shows greyed with its text while a zipped game of a zip-capable system starts.
 
-### F203. Lock and login: tapping a profile opens the PIN pad at once, on one shared pad control — open, operator request 2026-12-22
+### F203. Lock and login: PIN pad device check left — open, implemented 2026-12-22
 
-Today a tap on a profile with a PIN first opens the method choice (ENTER PIN / ADMIN PASSWORD / CANCEL, `native_apps/common/pin_gate.c:150-158`); only ENTER PIN reaches the pad (`pin_gate.c:163`, `keyboard_enter_masked` with `KB_LAYOUT_PIN`, a 5 × 2 grid at `native_apps/common/keyboard.c:108-112`). That is one dialog and one pad too many. **Ruling (operator, 2026-12-22):** tapping the profile shows the pad directly, with no intermediate dialog. The pad becomes one shared control for lock and login, keeping its look, with rows `1 2 3` / `4 5 6` / `7 8 9` / `BKSP 0 ENTER` and a side column holding USE PASSWORD (starts the existing admin-password entry, `pin_gate.c:41`) and CANCEL. Keypad Enter acts as ENTER; this covers B117 (`keyboard.c:621` handles only `KEY_ENTER`).
-**Done when** host tests cover the key map (digits, BKSP, ENTER, keypad Enter), and on a unit tapping a profile with a PIN shows the pad with no intermediate dialog, USE PASSWORD reaches password entry, and CANCEL returns.
+The shared pad (no intermediate dialog, USE PASSWORD and CANCEL in a side column, keypad Enter as ENTER) is in and was checked on a Pi 400 as the parent-PIN pad. **Not yet checked on a unit:** tapping a profile with a PIN in the picker, and the lock screen over an app (same `pin_gate_ask`).
+**Done when** both show the pad directly and ENTER with the keypad Enter confirms.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
