@@ -62,10 +62,6 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 Typing a PIN on the lock-screen PIN pad, the numeric keypad's Enter (`KEY_KPENTER`) is ignored; the main Enter works. Measured: `grep KPENTER native_apps/common/*.c` finds nothing, so it is probably unmapped everywhere in the shared library and not only in the PIN pad [inferred]. **F203 covers this:** its shared pad takes keypad Enter as ENTER, so B117 closes with F203 (`native_apps/common/keyboard.c:621` handles only `KEY_ENTER`).
 **Done when** keypad Enter confirms a PIN on the lock screen and in the profile PIN dialogs, with a host test, and keypad Enter acts as Enter wherever the main Enter does.
 
-### B118. Dialogs: Esc and pad B on a Cancel button — fixed, device check open
-
-Fixed in the shared control (`modal_dialog_input`: Esc and pad B choose the button labelled CANCEL or NO, else the caller's index, else a lone button), with host tests. **Unverified on a device:** the lock-screen method dialog and the retro picker's game menu closing on Esc and pad B (key injection with `arca_tap key KEY_ESC` works on the Pi once `remote_tap=on` is in `/etc/arca/system.conf`). Delete this entry once seen.
-
 ---
 
 ## Features
