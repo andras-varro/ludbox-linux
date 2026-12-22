@@ -306,3 +306,22 @@ if [ "${#CFGS[@]}" -gt 0 ]; then
 fi
 
 ts "deployed and verified: $(echo "$want" | wc -l) core(s), $(echo "$want_sys" | wc -l) system file(s), ${#CFGS[@]} system-dir file(s) on $DEVICE"
+
+# ── 6. Raspberry Pi 4/400: the GPU payload (Mesa V3D, N64 and Dreamcast) ────
+# The loop above leaves the requires=gles3 systems out ("the GPU payload carries it"), and only a card image or an update
+# asset delivered that payload, so a running Pi never got it. It is judged by its content (arca_payload_check: every core
+# and system rootfs/board/rpi4/build-gpu.sh names) and installed by arca_payload_install. No effect on any other board,
+# and on a Pi with no usable tar a warning: the build script makes the tar, this one never builds it.
+unit_board=$(ssh "$DEVICE" cat /proc/device-tree/compatible 2>/dev/null | arca_board_from_compatible 2>/dev/null) || unit_board=""
+if [ "$unit_board" = rpi4 ]; then
+    # shellcheck source=../lib/arca-payload.sh
+    . "$REPO_ROOT/lib/arca-payload.sh"
+    gpu_tar=$(arca_payload_default_tar gpu)
+    if why=$(arca_payload_check gpu "$gpu_tar" 2>&1); then
+        ts "installing the GPU payload $gpu_tar on $DEVICE"
+        n=$(arca_payload_push "$gpu_tar" "$DEVICE") || die "GPU payload install failed on $DEVICE"
+        ts "GPU payload: $n file(s) installed (Nintendo 64 and Dreamcast need it)"
+    else
+        ts "WARNING: no GPU payload installed, so no N64 and no Dreamcast on this unit: $why"
+    fi
+fi

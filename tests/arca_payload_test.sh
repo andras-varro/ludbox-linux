@@ -35,6 +35,53 @@ if [ "$(printf '%s\n' "$pat_lib" | grep -c .)" -eq 4 ]; then ok "B0 (floor) four
 if [ "$(printf '%s\n' "$pat_upd" | grep -c .)" -eq 4 ]; then ok "B0b (floor) four patterns read out of arca-update"; else bad "B0b arca-update patterns: $(printf '%s\n' "$pat_upd" | grep -c .) (extraction broken?)"; fi
 if [ "$pat_lib" = "$pat_upd" ]; then ok "B1 the two lists are equal, in order"; else bad "B1 the lists differ: lib=[$pat_lib] update=[$pat_upd]"; fi
 
+
+echo ""
+echo "C. arca_payload_check judges the content against the build script's GPU_CORES / GPU_SYSTEMS"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+printf '%s\n' 'GPU_CORES="mupen64plus-next flycast"' 'GPU_SYSTEMS="n64.sys dreamcast.sys"' > "$T/build.sh"
+printf 'gpu\trpi4\tg.tar\t%s\tusr/lib,usr/share/doc/arca-licenses/gpu,opt/arca/retro/cores,opt/arca/retro/systems\tusr/lib/libx\\.so,opt/arca/retro/systems/[^/]*\\.sys\tx\n' "$T/build.sh" > "$T/table"
+# mkpay TAR MEMBER...: a payload tar holding the base files plus the named cores/systems
+mkpay() {
+    local tar="$1" m; shift
+    rm -rf "$T/r"; mkdir -p "$T/r/usr/lib" "$T/r/usr/share/doc/arca-licenses/gpu" "$T/r/opt/arca/retro/cores" "$T/r/opt/arca/retro/systems"
+    : > "$T/r/usr/lib/libx.so"; : > "$T/r/usr/share/doc/arca-licenses/gpu/l"
+    for m in "$@"; do case "$m" in n64.sys) echo core=mupen64plus_next_libretro.so > "$T/r/opt/arca/retro/systems/$m" ;; *.sys) echo core=flycast_libretro.so > "$T/r/opt/arca/retro/systems/$m" ;; *) : > "$T/r/opt/arca/retro/cores/$m" ;; esac; done
+    (cd "$T/r" && tar -cf "$tar" -- *)
+}
+export ARCA_PAYLOAD_TABLE="$T/table"
+mkpay "$T/full.tar" n64.sys dreamcast.sys mupen64plus_next_libretro.so flycast_libretro.so
+if why=$(arca_payload_check gpu "$T/full.tar" 2>&1); then ok "C1 (control) a payload with every named core and system passes"; else bad "C1 refused: $why"; fi
+mkpay "$T/nofly.tar" n64.sys dreamcast.sys mupen64plus_next_libretro.so
+why=$(arca_payload_check gpu "$T/nofly.tar" 2>&1); rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'flycast_libretro.so' <<<"$why"; then ok "C2 a payload without the flycast core is refused, naming it"; else bad "C2 rc=$rc: $why"; fi
+mkpay "$T/nodc.tar" n64.sys mupen64plus_next_libretro.so flycast_libretro.so
+why=$(arca_payload_check gpu "$T/nodc.tar" 2>&1); rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'dreamcast.sys' <<<"$why"; then ok "C3 a payload without dreamcast.sys is refused, naming it"; else bad "C3 rc=$rc: $why"; fi
+mkpay "$T/nomup.tar" n64.sys dreamcast.sys flycast_libretro.so
+why=$(arca_payload_check gpu "$T/nomup.tar" 2>&1); rc=$?
+if [ "$rc" -ne 0 ] && grep -q 'mupen64plus_next_libretro.so' <<<"$why"; then ok "C4 the first-listed core is checked as well"; else bad "C4 rc=$rc: $why"; fi
+printf 'gpu\trpi4\tg.tar\t%s\tusr/lib,usr/share/doc/arca-licenses/gpu,opt/arca/retro/cores,opt/arca/retro/systems\tusr/lib/libx\\.so,opt/arca/retro/systems/[^/]*\\.sys\tx\n' "$T/absent.sh" > "$T/table2"
+if ARCA_PAYLOAD_TABLE="$T/table2" arca_payload_check gpu "$T/nofly.tar" >/dev/null 2>&1; then ok "C5 a build script that is not in this tree adds no content rule (the fixture trees of the other tests)"; else bad "C5 refused without a script"; fi
+unset ARCA_PAYLOAD_TABLE
+# the shipped table, against the shipped build script, on a tar shaped like the one of 2026-12-06 (N64 only)
+printf '%s\n' "$(sed -n 's/^GPU_SYSTEMS="\(.*\)"$/\1/p' "$REPO_DIR/rootfs/board/rpi4/build-gpu.sh")" > "$T/sys.txt"
+if grep -qw dreamcast.sys "$T/sys.txt" && grep -qw n64.sys "$T/sys.txt"; then ok "C6 (floor) the shipped build script names n64.sys and dreamcast.sys"; else bad "C6 GPU_SYSTEMS read as: $(cat "$T/sys.txt")"; fi
+
+echo ""
+echo "D. arca_payload_push streams an installed payload to a unit (ssh stubbed: it extracts into a directory)"
+mkdir -p "$T/bin" "$T/unit"
+printf '#!/bin/sh\nshift\nexec tar -x -C "%s" -f -\n' "$T/unit" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+export ARCA_PAYLOAD_TABLE="$T/table"
+mkpay "$T/p.tar" n64.sys dreamcast.sys mupen64plus_next_libretro.so flycast_libretro.so
+n=$(PATH="$T/bin:$PATH" arca_payload_push "$T/p.tar" root@unit 2>&1); rc=$?
+if [ "$rc" -eq 0 ] && [ "$n" = 6 ] && [ -f "$T/unit/opt/arca/retro/cores/flycast_libretro.so" ] && [ -f "$T/unit/opt/arca/retro/systems/dreamcast.sys" ]; then ok "D1 the core and system land under /opt/arca/retro of the unit, six files counted"; else bad "D1 rc=$rc n=$n: $(find "$T/unit" -type f | tr '\n' ' ')"; fi
+n=$(PATH="$T/bin:$PATH" arca_payload_push "$T/p.tar" root@unit 2>&1); rc=$?
+if [ "$rc" -eq 0 ]; then ok "D2 a second push over the files it left updates them (a re-deploy)"; else bad "D2 rc=$rc: $n"; fi
+printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' > "$T/bin/ssh"
+n=$(PATH="$T/bin:$PATH" arca_payload_push "$T/p.tar" root@unit 2>&1); rc=$?
+if [ "$rc" -ne 0 ]; then ok "D3 (control) a failing ssh fails the push"; else bad "D3 push reported success"; fi
+unset ARCA_PAYLOAD_TABLE
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

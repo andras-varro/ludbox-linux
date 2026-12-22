@@ -92,8 +92,8 @@ A fresh card image and a release bundle carry every core in the table above, wit
 rights holders have granted no redistribution (rows above), so they are left out; the three systems do not appear in the picker of
 an installed image. The list is `IMAGE_EXCLUDE` in `retro/build-and-deploy.sh`, and `tests/retro_bundle_test.sh` fails if a bundle
 carries any of the three. snes9x2005 is built but belongs to no system, so it is not staged either. A `requires=gles3` system and its core
-(Nintendo 64) are not in the bundle on any board (`sys_needs_gles3` in `retro/build-and-deploy.sh`; `tests/retro_bundle_test.sh` checks it);
-only the Pi card (`rootfs/make-card-image.sh --board rpi4`, GPU payload on by default, `--no-gpu` leaves it out) carries them, and the picker lists such a system only on a
+(Nintendo 64, Dreamcast) are not in the bundle on any board (`sys_needs_gles3` in `retro/build-and-deploy.sh`; `tests/retro_bundle_test.sh` checks it);
+only the Pi card (`rootfs/make-card-image.sh --board rpi4`, GPU payload on by default, `--no-gpu` leaves it out), the rpi4 update asset and the SSH deploy `retro/build-and-deploy.sh <ip>` to a running Pi carry them (the deploy installs `~/rpi4-gpu/gpu-rpi4.tar` through `arca_payload_push`; it never builds it, and warns when the tar is absent or refused). `arca_payload_check` refuses a tar that lacks any core or system `build-gpu.sh` names in `GPU_CORES`/`GPU_SYSTEMS`, so a tar built before Dreamcast was added (no `flycast_libretro.so`, no `dreamcast.sys`) is rebuilt, not shipped. The picker lists such a system only on a
 Raspberry Pi 4 with the V3D render node `/dev/dri/renderD128` (`retro_picker.c`).
 
 To use them, build from source and deploy over SSH (WSL, a unit reachable with key auth, the cross toolchain from

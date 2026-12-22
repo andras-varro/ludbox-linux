@@ -14,6 +14,8 @@
 # Test seams, unset in real use: ARCA_PAYLOAD_TABLE replaces the table (a file of lines in its format),
 # ARCA_PAYLOAD_HOME replaces the directory the default tars are relative to ($HOME).
 
+_ARCA_PAYLOAD_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the repo the build scripts are relative to
+
 # One tab-separated line per payload: name, board, default tar (relative to the invoking user's home),
 # build script (repo-relative), file-dirs (comma-separated: the directories members may sit in, one level
 # deep), required (comma-separated ERE, each anchored by the checker: members that must exist), description
@@ -61,7 +63,7 @@ arca_update_target_ok() {
 
 # arca_payload_check NAME TAR: judge the listing of TAR as NAME's payload; non-zero with the reason on stderr.
 arca_payload_check() {
-    local name="$1" tar="$2" list dirs fdirs d p odd req r pre reqs
+    local name="$1" tar="$2" list dirs fdirs d p odd req r pre reqs scr
     [ -f "$tar" ] || { echo "no $name payload $tar (the board's build script makes it; --no-payload $name builds without it)" >&2; return 1; }
     list=$(tar -tf "$tar") || { echo "payload $tar is not a readable tar" >&2; return 1; }
     ! grep -Eq '(^|/)\.\.?(/|$)' <<<"$list" || { echo "payload $tar has a member with a . or .. component" >&2; return 1; }
@@ -79,6 +81,22 @@ arca_payload_check() {
     for r in "${reqs[@]}"; do
         grep -Eqx "$r" <<<"$list" || { r="${r//\\/}"; echo "payload $tar has no $r: not a $name payload" >&2; return 1; }
     done
+    # What the build script says it packs (its *_CORES and *_SYSTEMS lines) must be in the tar: a tar built before a
+    # core was added to the script is a valid payload without it (the 2026-12-06 tar had no Dreamcast). A script not in
+    # this tree (a fixture copy of the library) adds no rule. A core id's file is <id with - as _>_libretro.so.
+    scr=$(arca_payload_field "$name" script)
+    case "$scr" in /*) ;; *) scr="$_ARCA_PAYLOAD_REPO/$scr" ;; esac
+    if [ -f "$scr" ]; then
+        # shellcheck disable=SC2013  # the lines are lists of words
+        for r in $(sed -n 's/^[A-Z0-9_]*_SYSTEMS="\(.*\)"$/\1/p' "$scr"); do
+            grep -Fxq "opt/arca/retro/systems/$r" <<<"$list" || { echo "payload $tar has no opt/arca/retro/systems/$r, which $(basename "$scr") builds: rebuild it" >&2; return 1; }
+        done
+        # shellcheck disable=SC2013
+        for r in $(sed -n 's/^[A-Z0-9_]*_CORES="\(.*\)"$/\1/p' "$scr"); do
+            r="${r//-/_}_libretro.so"
+            grep -Fxq "opt/arca/retro/cores/$r" <<<"$list" || { echo "payload $tar has no opt/arca/retro/cores/$r, which $(basename "$scr") builds: rebuild it" >&2; return 1; }
+        done
+    fi
     while IFS= read -r p; do
         case "$p" in */) continue ;; esac   # a directory entry names no file: only files and links are targets
         arca_update_target_ok "/${p%/}" || { echo "payload $tar has /${p%/}, which arca-update would refuse to install" >&2; return 1; }
@@ -124,6 +142,23 @@ arca_payload_install() {
         n=$((n + 1))
     done < <(cd "$g" && find . -mindepth 1 -printf '%P\n' | sort)
     rm -rf "$g"
+    echo "$n"
+}
+
+# arca_payload_push TAR TARGET: put a payload on a RUNNING unit (ssh target). The payload is installed onto an empty
+# host tree by arca_payload_install (so it is judged the same way as for a card), and that tree's files are streamed
+# into / of the unit as root. Unlike the card, files the unit already has are overwritten, so a re-run updates it.
+# Prints the number of files; non-zero with a reason. The caller has judged TAR with arca_payload_check.
+arca_payload_push() {
+    local tar="$1" target="$2" w n st
+    w=$(mktemp -d) || return 1
+    mkdir "$w/root" || { rm -rf "$w"; return 1; }
+    n=$(arca_payload_install "$tar" "$w/root" "$w/stage") || { rm -rf "$w"; return 1; }
+    (cd "$w/root" && find . -mindepth 1 ! -type d -printf '%P\0' | tar -c --null -T - --owner=0 --group=0 -f -) \
+        | ssh "$target" 'tar -x -C / -f -'
+    st=("${PIPESTATUS[@]}")
+    rm -rf "$w"
+    if [ "${st[0]}" -ne 0 ] || [ "${st[1]}" -ne 0 ]; then echo "streaming the payload to $target failed (${st[*]})" >&2; return 1; fi
     echo "$n"
 }
 
