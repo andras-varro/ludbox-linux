@@ -135,7 +135,10 @@ session() {
     "" | *llvmpipe* | *softpipe*) ;;
     *) vgl= ;;
     esac
-    DISPLAY=:0 WINEDEBUG=-all VGL_READBACK="${VGL_READBACK:-async}" \
+    # V3D's OpenGL driver copies one texture into another on the CPU, de-tiling and re-tiling every pixel, and
+    # wined3d copies surfaces of one format with glCopyImageSubData whenever GL_ARB_copy_image is offered;
+    # without the extension it copies them with a framebuffer blit on the GPU.
+    DISPLAY=:0 WINEDEBUG=-all VGL_READBACK="${VGL_READBACK:-async}" MESA_EXTENSION_OVERRIDE=-GL_ARB_copy_image \
         $vgl "$@" 2>&1 | head -c 50000000 >> "$LOG"
     wineserver -w 2>/dev/null
     kill "$watch" 2>/dev/null
