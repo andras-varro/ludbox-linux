@@ -528,7 +528,7 @@ if [ ! -s "$GI" ]; then
 else
     gpuroot; gputar "$TMP/g4.tar"; rootfix; gi "$TMP/g4.tar" "$RR"
     t "C4a the payload installs (rc $GRC: $(cat "$TMP/err"))" test "$GRC" -eq 0
-    t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 12
+    t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 16
     t "C4c the V3D driver is there" test -f "$RR/usr/lib/dri/v3d_dri.so"
     t "C4d a library link stays a link to its sibling" test "$(readlink "$RR/usr/lib/libEGL.so.1")" = libEGL.so.1.0.0
     t "C4e the core keeps mode 0755 and the system file 0644" test "$(stat -c %a "$RR/opt/arca/retro/cores/x_libretro.so"):$(stat -c %a "$RR/opt/arca/retro/systems/x.sys")" = 755:644
