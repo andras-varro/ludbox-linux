@@ -146,9 +146,10 @@ static CadAction handle_events(InputNode *n, CadKeys *k)
 }
 
 /* Releasing a grab while the deciding key (Esc, Enter, a pad button) is still held hands the app
- * that key's autorepeat and release without its press; gamepad.c latches a repeat as a press, so
- * the app would see an Esc of its own and open its pause dialog.  Wait (3 s cap) until no key or
- * button on any grabbed node is down, then drain what arrived meanwhile, so the app sees nothing. */
+ * that key's release without its press, and on a real keyboard its autorepeat too (gamepad.c takes
+ * any non-zero value as down).  Measured on a Pi 400: Brick Breaker opened its pause dialog after
+ * Esc 4 of 4 times, 0 of 3 with this wait.  Wait (3 s cap) until no key or button on any grabbed
+ * node is down, then drain what arrived meanwhile, so the app sees nothing. */
 static void wait_all_up(Inputs *in)
 {
     for (int t = 0; t < 150; t++) {
