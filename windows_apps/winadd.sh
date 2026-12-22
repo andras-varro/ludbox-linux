@@ -26,11 +26,18 @@ DRIVE_C=$WINE_HOME/.wine/drive_c
 ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
 # Kept free on C: beyond the copy: the bottle's registry and the program's own first writes.
 SPARE_KB=20480
-# The copy holds an exclusive flock on WINJOB_LOCK (fd 9, taken by the wine account's own shell and passed to cp) for as
-# long as it runs: run.sh and win.sh refuse a session start meanwhile, which would kill it halfway. Status 75: a job holds it.
+# A program copy holds an exclusive flock on WINJOB_LOCK (fd 9) from its start to its end, rename and tile included: run.sh
+# and win.sh refuse a session start meanwhile, which would kill it halfway. This process (root) takes it, so the copy's
+# children inherit fd 9 and a cancel that kills this script leaves it held until they end. Opened READ-ONLY (flock needs no
+# writable descriptor): in a sticky /tmp an O_CREAT or append open of a file the wine account made fails for root
+# (fs.protected_regular), and the other way round. A missing file is made mode 666 first so the wine account can open it too.
 WINJOB_LOCK=${WINJOB_LOCK:-/tmp/arca-winjob.lock}
 job_hold() {
-    printf 'command -v flock > /dev/null 2>&1 && { exec 9>> %s && flock -n 9 || exit 75; }; ' "$(q "$WINJOB_LOCK")"
+    command -v flock > /dev/null 2>&1 || return 0
+    [ -e "$WINJOB_LOCK" ] || (umask 0; : >> "$WINJOB_LOCK") 2> /dev/null || true
+    if [ ! -f "$WINJOB_LOCK" ] || [ -L "$WINJOB_LOCK" ] || [ ! -r "$WINJOB_LOCK" ]; then die "cannot open $WINJOB_LOCK"; fi
+    exec 9< "$WINJOB_LOCK"
+    flock -n 9 || die "another Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
 }
 
 die() {
@@ -127,13 +134,14 @@ else
         dest=$dc/$stem-$n
         n=$((n + 1))
     done
+    job_hold
     tmp=$dc/.arca-add-$$
     as_wine "rm -rf $(q "$tmp")"
     if $file_only; then
         as_wine "mkdir -p $(q "$tmp")" || die "cannot write to C:"
-        as_wine "$(job_hold)cp $(q "$exe") $(q "$tmp/")" &
+        as_wine "cp $(q "$exe") $(q "$tmp/")" &
     else
-        as_wine "$(job_hold)cp -R $(q "$src_dir") $(q "$tmp")" &
+        as_wine "cp -R $(q "$src_dir") $(q "$tmp")" &
     fi
     cpid=$!
     trap 'kill $cpid 2>/dev/null; as_wine "rm -rf $(q "$tmp")"; exit 130' INT TERM HUP
@@ -145,7 +153,6 @@ else
     cst=$?
     if [ "$cst" -ne 0 ]; then
         as_wine "rm -rf $(q "$tmp")"
-        [ "$cst" -eq 75 ] && die "another Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
         die "the copy failed (is the stick still in?)"
     fi
     trap - INT TERM HUP
@@ -158,6 +165,6 @@ else
 fi
 
 rel=${target#"$dc"/}
-"$LAB/run.sh" "winentries add $(q "$WINE_HOME/.wine/drive_c/$rel") $(q "$name")" >&2 ||
+"$LAB/run.sh" "winentries add $(q "$WINE_HOME/.wine/drive_c/$rel") $(q "$name")" >&2 9<&- ||
     die "winentries could not add $rel"
 echo "added $name"

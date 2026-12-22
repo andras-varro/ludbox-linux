@@ -621,7 +621,17 @@ check "O arca-winlab bottle new takes the lock (a second job is refused, the fir
 check "O the lock is held for the job's life: it is free again once arca-winlab has ended" sh -c 'WINJOB_LOCK=$1 sh "$2" --job-busy' x "$OL" "$RS"
 # shellcheck disable=SC2016  # the sh -c text is expanded by that shell
 check "O win.sh and play.sh ask run.sh --job-busy before they take the framebuffer or set the restore trap" sh -c 'for f in "$@"; do awk "/--job-busy/{j=NR} /^trap restore EXIT/{t=NR} END{exit !(j && t && j<t)}" "$f" || exit 1; done' x "$WINSH" "$PLAYSH"
-check "O winadd.sh holds the lock for the copy, and says so when a job already holds it" test -n "$(grep -F 'job_hold)cp' "$WS")" -a -n "$(grep -F 'another Wine Cellar job' "$WS")"
+# a lock file the OTHER account made: this account cannot write it (sticky /tmp, fs.protected_regular: an O_CREAT or append open fails). Mode 0444 models it.
+o_hold_ro() { rm -f "$OT/o.pid"; ( exec 9< "$1"; flock -n 9 || exit 1; sh -c 'echo $$ > "$0"; exec sleep "$1"' "$OT/o.pid" "$2" ) & n=0; while [ ! -s "$OT/o.pid" ] && [ $n -lt 30 ]; do n=$((n + 1)); sleep 0.1; done; }
+o_foreign() { rm -f "$OL"; OB="$OT/of"; mkfix "$OB"; : > "$OL"; chmod 444 "$OL"; WINJOB_LOCK=$OL wl "$OB" 0 bottle new One; rc=$?; chmod 644 "$OL"
+    [ $rc = 0 ] && [ -d "$OB/home/wine/bottles/One" ]; }
+check "O a job still takes the lock when the file is one this account cannot write (made by the other account)" o_foreign
+o_foreign_held() { rm -f "$OL"; OB="$OT/of2"; mkfix "$OB"; : > "$OL"; chmod 444 "$OL"; o_hold_ro "$OL" 20; pid=$(cat "$OT/o.pid"); WINJOB_LOCK=$OL wl "$OB" 0 bottle new One; rc=$?; kill "$pid" 2> /dev/null; wait 2> /dev/null; chmod 644 "$OL"
+    [ $rc != 0 ] && grep -q 'another Wine Cellar job' "$OB/out"; }
+check "O on that file a held lock is still refused (the lock is real, not skipped)" o_foreign_held
+o_created() { rm -f "$OL"; OB="$OT/of3"; mkfix "$OB"; WINJOB_LOCK=$OL wl "$OB" 0 bottle new One; [ -f "$OL" ] && [ "$(stat -c %a "$OL")" = 666 ]; }
+check "O a lock file this job creates is mode 666, so the other account can open it" o_created
+check "O winadd.sh takes the lock itself (see winadd_test group J)" test -n "$(grep -F 'job_hold' "$WS")"
 check "O the launcher shows a notice for exit status 75 of a privileged tile" grep -q 'WEXITSTATUS(status) == 75' "$REPO_DIR/native_apps/app_launcher/app_launcher.c"
 
 echo ""

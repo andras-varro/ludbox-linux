@@ -178,6 +178,38 @@ check "tile() (a game tile) writes the settings= line" \
 check "the Install/Uninstall/Files and Add program manifests carry none" \
     '[ "$(grep -c "settings=" "$WE")" = 1 ]'
 
+echo "J  the job lock is held through the rename and the tile, and any file is openable"
+# The lock is taken by winadd.sh itself (root), read-only, and held to its end. Decoys record whether it is held at the
+# mv (after the copy) and at winentries (the tile). Skipped where no flock binary exists.
+export WINJOB_LOCK="$T/job.lock"
+lock_probe='(exec 8< "$WINJOB_LOCK" && flock -s -n 8) && echo free || echo held'
+fixture
+rm -f "$WINJOB_LOCK" "$T/probe.log"
+printf '#!/bin/sh\nprintf "mv %%s\\n" "$( %s )" >> "%s/probe.log"\nexec /bin/mv "$@"\n' "$lock_probe" "$T" > "$BIN/mv"; chmod +x "$BIN/mv"
+cat > "$L/run.sh" <<EOF
+#!/bin/sh
+winentries() { printf 'entries %s\n' "\$( $lock_probe )" >> '$T/probe.log'; printf '%s\n' "\$@" > '$LOG'; }
+eval "\$*"
+EOF
+run add "$S/Game/game.exe"
+check "the lock is held at the final rename" 'grep -qx "mv held" "$T/probe.log"'
+check "the lock is held while the tile is made" 'grep -qx "entries held" "$T/probe.log"'
+check "and free again when winadd.sh has ended" '[ "$RC" = 0 ] && (exec 8< "$WINJOB_LOCK" && flock -s -n 8)'
+# the file was made by the other account: not writable here
+fixture
+rm -f "$WINJOB_LOCK"; : > "$WINJOB_LOCK"; chmod 444 "$WINJOB_LOCK"
+run add "$S/Game/game.exe"
+check "a lock file this account cannot write still lets the copy run" '[ "$RC" = 0 ] && [ -f "$DC/Game/game.exe" ]'
+chmod 644 "$WINJOB_LOCK"
+fixture
+: > "$WINJOB_LOCK"
+( exec 9< "$WINJOB_LOCK"; flock -n 9 && exec sleep 15 ) & hp=$!
+sleep 0.5
+run add "$S/Game/game.exe"
+kill $hp 2>/dev/null; wait $hp 2>/dev/null
+check "a job already holding the lock refuses the copy, nothing is copied" '[ "$RC" != 0 ] && printf "%s" "$ERR" | grep -q "another Wine Cellar job" && [ ! -e "$DC/Game" ] && [ ! -e "$LOG" ]'
+unset WINJOB_LOCK
+
 echo
 total=$((pass + fail))
 if [ "$total" -lt 20 ]; then

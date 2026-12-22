@@ -464,11 +464,17 @@ need_lab() {
 # job_lock: hold WINJOB_LOCK (an exclusive flock on fd 9) until this process ends, so run.sh and win.sh refuse a session
 # start meanwhile (it would kill this job halfway: a copy, a new prefix). A crash frees the lock by itself. fd 9 passes
 # to the cp or wine children, which keeps the lock for as long as one of them lives. Only the wine account's half calls
-# it (the file is its own). Two such jobs at once are refused too. No flock binary: no lock, the job still runs.
+# it. Two such jobs at once are refused too. No flock binary: no lock, the job still runs.
+# Every taker opens the file READ-ONLY (flock does not need a writable descriptor), and a file that is missing is made
+# mode 666 first: in a sticky /tmp (fs.protected_regular) an O_CREAT or append open of a file the OTHER account made fails
+# with EACCES, and a read-only open never does. So the file works whoever made it first (winadd.sh is root's, this is the
+# wine account's), and a file left by the earlier scheme (wine's, 644) works too.
 WINJOB_LOCK=${WINJOB_LOCK:-/tmp/arca-winjob.lock}
 job_lock() {
     command -v flock > /dev/null 2>&1 || return 0
-    exec 9>> "$WINJOB_LOCK" || die "cannot open $WINJOB_LOCK"
+    [ -e "$WINJOB_LOCK" ] || (umask 0; : >> "$WINJOB_LOCK") 2> /dev/null || true
+    if [ ! -f "$WINJOB_LOCK" ] || [ -L "$WINJOB_LOCK" ] || [ ! -r "$WINJOB_LOCK" ]; then die "cannot open $WINJOB_LOCK"; fi
+    exec 9< "$WINJOB_LOCK"
     flock -n 9 || die "another Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
 }
 
