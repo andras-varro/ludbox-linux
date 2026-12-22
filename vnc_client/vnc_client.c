@@ -32,6 +32,7 @@
 #include "vnc_renderer.h"
 #include "vnc_input.h"
 #include "vnc_settings.h"
+#include "vnc_keep_on.h"
 #include "vnc_ui.h"
 #include "../native_apps/common/framebuffer.h"
 #include "../native_apps/common/touch_input.h"
@@ -60,7 +61,7 @@ static char *str_trim(char *s) {
  * Parse a config file with key=value lines.
  * Lines starting with # are comments; empty lines are ignored.
  * Supported keys: host, port, password, encodings, compress_level,
- *                 quality_level, content_area
+ *                 quality_level, content_area, keep_screen_on
  */
 static void load_config_file(VNCConfig *cfg, const char *path) {
     FILE *f = fopen(path, "r");
@@ -119,6 +120,11 @@ static void load_config_file(VNCConfig *cfg, const char *path) {
                 LOG_WARN(&g_logger, "content_area '%s' is not 'safe' or "
                          "'visible' — keeping 'safe'", val);
             }
+        } else if (strcmp(key, "keep_screen_on") == 0) {
+            int keep = vnc_keep_on_parse(val);
+            if (keep < 0)
+                LOG_WARN(&g_logger, "keep_screen_on '%s' is not 'on' or 'off' — keeping the default", val);
+            else { cfg->keep_screen_on = keep; count++; }
         } else {
             LOG_WARN(&g_logger, "Unknown config key '%s'", key);
         }
@@ -837,6 +843,16 @@ static void respawn_to_launcher(void) {
 }
 
 
+/* The blanker follows the KEEP ON setting.  Only a change of the wanted state calls it, so the
+ * default (off) never touches it and blanking stays as the system left it. */
+static bool g_keep_applied;
+static void apply_keep_screen_on(void) {
+    int step = vnc_keep_on_step(g_config.keep_screen_on != 0, g_keep_applied);
+    if (step == VNC_KEEP_NONE) return;
+    g_keep_applied = (step == VNC_KEEP_DISABLE);
+    hw_blank_set_enabled(step == VNC_KEEP_ENABLE);
+}
+
 static int run_vnc_client(const char *host, int port) {
     int ret = -1;
 
@@ -853,8 +869,8 @@ static int run_vnc_client(const char *host, int port) {
         LOG_ERROR(&g_logger, "Failed to initialize framebuffer");
         return -1;
     }
-    /* A remote desktop is watched, not touched: never blank the panel. */
-    hw_blank_set_enabled(false);
+    /* A remote desktop is watched, not touched: KEEP ON decides whether the panel may blank. */
+    apply_keep_screen_on();
     LOG_INFO(&g_logger, "Framebuffer: %ux%u, %u bpp, size=%zu",
              g_fb.width, g_fb.height, g_fb.bytes_per_pixel * 8, g_fb.screen_size);
 
@@ -913,6 +929,7 @@ static int run_vnc_client(const char *host, int port) {
              * The content choice is re-published here because the renderer keeps it in a static
              * that only vnc_renderer_set_remote_size() reads, once per session. */
             vnc_content_set_full(g_config.content_full != 0);
+            apply_keep_screen_on();
             LOG_INFO(&g_logger, "Settings: back to VNC session");
             attempt = 0;
             continue;
@@ -984,6 +1001,7 @@ static int run_vnc_client(const char *host, int port) {
             if (settings_result == SETTINGS_BACK) {
                 /* A quiet save in Back may have changed the content choice; a fresh connect follows. */
                 vnc_content_set_full(g_config.content_full != 0);
+                apply_keep_screen_on();
                 attempt = 0;
             }
             /* For BACK, continue the reconnect loop (will try connecting) */
@@ -1066,6 +1084,7 @@ int main(int argc, char *argv[]) {
     g_config.compress_level = VNC_COMPRESS_LEVEL;
     g_config.quality_level  = VNC_QUALITY_LEVEL;
     g_config.content_full   = VNC_DEFAULT_CONTENT_FULL;
+    g_config.keep_screen_on = VNC_DEFAULT_KEEP_SCREEN_ON;
 
     /* 2. Config file overrides */
     char default_buf[256];

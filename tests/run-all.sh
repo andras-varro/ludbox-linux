@@ -384,6 +384,7 @@ CTEST_ROWS=(
     "file_manager_test|-I. -DARCA_HOME_TEST_OVERRIDE|file_manager/fm_core.c"
     "vnc_pad_test|-I common -I ../vnc_client|../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c"
     "vnc_settings_back_test|-I common -I ../vnc_client|../vnc_client/vnc_pad.c common/ui_focus.c common/input_scan.c"
+    "vnc_keep_on_test|-I common -I ../vnc_client|"
     "jv_player_back_test|-I common -I jfvideo|"
     "mirror_fb_test|-I ../screen_mirror|../screen_mirror/mirror_fb.c"
     "mirror_input_test|-I ../screen_mirror|../screen_mirror/mirror_input.c"

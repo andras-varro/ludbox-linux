@@ -71,7 +71,7 @@ static int ui_text_w(const char *text, int scale) {
  * SCREEN_VISIBLE_* / SCREEN_SAFE_*.  Kept out of SettingsState: top_bar_draw rewrites its own
  * layout fields and the redraw test is a memcmp of the whole state. */
 static TopBar g_bar;
-#define ROW_COUNT         7
+#define ROW_COUNT         8
 #define ROW_GAP           VNC_U(4)        /* vertical gap between rows */
 #define ROW_H_MAX        VNC_U(48)        /* row height where there is room to spare */
 #define ROW_H_MIN        VNC_U(30)        /* floor — below this a row stops being a target */
@@ -326,7 +326,7 @@ static void draw_main_screen(SettingsState *st) {
 
     /* ── Settings rows ──────────────────────────────────────── */
     const char *labels[] = { "HOST", "PORT", "PASSWORD", "ENCODINGS", "COMPRESS",
-                             "QUALITY", "CONTENT" };
+                             "QUALITY", "CONTENT", "KEEP ON" };
 
     for (int i = 0; i < ROW_COUNT; i++) {
         int ry = settings_row_y(fb, i);
@@ -398,6 +398,16 @@ static void draw_main_screen(SettingsState *st) {
                                                             : "SAFE (ALL TAPPABLE)",
                                    st->working.content_full ? RGB565(255, 140, 0)
                                                             : RGB565_YELLOW, 2);
+            vnc_draw_button(fb, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h,
+                        "TOGGLE", RGB565(0, 80, 80), RGB565_WHITE, 2);
+            break;
+
+        case 7: /* KEEP ON — this app's own blanking choice; OFF follows the system */
+            ui_text(fb, VALUE_TEXT_X, ry + text_dy,
+                                   st->working.keep_screen_on ? "ON (NEVER BLANKS)"
+                                                              : "OFF (FOLLOWS SYSTEM)",
+                                   st->working.keep_screen_on ? RGB565(255, 140, 0)
+                                                              : RGB565_YELLOW, 2);
             vnc_draw_button(fb, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h,
                         "TOGGLE", RGB565(0, 80, 80), RGB565_WHITE, 2);
             break;
@@ -529,6 +539,11 @@ static int handle_main_touch(SettingsState *st, int tx, int ty) {
         case 6: /* CONTENT — toggle safe rect vs whole visible surface */
             if (vnc_hit_rect(tx, ty, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h))
                 st->working.content_full = !st->working.content_full;
+            break;
+
+        case 7: /* KEEP ON — toggle: keep the screen lit */
+            if (vnc_hit_rect(tx, ty, TOGGLE_BTN_X, ry + PM_BTN_INSET, TOGGLE_BTN_W, pm_h))
+                st->working.keep_screen_on = !st->working.keep_screen_on;
             break;
 
         default:
@@ -803,6 +818,8 @@ static int focus_rects(const SettingsState *st, UiRect *r, int *back) {
             r[n++] = (UiRect){ PM_PLUS_X,  y, PM_BTN_W, pm_h };
         }
         r[n++] = (UiRect){ TOGGLE_BTN_X, settings_row_y(fb, 6) + PM_BTN_INSET,
+                           TOGGLE_BTN_W, pm_h };
+        r[n++] = (UiRect){ TOGGLE_BTN_X, settings_row_y(fb, 7) + PM_BTN_INSET,
                            TOGGLE_BTN_W, pm_h };
         r[n++] = (UiRect){ ACT_BTN_EXIT_X, ay, ACT_BTN_W, ACT_BTN_H };
         *back = n;                          /* Esc and pad B: the top bar's back arrow */
@@ -1126,6 +1143,8 @@ static int save_config_file(const VNCConfig *cfg, const char *path) {
      * because this function rewrites the whole file — omitting the key would
      * silently reset a hand-edited choice on every SAVE. */
     fprintf(f, "content_area = %s\n", cfg->content_full ? "visible" : "safe");
+    /* Edited by the KEEP ON row; written always, for the same reason as content_area. */
+    fprintf(f, "keep_screen_on = %s\n", cfg->keep_screen_on ? "on" : "off");
 
     fclose(f);
     return 0;

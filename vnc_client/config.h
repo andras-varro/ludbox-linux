@@ -15,6 +15,9 @@ typedef struct VNCConfig {
      * each end cannot be tapped).  Affects the PICTURE only; this component's
      * own touch UI is always inside the safe rect.  See vnc_renderer.h. */
     int  content_full;
+    /* keep_screen_on: 1 = this app keeps the panel lit (never blanks); 0 = follow the system
+     * blanking like every other app (the default).  See vnc_keep_on.h. */
+    int  keep_screen_on;
 } VNCConfig;
 
 // VNC Server Configuration (compile-time defaults, overridden by config file)
@@ -22,6 +25,7 @@ typedef struct VNCConfig {
 #define VNC_DEFAULT_PORT 5900
 #define VNC_DEFAULT_PASSWORD ""
 #define VNC_DEFAULT_CONTENT_FULL 0
+#define VNC_DEFAULT_KEEP_SCREEN_ON 0
 
 // Runtime config file (key=value format, lines starting with # are comments).
 // The file lives in the user's config directory (arca_config_path in native_apps/common/arca_user.h, the one home of the rule);

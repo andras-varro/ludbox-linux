@@ -89,7 +89,7 @@ With two or more profiles (Control Panel, Profiles) the launcher opens on a **WH
 
 **Restricted profiles.** A restricted profile shows only the apps ticked under ALLOWED, plus shortcuts it pinned itself. It never gets the Control Panel, Files or the Terminal, and no app that needs the admin password, however it is ticked. Leaving it (SWITCH PROFILE) needs the parent PIN, or the admin password when no parent PIN is set.
 
-**Blanking and locking.** The screen goes dark after the Control Panel Display setting SCREEN OFF. That alone locks nothing. If it stayed dark for at least the profile's LOCK delay, the next touch or key press locks: in the launcher you land on the picker (a restricted profile gets the lock screen instead, so it cannot just pick another profile); in an app, a lock screen appears over the frozen app. The lock screen shows UNLOCK if the profile has a PIN (the PIN pad opens) or CONTINUE (tap) if not, and SWITCH PROFILE, which asks to confirm because it closes the running app. Apps that keep the screen on (Clock, the picture frame, video playback, ScummVM, the VNC Client) and Windows programs never go dark, so they never lock.
+**Blanking and locking.** The screen goes dark after the Control Panel Display setting SCREEN OFF. That alone locks nothing. If it stayed dark for at least the profile's LOCK delay, the next touch or key press locks: in the launcher you land on the picker (a restricted profile gets the lock screen instead, so it cannot just pick another profile); in an app, a lock screen appears over the frozen app. The lock screen shows UNLOCK if the profile has a PIN (the PIN pad opens) or CONTINUE (tap) if not, and SWITCH PROFILE, which asks to confirm because it closes the running app. Apps that keep the screen on (Clock, the picture frame, video playback, ScummVM, the VNC Client with its KEEP ON setting on) and Windows programs never go dark, so they never lock.
 
 **Backup.** Saved games and sign-ins of every profile are in the **Profiles** backup item; it starts unticked because it holds sign-ins.
 
@@ -743,7 +743,7 @@ Shows and controls a remote desktop from a standard VNC server (16-bit colour). 
 | Keyboard, mouse | Forwarded (mouse acceleration 1x/2x/4x) | keyboard, mouse |
 | Left stick or d-pad, A / B, LB / RB | Pointer; left / right button; wheel | pad |
 
-Settings screen: HOST, PORT (default 5900), PASSWORD (max 8), ENCODINGS, COMPRESS 1-9 (default 6), QUALITY 1-9 (default 5), CONTENT (SAFE fits the pressable area, FULL uses the whole screen), SAVE & RECONNECT, BACK (saves quietly and returns), LEAVE VNC (saves quietly and quits the client). A reconnect screen with a countdown offers CANCEL, SETTINGS and CONNECT NOW.
+Settings screen: HOST, PORT (default 5900), PASSWORD (max 8), ENCODINGS, COMPRESS 1-9 (default 6), QUALITY 1-9 (default 5), CONTENT (SAFE fits the pressable area, FULL uses the whole screen), KEEP ON (OFF, the default, lets the screen blank and lock like any app; ON keeps it lit for the session), SAVE & RECONNECT, BACK (saves quietly and returns), LEAVE VNC (saves quietly and quits the client). A reconnect screen with a countdown offers CANCEL, SETTINGS and CONNECT NOW.
 
 ## Games
 
