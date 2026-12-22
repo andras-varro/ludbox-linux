@@ -38,10 +38,12 @@ OUT_DIR=""
 REUSE=0
 KEEP_TREE=0
 TEST_TAG="${ARCA_KERNEL_TEST_TAG:-}"
+KMS=0
 
 usage() {
     cat <<'USAGE'
 Usage: kernel/rpi4/build-image.sh [--board rpi4|rpi3] [--work <dir>] [--out <dir>] [--dl <dir>] [--reuse] [--keep-tree]
+                                  [--test-tag <t> [--kms]]
 
 Fetch the raspberrypi/linux archive of the commit pinned in kernel/rpi4/linux.hash (sha256-checked
 before tar xf), configure the board's defconfig + kernel/rpi4/arca.config + olddefconfig, assert every
@@ -60,6 +62,8 @@ fragment line in the result, build zImage, modules and dtbs, and copy the output
                  copied, because it holds several GB of objects nothing else reads.
   --test-tag <t> Test kernel: release becomes 6.12.61-<t>-v7l (rpi3: -v7), so a card on the normal release takes it as an
                  update (env ARCA_KERNEL_TEST_TAG). <t> is [a-z0-9]+. Not for a release.
+  --kms          With --test-tag only: build the vc4 KMS display driver (DRM_VC4=m) for a boot with
+                 dtoverlay=vc4-kms-v3d instead of v3d-only (kernel/rpi4/kms-trial.sh). Not for a release.
   -h, --help     This text.
 
 Nothing in the repo is written. Modules carry the release string 6.12.61-v7l (rpi3: 6.12.61-v7) and load only on a
@@ -76,6 +80,7 @@ while [ "$#" -gt 0 ]; do
         --reuse)     REUSE=1 ;;
         --keep-tree) KEEP_TREE=1 ;;
         --test-tag)  shift; TEST_TAG="${1:?--test-tag needs a tag}" ;;
+        --kms)       KMS=1 ;;
         -h|--help)   usage; exit 0 ;;
         *)           echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -102,6 +107,10 @@ case "$BOARD" in
     *) echo "Unknown board: ${BOARD} (rpi4 or rpi3)" >&2; exit 2 ;;
 esac
 case "$TEST_TAG" in *[!a-z0-9]*) echo "Bad --test-tag: ${TEST_TAG} (use [a-z0-9]+)" >&2; exit 2 ;; esac
+if [ "$KMS" -eq 1 ] && [ -z "$TEST_TAG" ]; then
+    echo "--kms needs --test-tag" >&2
+    exit 2
+fi
 # A test tag goes in front of the defconfig suffix: 6.12.61-v7l becomes 6.12.61-t1-v7l.
 [ -z "$TEST_TAG" ] || KERNEL_RELEASE="${KERNEL_RELEASE%-v7*}-${TEST_TAG}-v7${KERNEL_RELEASE##*-v7}"
 OUT_DIR="${OUT_DIR:-${WORK_DIR}/out}"
@@ -168,6 +177,9 @@ if [ -n "$TEST_TAG" ]; then
     lv=$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"$/\1/p' "${KERNEL_DIR}/.config")
     "${KERNEL_DIR}/scripts/config" --file "${KERNEL_DIR}/.config" --set-str LOCALVERSION "-${TEST_TAG}${lv}"
 fi
+if [ "$KMS" -eq 1 ]; then
+    "${KERNEL_DIR}/scripts/config" --file "${KERNEL_DIR}/.config" --module DRM_VC4
+fi
 "${KMAKE[@]}" olddefconfig
 # olddefconfig drops or changes a symbol whose dependencies are missing, silently. Every
 # fragment line must survive as written.
@@ -181,6 +193,9 @@ while IFS= read -r line; do
             fi ;;
         "# CONFIG_"*" is not set")
             sym="${line#\# }"; sym="${sym%% *}"
+            if [ "$KMS" -eq 1 ] && [ "$sym" = CONFIG_DRM_VC4 ]; then
+                continue
+            fi
             if grep -qE "^${sym}=" "${KERNEL_DIR}/.config"; then
                 echo "ERROR: .config sets ${sym}, the fragment unsets it"
                 bad=1
@@ -188,7 +203,7 @@ while IFS= read -r line; do
     esac
 done < "$FRAGMENT"
 [ "$bad" -eq 0 ] || exit 1
-if grep -qE '^CONFIG_DRM_VC4=[ym]' "${KERNEL_DIR}/.config"; then
+if [ "$KMS" -eq 0 ] && grep -qE '^CONFIG_DRM_VC4=[ym]' "${KERNEL_DIR}/.config"; then
     echo "ERROR: CONFIG_DRM_VC4 is set: KMS would take the display the firmware framebuffer needs"
     exit 1
 fi
