@@ -165,6 +165,16 @@ int main(void)
     check(np == 100 && ng == 200, "F 100 playlists hide the 100 games they list: 100 p + 200 g shown");
     check(strstr(got, "g001|") == NULL && strstr(got, "g003|") != NULL, "F g001 (listed) is hidden, g003 (not listed) is shown");
 
+    /* H: a multi-file disc image one folder down (Dreamcast: Name/Name.gdi + trackNN.bin/raw) is one game titled by the folder */
+    reset();
+    mkd("CrazyTaxi");
+    put("CrazyTaxi", "Crazy Taxi (US).gdi", "3\n");
+    put("CrazyTaxi", "track01.bin", "x");
+    put("CrazyTaxi", "track02.raw", "x");
+    put("CrazyTaxi", "track03.bin", "x");
+    put("", "Crazy Taxi (US).zip", "x");
+    expect("cdi,gdi,chd,cue", "CrazyTaxi", "H a disc folder is one game titled by the folder; its track files and a zip are not listed");
+
     /* G: the shared folder (games, systems, cores) beside the user's own */
     {
         char r2[160], cmd[900], buf[4096];
