@@ -182,7 +182,8 @@ screen_record() {
 # version_apply <id> <program>: the tile's own Windows version (<id>.winver, a Wine name such as win98, written by the
 # Control Panel's Game settings page) as an AppDefaults key named by the program's full path (path_key; C: for
 # drive_c), set at each start. No file, or a name outside the list, is the common version: the key this tile set
-# last time (recorded in VERKEYS/<id>) is removed. The file is the wine account's own and read as data only.
+# last time (recorded in VERKEYS/<id>) is removed. Each change waits for the wineserver to exit (it saves the registry then; the next
+# session start kills it). The file is the wine account's own and read as data only.
 version_apply() {
     id=$1
     prog=$2
@@ -205,10 +206,12 @@ version_apply() {
     fi
     if [ -n "$old" ] && [ "$old" != "$key" ]; then
         WINEDEBUG=-all wine reg delete "HKCU\\Software\\Wine\\AppDefaults\\$old" /v Version /f >> "$LOG" 2>&1
+        wineserver -w
         rm -f "$rec"
     fi
     if [ -n "$key" ]; then
         WINEDEBUG=-all wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$key" /v Version /d "$want" /f >> "$LOG" 2>&1
+        wineserver -w
         mkdir -p "$VERKEYS" && echo "$key" > "$rec"
     fi
 }
