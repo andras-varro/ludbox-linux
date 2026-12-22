@@ -3,8 +3,9 @@
  *
  *   winwatch [<id>.pad]
  *
- * 1. Ends the session on a 2 s hold of the top-left touch corner, of both mouse buttons, or of
- *    a pad's Select+Start. "Ends" is what Ctrl+Alt+Backspace does: Xorg is stopped, which winsession notices
+ * 1. Ends the session on a 2 s hold of the top-left touch corner or of both mouse buttons. A 2 s hold of a
+ *    grabbed pad's Select+Start opens the Ctrl+Alt+Del screen instead (arca_cad: Esc returns, a second hold
+ *    restarts the unit); the pads are let go while it is up. "Ends" is what Ctrl+Alt+Backspace does: Xorg is stopped, which winsession notices
  *    (it stops Wine) and win.sh then returns to the launcher. The unit is never rebooted.
  * 2. Unless the .pad file says pad_mouse=0, turns a game pad into a virtual mouse and keyboard (uinput):
  *    right stick pointer, triggers and sticks and buttons as keys, per the file (winwatch_core.h). The pad is
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include "winwatch_core.h"
+#include "arca_cad/cad_pad.h"
 
 #define MAXDEV 24
 #define PTR_TICK_MS 10
@@ -58,6 +60,9 @@ static WwCfg cfg;
 static int uk = -1, um = -1;         /* uinput keyboard, mouse */
 static unsigned char refc[KEY_MAX + 1];
 static WwHold hold;
+static CadPad padhold;                /* Select+Start: handed to the Ctrl+Alt+Del screen, not ended here */
+static bool cad_wait;                 /* the screen was opened: the pads are let go until it is closed */
+static uint32_t cad_t0;
 static WwPtr ptr;
 static uint32_t kill_at;
 static bool kill_pending;
@@ -213,7 +218,7 @@ static void dev_open(const char *name)
         for (unsigned k = 0; k < sizeof axes / sizeof axes[0]; k++)
             if (TEST(abs_, axes[k]))
                 absrange(d, axes[k]);
-        if (cfg.pad_mouse)
+        if (cfg.pad_mouse && !cad_wait)
             ioctl(d->fd, EVIOCGRAB, 1);
     }
 }
@@ -387,8 +392,6 @@ static bool exit_cond(void)
             continue;
         if (d->mouse && d->bl && d->br)
             any = true;
-        if (d->pad && d->sel && d->start)
-            any = true;
         if (d->touch && d->touching) {
             int cx = d->hi[ABS_MT_POSITION_X] ? ABS_MT_POSITION_X : ABS_X;
             int cy = cx == ABS_X ? ABS_Y : ABS_MT_POSITION_Y, w, h;
@@ -398,6 +401,55 @@ static bool exit_cond(void)
         }
     }
     return any;
+}
+
+/* The pad gesture, held right now on a pad winwatch has grabbed (an ungrabbed pad is arca_padcad's). */
+static bool pad_chord(void)
+{
+    for (int i = 0; i < MAXDEV; i++)
+        if (devs[i].fd > 0 && devs[i].pad && devs[i].sel && devs[i].start)
+            return cfg.pad_mouse;
+    return false;
+}
+
+static void cad_pids(bool *alive)
+{
+    FILE *f = fopen("/var/run/arca_cad.pid", "r");
+    int pid = 0;
+    *alive = f && fscanf(f, "%d", &pid) == 1 && pid > 0 && kill(pid, 0) == 0;
+    if (f)
+        fclose(f);
+}
+
+/* Hold fired: let the pads go (the screen grabs them for its B, A and second hold), start it, and watch for it ending. */
+static void open_cad(uint32_t now)
+{
+    for (int i = 0; i < MAXDEV; i++)
+        if (devs[i].fd > 0 && devs[i].pad)
+            ioctl(devs[i].fd, EVIOCGRAB, 0);
+    cad_wait = true;
+    cad_t0 = now;
+    if (fork() == 0) {
+        setsid();
+        execl("/usr/sbin/arca-ctrlaltdel", "arca-ctrlaltdel", (char *)NULL);
+        _exit(127);
+    }
+}
+
+/* The screen is gone: take the pads again, with the buttons as they are now. */
+static void close_cad(void)
+{
+    cad_wait = false;
+    for (int i = 0; i < MAXDEV; i++)
+        if (devs[i].fd > 0 && devs[i].pad) {
+            unsigned long b[(KEY_MAX + 8 * sizeof(long)) / (8 * sizeof(long))];
+            memset(b, 0, sizeof b);
+            ioctl(devs[i].fd, EVIOCGRAB, 1);
+            ioctl(devs[i].fd, EVIOCGKEY(sizeof b), b);
+            devs[i].sel = b[BTN_SELECT / (8 * sizeof(long))] >> (BTN_SELECT % (8 * sizeof(long))) & 1;
+            devs[i].start = b[BTN_START / (8 * sizeof(long))] >> (BTN_START % (8 * sizeof(long))) & 1;
+        }
+    cadpad_init(&padhold, true);
 }
 
 static bool ptr_wanted(int *nx, int *ny)
@@ -437,12 +489,17 @@ int main(int argc, char **argv)
     int in = inotify_init1(IN_NONBLOCK);
     if (in >= 0)
         inotify_add_watch(in, "/dev/input", IN_CREATE | IN_DELETE);
+    cadpad_init(&padhold, false);
     scan_dir();
 
     uint32_t last_ptr = now_ms();
     for (;;) {
         uint32_t now = now_ms();
         int nx, ny, timeout = ww_hold_timeout(&hold, now);
+        int pt = cadpad_timeout(&padhold, now);
+        timeout = timeout < 0 || (pt >= 0 && pt < timeout) ? (pt >= 0 ? pt : timeout) : timeout;
+        if (cad_wait)
+            timeout = timeout < 0 || timeout > 500 ? 500 : timeout;
         bool moving = ptr_wanted(&nx, &ny);
         if (moving) {
             int t = (int)(PTR_TICK_MS - (uint32_t)(now - last_ptr));
@@ -500,6 +557,14 @@ int main(int argc, char **argv)
                 handle(map[k], &ev[j]);
         }
         now = now_ms();
+        if (cad_wait) {
+            bool up;
+            cad_pids(&up);
+            if (!up && (uint32_t)(now - cad_t0) >= 3000)
+                close_cad();
+        } else if (cadpad_update(&padhold, pad_chord(), now)) {
+            open_cad(now);
+        }
         if (ww_hold_update(&hold, exit_cond(), now))
             end_session(now);
         if (kill_pending && (int32_t)(now - kill_at) >= 0) {

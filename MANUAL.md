@@ -77,7 +77,7 @@ The home screen: a paged grid of app tiles sorted by name. Apps hidden on the Co
 | REBOOT | Restarts the unit | |
 | CANCEL | Closes the dialog (preselected) | |
 
-**Ctrl+Alt+Del.** On a unit with a keyboard, the chord opens a blue screen over whatever is running, which stops while it is open, with the unit's CPU, memory and temperature of the last two minutes. **Esc** goes back to the app exactly where it was; **Enter** closes the running app (or the Windows session) and brings back the home screen; pressing **Ctrl+Alt+Del** again restarts the unit. Let go of the keys after the first chord: a held chord is ignored for the first 2 s. A unit on a card from before this screen existed (an RW20 that was not re-flashed) restarts at once instead.
+**Ctrl+Alt+Del.** On a unit with a keyboard, the chord opens a blue screen over whatever is running, which stops while it is open, with the unit's CPU, memory and temperature of the last two minutes. **Esc** goes back to the app exactly where it was; **Enter** closes the running app (or the Windows session) and brings back the home screen; pressing **Ctrl+Alt+Del** again restarts the unit. On a game pad, hold **Select and Start** for 2 s (the Esc and Enter of that screen are **B** and **A**; holding Select and Start for 2 s again restarts the unit). Let go of the keys after the first chord: a held chord is ignored for the first 2 s. In Retro the pause menu opens when Select+Start is pressed, and the blue screen follows if you keep holding; Esc brings the menu back. A unit on a card from before this screen existed (an RW20 that was not re-flashed) restarts at once instead.
 
 ## Profiles and the lock screen
 

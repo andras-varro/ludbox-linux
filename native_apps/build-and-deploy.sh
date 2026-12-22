@@ -479,10 +479,12 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_r
 
 # wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
 # arca_cad: the Ctrl+Alt+Del screen (root, started detached by /usr/sbin/arca-ctrlaltdel); not a launcher tile, so no manifest.
-$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_cad arca_cad/arca_cad.c arca_cad/cad_keys.c arca_cad/cad_proc.c sysmon/mon_stats.c sysmon/mon_ring.c common/fb_attach.c common/omap_plane.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_cad -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_cad arca_cad/arca_cad.c arca_cad/cad_keys.c arca_cad/cad_pad.c arca_cad/cad_proc.c sysmon/mon_stats.c sysmon/mon_ring.c common/fb_attach.c common/omap_plane.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_cad -lm "${AUDIO_LIBS[@]}"
+# arca_padcad: the pad Ctrl+Alt+Del listener (root, started at boot by /etc/init.d/arca-padcad). It opens no screen and grabs nothing.
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_cad arca_cad/arca_padcad.c arca_cad/cad_pad.c common/input_scan.c -o build/arca_padcad
 
 step " +" "winwatch"
-$CC "${WARN[@]}" -O2 -Iwinwatch winwatch/winwatch.c winwatch/winwatch_core.c -o build/winwatch
+$CC "${WARN[@]}" -O2 -I. -Iwinwatch winwatch/winwatch.c winwatch/winwatch_core.c arca_cad/cad_pad.c -o build/winwatch
 
 step " +" "wincue"
 $CC "${WARN[@]}" -O2 ../windows_apps/wincue.c -o build/wincue
@@ -532,7 +534,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 # happens to carry the source file's mode.  A third copy for the md5 check would
 # have recreated exactly that bug, and a fourth for
 # --bundle would recreate it again.
-GAMES_BINARIES=(arca_cad snake tetris pong brick_breaker coffee_run samegame frogger platformer
+GAMES_BINARIES=(arca_cad arca_padcad snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
                 wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue arca_profiles)
@@ -762,6 +764,8 @@ ok "Launcher stopped"
 # exit before the upload; it is started again after the launcher restart.
 info "Stopping arcamond (Monitor history daemon)..."
 ssh "$DEVICE" '_p=$(cat /var/run/arcamond.pid 2>/dev/null); if [ -x /etc/init.d/arcamond ]; then /etc/init.d/arcamond stop; fi; for _i in 1 2 3 4 5; do [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || break; sleep 1; done' || warn "arcamond stop reported a failure"
+info "Stopping arca-padcad (pad Ctrl+Alt+Del listener)..."
+ssh "$DEVICE" '_p=$(cat /var/run/arca_padcad.pid 2>/dev/null); if [ -x /etc/init.d/arca-padcad ]; then /etc/init.d/arca-padcad stop; fi; for _i in 1 2 3 4 5; do [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null || break; sleep 1; done' || warn "arca-padcad stop reported a failure"
 
 # Ensure target directory exists
 info "Ensuring target directories exist..."
@@ -1061,6 +1065,7 @@ if ssh "$DEVICE" '[ -f /etc/init.d/arca-app ]' 2>/dev/null; then
     # arca-app stop leaves arcamond running, so it is stopped before the upload (above);
     # start it again here, after the launcher.
     ssh "$DEVICE" 'if [ -x /etc/init.d/arcamond ]; then /etc/init.d/arcamond start; fi' 2>&1 | grep -v '^$' || true
+    ssh "$DEVICE" 'if [ -x /etc/init.d/arca-padcad ]; then /etc/init.d/arca-padcad start; fi' 2>&1 | grep -v '^$' || true
 else
     echo ""
     echo "  To start app launcher:"

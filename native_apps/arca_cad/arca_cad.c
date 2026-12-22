@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include "arca_priv/arca_priv_verbs.h"
 #include "cad_keys.h"
+#include "cad_pad.h"
 #include "cad_proc.h"
 #include "common/arca_user.h"
 #include "common/fb_attach.h"
@@ -49,6 +50,7 @@ static void on_fatal(int s)
 }
 
 static void sleep_ms(int ms) { struct timespec t = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&t, NULL); }
+static uint32_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000u + (uint32_t)t.tv_nsec / 1000000u); }
 
 static void signal_all(const int *pids, int n, int sig) { for (int i = 0; i < n; i++) kill(pids[i], sig); }
 
@@ -76,7 +78,8 @@ static void draw_screen(FbAttach *a, const char *app, const char *enter_text, co
     fb_draw_text(fb, x, y, "Esc            return to it, unchanged", WHITE, sc); y += lh;
     snprintf(line, sizeof line, "Enter          %s", enter_text);
     fb_draw_text(fb, x, y, line, WHITE, sc); y += lh;
-    fb_draw_text(fb, x, y, "Ctrl+Alt+Del   restart the unit", WHITE, sc); y += lh * 2;
+    fb_draw_text(fb, x, y, "Ctrl+Alt+Del   restart the unit", WHITE, sc); y += lh;
+    fb_draw_text(fb, x, y, "Pad: B Esc, A Enter, Select+Start 2 s restart", GREY, sc); y += lh * 2;
     for (int i = 0; i < stats_n; i++) { fb_draw_text(fb, x, y, stats_in + (size_t)i * stats_len, WHITE, sc); y += lh; }
     fb_attach_present(a);
 }
@@ -119,6 +122,8 @@ static void wait_keys_up(Inputs *in, CadKeys *k)
     cad_keys_levels(k, ctrl, alt, del);
 }
 
+static int g_sel, g_start;   /* pad Select / Start held: the second Select+Start hold reboots */
+
 static CadAction handle_events(InputNode *n, CadKeys *k)
 {
     struct input_event ev[16];
@@ -130,6 +135,10 @@ static CadAction handle_events(InputNode *n, CadKeys *k)
             if (input_syn_drop_skip(&sd, &ev[i])) continue;
             int code = ev[i].code;
             if (n->kind == INPUT_KIND_PAD) code = input_pad_key(n->pad_layout, code);
+            if (ev[i].type == EV_KEY && ev[i].value != 2 && n->kind == INPUT_KIND_PAD) {
+                if (code == BTN_SELECT) g_sel = ev[i].value;
+                else if (code == BTN_START) g_start = ev[i].value;
+            }
             CadAction a = cad_keys_feed(k, ev[i].type, code, ev[i].value);
             if (a != CAD_NONE && act == CAD_NONE) act = a;
         }
@@ -276,13 +285,16 @@ int main(void)
     for (int i = 0; i < in.count; i++) handle_events(&in.n[i], &keys);   /* queued since phase 1: levels only */
 
     CadAction act = CAD_NONE;
+    CadPad padhold; cadpad_init(&padhold, true);   /* the hold that opened the screen may still be down */
+    for (int i = 0; i < in.count; i++) if (in.n[i].kind == INPUT_KIND_PAD) { level_of(in.n[i].fd, BTN_SELECT, &g_sel, 1); level_of(in.n[i].fd, BTN_START, &g_start, 1); }
     if (!have_fb && in.count == 0) { syslog(LOG_ERR, "no screen and no keyboard: resuming"); act = CAD_ESC; }
     unsigned long sig = input_node_sig();
     while (!g_quit && act != CAD_ESC && act != CAD_ENTER && act != CAD_REBOOT) {
         struct pollfd pfd[MAX_NODES + 1]; int pn = 0;
         for (int i = 0; i < in.count; i++) { pfd[pn].fd = in.n[i].fd; pfd[pn].events = POLLIN; pn++; }
         if (in.ts_fd >= 0) { pfd[pn].fd = in.ts_fd; pfd[pn].events = POLLIN; pn++; }
-        int r = poll(pfd, pn, 1000);
+        int tmo = cadpad_timeout(&padhold, now_ms());
+        int r = poll(pfd, pn, tmo >= 0 && tmo < 1000 ? tmo : 1000);
         if (r > 0) {
             for (int i = 0; i < in.count && act == CAD_NONE; i++)
                 if (pfd[i].revents & (POLLIN | POLLERR | POLLHUP)) {
@@ -291,6 +303,7 @@ int main(void)
                 }
             if (in.ts_fd >= 0 && (pfd[pn - 1].revents & POLLIN)) { char buf[512]; while (read(in.ts_fd, buf, sizeof buf) > 0) { } }
         }
+        if (cadpad_update(&padhold, g_sel && g_start, now_ms())) act = CAD_REBOOT;   /* a second Select+Start hold */
         unsigned long s2 = input_node_sig();
         if (s2 != sig) { sig = s2; int first = in.count; scan_inputs(&in, first, 1); }
     }

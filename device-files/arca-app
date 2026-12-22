@@ -72,6 +72,7 @@ app_pids() {
         # Not an app: the Monitor history daemon (/etc/init.d/arcamond) lives in /opt/games,
         # opens no framebuffer, and must survive a stop; its init script owns its lifetime.
         [ "$_exe" = /opt/games/arcamond ] && continue
+        [ "$_exe" = /opt/games/arca_padcad ] && continue   # the pad Ctrl+Alt+Del listener (/etc/init.d/arca-padcad), not an app
         for _d in $APP_DIRS; do
             case "$_exe" in
                 "$_d"/*) echo "${_p#/proc/}"; break ;;

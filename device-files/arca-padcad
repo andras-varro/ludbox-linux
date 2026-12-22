@@ -1,0 +1,51 @@
+#!/bin/sh
+# /etc/init.d/arca-padcad — boot start for the pad's Ctrl+Alt+Del listener.
+#
+# arca_padcad watches every game pad without grabbing it and runs /usr/sbin/arca-ctrlaltdel when Select and
+# Start have been held for 2 s.  It sleeps in poll() until a button changes or a device appears.  The binary is a
+# native_apps deploy (/opt/games/arca_padcad); on a unit without it this prints one line and does nothing.
+#
+# arca-app stop leaves it running (app_pids skips it), so native_apps/build-and-deploy.sh stops it itself before
+# the upload and calls "start" again after the launcher restart.
+
+DAEMON=/opt/games/arca_padcad
+PIDFILE=/var/run/arca_padcad.pid
+
+running() {
+    [ -f "$PIDFILE" ] || return 1
+    _pid=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$_pid" ] && [ "$(readlink "/proc/$_pid/exe" 2>/dev/null)" = "$DAEMON" ]
+}
+
+do_start() {
+    if [ ! -x "$DAEMON" ]; then
+        echo "arca-padcad: $DAEMON not installed (deploy native_apps)"
+        return 0
+    fi
+    if running; then
+        echo "arca-padcad: already running (pid $(cat "$PIDFILE"))"
+        return 0
+    fi
+    start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
+        --exec "$DAEMON"
+    echo "arca-padcad: started"
+}
+
+do_stop() {
+    if running; then
+        kill "$(cat "$PIDFILE")" 2>/dev/null
+    fi
+    rm -f "$PIDFILE"
+    echo "arca-padcad: stopped"
+}
+
+case "$1" in
+    start)   do_start ;;
+    stop)    do_stop ;;
+    restart) do_stop; sleep 1; do_start ;;
+    status)
+        if running; then echo "arca-padcad: running (pid $(cat "$PIDFILE"))"
+        else echo "arca-padcad: not running"; exit 1; fi ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac
+exit 0
