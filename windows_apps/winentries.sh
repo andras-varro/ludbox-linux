@@ -9,12 +9,15 @@
 # line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
 # are the unit's.
 #   winentries                          make the folder again
-#   winentries add <program> [<name>]   add a program (a Unix path in the chroot), then make the folder
+#   winentries add <program> [<name>]   add a program (a Unix path in the chroot), make the folder, and
+#                                       pick its Direct3D path (winnine auto)
 #   winentries new <list> [<discs>]     after an install: add the programs of drive C: that are not in
 #                                       <list> (winsession snapshot) when it put no shortcut, make the
-#                                       folder, and give each new tile the images listed in <discs>
+#                                       folder, give each new tile the images listed in <discs>, and pick
+#                                       the Direct3D path of each new tile's program
 #   winentries hide <path>              hold the Desktop shortcuts for a play session and print where
 #                                       <path> is meanwhile
+#   winentries target <.lnk>            print the Unix path of the program a shortcut starts
 #   winentries show                     put the held Desktop shortcuts back
 #   winentries folder-icon <file>       draw the Wine Cellar tile icon (the component build runs it as root)
 set -u
@@ -309,6 +312,39 @@ add() {
     printf 'exe\n%s\n%s\n' "$1" "$name" > "$ADDED/$(slug "$name")-$(printf '%s' "$1" | cksum | awk '{printf "%08x", $1}').run"
 }
 
+# lnk_target <.lnk>: the Unix path of the program a shortcut starts, from the link information's base path (an
+# ANSI string ending in a NUL, which Wine and Windows both write for a local program), when that file exists.
+# winepath resolves the short 8.3 names and the letter case that installers write.
+lnk_target() {
+    LC_ALL=C tr '\000' '\n' < "$1" | LC_ALL=C grep -aoE '[A-Za-z]:\\[^[:cntrl:]]*\.[eE][xX][eE]$' \
+        | while IFS= read -r w; do
+            u=$(WINEDEBUG=-all wine winepath -u "$w" 2> /dev/null)
+            if [ -f "$u" ]; then
+                echo "$u"
+                break
+            fi
+        done
+}
+
+# nine <program>: its Direct3D path (winnine auto: Gallium Nine for Direct3D 9).
+nine() {
+    winnine auto "$1" >&2 || echo "winentries: winnine auto failed for $1" >&2
+}
+
+# api <.run>: the Direct3D path of a new tile's program.
+api() {
+    { IFS= read -r rkind; IFS= read -r rpath; } < "$1"
+    prog=$rpath
+    if [ "$rkind" = lnk ]; then
+        prog=$(lnk_target "$rpath")
+    fi
+    if [ -z "$prog" ]; then
+        echo "winentries: no program found behind $rpath" >&2
+        return 0
+    fi
+    nine "$prog"
+}
+
 case ${1:-} in
 "")
     make_folder
@@ -318,7 +354,7 @@ add)
         echo "usage: winentries add <program> [<name>]" >&2
         exit 2
     fi
-    add "$2" "${3:-}" && make_folder
+    add "$2" "${3:-}" && make_folder && nine "$2"
     ;;
 new)
     if [ $# -lt 2 ] || [ ! -f "$2" ]; then
@@ -342,11 +378,12 @@ new)
         done
     fi
     make_folder
-    if [ -s "${3:-}" ]; then
-        find "$APPS/" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
+    find "$APPS/" -maxdepth 1 -name 'w-*.app' | sort | comm -13 "$tiles" - | while IFS= read -r app; do
+        if [ -s "${3:-}" ]; then
             cp "$3" "${app%.app}.cd"
-        done
-    fi
+        fi
+        api "${app%.app}.run"
+    done
     rm -f "$tiles"
     ;;
 hide)
@@ -356,6 +393,13 @@ hide)
     fi
     desk_hide
     held_path "$2"
+    ;;
+target)
+    if [ $# -ne 2 ]; then
+        echo "usage: winentries target <.lnk>" >&2
+        exit 2
+    fi
+    lnk_target "$2"
     ;;
 folder-icon)
     if [ $# -ne 2 ]; then
@@ -368,7 +412,7 @@ show)
     desk_show
     ;;
 *)
-    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | show | folder-icon <file>]" >&2
+    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | target <.lnk> | show | folder-icon <file>]" >&2
     exit 2
     ;;
 esac

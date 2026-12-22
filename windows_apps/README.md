@@ -33,7 +33,7 @@ Pi 4 only. The RW20 is out of scope (one Cortex-A8 core, 234 MB RAM) [inferred, 
 | `nine-current-mode.patch` | wine-nine-standalone 0.10: matches the current display mode without its refresh rate while Wine reports 0 or 1 Hz (see Findings). |
 | `nine-shm-defer.patch` | wine-nine-standalone 0.10, applied after the two patches above: a present shows the previous frame. A copy thread copies the current frame's dma-buf into one of two SysV MIT-SHM stages while the program renders on, and the next present puts that stage; the upload and the Present request stay synchronous. `D3D_SHM_DEFER=0` and `D3D_SHM_THREAD=0` turn parts off, `D3D_SHM_STATS=1` prints each frame's wait, copy, put and pace times, `D3D_FPS_LIMIT` (default 60, 0 off) paces the presents (see Findings). |
 | `nine-group-release.patch` | wine-nine-standalone 0.10, applied after the three patches above: when the adapter refuses a device, the bridge logs the refused present parameters as a warning and releases the present group through its own function instead of the group's vtable (see Findings). |
-| `winnine.sh` | `winnine on\|off\|status <program>.exe` in the chroot: runs one program's Direct3D 9 on Gallium Nine (the bridge linked into its folder as `d3d9.dll`, its `d3d9` load order `native,builtin`) or on Wine's own (Running a program). |
+| `winnine.sh` | `winnine on\|off\|status\|auto <program>.exe` in the chroot: runs one program's Direct3D 9 on Gallium Nine (the bridge linked into its folder as `d3d9.dll`, its `d3d9` load order `native,builtin`) or on Wine's own (Running a program). `auto` does `on` when the program, or a DLL in its folder or one level below, names `d3d9.dll`, and leaves a program with a `d3d9.dll`, `d3d8.dll` or `ddraw.dll` of its own alone; `winentries` runs it for each new tile's program (through the shortcut's base path) after an install or an add. |
 | `drirc` | `/etc/drirc` in the tree: Mesa's driver options for the `nine` driver, `vblank_mode`=0 (see Findings). |
 | `virtualgl-async-readback.patch` | Adds `VGL_READBACK=async` to VirtualGL's EGL back end: at a swap the program's thread hands the finished back buffer to a reader thread with its own EGL context, which reads it into the X image and sends it while the program renders the next frame into the other buffer; the next swap waits only for an unfinished read. Stereo, gamma, transport plugins, `VGL_SYNC` and front-buffer readbacks wait for the reader and take the stock path (see Findings). |
 | `wine-ddraw-popup-windows.patch` | Wine 9.0's ddraw, in exclusive mode while one of the program's own windows is in front of its DirectDraw window: draws each update of the primary into the program's visible top-level windows from the top down to that window instead of the screen DC, and skips the read-back from the screen (see Findings). |
@@ -155,7 +155,7 @@ An 8-bit DirectDraw program that runs with a black screen on V3D (Findings):
 /home/root/winlab/run.sh "wine reg add 'HKCU\Software\Wine\AppDefaults\<program>.exe\Direct3D' /v renderer /d gdi /f"
 ```
 
-A Direct3D 9 program on Gallium Nine, which runs Direct3D 9 natively on V3D (Findings); `winnine off` puts Wine's own back:
+A Direct3D 9 program on Gallium Nine, which runs Direct3D 9 natively on V3D (Findings). An install or an add through the Cellar does this itself (`winnine auto`). By hand, for a program put in another way (`winnine off` puts Wine's own back):
 
 ```sh
 /home/root/winlab/run.sh "winnine on '/root/.wine/drive_c/<directory>/<program>.exe'"
