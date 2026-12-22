@@ -1,0 +1,50 @@
+#!/bin/sh
+# arca-ctrlaltdel - what init runs on Ctrl+Alt+Del (the inittab's ::ctrlaltdel: line, every board).
+# The chord does one of three things, by state:
+#  - the Ctrl+Alt+Del screen (arca_cad) is up, its pid in PIDFILE (written by arca_cad itself): a chord
+#    at least 2 s after the screen came up reboots the unit. A chord sooner is key repeat (a held Del
+#    auto-repeats the chord) and is ignored.
+#  - the screen is not up but the binary is installed: it is started detached, so init is not blocked.
+#  - the binary is missing: during a Wine session the chord ends the session: Xorg is stopped (TERM, KILL
+#    after 3 s), which windows_apps/winsession.sh notices; it stops Wine, win.sh returns and the launcher is
+#    back. The session's Xorg is the only X server on a unit. With no Xorg running the chord reboots the unit.
+
+PIDFILE=/var/run/arca_cad.pid
+CAD=/opt/games/arca_cad
+
+if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+    mtime=$(stat -c %Y "$PIDFILE" 2>/dev/null || echo 0)
+    age=$(( $(date +%s) - mtime ))
+    if [ "$age" -ge 2 ]; then
+        logger -t arca-ctrlaltdel "Ctrl+Alt+Del: Ctrl+Alt+Del screen up, rebooting"
+        exec /sbin/reboot
+    fi
+    logger -t arca-ctrlaltdel "Ctrl+Alt+Del: ignored (key repeat, screen up ${age}s)"
+    exit 0
+fi
+
+if [ -x "$CAD" ]; then
+    logger -t arca-ctrlaltdel "Ctrl+Alt+Del: starting the Ctrl+Alt+Del screen"
+    "$CAD" </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+
+pids=$(pidof Xorg 2>/dev/null)
+if [ -z "$pids" ]; then
+    logger -t arca-ctrlaltdel "Ctrl+Alt+Del: no Wine session, rebooting"
+    exec /sbin/reboot
+fi
+
+logger -t arca-ctrlaltdel "Ctrl+Alt+Del: ending the Wine session (Xorg $pids)"
+# shellcheck disable=SC2086  # a list of pids
+kill -TERM $pids 2>/dev/null
+i=0
+while [ "$i" -lt 3 ]; do
+    sleep 1
+    pids=$(pidof Xorg 2>/dev/null)
+    [ -z "$pids" ] && exit 0
+    i=$((i + 1))
+done
+# shellcheck disable=SC2086
+kill -KILL $pids 2>/dev/null
+exit 0

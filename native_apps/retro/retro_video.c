@@ -24,16 +24,7 @@
 #include <arm_neon.h>
 #endif
 
-#define OMAP_IO(nr)      _IO('O', nr)
-#define OMAP_IOW(nr, t)  _IOW('O', nr, t)
-struct ofb_plane { uint32_t pos_x, pos_y; uint8_t enabled, channel_out, mirror, mem_idx;
-    uint32_t out_width, out_height; uint32_t reserved2[12]; };
-struct ofb_mem { uint32_t size; uint8_t type, reserved[3]; };
-#define OMAPFB_SETUP_PLANE  OMAP_IOW(52, struct ofb_plane)
-#define OMAPFB_QUERY_PLANE  OMAP_IOW(53, struct ofb_plane)
-#define OMAPFB_SETUP_MEM    OMAP_IOW(55, struct ofb_mem)
-#define OMAPFB_QUERY_MEM    OMAP_IOW(56, struct ofb_mem)
-#define OMAPFB_WAITFORVSYNC OMAP_IO(57)
+#include "omap_plane.h"
 #define PW 800
 #define PH 480
 
@@ -348,10 +339,9 @@ static void ov_present(void)
         /* An input woke the panel and the idle lock will take the screen: the overlay plane sits above fb0,
          * so it is switched off while the lock draws there and back on after.  A wake that locks nothing
          * leaves the plane alone. */
-        struct ofb_plane off = ov_live; off.enabled = 0;
-        if (fd1 >= 0) ioctl(fd1, OMAPFB_SETUP_PLANE, &off);
+        omap_plane_hide(fd1, &ov_live);
         fb_lock_check();
-        if (fd1 >= 0) ioctl(fd1, OMAPFB_SETUP_PLANE, &ov_live);
+        omap_plane_put(fd1, &ov_live);
     }
     if (!ov_ready) return;
     double t0 = now_s();

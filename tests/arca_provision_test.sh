@@ -848,7 +848,7 @@ PI_INITTAB="$(printf 'install\t0644\t/etc/inittab\trootfs/board/rpi4/overlay/etc
 PI_BRCMFMAC="$(printf 'install	0644	/etc/modprobe.d/brcmfmac.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/brcmfmac.conf')"
 PI_HCIUART="$(printf 'install	0644	/etc/modprobe.d/hci_uart.conf	rootfs/board/rpi4/overlay/etc/modprobe.d/hci_uart.conf')"
 PI_WINLAB="$(printf 'install	0755	/usr/sbin/arca-winlab	rootfs/board/rpi4/overlay/usr/sbin/arca-winlab')"
-PI_CAD="$(printf 'install	0755	/usr/sbin/arca-ctrlaltdel	rootfs/board/rpi4/overlay/usr/sbin/arca-ctrlaltdel')"
+PI_CAD="$(printf 'install	0755	/usr/sbin/arca-ctrlaltdel	rootfs/board/arca/overlay/usr/sbin/arca-ctrlaltdel')"
 J=$(arca_provision_board_groups rw20); JRC=$?
 assert_eq "0:" "$JRC:$J" "J1 rw20 has no board group"
 J=$(arca_provision_board_groups rpi4); JRC=$?

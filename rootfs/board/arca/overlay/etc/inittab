@@ -9,6 +9,7 @@
 ttyO1::respawn:/sbin/getty -L 115200 ttyO1 vt102
 
 # BusyBox halt, poweroff and reboot all run the shutdown entries below first.
-::ctrlaltdel:/sbin/reboot
+# Ctrl+Alt+Del: the Ctrl+Alt+Del screen, a second chord reboots, and a Wine session ends (arca-ctrlaltdel).
+::ctrlaltdel:/usr/sbin/arca-ctrlaltdel
 ::shutdown:/etc/init.d/rc 0
 ::restart:/sbin/init

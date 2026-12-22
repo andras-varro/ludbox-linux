@@ -459,7 +459,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Ijfvideo -Ijf_shared "${FFMPEG_CFLAGS[@]}" jf
 
 # retro: libretro frontend (retro/ sources).  Loads a core .so with dlopen, hence -ldl; the cores themselves are device data, not built here.
 step "37/40" "retro"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_unzip.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c retro/retro_hw.c common/gpu_cap.c common/cpu_hold.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl -lpthread
+$CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/retro_scale.c retro/retro_dir.c retro/retro_unzip.c retro/retro_audio.c retro/retro_input.c retro/retro_menu.c retro/retro_hw.c common/omap_plane.c common/gpu_cap.c common/cpu_hold.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro -lm "${AUDIO_LIBS[@]}" -ldl -lpthread
 
 # retro_picker: the launcher-side list of installed cores and their content; it execs /opt/games/retro.
 step "38/40" "retro_picker"
@@ -478,6 +478,9 @@ $CC "${WARN[@]}" -O2 -I. -Icommon -Iclock clock/clock.c clock/clock_core.c clock
 $CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_rescue arca_rescue/arca_rescue.c arca_rescue/rescue_core.c arca_priv/sha512crypt.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_rescue -lm "${AUDIO_LIBS[@]}"
 
 # wincue: a .bin/.cue data track as an ISO. One source with the Wine Cellar (windows_apps/wincue.c, built there for the chroot); Files runs it to open a .cue.
+# arca_cad: the Ctrl+Alt+Del screen (root, started detached by /usr/sbin/arca-ctrlaltdel); not a launcher tile, so no manifest.
+$CC "${WARN[@]}" -O2 -I. -Icommon -Iarca_cad arca_cad/arca_cad.c arca_cad/cad_keys.c arca_cad/cad_proc.c sysmon/mon_stats.c sysmon/mon_ring.c common/fb_attach.c common/omap_plane.c build/product.o "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/arca_cad -lm "${AUDIO_LIBS[@]}"
+
 step " +" "winwatch"
 $CC "${WARN[@]}" -O2 -Iwinwatch winwatch/winwatch.c winwatch/winwatch_core.c -o build/winwatch
 
@@ -529,7 +532,7 @@ echo "  Wrote $(find build/soundsets -maxdepth 1 -type f -name '*.sound' 2>/dev/
 # happens to carry the source file's mode.  A third copy for the md5 check would
 # have recreated exactly that bug, and a fourth for
 # --bundle would recreate it again.
-GAMES_BINARIES=(snake tetris pong brick_breaker coffee_run samegame frogger platformer
+GAMES_BINARIES=(arca_cad snake tetris pong brick_breaker coffee_run samegame frogger platformer
                 theremin audio_mix_test control_panel arcamond
                 touch_raw terminal file_manager arca_tap ludfin ludkino retro retro_picker frame clock
                 wifi_country arca_fetch arca_sigtool arca_tryboot wincue winwatch arca_btlst arca-audio-pcm arca_priv arca_rescue arca_profiles)

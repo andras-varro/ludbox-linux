@@ -119,7 +119,7 @@ EOF
 
 # inittab
 for want in '::sysinit:/etc/init.d/rcS' '::wait:/etc/init.d/rc 5' '::shutdown:/etc/init.d/rc 0' \
-            '::restart:/sbin/init' '::ctrlaltdel:/sbin/reboot' \
+            '::restart:/sbin/init' '::ctrlaltdel:/usr/sbin/arca-ctrlaltdel' \
             'ttyO1::respawn:/sbin/getty -L 115200 ttyO1 vt102'; do
     member etc/inittab | grep -qxF -- "$want"
     check "inittab has: $want" $?
