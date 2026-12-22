@@ -54,6 +54,7 @@ A full build was not run by this repo's gate; the patch set applying in order to
 - **Installing on a unit:** the supported route is `arca-update` with a kernel part (`release.sh --update-kernel-rw20 <out dir>`): one-shot
   trial boot, then Keep or an automatic revert ([`uboot/BUILD.md`](../uboot/BUILD.md#trial-boot-kernel-update-protocol-u-boot-half)).
   The initramfs starts no watchdog feeder when the cmdline has `arca_boot=trial` (`uboot/BUILD.md`, who ends a hung trial).
+  Hand-installed on a unit (measured 2026-12-22): modules to `/lib/modules/7.3.4-arca<N>` (`depmod -b` on the host, the unit has none), the `uImage` as `uImage-new`, `cmp`, renamed to `uImage-trial`, reboot; after a clean boot `uImage-system` becomes `uImage-fallback` and `uImage-tried` becomes `uImage-system`.
   By hand (costs: [`lib/CLAUDE.md`](../lib/CLAUDE.md)): stage the
   image on p1 under a **new** name; a kernel that loads and hangs does not fall back, so with `uEnv.txt` `kernel=`
   recovery is a card reader. The serial-prompt route is one-shot and undone by a power cycle. `build-image.sh` itself

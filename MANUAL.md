@@ -608,7 +608,7 @@ A two-pane file manager. Actions work on the marked rows (or the row under the c
 
 ![Files, two panes](docs/manual/files-main.png)
 
-Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted USB stick (FAT32 only; others show "not supported"), and SYSTEM (`/`) in EXPERT mode only.
+Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted USB stick (FAT32, exFAT or ext2/3/4; others show "not supported"), and SYSTEM (`/`) in EXPERT mode only.
 
 ![Files folders](docs/manual/files-folders.png)
 

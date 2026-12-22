@@ -82,20 +82,16 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). Not yet run: (1) a pad press reaching a restored bottle's game (the title went to demo play, which the attract timer could also cause); (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
 
-### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, config done 2026-12-17
+### F179. RW20 kernel: ISO 9660 and UDF, so Files mounts disc images — open, on a unit 2026-12-22, Files check left
 
-`kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (with Joliet and zisofs) and `CONFIG_UDF_FS` as modules (`udf` needs `crc-itu-t`). Measured
-on the RW20: the three modules, built for its running `7.3.4-arca4` and copied in by hand, load, `/proc/filesystems` lists both, and a
-small ISO mounts loop read-only; a UDF mount and the Files app's own offer (`native_apps/file_manager/file_manager.c`, the
-`/proc/filesystems` check) were not run. `kernel/ARCA_KERNEL_N` reads 1 while that unit runs `arca4`, so a plain rebuild's modules
-would not load there. The Pi kernel config (`kernel/rpi4/arca.config`) names neither option; `bcm2711_defconfig` was not checked [unverified].
-**Done when** the next RW20 image carries both modules and Files mounts an ISO and a UDF image on a unit.
+`kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (with Joliet and zisofs) and `CONFIG_UDF_FS` as modules. Measured on an RW20 running `7.3.4-arca5` (installed as a one-shot trial, kept): `isofs` and `udf` load, an ISO with Joliet and Rock Ridge mounts loop read-only and its file reads, an empty UDF image mounts. **Not measured:** a UDF image with files, and the Files app's own offer and mount (`native_apps/file_manager/file_manager.c` offers images when `/lib/modules/<release>/kernel/fs/isofs` exists). The Pi kernel config (`kernel/rpi4/arca.config`) names neither option; `bcm2711_defconfig` was not checked [unverified].
+**Done when** Files mounts an ISO and a UDF image with files on an RW20 unit and on a Pi.
 
 ### F182. USB storage: mount ext and exFAT sticks, not only FAT — open, operator request 2026-12-16
 
 `device-files/arca-storage` mounts vfat only (`mount -t vfat`, line 155). `probe_fstype` already recognises exfat, ntfs and ext (0xEF53 at byte 1080) and reports them UNSUPPORTED, so Files never offers such a stick. ext4 is built into both kernels (`CONFIG_EXT4_FS=y` in `kernel/config-7.3.4` and `kernel/rpi4/arca.config`), so ext needs only the mount path and eject's sync; the script's header gives no reason ext was left out. exFAT is unset in `kernel/config-7.3.4` (`CONFIG_EXFAT_FS`), so the RW20 needs that option; the Pi kernel config was not checked [unverified]. exFAT is the default format for sticks over 32 GB. NTFS is out of scope unless asked. Operator view: a Linux device that cannot read an ext stick is a faux pas.
-**State 2026-12-17:** `arca-storage` mounts ext4 and exFAT (`mount_spec`), `tests/arca_storage_test.sh` covers it, `CONFIG_EXFAT_FS=m` is in `kernel/config-7.3.4`. Measured: both mount, list, copy and eject through the script on a Pi 400 with real media; on an RW20 only loop images (exfat.ko copied by hand). **Left:** a real stick on an RW20 after the next image, and Files driven on both.
-**Done when** an ext4 stick and an exFAT stick each mount on an RW20 and a Pi, Files lists and copies from them, eject unmounts cleanly, and `arca-storage`'s header comment and its host test are updated.
+**State 2026-12-22:** `arca-storage` mounts ext4 and exFAT (`mount_spec`), `tests/arca_storage_test.sh` covers it, `CONFIG_EXFAT_FS=m` is in `kernel/config-7.3.4`. Measured: both mount, list, copy and eject through the script on a Pi 400 with real media, and on an RW20 (`7.3.4-arca5`) with a real 8 GB stick formatted ext4 and then exFAT (written, ejected, remounted, read back). **Left:** Files driven on both boards (listing, copy, eject from its UI).
+**Done when** Files lists and copies from them, eject unmounts cleanly, and `arca-storage`'s header comment and its host test are updated.
 
 ### F195. ScummVM: per-profile game shortcuts — implemented, device checks left
 
