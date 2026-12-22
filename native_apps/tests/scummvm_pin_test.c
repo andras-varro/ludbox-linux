@@ -1,0 +1,111 @@
+/* Host test for common/scummvm_pin.h and the pinned-ScummVM rule of app_manifest_target_gone_ini.
+ *   cd native_apps && gcc -Wall -Wextra -I common -o /tmp/scummvm_pin_test tests/scummvm_pin_test.c && /tmp/scummvm_pin_test
+ *
+ *   A  names: the stem is stable per target, differs between targets; unsafe target names are refused
+ *   B  write: wrapper (executable, execs scummvm with the target), icon, manifest (shortcut, target=scummvm:<t>, args=none)
+ *   C  icon: given pixels become a P6 file; none given copies the fallback; neither is a refusal that leaves nothing behind
+ *   D  exists/remove: the pin's existence is the state; remove deletes the three files and nothing else
+ *   E  target gone: a pin whose target is not a [section] of the ini is gone; present is not; a plain shortcut keeps the file rule
+ *   N  negative controls: a title with a newline, a missing ini, a prefix match ("[foo]" is not "[foobar]")
+ */
+#include "app_manifest.h"
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef PIN_STUB   /* the failing first run: the pin calls do nothing */
+#define scummvm_pin_target_ok(t) ((void)(t), false)
+#define scummvm_pin_write(d, t, n, s, r, w, h, f) ((void)(d), (void)(t), (void)(n), (void)(s), (void)(r), (void)(w), (void)(h), (void)(f), -1)
+#define scummvm_pin_exists(d, t) ((void)(d), (void)(t), false)
+#define scummvm_pin_remove(d, t) ((void)(d), (void)(t), -1)
+#define APP_GONE(m, ini) false
+#else
+#define APP_GONE(m, ini) app_manifest_target_gone_ini((m), (ini))
+#endif
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
+
+static char *slurp(const char *p) {
+    static char buf[4096];
+    FILE *f = fopen(p, "rb");
+    size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+    if (f) fclose(f);
+    buf[n] = '\0';
+    return f ? buf : NULL;
+}
+
+int main(void) {
+    char dir[] = "/tmp/pintestXXXXXX";
+    if (!mkdtemp(dir)) { printf("mkdtemp failed\n"); return 2; }
+    char p[600], ini[600], fb[600];
+
+    /* A */
+    char s1[48], s2[48], s3[48];
+    scummvm_pin_stem(s1, sizeof s1, "monkey");
+    scummvm_pin_stem(s2, sizeof s2, "monkey");
+    scummvm_pin_stem(s3, sizeof s3, "monkey2");
+    CHECK(strcmp(s1, s2) == 0 && strcmp(s1, s3) != 0 && strncmp(s1, "sc-scummvm-", 11) == 0);
+    CHECK(scummvm_pin_target_ok("sky-cd.1") && !scummvm_pin_target_ok("a b") && !scummvm_pin_target_ok("a'b") && !scummvm_pin_target_ok(""));
+
+    /* B + C: pixels */
+    unsigned char px[4 * 4 * 3];
+    memset(px, 200, sizeof px);
+    CHECK(scummvm_pin_write(dir, "monkey", "Monkey Island", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
+    scummvm_pin__path(p, sizeof p, dir, "monkey", "sh");
+    CHECK(slurp(p) && strcmp(slurp(p), "#!/bin/sh\nexec '/opt/games/scummvm' 'monkey'\n") == 0);
+    struct stat st;
+    CHECK(stat(p, &st) == 0 && (st.st_mode & 0100));
+    scummvm_pin__path(p, sizeof p, dir, "monkey", "ppm");
+    CHECK(slurp(p) && strncmp(slurp(p), "P6\n4 4\n255\n", 11) == 0);
+    scummvm_pin__path(p, sizeof p, dir, "monkey", "app");
+    AppManifest m;
+    CHECK(app_manifest__load(p, &m, true) == 0 || app_manifest_load(p, &m) == 0);
+    CHECK(strcmp(m.name, "Monkey Island") == 0 && m.shortcut && m.args == ARG_NONE);
+    CHECK(strcmp(m.target, "scummvm:monkey") == 0 && strstr(m.exec_path, ".sh") && strstr(m.icon_path, ".ppm"));
+
+    /* D */
+    CHECK(scummvm_pin_exists(dir, "monkey") && !scummvm_pin_exists(dir, "monkey2"));
+    CHECK(scummvm_pin_write(dir, "other", "Other", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
+    CHECK(scummvm_pin_remove(dir, "monkey") == 0 && !scummvm_pin_exists(dir, "monkey"));
+    scummvm_pin__path(p, sizeof p, dir, "monkey", "sh"); CHECK(access(p, F_OK) != 0);
+    scummvm_pin__path(p, sizeof p, dir, "monkey", "ppm"); CHECK(access(p, F_OK) != 0);
+    CHECK(scummvm_pin_exists(dir, "other"));
+    CHECK(scummvm_pin_remove(dir, "never-pinned") == 0);
+
+    /* C: fallback copy, and refusals */
+    snprintf(fb, sizeof fb, "%s/fallback.ppm", dir);
+    FILE *f = fopen(fb, "wb"); fputs("P6\n1 1\n255\nabc", f); fclose(f);
+    CHECK(scummvm_pin_write(dir, "noicon", "No Icon", "/opt/games/scummvm", NULL, 0, 0, fb) == 0);
+    scummvm_pin__path(p, sizeof p, dir, "noicon", "ppm");
+    CHECK(slurp(p) && strcmp(slurp(p), "P6\n1 1\n255\nabc") == 0);
+    CHECK(scummvm_pin_write(dir, "bad", "Bad", "/opt/games/scummvm", NULL, 0, 0, NULL) != 0 && !scummvm_pin_exists(dir, "bad"));
+    scummvm_pin__path(p, sizeof p, dir, "bad", "sh"); CHECK(access(p, F_OK) != 0);
+    CHECK(scummvm_pin_write(dir, "nl", "two\nlines", "/opt/games/scummvm", px, 4, 4, NULL) != 0 && !scummvm_pin_exists(dir, "nl"));
+
+    /* E */
+    snprintf(ini, sizeof ini, "%s/scummvm.ini", dir);
+    f = fopen(ini, "w"); fputs("[scummvm]\nx=1\n\n[foobar]\npath=/x\r\n[sky]\r\n", f); fclose(f);
+    memset(&m, 0, sizeof m);
+    m.shortcut = true;
+    snprintf(m.target, sizeof m.target, "scummvm:foobar");
+    CHECK(!APP_GONE(&m, ini));
+    snprintf(m.target, sizeof m.target, "scummvm:sky");
+    CHECK(!APP_GONE(&m, ini));
+    snprintf(m.target, sizeof m.target, "scummvm:foo");
+    CHECK(APP_GONE(&m, ini));
+    snprintf(m.target, sizeof m.target, "scummvm:foobar");
+    CHECK(APP_GONE(&m, "/nonexistent/scummvm.ini"));
+    snprintf(m.target, sizeof m.target, "/nonexistent/rom");
+    CHECK(APP_GONE(&m, ini));
+    snprintf(m.target, sizeof m.target, "%.250s", ini);
+    CHECK(!APP_GONE(&m, ini));
+    m.shortcut = false;
+    snprintf(m.target, sizeof m.target, "scummvm:foo");
+    CHECK(!APP_GONE(&m, ini));
+
+    char cmd[700];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    if (system(cmd) != 0) printf("cleanup failed\n");
+    printf(fails ? "scummvm_pin_test: %d FAIL\n" : "scummvm_pin_test: PASS\n", fails);
+    return fails ? 1 : 0;
+}

@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "arca_user.h"
+#include "scummvm_pin.h"
 
 typedef enum { ARG_NONE = 0, ARG_FB = 1, ARG_TOUCH = 2, ARG_FB_TOUCH = 3 } ArgMode;
 
@@ -51,11 +53,17 @@ static inline ArgMode parse_args(const char *s) {
     return m ? m : ARG_FB_TOUCH;
 }
 
-/* The file a tile starts is gone.  The one place to teach about a tile that names its target some other way (a pinned
- * ScummVM game, which names it in exec=, not target=): return true for it here. */
-static inline bool app_manifest_target_gone(const AppManifest *m) {
+/* The file a tile starts is gone.  A pinned ScummVM game names `scummvm:<target>` (scummvm_pin.h): gone when that
+ * target is no longer a section of the scummvm.ini at `ini` (the test seam; the next function passes the account's). */
+static inline bool app_manifest_target_gone_ini(const AppManifest *m, const char *ini) {
     struct stat st;
-    return m->shortcut && m->target[0] && stat(m->target, &st) != 0;
+    if (!m->shortcut || !m->target[0]) return false;
+    const char *pin = scummvm_pin_target_of(m->target);
+    if (pin) return !scummvm_pin_target_in_ini(ini, pin);
+    return stat(m->target, &st) != 0;
+}
+static inline bool app_manifest_target_gone(const AppManifest *m) {
+    return app_manifest_target_gone_ini(m, arca_config_path("scummvm.ini"));
 }
 
 /* Can the program start?  The exec is a runnable file and its target (above) still exists. */

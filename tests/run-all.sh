@@ -244,6 +244,7 @@ CTEST_ROWS=(
     "tile_start_test|-I common|"
     "tile_table_test|-I common|"
     "shortcut_test|-I common|"
+    "scummvm_pin_test|-I common|"
     "user_files_test|-I common|"
     "profile_paths_test|-I common|"
     "profile_blank_test|-I common|common/config.c"
