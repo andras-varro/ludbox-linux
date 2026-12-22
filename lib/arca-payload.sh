@@ -63,17 +63,19 @@ arca_update_target_ok() {
 
 # arca_payload_check NAME TAR: judge the listing of TAR as NAME's payload; non-zero with the reason on stderr.
 arca_payload_check() {
-    local name="$1" tar="$2" list dirs fdirs d p odd req r pre reqs scr
+    local name="$1" tar="$2" list dirs fdirs d p odd req r pre reqs scr ng
     [ -f "$tar" ] || { echo "no $name payload $tar (the board's build script makes it; --no-payload $name builds without it)" >&2; return 1; }
     list=$(tar -tf "$tar") || { echo "payload $tar is not a readable tar" >&2; return 1; }
     ! grep -Eq '(^|/)\.\.?(/|$)' <<<"$list" || { echo "payload $tar has a member with a . or .. component" >&2; return 1; }
     fdirs=$(arca_payload_field "$name" dirs) || { echo "no payload named $name" >&2; return 1; }
     # every directory a file dir sits under, and the file dirs themselves, may appear as bare directory entries
+    ng=0; case $- in *f*) ;; *) ng=1; set -f ;; esac   # the words below hold \. and must not glob: a caller with nullglob lost drirc\.d
     dirs=""; fdirs="${fdirs//./\\.}"
     for d in ${fdirs//,/ }; do
         pre=""
         for p in ${d//\// }; do pre="${pre:+$pre/}$p"; dirs="${dirs:+$dirs|}$pre"; done
     done
+    [ "$ng" -eq 0 ] || set +f
     odd=$(grep -Evx "($dirs)/|($(tr ',' '|' <<<"$fdirs"))/[^/]+" <<<"$list") || true
     [ -z "$odd" ] || { echo "payload $tar has members outside the $name payload's directories: $(head -n 3 <<<"$odd" | tr '\n' ' ')" >&2; return 1; }
     req=$(arca_payload_field "$name" required)

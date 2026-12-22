@@ -316,6 +316,9 @@ gpuroot() {
     ln -s libEGL.so.1.0.0 "$GR/usr/lib/libEGL.so.1"; ln -s libGLESv2.so.2.0.0 "$GR/usr/lib/libGLESv2.so.2"; ln -s libdrm.so.2.124.0 "$GR/usr/lib/libdrm.so.2"
     echo x > "$GR/opt/arca/retro/cores/x_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/x_libretro.so"
     printf 'core=x_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/x.sys"; chmod 0644 "$GR/opt/arca/retro/systems/x.sys"
+    # the cores and systems the shipped build-gpu.sh names (arca_payload_check requires them)
+    for p in mupen64plus_next flycast; do echo x > "$GR/opt/arca/retro/cores/${p}_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/${p}_libretro.so"; done
+    printf 'core=mupen64plus_next_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/n64.sys"; printf 'core=flycast_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/dreamcast.sys"
 }
 gputar() { (cd "$GR" && tar -cf "$1" --sort=name -- *); }
 GPUF="$TMP/gpu.tar"; gpuroot; gputar "$GPUF"
@@ -495,7 +498,7 @@ gpuroot; rm "$GR/usr/share/doc/arca-licenses/gpu/mesa-license.rst"; gputar "$TMP
 refuses_with 1 "has no usr/share/doc/arca-licenses/gpu/mesa-license.rst" "a payload without the Mesa licence text is refused"
 gpuroot; mkdir -p "$GR/usr/share/doc/other"; echo x > "$GR/usr/share/doc/other/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "outside the gpu payload's directories: usr/share/doc/other/" "a payload document outside its licence directory is refused"
-gpuroot; rm "$GR/opt/arca/retro/systems/x.sys"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+gpuroot; rm "$GR"/opt/arca/retro/systems/*.sys; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "has no opt/arca/retro/systems/[^/]*.sys" "a payload without a system file is refused"
 # The shipped list over the downloaded blobs, when they are there (fetch-firmware.sh's default directory).
 RFW="${ARCA_RPI4_FIRMWARE:-$HOME/arca-rpi4-dl/firmware}"

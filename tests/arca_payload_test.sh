@@ -82,6 +82,14 @@ printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' > "$T/bin/ssh"
 n=$(PATH="$T/bin:$PATH" arca_payload_push "$T/p.tar" root@unit 2>&1); rc=$?
 if [ "$rc" -ne 0 ]; then ok "D3 (control) a failing ssh fails the push"; else bad "D3 push reported success"; fi
 unset ARCA_PAYLOAD_TABLE
+
+echo ""
+echo "E. a caller with nullglob set (retro/build-and-deploy.sh) gets the same verdict: the directory words hold \\. and must not glob"
+printf 'gpu\trpi4\tg.tar\t%s\tusr/share/drirc.d,usr/share/doc/arca-licenses/gpu\tusr/share/drirc\\.d/c\n' "$T/absent.sh" > "$T/table3"
+rm -rf "$T/e"; mkdir -p "$T/e/usr/share/drirc.d" "$T/e/usr/share/doc/arca-licenses/gpu"; : > "$T/e/usr/share/drirc.d/c"; : > "$T/e/usr/share/doc/arca-licenses/gpu/l"
+(cd "$T/e" && tar -cf "$T/e.tar" -- usr)   # carries the bare directory entries usr/share/drirc.d/ and the rest
+if why=$(shopt -s nullglob; ARCA_PAYLOAD_TABLE="$T/table3" arca_payload_check gpu "$T/e.tar" 2>&1); then ok "E1 a payload with a bare drirc.d directory entry passes under nullglob"; else bad "E1 refused under nullglob: $why"; fi
+if why=$(ARCA_PAYLOAD_TABLE="$T/table3" arca_payload_check gpu "$T/e.tar" 2>&1); then ok "E2 (control) and without it"; else bad "E2 refused: $why"; fi
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
