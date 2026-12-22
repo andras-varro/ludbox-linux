@@ -95,12 +95,8 @@ The page now installs from a stick that holds the signed asset, downloads with a
 
 ### F195. ScummVM: per-profile game shortcuts — implemented, device checks left
 
-The Game tab of Edit Game has a "Show in launcher" checkbox that pins the game as a tile of the current profile (`scummvm-arca/backend-files/arca-pin.cpp`, `native_apps/common/scummvm_pin.h`). Measured on an RW20 (no profile registry, a profile picked through the runtime file): the checkbox shows and the tile lands in that profile's launcher with the generic ScummVM icon (Lost Pig has none cached), it starts the game, and another profile shows no tile. **Not measured:** that a game saved from the tile writes to the profile's saves dir (the save dialog was reached, no file written), pinning in a second profile, unticking, removing the game in ScummVM, and the "remove the shortcut?" dialog on a pin whose game is gone.
+The Game tab of Edit Game has a "Show in launcher" checkbox that pins the game as a tile of the current profile (`scummvm-arca/backend-files/arca-pin.cpp`, `native_apps/common/scummvm_pin.h`). Measured on a Pi 400 with real profiles (Grown active, ScummVM built from the current tree): the pin wrote into the profile's own launcher dir (created when missing), the launcher rescanned on return and showed the tile on page 1; the earlier "no effect" report was the pre-fix build, which wrote nowhere when the profile had no launcher dir yet. Measured on an RW20 (no profile registry, a profile picked through the runtime file): the checkbox shows and the tile lands in that profile's launcher with the generic ScummVM icon (Lost Pig has none cached), it starts the game, and another profile shows no tile. **Not measured:** that a game saved from the tile writes to the profile's saves dir (the save dialog was reached, no file written), pinning in a second profile, unticking, removing the game in ScummVM, and the "remove the shortcut?" dialog on a pin whose game is gone.
 
-### F202. Retro: "Please unzip" entries — implemented 2026-12-22, device check left
-
-Implemented: an archive (`.zip`, `.7z`, `.rar`) whose extension is not in the system's `.sys` `exts=` list is listed greyed after the playable games as "Please unzip: <file>"; selecting it shows an OK-only note and starts nothing (not recorded in Recent). The rule is the `.sys` `exts=` list (`retro_picker/unpack_hint.c`), not `retro_main`'s zip rule. Host tests cover both.
-**Done when** on the Pi 400 a zipped Dreamcast game shows greyed with its text, and a zipped game of a zip-capable system starts.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
