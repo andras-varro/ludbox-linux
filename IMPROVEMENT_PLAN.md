@@ -59,8 +59,14 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 
 ### B117. Lock screen: the PIN pad does not take keypad Enter as Enter — open, operator report 2026-12-22, low priority
 
-Typing a PIN on the lock-screen PIN pad, the numeric keypad's Enter (`KEY_KPENTER`) is ignored; the main Enter works. Measured: `grep KPENTER native_apps/common/*.c` finds nothing, so it is probably unmapped everywhere in the shared library and not only in the PIN pad [inferred].
+Typing a PIN on the lock-screen PIN pad, the numeric keypad's Enter (`KEY_KPENTER`) is ignored; the main Enter works. Measured: `grep KPENTER native_apps/common/*.c` finds nothing, so it is probably unmapped everywhere in the shared library and not only in the PIN pad [inferred]. **F203 covers this:** its shared pad takes keypad Enter as ENTER, so B117 closes with F203 (`native_apps/common/keyboard.c:621` handles only `KEY_ENTER`).
 **Done when** keypad Enter confirms a PIN on the lock screen and in the profile PIN dialogs, with a host test, and keypad Enter acts as Enter wherever the main Enter does.
+
+### B118. Dialogs: Esc and pad B do not choose Cancel, even where the dialog has a Cancel button — open, operator report 2026-12-22
+
+Reported on the dialog a user-tile tap opens. That dialog is the lock screen's method choice: `native_apps/common/pin_gate.c:150-158` builds a `ModalDialog` with ENTER PIN, ADMIN PASSWORD and CANCEL, reached from `native_apps/app_launcher/app_launcher.c:1062` and `native_apps/common/idle_lock.c:299` (both via `pin_gate_ask`). The shared control `modal_dialog_input` (`native_apps/common/common.c:911-920`) turns BACK, PAUSE and CANCEL into the index the caller passes as `cancel`. `pin_gate.c:85` passes `MODAL_ACTION_BTN2 + 1` (3), so for a three-button dialog whose CANCEL is index 2 the pick is out of range and is dropped. Other callers pass a fixed index that may not be the cancel button: `app_launcher.c:1732` passes 0, and `retro_picker.c:1255` passes 1 or 3. [inferred from the code; not reproduced on a unit]
+**Ruling (operator, 2026-12-22):** fix it in the shared control, not per dialog: Esc and pad B choose the button labelled CANCEL or NO; a dialog with only OK closes on them.
+**Done when** every dialog reached from the lock screen, the launcher and the Control Panel closes on Esc and on pad B, with a host test on the shared control (`native_apps/tests/modal_dialog_input_test.c` extended).
 
 ---
 
@@ -107,11 +113,21 @@ Profiles are built, but the ScummVM game list is the account's one `scummvm.ini`
 
 ### F198. ScummVM: follow the system screen-blank setting — open, implemented, one check left
 
-ScummVM now follows the profile's blank delay (measured on an RW20 with a one-minute delay: an idle game blanks; a mouse nudge and a pad hat nudge, simulated through uinput, wake it; a pad hat nudge every 20 s kept it lit for 120 s). ScummVM links no idle lock, so the ruling's lock delay does not apply. **Left:** show that the waking input does not reach the game (the code discards it before processing; unmeasured), and measure a keyboard wake on a unit. **Done when** the waking input is shown not to reach the game (log or screenshot) and a keyboard wake is measured.
+ScummVM now follows the profile's blank delay (measured on an RW20 with a one-minute delay: an idle game blanks; a mouse nudge and a pad hat nudge, simulated through uinput, wake it; a pad hat nudge every 20 s kept it lit for 120 s). ScummVM links no idle lock, so the ruling's lock delay does not apply. **Left:** show that the waking input does not reach the game (the code discards it before processing; unmeasured), and measure a keyboard wake on a unit. Operator 2026-12-22 on the Pi 400: with the blank delay at one minute on Control Panel → Display, the screen never blanked during a ScummVM game (the measurement above was on the RW20); cause unknown. **Done when** the waking input is shown not to reach the game (log or screenshot) and a keyboard wake is measured.
 
 ### F201. Pad Ctrl+Alt+Del: Select+Start held 2 s opens the Ctrl+Alt+Del screen — open, operator decision 2026-12-22, medium priority
 
 A pad has no way to reach the Ctrl+Alt+Del screen (`native_apps/arca_cad/`): init sees only the keyboard chord. The operator's 8BitDo has no Guide button, so the gesture is the one Wine already uses, Select+Start held 2 s (`native_apps/winwatch/winwatch.c` `exit_cond`, `WW_HOLD_MS`). **Wanted:** a small root listener that watches every pad without grabbing it, event-driven (it sleeps until a button changes, inotify for hot plug), and runs the Ctrl+Alt+Del script on a 2 s hold. On that screen B = Esc, A = Enter, and the gesture held again reboots. In Wine the screen replaces winwatch's pad exit (one gesture, one meaning); winwatch's mouse and touch-corner holds stay. **Conflict to check:** retro opens its emulator menu on the *press* of Select+Start (`native_apps/retro/retro_input.c`), so a hold opens the menu first and the screen 2 s later; Esc must return to the menu unharmed. **Done when** the hold opens the screen from a native game, retro, ScummVM and a Wine session on the Pi 400, a short press still reaches the app, and the listener has a host test of the hold timing.
+
+### F202. Retro: an archive the core cannot open is listed greyed as "Please unzip" — open, operator request 2026-12-22
+
+The picker lists only files whose extension is in the system's `exts=` (`native_apps/retro_picker/retro_picker.c:413`, `ext_rank` at `:208`; folders through `pick_in_folder` at `:412`). So a zipped Dreamcast game is invisible: `retro/systems/dreamcast.sys:4` is `exts=cdi,gdi,chd,cue`. Whether a system's core accepts zip is decided by `exts_list_zip` (`native_apps/retro/retro_main.c:297`, used at `:395`); the picker must use the same rule. **Ruling (operator, 2026-12-22):** do not unzip automatically (an archive can be 100 GB). A `.zip`, `.7z` or `.rar` that the system's core does not accept is listed greyed, labelled `Please unzip: <file>`; selecting it shows that it must be unpacked and starts nothing. A system whose core accepts zip lists zips as today. The picker reads the system list once at start (`load_systems`, `retro_picker.c:504`); a restart is acceptable, and re-reading when the system list opens is in scope only if it stays a small local change.
+**Done when** a host test covers greyed versus listed per system, and on the Pi 400 a zipped Dreamcast game shows greyed with its text while a zipped game of a zip-capable system starts.
+
+### F203. Lock and login: tapping a profile opens the PIN pad at once, on one shared pad control — open, operator request 2026-12-22
+
+Today a tap on a profile with a PIN first opens the method choice (ENTER PIN / ADMIN PASSWORD / CANCEL, `native_apps/common/pin_gate.c:150-158`); only ENTER PIN reaches the pad (`pin_gate.c:163`, `keyboard_enter_masked` with `KB_LAYOUT_PIN`, a 5 × 2 grid at `native_apps/common/keyboard.c:108-112`). That is one dialog and one pad too many. **Ruling (operator, 2026-12-22):** tapping the profile shows the pad directly, with no intermediate dialog. The pad becomes one shared control for lock and login, keeping its look, with rows `1 2 3` / `4 5 6` / `7 8 9` / `BKSP 0 ENTER` and a side column holding USE PASSWORD (starts the existing admin-password entry, `pin_gate.c:41`) and CANCEL. Keypad Enter acts as ENTER; this covers B117 (`keyboard.c:621` handles only `KEY_ENTER`).
+**Done when** host tests cover the key map (digits, BKSP, ENTER, keypad Enter), and on a unit tapping a profile with a PIN shows the pad with no intermediate dialog, USE PASSWORD reaches password entry, and CANCEL returns.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
