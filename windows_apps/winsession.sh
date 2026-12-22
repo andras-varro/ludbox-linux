@@ -8,11 +8,11 @@
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
 #                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
 #                                    hide), then record the tile's screen size (screen_record)
-#   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
+#   winsession install               Wine's file browser on D:, reporting Windows ME (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
 #                                    empty CD drive I: (a disc cannot be changed once Wine runs); afterwards
 #                                    the folder is made again, and the new tiles keep the session's discs
-#   winsession files                 Wine's file browser on C:, a normal session (no Windows 98, no installer scan)
+#   winsession files                 Wine's file browser on C:, a normal session (no Windows ME, no installer scan)
 #   winsession uninstall             Wine's Add/Remove Programs list, whose Remove runs a program's own
 #                                    uninstaller; afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
@@ -181,7 +181,7 @@ version_restore() {
     wineserver -w
 }
 
-# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows 98,
+# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows ME,
 # AppDefaults report Windows 10 for each such installer on D:, a stick or a mounted disc (inno_scan), and the
 # <name>.tmp it starts, and for each program in its file list (innoextract) with its <name>.tmp, since an
 # installer can unpack a further Inno Setup installer and run it. The setup data is in the installer's first
@@ -305,13 +305,14 @@ play)
 install)
     before=/tmp/winsession-before
     snapshot "$before"
-    # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, so
-    # the session reports Windows 98, and the prefix's own version comes back afterwards (version_restore).
+    # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, and
+    # an InstallScript installer refuses Windows 95, 98 and NT 4, so the session reports Windows ME, and the
+    # prefix's own version comes back afterwards (version_restore).
     rm -f "$VERSION_OLD"
     inno_defaults
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
     cd "$HOME" && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
-        wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
+        wine reg add 'HKCU\\Software\\Wine' /v Version /d winme /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     inno_clear
     discs=/tmp/winsession-discs
@@ -341,7 +342,7 @@ stop)
     stop
     ;;
 inno-scan)
-    # From wincd insert, inside a running session: only an install session reports Windows 98.
+    # From wincd insert, inside a running session: only an install session reports Windows ME.
     shift
     if [ -f "$INSTALL_MARK" ] && [ $# -gt 0 ]; then
         INNO_LIVE=1
