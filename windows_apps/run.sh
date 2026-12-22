@@ -10,15 +10,38 @@
 #                                      stopped when the command ends; every X client is the wine account's
 #        run.sh --xstop "<command>"    the same without starting Xorg: only the stop afterwards (a session that
 #                                      was cut short; win.sh and play.sh end through it)
+#        run.sh --job-busy             exit 75 (and say so) while a Control Panel job runs, else 0; win.sh asks before it touches anything
 #        run.sh --root "<command>"     as root in the chroot (setup.sh only: packages and builds; no Windows code)
 #        run.sh --cd drives [<image>...]   the root half of wincd: the images (chroot Unix paths) on the CD drives from I:,
 #        run.sh --cd eject                 mounted read-only as the wine account's own readable regular files; or the unmount (win.sh, play.sh)
+# job_busy: success while a Control Panel job of the wine account (a bottle made, copied or imported, a program copied) is
+# running. Such a job holds an exclusive flock on WINJOB_LOCK for its whole life (arca-winlab, winadd.sh), so a crash
+# frees it by itself and nothing stale can block a session. The test is a shared flock -n: it creates nothing, and a
+# file that is not a plain file (the wine account owns the directory entry) is never opened. A session start refuses
+# while one runs, because wine_kill would end the job halfway through its copy. No flock binary: not busy.
+WINJOB_LOCK=${WINJOB_LOCK:-/tmp/arca-winjob.lock}
+job_busy() {
+    [ -f "$WINJOB_LOCK" ] && [ ! -L "$WINJOB_LOCK" ] || return 1
+    command -v flock > /dev/null 2>&1 || return 1
+    # Opened read-only here, not by the flock command: it opens with O_CREAT, which root may not do on a file the wine
+    # account owns in a sticky directory (fs.protected_regular, measured on the Pi: EACCES, read as "busy").
+    (exec 8< "$WINJOB_LOCK" || exit 2; flock -s -n 8) > /dev/null 2>&1
+    jb=$?
+    [ "$jb" -eq 1 ]
+}
+# 75 (EX_TEMPFAIL): the launcher shows its notice for this status.
+JOB_BUSY_STATUS=75
+JOB_BUSY_MSG="a Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
 R="${WINLAB:-/home/root/winlab}/root"
 HELPER=${ARCA_PRIV:-/opt/games/arca_priv}
 ROOTMODE=
 XMODE=
 CDMODE=
 case "${1:-}" in
+--job-busy)
+    job_busy && { echo "run.sh: $JOB_BUSY_MSG" >&2; exit "$JOB_BUSY_STATUS"; }
+    exit 0
+    ;;
 --root)
     ROOTMODE=1
     shift
@@ -188,9 +211,9 @@ chroot_run() {
 # account itself does it in one step, `kill -9 -1` (every process it may signal, which is its own and nobody else's;
 # a pkill snapshot can be outrun by a process that forks). Then the chroot's pgrep must find none, else wine_kill fails
 # and run.sh does not start Xorg. Uid 0 or an unknown account is refused, and so is root mode (kill -1 would be everyone's).
-# It also ends the wine jobs of the Control Panel (a bottle made or copied, a folder refresh): nothing marks such a job
-# (arca-winlab's lab_busy only sees a process with the lab as its root, which a stale session also is), so there is no
-# way to tell it from a stale session and it is not spared.
+# It would also end the wine jobs of the Control Panel (a bottle made or copied, a program copied): such a job holds the flock
+# job_busy looks at, and a session start refuses while it is held (win.sh asks first, and --x before this runs). A folder
+# refresh holds no lock and is still ended.
 wine_kill() {
     [ -z "$ROOTMODE" ] || return 0
     wk_uid=$(id -u "$ARCA_WINE_USER" 2> /dev/null) || return 0
@@ -545,6 +568,8 @@ governor_restore() {
     fi
 }
 if [ "$XMODE" = --x ]; then
+    # Before the trap below: a refused start must not kill what the job is doing.
+    if job_busy; then echo "run.sh: $JOB_BUSY_MSG, no session started" >&2; exit "$JOB_BUSY_STATUS"; fi
     wine_kill || exit 1
     chroot_root "xstart" || exit 1
 fi

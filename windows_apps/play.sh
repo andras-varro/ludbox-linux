@@ -16,6 +16,9 @@ for a in "$@"; do
     cmd="$cmd '$(printf '%s' "$a" | sed "s/'/'\\\\''/g")'"
 done
 
+# A Control Panel job is running: refuse before the launcher is stopped and before the restore trap below.
+"$LAB/run.sh" --job-busy || exit $?
+
 restore() {
     "$LAB/run.sh" --xstop "winsession stop"
     "$LAB/run.sh" --cd eject

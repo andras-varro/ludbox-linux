@@ -461,6 +461,17 @@ need_lab() {
     fi
 }
 
+# job_lock: hold WINJOB_LOCK (an exclusive flock on fd 9) until this process ends, so run.sh and win.sh refuse a session
+# start meanwhile (it would kill this job halfway: a copy, a new prefix). A crash frees the lock by itself. fd 9 passes
+# to the cp or wine children, which keeps the lock for as long as one of them lives. Only the wine account's half calls
+# it (the file is its own). Two such jobs at once are refused too. No flock binary: no lock, the job still runs.
+WINJOB_LOCK=${WINJOB_LOCK:-/tmp/arca-winjob.lock}
+job_lock() {
+    command -v flock > /dev/null 2>&1 || return 0
+    exec 9>> "$WINJOB_LOCK" || die "cannot open $WINJOB_LOCK"
+    flock -n 9 || die "another Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
+}
+
 # need_idle: switching, deleting and clearing change what a running session uses.
 need_idle() {
     if lab_busy "$LABR"; then
@@ -648,6 +659,7 @@ bottle_list() {
 
 bottle_new() {
     split_args "$@"
+    job_lock
     need_name "$A1"
     need_lab
     need_idle
@@ -665,6 +677,7 @@ bottle_new() {
 
 bottle_copy() {
     split_args "$@"
+    job_lock
     need_name "$A1"
     need_name "$A2"
     [ -d "$BOTTLES/$A1" ] || die "no bottle '$A1'"
@@ -698,6 +711,7 @@ bottle_switch() {
 
 bottle_import() {
     split_args "$@"
+    job_lock
     src=${A1%/}
     [ -n "$src" ] || die "usage: bottle import <dir> [<name>]"
     [ -d "$src/prefix/drive_c" ] || die "$src is not a bottle folder (no prefix/drive_c)"
@@ -726,6 +740,7 @@ bottle_import() {
 
 bottle_delete() {
     split_args "$@"
+    job_lock
     need_name "$A1"
     [ -d "$BOTTLES/$A1" ] || die "no bottle '$A1'"
     [ "$A1" = "$(active_name)" ] && die "the bottle '$A1' is the active one; switch to another first"

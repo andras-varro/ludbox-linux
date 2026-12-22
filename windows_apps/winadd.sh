@@ -26,6 +26,12 @@ DRIVE_C=$WINE_HOME/.wine/drive_c
 ARCA_PRIV=${ARCA_PRIV:-/opt/games/arca_priv}
 # Kept free on C: beyond the copy: the bottle's registry and the program's own first writes.
 SPARE_KB=20480
+# The copy holds an exclusive flock on WINJOB_LOCK (fd 9, taken by the wine account's own shell and passed to cp) for as
+# long as it runs: run.sh and win.sh refuse a session start meanwhile, which would kill it halfway. Status 75: a job holds it.
+WINJOB_LOCK=${WINJOB_LOCK:-/tmp/arca-winjob.lock}
+job_hold() {
+    printf 'command -v flock > /dev/null 2>&1 && { exec 9>> %s && flock -n 9 || exit 75; }; ' "$(q "$WINJOB_LOCK")"
+}
 
 die() {
     echo "winadd: $*" >&2
@@ -125,9 +131,9 @@ else
     as_wine "rm -rf $(q "$tmp")"
     if $file_only; then
         as_wine "mkdir -p $(q "$tmp")" || die "cannot write to C:"
-        as_wine "cp $(q "$exe") $(q "$tmp/")" &
+        as_wine "$(job_hold)cp $(q "$exe") $(q "$tmp/")" &
     else
-        as_wine "cp -R $(q "$src_dir") $(q "$tmp")" &
+        as_wine "$(job_hold)cp -R $(q "$src_dir") $(q "$tmp")" &
     fi
     cpid=$!
     trap 'kill $cpid 2>/dev/null; as_wine "rm -rf $(q "$tmp")"; exit 130' INT TERM HUP
@@ -135,8 +141,11 @@ else
         echo "progress $(as_wine "du -sk $(q "$tmp") 2>/dev/null" | cut -f1) $need"
         sleep 1
     done
-    if ! wait "$cpid"; then
+    wait "$cpid"
+    cst=$?
+    if [ "$cst" -ne 0 ]; then
         as_wine "rm -rf $(q "$tmp")"
+        [ "$cst" -eq 75 ] && die "another Wine Cellar job (a bottle or a program copy) is running; wait until it ends"
         die "the copy failed (is the stick still in?)"
     fi
     trap - INT TERM HUP

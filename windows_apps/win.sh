@@ -79,6 +79,9 @@ files)
     ;;
 esac
 
+# A Control Panel job (a bottle or a program copy) is running: refuse now, before the framebuffer, Xorg or the restore
+# trap below (its run.sh --xstop kills the wine account's processes, the job included). 75 is the launcher's cue for its notice.
+"$LAB/run.sh" --job-busy || exit $?
 binds=
 watcher=
 restore() {

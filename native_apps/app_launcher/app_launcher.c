@@ -531,15 +531,17 @@ static void power_dialog_setup(bool keep) {
 
 /* The one-button notice: the revert notice at start-up, a failed Keep. */
 static bool notice_is_revert;   /* delete the revert-notice file when this one is answered */
-static void show_notice(const char *text) {
+static void show_notice_titled(const char *title, const char *text) {
     char wrapped[128];
     snprintf(wrapped, sizeof wrapped, "%s", text);
     update_trial_wrap(wrapped, 32);   /* ~400 px of text at scale 2 (12 px a glyph) */
-    modal_dialog_init(&notice_dialog, "UPDATE", wrapped, 1);
+    modal_dialog_init(&notice_dialog, title, wrapped, 1);
     modal_dialog_set_button(&notice_dialog, 0, "OK", RGB(100, 100, 100), COLOR_WHITE);
     modal_dialog_set_focus(&notice_dialog, 0);
     modal_dialog_show(&notice_dialog);
 }
+
+static void show_notice(const char *text) { show_notice_titled("UPDATE", text); }
 
 static void open_power_dialog(void) {
     power_dialog_setup(update_trial_keep_wanted(update_trial_read()));
@@ -770,7 +772,12 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
 
         if (ret > 0) {
             if (WIFEXITED(status))
+            {
                 LOG_INFO(&l->logger, "%s exited (code %d)", app->name, WEXITSTATUS(status));
+                /* 75 from a Wine Cellar tile: a Control Panel job (bottle or program copy) holds the lab; win.sh refused the start. */
+                if (app->privileged && WEXITSTATUS(status) == 75)
+                    show_notice_titled("WINE CELLAR", "A bottle or program copy is still running. Try again when it has finished.");
+            }
             else if (WIFSIGNALED(status))
                 LOG_WARN(&l->logger, "%s killed by signal %d", app->name, WTERMSIG(status));
             else

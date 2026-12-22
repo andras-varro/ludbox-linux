@@ -27,6 +27,7 @@ check() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
 control() { local d="$1"; shift; if "$@"; then bad "$d (the assertion passed against a decoy)"; else ok "$d"; fi; }
 
 TMP=$(mktemp -d)
+export WINJOB_LOCK="$TMP/job.lock"   # the jobs below take their lock here, never the unit path
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 # mkfix <dir> [template]: a wine home, a lab with a component id, the user.sh and the stub helper
@@ -599,6 +600,29 @@ check "N the deletes inside the home went through the helper as the wine account
 N4="$TMP/n4"; mkfix "$N4"; wl "$N4" 1001 bottle new One; rm -rf "$N4/home/wine/prefix-template" ; mkdir -p "$N4/home/wine/prefix-template/drive_c"
 nrun "$N4" 0 "$N4/lab" remove; RC=$?
 check "N control: remove without --delete-bottles keeps the bottles and the template" test "$RC" = 0 -a -d "$N4/home/wine/bottles/One" -a -d "$N4/home/wine/prefix-template"
+
+# ---- O  a Control Panel job holds a flock; a session start refuses meanwhile and leaves the job alone
+OT=$(mktemp -d); trap 'rm -rf "$TMP" "$OT"' EXIT INT TERM; OL="$OT/o.lock"
+WS="$REPO_DIR/windows_apps/winadd.sh"; WINSH="$REPO_DIR/windows_apps/win.sh"; PLAYSH="$REPO_DIR/windows_apps/play.sh"
+# o_hold <lock> <seconds>: a job that holds the lock; prints its pid after the lock is taken
+o_hold() { rm -f "$OT/o.pid"; ( exec 9>> "$1"; flock -n 9 || exit 1; sh -c 'echo $$ > "$0"; exec sleep "$1"' "$OT/o.pid" "$2" ) & n=0; while [ ! -s "$OT/o.pid" ] && [ $n -lt 30 ]; do n=$((n + 1)); sleep 0.1; done; }
+o_busy_refuses() { rm -f "$OT/o.pid" "$OL"; o_hold "$OL" 20; pid=$(cat "$OT/o.pid"); WINJOB_LOCK=$OL sh "$RS" --job-busy 2> "$OT/o.err"; rc=$?; kill -0 "$pid" 2> /dev/null; alive=$?; kill "$pid" 2> /dev/null; wait 2> /dev/null; [ $rc = 75 ] && [ $alive = 0 ] && grep -q 'job' "$OT/o.err"; }
+check "O run.sh --job-busy exits 75 with a message while a job holds the lock, and the job is untouched" o_busy_refuses
+o_idle_ok() { rm -f "$OL"; WINJOB_LOCK=$OL sh "$RS" --job-busy 2> /dev/null && : > "$OL" && WINJOB_LOCK=$OL sh "$RS" --job-busy 2> /dev/null; }
+check "O run.sh --job-busy is 0 with no lock file and with a lock file nobody holds (a crashed job leaves nothing stale)" o_idle_ok
+# shellcheck disable=SC2016  # the sh -c text is expanded by that shell
+check "O a job lock that is a link is never opened" sh -c 'rm -f "$1"; ln -s /dev/null "$1"; WINJOB_LOCK=$1 sh "$2" --job-busy' x "$OL" "$RS"
+# the bottle jobs hold it and refuse a second one without touching the first one's work
+o_wl_holds() { rm -f "$OL"; OB="$OT/ob"; mkfix "$OB"; WINJOB_LOCK=$OL wl "$OB" 0 bottle new One; WINJOB_LOCK=$OL wl "$OB" 0 bottle new Two; rc=$?
+    o_hold "$OL" 20; pid=$(cat "$OT/o.pid"); WINJOB_LOCK=$OL wl "$OB" 0 bottle new Three; rc3=$?; kill -0 "$pid" 2> /dev/null; alive=$?; kill "$pid" 2> /dev/null; wait 2> /dev/null
+    [ $rc = 0 ] && [ $rc3 != 0 ] && [ $alive = 0 ] && grep -q 'another Wine Cellar job' "$OB/out" && [ ! -e "$OB/home/wine/bottles/Three" ]; }
+check "O arca-winlab bottle new takes the lock (a second job is refused, the first is untouched) and runs when it is free" o_wl_holds
+# shellcheck disable=SC2016  # the sh -c text is expanded by that shell
+check "O the lock is held for the job's life: it is free again once arca-winlab has ended" sh -c 'WINJOB_LOCK=$1 sh "$2" --job-busy' x "$OL" "$RS"
+# shellcheck disable=SC2016  # the sh -c text is expanded by that shell
+check "O win.sh and play.sh ask run.sh --job-busy before they take the framebuffer or set the restore trap" sh -c 'for f in "$@"; do awk "/--job-busy/{j=NR} /^trap restore EXIT/{t=NR} END{exit !(j && t && j<t)}" "$f" || exit 1; done' x "$WINSH" "$PLAYSH"
+check "O winadd.sh holds the lock for the copy, and says so when a job already holds it" test -n "$(grep -F 'job_hold)cp' "$WS")" -a -n "$(grep -F 'another Wine Cellar job' "$WS")"
+check "O the launcher shows a notice for exit status 75 of a privileged tile" grep -q 'WEXITSTATUS(status) == 75' "$REPO_DIR/native_apps/app_launcher/app_launcher.c"
 
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
