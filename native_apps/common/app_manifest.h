@@ -33,6 +33,7 @@ typedef struct {
     char    settings[160]; /* settings=: "<command> [args]" of the tile's settings screen; "" = none */
     bool    shortcut;      /* shortcut=yes: a tile the user added (removable), see shortcut.h */
     char    target[256];   /* target=<path>: a shortcut is no tile while this file is missing */
+    bool    unstartable;   /* set only by app_manifest_load_lenient: the exec is not runnable or the target is gone (see app_manifest_startable) */
 } AppManifest;
 
 static inline void app_manifest__trim(char *s) {
@@ -50,8 +51,22 @@ static inline ArgMode parse_args(const char *s) {
     return m ? m : ARG_FB_TOUCH;
 }
 
-/* 0 when path is a usable manifest, -1 otherwise (unreadable, no name or exec, exec not runnable). */
-static inline int app_manifest_load(const char *path, AppManifest *m) {
+/* The file a tile starts is gone.  The one place to teach about a tile that names its target some other way (a pinned
+ * ScummVM game, which names it in exec=, not target=): return true for it here. */
+static inline bool app_manifest_target_gone(const AppManifest *m) {
+    struct stat st;
+    return m->shortcut && m->target[0] && stat(m->target, &st) != 0;
+}
+
+/* Can the program start?  The exec is a runnable file and its target (above) still exists. */
+static inline bool app_manifest_startable(const AppManifest *m) {
+    struct stat st;
+    if (!m->exec_path[0] || stat(m->exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return false;
+    if (app_manifest_target_gone(m)) return false;
+    return true;
+}
+
+static inline int app_manifest__load(const char *path, AppManifest *m, bool lenient) {
     FILE *f = fopen(path, "r");
     if (!f) return -1;
     memset(m, 0, sizeof *m);
@@ -79,10 +94,16 @@ static inline int app_manifest_load(const char *path, AppManifest *m) {
     }
     fclose(f);
     if (!m->name[0] || !m->exec_path[0]) return -1;
-    struct stat st;
-    if (stat(m->exec_path, &st) != 0 || !(st.st_mode & S_IXUSR)) return -1;
-    if (m->shortcut && m->target[0] && stat(m->target, &st) != 0) return -1;   /* the game is gone: no dead tile */
+    m->unstartable = !app_manifest_startable(m);
+    if (m->unstartable && !lenient) return -1;   /* the program or the game is gone: no dead tile */
     return 0;
 }
+
+/* 0 when path is a usable manifest, -1 otherwise (unreadable, no name or exec, exec not runnable). */
+static inline int app_manifest_load(const char *path, AppManifest *m) { return app_manifest__load(path, m, false); }
+
+/* As app_manifest_load, but a manifest whose program cannot start still loads, with unstartable set: the
+ * user's own pins (tile_set.h), so the launcher can offer to remove one instead of hiding it for ever. */
+static inline int app_manifest_load_lenient(const char *path, AppManifest *m) { return app_manifest__load(path, m, true); }
 
 #endif

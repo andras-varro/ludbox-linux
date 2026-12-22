@@ -132,6 +132,8 @@ static int g_lock_fd = -1;         /* the instance lock, closed before a re-exec
 static char **g_argv;
 static ModalDialog power_dialog;
 static ModalDialog notice_dialog;   /* one OK button: the revert notice, and a failed Keep */
+static ModalDialog broken_dialog;   /* YES / NO: "the shortcut can't start its program, remove it?" (a user pin, tile_set_start_check) */
+static char broken_stem[64];       /* the stem it asks about */
 /* The boot-loader question at Keep: only while `arca-update status` says
  * bootloader=pending.  CANCEL (or Back) aborts the whole Keep. */
 enum { BL_REPLACE = 0, BL_NOT_NOW = 1, BL_CANCEL = 2 };
@@ -485,6 +487,7 @@ static void draw_launcher(Launcher *l) {
     modal_dialog_draw(&hide_dialog, &l->fb);
     modal_dialog_draw(&bl_dialog, &l->fb);
     modal_dialog_draw(&notice_dialog, &l->fb);
+    modal_dialog_draw(&broken_dialog, &l->fb);
 
     if (drag.active && move_tile >= 0 && move_tile < l->app_count) drag_keep_frame(l);
     fb_swap(&l->fb);
@@ -542,6 +545,23 @@ static void show_notice_titled(const char *title, const char *text) {
 }
 
 static void show_notice(const char *text) { show_notice_titled("UPDATE", text); }
+
+/* A tile whose program cannot start (tile_set_start_check): a pin of the user's own directory asks YES / NO to remove
+ * the shortcut; a shipped tile only says so.  Nothing is deleted before YES. */
+static void show_broken_tile(const AppManifest *app, const char *stem, TileStart ts) {
+    if (ts == TILE_START_NOTICE) {
+        show_notice_titled("SHORTCUT", "The shortcut can't start its program.");
+        return;
+    }
+    char title[24];
+    snprintf(title, sizeof title, "%.20s", app->name);
+    snprintf(broken_stem, sizeof broken_stem, "%s", stem);
+    modal_dialog_init(&broken_dialog, title, "The shortcut can't start\nits program.\nRemove the shortcut?", 2);
+    modal_dialog_set_button(&broken_dialog, 0, "YES", BTN_COLOR_WARNING, COLOR_BLACK);
+    modal_dialog_set_button(&broken_dialog, 1, "NO", RGB(100, 100, 100), COLOR_WHITE);
+    modal_dialog_set_focus(&broken_dialog, 1);   /* the safe default */
+    modal_dialog_show(&broken_dialog);
+}
 
 static void open_power_dialog(void) {
     power_dialog_setup(update_trial_keep_wanted(update_trial_read()));
@@ -686,6 +706,16 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
                        const char *fb_dev, const char *touch_dev)
 {
     g_lock_home = NULL;   /* the home loop re-arms the picker lock */
+    /* A tile whose program cannot start (the exec is gone, or its target): ask, do not fork a launch that fails. */
+    if (stem && !extra) {
+        int ti = tile_set_find(&tiles, stem);
+        TileStart ts = tile_set_start_check(app, ti >= 0 && tiles.t[ti].user);
+        if (ts != TILE_START_OK) {
+            LOG_WARN(&l->logger, "Cannot start %s (%s)", app->name, app->exec_path);
+            show_broken_tile(app, stem, ts);
+            return;
+        }
+    }
     /* A Wine Cellar shortcut on the home grid names the game's own tile (target=.../<stem>.app): the
      * helper starts that stem, not the shortcut's. */
     char tstem[64];
@@ -1674,6 +1704,8 @@ int main(int argc, char *argv[]) {
         bool old_dialog  = modal_dialog_is_active(&power_dialog);
         int  old_focus   = power_dialog.focus;
         bool old_notice  = modal_dialog_is_active(&notice_dialog);
+        bool old_broken  = modal_dialog_is_active(&broken_dialog);
+        int  old_broken_focus = broken_dialog.focus;
         bool old_bl      = modal_dialog_is_active(&bl_dialog);
         int  old_bl_focus = bl_dialog.focus;
         bool old_hide  = modal_dialog_is_active(&hide_dialog);
@@ -1740,6 +1772,20 @@ int main(int argc, char *argv[]) {
                 reboot_after_notice = false;
                 execute_power_action(&launcher, PWR_REBOOT);
             }
+            }
+        } else if (modal_dialog_is_active(&broken_dialog)) {
+            /* YES removes the pin (its manifest, and the icon it owns); NO, Back or Esc keeps it. */
+            ModalDialogAction ra = modal_dialog_input(&broken_dialog, &launcher.input, 1);
+            if (ra == MODAL_ACTION_NONE)
+                ra = modal_dialog_update(&broken_dialog, ts.x, ts.y, ts.pressed, now);
+            if (ra != MODAL_ACTION_NONE) {
+                if ((int)ra == 0) {
+                    int ti = tile_set_find(&tiles, broken_stem);
+                    if (tile_set_remove_user(&tiles, ti) != 0) LOG_ERROR(&launcher.logger, "could not remove shortcut %s", broken_stem);
+                    else LOG_INFO(&launcher.logger, "Removed shortcut: %s", broken_stem);
+                    scan_apps(&launcher);
+                }
+                launcher.needs_redraw = true;
             }
         } else if (modal_dialog_is_active(&bl_dialog)) {
             /* Takes all input; Back / CANCEL aborts the Keep. */
@@ -1828,6 +1874,7 @@ int main(int argc, char *argv[]) {
         /* Detect any visual state changes from input handling */
         if (modal_dialog_is_active(&bl_dialog) != old_bl || bl_dialog.focus != old_bl_focus ||
             modal_dialog_is_active(&notice_dialog) != old_notice ||
+            modal_dialog_is_active(&broken_dialog) != old_broken || broken_dialog.focus != old_broken_focus ||
             modal_dialog_is_active(&power_dialog) != old_dialog ||
             power_dialog.focus != old_focus ||
             modal_dialog_is_active(&hide_dialog) != old_hide ||

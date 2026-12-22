@@ -178,7 +178,7 @@ static inline int tile_set__scan_dir(TileSet *s, const char *dir, bool has_touch
         if (!hidden_apps_stem(e->d_name, stem, sizeof stem)) stem[0] = '\0';
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
         AppManifest m;
-        if (app_manifest_load(path, &m) != 0) continue;
+        if ((user ? app_manifest_load_lenient(path, &m) : app_manifest_load(path, &m)) != 0) continue;   /* a user pin that cannot start stays: the launcher offers to remove it */
         if (!hidden_apps_listed(stem[0] ? stem : "-", m.needs_touch, has_touch)) continue;
         if (user) {
             /* THE TWO-DIRECTORY RULES: a user file never shadows a shipped tile of the same name (so it
@@ -379,6 +379,24 @@ static inline int tile_set_save_order(const TileSet *s) {
     return rc;
 }
 
+/* What a tap on a tile does about its program (the one rule; the launcher only acts on the answer).  A tile that
+ * cannot start asks to be removed when it is a pin of the user's own directory, and only says so when it is a
+ * shipped tile: a system manifest is never deleted. */
+typedef enum { TILE_START_OK = 0, TILE_START_ASK_REMOVE, TILE_START_NOTICE } TileStart;
+static inline TileStart tile_set_start_check(const AppManifest *m, bool user_tile) {
+    if (app_manifest_startable(m)) return TILE_START_OK;
+    return user_tile ? TILE_START_ASK_REMOVE : TILE_START_NOTICE;
+}
+
+/* The pin owns its icon only when the icon lies inside the user's launcher directory: the parent of the apps
+ * directory (<launcher>/apps), which is where a pin keeps its icon. */
+static inline bool tile_set_icon_owned(const char *icon, const char *user_dir) {
+    const char *slash = user_dir ? strrchr(user_dir, '/') : NULL;
+    size_t n = slash ? (size_t)(slash - user_dir) : 0;
+    if (!icon || !icon[0] || n == 0 || strncmp(icon, user_dir, n) != 0 || icon[n] != '/') return false;
+    return strstr(icon, "/../") == NULL && icon[n + 1] != '\0';
+}
+
 /* THE REMOVABLE RULE (the one home): only a shortcut (manifest shortcut=yes) with a stem can be removed;
  * a built-in tile can only be hidden. */
 static inline bool tile_set_can_remove(const TileSet *s, int i) {
@@ -388,12 +406,12 @@ static inline bool tile_set_can_remove(const TileSet *s, int i) {
 /* Removes shortcut i: its <stem>.app, and the <stem>.sh (wrapper) and <stem>.ppm (icon) it may own, from
  * the scanned directory; the stem leaves the hidden list and the set.  0 on success, -1 when the tile
  * is not removable or its manifest could not be deleted. */
-static inline int tile_set_remove(TileSet *s, int i) {
-    if (!tile_set_can_remove(s, i)) return -1;
+static inline int tile_set__drop(TileSet *s, int i) {
     char p[640];
     const char *dir = s->t[i].user ? s->user_dir : s->dir;
     snprintf(p, sizeof p, "%s/%s.app", dir, s->t[i].stem);
     if (unlink(p) != 0) return -1;
+    if (s->t[i].user && tile_set_icon_owned(s->t[i].m.icon_path, s->user_dir)) unlink(s->t[i].m.icon_path);   /* the icon the pin carried in its own directory */
     snprintf(p, sizeof p, "%s/%s.sh", dir, s->t[i].stem);
     unlink(p);
     snprintf(p, sizeof p, "%s/%s.ppm", dir, s->t[i].stem);
@@ -415,6 +433,17 @@ static inline int tile_set_remove(TileSet *s, int i) {
     s->n--;
     tile_set_compose(s);
     return 0;
+}
+
+static inline int tile_set_remove(TileSet *s, int i) {
+    return tile_set_can_remove(s, i) ? tile_set__drop(s, i) : -1;
+}
+
+/* Removes tile i when it is one of the user's own pins (read from the user directory), shortcut=yes or not: the
+ * launcher's answer to a pin whose program cannot start.  A tile of the system directory is never removed here. */
+static inline int tile_set_remove_user(TileSet *s, int i) {
+    if (i < 0 || i >= s->n || !s->t[i].user || !s->t[i].stem[0] || !s->user_dir[0]) return -1;
+    return tile_set__drop(s, i);
 }
 
 /* ── The tile menu ──────────────────────────────────────────────────────────── */
