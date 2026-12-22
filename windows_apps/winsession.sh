@@ -6,8 +6,9 @@
 # run.sh stops Xorg. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
 # next letter from E:; CD drives start at I: (wincd). Program output goes to $HOME/session.log (the wine home), capped.
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
-#                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
-#                                    hide), then record the tile's screen size (screen_record)
+#                                    (<id>.cd) in the CD drives, the Desktop shortcuts held (winentries
+#                                    hide) and its program's OpenGL extension year (<id>.gl, wingl), then
+#                                    record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows ME (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
 #                                    empty CD drive I: (a disc cannot be changed once Wine runs); afterwards
@@ -131,6 +132,13 @@ session() {
     wineserver -w 2>/dev/null
     kill "$watch" 2>/dev/null
     stop
+}
+
+# gl_year <year>: the program sees only the OpenGL extensions up to that year (wingl); an empty year sets no limit.
+gl_year() {
+    if [ -n "$1" ]; then
+        export MESA_EXTENSION_MAX_YEAR="$1"
+    fi
 }
 
 # The programs and shortcuts of drive C:, for winentries new.
@@ -316,6 +324,21 @@ play)
         ;;
     esac
     path=$(winentries hide "$path") || exit 1
+    # Finding a shortcut's program starts Wine (winentries target), so the tile keeps its year in <id>.gl until
+    # the shortcut or the program is newer.
+    gl=$APPS/$2.gl
+    if [ ! -f "$gl" ] || [ -n "$(find "$path" -newer "$gl")" ]; then
+        prog=$path
+        if [ "$kind" = lnk ]; then
+            prog=$(winentries target "$path")
+        fi
+        {
+            if [ -n "$prog" ]; then
+                wingl year "$prog"
+            fi
+        } > "$gl"
+    fi
+    gl_year "$(cat "$gl")"
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"
     else
@@ -360,6 +383,7 @@ run)
     dir=$2
     exe=$3
     shift 3
+    gl_year "$(wingl year "$DRIVE_C/$dir/$exe")"
     cd "$DRIVE_C/$dir" && session wine "$exe" "$@"
     ;;
 stop)

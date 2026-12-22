@@ -5,9 +5,9 @@
 # (/ludbox/added). A tile is the
 # manifest <id>.app (privileged=yes: the launcher runs /opt/games/arca_priv wine-launch <id>, which re-validates the id), the run
 # file <id>.run (kind and Unix path, read by winsession), the icon <id>.ppm when one is found, the
-# screen size <id>.screen once the tile has run (winsession), and the disc images <id>.cd (one Unix path per
-# line, the CD drives of its sessions) of a tile that an install from disc images made. Paths in a manifest
-# are the unit's.
+# screen size <id>.screen and the OpenGL extension year <id>.gl once the tile has run (winsession), and the
+# disc images <id>.cd (one Unix path per line, the CD drives of its sessions) of a tile that an install from
+# disc images made. Paths in a manifest are the unit's.
 #   winentries                          make the folder again
 #   winentries add <program> [<name>]   add a program (a Unix path in the chroot), make the folder, and
 #                                       pick its Direct3D path (winnine auto)
@@ -246,8 +246,9 @@ make_folder() {
             fi
         fi
     done
-    # Icons, screen sizes (winsession, the settings page) and disc lists of tiles that are gone.
-    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.size "$APPS"/w-*.cd; do
+    # Icons, screen sizes (winsession, the settings page), extension years (winsession) and disc lists of tiles
+    # that are gone.
+    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.size "$APPS"/w-*.gl "$APPS"/w-*.cd; do
         if [ -f "$p" ] && [ ! -f "${p%.*}.app" ]; then
             rm -f "$p"
         fi
