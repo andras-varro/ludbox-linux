@@ -1072,7 +1072,7 @@ static void open_unzip_note(const Game *g)
     const char *base = strrchr(g->file, '/');
     base = base ? base + 1 : g->file;
     char m[96];
-    snprintf(m, sizeof m, "%s MUST BE UNPACKED BEFORE IT CAN BE PLAYED", base);
+    snprintf(m, sizeof m, "%.50s MUST BE UNPACKED BEFORE IT CAN BE PLAYED", base);
     modal_dialog_init(&g_dlg, "PLEASE UNZIP", m, 1);
     modal_dialog_set_button(&g_dlg, 0, "OK", BTN_COLOR_INFO, COLOR_WHITE);
     modal_dialog_set_focus(&g_dlg, 0);
