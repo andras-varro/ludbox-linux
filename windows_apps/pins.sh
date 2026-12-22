@@ -65,6 +65,9 @@ WINE_PATCHES=(
     # ntdll takes the Windows version from an AppDefaults key named by the program's full path, with / for \,
     # before the key named by its file name, so two programs of the same name can report different versions.
     "$SRC/wine-ntdll-version-path.patch"
+    # ws2_32's host entry for the local name leaves out adapters without an IPv4 address instead of listing
+    # 0.0.0.0 for them, so a reverse lookup of each listed address can succeed.
+    "$SRC/wine-ws2_32-local-ips.patch"
 )
 # otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
 # that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for
@@ -77,7 +80,7 @@ OTVDM_PATCHES=(
     "$SRC/otvdm-mingw.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
-PE_DLLS=(ddraw d2d1 mcicda ntdll)
+PE_DLLS=(ddraw d2d1 mcicda ntdll ws2_32)
 # win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
 # A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
 WIN32U_PATCHES=(
@@ -150,4 +153,8 @@ RUNTIME_PACKAGES=(
     imagemagick icoutils
     # winsession install: the programs an Inno Setup installer carries
     innoextract
+    # Windows resolves the machine's own addresses to its name, and Wine's gethostbyaddr asks the Unix resolver,
+    # which knows only /etc/hosts and DNS; a program that reads the host entry of its own address without a check
+    # crashes when DHCP hands out an address that has no reverse entry. Its postinst adds it to nsswitch.conf.
+    libnss-myhostname
 )

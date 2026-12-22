@@ -1,0 +1,25 @@
+diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
+--- a/dlls/ws2_32/protocol.c
++++ b/dlls/ws2_32/protocol.c
+@@ -880,6 +880,21 @@
+         }
+     }
+ 
++    /* An adapter without an IPv4 address reports 0.0.0.0, which Windows never lists for the local host and which
++     * no reverse lookup resolves; a route on it (a default route of an unplugged port) must not add it. */
++    for (i = j = 0; i < numroutes; i++)
++    {
++        if (route_addrs[i].addr.s_addr != INADDR_ANY)
++        {
++            route_addrs[j++] = route_addrs[i];
++        }
++    }
++    numroutes = j;
++    if (numroutes == 0)
++    {
++        goto cleanup;
++    }
++
+     /* Allocate a hostent and enough memory for all the IPs,
+      * including the NULL at the end of the list.
+      */
