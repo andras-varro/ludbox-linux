@@ -92,6 +92,18 @@ void wl_name_clean(const char *in, char *out, size_t n);
  * with a non-empty stem (its .sig and .sig2 are checked by the caller). */
 bool wl_is_stick_asset(const char *name);
 
+/* A bottle folder offered by IMPORT: where it is and what to call it. */
+typedef struct {
+    char path[200];
+    char label[WL_NAME_MAX + 1];
+} WlImport;
+
+/* Appends to out[*n] (at most max) every bottle (a folder holding prefix/drive_c) found on one stick: the
+ * stick root itself (labelled stick), each folder directly in it, and the backup export layout
+ * [<folder>/]ludbox-files-<host>/home/<account>/bottles/<name>.  Bounded: fixed depth,
+ * no recursion.  Never writes. */
+void wl_scan_imports(const char *root, const char *stick, WlImport *out, int *n, int max);
+
 /* Text after "arca-winlab: " on the LAST such line (CR/newline cut); false
  * and "" when none.  Wine's own output around it is ignored. */
 bool wl_last_message(const char *text, char *out, size_t n);

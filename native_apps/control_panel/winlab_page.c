@@ -287,20 +287,6 @@ static void start_bottle_job(int kind, const char *a, const char *b, const char 
 }
 
 /* ---- import folders on a USB stick ---- */
-static bool has_prefix(const char *dir) {
-    char p[256];
-    struct stat s;
-    snprintf(p, sizeof p, "%s/prefix/drive_c", dir);
-    return stat(p, &s) == 0 && S_ISDIR(s.st_mode);
-}
-
-static void add_import(const char *dir, const char *label) {
-    if (n_imp >= IMP_MAX || !has_prefix(dir)) return;
-    snprintf(imp_path[n_imp], sizeof imp_path[0], "%s", dir);
-    snprintf(imp_label[n_imp], sizeof imp_label[0], "%s", label);
-    n_imp++;
-}
-
 /* The one listing of mounted sticks: /media/usb*, calling fn(root, name) for each. */
 static void each_usb_root(void (*fn)(const char *root, const char *name)) {
     DIR *m = opendir("/media");
@@ -315,16 +301,13 @@ static void each_usb_root(void (*fn)(const char *root, const char *name)) {
 }
 
 static void scan_root(const char *root, const char *name) {
-    add_import(root, name);
-    DIR *d = opendir(root);
-    struct dirent *f;
-    while (d && (f = readdir(d))) {
-        if (f->d_name[0] == '.' || strlen(root) + strlen(f->d_name) + 2 > sizeof imp_path[0]) continue;
-        char sub[544];
-        snprintf(sub, sizeof sub, "%s/%s", root, f->d_name);
-        add_import(sub, f->d_name);
+    WlImport found[IMP_MAX];
+    int n = 0;
+    wl_scan_imports(root, name, found, &n, IMP_MAX - n_imp);
+    for (int i = 0; i < n && n_imp < IMP_MAX; i++, n_imp++) {
+        snprintf(imp_path[n_imp], sizeof imp_path[0], "%s", found[i].path);
+        snprintf(imp_label[n_imp], sizeof imp_label[0], "%s", found[i].label);
     }
-    if (d) closedir(d);
 }
 
 static void scan_imports(void) {
@@ -692,7 +675,7 @@ static CpPageResult winlab_input(Config *cfg, int tx, int ty, bool touching, uin
         case A_COPY: entry = E_COPY; return CP_PAGE_FULLSCREEN;
         case A_IMPORT:
             scan_imports();
-            if (n_imp == 0) { cp_notice("NO BOTTLES FOUND", "PUT A USB STICK IN WITH A FOLDER\nTHAT HOLDS prefix/drive_c."); return CP_PAGE_IDLE; }
+            if (n_imp == 0) { cp_notice("NO BOTTLES FOUND", "PUT A USB STICK IN WITH A BOTTLE FOLDER\n(prefix/drive_c) OR A BACKUP EXPORT."); return CP_PAGE_IDLE; }
             view = V_IMPORT;
             list_reload();
             break;

@@ -196,3 +196,75 @@ bool wl_is_stick_asset(const char *name) {
     size_t n = name ? strlen(name) : 0, s = sizeof suffix - 1;
     return n > s && strcmp(name + n - s, suffix) == 0;
 }
+
+/* ---- IMPORT scan ---- */
+#include <dirent.h>
+#include <sys/stat.h>
+
+static bool wl_has_prefix(const char *dir) {
+    char p[300];
+    struct stat s;
+    snprintf(p, sizeof p, "%s/prefix/drive_c", dir);
+    return stat(p, &s) == 0 && S_ISDIR(s.st_mode);
+}
+
+static void wl_add(const char *dir, const char *label, WlImport *out, int *n, int max) {
+    if (*n >= max || strlen(dir) >= sizeof out[0].path || !wl_has_prefix(dir)) return;
+    snprintf(out[*n].path, sizeof out[*n].path, "%s", dir);
+    snprintf(out[*n].label, sizeof out[*n].label, "%s", label);
+    (*n)++;
+}
+
+/* The backup export's files folder: <files>/home/<account>/bottles/<name>, exactly three levels, each listed once. */
+static void wl_scan_export(const char *files, WlImport *out, int *n, int max) {
+    char hd[300];
+    if (snprintf(hd, sizeof hd, "%s/home", files) >= (int)sizeof hd) return;
+    DIR *h = opendir(hd);
+    struct dirent *a;
+    while (h && (a = readdir(h))) {
+        if (a->d_name[0] == '.' || strlen(hd) + strlen(a->d_name) + 9 > sizeof hd) continue;
+        char bd[300];
+        if (snprintf(bd, sizeof bd, "%s/%s/bottles", hd, a->d_name) >= (int)sizeof bd) continue;
+        DIR *b = opendir(bd);
+        struct dirent *e;
+        while (b && (e = readdir(b))) {
+            if (e->d_name[0] == '.' || strlen(bd) + strlen(e->d_name) + 2 > sizeof out[0].path) continue;
+            char bot[300];
+            if (snprintf(bot, sizeof bot, "%s/%s", bd, e->d_name) >= (int)sizeof bot) continue;
+            wl_add(bot, e->d_name, out, n, max);
+        }
+        if (b) closedir(b);
+    }
+    if (h) closedir(h);
+}
+
+static bool wl_is_files_dir(const char *name) {
+    return strncmp(name, "ludbox-files-", 13) == 0;
+}
+
+void wl_scan_imports(const char *root, const char *stick, WlImport *out, int *n, int max) {
+    wl_add(root, stick, out, n, max);
+    DIR *d = opendir(root);
+    struct dirent *f;
+    while (d && (f = readdir(d))) {
+        if (f->d_name[0] == '.' || strlen(root) + strlen(f->d_name) + 2 > sizeof out[0].path) continue;
+        char sub[300];
+        if (snprintf(sub, sizeof sub, "%s/%s", root, f->d_name) >= (int)sizeof sub) continue;
+        wl_add(sub, f->d_name, out, n, max);
+        if (wl_is_files_dir(f->d_name)) {
+            wl_scan_export(sub, out, n, max);
+        } else {
+            /* one folder around the export (the folder the backup was written to) */
+            DIR *s = opendir(sub);
+            struct dirent *g;
+            while (s && (g = readdir(s))) {
+                if (!wl_is_files_dir(g->d_name) || strlen(sub) + strlen(g->d_name) + 2 > sizeof sub) continue;
+                char ex[300];
+                if (snprintf(ex, sizeof ex, "%s/%s", sub, g->d_name) >= (int)sizeof ex) continue;
+                wl_scan_export(ex, out, n, max);
+            }
+            if (s) closedir(s);
+        }
+    }
+    if (d) closedir(d);
+}
