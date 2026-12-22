@@ -169,6 +169,33 @@ re-done or re-tested, and the retro frontend needs a DRM/GBM output path. Pi onl
 the Pi image boots on KMS with every component drawing correctly, and a GLES core presents with no read-back, measured in the
 stats line.
 
+**Wine Cellar on a KMS test kernel, measured 2026-12-22 (Pi 4, `kernel/rpi4/kms-trial.sh`, `build-image.sh --kms --test-tag`).**
+Xorg runs on `modesetting` with glamor and DRI3 (`windows_apps/xstart.sh` picks it when a DRM card has a connector), and GL and
+Direct3D programs ran up to about 1.9× faster than on fbdev at 1024x768, less at 640x480; a program bound by CPU work in Mesa gained
+nothing. A program may pace itself to the mode's refresh, as it would on any real display; fbdev reports no refresh, so the same
+program ran unpaced there, and the pacing stays the program's own choice. Measured side effects still to handle before KMS ships:
+Gallium Nine over DRI3 needs `DRI_PRIME=1`, because the display-only vc4 card opens first and Nine crashes on it (the default SHM
+path opens the render node and works); without an EDID the connector offers only 1024x768, 800x600, 848x480 and 640x480, so a
+tile or probe size that is not one of them keeps the current mode (`win.sh` says so); HDMI audio plays only when the connected
+display's EDID marks it as HDMI (`vc4_hdmi_audio_can_stream` in the 6.12 kernel; the connector re-reads the EDID on hotplug), so
+the trial, with no display reporting one, played on the headphone jack; `/dev/fb0` is the KMS fbdev emulation at the display
+mode.
+
+**What choosing KMS by hardware needs (code survey 2026-12-22, 6.12 kernel source).** The KMS fbdev emulation keeps the mode's
+size and pixel format: `drm_fb_helper_check_var` rejects a larger size or depth and passes a smaller one without applying it, so
+`fb_set_bpp` and the 800x480 sizing in `native_apps/common/framebuffer.c` and `fb_native.c` report success and the apps draw
+unscaled in a corner of the screen (the firmware framebuffer scales today; only `frame`, `jfvideo` and `jellyfin` scale their own
+output). Apps that need a fixed depth (`clock` exits without 32 bpp; `vnc_client` and ScummVM draw 16 bpp) depend on the same fix.
+Proposal: a DRM output in the shared framebuffer library that puts each app's buffer, at its own size and format, on a plane the
+HVS scales, with DRM-master handoff between the launcher and the programs it starts. `board_profile()`
+(`native_apps/common/board.c`) and `lib/arca-board.sh` tell the boards apart but not a KMS display from the firmware one; a KMS
+probe (a connected connector under `/sys/class/drm`, as `win.sh` and `xstart.sh` scan) is to be defined once for C and shell.
+The Pi 3 and Pi 4 share the card's `config.txt` and kernel command line (`tests/arca_board_test.sh`), so the overlay needs a
+per-board section; with `DRM_VC4` as a module, a boot script that opens `/dev/fb0` (the screen mirror at S93) can run before it
+exists. The RW20's omapfb paths are gated by `board_profile`, `/sys/module/omapdss` or the rotate type and are not affected.
+**Open:** the scaler design (operator decision), then the depth fixes, the probe, the boot order, and the launcher's framebuffer
+restore after an X session on KMS.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.

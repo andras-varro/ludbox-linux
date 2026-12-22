@@ -18,7 +18,7 @@ WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
 # (a size that matches NxN), never sourced or run.
 APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
-# The tile's screen size reaches fbset as root, and the wine account writes it: exactly "<w>x<h>", digits only,
+# The tile's screen size reaches fbset as root (or xrandr in the session), and the wine account writes it: exactly "<w>x<h>", digits only,
 # one line (a second line or a trailing word fails), each side 1 to 4 digits and 1 to 4096.
 screen_ok() {
     case $1 in ''|*[!0-9x]*|*x*x*|x*|*x) return 1 ;; esac
@@ -122,7 +122,18 @@ if [ -x /opt/games/winwatch ]; then
     /opt/games/winwatch "$pad" > /dev/null 2>&1 &
     watcher=$!
 fi
-if [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "${screen#*x}" 32; then
+# On a kernel with KMS (a DRM card with a connector) the framebuffer is the console's, at the display mode, and
+# refuses another size: the session's X server takes the tile's size instead. xrandr knows only the connector's
+# modes; any other size (PROBE_SCREEN on a display without it) keeps the display mode.
+kms=
+for c in /sys/class/drm/card[0-9]*-*; do
+    if [ -e "$c" ]; then
+        kms=1
+    fi
+done
+if [ -n "$screen" ] && [ -n "$kms" ]; then
+    cmd="{ DISPLAY=:0 xrandr -s $screen || echo 'win.sh: $screen is not a display mode, the session keeps the current one' >&2; }; $cmd"
+elif [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "${screen#*x}" 32; then
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1
 fi

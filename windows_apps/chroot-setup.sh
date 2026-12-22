@@ -56,7 +56,7 @@ install -m 755 "$SRC/xstart.sh" /usr/local/bin/xstart
 install -m 755 "$SRC/winsession.sh" /usr/local/bin/winsession
 install -m 755 "$SRC/winentries.sh" /usr/local/bin/winentries
 install -m 755 "$SRC/wincd.sh" /usr/local/bin/wincd
-install -m 644 "$SRC/xorg-fbdev.conf" /etc/X11/xorg-fbdev.conf
+install -m 644 "$SRC/xorg-lab.conf" /etc/X11/xorg-lab.conf
 
 if [ ! -x /root/wine/bin/wine ]; then
     # shellcheck disable=SC2153  # WINE_SHA is set in pins.sh
