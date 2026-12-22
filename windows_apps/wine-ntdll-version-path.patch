@@ -1,0 +1,42 @@
+diff --git a/dlls/ntdll/version.c b/dlls/ntdll/version.c
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -507,6 +507,26 @@ void version_init(void)
+     NtClose( root );
+     if (!config_key) goto done;
+ 
++    attr.RootDirectory = config_key;
++
++    /* @@ Wine registry key: HKCU\Software\Wine\AppDefaults\<the program's full path, '/' for '\'> */
++    /* a file name never holds a '/', so this key cannot be one named by the file name alone */
++    wcscpy( appversion, L"AppDefaults\\" );
++    if (wcslen( appversion ) + wcslen( appname ) < ARRAY_SIZE( appversion ))
++    {
++        WCHAR *q = appversion + wcslen( appversion );
++
++        wcscpy( q, appname );
++        for (; *q; q++) if (*q == '\\') *q = '/';
++        RtlInitUnicodeString( &nameW, appversion );
++        if (!NtOpenKey( &hkey, KEY_ALL_ACCESS, &attr ))
++        {
++            TRACE( "getting version from %s\n", debugstr_w(appversion) );
++            got_win_ver = parse_win_version( hkey );
++            NtClose( hkey );
++        }
++    }
++
+     /* open AppDefaults\\appname key */
+ 
+     if ((p = wcsrchr( appname, '/' ))) appname = p + 1;
+@@ -515,10 +535,9 @@ void version_init(void)
+     wcscpy( appversion, L"AppDefaults\\" );
+     wcscat( appversion, appname );
+     RtlInitUnicodeString( &nameW, appversion );
+-    attr.RootDirectory = config_key;
+ 
+     /* @@ Wine registry key: HKCU\Software\Wine\AppDefaults\app.exe */
+-    if (!NtOpenKey( &hkey, KEY_ALL_ACCESS, &attr ))
++    if (!got_win_ver && !NtOpenKey( &hkey, KEY_ALL_ACCESS, &attr ))
+     {
+         TRACE( "getting version from %s\n", debugstr_w(appversion) );
+         got_win_ver = parse_win_version( hkey );

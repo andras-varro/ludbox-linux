@@ -185,23 +185,44 @@ version_restore() {
 # AppDefaults report Windows 10 for each such installer on D:, a stick or a mounted disc (inno_scan), and the
 # <name>.tmp it starts, and for each program in its file list (innoextract) with its <name>.tmp, since an
 # installer can unpack a further Inno Setup installer and run it. The setup data is in the installer's first
-# MiB, or in <name>-0.bin next to an installer built without the setup loader. A name that has a version of
-# its own keeps it. The keys go by file name, so they last only for the session (INNO_KEYS, inno_clear).
+# MiB, or in <name>-0.bin next to an installer built without the setup loader. The installer's key is named by
+# its full path (path_key, wine-ntdll-version-path.patch), because installers of every kind share names such as
+# setup.exe; the others go by file name. A key that has a version of its own keeps it. The keys last only for
+# the session (INNO_KEYS, inno_clear).
 # A disc inserted while the session runs is scanned by `winsession inno-scan` (from wincd insert).
 inno_defaults() {
     inno_clear
     inno_scan /mnt/d /media/usb* /mnt/cd/*
 }
 
+# path_key <file>: the AppDefaults key of a file on a drive whose dosdevices link is a folder: its Windows path
+# with / for \ (d:/folder/setup.exe), as Wine sees a program started from that drive. Fails for another file,
+# and for a key over the registry's 255 characters.
+path_key() {
+    for l in "$HOME"/.wine/dosdevices/?:; do
+        t=$(readlink "$l") || continue
+        case $1 in
+        "$t"/*)
+            k=$(basename "$l")${1#"$t"}
+            if [ "${#k}" -le 255 ]; then
+                printf '%s\n' "$k"
+                return 0
+            fi
+            ;;
+        esac
+    done
+    return 1
+}
+
 # inno_scan <directory>...: the Inno Setup 5.5 and later installers under the directories (three levels deep)
 # get the Windows 10 version from inno_defaults' rule; their keys are appended to INNO_KEYS, and only the new
 # ones are imported, without waiting for the wineserver (inside a live session it never returns).
 inno_scan() {
-    names=/tmp/winsession-inno-names
+    keys=/tmp/winsession-inno-keys
     list=/tmp/winsession-inno-list
     held=/tmp/winsession-inno-held
     new=/tmp/winsession-inno-new
-    : > "$names"
+    : > "$keys"
     find "$@" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
         for s in "$f" "${f%.*}-0.bin"; do
             v=$(head -c 1048576 "$s" 2>/dev/null | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' \
@@ -217,14 +238,18 @@ inno_scan() {
         major=${v%%.*}
         minor=${v#*.}
         if [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 5 ]; }; then
-            basename "$f" >> "$names"
-            if ! innoextract -l "$f" > "$list" 2>&1; then
-                echo "inno_defaults: no file list from $(basename "$f")" >> "$LOG"
+            b=$(basename "$f")
+            if ! path_key "$f" >> "$keys"; then
+                echo "inno_defaults: no drive path for $b" >> "$LOG"
             fi
-            grep -o -i -E '"[^"]*\.exe"' "$list" | tr -d '"' | sed 's#.*/##' >> "$names"
+            echo "${b%.*}.tmp" >> "$keys"
+            if ! innoextract -l "$f" > "$list" 2>&1; then
+                echo "inno_defaults: no file list from $b" >> "$LOG"
+            fi
+            grep -o -i -E '"[^"]*\.exe"' "$list" | tr -d '"' | sed -e 's#.*/##' -e p -e 's/\.[^.]*$/.tmp/' >> "$keys"
         fi
     done
-    if [ ! -s "$names" ]; then
+    if [ ! -s "$keys" ]; then
         return 0
     fi
     rm -f /tmp/winsession-inno.reg
@@ -233,10 +258,7 @@ inno_scan() {
     tr -d '\r\000' < /tmp/winsession-inno.reg 2>/dev/null | awk '
         /^\[/ { k = $0; sub(/^\[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\/, "", k); sub(/\]$/, "", k); next }
         /^"Version"=/ && k !~ /\\/ { print tolower(k) }' > "$held"
-    tr '[:upper:]' '[:lower:]' < "$names" | sed 's/\.exe$//' | while IFS= read -r n; do
-        echo "$n.exe"
-        echo "$n.tmp"
-    done | sort -u | grep -v -x -F -f "$held" > "$new"
+    tr '[:upper:]' '[:lower:]' < "$keys" | sort -u | grep -v -x -F -f "$held" > "$new"
     if [ ! -s "$new" ]; then
         return 0
     fi
@@ -309,6 +331,8 @@ install)
     # an InstallScript installer refuses Windows 95, 98 and NT 4, so the session reports Windows ME, and the
     # prefix's own version comes back afterwards (version_restore).
     rm -f "$VERSION_OLD"
+    # The drive links come first: path_key names each installer by them.
+    drives
     inno_defaults
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
     cd "$HOME" && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \

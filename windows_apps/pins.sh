@@ -62,6 +62,9 @@ WINE_PATCHES=(
     # mcicda serves a drive that has Z:\tmp\wincd\<letter>.cue from that cue sheet and its .bin files: TOC, position
     # and the sectors that digital playback reads; other drives are unchanged.
     "$SRC/wine-mcicda-cue.patch"
+    # ntdll takes the Windows version from an AppDefaults key named by the program's full path, with / for \,
+    # before the key named by its file name, so two programs of the same name can report different versions.
+    "$SRC/wine-ntdll-version-path.patch"
 )
 # otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
 # that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for
@@ -74,7 +77,7 @@ OTVDM_PATCHES=(
     "$SRC/otvdm-mingw.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
-PE_DLLS=(ddraw d2d1 mcicda)
+PE_DLLS=(ddraw d2d1 mcicda ntdll)
 # win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
 # A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
 WIN32U_PATCHES=(
