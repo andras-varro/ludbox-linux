@@ -1,0 +1,71 @@
+diff -ruN a/src/gallium/drivers/v3d/v3d_resource.c b/src/gallium/drivers/v3d/v3d_resource.c
+--- a/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 09:29:17.427819400 +0100
++++ b/src/gallium/drivers/v3d/v3d_resource.c	2026-12-22 09:35:12.175913700 +0100
+@@ -23,6 +23,8 @@
+  */
+ 
+ #include "pipe/p_defines.h"
++#include "util/u_blitter.h"
++#include "util/box.h"
+ #include "util/u_memory.h"
+ #include "util/format/u_format.h"
+ #include "util/perf/cpu_trace.h"
+@@ -1218,6 +1220,49 @@
+                                                             U_TRANSFER_HELPER_MSAA_MAP);
+ }
+ 
++/* Texture copies run on the GPU through v3d_blit. Buffers, raster sources
++ * (v3d_render_blit copies those through this hook), copies within one
++ * resource and anything the blitter cannot draw take the CPU path, which
++ * maps both sides and de-tiles and re-tiles every pixel.
++ */
++static void
++v3d_resource_copy_region(struct pipe_context *pctx,
++                         struct pipe_resource *dst, unsigned dst_level,
++                         unsigned dstx, unsigned dsty, unsigned dstz,
++                         struct pipe_resource *src, unsigned src_level,
++                         const struct pipe_box *src_box)
++{
++        struct v3d_context *v3d = v3d_context(pctx);
++        struct pipe_blit_info info = {
++                .dst.resource = dst,
++                .dst.level = dst_level,
++                .dst.format = dst->format,
++                .src.resource = src,
++                .src.level = src_level,
++                .src.format = src->format,
++                .src.box = *src_box,
++                .mask = PIPE_MASK_RGBA,
++                .filter = PIPE_TEX_FILTER_NEAREST,
++        };
++
++        u_box_3d(dstx, dsty, dstz, src_box->width, src_box->height,
++                 src_box->depth, &info.dst.box);
++
++        if (dst->target == PIPE_BUFFER || src->target == PIPE_BUFFER ||
++            src == dst || !v3d_resource(src)->tiled ||
++            src->format != dst->format ||
++            src->nr_samples != dst->nr_samples ||
++            util_format_is_compressed(src->format) ||
++            util_format_is_depth_or_stencil(src->format) ||
++            !util_blitter_is_blit_supported(v3d->blitter, &info)) {
++                util_resource_copy_region(pctx, dst, dst_level, dstx, dsty,
++                                          dstz, src, src_level, src_box);
++                return;
++        }
++
++        v3d_blit(pctx, &info);
++}
++
+ void
+ v3d_resource_context_init(struct pipe_context *pctx)
+ {
+@@ -1230,7 +1275,7 @@
+         pctx->texture_subdata = v3d_texture_subdata;
+         pctx->create_surface = v3d_create_surface;
+         pctx->surface_destroy = v3d_surface_destroy;
+-        pctx->resource_copy_region = util_resource_copy_region;
++        pctx->resource_copy_region = v3d_resource_copy_region;
+         pctx->blit = v3d_blit;
+         pctx->generate_mipmap = v3d_generate_mipmap;
+         pctx->flush_resource = v3d_flush_resource;

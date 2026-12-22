@@ -101,6 +101,8 @@ MESA_SHA=e641ae27191d387599219694560d221b7feaa91c900bcec46bf444218ed66025
 MESA_PATCHES=(
     # v3d in Nine's driver list, clip_halfz, persistent-coherent maps, two NULL faults, constants as user buffers.
     "$SRC/mesa-nine-v3d.patch"
+    # v3d texture copies (resource_copy_region) on the GPU instead of a CPU de-tile and re-tile.
+    "$SRC/mesa-v3d-copy-blit.patch"
 )
 # wine-nine-standalone: the d3d9.dll that hands Direct3D 9 to the adapter, built as a 32-bit winelib.
 NINE_VER=0.10
