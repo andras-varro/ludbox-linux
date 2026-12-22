@@ -975,7 +975,7 @@ ceilings() {
 232	lib/CLAUDE.md
 106	device-files/CLAUDE.md
 324	tests/CLAUDE.md
-215	scummvm-arca/CLAUDE.md
+220	scummvm-arca/CLAUDE.md
 162	vnc_client/CLAUDE.md
 137	.claude/skills/doc-update/SKILL.md
 180	kernel/README.md

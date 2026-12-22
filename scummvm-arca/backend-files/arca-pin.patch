@@ -1,0 +1,123 @@
+diff --git a/common/config-manager.cpp b/common/config-manager.cpp
+index 6d949cfa..c4238571 100644
+--- a/common/config-manager.cpp
++++ b/common/config-manager.cpp
+@@ -26,6 +26,11 @@
+ #include "common/system.h"
+ #include "common/textconsole.h"
+ 
++#if __has_include("backends/platform/arca/arca-pin.h")
++#include "backends/platform/arca/arca-pin.h"
++#define ARCA_PIN 1
++#endif
++
+ static bool isValidDomainName(const Common::String &domName) {
+ 	const char *p = domName.c_str();
+ 	while (*p && (Common::isAlnum(*p) || *p == '-' || *p == '_'))
+@@ -746,6 +751,10 @@ void ConfigManager::removeGameDomain(const String &domName) {
+ 		_activeDomainName.clear();
+ 		_activeDomain = nullptr;
+ 	}
++#ifdef ARCA_PIN
++	// A game that is gone takes its launcher shortcut with it (best effort)
++	ArcaPin::remove(domName);
++#endif
+ 	_gameDomains.erase(domName);
+ }
+ 
+diff --git a/gui/editgamedialog.cpp b/gui/editgamedialog.cpp
+index d21ccc7e..95f6484b 100644
+--- a/gui/editgamedialog.cpp
++++ b/gui/editgamedialog.cpp
+@@ -27,6 +27,11 @@
+ #include "common/config-manager.h"
+ #include "common/gui_options.h"
+ #include "common/translation.h"
++
++#if __has_include("backends/platform/arca/arca-pin.h")
++#include "backends/platform/arca/arca-pin.h"
++#define ARCA_PIN 1
++#endif
+ #include "common/system.h"
+ 
+ #include "gui/browser.h"
+@@ -425,6 +430,12 @@ void EditGameDialog::addGameControls(GuiObject *boss, const Common::String &pref
+ 		if (checkGameGUIOptionPlatform(p->id, _guioptionsString))
+ 			_platformPopUp->appendEntry(p->description, p->id);
+ 	}
++
++#ifdef ARCA_PIN
++	// Launcher shortcut: the state is the shortcut's files in the current profile, not scummvm.ini
++	_arcaPinCheckbox = new CheckboxWidget(boss, prefix + "ArcaPin", ArcaPin::checkboxLabel());
++	_arcaPinCheckbox->setState(ArcaPin::exists(_domain));
++#endif
+ }
+ 
+ void EditGameDialog::setupGraphicsTab() {
+@@ -574,6 +585,15 @@ void EditGameDialog::apply() {
+ 	ConfMan.setInt("hotspot_marker", _hotspotMarkerPopUp->getSelectedTag(), _domain);
+ 	ConfMan.setBool("show_hotspot_text", _showHotspotTextCheckbox->getState(), _domain);
+ 
++#ifdef ARCA_PIN
++	if (_arcaPinCheckbox) {
++		if (_arcaPinCheckbox->getState())
++			ArcaPin::add(_domain);
++		else
++			ArcaPin::remove(_domain);
++	}
++#endif
++
+ 	OptionsDialog::apply();
+ }
+ 
+@@ -718,6 +738,10 @@ void EditGameDialog::handleCommand(CommandSender *sender, uint32 cmd, uint32 dat
+ 				alert.runModal();
+ 				return;
+ 			}
++#ifdef ARCA_PIN
++			// The shortcut is keyed by the target; apply() writes it again under the new name when ticked
++			ArcaPin::remove(_domain);
++#endif
+ 			ConfMan.renameGameDomain(_domain, newDomain);
+ 			_domain = newDomain;
+ 			if (_engineOptions) {
+diff --git a/gui/editgamedialog.h b/gui/editgamedialog.h
+index aec6ba4d..ccc539fb 100644
+--- a/gui/editgamedialog.h
++++ b/gui/editgamedialog.h
+@@ -83,6 +83,7 @@ protected:
+ 	PopUpWidget *_langPopUp;
+ 	StaticTextWidget *_platformPopUpDesc;
+ 	PopUpWidget *_platformPopUp;
++	CheckboxWidget *_arcaPinCheckbox = nullptr;
+ 
+ 	CheckboxWidget *_globalGraphicsOverride;
+ 	CheckboxWidget *_globalBackendOverride;
+diff --git a/gui/themes/common/highres_layout.stx b/gui/themes/common/highres_layout.stx
+index 326e8e61..ce5d861b 100644
+--- a/gui/themes/common/highres_layout.stx
++++ b/gui/themes/common/highres_layout.stx
+@@ -1830,6 +1830,9 @@
+ 						type = 'PopUp'
+ 				/>
+ 			</layout>
++			<widget name = 'ArcaPin'
++					type = 'Checkbox'
++			/>
+ 			<space size = '5'/>
+ 			<widget name = 'Container'/>
+ 		</layout>
+diff --git a/gui/themes/common/lowres_layout.stx b/gui/themes/common/lowres_layout.stx
+index 380386ea..e51d5da6 100644
+--- a/gui/themes/common/lowres_layout.stx
++++ b/gui/themes/common/lowres_layout.stx
+@@ -1657,6 +1657,9 @@
+ 						type = 'PopUp'
+ 				/>
+ 			</layout>
++			<widget name = 'ArcaPin'
++					type = 'Checkbox'
++			/>
+ 			<space size = '2'/>
+ 			<widget name = 'Container'/>
+ 		</layout>

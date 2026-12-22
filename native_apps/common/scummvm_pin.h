@@ -62,7 +62,7 @@ static inline int scummvm_pin_wrapper_text(char *out, size_t cap, const char *sc
 }
 
 static inline int scummvm_pin__put(const char *path, const void *data, size_t len, mode_t mode) {
-    char tmp[700];
+    char tmp[720];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;

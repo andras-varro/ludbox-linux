@@ -732,6 +732,12 @@ build_scummvm() {
     restore_backend_files
     
     cd "$SCUMMVM_DIR"
+
+    # The Game tab's "Show in launcher" checkbox is laid out in common/*_layout.stx (restored above
+    # from arca-pin.patch); the theme zip ScummVM loads is a build product of those files,
+    # and the one that ships is rebuilt here so the zip carries the row.
+    log_info "Rebuilding gui/themes/scummremastered.zip from the patched layout..."
+    ( cd gui/themes && python3 scummtheme.py make scummremastered ) || { log_error "theme zip rebuild failed"; exit 1; }
     
     # Auto-configure if not yet configured, or reconfigure if stale
     if [ ! -f "config.mk" ]; then

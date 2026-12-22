@@ -216,6 +216,11 @@ second finger cannot click:** a tap (both down < 500 ms, then lifted) opens the 
 Global Main Menu (`EVENT_MAINMENU`) while held; between, nothing. **No screen zone is reserved:** every tap is a click (corner
 triple-taps swallowed the launcher Quit tap). Emit a synthetic `LBUTTONUP` when an overlay opens or closes, or SCI games get stuck walking.
 
+## Launcher shortcuts (the Game tab checkbox)
+
+"Show in <product> launcher" writes and removes the pin files of `../native_apps/common/scummvm_pin.h` in the current profile's launcher directory (glue: `backend-files/arca-pin.cpp`; the files are the only state). Upstream GUI code reaches it through `__has_include`, no define.
+`backend-files/arca-pin.patch` (applied by `restore`, like `mm-engine-data.patch`) carries those edits and the row in `gui/themes/common/*_layout.stx`; `build_scummvm()` rebuilds `scummremastered.zip` from them, so no binary zip is committed.
+
 ## Rendering
 
 Software only. The optimisation log (O1–O12, CPU 80 % -> 32 %) is in

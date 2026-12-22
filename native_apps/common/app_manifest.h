@@ -7,7 +7,8 @@
  * the foreground like exec (same args= device paths), then `[args] <the grid's apps dir> <tile stem>`, and
  * returns to the grid.  At most three words; no key, no item.
  * shortcut=yes: a tile the user added from a game's menu (shortcut.h); the only kind tile_set.h can remove.
- * target=<path>: the file a shortcut starts (a ROM); no file, no tile (the rule is in app_manifest_load).
+ * target=<path>: the file a shortcut starts (a ROM); no file, no tile.  target=scummvm:<name>: a ScummVM game, a tile only while
+ * its [<name>] section is in the account's scummvm.ini (app_manifest_target_gone_ini).  The rules are in app_manifest_load.
  * A manifest needs a name and an exec that is a runnable file.
  */
 #ifndef APP_MANIFEST_H
