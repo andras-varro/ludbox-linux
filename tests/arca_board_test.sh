@@ -469,7 +469,9 @@ WHY=$(readme_ok "$FWLIST" "$README"); chk "E rootfs/board/rpi4/README.md names e
 ! readme_ok "$T/fw.list" "$README" > /dev/null; chk "E negative control: a destination the README does not name"
 
 # records RULES / overlay DIR: the "<target> <source>" pairs of the rpi4 install records and of the overlay.
-records() { awk -F'\t' '$1 == "install" && $2 == "rpi4" { print $4 " " $5 }' "$1" | LC_ALL=C sort; }
+# arca-ctrlaltdel is the one record whose source is the generic overlay (every card image carries it);
+# it is left out of the set and checked on its own below.
+records() { awk -F'\t' '$1 == "install" && $2 == "rpi4" && $4 != "/usr/sbin/arca-ctrlaltdel" { print $4 " " $5 }' "$1" | LC_ALL=C sort; }
 overlay() {
     (cd "$1" && find . -type f | sed 's|^\./||') | while IFS= read -r f; do
         echo "/$f rootfs/board/rpi4/overlay/$f"
@@ -477,6 +479,8 @@ overlay() {
 }
 REC=$(records "$RULES")
 [ -n "$REC" ] && [ "$REC" = "$(overlay "$PI_DIR/overlay")" ]; chk "E the rpi4 provision records and the Pi overlay's files are one set"
+awk -F'\t' '$1 == "install" && $2 == "rpi4" && $4 == "/usr/sbin/arca-ctrlaltdel" && $5 == "rootfs/board/arca/overlay/usr/sbin/arca-ctrlaltdel" { n++ } END { exit n != 1 }' "$RULES" \
+    && [ -f "$REPO_DIR/rootfs/board/arca/overlay/usr/sbin/arca-ctrlaltdel" ]; chk "E the arca-ctrlaltdel record names its file in the generic overlay"
 cp -r "$PI_DIR/overlay" "$T/overlay"
 echo x > "$T/overlay/etc/extra"
 [ "$REC" != "$(overlay "$T/overlay")" ]; chk "E negative control: an overlay file with no record"
