@@ -141,6 +141,8 @@ SUITE_ROWS=(
     "fb565_to_png_test.sh|deploy"
     "winadd_test.sh|deploy"
     "winentries_shape_test.sh|deploy"
+    "winnine_auto_test.sh|deploy"
+    "wingl_test.sh|deploy"
     "folder_sh_test.sh|deploy"
     "doc_check.sh|docs"
 )

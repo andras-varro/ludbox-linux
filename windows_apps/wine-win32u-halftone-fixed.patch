@@ -1,0 +1,522 @@
+--- a/dlls/win32u/dibdrv/primitives.c
++++ b/dlls/win32u/dibdrv/primitives.c
+@@ -7434,22 +7434,24 @@
+     return;
+ }
+ 
+-static float clampf( float value, float min, float max )
++static int clamp( int value, int min, int max )
+ {
+     return max( min, min( value, max ) );
+ }
+ 
+-static int clamp( int value, int min, int max )
++/* Halftone source positions are 32.32 fixed point: float to integer conversions are slow where the x87 unit
++ * is emulated. */
++static LONGLONG clamp_pos( LONGLONG value, int min, int max )
+ {
+-    return max( min, min( value, max ) );
++    return max( (LONGLONG)min << 32, min( value, (LONGLONG)max << 32 ) );
+ }
+ 
+-static BYTE linear_interpolate( BYTE start, BYTE end, float delta )
++static BYTE linear_interpolate( BYTE start, BYTE end, int delta )
+ {
+-    return start + (end - start) * delta + 0.5f;
++    return start + (((end - start) * delta + 0x8000) >> 16);
+ }
+ 
+-static BYTE bilinear_interpolate( BYTE c00, BYTE c01, BYTE c10, BYTE c11, float dx, float dy )
++static BYTE bilinear_interpolate( BYTE c00, BYTE c01, BYTE c10, BYTE c11, int dx, int dy )
+ {
+     return linear_interpolate( linear_interpolate( c00, c01, dx ),
+                                linear_interpolate( c10, c11, dx ), dy );
+@@ -7457,7 +7459,7 @@
+ 
+ static void calc_halftone_params( const struct bitblt_coords *dst, const struct bitblt_coords *src,
+                                   RECT *dst_rect, RECT *src_rect, int *src_start_x,
+-                                  int *src_start_y, float *src_inc_x, float *src_inc_y )
++                                  int *src_start_y, LONGLONG *src_inc_x, LONGLONG *src_inc_y )
+ {
+     int src_width, src_height, dst_width, dst_height;
+     BOOL mirrored_x, mirrored_y;
+@@ -7477,8 +7479,17 @@
+     mirrored_y = (dst->height < 0) != (src->height < 0);
+     *src_start_x = mirrored_x ? src_rect->right - 1 : src_rect->left;
+     *src_start_y = mirrored_y ? src_rect->bottom - 1 : src_rect->top;
+-    *src_inc_x = mirrored_x ? -(float)src_width / dst_width : (float)src_width / dst_width;
+-    *src_inc_y = mirrored_y ? -(float)src_height / dst_height : (float)src_height / dst_height;
++    /* An empty destination draws nothing; its step only has to avoid the division. */
++    *src_inc_x = dst_width ? ((LONGLONG)src_width << 32) / dst_width : 0;
++    *src_inc_y = dst_height ? ((LONGLONG)src_height << 32) / dst_height : 0;
++    if (mirrored_x)
++    {
++        *src_inc_x = -*src_inc_x;
++    }
++    if (mirrored_y)
++    {
++        *src_inc_y = -*src_inc_y;
++    }
+ }
+ 
+ static void halftone_888( const dib_info *dst_dib, const struct bitblt_coords *dst,
+@@ -7486,7 +7497,8 @@
+ {
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     DWORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE c00_r, c01_r, c10_r, c11_r;
+     BYTE c00_g, c01_g, c10_g, c11_g;
+     BYTE c00_b, c01_b, c10_b, c11_b;
+@@ -7496,24 +7508,24 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     dst_ptr = get_pixel_ptr_32( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_32( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride / 4;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0;
+             c01_ptr = src_ptr + x1;
+@@ -7536,11 +7548,11 @@
+             b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+             dst_ptr[dst_x] = ((r << 16) & 0xff0000) | ((g << 8) & 0x00ff00) | (b & 0x0000ff);
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride / 4;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7549,7 +7561,8 @@
+ {
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     DWORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE c00_r, c01_r, c10_r, c11_r;
+     BYTE c00_g, c01_g, c10_g, c11_g;
+     BYTE c00_b, c01_b, c10_b, c11_b;
+@@ -7559,24 +7572,24 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     dst_ptr = get_pixel_ptr_32( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_32( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride / 4;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0;
+             c01_ptr = src_ptr + x1;
+@@ -7599,11 +7612,11 @@
+             b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+             dst_ptr[dst_x] = rgb_to_pixel_masks( dst_dib, r, g, b );
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride / 4;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7612,7 +7625,8 @@
+ {
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     BYTE *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE c00_r, c01_r, c10_r, c11_r;
+     BYTE c00_g, c01_g, c10_g, c11_g;
+     BYTE c00_b, c01_b, c10_b, c11_b;
+@@ -7622,24 +7636,24 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     dst_ptr = get_pixel_ptr_24( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_24( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0 * 3;
+             c01_ptr = src_ptr + x1 * 3;
+@@ -7664,11 +7678,11 @@
+             dst_ptr[dst_x * 3 + 1] = g;
+             dst_ptr[dst_x * 3 + 2] = r;
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7677,7 +7691,8 @@
+ {
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     WORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE c00_r, c01_r, c10_r, c11_r;
+     BYTE c00_g, c01_g, c10_g, c11_g;
+     BYTE c00_b, c01_b, c10_b, c11_b;
+@@ -7687,24 +7702,24 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     dst_ptr = get_pixel_ptr_16( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_16( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride / 2;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0;
+             c01_ptr = src_ptr + x1;
+@@ -7727,11 +7742,11 @@
+             b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+             dst_ptr[dst_x] = ((r << 7) & 0x7c00) | ((g << 2) & 0x03e0) | ((b >> 3) & 0x001f);
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride / 2;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7740,7 +7755,8 @@
+ {
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     WORD *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE c00_r, c01_r, c10_r, c11_r;
+     BYTE c00_g, c01_g, c10_g, c11_g;
+     BYTE c00_b, c01_b, c10_b, c11_b;
+@@ -7750,24 +7766,24 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     dst_ptr = get_pixel_ptr_16( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_16( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride / 2;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0;
+             c01_ptr = src_ptr + x1;
+@@ -7790,11 +7806,11 @@
+             b = bilinear_interpolate( c00_b, c01_b, c10_b, c11_b, dx, dy );
+             dst_ptr[dst_x] = rgb_to_pixel_masks( dst_dib, r, g, b );
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride / 2;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7804,7 +7820,8 @@
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     BYTE *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+     RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     const RGBQUAD *src_clr_table;
+     RECT dst_rect, src_rect;
+     BYTE r, g, b;
+@@ -7812,25 +7829,25 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     src_clr_table = get_dib_color_table( src_dib );
+     dst_ptr = get_pixel_ptr_8( dst_dib, dst_rect.left, dst_rect.top );
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = get_pixel_ptr_8( src_dib, 0, y0 );
+         src_ptr_dy = (y1 - y0) * src_dib->stride;
+         for (dst_x = 0; dst_x < dst_rect.right - dst_rect.left; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + x0;
+             c01_ptr = src_ptr + x1;
+@@ -7854,11 +7871,11 @@
+             }
+             dst_ptr[dst_x] = rgb_to_pixel_colortable( dst_dib, r, g, b );
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_ptr += dst_dib->stride;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7868,7 +7885,8 @@
+     BYTE *dst_col_ptr, *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1;
+     RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE r, g, b, val, c00, c01, c10, c11;
+     const RGBQUAD *src_clr_table;
+     RECT dst_rect, src_rect;
+@@ -7876,25 +7894,25 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     src_clr_table = get_dib_color_table( src_dib );
+     dst_col_ptr = (BYTE *)dst_dib->bits.ptr + (dst_dib->rect.top + dst_rect.top) * dst_dib->stride;
+     for (dst_y = 0; dst_y < dst_rect.bottom - dst_rect.top; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = (BYTE *)src_dib->bits.ptr + (src_dib->rect.top + y0) * src_dib->stride;
+         src_ptr_dy = (y1 - y0) * src_dib->stride;
+         for (dst_x = dst_rect.left; dst_x < dst_rect.right; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + (src_dib->rect.left + x0) / 2;
+             c01_ptr = src_ptr + (src_dib->rect.left + x1) / 2;
+@@ -7945,11 +7963,11 @@
+             else
+                 *dst_ptr = (val << 4) & 0xf0;
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_col_ptr += dst_dib->stride;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 
+@@ -7959,7 +7977,8 @@
+     int src_start_x, src_start_y, src_ptr_dy, dst_x, dst_y, x0, x1, y0, y1, bit_pos;
+     BYTE *dst_col_ptr, *dst_ptr, *src_ptr, *c00_ptr, *c01_ptr, *c10_ptr, *c11_ptr;
+     RGBQUAD c00_rgb, c01_rgb, c10_rgb, c11_rgb, zero_rgb = {0};
+-    float src_inc_x, src_inc_y, float_x, float_y, dx, dy;
++    LONGLONG src_inc_x, src_inc_y, pos_x, pos_y;
++    int dx, dy;
+     BYTE r, g, b, val, c00, c01, c10, c11;
+     const RGBQUAD *src_clr_table;
+     RECT dst_rect, src_rect;
+@@ -7969,26 +7988,26 @@
+     calc_halftone_params( dst, src, &dst_rect, &src_rect, &src_start_x, &src_start_y, &src_inc_x,
+                           &src_inc_y );
+ 
+-    float_y = src_start_y;
++    pos_y = (LONGLONG)src_start_y << 32;
+     bg_entry = *get_dib_color_table( dst_dib );
+     src_clr_table = get_dib_color_table( src_dib );
+     dst_col_ptr = (BYTE *)dst_dib->bits.ptr + (dst_dib->rect.top + dst_rect.top) * dst_dib->stride;
+     for (dst_y = dst_rect.top; dst_y < dst_rect.bottom; ++dst_y)
+     {
+-        float_y = clampf( float_y, src_rect.top, src_rect.bottom - 1 );
+-        y0 = float_y;
++        pos_y = clamp_pos( pos_y, src_rect.top, src_rect.bottom - 1 );
++        y0 = pos_y >> 32;
+         y1 = clamp( y0 + 1, src_rect.top, src_rect.bottom - 1 );
+-        dy = float_y - y0;
++        dy = (pos_y >> 16) & 0xffff;
+ 
+-        float_x = src_start_x;
++        pos_x = (LONGLONG)src_start_x << 32;
+         src_ptr = (BYTE *)src_dib->bits.ptr + (src_dib->rect.top + y0) * src_dib->stride;
+         src_ptr_dy = (y1 - y0) * src_dib->stride;
+         for (dst_x = dst_rect.left; dst_x < dst_rect.right; ++dst_x)
+         {
+-            float_x = clampf( float_x, src_rect.left, src_rect.right - 1 );
+-            x0 = float_x;
++            pos_x = clamp_pos( pos_x, src_rect.left, src_rect.right - 1 );
++            x0 = pos_x >> 32;
+             x1 = clamp( x0 + 1, src_rect.left, src_rect.right - 1 );
+-            dx = float_x - x0;
++            dx = (pos_x >> 16) & 0xffff;
+ 
+             c00_ptr = src_ptr + (src_dib->rect.left + x0) / 8;
+             c01_ptr = src_ptr + (src_dib->rect.left + x1) / 8;
+@@ -8024,11 +8043,11 @@
+                 *dst_ptr = 0;
+             *dst_ptr = (*dst_ptr & ~pixel_masks_1[bit_pos]) | (val & pixel_masks_1[bit_pos]);
+ 
+-            float_x += src_inc_x;
++            pos_x += src_inc_x;
+         }
+ 
+         dst_col_ptr += dst_dib->stride;
+-        float_y += src_inc_y;
++        pos_y += src_inc_y;
+     }
+ }
+ 

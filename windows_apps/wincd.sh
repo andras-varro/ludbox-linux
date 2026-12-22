@@ -147,7 +147,7 @@ insert() {
     if ! WINEDEBUG=-all wine /usr/local/lib/wincd-define.exe i "$MNT/i" "${res#ok }" < /dev/null; then
         echo "wincd: I: keeps the label and serial of the disc before" >&2
     fi
-    # In an install session the session reports Windows 98, which an Inno Setup installer on the disc refuses.
+    # In an install session the session reports Windows ME, which an Inno Setup installer on the disc refuses.
     winsession inno-scan "$MNT/i"
     if [ -n "${DISPLAY:-}" ]; then
         WINEDEBUG=-all wine explorer "I:\\" > /dev/null 2>&1 < /dev/null &

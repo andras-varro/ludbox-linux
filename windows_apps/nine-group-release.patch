@@ -1,0 +1,47 @@
+--- a/d3d9-nine/d3dadapter9.c	2026-12-21 12:18:27.353712900 +0100
++++ b/d3d9-nine/d3dadapter9.c	2026-12-21 12:18:45.244809400 +0100
+@@ -561,8 +561,15 @@
+     }
+     if (FAILED(hr))
+     {
+-        WARN("ADAPTER_PROC failed.\n");
+-        ID3DPresentGroup_Release(present);
++        D3DPRESENT_PARAMETERS *p = pPresentationParameters;
++        WARN("ADAPTER_PROC failed: %#x; behaviour %#x, back buffer %ux%u format %#x count %u, "
++                "multisample %u quality %u, swap effect %u, windowed %d, depth stencil %d format %#x, "
++                "flags %#x, refresh %u, interval %#x.\n", (unsigned)hr, (unsigned)BehaviorFlags,
++                p->BackBufferWidth, p->BackBufferHeight, p->BackBufferFormat, p->BackBufferCount,
++                p->MultiSampleType, (unsigned)p->MultiSampleQuality, p->SwapEffect, p->Windowed,
++                p->EnableAutoDepthStencil, p->AutoDepthStencilFormat, (unsigned)p->Flags,
++                p->FullScreen_RefreshRateInHz, p->PresentationInterval);
++        present_group_release(present);
+         return hr;
+     }
+ 
+--- a/d3d9-nine/present.c	2024-10-06 19:09:38.000000000 +0200
++++ b/d3d9-nine/present.c	2026-12-21 12:18:45.142682300 +0100
+@@ -1584,6 +1584,13 @@
+     return refs;
+ }
+ 
++/* The group's vtable cannot be used from here once the adapter has seen the group: box86 replaces its
++ * entries with native functions for the adapter's calls. */
++ULONG present_group_release(ID3DPresentGroup *group)
++{
++    return DRIPresentGroup_Release((struct DRIPresentGroup *)group);
++}
++
+ static HRESULT WINAPI DRIPresentGroup_QueryInterface(struct DRIPresentGroup *This,
+         REFIID riid, void **ppvObject )
+ {
+--- a/d3d9-nine/present.h	2024-10-06 19:09:38.000000000 +0200
++++ b/d3d9-nine/present.h	2026-12-21 12:18:45.028065100 +0100
+@@ -17,6 +17,8 @@
+         HWND focus, D3DPRESENT_PARAMETERS *params, unsigned nparams, ID3DPresentGroup **group,
+         boolean ex, DWORD BehaviorFlags, struct dri_backend *dri_backend);
+ 
++ULONG present_group_release(ID3DPresentGroup *group);
++
+ HRESULT present_create_adapter9(Display *gdi_display, HDC hdc,
+         struct dri_backend *dri_backend, ID3DAdapter9 **adapter);
+ 

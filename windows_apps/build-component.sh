@@ -430,6 +430,7 @@ LIST
     chroot "$RT" env HOME=/root winentries folder-icon /ludbox/windows_games.ppm
     chmod 644 "$RT/ludbox/windows_games.ppm"
     install -m 755 "$SRC/winnine.sh" "$RT/usr/local/bin/winnine"
+    install -m 755 "$SRC/wingl.sh" "$RT/usr/local/bin/wingl"
     install -m 644 "$SRC/xorg-fbdev.conf" "$RT/etc/X11/xorg-fbdev.conf"
     # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge into a
     # program's folder.
@@ -523,7 +524,7 @@ LIST
     (
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
-            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh xorg-fbdev.conf drirc prefix.reg \
+            get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh wingl.sh xorg-fbdev.conf drirc prefix.reg \
             winevdm-shim.c run.sh play.sh win.sh folder.sh wine-add.sh winadd.sh launch.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
                  "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}"; do

@@ -271,7 +271,7 @@
      if (error)
      {
          free(error);
-@@ -277,9 +442,170 @@
+@@ -277,9 +442,172 @@
      return TRUE;
  }
  
@@ -388,12 +388,12 @@
 +    BOOL late;
 +    BOOL ret;
 +
-+    shm_pace(p);
 +    /* After a pause the frame shows at once: a program that presents only on
-+     * changes would otherwise show each change one present late. */
-+    t0 = shm_now_us();
-+    late = t0 - p->last_us > SHM_PAUSE_US;
-+    p->last_us = t0;
++     * changes would otherwise show each change one present late. The time in
++     * the previous present does not count, so a frame that waits for a slow
++     * GPU is not taken for a pause. */
++    late = shm_now_us() - p->last_us > SHM_PAUSE_US;
++    shm_pace(p);
 +    if (p->worker)
 +    {
 +        t0 = shm_now_us();
@@ -407,6 +407,7 @@
 +            }
 +            ret = shm_present_threaded(p, pp);
 +            shm_stats(p);
++            p->last_us = shm_now_us();
 +            return ret;
 +        }
 +        ERR("No copy stage, copying on the caller's thread\n");
@@ -424,6 +425,7 @@
 +    shm_copy_now(p, pp->shm, src);
 +    ret = shm_put(p, pp, pp->seg);
 +    shm_stats(p);
++    p->last_us = shm_now_us();
 +
 +    return ret;
 +}

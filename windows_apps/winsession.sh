@@ -6,13 +6,14 @@
 # run.sh stops Xorg. D: is /mnt/d (the installer folder, bound by run.sh); each USB stick bound under /media is the
 # next letter from E:; CD drives start at I: (wincd). Program output goes to $HOME/session.log (the wine home), capped.
 #   winsession play <id>             the tile <id> of the Wine Cellar folder (winentries) with its discs
-#                                    (<id>.cd) in the CD drives and the Desktop shortcuts held (winentries
-#                                    hide), then record the tile's screen size (screen_record)
-#   winsession install               Wine's file browser on D:, reporting Windows 98 (Windows 10 to Inno
+#                                    (<id>.cd) in the CD drives, the Desktop shortcuts held (winentries
+#                                    hide) and its program's OpenGL extension year (<id>.gl, wingl), then
+#                                    record the tile's screen size (screen_record)
+#   winsession install               Wine's file browser on D:, reporting Windows ME (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
 #                                    empty CD drive I: (a disc cannot be changed once Wine runs); afterwards
 #                                    the folder is made again, and the new tiles keep the session's discs
-#   winsession files                 Wine's file browser on C:, a normal session (no Windows 98, no installer scan)
+#   winsession files                 Wine's file browser on C:, a normal session (no Windows ME, no installer scan)
 #   winsession uninstall             Wine's Add/Remove Programs list, whose Remove runs a program's own
 #                                    uninstaller; afterwards the folder is made again
 #   winsession run <directory under C:\> <program>.exe [<argument>...]
@@ -133,6 +134,13 @@ session() {
     stop
 }
 
+# gl_year <year>: the program sees only the OpenGL extensions up to that year (wingl); an empty year sets no limit.
+gl_year() {
+    if [ -n "$1" ]; then
+        export MESA_EXTENSION_MAX_YEAR="$1"
+    fi
+}
+
 # The programs and shortcuts of drive C:, for winentries new.
 snapshot() {
     find "$DRIVE_C" -path "$DRIVE_C/windows" -prune -o \( -iname '*.exe' -o -iname '*.lnk' \) -print 2>/dev/null \
@@ -181,27 +189,48 @@ version_restore() {
     wineserver -w
 }
 
-# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows 98,
+# inno_defaults: Inno Setup refuses Windows 9x from 5.5.0 on, so while the session reports Windows ME,
 # AppDefaults report Windows 10 for each such installer on D:, a stick or a mounted disc (inno_scan), and the
 # <name>.tmp it starts, and for each program in its file list (innoextract) with its <name>.tmp, since an
 # installer can unpack a further Inno Setup installer and run it. The setup data is in the installer's first
-# MiB, or in <name>-0.bin next to an installer built without the setup loader. A name that has a version of
-# its own keeps it. The keys go by file name, so they last only for the session (INNO_KEYS, inno_clear).
+# MiB, or in <name>-0.bin next to an installer built without the setup loader. The installer's key is named by
+# its full path (path_key, wine-ntdll-version-path.patch), because installers of every kind share names such as
+# setup.exe; the others go by file name. A key that has a version of its own keeps it. The keys last only for
+# the session (INNO_KEYS, inno_clear).
 # A disc inserted while the session runs is scanned by `winsession inno-scan` (from wincd insert).
 inno_defaults() {
     inno_clear
     inno_scan /mnt/d /media/usb* /mnt/cd/*
 }
 
+# path_key <file>: the AppDefaults key of a file on a drive whose dosdevices link is a folder: its Windows path
+# with / for \ (d:/folder/setup.exe), as Wine sees a program started from that drive. Fails for another file,
+# and for a key over the registry's 255 characters.
+path_key() {
+    for l in "$HOME"/.wine/dosdevices/?:; do
+        t=$(readlink "$l") || continue
+        case $1 in
+        "$t"/*)
+            k=$(basename "$l")${1#"$t"}
+            if [ "${#k}" -le 255 ]; then
+                printf '%s\n' "$k"
+                return 0
+            fi
+            ;;
+        esac
+    done
+    return 1
+}
+
 # inno_scan <directory>...: the Inno Setup 5.5 and later installers under the directories (three levels deep)
 # get the Windows 10 version from inno_defaults' rule; their keys are appended to INNO_KEYS, and only the new
 # ones are imported, without waiting for the wineserver (inside a live session it never returns).
 inno_scan() {
-    names=/tmp/winsession-inno-names
+    keys=/tmp/winsession-inno-keys
     list=/tmp/winsession-inno-list
     held=/tmp/winsession-inno-held
     new=/tmp/winsession-inno-new
-    : > "$names"
+    : > "$keys"
     find "$@" -maxdepth 3 -type f -iname '*.exe' 2>/dev/null | while IFS= read -r f; do
         for s in "$f" "${f%.*}-0.bin"; do
             v=$(head -c 1048576 "$s" 2>/dev/null | grep -a -o -m 1 -E 'Inno Setup Setup Data \([0-9]+\.[0-9]+' \
@@ -217,14 +246,18 @@ inno_scan() {
         major=${v%%.*}
         minor=${v#*.}
         if [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 5 ]; }; then
-            basename "$f" >> "$names"
-            if ! innoextract -l "$f" > "$list" 2>&1; then
-                echo "inno_defaults: no file list from $(basename "$f")" >> "$LOG"
+            b=$(basename "$f")
+            if ! path_key "$f" >> "$keys"; then
+                echo "inno_defaults: no drive path for $b" >> "$LOG"
             fi
-            grep -o -i -E '"[^"]*\.exe"' "$list" | tr -d '"' | sed 's#.*/##' >> "$names"
+            echo "${b%.*}.tmp" >> "$keys"
+            if ! innoextract -l "$f" > "$list" 2>&1; then
+                echo "inno_defaults: no file list from $b" >> "$LOG"
+            fi
+            grep -o -i -E '"[^"]*\.exe"' "$list" | tr -d '"' | sed -e 's#.*/##' -e p -e 's/\.[^.]*$/.tmp/' >> "$keys"
         fi
     done
-    if [ ! -s "$names" ]; then
+    if [ ! -s "$keys" ]; then
         return 0
     fi
     rm -f /tmp/winsession-inno.reg
@@ -233,10 +266,7 @@ inno_scan() {
     tr -d '\r\000' < /tmp/winsession-inno.reg 2>/dev/null | awk '
         /^\[/ { k = $0; sub(/^\[HKEY_CURRENT_USER\\Software\\Wine\\AppDefaults\\/, "", k); sub(/\]$/, "", k); next }
         /^"Version"=/ && k !~ /\\/ { print tolower(k) }' > "$held"
-    tr '[:upper:]' '[:lower:]' < "$names" | sed 's/\.exe$//' | while IFS= read -r n; do
-        echo "$n.exe"
-        echo "$n.tmp"
-    done | sort -u | grep -v -x -F -f "$held" > "$new"
+    tr '[:upper:]' '[:lower:]' < "$keys" | sort -u | grep -v -x -F -f "$held" > "$new"
     if [ ! -s "$new" ]; then
         return 0
     fi
@@ -294,6 +324,21 @@ play)
         ;;
     esac
     path=$(winentries hide "$path") || exit 1
+    # Finding a shortcut's program starts Wine (winentries target), so the tile keeps its year in <id>.gl until
+    # the shortcut or the program is newer.
+    gl=$APPS/$2.gl
+    if [ ! -f "$gl" ] || [ -n "$(find "$path" -newer "$gl")" ]; then
+        prog=$path
+        if [ "$kind" = lnk ]; then
+            prog=$(winentries target "$path")
+        fi
+        {
+            if [ -n "$prog" ]; then
+                wingl year "$prog"
+            fi
+        } > "$gl"
+    fi
+    gl_year "$(cat "$gl")"
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"
     else
@@ -305,13 +350,16 @@ play)
 install)
     before=/tmp/winsession-before
     snapshot "$before"
-    # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, so
-    # the session reports Windows 98, and the prefix's own version comes back afterwards (version_restore).
+    # Installers of the 9x era can stop silently after their first dialog while Wine reports an NT version, and
+    # an InstallScript installer refuses Windows 95, 98 and NT 4, so the session reports Windows ME, and the
+    # prefix's own version comes back afterwards (version_restore).
     rm -f "$VERSION_OLD"
+    # The drive links come first: path_key names each installer by them.
+    drives
     inno_defaults
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
     cd "$HOME" && session sh -c ": > $INSTALL_MARK; wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
-        wine reg add 'HKCU\\Software\\Wine' /v Version /d win98 /f >/dev/null && exec wine explorer 'D:\\'"
+        wine reg add 'HKCU\\Software\\Wine' /v Version /d winme /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     inno_clear
     discs=/tmp/winsession-discs
@@ -335,13 +383,14 @@ run)
     dir=$2
     exe=$3
     shift 3
+    gl_year "$(wingl year "$DRIVE_C/$dir/$exe")"
     cd "$DRIVE_C/$dir" && session wine "$exe" "$@"
     ;;
 stop)
     stop
     ;;
 inno-scan)
-    # From wincd insert, inside a running session: only an install session reports Windows 98.
+    # From wincd insert, inside a running session: only an install session reports Windows ME.
     shift
     if [ -f "$INSTALL_MARK" ] && [ $# -gt 0 ]; then
         INNO_LIVE=1

@@ -1,10 +1,15 @@
 <?xml version="1.0" standalone="yes"?>
 <!-- Gallium Nine presents without waiting for a vertical blank: the fbdev X server has no real one,
-     and the server copies each frame to the screen when the request arrives. -->
+     and the server copies each frame to the screen when the request arrives.
+     Nine reports a GPU it does not know (V3D) as an NVIDIA GeForce GTX 970. A D3D9-era game that does
+     not know that card either takes its GeForce FX path, which swaps shader model 2 pixel shaders for
+     1.1 ones and can draw surfaces flat; vendor 0x1002 (4098) makes Nine report an AMD Radeon R9 290,
+     and such a game takes its ATI R300 path, which uses shader model 2 throughout. -->
 <driconf>
     <device driver="nine">
         <application name="all">
             <option name="vblank_mode" value="0" />
+            <option name="override_vendorid" value="4098" />
         </application>
     </device>
 </driconf>

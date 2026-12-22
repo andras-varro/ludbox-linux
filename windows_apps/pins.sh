@@ -27,6 +27,9 @@ BOX86_PATCHES=(
     # BOX86_PERFMAP=1 writes one perf JIT-map line per dynarec block to /tmp/perf-<pid>.map, so perf names
     # the emulated code instead of showing anonymous memory.
     "$SRC/box86-perfmap.patch"
+    # x87 FIST/FISTP to 16, 32 and 64 bits pick an ARMv8 conversion by the control word's rounding instead of
+    # writing FPSCR twice per store; saturated and NaN results take the FPSCR path, 64-bit ones the C helper.
+    "$SRC/box86-x87-fist-round.patch"
 )
 # VirtualGL 3.1.5: GLX on the V3D render node through its EGL back end.
 VGL_URL=https://github.com/VirtualGL/virtualgl
@@ -59,6 +62,12 @@ WINE_PATCHES=(
     # mcicda serves a drive that has Z:\tmp\wincd\<letter>.cue from that cue sheet and its .bin files: TOC, position
     # and the sectors that digital playback reads; other drives are unchanged.
     "$SRC/wine-mcicda-cue.patch"
+    # ntdll takes the Windows version from an AppDefaults key named by the program's full path, with / for \,
+    # before the key named by its file name, so two programs of the same name can report different versions.
+    "$SRC/wine-ntdll-version-path.patch"
+    # ws2_32's host entry for the local name leaves out adapters without an IPv4 address instead of listing
+    # 0.0.0.0 for them, so a reverse lookup of each listed address can succeed.
+    "$SRC/wine-ws2_32-local-ips.patch"
 )
 # otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
 # that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for
@@ -71,7 +80,7 @@ OTVDM_PATCHES=(
     "$SRC/otvdm-mingw.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
-PE_DLLS=(ddraw d2d1 mcicda)
+PE_DLLS=(ddraw d2d1 mcicda ntdll ws2_32)
 # win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
 # A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
 WIN32U_PATCHES=(
@@ -82,6 +91,8 @@ WIN32U_PATCHES=(
     # WINE_IDLE_POLL_US microseconds (default 1000, 0 off); the cursor position is asked of the X driver at most
     # every 50 ms.
     "$SRC/wine-win32u-idle-poll.patch"
+    # HALFTONE stretching steps through the source in 32.32 fixed point instead of float.
+    "$SRC/wine-win32u-halftone-fixed.patch"
 )
 # Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
 MESA_VER=24.3.4
@@ -104,6 +115,9 @@ NINE_PATCHES=(
     # A present that shows the previous frame: a copy thread moves the current frame's dma-buf into one of two
     # MIT-SHM stages while the program renders on, and the next present puts that stage. Applies after the two above.
     "$SRC/nine-shm-defer.patch"
+    # When the adapter refuses a device, logs the refused present parameters and releases the present group
+    # through a bridge-side call: box86 has replaced the group's vtable entries with native functions by then.
+    "$SRC/nine-group-release.patch"
 )
 
 # Needed only while compiling. The shipped lab omits all of it.
@@ -139,4 +153,8 @@ RUNTIME_PACKAGES=(
     imagemagick icoutils
     # winsession install: the programs an Inno Setup installer carries
     innoextract
+    # Windows resolves the machine's own addresses to its name, and Wine's gethostbyaddr asks the Unix resolver,
+    # which knows only /etc/hosts and DNS; a program that reads the host entry of its own address without a check
+    # crashes when DHCP hands out an address that has no reverse entry. Its postinst adds it to nsswitch.conf.
+    libnss-myhostname
 )

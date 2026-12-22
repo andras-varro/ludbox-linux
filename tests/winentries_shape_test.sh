@@ -20,6 +20,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 H=$T/home; LB=$T/ludbox; BIN=$T/bin
 mkdir -p "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs" "$LB" "$BIN"
 printf 'MZ game.exe' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Cool Game.lnk"
+# A shortcut to a web page: its address has a .com that names no program.
+printf 'http://www.example.com/index.php?area=agreement\0' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Subscriber Agreement.lnk"
 echo /home/root/winlab > "$LB/host-lab"
 printf 'P6\n1 1\n255\n\0\0\0' > "$LB/windows_games.ppm"
 printf '#!/bin/sh\nexit 1\n' > "$BIN/identify"
@@ -31,6 +33,7 @@ RC=$?
 A=$LB/apps
 check "winentries ran" '[ "$RC" = 0 ]'
 check "the game tile exists" 'ls "$A"/w-cool-game-*.app >/dev/null 2>&1'
+check "a web page shortcut has no tile" '! ls "$A"/w-subscriber-agreement-*.app >/dev/null 2>&1'
 check "four fixed tiles exist" '[ -f "$A/install.app" ] && [ -f "$A/uninstall.app" ] && [ -f "$A/files.app" ] && [ -f "$A/add.app" ]'
 check "no <id>.sh in the apps folder" '! ls "$A"/*.sh >/dev/null 2>&1'
 
