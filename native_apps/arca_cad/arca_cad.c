@@ -145,8 +145,30 @@ static CadAction handle_events(InputNode *n, CadKeys *k)
     return act;
 }
 
+/* Releasing a grab while the deciding key (Esc, Enter, a pad button) is still held hands the app
+ * that key's autorepeat and release without its press; gamepad.c latches a repeat as a press, so
+ * the app would see an Esc of its own and open its pause dialog.  Wait (3 s cap) until no key or
+ * button on any grabbed node is down, then drain what arrived meanwhile, so the app sees nothing. */
+static void wait_all_up(Inputs *in)
+{
+    for (int t = 0; t < 150; t++) {
+        int down = 0;
+        for (int i = 0; i < in->count && !down; i++) {
+            unsigned char b[KEY_MAX / 8 + 1];
+            memset(b, 0, sizeof b);
+            if (ioctl(in->n[i].fd, EVIOCGKEY(sizeof b), b) < 0) continue;
+            for (size_t j = 0; j < sizeof b; j++) if (b[j]) { down = 1; break; }
+        }
+        if (!down) break;
+        sleep_ms(20);
+    }
+    struct input_event ev[16];
+    for (int i = 0; i < in->count; i++) while (read(in->n[i].fd, ev, sizeof ev) > 0) { }
+}
+
 static void ungrab_all(Inputs *in)
 {
+    wait_all_up(in);
     for (int i = 0; i < in->count; i++) ioctl(in->n[i].fd, EVIOCGRAB, 0);
     if (in->ts_fd >= 0) { ioctl(in->ts_fd, EVIOCGRAB, 0); close(in->ts_fd); in->ts_fd = -1; }
 }
