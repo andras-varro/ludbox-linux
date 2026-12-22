@@ -20,7 +20,9 @@
 # The pins and package lists are in pins.sh. No Wine prefix is made: that happens on the unit.
 # Output in --out: winlab-rpi4.tar (the root filesystem tree, numeric owners; it holds winlab/component.id too),
 # winlab.id (a hash of every
-# pin, patch, source and script that went in, and of the package list), packages.list (name, version,
+# pin, patch, source and script that went in, and of the package list), winlab.commit (the git commit this was built from,
+# plus -dirty when windows_apps/ had uncommitted changes; build-env/winlab-fresh.sh refuses a release whose windows_apps/ differs from it),
+# packages.list (name, version,
 # source package, source version of each installed package).
 # Usage: build-component.sh --out DIR [--sources DIR]
 set -euo pipefail
@@ -618,4 +620,10 @@ docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/sr
     -v "$(hostpath "$X86"):/x86:ro" -v "$(hostpath "$OUT"):/out" "${MOUNT_SRC[@]}" \
     debian:bookworm bash /src/build-component.sh --inside-armhf
 rm -rf "${X86:?}"
-echo "build-component.sh: wrote $OUT/winlab-rpi4.tar, winlab.id, packages.list"
+# The source commit, for the release check (build-env/winlab-fresh.sh); no repository (a copied folder) leaves none, and the release refuses that.
+rm -f "$OUT/winlab.commit"
+if sha=$(git -C "$HERE" rev-parse --verify -q HEAD 2>/dev/null); then
+    if [ -n "$(git -C "$HERE" status --porcelain -- "$HERE" 2>/dev/null)" ]; then sha="$sha-dirty"; fi
+    echo "$sha" > "$OUT/winlab.commit"
+fi
+echo "build-component.sh: wrote $OUT/winlab-rpi4.tar, winlab.id, winlab.commit, packages.list"

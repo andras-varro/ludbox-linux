@@ -61,7 +61,11 @@ stage_bundle() {
     fi
     # The Wine Cellar component is built OUTSIDE this container (windows_apps/build-component.sh drives Docker itself, ~43 min; there is no Docker in here).
     # Put its output (winlab-rpi4.tar, winlab.id) into the arca-out volume as winlab/ first (docker cp); absent = a release without the component.
-    if [ -f "$OUT/winlab/winlab-rpi4.tar" ] && [ -s "$OUT/winlab/winlab.id" ]; then UKARGS+=(--winlab "$OUT/winlab"); fi
+    # A stale component is refused, never rebuilt here (build-env/winlab-fresh.sh: its winlab.commit against this checkout's windows_apps/).
+    if [ -f "$OUT/winlab/winlab-rpi4.tar" ] && [ -s "$OUT/winlab/winlab.id" ]; then
+        bash build-env/winlab-fresh.sh "$OUT/winlab" HEAD || exit 1
+        UKARGS+=(--winlab "$OUT/winlab")
+    fi
     log "bundle: release.sh --stage-only ${UKARGS[*]:-}"
     # release.sh writes the tarball, the update asset and its signature into /build/src/build, a volume that is
     # not copied out: clear stale ones (an old tag or date) first, then copy this run's into $OUT/release.

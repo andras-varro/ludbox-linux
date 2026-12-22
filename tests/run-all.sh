@@ -127,6 +127,7 @@ SUITE_ROWS=(
     "arca_perms_test.sh|deploy"
     "rootfs_retro_dirs_test.sh|deploy"
     "arca_winlab_test.sh|deploy"
+    "winlab_fresh_test.sh|deploy"
     "win_read_test.sh|deploy"
     "win_dev_test.sh|deploy"
     "app_manifest_priv_test.sh|deploy"

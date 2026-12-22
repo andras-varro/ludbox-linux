@@ -125,15 +125,6 @@ Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Next:** run the s
 note the last DirectX probe it makes; take the same log during the Start Game hang.
 **Done when** the setup completes and a game starts, or each cause is written down in `windows_apps/README.md`.
 
-### B115. Release: the Docker bundle signs whatever Wine Cellar sits in its output volume, however old — open, measured 2026-12-19
-
-`build-env/build-release.sh` adds `--winlab "$OUT/winlab"` when `winlab-rpi4.tar` and `winlab.id` are present in the `arca-out`
-volume; nothing rebuilds them or compares them with the commit being released, because the component is built outside Docker by
-`windows_apps/build-component.sh` and copied in by hand. Measured: a bundle built from a branch whose Wine Cellar ran Wine as a
-normal user carried an older, root-Wine Cellar, and its install failed on the Pi 400. **Next:** record the source commit in the
-component's output next to `winlab.id`, and make the release refuse when it differs from the commit it builds (operator ruling 2026-12-22: refuse, no auto-rebuild).
-**Done when** a stale `arca-out/winlab` stops the release with a message naming both commits.
-
 ### B119. Backup import: the "winecellar-bottles" item cannot be restored as a user — open, measured 2026-12-22
 
 `arca-backup import <archive> winecellar-bottles` copies the item's files (`files=yes`, `unit=no`) in `sync_files` (`device-files/arca-backup:444`) as the calling account. As the `arca` account it fails with "cannot write to the unit: Permission denied"; as root it writes root-owned files the `wine` account cannot use. The write-as-owner logic (`home_owner`, defined at `device-files/arca-backup:170`, used at `:1117`) runs only on the system-restore path. Measured on a Pi 400. **Done when** an import run as the Control Panel's account restores a bottle owned by `wine` and the bottle's game starts.
