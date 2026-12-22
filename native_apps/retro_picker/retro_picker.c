@@ -71,6 +71,7 @@
 #include "../common/focus_ring.h"
 #include "../common/term_keymap.h"
 #include "retro_lists.h"
+#include "unpack_hint.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -101,7 +102,7 @@ typedef struct {
 } System;
 
 /* file is empty for the nogame entry: retro is started with no content. */
-typedef struct { char file[600]; char title[256]; int sys; } Game;   /* sys: index into g_sys */
+typedef struct { char file[600]; char title[256]; int sys; int unpack; } Game;   /* sys: index into g_sys; unpack: an archive the system cannot read, listed greyed */
 
 static System  g_sys[MAX_SYSTEMS];
 static int     g_nsys;
@@ -253,7 +254,9 @@ static int pick_in_folder(const char *exts, const char *dir, const char *folder,
 
 static int cmp_game(const void *a, const void *b)
 {
-    return strcasecmp(((const Game *)a)->title, ((const Game *)b)->title);
+    const Game *x = a, *y = b;
+    if (x->unpack != y->unpack) return x->unpack - y->unpack;     /* greyed archives after the playable */
+    return strcasecmp(x->title, y->title);
 }
 
 static void free_games(void) { free(g_games); free(g_full); g_games = g_full = NULL; g_ngames = g_nfull = 0; }
@@ -406,12 +409,17 @@ static void scan_dir(const System *s, const char *root, int sidx, Game **parr, i
         snprintf(full, sizeof full, "%s/%s", root, e->d_name);
         if (stat(full, &st) != 0) continue;
         int folder = S_ISDIR(st.st_mode);
+        int unpack = 0;
         if (folder) {
             char dir[600];
             copy_str(dir, sizeof dir, full);
             if (!pick_in_folder(s->exts, dir, e->d_name, full, sizeof full)) continue;
-        } else if (!S_ISREG(st.st_mode) || !ext_rank(s->exts, e->d_name) ||
-                   (use_m3u && m3u_listed(&m3u, e->d_name))) {
+        } else if (!S_ISREG(st.st_mode)) {
+            continue;
+        } else if (!ext_rank(s->exts, e->d_name)) {
+            unpack = unpack_hint(s->exts, e->d_name);       /* an archive the system cannot read: listed greyed */
+            if (!unpack) continue;
+        } else if (use_m3u && m3u_listed(&m3u, e->d_name)) {
             continue;
         }
         if (*pn == *pcap) {
@@ -424,9 +432,14 @@ static void scan_dir(const System *s, const char *root, int sidx, Game **parr, i
         Game *g = &(*parr)[*pn];
         g->sys = sidx;
         copy_str(g->file, sizeof g->file, full);
-        copy_str(g->title, sizeof g->title, e->d_name);
-        char *dot = strrchr(g->title, '.');
-        if (dot && !folder) *dot = 0;
+        g->unpack = unpack;
+        if (unpack) {
+            snprintf(g->title, sizeof g->title, "Please unzip: %.200s", e->d_name);
+        } else {
+            copy_str(g->title, sizeof g->title, e->d_name);
+            char *dot = strrchr(g->title, '.');
+            if (dot && !folder) *dot = 0;
+        }
         (*pn)++;
     }
     m3u_free(&m3u);
@@ -521,6 +534,7 @@ static void load_systems(void)
 static int cmp_game_all(const void *a, const void *b)
 {
     const Game *x = a, *y = b;
+    if (x->unpack != y->unpack) return x->unpack - y->unpack;
     int c = strcasecmp(x->title, y->title);
     return c ? c : strcasecmp(g_sys[x->sys].name, g_sys[y->sys].name);
 }
@@ -555,6 +569,9 @@ static int entry_game(const RlEntry *e, Game *out)
     if (slash && strcmp(dir, g_sys[s].roms) != 0 && strcmp(dir, g_sys[s].roms2) != 0) {          /* a game folder: its name */
         char *up = strrchr(dir, '/');
         copy_str(out->title, sizeof out->title, up ? up + 1 : dir);
+    } else if (unpack_hint(g_sys[s].exts, base)) {                                               /* as scan_dir lists it */
+        out->unpack = 1;
+        snprintf(out->title, sizeof out->title, "Please unzip: %.200s", base);
     } else {
         copy_str(out->title, sizeof out->title, base);
         char *dot = strrchr(out->title, '.');
@@ -699,6 +716,7 @@ static void game_row(void *c, int i, LvRow *out)
     int sl = slot++ % 16;
     char *t = title[sl];
     out->glyph = LV_GLYPH_FILE;
+    if (g->unpack) out->flags |= LV_ROW_DIM;
     if (kind == VK_SYS && !star) { title_fit(t, sizeof title[0], g->title, NULL); out->title = t; return; }
     char *d = detail[sl];
     if (kind == VK_SYS) snprintf(d, 64, "*");                                  /* the system is in the title */
@@ -779,6 +797,7 @@ static void retro_overlay_undo(const char *why)
 
 static void run_game(Dev *d, const System *s, const Game *g)
 {
+    if (g->unpack) return;                              /* an archive the system cannot read is never started */
     dev_close(d);
     pid_t pid = fork();
     if (pid == 0) {
@@ -971,7 +990,7 @@ static void lists_changed(Dev *d, int at)
 /* The row menu (a held row, in every view): FAVOURITE, ADD TO HOME, and in Recent also REMOVE and CLEAR ALL,
  * then CANCEL.  A ModalDialog every input kind drives -- touch and mouse tap a button, the
  * D-pad / arrows move the focus, A / Enter / Space press it, Back closes. */
-enum { DLG_NONE, DLG_ROW, DLG_CLEAR };
+enum { DLG_NONE, DLG_ROW, DLG_CLEAR, DLG_UNZIP };
 enum { RA_FAV, RA_HOME, RA_REMOVE, RA_CLEAR, RA_CANCEL };
 static ModalDialog g_dlg;
 static int  g_dlg_kind;
@@ -1047,11 +1066,27 @@ static void open_clear_confirm(void)
     g_dlg_touch = false;
 }
 
+/* A greyed archive was chosen: say why nothing starts.  One OK button. */
+static void open_unzip_note(const Game *g)
+{
+    const char *base = strrchr(g->file, '/');
+    base = base ? base + 1 : g->file;
+    char m[96];
+    snprintf(m, sizeof m, "%s MUST BE UNPACKED BEFORE IT CAN BE PLAYED", base);
+    modal_dialog_init(&g_dlg, "PLEASE UNZIP", m, 1);
+    modal_dialog_set_button(&g_dlg, 0, "OK", BTN_COLOR_INFO, COLOR_WHITE);
+    modal_dialog_set_focus(&g_dlg, 0);
+    modal_dialog_show(&g_dlg);
+    g_dlg_kind = DLG_UNZIP;
+    g_dlg_touch = false;
+}
+
 /* The dialog answered button `a`. */
 static void dialog_answered(Dev *d, int a)
 {
     int kind = g_dlg_kind;
     g_dlg_kind = DLG_NONE;
+    if (kind == DLG_UNZIP) return;
     if (kind == DLG_CLEAR) {
         if (a != 0) return;
         rl_clear(&g_recent);
@@ -1252,7 +1287,7 @@ int main(int argc, char **argv)
 
         if (had_dlg) {
             /* The dialog owns every input; the tap or key that answers it acts on nothing below. */
-            int a = modal_dialog_input(&g_dlg, &in, g_dlg_kind == DLG_CLEAR ? 1 : 3);
+            int a = modal_dialog_input(&g_dlg, &in, g_dlg_kind == DLG_CLEAR ? 1 : g_dlg_kind == DLG_UNZIP ? 0 : 3);
             if (!ts.pressed && !ts.held && !ts.released) g_dlg_touch = true;
             if (a < 0) a = modal_dialog_update(&g_dlg, ts.x, ts.y, g_dlg_touch && (ts.pressed || ts.held), now);
             if (a >= 0) {
@@ -1384,7 +1419,11 @@ int main(int argc, char **argv)
             redraw = true;
         } else if (open && g_lv.count > 0) {
             int i = g_lv.cursor;
-            if (i >= 0 && i < g_ngames) {
+            if (i >= 0 && i < g_ngames && g_games[i].unpack) {
+                open_unzip_note(&g_games[i]);          /* never started, never recorded */
+                memset(&in, 0, sizeof in);
+                redraw = true;
+            } else if (i >= 0 && i < g_ngames) {
                 record_recent(&g_games[i]);
                 run_game(&dev, &g_sys[g_games[i].sys], &g_games[i]);
                 memset(&in, 0, sizeof in);

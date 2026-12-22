@@ -212,7 +212,7 @@ per line (`#` lines ignored). The picker lists the playlist as one game and **hi
 | `name` | display name in the picker | none (required) |
 | `core` | core file: a bare name resolves to `<data>/cores/<name>`, a path with `/` is used as is; a system whose core file is missing is left out | none (required) |
 | `core.<board>` | core file used instead of `core` on that board (`rw20`, `rpi4`; the board is read from `/proc/device-tree/compatible`, an unknown one runs as `rw20`); `retro/build-and-deploy.sh` refuses a board it does not know and ships the named core with the `.sys` | `core` |
-| `exts` | content extensions, comma separated, no dot, case-insensitive; a `.m3u` is one game and hides the files it lists | none (required) |
+| `exts` | content extensions, comma separated, no dot, case-insensitive; a `.m3u` is one game and hides the files it lists; a `.zip`, `.7z` or `.rar` not listed here shows greyed as "Please unzip: <file>" and starts nothing | none (required) |
 | `opts` | core options `key=value,key=value`, passed as `RETRO_OPTS` | none |
 | `roms` | content directory; a subfolder is one game | `<data>/roms/<id>` |
 | `video` | `sw`, `overlay` or `fbdev`, passed as `retro -v` | the frontend default (`sw`); always `fbdev` where `/sys/module/omapdss` is absent |

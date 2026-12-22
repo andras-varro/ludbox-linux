@@ -173,7 +173,7 @@ int main(void)
     put("CrazyTaxi", "track02.raw", "x");
     put("CrazyTaxi", "track03.bin", "x");
     put("", "Crazy Taxi (US).zip", "x");
-    expect("cdi,gdi,chd,cue", "CrazyTaxi", "H a disc folder is one game titled by the folder; its track files and a zip are not listed");
+    expect("cdi,gdi,chd,cue", "CrazyTaxi|Please unzip: Crazy Taxi (US).zip", "H a disc folder is one game titled by the folder; its track files are not listed, a zip beside it is greyed");
 
     /* G: the shared folder (games, systems, cores) beside the user's own */
     {
@@ -219,6 +219,31 @@ int main(void)
         check(xs >= 0 && strstr(g_sys[xs].roms2, r2) != NULL && strstr(g_sys[xs].roms, root) != NULL, "G the games dirs are the shared one and the user's own");
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", r2);
         if (system(cmd)) { }
+    }
+
+    /* I: an archive the system cannot read lists greyed after the playable games; one it can read is a game */
+    reset();
+    put("", "a.cue", "x");
+    put("", "zeta.zip", "x");
+    put("", "b.7z", "x");
+    put("", "notes.txt", "x");
+    {
+        System s;
+        memset(&s, 0, sizeof s);
+        snprintf(s.exts, sizeof s.exts, "cue,bin");
+        snprintf(s.roms, sizeof s.roms, "%s", root);
+        Game *g = NULL;
+        int c = scan_games(&s, 0, &g);
+        check(c == 3 && !g[0].unpack && !strcmp(g[0].title, "a"), "I the playable game lists first");
+        check(c == 3 && g[1].unpack && g[2].unpack && !strcmp(g[1].title, "Please unzip: b.7z") &&
+              !strcmp(g[2].title, "Please unzip: zeta.zip"), "I archives list greyed after it, titled 'Please unzip: <file>'");
+        free(g);
+        snprintf(s.exts, sizeof s.exts, "cue,zip");
+        g = NULL; c = scan_games(&s, 0, &g);
+        int zipgame = 0;
+        for (int i = 0; i < c; i++) if (!strcmp(g[i].title, "zeta")) zipgame = !g[i].unpack;
+        check(zipgame, "I (control) a system that lists zip plays it, no hint");
+        free(g);
     }
 
     reset();
