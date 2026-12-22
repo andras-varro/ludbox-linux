@@ -23,10 +23,11 @@ namespace ArcaPin {
 static const char *const kScummvmPath = "/opt/games/scummvm";
 static const char *const kGenericIcon = "/opt/arca/icons/scummvm.ppm";
 
-// The launcher dir of the current profile; "" when it cannot be named.
+// The launcher dir of the current profile (created when missing, so a pin never lands in the account's dir);
+// "" when it cannot be named.
 static Common::String launcherDir() {
-	const char *d = arca_plauncher_path("apps");
-	return d ? Common::String(d) : Common::String();
+	char d[512];
+	return scummvm_pin_dir(d, sizeof d) == 0 ? Common::String(d) : Common::String();
 }
 
 bool exists(const Common::String &target) {
@@ -99,7 +100,6 @@ bool add(const Common::String &target) {
 	Common::String dir = launcherDir();
 	if (dir.empty() || !scummvm_pin_target_ok(target.c_str()))
 		return false;
-	arca_mkdirs(dir.c_str());
 
 	Common::String title = ConfMan.get("description", target);
 	if (title.empty() || title.contains('\n') || title.contains('\r'))

@@ -718,6 +718,8 @@ The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state
 
 Classic point-and-click adventures. It opens ScummVM's own launcher (Start, Load..., Add Game..., Game Options..., Remove Game, Global Options..., About, Quit); add a game with Add Game... from `/home/root/data/games/<game>/`. Saves go to `/home/root/data/scummvm-saves`. Runs in 16-bit colour.
 
+In Edit Game (Game Options...), the Game tab has **Show in Ludbox Linux launcher**: tick it and the game gets its own tile on the launcher's home screen, with the game's icon where ScummVM has one. The tile belongs to the current profile only, and tapping it starts that game directly. Untick it, or remove the game in ScummVM, to take the tile away. A tile whose game was removed meanwhile (in another profile, say) asks "remove the shortcut?" when tapped.
+
 ![ScummVM launcher](docs/manual/scummvm-launcher.png)
 
 | Control | What it does | Only with |

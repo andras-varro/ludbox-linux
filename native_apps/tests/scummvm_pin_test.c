@@ -8,6 +8,7 @@
  *   E  target gone: a pin whose target is not a [section] of the ini is gone; present is not; a plain shortcut keeps the file rule
  *   N  negative controls: a title with a newline, a missing ini, a prefix match ("[foo]" is not "[foobar]")
  */
+#define ARCA_HOME_TEST_OVERRIDE 1
 #include "app_manifest.h"
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -17,6 +18,7 @@
 #define scummvm_pin_write(d, t, n, s, r, w, h, f) ((void)(d), (void)(t), (void)(n), (void)(s), (void)(r), (void)(w), (void)(h), (void)(f), -1)
 #define scummvm_pin_exists(d, t) ((void)(d), (void)(t), false)
 #define scummvm_pin_remove(d, t) ((void)(d), (void)(t), -1)
+#define scummvm_pin_dir(o, c) ((void)(o), (void)(c), -1)
 #define APP_GONE(m, ini) false
 #else
 #define APP_GONE(m, ini) app_manifest_target_gone_ini((m), (ini))
@@ -102,6 +104,22 @@ int main(void) {
     m.shortcut = false;
     snprintf(m.target, sizeof m.target, "scummvm:foo");
     CHECK(!APP_GONE(&m, ini));
+
+    /* F: the dir is the PROFILE's, created when missing, even while the account has a launcher dir of its own */
+    {
+        char home[300], pf[300], d1[600], acct[600], want[700];
+        snprintf(home, sizeof home, "%s/home", dir);
+        snprintf(pf, sizeof pf, "%s/profile", dir);
+        snprintf(acct, sizeof acct, "%s/.config/arca/launcher/apps", home);
+        arca_mkdirs(acct);
+        f = fopen(pf, "w"); fputs("p2\n", f); fclose(f);
+        setenv("ARCA_TEST_HOME", home, 1);
+        setenv("ARCA_TEST_PROFILE_FILE", pf, 1);
+        snprintf(want, sizeof want, "%s/profiles/p2/.config/arca/launcher/apps", home);
+        CHECK(scummvm_pin_dir(d1, sizeof d1) == 0 && strcmp(d1, want) == 0 && access(want, F_OK) == 0);
+        unlink(pf);   /* no profile: the account's dir */
+        CHECK(scummvm_pin_dir(d1, sizeof d1) == 0 && strcmp(d1, acct) == 0);
+    }
 
     char cmd[700];
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);

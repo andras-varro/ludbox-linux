@@ -20,9 +20,17 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include "arca_user.h"
 
 #define SCUMMVM_PIN_PREFIX "scummvm:"
 #define SCUMMVM_PIN_ICON_PX 96
+
+/* The current profile's launcher apps dir, created when missing (arca_plauncher_path("apps") falls back to the account's
+ * dir while the profile's does not exist, which would put the pin in every profile's launcher).  0, or -1. */
+static inline int scummvm_pin_dir(char *out, size_t cap) {
+    if (arca_profile_join(out, cap, arca_profile_id(), ".config/arca/launcher/apps") != 0) return -1;
+    return arca_mkdirs(out);
+}
 
 /* ScummVM target names are letters, digits, '-', '_' and '.'; the wrapper quotes nothing else. */
 static inline bool scummvm_pin_target_ok(const char *t) {
