@@ -22,6 +22,9 @@ mkdir -p "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs" "$
 printf 'MZ game.exe' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Cool Game.lnk"
 # A shortcut to a web page: its address has a .com that names no program.
 printf 'http://www.example.com/index.php?area=agreement\0' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Subscriber Agreement.lnk"
+# A bare web address ending in .com, and a DOS .com program: neither gets a tile.
+printf 'http://www.foo.com\0' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Foo Site.lnk"
+printf 'C:\\dos\\old.com\0' > "$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Old Dos.lnk"
 echo /home/root/winlab > "$LB/host-lab"
 printf 'P6\n1 1\n255\n\0\0\0' > "$LB/windows_games.ppm"
 printf '#!/bin/sh\nexit 1\n' > "$BIN/identify"
@@ -34,6 +37,8 @@ A=$LB/apps
 check "winentries ran" '[ "$RC" = 0 ]'
 check "the game tile exists" 'ls "$A"/w-cool-game-*.app >/dev/null 2>&1'
 check "a web page shortcut has no tile" '! ls "$A"/w-subscriber-agreement-*.app >/dev/null 2>&1'
+check "a bare .com web address has no tile" '! ls "$A"/w-foo-site-*.app >/dev/null 2>&1'
+check "a DOS .com program has no tile" '! ls "$A"/w-old-dos-*.app >/dev/null 2>&1'
 check "four fixed tiles exist" '[ -f "$A/install.app" ] && [ -f "$A/uninstall.app" ] && [ -f "$A/files.app" ] && [ -f "$A/add.app" ]'
 check "no <id>.sh in the apps folder" '! ls "$A"/*.sh >/dev/null 2>&1'
 

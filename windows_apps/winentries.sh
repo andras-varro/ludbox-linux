@@ -157,8 +157,8 @@ shortcuts() {
             continue
         fi
         # A shortcut to a document or a web page names no program: Wine writes the program's path as a string
-        # ending in a NUL, and a web address such as www.<name>.com has more after the .com.
-        if ! tr '\000' '\n' < "$lnk" | grep -aqiE '\.(exe|bat|com)$'; then
+        # ending in a NUL; a web address (any ://) names no program, and a DOS .com one cannot run under Wine here.
+        if ! tr '\000' '\n' < "$lnk" | grep -aiE '\.(exe|bat)$' | grep -qv '://'; then
             continue
         fi
         # A setup that runs a copy of itself from Temp may leave a shortcut to that copy.
