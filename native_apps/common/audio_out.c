@@ -951,9 +951,11 @@ static int vc4_port_edid(int port)
 /* The port the display is driven on (the Display page's OUTPUT choice), -1 when unknown. */
 static int display_port(void)
 {
-    char conn[32];
+    char full[96];
     int port = -1;
-    if (probe_display_conn(conn, (int)sizeof(conn)) == 0 && strncmp(conn, "HDMI-A-", 7) == 0 &&
+    /* kms_probe fills a sysfs path ("/sys/class/drm/card1-HDMI-A-1"), tests a bare name */
+    const char *conn = probe_display_conn(full, (int)sizeof(full)) == 0 ? strstr(full, "HDMI-A-") : NULL;
+    if (conn &&
         conn[7] >= '1' && conn[7] <= '9' && conn[8] == '\0') {
         port = conn[7] - '1';
     }

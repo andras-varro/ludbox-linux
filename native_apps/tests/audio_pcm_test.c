@@ -67,6 +67,12 @@ static int conn_hdmi1(char *conn, int n)
     return 0;
 }
 
+static int conn_hdmi2_path(char *conn, int n)
+{
+    snprintf(conn, (size_t)n, "/sys/class/drm/card1-HDMI-A-2");
+    return 0;
+}
+
 static int conn_hdmi2(char *conn, int n)
 {
     snprintf(conn, (size_t)n, "HDMI-A-2");
@@ -285,6 +291,11 @@ int main(void)
     audio_out_set_display_probe(drm, conn_hdmi2);
     n = audio_out_entries(BOARD_RPI4, CARDS_KMS, false, false, en);
     check(n == 3 && en[1].choice == AUDIO_OUT_CHOICE_HDMI, "K7 a sink on the display's port: HDMI listed");
+    write_file(e1, "EDID");
+    audio_out_set_display_probe(drm, conn_hdmi2_path);
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "hdmi", false, fb, sizeof fb),
+                 "default:CARD=vc4hdmi1") == 0, "K7b display connector given as a sysfs path is parsed");
+    write_file(e1, "");
     audio_out_set_display_probe(drm, conn_unknown);
     check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "auto", false, fb, sizeof fb),
                  "default:CARD=vc4hdmi1") == 0, "K8 display port unknown: the first port with an EDID");
