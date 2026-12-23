@@ -14,7 +14,7 @@
 #define PRIV_MAX_ARGS 12
 #define PRIV_PATH_LEN 256
 #define PRIV_STDIN_CAP 65536   /* one stdin frame, larger is refused */
-#define PRIV_STREAM_CAP (64L * 1024 * 1024)   /* restore-system: the relayed archive stream, more is refused */
+#define PRIV_STREAM_MARGIN (64L * 1024 * 1024)   /* restore-system: free space always left on the destination; the stream limit is (free - this) / 2 */
 #define PRIV_CALIB_CAP 4096   /* calib-save: the whole body, more is refused */
 
 /* The Wine account of the default user.  Per-user Wine accounts later follow a name pattern; this is the
@@ -48,7 +48,7 @@ typedef enum {
     PRIV_USB_REBIND,
     PRIV_BOOT_TARGET_SET,  /* a[0]=stem, checked against /opt/arca/apps/<stem>.app by the helper */
     PRIV_BOOT_TARGET_LAUNCHER, /* no arguments: default-app = the launcher, so a session that ends returns to it */
-    PRIV_RESTORE_SYSTEM,   /* argv = arca-backup restore-system-stream <ids...>; the caller's stdin is relayed to it, capped at PRIV_STREAM_CAP */
+    PRIV_RESTORE_SYSTEM,   /* argv = arca-backup restore-system-stream <ids...>; the caller's stdin is relayed to it, bounded by the destination's free space (arca_priv.c stream_limit) */
     PRIV_BACKUP_SYSTEM,    /* argv = arca-backup export-system-stream <ids...>; its stdout (a tar) is the caller's stdout */
     PRIV_MIRROR_PASSWORD,  /* stdin = the password, one line, at most 64 characters */
     PRIV_USERS_STATUS,     /* prints one line: root, user, admin mode and first-boot state; no hashes */

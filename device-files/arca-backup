@@ -1131,6 +1131,21 @@ cmd_import() {
   echo "done reboot=$reboot"
 }
 
+# stage_dest: TMP for a restore of a whole system stream, a root-only (0700) directory on the DESTINATION filesystem
+# ($ROOT/home, where the big trees live), never the tmpfs under /tmp: a 900 MB bottle buffered in RAM took 1.8 GB of it.
+# cleanup() removes it on every exit path; one a killed run left behind (its pid is gone) is swept here.
+stage_dest() {
+  mkdir -p "$ROOT/home" || die "cannot create $ROOT/home"
+  for sd in "$ROOT"/home/.arca-restore.*; do
+    [ -d "$sd" ] || continue
+    sp=${sd##*.}
+    kill -0 "$sp" 2> /dev/null || rm -rf "$sd"
+  done
+  TMP="$ROOT/home/.arca-restore.$$"
+  rm -rf "$TMP"
+  mkdir -m 0700 "$TMP" || die "cannot create the staging folder"
+}
+
 # The system part of a restore, run as root by the privilege helper (verb restore-system) with the
 # archive's system members as an uncompressed tar on stdin: restore-system-stream <id>...
 # Format of that stream: ustar, regular files and directories only, member names relative to / (an
@@ -1146,7 +1161,7 @@ cmd_restore_system_stream() {
   for id in "$@"; do
     item_file "$id" > /dev/null || die "unknown item $id"
   done
-  mktmp
+  stage_dest
   cat > "$TMP/in.tar" || die "cannot read the stream"
   tar -tf "$TMP/in.tar" > "$TMP/members" 2> "$TMP/tarerr" || die "not a tar stream"
   [ -z "$(sed -n "s/^tar: [Rr]emoving leading.*/x/p" "$TMP/tarerr" | head -n 1)" ] || die "unsafe member"
@@ -1165,6 +1180,7 @@ cmd_restore_system_stream() {
   done < "$TMP/members"
   mkdir -p "$TMP/x"
   tar -xf "$TMP/in.tar" -C "$TMP/x" 2> "$TMP/tarerr" || die "tar failed"
+  rm -f "$TMP/in.tar"   # the staged stream is no longer needed: the peak on disk is the stream plus its extraction, not more
   (cd "$TMP/x" && find . -type f | sed 's,^\./,,') > "$TMP/files"
   while IFS= read -r n; do
     case "$n" in tmp/ludbox-line-*) continue ;; esac
@@ -1185,6 +1201,7 @@ cmd_restore_system_stream() {
         rm -f "$d.new"
         cat > "$d.new" && chmod "$mode" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
       ' _ "$ROOT/$n" "$mode" < "$TMP/x/$n" 2> /dev/null || die "cannot write $n"
+      rm -f "$TMP/x/$n"
       continue
     fi
     d="$ROOT/$n"
@@ -1206,6 +1223,7 @@ cmd_restore_system_stream() {
     fi
     # shellcheck disable=SC2015
     cp "$TMP/x/$n" "$d.new" && chmod "$mode" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; die "cannot write $n"; }
+    rm -f "$TMP/x/$n"
   done < "$TMP/files"
   for id in "$@"; do
     line_spec "$id" || continue

@@ -78,6 +78,8 @@ static char   imp_host[BK_HOST_MAX], imp_ver[BK_HOST_MAX], imp_date[BK_HOST_MAX]
 static bool   imp_foreign;
 static bool   imp_reboot_wanted;      /* the engine's "done reboot=" */
 static int    done_n;
+static int    sys_skipped_n;            /* system ids an import left unwritten */
+static char   sys_why[48];              /* short text of the last helper refusal */
 
 static bool   stick_ok;
 static char   stick_mp[128];
@@ -472,8 +474,15 @@ static void backup_draw(Framebuffer *fb) {
         break;
     case V_DONE:
         draw_section_header(fb, hdr_y, "IMPORT DONE");
-        snprintf(s, sizeof s, "IMPORTED %d ITEM%s", done_n, done_n == 1 ? "" : "S");
-        text_draw_centered(fb, (CONTENT_LEFT + CONTENT_RIGHT) / 2, list_y + 30, s, COLOR_GREEN, 3);
+        if (sys_skipped_n > 0) {   /* a failed system part must not read as success */
+            snprintf(s, sizeof s, "SYSTEM PART NOT IMPORTED");
+            text_draw_centered(fb, (CONTENT_LEFT + CONTENT_RIGHT) / 2, list_y + 30, s, COLOR_RED, 3);
+            snprintf(s, sizeof s, "%d ITEM%s SKIPPED: %.28s", sys_skipped_n, sys_skipped_n == 1 ? "" : "S", sys_why[0] ? sys_why : "NO ACCESS");
+            text_draw_centered(fb, (CONTENT_LEFT + CONTENT_RIGHT) / 2, list_y + 60, s, COLOR_YELLOW, 2);
+        } else {
+            snprintf(s, sizeof s, "IMPORTED %d ITEM%s", done_n, done_n == 1 ? "" : "S");
+            text_draw_centered(fb, (CONTENT_LEFT + CONTENT_RIGHT) / 2, list_y + 30, s, COLOR_GREEN, 3);
+        }
         if (imp_reboot_wanted)
             text_draw_centered(fb, (CONTENT_LEFT + CONTENT_RIGHT) / 2, list_y + 80,
                                "SOME TAKE EFFECT AFTER A REBOOT", COLOR_YELLOW, 2);
@@ -515,7 +524,6 @@ static void line_contents(const char *l) {
 typedef struct { char file[256]; char ids[BK_SYS_IDS][BK_ID_MAX]; int n; } SysTar;
 static SysTar tars[MAX_ITEMS];
 static int    n_tars;
-static int    sys_skipped_n;
 static int imported_seen;
 static int files_skipped;   /* from the engine's "files" line: plain files it could not copy */
 static void line_imported(const char *l) {
@@ -552,7 +560,6 @@ static int marked_argv(char *argv[], int cap, const char *verb, const char *opt,
 #define ARGV_MAX (MAX_ITEMS + 8)
 
 static char sys_dir[192];
-static char sys_why[48];                    /* short text of the last helper refusal */
 
 static void sys_why_set(PrivState s) {
     snprintf(sys_why, sizeof sys_why, "%s", priv_state_text(s));

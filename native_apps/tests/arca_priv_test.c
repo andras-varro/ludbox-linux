@@ -708,11 +708,20 @@ int main(void) {
     put("/backup_fail", "", 0644);
     CHECK(call(NULL, "data", 0, "restore-system settings") == 3, "arca-backup failing: exit 3");
     unlink(P("/backup_fail"));
-    { size_t n = (size_t)PRIV_STREAM_CAP + 1; char *pl = malloc(n); memset(pl, 'a', n);
+    /* The bound is the destination's free space (minus a margin, halved: the stream is staged and then extracted), not a fixed size. */
+    { size_t n = 70u * 1024 * 1024; char *pl = malloc(n); memset(pl, 'a', n);
+      setenv("ARCA_PRIV_FREE", "4294967296", 1);
       in_len_override = n;
-      CHECK(call(NULL, pl, 0, "restore-system settings") == 3, "stream over the 64 MB cap: child killed, exit 3");
-      in_len_override = n - 1;
-      CHECK(call(NULL, pl, 0, "restore-system settings") == 0, "stream of exactly 64 MB accepted");
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 0, "stream of 70 MB (over the old 64 MB cap) accepted when the disk has room");
+      setenv("ARCA_PRIV_FREE", "71303168", 1);   /* margin 64 MB + 2 x 2 MB: the stream limit is 2 MB */
+      in_len_override = 2u * 1024 * 1024 + 1;
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 3, "stream over half the free space less the margin: child killed, exit 3");
+      in_len_override = 2u * 1024 * 1024;
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 0, "stream of exactly the limit accepted");
+      setenv("ARCA_PRIV_FREE", "100", 1);
+      in_len_override = 1;
+      CHECK(call(NULL, pl, 0, "restore-system settings") == 3, "a disk with less than the margin free accepts nothing");
+      unsetenv("ARCA_PRIV_FREE");
       in_len_override = 0; free(pl); }
     /* --- first boot: root locked, no admin-mode, no first-boot-done --- */
     {

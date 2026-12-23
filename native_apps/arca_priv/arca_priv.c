@@ -48,6 +48,7 @@
 #include <sys/syscall.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <limits.h>
 #include <sys/un.h>
@@ -58,6 +59,7 @@
 #ifdef ARCA_PRIV_TESTING
 static const char *test_root;   /* saved before the environment is cleared */
 static const char *test_uid;    /* fixture user id for kill-foreground (the account is not on the host) */
+static const char *test_free;   /* ARCA_PRIV_FREE: the destination's free bytes, for the stream bound */
 #endif
 static const char *rp(const char *path) {
 #ifdef ARCA_PRIV_TESTING
@@ -735,8 +737,26 @@ static int mirror_password(char *frame, size_t len) {
     return rc;
 }
 
+/* The most a restore-system stream may be: the free space of the filesystem the arca-backup engine stages it on (its /home),
+ * less PRIV_STREAM_MARGIN, halved, because the engine holds the staged stream and then its extraction side by side.  The old
+ * fixed 64 MB cap protected the engine's RAM buffer (a tmpfs); the engine now stages on disk, so what needs protecting is
+ * the disk, and a bottle of 900 MB must fit.  A test build can name the free space in ARCA_PRIV_FREE. */
+static long stream_limit(void) {
+    struct statvfs sv;
+    long long avail = -1;
+#ifdef ARCA_PRIV_TESTING
+    if (test_free) avail = atoll(test_free);
+#endif
+    if (avail < 0) {
+        if (statvfs(rp("/home"), &sv) != 0 && statvfs(rp("/"), &sv) != 0) return 0;   /* unknown: nothing is accepted */
+        avail = (long long)sv.f_bavail * (long long)sv.f_frsize;
+    }
+    avail -= PRIV_STREAM_MARGIN;
+    return avail > 0 ? (long)(avail / 2 > LONG_MAX ? LONG_MAX : avail / 2) : 0;
+}
+
 /* restore-system: the caller's stdin (an uncompressed tar stream) is relayed to arca-backup's stdin through a pipe,
- * never held in memory, and cut at PRIV_STREAM_CAP: past it the child is killed and the verb fails (exit 3). */
+ * never held in memory, and cut at stream_limit(): past it the child is stopped and the verb fails (exit 3). */
 static int restore_system(const char **argv) {
     int p[2];
     if (pipe(p) != 0) return 3;
@@ -752,13 +772,13 @@ static int restore_system(const char **argv) {
     close(p[0]);
     signal(SIGPIPE, SIG_IGN);
     static char buf[65536];
-    long total = 0;
+    long total = 0, limit = stream_limit();
     int over = 0, werr = 0;
     ssize_t r;
     while ((r = read(0, buf, sizeof buf)) != 0) {
         if (r < 0) { if (errno == EINTR) continue; werr = 1; break; }
         total += r;
-        if (total > PRIV_STREAM_CAP) { over = 1; break; }
+        if (total > limit) { over = 1; break; }
         for (ssize_t o = 0; o < r;) {
             ssize_t w = write(p[1], buf + o, (size_t)(r - o));
             if (w < 0 && errno == EINTR) continue;
@@ -767,8 +787,9 @@ static int restore_system(const char **argv) {
         }
         if (werr) break;
     }
+    /* Over the limit: SIGTERM first (the engine's trap removes its staging folder), and only then the end of its stream, so it never sees a truncated archive as a whole one. */
+    if (over) { kill(pid, SIGTERM); fprintf(stderr, "arca_priv: stream over the free space\n"); }
     close(p[1]);
-    if (over) { kill(pid, SIGKILL); fprintf(stderr, "arca_priv: stream over the cap\n"); }
     int st = 0;
     while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return 3;
     return !over && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : 3;
@@ -975,6 +996,7 @@ int main(int argc, char *argv[]) {
 #ifdef ARCA_PRIV_TESTING
     test_root = getenv("ARCA_PRIV_ROOT");
     test_uid = getenv("ARCA_PRIV_TEST_UID");
+    test_free = getenv("ARCA_PRIV_FREE");
 #endif
     hygiene();
     if (argc > 1) {
