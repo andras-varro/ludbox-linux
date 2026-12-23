@@ -136,7 +136,7 @@ the annotated walkthrough.
 
 ```bash
 ./setup-build-env.sh                # host prerequisites; --install-deps, --scummvm
-./tests/run-all.sh                  # the host gate; --list, --scope=deploy, --self-test
+./tests/run-all.sh                  # the host gate; --list, --scope=deploy, --self-test, --jobs=N
 ./arca.sh                     # front door: a menu over everything below
 ./deploy-all.sh <ip>                # build + deploy everything (native_apps first)
 ./deploy-all.sh <ip> <component>    # one component;  --list  to see them

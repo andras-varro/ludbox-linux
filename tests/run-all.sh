@@ -14,19 +14,25 @@
 #   2. host C regressions  native_apps/tests/*_test.c, host gcc, no device
 #   3. shellcheck          every tracked *.sh, in two tiers (see PHASE 3)
 #
-# MEASURED COST, this host, 2026-09-08, warm cache:
-#   phase 1  185 s   — arca_ssh_test.sh alone is 121 s (it starts a real sshd
-#                      and probes TEST-NET-1, so most of that is timeouts);
-#                      doc_check.sh 36 s; the other ten total 28 s
-#   phase 2   14 s   — ten builds plus ten runs
-#   phase 3   10 s
-#   Total    ~3.5 min, which is less than one ScummVM rebuild.
+# MEASURED COST, this host (WSL, as root), --jobs at the CPU count:
+#   phases 1 and 2 overlap their rows, so a run takes about as long as its
+#   slowest row, commission_offline_test.sh (root only), plus the ALONE_ROWS;
+#   phase 3 is short.  --jobs=1 is about six times longer.
 #
 # SCOPE
 #   --scope=deploy  omits doc_check.sh, which grades documentation and cannot
 #                   affect a deployed byte.  This is what deploy-all.sh runs.
 #   --scope=all     everything.  The default, and what release.sh runs, since
 #                   a release bundle ships the documentation too.
+#
+# JOBS
+#   --jobs=N        run up to N subjects at once; the default is the CPU count.
+#                   Phases 1, 2 and 2b start their rows as background jobs and
+#                   report them in table order, so the output and every count
+#                   read as a --jobs=1 run's.  The rows in ALONE_ROWS run one at
+#                   a time after the rest, because each judges a wall-clock
+#                   window that a loaded host misses.  Never run two gates at
+#                   once: several suites use fixed names under /tmp.
 #
 # EXIT
 #   0  every subject passed
@@ -383,21 +389,31 @@ CTEST_NOT_HOST=(
     "ch_test"           # device only
 )
 
+# Rows that run with nothing else beside them (see JOBS in the header): fixed
+# sleeps in the four suites, a poll-latency bound in http_test and timer
+# windows in wifi_ctl_test.
+ALONE_ROWS=(
+    "bt_watch_test.sh" "arca_winlab_test.sh" "arca_app_test.sh" "arca_respawn_user_test.sh"
+    "http_test" "wifi_ctl_test"
+)
+
 SCOPE="all"
 ONLY=""
 SUITE_DIR="${ARCA_SUITE_DIR:-$REPO_ROOT/tests}"
 CTEST_DIR="${ARCA_CTEST_DIR:-$REPO_ROOT/native_apps/tests}"
 SC_BASELINE="${ARCA_SC_BASELINE:-$REPO_ROOT/tests/shellcheck-baseline.txt}"
 LOGDIR=""
+JOBS="$(nproc 2>/dev/null || echo 1)"
 
 usage() {
-    sed -n '2,60p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^# ---/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --scope=*)   SCOPE="${1#*=}" ;;
+        --jobs=*)    JOBS="${1#*=}" ;;
         --only=*)    ONLY="${1#*=}" ;;
         --list)      ONLY="list" ;;
         --self-test) ONLY="selftest" ;;
@@ -410,6 +426,9 @@ done
 case "$SCOPE" in
     all|deploy|docs) : ;;
     *) printf 'run-all.sh: --scope must be all, deploy or docs\n' >&2; exit 2 ;;
+esac
+case "$JOBS" in
+    ''|*[!0-9]*|0*) printf 'run-all.sh: --jobs must be a positive integer\n' >&2; exit 2 ;;
 esac
 
 in_scope() { [ "$SCOPE" = "all" ] || [ "$1" = "$SCOPE" ]; }
@@ -470,6 +489,9 @@ if [ "$ONLY" = "selftest" ]; then
     printf '#!/bin/bash\necho ok\n' > "$T/failing/doc_check.sh"
     control "3 a suite that exits 1 fails the gate" 1 \
         env ARCA_SUITE_DIR="$T/failing" bash "$ME" --only=suites --scope=deploy
+    control "12 …and fails it at --jobs=1 too" 1 \
+        env ARCA_SUITE_DIR="$T/failing" bash "$ME" --only=suites --scope=deploy --jobs=1
+    control "13 --jobs=0 is refused, not run" 2 bash "$ME" --jobs=0 --list
 
     cp -a "$T/failing" "$T/harness"
     printf '#!/bin/bash\necho "HARNESS ERROR"\nexit 2\n' > "$T/harness/arca_identify_test.sh"
@@ -619,7 +641,67 @@ trap 'rm -rf "$LOGDIR"' EXIT
 
 harness() { harness_n=$((harness_n+1)); HARNESS_LIST+=("$1"); bad "HARNESS ERROR: $1"; }
 
+# ── the job pool ───────────────────────────────────────────────────────────
+# A job writes its log, then "<fields>" to <name>.res by rename, so a .res on
+# disk is always complete.  The parent grades the rows in table order as their
+# .res files appear (flush_rows), which keeps every counter in this shell.
+is_alone() { case " ${ALONE_ROWS[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
+pool_wait_slot() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
+res_write() { printf '%s\n' "$2" > "$LOGDIR/$1.res.tmp" && mv "$LOGDIR/$1.res.tmp" "$LOGDIR/$1.res"; }
+flush_rows() { # suite|ctest: grades every leading row of row_names whose job has finished
+    while [ "$row_next" -lt "${#row_names[@]}" ] && [ -f "$LOGDIR/${row_names[$row_next]}.res" ]; do
+        case "$1" in
+            suite) suite_report "${row_names[$row_next]}" ;;
+            ctest) ctest_report "${row_names[$row_next]}" ;;
+        esac
+        row_next=$((row_next+1))
+    done
+}
+row_names=(); row_next=0
+
 # ── PHASE 1: the shell suites ──────────────────────────────────────────────
+suite_job() { # name path
+    local t0 rc=0
+    t0=$(date +%s)
+    # stdin from /dev/null: arca_provision_test's ssh stub runs `cat` on fd 0
+    # on purpose, and under a caller whose stdin never reaches EOF (a tool
+    # or background shell) it blocked until the 420 s cap -- measured.
+    timeout 420 bash "$2" </dev/null >"$LOGDIR/$1.log" 2>&1 || rc=$?
+    res_write "$1" "$rc $(( $(date +%s) - t0 ))"
+}
+
+suite_report() { # name
+    local name="$1" rc secs log="$LOGDIR/$1.log" plain="$LOGDIR/$1.plain" verdict
+    read -r rc secs < "$LOGDIR/$name.res"
+    # ⚠️ Match on a DECOLOURISED copy, never on the raw log. The suites
+    # colour their own words, so commission_offline_test.sh emits
+    # ESC[1;33mskip ESC[0m — the character before "skip" is `m`, so a
+    # pattern like (^|[^a-z])skip cannot match it. Measured 2026-09-08:
+    # that is exactly how this gate first reported a skipped suite as a
+    # PASS, while a self-test control using a plain-text fixture said the
+    # detection worked. A fixture cleaner than reality proves nothing.
+    sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\000' > "$plain"
+    verdict="$(grep -aoE '[0-9]+ passed, [0-9]+ failed' "$plain" | tail -1)"
+    case "$rc" in
+    0)  # exit 0 with a skip banner is NOT a pass — see the header.
+        if [ -z "$verdict" ] && grep -qiE '(^|[^[:alnum:]])skip' "$plain"; then
+            skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
+            skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$secs" \
+                "$(grep -iE '(^|[^[:alnum:]])skip' "$plain" | head -1 | cut -c1-64)")"
+        else
+            pass_n=$((pass_n+1))
+            ok "$(printf '%-32s %4ss  %s' "$name" "$secs" "$verdict")"
+        fi ;;
+    2)  harness "$name exited 2 — it could not judge; see its own output"
+        sed -n '$p' "$log" | tr -d '\000' | sed 's/^/    /' ;;
+    124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+        bad "$(printf '%-32s %4ss  TIMED OUT at 420 s — a hang is a result' "$name" "$secs")" ;;
+    *)  fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+        bad "$(printf '%-32s %4ss  exit %s  %s' "$name" "$secs" "$rc" "$verdict")"
+        grep -aE '(FAIL|✗)' "$log" | tr -d '\000' | head -6 | sed 's/^/    /' ;;
+    esac
+}
+
 phase_suites() {
     head2 "PHASE 1  shell suites  (scope: $SCOPE)"
 
@@ -638,7 +720,8 @@ phase_suites() {
         esac
     done
 
-    local row name scope path rc t0 t1 log plain verdict
+    local row name scope path alone=()
+    row_names=(); row_next=0
     for row in "${SUITE_ROWS[@]}"; do
         name="${row%%|*}"; scope="${row#*|}"
         in_scope "$scope" || continue
@@ -647,42 +730,20 @@ phase_suites() {
             harness "$name is in the table but not on disk at $path"
             continue
         fi
-        log="$LOGDIR/$name.log"
-        t0=$(date +%s)
-        rc=0
-        # stdin from /dev/null: arca_provision_test's ssh stub runs `cat` on fd 0
-        # on purpose, and under a caller whose stdin never reaches EOF (a tool
-        # or background shell) it blocked until the 420 s cap -- measured.
-        timeout 420 bash "$path" </dev/null >"$log" 2>&1 || rc=$?
-        t1=$(date +%s)
-        # ⚠️ Match on a DECOLOURISED copy, never on the raw log. The suites
-        # colour their own words, so commission_offline_test.sh emits
-        # ESC[1;33mskip ESC[0m — the character before "skip" is `m`, so a
-        # pattern like (^|[^a-z])skip cannot match it. Measured 2026-09-08:
-        # that is exactly how this gate first reported a skipped suite as a
-        # PASS, while a self-test control using a plain-text fixture said the
-        # detection worked. A fixture cleaner than reality proves nothing.
-        plain="$LOGDIR/$name.plain"
-        sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\000' > "$plain"
-        verdict="$(grep -aoE '[0-9]+ passed, [0-9]+ failed' "$plain" | tail -1)"
-        case "$rc" in
-        0)  # exit 0 with a skip banner is NOT a pass — see the header.
-            if [ -z "$verdict" ] && grep -qiE '(^|[^[:alnum:]])skip' "$plain"; then
-                skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
-                skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$((t1-t0))" \
-                    "$(grep -iE '(^|[^[:alnum:]])skip' "$plain" | head -1 | cut -c1-64)")"
-            else
-                pass_n=$((pass_n+1))
-                ok "$(printf '%-32s %4ss  %s' "$name" "$((t1-t0))" "$verdict")"
-            fi ;;
-        2)  harness "$name exited 2 — it could not judge; see its own output"
-            sed -n '$p' "$log" | tr -d '\000' | sed 's/^/    /' ;;
-        124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-            bad "$(printf '%-32s %4ss  TIMED OUT at 420 s — a hang is a result' "$name" "$((t1-t0))")" ;;
-        *)  fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-            bad "$(printf '%-32s %4ss  exit %s  %s' "$name" "$((t1-t0))" "$rc" "$verdict")"
-            grep -aE '(FAIL|✗)' "$log" | tr -d '\000' | head -6 | sed 's/^/    /' ;;
-        esac
+        row_names+=("$name")
+        if is_alone "$name"; then
+            alone+=("$name|$path")
+            continue
+        fi
+        pool_wait_slot
+        suite_job "$name" "$path" &
+        flush_rows suite
+    done
+    wait
+    flush_rows suite
+    for row in "${alone[@]}"; do
+        suite_job "${row%%|*}" "${row#*|}"
+        flush_rows suite
     done
 }
 
@@ -717,75 +778,100 @@ phase_ctests() {
     local na
     na="$(dirname "$CTEST_DIR")"
     mkdir -p "$na/build"
-    local row name cflags srcs libs rc t0 t1 log
+    # ASLR off: this WSL's gcc 9.4 ASAN runtime segfaults before main in about 1 run in 4
+    # (vm.mmap_rnd_bits=32), and its DEADLYSIGNAL handler then spins until the timeout, which
+    # reads as a hung test.  Measured 2026-10-21 on an empty main(): 31 of 140 runs; 0 of 40
+    # under setarch -R.  Nothing under test depends on address randomisation.
+    local norand=()
+    command -v setarch >/dev/null 2>&1 && setarch "$(uname -m)" -R true 2>/dev/null \
+        && norand=(setarch "$(uname -m)" -R)
+    local row name alone=()
+    row_names=(); row_next=0
     for row in "${CTEST_ROWS[@]}"; do
         name="${row%%|*}"
-        cflags="$(printf '%s' "$row" | cut -d'|' -f2)"
-        srcs="$(printf '%s' "$row" | cut -d'|' -f3)"
-        libs="$(printf '%s' "$row" | cut -d'|' -f4)"
-        log="$LOGDIR/$name.log"
-        t0=$(date +%s); rc=0
-        # shellcheck disable=SC2086  # cflags and srcs are word lists by design
-        ( cd "$na" && gcc -Wall -Wextra -Wno-unused-parameter $cflags \
-              -o "build/$name" "tests/$name.c" $srcs $libs -lm ) >"$log" 2>&1 || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            t1=$(date +%s); fail_n=$((fail_n+1)); FAILED_LIST+=("$name (build)")
-            bad "$(printf '%-32s %4ss  BUILD FAILED' "$name" "$((t1-t0))")"
-            grep -E 'error:|fatal error' "$log" | head -4 | sed 's/^/    /'
+        row_names+=("$name")
+        if is_alone "$name"; then
+            alone+=("$row")
             continue
         fi
-        rc=0
-        run="$LOGDIR/$name.run"
-        # ASLR off: this WSL's gcc 9.4 ASAN runtime segfaults before main in about 1 run in 4
-        # (vm.mmap_rnd_bits=32), and its DEADLYSIGNAL handler then spins until the timeout, which
-        # reads as a hung test.  Measured 2026-10-21 on an empty main(): 31 of 140 runs; 0 of 40
-        # under setarch -R.  Nothing under test depends on address randomisation.
-        norand=()
-        command -v setarch >/dev/null 2>&1 && setarch "$(uname -m)" -R true 2>/dev/null \
-            && norand=(setarch "$(uname -m)" -R)
-        ( cd "$na" && timeout 180 "${norand[@]}" "./build/$name" ) >"$run" 2>&1 || rc=$?
-        cat "$run" >>"$log"
-        t1=$(date +%s)
-        # A SKIP IS NOT A PASS here either.  Phase 1 has had this since a
-        # skipping suite was counted green; phase 2 did not, and exit 0 was an
-        # unconditional pass — so a C regression that cannot reach its subject
-        # (gamepad_announce_test needs /dev/uinput, which is root-only on this
-        # host) would have been reported as having tested it.  Two details that
-        # are easy to get wrong: decolourise first, because the tests colour
-        # their own words and the byte before "skip" is then `m`, which a
-        # pattern anchored on a non-alphanumeric cannot match; and read the RUN
-        # output only, not $log, which also holds the compiler's — a warning
-        # quoting a source comment must not be able to mark a test skipped.
-        # ⚠️ The pattern is ANCHORED, and that is the whole design: a phase-2
-        # test signals a skip by printing `skip` as the FIRST token on a line,
-        # the way its banner does.  Matching the word anywhere reported three
-        # PASSING tests as skipped — they name cases "a middle gap is skipped",
-        # "the RIFF pad byte is skipped", "comments and blanks are skipped" —
-        # which understates coverage exactly as badly as absorbing a real skip
-        # overstates it.  Nor can a verdict line be used as the guard the way
-        # phase 1 does: these tests print four different shapes
-        # (`PASSED (0 failures)`, `PASSED 24 check(s), 0 failure(s)`,
-        # `63 checks, 0 failures`) and none is the `N passed, M failed` phase 1
-        # greps for, so that test is vacuously true here.
-        plain="$LOGDIR/$name.plain"
-        sed 's/\x1b\[[0-9;]*m//g' "$run" | tr -d '\000' > "$plain"
-        case "$rc" in
-        0)   if grep -qiE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain"; then
-                 skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
-                 skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$((t1-t0))" \
-                     "$(grep -iE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain" | head -1 | cut -c1-64)")"
-             else
-                 pass_n=$((pass_n+1)); ok "$(printf '%-32s %4ss' "$name" "$((t1-t0))")"
-             fi ;;
-        2)   harness "$name exited 2 — it could not judge; see its own output"
-             grep -aE '(Refusing|refuse|could not|NOTHING)' "$plain" | head -3 | sed 's/^/    /' ;;
-        124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-             bad "$(printf '%-32s %4ss  TIMED OUT at 180 s — a hang is a result' "$name" "$((t1-t0))")" ;;
-        *)   fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-             bad "$(printf '%-32s %4ss  exit %s' "$name" "$((t1-t0))" "$rc")"
-             grep -aE '(FAIL|✗)' "$log" | head -6 | sed 's/^/    /' ;;
-        esac
+        pool_wait_slot
+        ctest_job "$row" &
+        flush_rows ctest
     done
+    wait
+    flush_rows ctest
+    for row in "${alone[@]}"; do
+        ctest_job "$row"
+        flush_rows ctest
+    done
+}
+
+ctest_job() { # table row; reads na and norand from phase_ctests
+    local name cflags srcs libs log t0 rc=0 stage=build
+    name="${1%%|*}"
+    cflags="$(printf '%s' "$1" | cut -d'|' -f2)"
+    srcs="$(printf '%s' "$1" | cut -d'|' -f3)"
+    libs="$(printf '%s' "$1" | cut -d'|' -f4)"
+    log="$LOGDIR/$name.log"
+    t0=$(date +%s)
+    # shellcheck disable=SC2086  # cflags and srcs are word lists by design
+    ( cd "$na" && gcc -Wall -Wextra -Wno-unused-parameter $cflags \
+          -o "build/$name" "tests/$name.c" $srcs $libs -lm ) >"$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        stage=run
+        ( cd "$na" && timeout 180 "${norand[@]}" "./build/$name" ) </dev/null >"$LOGDIR/$name.run" 2>&1 || rc=$?
+        cat "$LOGDIR/$name.run" >>"$log"
+    fi
+    res_write "$name" "$stage $rc $(( $(date +%s) - t0 ))"
+}
+
+ctest_report() { # name
+    local name="$1" stage rc secs log="$LOGDIR/$1.log" plain="$LOGDIR/$1.plain"
+    read -r stage rc secs < "$LOGDIR/$name.res"
+    if [ "$stage" = build ]; then
+        fail_n=$((fail_n+1)); FAILED_LIST+=("$name (build)")
+        bad "$(printf '%-32s %4ss  BUILD FAILED' "$name" "$secs")"
+        grep -E 'error:|fatal error' "$log" | head -4 | sed 's/^/    /'
+        return
+    fi
+    # A SKIP IS NOT A PASS here either.  Phase 1 has had this since a
+    # skipping suite was counted green; phase 2 did not, and exit 0 was an
+    # unconditional pass — so a C regression that cannot reach its subject
+    # (gamepad_announce_test needs /dev/uinput, which is root-only on this
+    # host) would have been reported as having tested it.  Two details that
+    # are easy to get wrong: decolourise first, because the tests colour
+    # their own words and the byte before "skip" is then `m`, which a
+    # pattern anchored on a non-alphanumeric cannot match; and read the RUN
+    # output only, not $log, which also holds the compiler's — a warning
+    # quoting a source comment must not be able to mark a test skipped.
+    # ⚠️ The pattern is ANCHORED, and that is the whole design: a phase-2
+    # test signals a skip by printing `skip` as the FIRST token on a line,
+    # the way its banner does.  Matching the word anywhere reported three
+    # PASSING tests as skipped — they name cases "a middle gap is skipped",
+    # "the RIFF pad byte is skipped", "comments and blanks are skipped" —
+    # which understates coverage exactly as badly as absorbing a real skip
+    # overstates it.  Nor can a verdict line be used as the guard the way
+    # phase 1 does: these tests print four different shapes
+    # (`PASSED (0 failures)`, `PASSED 24 check(s), 0 failure(s)`,
+    # `63 checks, 0 failures`) and none is the `N passed, M failed` phase 1
+    # greps for, so that test is vacuously true here.
+    sed 's/\x1b\[[0-9;]*m//g' "$LOGDIR/$name.run" | tr -d '\000' > "$plain"
+    case "$rc" in
+    0)   if grep -qiE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain"; then
+             skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
+             skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$secs" \
+                 "$(grep -iE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain" | head -1 | cut -c1-64)")"
+         else
+             pass_n=$((pass_n+1)); ok "$(printf '%-32s %4ss' "$name" "$secs")"
+         fi ;;
+    2)   harness "$name exited 2 — it could not judge; see its own output"
+         grep -aE '(Refusing|refuse|could not|NOTHING)' "$plain" | head -3 | sed 's/^/    /' ;;
+    124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+         bad "$(printf '%-32s %4ss  TIMED OUT at 180 s — a hang is a result' "$name" "$secs")" ;;
+    *)   fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+         bad "$(printf '%-32s %4ss  exit %s' "$name" "$secs" "$rc")"
+         grep -aE '(FAIL|✗)' "$log" | head -6 | sed 's/^/    /' ;;
+    esac
 }
 
 # ── PHASE 2b: ARM apps with no host regression, syntax-checked ─────────────
@@ -813,7 +899,18 @@ phase_apps() {
     t0=$(date +%s)
     for s in $srcs; do
         [ -f "$na/$s" ] || { harness "$s is named by the build script and absent on disk"; return; }
-        ( cd "$na" && gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter -I. "$s" ) >>"$log" 2>&1 || rc=1
+    done
+    local i=0 j
+    for s in $srcs; do
+        i=$((i+1))
+        pool_wait_slot
+        { ( cd "$na" && gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter -I. "$s" ) \
+              >"$LOGDIR/cp.$i.log" 2>&1 || : > "$LOGDIR/cp.$i.fail"; } &
+    done
+    wait
+    for ((j = 1; j <= i; j++)); do
+        cat "$LOGDIR/cp.$j.log" >>"$log"
+        [ -f "$LOGDIR/cp.$j.fail" ] && rc=1
     done
     t1=$(date +%s)
     local n_src nw
@@ -847,6 +944,21 @@ phase_apps() {
 #     backlog stays visible as open work instead of being suppressed with
 #     disable= directives in shipped source, which is also how this gate
 #     avoids adding SC1124 risk of its own.
+#
+# sc_run runs shellcheck in batches of 8 files, $JOBS batches at a time, with
+# -x, because a batch does not hold every file a script sources: without -x a
+# source outside the batch is an extra SC1091.  Measured on the tracked
+# scripts with 0.7.0: the same (file, line, code) findings as one plain
+# run, only some SC1091 texts worded differently, and every consumer below
+# counts or sorts them.
+sc_run() { # newline file list, output file
+    rm -f "$2".[0-9]*
+    # shellcheck disable=SC2016  # the inner sh expands $0, $$ and $@
+    printf '%s\n' "$1" | ( cd "$REPO_ROOT" && xargs -d '\n' -P "$JOBS" -n 8 \
+        sh -c 'shellcheck -x -f gcc "$@" > "$0.$$" 2>&1' "$2" )
+    cat "$2".[0-9]* > "$2" 2>/dev/null
+}
+
 phase_shellcheck() {
     head2 "PHASE 3  shellcheck"
 
@@ -866,8 +978,7 @@ phase_shellcheck() {
     note "$(printf '%s scripts, baseline %s rows' "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" "$(grep -c '^[^#[:space:]]' "$SC_BASELINE" | tr -d ' ')")"
 
     local raw="$LOGDIR/sc.txt"
-    # shellcheck disable=SC2086  # $files is a newline list of paths, no spaces
-    ( cd "$REPO_ROOT" && shellcheck -f gcc $files ) >"$raw" 2>&1
+    sc_run "$files" "$raw"
 
     # TIER 1
     local t1_err t1_11
@@ -932,8 +1043,7 @@ phase_baseline() {
     local raw="$LOGDIR/sc.txt" files
     files="$(cd "$REPO_ROOT" && git ls-files -- '*.sh')"
     [ -n "$files" ] || { harness "git ls-files returned no scripts"; return; }
-    # shellcheck disable=SC2086
-    ( cd "$REPO_ROOT" && shellcheck -f gcc $files ) >"$raw" 2>&1
+    sc_run "$files" "$raw"
     sed -E 's/^([^:]+):[0-9]+:[0-9]+: [a-z]+: .*\[(SC[0-9]+)\]$/\1 \2/' "$raw" \
         | grep -E '^[^ ]+ SC[0-9]+$' | sort | uniq -c \
         | awk '{print $2" "$3" "$1}' | sort > "$SC_BASELINE.rows"

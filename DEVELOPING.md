@@ -90,7 +90,7 @@ A clean-container build (`build-env/`, see *Release prerequisites* below) found 
 The host gate: every test that needs no device, in one command. It runs the shell suites in `tests/`, the
 host-gcc regressions under `native_apps/tests/`, and `shellcheck` over every tracked script. `deploy-all.sh` and
 `release.sh` **run it first and refuse to build if it fails**; `--skip-tests` on either is the override. `--list`
-shows what it will run, `--self-test` runs its own negative controls, and exit **2** means it could not judge rather
+shows what it will run, `--self-test` runs its own negative controls, `--jobs=N` caps how many subjects run at once (default the CPU count), and exit **2** means it could not judge rather
 than that a test failed. One suite needs root and reports itself SKIPPED without it, which the summary names — a skip
 is never counted as a pass. Authoring rules: `tests/CLAUDE.md`.
 
