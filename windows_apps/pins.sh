@@ -103,6 +103,8 @@ MESA_PATCHES=(
     "$SRC/mesa-nine-v3d.patch"
     # v3d texture copies (resource_copy_region) on the GPU instead of a CPU de-tile and re-tile.
     "$SRC/mesa-v3d-copy-blit.patch"
+    # v3d samples Direct3D's A4R4G4B4/X4R4G4B4 textures; Nine has no fallback order for them.
+    "$SRC/mesa-v3d-bgra4.patch"
 )
 # wine-nine-standalone: the d3d9.dll that hands Direct3D 9 to the adapter, built as a 32-bit winelib.
 NINE_VER=0.10
