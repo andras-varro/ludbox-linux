@@ -631,7 +631,8 @@ if [ "$HAVE_SFDISK" = yes ]; then
     table_case yes "$TMP/grown.img" "$GROWN" "4G" "p3 grown to 3x (same start) is accepted"
     P2MOVED="${ARCA_TABLE/start=147456/start=147454}"
     table_case no "$TMP/p2moved.img" "$P2MOVED" "" "p2 start -2 sectors is rejected (+2 overlaps p3, which newer sfdisk refuses to write)"
-    P3MOVED="${ARCA_TABLE/start=2244608/start=2244610}"
+    # Shrunk by the same 2 sectors: newer sfdisk refuses a partition that ends past the image.
+    P3MOVED="${ARCA_TABLE/start=2244608, size=1441792/start=2244610, size=1441790}"
     table_case no "$TMP/p3moved.img" "$P3MOVED" "" "p3 start +2 sectors is rejected (its start is pinned)"
     TWO='label: dos
 1 : start=63, size=144522, type=c, bootable
