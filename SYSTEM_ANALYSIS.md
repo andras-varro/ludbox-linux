@@ -395,7 +395,7 @@ deploy scripts cannot resolve it until `libnss-mdns` is installed there.
 
 RW20: [boards/rw20/SYSTEM.md#usb](boards/rw20/SYSTEM.md#usb) (one micro-USB OTG connector, Cortex-A8/OMAP3 MUSB behaviour, the 100 mA budget, enumeration and VBUS). Bluetooth, hubs, the live device tree and application-side input are board-independent: [3.6b](#36b-peripherals-bluetooth-hubs-and-input).
 
-**USB sticks (`device-files/arca-storage`).** The script mounts vfat, ext4 and exFAT sticks (`mount_spec`); `probe_fstype` recognises NTFS and reports it unsupported. ext4 is built in on both kernels; exFAT is a module (`CONFIG_EXFAT_FS=m` in `kernel/config-7.3.4`, and the Pi kernel ships it), and the exFAT mount is owner-only on the RW20 (`fmask=0077`). Measured 2026-12-22 through Files on an RW20 and a Pi 400 (the Pi as root): list, copy both ways, eject, rescan. Host test: `tests/arca_storage_test.sh`.
+**USB sticks (`device-files/arca-storage`).** The script mounts vfat, ext4 and exFAT sticks (`mount_spec`); `probe_fstype` recognises NTFS and reports it unsupported. ext4 is built in on both kernels; exFAT is a module (`CONFIG_EXFAT_FS=m` in `kernel/config-7.3.4`, and the Pi kernel ships it), and the exFAT mount is owner-only on the RW20 (`fmask=0077`). Measured 2026-12-22/23 through Files on an RW20 and a Pi 400 (the Pi as root and as the unprivileged `arca` user): list, copy both ways, eject, rescan. Host test: `tests/arca_storage_test.sh`.
 
 ### 3.6b Peripherals: Bluetooth, hubs and input
 
