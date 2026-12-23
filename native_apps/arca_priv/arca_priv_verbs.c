@@ -60,6 +60,20 @@ int priv_wine_name_ok(const char *s) {
     return 1;
 }
 
+int priv_cd_image_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 6 || n > 280 || s[0] != '/') return 0;
+    const char *x = s + n - 4;
+    if (strcasecmp(x, ".iso") != 0 && strcasecmp(x, ".udf") != 0 && strcasecmp(x, ".bin") != 0) return 0;
+    if (x[-1] == '/') return 0;   /* ".iso" with no stem */
+    for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f) return 0;
+    for (const char *c = s; c; c = strchr(c + 1, '/')) {
+        size_t l = strcspn(c + 1, "/");
+        if (l == 0 || (l == 1 && c[1] == '.') || (l == 2 && c[1] == '.' && c[2] == '.')) return 0;
+    }
+    return 1;
+}
+
 static const struct { const char *key, *enums, *charset; size_t min, max; } SETTINGS[] = {
     { "wifi", "on|off", NULL, 0, 0 }, { "screen_mirror", "on|off", NULL, 0, 0 },
     { "screen_mirror_control", "on|off", NULL, 0, 0 }, { "remote_tap", "on|off", NULL, 0, 0 },
@@ -291,6 +305,16 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     if (strcmp(verb, "led") == 0) {
         if (argc != 3 || !num_ok(argv[2], 3) || atoi(argv[2]) > 100) return refuse(out);
         out->kind = PRIV_LED; out->cls = PRIV_OPEN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "cd-mount") == 0) {
+        if (argc != 3 || !priv_cd_image_ok(argv[2])) return refuse(out);
+        out->kind = PRIV_CD_MOUNT; out->cls = PRIV_OPEN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "cd-umount") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_CD_UMOUNT; out->cls = PRIV_OPEN;
         return 0;
     }
     if (strcmp(verb, "usb-eject") == 0) {

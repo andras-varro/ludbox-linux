@@ -478,6 +478,22 @@ int main(void) {
     cls("update notice-ack", PRIV_OPEN, "update notice-ack open"); refused("update notice-ack x", "notice-ack word");
     cls("hostname-set rw-09", PRIV_ADMIN, "hostname-set"); refused("hostname-set -h", "hostname leading dash"); refused("hostname-set A", "hostname upper"); refused("hostname-set a.b", "hostname dot");
     cls("usb-eject /media/usb1", PRIV_OPEN, "usb-eject"); refused("usb-eject /media/usb1/../../etc", "usb-eject dotdot"); cls("usb-mount", PRIV_OPEN, "usb-mount"); cls("kill-foreground", PRIV_OPEN, "kill-foreground");
+    /* cd-mount / cd-umount: a disc image read-only onto /media/cd0, open class, no shell */
+    { PrivPlan q;
+      CHECK(plan(&q, "cd-mount /home/arca/data/a.iso") == 0 && q.kind == PRIV_CD_MOUNT && q.cls == PRIV_OPEN && !strcmp(q.a[0], "/home/arca/data/a.iso"), "cd-mount iso plan");
+      CHECK(plan(&q, "cd-mount /home/arca/data/B.UDF") == 0 && q.kind == PRIV_CD_MOUNT, "cd-mount udf upper case");
+      CHECK(plan(&q, "cd-mount /media/usb1/x.bin") == 0 && q.kind == PRIV_CD_MOUNT, "cd-mount bin (the cue data file)");
+      CHECK(plan(&q, "cd-umount") == 0 && q.kind == PRIV_CD_UMOUNT && q.cls == PRIV_OPEN, "cd-umount plan");
+      char *sp[] = { "arca_priv", "cd-mount", "/home/arca/My Games/a b'\"c.iso", NULL };
+      CHECK(priv_plan(3, sp, &q) == 0 && q.kind == PRIV_CD_MOUNT && !strcmp(q.a[0], sp[2]), "cd-mount path with space and quotes is one word");
+      char *nl[] = { "arca_priv", "cd-mount", "/home/a\nb.iso", NULL }; CHECK(priv_plan(3, nl, &q) == -1, "cd-mount newline");
+      char *ctl[] = { "arca_priv", "cd-mount", "/home/a\x01.iso", NULL }; CHECK(priv_plan(3, ctl, &q) == -1, "cd-mount control char");
+      char big[400]; memset(big, 'a', 390); strcpy(big, "/"); memset(big + 1, 'a', 380); strcpy(big + 381, ".iso");
+      char *bg[] = { "arca_priv", "cd-mount", big, NULL }; CHECK(priv_plan(3, bg, &q) == -1, "cd-mount path too long"); }
+    refused("cd-mount", "cd-mount no path"); refused("cd-mount rel.iso", "cd-mount relative"); refused("cd-mount /etc/shadow", "cd-mount not an image name");
+    refused("cd-mount /a/b.iso.txt", "cd-mount ext suffix"); refused("cd-mount /a/../etc/b.iso", "cd-mount dotdot"); refused("cd-mount /a/b.iso /media/cd1", "cd-mount extra word");
+    refused("cd-mount /a/.iso", "cd-mount empty stem"); refused("cd-mount /a/", "cd-mount dir"); refused("cd-mount /dev/sda1", "cd-mount device node");
+    refused("cd-mount /a/b.cue", "cd-mount cue is resolved by Files, not mounted"); refused("cd-umount /media/usb0", "cd-umount takes no word"); refused("cd-umount x", "cd-umount word");
     cls("wine-install", PRIV_ADMIN, "wine-install"); cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall");
 
     /* --- second-pass verbs: real main against the fixture --- */

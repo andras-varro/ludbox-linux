@@ -769,3 +769,16 @@ long long fm_cd_cook_bytes(long long bin_size) {
 bool fm_cd_space_ok(long long free_bytes, long long need) {
     return free_bytes >= 0 && need >= 0 && free_bytes - FM_CD_MARGIN >= need;
 }
+
+FmCdPath fm_cd_path(int euid, bool loop_control_rw, bool helper_present) {
+    if (euid == 0) return loop_control_rw ? FM_CDP_DIRECT : FM_CDP_NONE;
+    return helper_present ? FM_CDP_HELPER : FM_CDP_NONE;
+}
+
+int fm_cd_helper_argv(const char *image, const char *av[3]) {
+    int n = 0;
+    av[n++] = image ? "cd-mount" : "cd-umount";
+    if (image) av[n++] = image;
+    av[n++] = NULL;
+    return n;
+}

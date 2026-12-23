@@ -35,6 +35,8 @@
 #include <grp.h>
 #include <pwd.h>
 #include <linux/kd.h>
+#include <linux/loop.h>
+#include <sys/mount.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -914,6 +916,55 @@ static int wine_exe_place_ok(const char *exe, const WineAcct *a) {
     return realpath(rp(dc), c) && strncmp(r, c, strlen(c)) == 0 && r[strlen(c)] == '/';
 }
 
+#define CD_MOUNT_POINT "/media/cd0"
+
+/* cd-mount: the image is opened with the CALLER's rights (a file the caller cannot read is never exposed), must be a regular
+ * file, and is bound to a free loop device read-only (autoclear) and mounted read-only, nosuid, nodev on the one mount point.
+ * 0 mounted, 1 refused or busy, 3 failed. */
+static int cd_mount(const char *image) {
+    if (umount2(CD_MOUNT_POINT, 0) != 0 && errno == EBUSY) { fprintf(stderr, "arca_priv: the disc is busy\n"); return 1; }
+    int dropped = caller_uid != 0 && geteuid() == 0 && seteuid(caller_uid) == 0;
+    int ifd = open(image, O_RDONLY | O_CLOEXEC);
+    if (dropped && seteuid(0) != 0) { if (ifd >= 0) close(ifd); return 3; }
+    struct stat st;
+    if (ifd < 0 || fstat(ifd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (ifd >= 0) close(ifd);
+        fprintf(stderr, "arca_priv: not a readable regular file\n");
+        return 1;
+    }
+    (void)mkdir("/media", 0755);
+    (void)mkdir(CD_MOUNT_POINT, 0755);
+    int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    int idx = ctl >= 0 ? ioctl(ctl, LOOP_CTL_GET_FREE) : -1;
+    if (ctl >= 0) close(ctl);
+    char dev[32];
+    int rc = 3, lfd = -1;
+    if (idx >= 0) {
+        snprintf(dev, sizeof dev, "/dev/loop%d", idx);
+        lfd = open(dev, O_RDWR | O_CLOEXEC);
+    }
+    if (lfd >= 0) {
+        struct loop_info64 li;
+        memset(&li, 0, sizeof li);
+        li.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR;
+        int bound = ioctl(lfd, LOOP_SET_FD, ifd) == 0;
+        if (bound && ioctl(lfd, LOOP_SET_STATUS64, &li) != 0) { (void)ioctl(lfd, LOOP_CLR_FD, 0); bound = 0; }
+        if (bound) {
+            unsigned long fl = MS_RDONLY | MS_NOSUID | MS_NODEV;
+            if (mount(dev, CD_MOUNT_POINT, "iso9660", fl, "") == 0 || mount(dev, CD_MOUNT_POINT, "udf", fl, "") == 0) rc = 0;
+        }
+        close(lfd);   /* autoclear: a device nothing mounted is detached here */
+    }
+    close(ifd);
+    return rc;
+}
+
+/* cd-umount: 0 unmounted (or nothing was mounted), 1 busy, 3 failed. */
+static int cd_umount(void) {
+    if (umount2(CD_MOUNT_POINT, 0) == 0 || errno == EINVAL || errno == ENOENT) return 0;
+    return errno == EBUSY ? 1 : 3;
+}
+
 int main(int argc, char *argv[]) {
     PrivPlan plan;
     char *const envp[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL };
@@ -1011,6 +1062,8 @@ int main(int argc, char *argv[]) {
         return done(rc, rc ? "failed" : "ok");
     case PRIV_TIMEZONE_SET: rc = timezone_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
     case PRIV_USB_REBIND: rc = usb_rebind(); return done(rc, rc ? "failed" : "ok");
+    case PRIV_CD_MOUNT: rc = cd_mount(plan.a[0]); return done(rc, rc == 0 ? "ok" : rc == 1 ? "refused" : "failed");
+    case PRIV_CD_UMOUNT: rc = cd_umount(); return done(rc, rc == 0 ? "ok" : rc == 1 ? "refused" : "failed");
     case PRIV_BOOT_TARGET_SET: rc = boot_target_set(plan.a[0]); return done(rc, rc ? "failed" : "ok");
     case PRIV_BOOT_TARGET_LAUNCHER: rc = boot_target_launcher(); return done(rc, rc ? "failed" : "ok");
     case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv); return done(rc, rc ? "failed" : "ok");
