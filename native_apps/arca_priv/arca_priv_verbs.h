@@ -57,6 +57,8 @@ typedef enum {
     PRIV_WINE_BOTTLE,      /* argv = arca-winlab bottle <op> ...; run as the Wine account, no chroot */
     PRIV_WINE_ADD,         /* argv = <lab>/winadd.sh size|add [--file-only] <exe> [<name>], as root; a[0]=exe, realpath-checked */
     PRIV_UPDATE_NOTICE_ACK, /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
+    PRIV_CD_MOUNT,         /* a[0]=a disc image (.iso/.udf/.bin, absolute): loop-mounted read-only, nosuid nodev, on /media/cd0 */
+    PRIV_CD_UMOUNT,        /* no arguments: unmounts /media/cd0 */
     PRIV_AUTH_CHECK        /* no action: succeeds only when the root password on fd 3 is right; admin-mode and the first-boot state never stand in for it */
 } PrivKind;
 
@@ -86,5 +88,9 @@ int priv_setting_ok(const char *key, const char *value);
 int priv_wine_exe_ok(const char *s);
 /* wine-add: a program name, 1..64 printable characters, no "/", not starting with "-" or ".". */
 int priv_wine_name_ok(const char *s);
+/* cd-mount: an absolute path, no control character, no "." or ".." component, a stem before an .iso, .udf or .bin extension. */
+int priv_cd_image_ok(const char *s);
+/* wine-add ls: an absolute directory path, no "." or ".." component, no control character; the helper realpath-checks it. */
+int priv_wine_dir_ok(const char *s);
 
 #endif

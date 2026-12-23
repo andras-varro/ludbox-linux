@@ -827,12 +827,26 @@ static bool cd_is_mounted(void) {
     return found;
 }
 
+static bool cd_helper;   /* not root: the setuid helper mounts and unmounts (verbs cd-mount, cd-umount) */
+
+/* Ask the helper for a mount (image != NULL) or an unmount; true on exit 0. */
+static bool cd_helper_run(const char *image) {
+    const char *av[3];
+    (void)fm_cd_helper_argv(image, av);
+    char out[256];
+    return priv_run(av, NULL, 0, NULL, out, sizeof out) == 0;
+}
+
+static bool cd_umount_now(void) { return cd_helper ? cd_helper_run(NULL) : umount2(CD_MP, 0) == 0; }
+
 /* The kernel has a disc filesystem (built in, or a module on disk) and a loop device: else the feature is not offered. */
 static bool cd_supported(void) {
     static int known = -1;
     if (known >= 0) return known;
     known = 0;
-    if (access("/dev/loop-control", R_OK | W_OK) != 0) return false;
+    FmCdPath via = fm_cd_path((int)geteuid(), access("/dev/loop-control", R_OK | W_OK) == 0, access(priv_client_helper_path(), X_OK) == 0);
+    if (via == FM_CDP_NONE) return false;
+    if (via == FM_CDP_HELPER) cd_helper = true;
     char txt[4096];
     FILE *f = fopen("/proc/filesystems", "r");
     size_t n = f ? fread(txt, 1, sizeof txt - 1, f) : 0;
@@ -882,9 +896,15 @@ static int run_capture(const char *const *argv, char *out, size_t n) {
 
 /* Loop-mount `image` read-only on CD_MP.  The loop device autoclears, so a failed mount leaves none behind. */
 static bool cd_mount_image(const char *image, const char *label) {
-    if (cd_is_mounted() && umount2(CD_MP, 0) != 0) {
+    if (cd_is_mounted() && !cd_umount_now()) {
         set_status(ST_WARN, "THE CURRENT DISC IS BUSY");
         return false;
+    }
+    if (cd_helper) {
+        if (!cd_helper_run(image)) { set_status(ST_WARN, "CANNOT MOUNT IT (NOT A DATA DISC?)"); return false; }
+        snprintf(cd_label, sizeof cd_label, "%s", label);
+        cd_ours = true;
+        return true;
     }
     (void)mkdir("/media", 0755);
     (void)mkdir(CD_MP, 0755);
@@ -918,7 +938,7 @@ static bool cd_mount_image(const char *image, const char *label) {
 
 static void cd_unmount(void) {
     if (!cd_is_mounted()) return;
-    if (umount2(CD_MP, 0) != 0) (void)umount2(CD_MP, MNT_DETACH);
+    if (!cd_umount_now() && !cd_helper) (void)umount2(CD_MP, MNT_DETACH);
     cd_ours = false;
 }
 
@@ -1340,7 +1360,7 @@ static void do_eject(void) {
     Pane *p = AP();
     if (p->mode == PM_DIR && p->root_cd) {
         busy_banner("UNMOUNTING THE DISC...");
-        if (umount2(CD_MP, 0) != 0) { dlg_info("DISC IS BUSY", "SOMETHING IS STILL USING IT.\nTRY AGAIN IN A MOMENT."); return; }
+        if (!cd_umount_now()) { dlg_info("DISC IS BUSY", "SOMETHING IS STILL USING IT.\nTRY AGAIN IN A MOMENT."); return; }
         cd_ours = false;
         roots_remove(CD_MP);
         panes_revalidate();

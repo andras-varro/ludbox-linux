@@ -2,8 +2,8 @@
  *
  * The pin is an ordinary shortcut (shortcut.h): <dir>/sc-scummvm-<8 hex of the target>.app plus its wrapper .sh and
  * icon .ppm, all in the profile's launcher apps dir (arca_plauncher_path("apps")).  The pin is the state: the file
- * exists or it does not; nothing is kept in scummvm.ini.  The wrapper runs `scummvm <target>`, and ScummVM
- * returning to the launcher is the boot loop's doing, as for any app.
+ * exists or it does not; nothing is kept in scummvm.ini.  The wrapper runs `scummvm <target>` with ARCA_SVM_DIRECT=1,
+ * which makes the game's end (Return to Launcher included) quit ScummVM, so the boot loop shows the launcher (arca-pin.patch, base/main.cpp).
  *
  * The manifest's target= is `scummvm:<target>`, not a file: app_manifest_target_gone asks scummvm_pin_target_in_ini
  * whether that [target] section is still in the account's scummvm.ini, so a game removed in ScummVM (in
@@ -65,7 +65,7 @@ static inline int scummvm_pin_manifest_text(char *out, size_t cap, const char *t
 /* The wrapper script text. */
 static inline int scummvm_pin_wrapper_text(char *out, size_t cap, const char *scummvm, const char *target) {
     if (!scummvm_pin_target_ok(target) || strchr(scummvm, '\'')) return -1;
-    int n = snprintf(out, cap, "#!/bin/sh\nexec '%s' '%s'\n", scummvm, target);
+    int n = snprintf(out, cap, "#!/bin/sh\nexport ARCA_SVM_DIRECT=1\nexec '%s' '%s'\n", scummvm, target);
     return (n < 0 || (size_t)n >= cap) ? -1 : 0;
 }
 

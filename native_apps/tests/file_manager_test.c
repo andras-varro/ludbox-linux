@@ -811,6 +811,13 @@ static void group_q(void) {
     CHECK(!fm_cd_cache_path("/d", "0123456789abcdeF", c, sizeof c) && !fm_cd_cache_path("/d", "0123", c, sizeof c) && !fm_cd_cache_path("/d", "0123456789abcdef", c, 10), "Q cache path refusals");
     CHECK(fm_cd_cook_bytes(2352 * 1000) == 2048LL * 1000 && fm_cd_cook_bytes(0) == 0, "Q cook bytes");
     CHECK(fm_cd_space_ok(FM_CD_MARGIN + 100, 100) && !fm_cd_space_ok(FM_CD_MARGIN + 99, 100) && !fm_cd_space_ok(-1, 0), "Q space margin");
+    CHECK(fm_cd_path(0, true, false) == FM_CDP_DIRECT && fm_cd_path(0, true, true) == FM_CDP_DIRECT, "Q root with a loop device mounts directly");
+    CHECK(fm_cd_path(0, false, true) == FM_CDP_NONE && fm_cd_path(0, false, false) == FM_CDP_NONE, "Q root without a loop device: not offered");
+    CHECK(fm_cd_path(1000, false, true) == FM_CDP_HELPER && fm_cd_path(1000, true, true) == FM_CDP_HELPER, "Q a normal user goes through the helper, loop access or not");
+    CHECK(fm_cd_path(1000, true, false) == FM_CDP_NONE && fm_cd_path(1000, false, false) == FM_CDP_NONE, "Q a normal user without the helper: not offered (mount needs root)");
+    const char *ha[3];
+    CHECK(fm_cd_helper_argv("/h/My Disc's.iso", ha) == 3 && !strcmp(ha[0], "cd-mount") && !strcmp(ha[1], "/h/My Disc's.iso") && ha[2] == NULL, "Q helper mount argv: path is one word");
+    CHECK(fm_cd_helper_argv(NULL, ha) == 2 && !strcmp(ha[0], "cd-umount") && ha[1] == NULL, "Q helper unmount argv");
 }
 
 int main(void) {

@@ -53,10 +53,36 @@ int priv_wine_exe_ok(const char *s) {
     return 1;
 }
 
+int priv_wine_dir_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 2 || n > 280 || s[0] != '/') return 0;
+    for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f) return 0;
+    for (const char *c = s; c; c = strchr(c + 1, '/')) {   /* each component: not empty, ".", ".." */
+        size_t l = strcspn(c + 1, "/");
+        if (c[1] == '\0') break;                            /* one trailing slash */
+        if (l == 0 || (l == 1 && c[1] == '.') || (l == 2 && c[1] == '.' && c[2] == '.')) return 0;
+    }
+    return 1;
+}
+
 int priv_wine_name_ok(const char *s) {
     size_t n = s ? strlen(s) : 0;
     if (n < 1 || n > 64 || s[0] == '-' || s[0] == '.') return 0;
     for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f || s[i] == '/') return 0;
+    return 1;
+}
+
+int priv_cd_image_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 6 || n > 280 || s[0] != '/') return 0;
+    const char *x = s + n - 4;
+    if (strcasecmp(x, ".iso") != 0 && strcasecmp(x, ".udf") != 0 && strcasecmp(x, ".bin") != 0) return 0;
+    if (x[-1] == '/') return 0;   /* ".iso" with no stem */
+    for (size_t i = 0; i < n; i++) if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f) return 0;
+    for (const char *c = s; c; c = strchr(c + 1, '/')) {
+        size_t l = strcspn(c + 1, "/");
+        if (l == 0 || (l == 1 && c[1] == '.') || (l == 2 && c[1] == '.' && c[2] == '.')) return 0;
+    }
     return 1;
 }
 
@@ -256,6 +282,12 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
         return 0;
     }
+    if (strcmp(verb, "wine-add") == 0 && argc == 4 && strcmp(argv[2], "ls") == 0) {   /* ls <dir>: the entries of a folder, read as the wine account */
+        if (!priv_wine_dir_ok(argv[3]) || set_exec(out, PRIV_OPEN, ARCA_WINE_LAB "/winadd.sh", "ls", NULL) != 0) return refuse(out);
+        out->argv[2] = argv[3];
+        out->kind = PRIV_WINE_ADD; out->a[0] = argv[3]; out->a[1] = "ls";
+        return 0;
+    }
     if (strcmp(verb, "wine-add") == 0) {   /* size|add [--file-only] <exe> [<name>] */
         if (argc < 4 || !(strcmp(argv[2], "size") == 0 || strcmp(argv[2], "add") == 0)) return refuse(out);
         int i = 3 + (strcmp(argv[3], "--file-only") == 0);
@@ -292,6 +324,16 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     if (strcmp(verb, "led") == 0) {
         if (argc != 3 || !num_ok(argv[2], 3) || atoi(argv[2]) > 100) return refuse(out);
         out->kind = PRIV_LED; out->cls = PRIV_OPEN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "cd-mount") == 0) {
+        if (argc != 3 || !priv_cd_image_ok(argv[2])) return refuse(out);
+        out->kind = PRIV_CD_MOUNT; out->cls = PRIV_OPEN; out->a[0] = argv[2];
+        return 0;
+    }
+    if (strcmp(verb, "cd-umount") == 0) {
+        if (argc != 2) return refuse(out);
+        out->kind = PRIV_CD_UMOUNT; out->cls = PRIV_OPEN;
         return 0;
     }
     if (strcmp(verb, "usb-eject") == 0) {

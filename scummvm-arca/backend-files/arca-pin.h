@@ -18,6 +18,10 @@ bool add(const Common::String &target);
 /** Removes the shortcut, best effort. */
 void remove(const Common::String &target);
 
+/** True once when the shortcut wrapper started this ScummVM (ARCA_SVM_DIRECT in the environment): the game's end, including
+ *  Return to Launcher, then leaves ScummVM for the boot loop's launcher instead of showing ScummVM's own. */
+bool directLaunchOnce();
+
 /** The checkbox label, with the product name from the os-release file. */
 Common::U32String checkboxLabel();
 

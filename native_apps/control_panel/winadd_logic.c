@@ -155,3 +155,18 @@ bool wa_usb_from_mounts_line(const char *line, char *root, size_t rn, char *labe
     snprintf(label, ln, "USB stick (%s)", root + 7);
     return true;
 }
+
+bool wa_parse_ls_line(const char *line, char *name, size_t n, bool *is_dir) {
+    if ((line[0] != 'd' && line[0] != 'f') || line[1] != ' ') return false;
+    size_t len = strcspn(line + 2, "\r\n");
+    if (len == 0 || len >= n || memchr(line + 2, '/', len)) return false;
+    memcpy(name, line + 2, len);
+    name[len] = '\0';
+    *is_dir = line[0] == 'd';
+    return true;
+}
+
+bool wa_path_within(const char *root, const char *path) {
+    size_t rl = strlen(root);
+    return rl > 0 && strncmp(path, root, rl) == 0 && (path[rl] == '\0' || path[rl] == '/');
+}

@@ -9,6 +9,8 @@
 #       program is on C: already
 #   winadd.sh add [--file-only] <program.exe> [<name>]
 #       copies, printing "progress <done KB> <total KB>" about once a second, then "added <name>"
+#   winadd.sh ls <dir>
+#       lists the folder as the wine account: "d <name>" or "f <name>" a line (the Add program page cannot read C: itself)
 # The folder copied is the program's own folder; --file-only copies the program alone into a folder of
 # its name, for a single-file program that sits in a folder of other things (a stick's root, a downloads
 # folder). The copy is made beside the target under a hidden name and renamed when complete, so an
@@ -79,6 +81,13 @@ fi
 [ $# -ge 1 ] || usage
 exe=$1
 name=${2:-}
+if [ "$cmd" = ls ]; then
+    # The entries of a folder of C: (or a stick), read as the wine account: the bottle is private to it, so the Control
+    # Panel cannot list it. One "d <name>" or "f <name>" per line; dot-entries are left out.
+    as_wine "cd -P $(q "$exe") 2>/dev/null || exit 1; for f in *; do [ -e \"\$f\" ] || continue; if [ -d \"\$f\" ]; then echo \"d \$f\"; else echo \"f \$f\"; fi; done" ||
+        die "cannot read $exe"
+    exit 0
+fi
 case $cmd in
 size | add) ;;
 *) usage ;;

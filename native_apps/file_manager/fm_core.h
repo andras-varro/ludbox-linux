@@ -244,4 +244,13 @@ long long fm_cd_cook_bytes(long long bin_size);
 #define FM_CD_MARGIN (64LL * 1024 * 1024)
 bool fm_cd_space_ok(long long free_bytes, long long need);
 
+/* How a disc image is mounted.  Root with a usable /dev/loop-control mounts it itself (the RW20 runs Files as root); any other user
+ * cannot (mount(2) needs root, whatever the device node's mode) and asks the setuid helper, so the feature is offered only when
+ * the helper exists. */
+typedef enum { FM_CDP_NONE, FM_CDP_DIRECT, FM_CDP_HELPER } FmCdPath;
+FmCdPath fm_cd_path(int euid, bool loop_control_rw, bool helper_present);
+/* The helper words for a mount (image != NULL: "cd-mount <image>", the path one word) or an unmount (NULL: "cd-umount"),
+ * NULL-terminated into av[] (room for 3).  Returns the count including the NULL. */
+int fm_cd_helper_argv(const char *image, const char *av[3]);
+
 #endif /* FM_CORE_H */

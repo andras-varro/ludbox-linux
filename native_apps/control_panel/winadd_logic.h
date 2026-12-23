@@ -38,4 +38,9 @@ bool wa_has_added(const char *text);
  * path and a label such as "USB stick (usb4)". */
 bool wa_usb_from_mounts_line(const char *line, char *root, size_t rn, char *label, size_t ln);
 
+/* One line of `winadd.sh ls`: "d <name>" or "f <name>" (the wine account's own tree, which the caller cannot read). */
+bool wa_parse_ls_line(const char *line, char *name, size_t n, bool *is_dir);
+/* path is root itself or below it (whole components). */
+bool wa_path_within(const char *root, const char *path);
+
 #endif

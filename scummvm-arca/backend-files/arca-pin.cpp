@@ -123,3 +123,14 @@ Common::U32String checkboxLabel() {
 }
 
 } // namespace ArcaPin
+
+namespace ArcaPin {
+
+bool directLaunchOnce() {
+	const char *v = getenv("ARCA_SVM_DIRECT");
+	bool on = v && v[0] == '1';
+	unsetenv("ARCA_SVM_DIRECT");   // only the game the wrapper named; a game picked later in the GUI is not affected
+	return on;
+}
+
+} // namespace ArcaPin

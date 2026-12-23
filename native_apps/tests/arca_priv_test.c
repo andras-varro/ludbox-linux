@@ -193,6 +193,12 @@ static void wine_tests(void) {
     CHECK(wine_exe_place_ok("/etc/passwd", &a) == 0, "exe place: outside both refused");
     CHECK(wine_exe_place_ok("/media/usb0/../../etc/passwd", &a) == 0, "exe place: dotdot out of /media refused");
     CHECK(wine_exe_place_ok("/media/usb0/none.exe", &a) == 0, "exe place: a missing file refused");
+    /* wine-add ls: a directory listing as the wine account; the directory may be drive_c itself */
+    CHECK(wine_dir_place_ok("/home/wine/.wine/drive_c", &a) == 1, "dir place: drive_c itself");
+    CHECK(wine_dir_place_ok("/home/wine/.wine/drive_c2", &a) == 0, "dir place: a sibling sharing the prefix refused");
+    CHECK(wine_dir_place_ok("/etc", &a) == 0, "dir place: outside refused");
+    CHECK(wine_dir_place_ok("/media/usb0/etcdir", &a) == 0, "dir place: a link directory out of /media refused");
+    CHECK(wine_exe_place_ok("/home/wine/.wine/drive_c", &a) == 0, "exe place: drive_c itself is not a program");
 
     /* verbs */
     cls("wine-exec / true", PRIV_ROOT_ONLY, "wine-exec is root-only class");
@@ -216,6 +222,10 @@ static void wine_tests(void) {
     refused("wine-add add /media/usb0/a.exe .hid", "wine-add name starting with a dot"); refused("wine-add add /media/usb0/a.exe a/b", "wine-add name with a slash");
     refused("wine-add add /media/usb0/a.exe n x", "wine-add extra word"); refused("wine-add add --file-only", "wine-add --file-only without a program");
     refused("wine-add add -x /media/usb0/a.exe", "wine-add unknown flag");
+    cls("wine-add ls /home/wine/.wine/drive_c/Games", PRIV_OPEN, "wine-add ls open");
+    CHECK(plan(&p_, "wine-add ls /home/wine/.wine/drive_c") == 0 && p_.kind == PRIV_WINE_ADD && strcmp(p_.a[0], "/home/wine/.wine/drive_c") == 0 && strcmp(p_.argv[1], "ls") == 0 && strcmp(p_.argv[2], "/home/wine/.wine/drive_c") == 0 && p_.argv[3] == NULL, "wine-add ls: argv shape, a[0] is the directory");
+    refused("wine-add ls", "wine-add ls without a directory"); refused("wine-add ls rel", "wine-add ls relative"); refused("wine-add ls /a/../b", "wine-add ls dotdot");
+    refused("wine-add ls /a b", "wine-add ls extra word"); refused("wine-add ls --file-only /a", "wine-add ls with a flag");
     cls("wine-launch refresh", PRIV_LAUNCH_CLASS, "wine-launch refresh"); refused("wine-launch folder", "wine-launch folder: the folder UI no longer runs as root"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
     refused("wine-launch folder fb touch", "wine-launch with extra words (the old folder tile shape)"); refused("wine-launch bogus", "wine-launch unknown fixed stem");
     CHECK(plan(&p_, "wine-launch w-ab12") == 0 && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "w-ab12") == 0, "wine-launch execs the one lab entry script with the stem");
@@ -489,6 +499,22 @@ int main(void) {
     cls("update notice-ack", PRIV_OPEN, "update notice-ack open"); refused("update notice-ack x", "notice-ack word");
     cls("hostname-set rw-09", PRIV_ADMIN, "hostname-set"); refused("hostname-set -h", "hostname leading dash"); refused("hostname-set A", "hostname upper"); refused("hostname-set a.b", "hostname dot");
     cls("usb-eject /media/usb1", PRIV_OPEN, "usb-eject"); refused("usb-eject /media/usb1/../../etc", "usb-eject dotdot"); cls("usb-mount", PRIV_OPEN, "usb-mount"); cls("kill-foreground", PRIV_OPEN, "kill-foreground");
+    /* cd-mount / cd-umount: a disc image read-only onto /media/cd0, open class, no shell */
+    { PrivPlan q;
+      CHECK(plan(&q, "cd-mount /home/arca/data/a.iso") == 0 && q.kind == PRIV_CD_MOUNT && q.cls == PRIV_OPEN && !strcmp(q.a[0], "/home/arca/data/a.iso"), "cd-mount iso plan");
+      CHECK(plan(&q, "cd-mount /home/arca/data/B.UDF") == 0 && q.kind == PRIV_CD_MOUNT, "cd-mount udf upper case");
+      CHECK(plan(&q, "cd-mount /media/usb1/x.bin") == 0 && q.kind == PRIV_CD_MOUNT, "cd-mount bin (the cue data file)");
+      CHECK(plan(&q, "cd-umount") == 0 && q.kind == PRIV_CD_UMOUNT && q.cls == PRIV_OPEN, "cd-umount plan");
+      char *sp[] = { "arca_priv", "cd-mount", "/home/arca/My Games/a b'\"c.iso", NULL };
+      CHECK(priv_plan(3, sp, &q) == 0 && q.kind == PRIV_CD_MOUNT && !strcmp(q.a[0], sp[2]), "cd-mount path with space and quotes is one word");
+      char *nl[] = { "arca_priv", "cd-mount", "/home/a\nb.iso", NULL }; CHECK(priv_plan(3, nl, &q) == -1, "cd-mount newline");
+      char *ctl[] = { "arca_priv", "cd-mount", "/home/a\x01.iso", NULL }; CHECK(priv_plan(3, ctl, &q) == -1, "cd-mount control char");
+      char big[400]; memset(big, 'a', 390); strcpy(big, "/"); memset(big + 1, 'a', 380); strcpy(big + 381, ".iso");
+      char *bg[] = { "arca_priv", "cd-mount", big, NULL }; CHECK(priv_plan(3, bg, &q) == -1, "cd-mount path too long"); }
+    refused("cd-mount", "cd-mount no path"); refused("cd-mount rel.iso", "cd-mount relative"); refused("cd-mount /etc/shadow", "cd-mount not an image name");
+    refused("cd-mount /a/b.iso.txt", "cd-mount ext suffix"); refused("cd-mount /a/../etc/b.iso", "cd-mount dotdot"); refused("cd-mount /a/b.iso /media/cd1", "cd-mount extra word");
+    refused("cd-mount /a/.iso", "cd-mount empty stem"); refused("cd-mount /a/", "cd-mount dir"); refused("cd-mount /dev/sda1", "cd-mount device node");
+    refused("cd-mount /a/b.cue", "cd-mount cue is resolved by Files, not mounted"); refused("cd-umount /media/usb0", "cd-umount takes no word"); refused("cd-umount x", "cd-umount word");
     cls("wine-install", PRIV_ADMIN, "wine-install"); cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall");
 
     /* --- second-pass verbs: real main against the fixture --- */

@@ -121,3 +121,31 @@ index 380386ea..e51d5da6 100644
  			<space size = '2'/>
  			<widget name = 'Container'/>
  		</layout>
+diff --git a/base/main.cpp b/base/main.cpp
+index ef3997f1..b86b2420 100644
+--- a/base/main.cpp
++++ b/base/main.cpp
+@@ -32,6 +32,10 @@
+ 
+ #include "engines/engine.h"
+ #include "engines/metaengine.h"
++#if __has_include("backends/platform/arca/arca-pin.h")
++#include "backends/platform/arca/arca-pin.h"
++#define ARCA_PIN 1
++#endif
+ #include "base/commandLine.h"
+ #include "base/plugins.h"
+ #include "base/version.h"
+@@ -870,6 +874,12 @@ extern "C" int scummvm_main(int argc, const char * const argv[]) {
+ 				GUI::displayErrorDialog(result, _("Error running game:"));
+ 			}
+ 
++#ifdef ARCA_PIN
++			// A game started from a launcher shortcut ends in the launcher it came from, Return to Launcher included
++			if (ArcaPin::directLaunchOnce() && result.getCode() == Common::kNoError)
++				break;
++#endif
++
+ 			// Quit unless an error occurred, or Return to launcher was requested
+ 			if (result.getCode() == Common::kNoError && !g_system->getEventManager()->shouldReturnToLauncher() &&
+ 			    !g_system->hasFeature(OSystem::kFeatureNoQuit) && !ConfMan.getBool("gui_return_to_launcher_at_exit"))

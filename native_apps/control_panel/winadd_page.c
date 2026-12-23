@@ -106,9 +106,32 @@ static int ent_cmp(const void *a, const void *b) {
 
 static void list_reload(void) { if (lv_ready) lv_reset(&lv); }
 
+/* C: belongs to the wine account and is private to it, so the page cannot open it: the helper lists it as that account. */
+static void read_dir_c(const char *path) {
+    static char out[ENT_MAX * 140];
+    const char *const argv[] = { "wine-add", "ls", path, NULL };
+    out[0] = '\0';
+    if (priv_run(argv, NULL, 0, NULL, out, sizeof out) != 0) return;
+    for (char *line = out, *nl; *line; line = nl ? nl + 1 : line + strlen(line)) {
+        nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        char name[128];
+        bool dir;
+        if (!wa_parse_ls_line(line, name, sizeof name, &dir) || !wa_entry_visible(name, dir)) continue;
+        if (n_ents >= ENT_MAX) { truncated = true; break; }
+        snprintf(ents[n_ents].name, sizeof ents[0].name, "%s", name);
+        ents[n_ents++].dir = dir;
+    }
+}
+
 static void read_dir(const char *path) {
     n_ents = 0;
     truncated = false;
+    if (wa_path_within(roots[0], path)) {
+        read_dir_c(path);
+        qsort(ents, (size_t)n_ents, sizeof ents[0], ent_cmp);
+        return;
+    }
     DIR *d = opendir(path);
     struct dirent *e;
     while (d && (e = readdir(d))) {
