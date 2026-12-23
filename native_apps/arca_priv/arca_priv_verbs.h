@@ -90,5 +90,7 @@ int priv_wine_exe_ok(const char *s);
 int priv_wine_name_ok(const char *s);
 /* cd-mount: an absolute path, no control character, no "." or ".." component, a stem before an .iso, .udf or .bin extension. */
 int priv_cd_image_ok(const char *s);
+/* wine-add ls: an absolute directory path, no "." or ".." component, no control character; the helper realpath-checks it. */
+int priv_wine_dir_ok(const char *s);
 
 #endif

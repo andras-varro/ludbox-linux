@@ -76,6 +76,19 @@ int main(void) {
     CHECK(!wa_usb_from_mounts_line("/dev/sda1 /media/usb vfat rw 0 0", o, sizeof o, lab, sizeof lab));
     CHECK(!wa_usb_from_mounts_line("/dev/sda1 /media/cdrom vfat rw 0 0", o, sizeof o, lab, sizeof lab));
 
+    /* H: C: is the wine account's private tree; its listing comes from `winadd.sh ls`, "d name" / "f name" */
+    {
+        bool dd;
+        CHECK(wa_parse_ls_line("d Civ2\n", o, sizeof o, &dd) && !strcmp(o, "Civ2") && dd);
+        CHECK(wa_parse_ls_line("f setup.exe", o, sizeof o, &dd) && !strcmp(o, "setup.exe") && !dd);
+        CHECK(wa_parse_ls_line("d My Games\r\n", o, sizeof o, &dd) && !strcmp(o, "My Games"));
+        CHECK(!wa_parse_ls_line("x foo", o, sizeof o, &dd) && !wa_parse_ls_line("d", o, sizeof o, &dd) && !wa_parse_ls_line("d ", o, sizeof o, &dd));
+        CHECK(!wa_parse_ls_line("winadd: no C: drive", o, sizeof o, &dd) && !wa_parse_ls_line("d a/b", o, sizeof o, &dd));
+        CHECK(!wa_parse_ls_line("d 0123456789", o, 5, &dd));
+        CHECK(wa_path_within("/home/wine/.wine/drive_c", "/home/wine/.wine/drive_c") && wa_path_within("/home/wine/.wine/drive_c", "/home/wine/.wine/drive_c/Games/x"));
+        CHECK(!wa_path_within("/home/wine/.wine/drive_c", "/home/wine/.wine/drive_c2") && !wa_path_within("/home/wine/.wine/drive_c", "/media/usb0") && !wa_path_within("", "/a"));
+    }
+
     printf("winadd_logic_test: %d checks, %d failed\n", total, fails);
     return fails ? 1 : 0;
 }

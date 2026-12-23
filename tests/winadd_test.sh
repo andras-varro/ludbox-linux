@@ -210,6 +210,17 @@ kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "a job already holding the lock refuses the copy, nothing is copied" '[ "$RC" != 0 ] && printf "%s" "$ERR" | grep -q "another Wine Cellar job" && [ ! -e "$DC/Game" ] && [ ! -e "$LOG" ]'
 unset WINJOB_LOCK
 
+# H: ls lists a folder of C: as the wine account, "d <name>" / "f <name>", dot-entries left out
+fixture
+mkdir -p "$DC/Games/Civ 2" "$DC/.hidden"; : > "$DC/Games/a.exe"; : > "$DC/Games/readme.txt"
+run ls "$WH/.wine/drive_c/Games"
+check "ls: folders and files, one per line" '[ "$RC" = 0 ] && printf "%s\n" "$OUT" | grep -qx "d Civ 2" && printf "%s\n" "$OUT" | grep -qx "f a.exe" && printf "%s\n" "$OUT" | grep -qx "f readme.txt"'
+run ls "$WH/.wine/drive_c"
+check "ls: no dot-entries" '[ "$RC" = 0 ] && ! printf "%s\n" "$OUT" | grep -q hidden && printf "%s\n" "$OUT" | grep -qx "d Games"'
+check "ls: read through the helper as the wine account" 'grep -qx "wine-exec /" "$PRIVLOG"'
+run ls "$WH/.wine/drive_c/nothere"
+check "ls: a missing folder fails" '[ "$RC" != 0 ]'
+
 echo
 total=$((pass + fail))
 if [ "$total" -lt 20 ]; then

@@ -189,6 +189,12 @@ static void wine_tests(void) {
     CHECK(wine_exe_place_ok("/etc/passwd", &a) == 0, "exe place: outside both refused");
     CHECK(wine_exe_place_ok("/media/usb0/../../etc/passwd", &a) == 0, "exe place: dotdot out of /media refused");
     CHECK(wine_exe_place_ok("/media/usb0/none.exe", &a) == 0, "exe place: a missing file refused");
+    /* wine-add ls: a directory listing as the wine account; the directory may be drive_c itself */
+    CHECK(wine_dir_place_ok("/home/wine/.wine/drive_c", &a) == 1, "dir place: drive_c itself");
+    CHECK(wine_dir_place_ok("/home/wine/.wine/drive_c2", &a) == 0, "dir place: a sibling sharing the prefix refused");
+    CHECK(wine_dir_place_ok("/etc", &a) == 0, "dir place: outside refused");
+    CHECK(wine_dir_place_ok("/media/usb0/etcdir", &a) == 0, "dir place: a link directory out of /media refused");
+    CHECK(wine_exe_place_ok("/home/wine/.wine/drive_c", &a) == 0, "exe place: drive_c itself is not a program");
 
     /* verbs */
     cls("wine-exec / true", PRIV_ROOT_ONLY, "wine-exec is root-only class");
@@ -210,6 +216,10 @@ static void wine_tests(void) {
     refused("wine-add add /media/usb0/a.exe .hid", "wine-add name starting with a dot"); refused("wine-add add /media/usb0/a.exe a/b", "wine-add name with a slash");
     refused("wine-add add /media/usb0/a.exe n x", "wine-add extra word"); refused("wine-add add --file-only", "wine-add --file-only without a program");
     refused("wine-add add -x /media/usb0/a.exe", "wine-add unknown flag");
+    cls("wine-add ls /home/wine/.wine/drive_c/Games", PRIV_OPEN, "wine-add ls open");
+    CHECK(plan(&p_, "wine-add ls /home/wine/.wine/drive_c") == 0 && p_.kind == PRIV_WINE_ADD && strcmp(p_.a[0], "/home/wine/.wine/drive_c") == 0 && strcmp(p_.argv[1], "ls") == 0 && strcmp(p_.argv[2], "/home/wine/.wine/drive_c") == 0 && p_.argv[3] == NULL, "wine-add ls: argv shape, a[0] is the directory");
+    refused("wine-add ls", "wine-add ls without a directory"); refused("wine-add ls rel", "wine-add ls relative"); refused("wine-add ls /a/../b", "wine-add ls dotdot");
+    refused("wine-add ls /a b", "wine-add ls extra word"); refused("wine-add ls --file-only /a", "wine-add ls with a flag");
     cls("wine-launch refresh", PRIV_LAUNCH_CLASS, "wine-launch refresh"); refused("wine-launch folder", "wine-launch folder: the folder UI no longer runs as root"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
     refused("wine-launch folder fb touch", "wine-launch with extra words (the old folder tile shape)"); refused("wine-launch bogus", "wine-launch unknown fixed stem");
     CHECK(plan(&p_, "wine-launch w-ab12") == 0 && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "w-ab12") == 0, "wine-launch execs the one lab entry script with the stem");

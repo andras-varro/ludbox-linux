@@ -907,14 +907,17 @@ static int wine_rootdir_ok(const char *dir) {
     return dir[0] == '/' && lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && !(st.st_uid != 0 && geteuid() == 0) && !(st.st_mode & (S_IWGRP | S_IWOTH));
 }
 
-/* wine-add's program: realpath below /media/ or below the Wine account's drive_c. */
-static int wine_exe_place_ok(const char *exe, const WineAcct *a) {
+/* wine-add's program or listed directory: realpath below /media/ or below the Wine account's drive_c (drive_c itself only when allow_root). */
+static int wine_place_ok(const char *path, const WineAcct *a, int allow_root) {
     char r[PATH_MAX], c[PATH_MAX], dc[300];
-    if (!realpath(rp(exe), r)) return 0;
+    if (!realpath(rp(path), r)) return 0;
     snprintf(dc, sizeof dc, "%s/.wine/drive_c", a->home);
     if (strncmp(r, rp("/media/"), strlen(rp("/media/"))) == 0) return 1;
-    return realpath(rp(dc), c) && strncmp(r, c, strlen(c)) == 0 && r[strlen(c)] == '/';
+    if (!realpath(rp(dc), c) || strncmp(r, c, strlen(c)) != 0) return 0;
+    return r[strlen(c)] == '/' || (allow_root && r[strlen(c)] == '\0');
 }
+static int wine_exe_place_ok(const char *exe, const WineAcct *a) { return wine_place_ok(exe, a, 0); }
+static int wine_dir_place_ok(const char *dir, const WineAcct *a) { return wine_place_ok(dir, a, 1); }
 
 #define CD_MOUNT_POINT "/media/cd0"
 
@@ -1093,7 +1096,7 @@ int main(int argc, char *argv[]) {
     }
     case PRIV_WINE_ADD: {
         WineAcct wa;
-        if (wine_account(ARCA_WINE_USER, &wa) != 0 || !wine_exe_place_ok(plan.a[0], &wa)) { fprintf(stderr, "arca_priv: program outside C: and /media\n"); return done(1, "refused"); }
+        if (wine_account(ARCA_WINE_USER, &wa) != 0 || !(plan.a[1] ? wine_dir_place_ok(plan.a[0], &wa) : wine_exe_place_ok(plan.a[0], &wa))) { fprintf(stderr, "arca_priv: program outside C: and /media\n"); return done(1, "refused"); }
         break;
     }
     case PRIV_LAUNCH: {
