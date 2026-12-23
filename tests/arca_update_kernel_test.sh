@@ -39,7 +39,7 @@ mkpart() {   # mkpart MODEL RELEASE: update/kernel-<model>/ and the modules tree
     if [ "$1" = rpi3 ]; then echo d3b > "$d/dtb/bcm2710-rpi-3-b.dtb"; echo d3ap > "$d/dtb/bcm2837-rpi-3-a-plus.dtb"
     else echo d400 > "$d/dtb/bcm2711-rpi-400.dtb"; mkdir -p "$d/overlays"; echo ov > "$d/overlays/x.dtbo"; echo quiet > "$d/args"; fi
     echo "mod-$2" > "$A/root/lib/modules/$2/modules.dep"
-    if [ -n "${BODY:-}" ]; then printf 'arm_64bit=0\nos_prefix=slot-b/\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=v3d-only\n[all]\ndtparam=audio=on\n' > "$d/config.txt"; fi
+    if [ -n "${BODY:-}" ]; then printf 'arm_64bit=0\nos_prefix=slot-b/\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=vc4-kms-v3d\n[all]\ndtparam=audio=on\n' > "$d/config.txt"; fi
 }
 # mkasset VERSION|- [SELFTEST-EXIT]: apps plus, unless "-", a kernel part per model (ONLY=rpi3|rpi4 keeps one; BODY=1 adds the image config.txt; WRONGDTB=1 puts the
 # Pi 3 DTBs into the rpi4 part)
@@ -129,7 +129,7 @@ for KM in rpi3 rpi4; do
   [ "$(tstate)" = reverted ] && [ ! -e "$T/p1/tryboot.txt" ] && [ ! -e "$T/p1/slot-b" ] && [ "$(head -n 1 "$T/p1/config.txt")" = os_prefix=slot-a/ ]; ok $? "$L n6: a failing self-test reverts apps, tryboot.txt and the candidate slot"
   nouboot; ok $? "$L n6: no U-Boot slot file on p1"
   # (b) a part carrying the image's config.txt: its body (os_prefix lines dropped) reaches tryboot.txt on arm and config.txt on commit
-  BODYX=$(printf 'arm_64bit=0\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=v3d-only\n[all]\ndtparam=audio=on')
+  BODYX=$(printf 'arm_64bit=0\n[pi3]\nkernel=kernel7.img\n[pi4]\nkernel=kernel7l.img\ndtoverlay=vc4-kms-v3d\n[all]\ndtparam=audio=on')
   BODY=1 mkasset arca2; mksig b1$KM; fresh root; cp "$T/p1/config.txt" "$T/cfg.before"; run run >/dev/null 2>&1
   [ "$(cat "$T/p1/tryboot.txt")" = "$(printf 'os_prefix=slot-a/\n%s' "$BODYX")" ]; ok $? "$L b: arm builds tryboot.txt from the part's config.txt, os_prefix=slot-a/ first, its stray os_prefix dropped"
   cmp -s "$T/p1/config.txt" "$T/cfg.before"; ok $? "$L b: config.txt is byte-identical after arm (a failed trial boots the old config)"

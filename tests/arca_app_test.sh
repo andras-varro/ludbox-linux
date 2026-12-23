@@ -64,6 +64,7 @@ printf '#!/bin/sh\nexec sleep %s\n' "$SECS" > "$T/opt/arca/app_launcher"; chmod 
 echo "$T/opt/arca/app_launcher" > "$T/opt/arca/default-app"
 sed -e "s#/opt/#$T/opt/#g" -e "s#/var/#$T/var/#g" \
     -e "s#/proc/device-tree/compatible#$T/compat#g" \
+    -e "s#/sys/class/drm/#$T/sys/class/drm/#g" \
     -e "s#^PATH=#PATH=$T/bin:#" "${ARCA_APP_SRC:-$REPO_DIR/device-files/arca-app}" > "$T/arca-app"
 chmod +x "$T/arca-app"
 
@@ -119,9 +120,10 @@ timeout 60 "$T/arca-app" start >"$T/out6" 2>&1; sleep 1
 timeout 60 "$T/arca-app" stop >"$T/out7" 2>&1
 assert_eq "$(exe_count "$T/opt/games/arcamond")" 1 "E stop leaves arcamond running"
 
-# F  on a Pi (board file names raspberrypi) a dead app is followed by an fbset back to the
-#    boot mode; off a Pi (no such file) it is not run. The app is killed, so the wrapper
-#    sees the exit exactly as it does after a crash.
+# F  on a Pi (board file names raspberrypi) with the firmware framebuffer (no drm HDMI connector) a
+#    dead app is followed by an fbset back to the boot mode; off a Pi (no such file) it is not run,
+#    and on a Pi with a vc4 KMS connector it is not run either. The app is killed, so the
+#    wrapper sees the exit exactly as it does after a crash.
 cat > "$T/bin/fbset" <<'FBS'
 #!/bin/sh
 echo "$*" >> "$FBLOG"
@@ -138,7 +140,13 @@ timeout 60 "$T/arca-app" start >"$T/out10" 2>&1; sleep 1
 kill_app; sleep 2
 assert_eq "$( { wc -l < "$T/fbset.log" || echo 0; } 2>/dev/null | tr -d " ")" 0 "F2 no fbset off a Pi"
 timeout 60 "$T/arca-app" stop >"$T/out11" 2>&1
+printf 'raspberrypi,4-model-b\0brcm,bcm2711\0' > "$T/compat"
+mkdir -p "$T/sys/class/drm/card1-HDMI-A-1"
+timeout 60 "$T/arca-app" start >"$T/out12" 2>&1; sleep 1
+kill_app; sleep 2
+assert_eq "$( { wc -l < "$T/fbset.log" || echo 0; } 2>/dev/null | tr -d " ")" 0 "F3 no fbset on a Pi with a vc4 KMS connector"
+timeout 60 "$T/arca-app" stop >"$T/out13" 2>&1
 
 echo "passed $pass, failed $fail"
-[ $((pass+fail)) -ge 9 ] || { echo "FLOOR: fewer than 9 cases ran"; exit 1; }
+[ $((pass+fail)) -ge 10 ] || { echo "FLOOR: fewer than 10 cases ran"; exit 1; }
 [ "$fail" -eq 0 ]

@@ -4,9 +4,9 @@ What a Ludbox Linux card for the Raspberry Pi carries beyond the shared root fil
 
 | Path | What it is |
 |---|---|
-| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`; `kernel=kernel7.img` under `[pi3]`, `kernel=kernel7l.img` under `[pi4]`), the 800x480 framebuffer, audio, the watchdog and the mini UART (`enable_uart=1`). |
-| `boot/cmdline.txt` | The kernel command line, copied to p1. One line; `root=` names the root role of `ARCA_PART_ROLES` in `lib/arca-identify.sh`, and the serial console is the one the inittab's getty runs on. |
-| `boot/cmdline-pi3.txt` | The Pi 3's command line (`cmdline.txt` plus `quiet loglevel=3`), selected by `cmdline=` under `[pi3]` in `config.txt`; same `root=` rule. |
+| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`; `kernel=kernel7.img` under `[pi3]`, `kernel=kernel7l.img` under `[pi4]`), the vc4 KMS overlay of the Pi 4 family (`dtoverlay=vc4-kms-v3d` under `[pi4]`), the 800x480 firmware framebuffer of the Pi 3, audio, the watchdog and the mini UART (`enable_uart=1`). |
+| `boot/cmdline.txt` | The kernel command line, copied to p1. One line; `root=` names the root role of `ARCA_PART_ROLES` in `lib/arca-identify.sh`, the serial console is the one the inittab's getty runs on, and `video=HDMI-A-1:e` keeps the first HDMI connector of the KMS display on. |
+| `boot/cmdline-pi3.txt` | The Pi 3's command line (`cmdline.txt` without `video=` plus `quiet loglevel=3`), selected by `cmdline=` under `[pi3]` in `config.txt`; same `root=` rule. |
 | `overlay/` | Files that replace the shared root filesystem's on a Pi. Each one has an `rpi4` install record in `device-files/provision-rules.conf`, so the card builder and `provision.sh` install the same set. |
 | `firmware.list` | The firmware both Pis need and the repository does not carry: destination, sha256 and a URL pinned to a commit. |
 | `fetch-firmware.sh` | Downloads `firmware.list` into a cache directory, each file named by its sha256. |
@@ -29,7 +29,7 @@ p1 holds the firmware of both Pis (`bootcode.bin`, `start.elf`, `fixup.dat` for 
 
 ## GPU payload
 
-The Pi 4's 3D core (V3D) runs as a render node only: `boot/config.txt` loads `dtoverlay=v3d-only` (`kernel/rpi4/overlays/v3d-only-overlay.dts`, built with `v3d.ko` by `kernel/rpi4/build-image.sh`), so `/dev/dri/renderD128` appears and the display stays on the firmware framebuffer. The card builder refuses a `--kernel-out` (the Pi 4 build) without `overlays/v3d-only.dtbo`, as it does for every overlay `config.txt` loads; one built before the overlay existed is rebuilt with `kernel/rpi4/build-image.sh`.
+The Pi 4's 3D core (V3D) is the render node `/dev/dri/renderD128`, which the display overlay `dtoverlay=vc4-kms-v3d` in `boot/config.txt` brings up beside the vc4 KMS display; with `dtoverlay=v3d-only` in its place (`kernel/rpi4/overlays/v3d-only-overlay.dts`, built with `v3d.ko` by `kernel/rpi4/build-image.sh`) the render node appears and the display stays on the firmware framebuffer. The card builder refuses a `--kernel-out` (the Pi 4 build) without the `.dtbo` of every overlay `config.txt` loads (`overlays/vc4-kms-v3d.dtbo` and `overlays/ramoops.dtbo`); one built before an overlay existed is rebuilt with `kernel/rpi4/build-image.sh`.
 
 ```bash
 rootfs/board/rpi4/build-gpu.sh             # after rootfs/build-rootfs.sh; out: ~/rpi4-gpu/gpu-rpi4.tar

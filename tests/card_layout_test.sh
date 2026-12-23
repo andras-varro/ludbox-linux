@@ -294,7 +294,7 @@ echo "$KR" > "$KO/kernel.release"
 { head -c 36 /dev/zero; printf '\030\050\157\001'; head -c 24 /dev/zero; } > "$KO/zImage"
 for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
-echo dtbo > "$KO/overlays/v3d-only.dtbo"
+echo dtbo > "$KO/overlays/vc4-kms-v3d.dtbo"
 echo dtbo > "$KO/overlays/ramoops.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
@@ -362,8 +362,8 @@ if [ "$HAVE_DEPMOD" = yes ]; then
 else
     skipped "complete Pi inputs control" "depmod not installed"
 fi
-kocase; rm "$TMP/ko2/overlays/v3d-only.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
-refuses_with 1 "loads v3d-only, and --kernel-out $TMP/ko2 has no overlays/v3d-only.dtbo" "negative control: a --kernel-out without the overlay config.txt loads is refused"
+kocase; rm "$TMP/ko2/overlays/vc4-kms-v3d.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
+refuses_with 1 "loads vc4-kms-v3d, and --kernel-out $TMP/ko2 has no overlays/vc4-kms-v3d.dtbo" "negative control: a --kernel-out without the overlay config.txt loads is refused"
 kocase; rm "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no kernel.release" "a --kernel-out without kernel.release is refused"
 kocase; echo 'not/a release' > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
