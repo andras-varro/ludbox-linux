@@ -397,6 +397,8 @@ RW20: [boards/rw20/SYSTEM.md#usb](boards/rw20/SYSTEM.md#usb) (one micro-USB OTG 
 
 **USB sticks (`device-files/arca-storage`).** The script mounts vfat, ext4 and exFAT sticks (`mount_spec`); `probe_fstype` recognises NTFS and reports it unsupported. ext4 is built in on both kernels; exFAT is a module (`CONFIG_EXFAT_FS=m` in `kernel/config-7.3.4`, and the Pi kernel ships it), and the exFAT mount is owner-only on the RW20 (`fmask=0077`). Measured 2026-12-22/23 through Files on an RW20 and a Pi 400 (the Pi as root and as the unprivileged `arca` user): list, copy both ways, eject, rescan. Host test: `tests/arca_storage_test.sh`.
 
+**Disc images (Files).** RW20 `kernel/config-7.3.4` builds `CONFIG_ISO9660_FS` (Joliet, zisofs) and `CONFIG_UDF_FS` as modules; the Pi kernel ships `isofs.ko` and `udf.ko`. Files offers `.iso`, `.udf` and `.cue` (`fm_name_cd_kind`, `native_apps/file_manager/fm_core.c`), not `.img`, which DOS floppy images share. An image mounts read-only on `/media/cd0`, trying iso9660 then udf; as root (RW20) Files mounts it directly, and as the unprivileged `arca` user (Pi) through the setuid helper verbs `cd-mount` and `cd-umount` (`native_apps/arca_priv/arca_priv_verbs.c`: an absolute `.iso`, `.udf` or `.bin` path, opened with the caller's rights, regular file only, loop read-only, nosuid, nodev). EJECT leaves the empty `/media/cd0` directory behind. Measured 2026-12-22/23 through Files on an RW20 (`7.3.4-arca5`) and a Pi 400: ISO and UDF images mount, list, copy out and eject; on the Pi also as `arca` (ISO only). Not measured: a `.cue` on the Pi, a UDF image as `arca`.
+
 ### 3.6b Peripherals: Bluetooth, hubs and input
 
 ⚠️ **The 8BitDo Pro 2 works over Bluetooth in X mode (recommended) and in A mode; its radio shows three classic
