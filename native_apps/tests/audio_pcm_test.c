@@ -2,7 +2,7 @@
  *
  *   cd native_apps && gcc -Wall -Wextra -I common -o build/audio_pcm_test tests/audio_pcm_test.c \
  *       common/audio_out.c common/board.c common/config.c common/audio_eq.c common/audio_enh.c \
- *       common/audio_gen.c -lm && ./build/audio_pcm_test
+ *       common/audio_gen.c common/kms_probe.c -lm && ./build/audio_pcm_test
  *
  *   A  rw20 keeps plughw:0,0 onboard and plughw:1,0 USB whatever the card list says
  *   B  rpi4 picks the HDMI card of the enumeration, then the headphone card, by id or name
@@ -10,6 +10,7 @@
  *   D  USB presence and the USB PCM follow the enumerated USB-Audio card, not /dev/dsp1
  *   E  the device functions read the injected card list and config file
  *   F  the flat output list (AUTO, BLUETOOTH, USB, HDMI, HEADPHONES): entries per board, resolver, highlight
+ *   K  vc4 KMS HDMI cards: the display's port, only with an EDID, opened by the default:CARD= name
  */
 #include "audio_out.h"
 #include "board.h"
@@ -19,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int fails;
 static int checks;
@@ -59,6 +61,23 @@ static void write_file(const char *path, const char *text)
     }
 }
 
+static int conn_hdmi1(char *conn, int n)
+{
+    snprintf(conn, (size_t)n, "HDMI-A-1");
+    return 0;
+}
+
+static int conn_hdmi2(char *conn, int n)
+{
+    snprintf(conn, (size_t)n, "HDMI-A-2");
+    return 0;
+}
+
+static int conn_unknown(char *conn, int n)
+{
+    return -1;
+}
+
 static const char *sel(BoardId b, const char *cards, const Config *c, bool usb)
 {
     static char buf[64];
@@ -70,6 +89,7 @@ int main(void)
 {
     Config empty;
     config_init_path(&empty, "/nonexistent/audio_pcm.conf");
+    audio_out_set_display_probe("/nonexistent/drm", conn_unknown);
 
     /* A */
     check(strcmp(sel(BOARD_RW20, CARDS_RW20, &empty, false), "plughw:0,0") == 0, "A1 rw20 onboard");
@@ -82,7 +102,7 @@ int main(void)
     check(strcmp(sel(BOARD_RPI4, " 0 [Headphones    ]: bcm2835_headpho - bcm2835 Headphones\n", &empty, false),
                   "plughw:0,0") == 0, "B2 rpi4 falls to the headphone card");
     check(strcmp(sel(BOARD_RPI4, " 3 [vc4hdmi0      ]: vc4-hdmi - vc4-hdmi-0\n", &empty, false),
-                  "plughw:3,0") == 0, "B3 rpi4 matches an id");
+                  "default:CARD=vc4hdmi0") == 0, "B3 rpi4 matches an id; a vc4 card opens by its converting name");
     check(strcmp(sel(BOARD_RPI4, "", &empty, false), "plughw:0,0") == 0, "B4 rpi4, nothing enumerated");
 
     /* C */
@@ -225,6 +245,57 @@ int main(void)
     audio_out_set_probe_paths("/nonexistent/cards", "/nonexistent/conf");
     remove(cards);
     remove(conf);
+
+    /* K  vc4 KMS: one HDMI card per port, chosen by the display's port and its EDID */
+    static const char *CARDS_KMS =
+        " 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0\n"
+        "                      vc4-hdmi-0\n"
+        " 1 [vc4hdmi1       ]: vc4-hdmi - vc4-hdmi-1\n"
+        "                      vc4-hdmi-1\n"
+        " 2 [Headphones     ]: bcm2835_headpho - bcm2835 Headphones\n"
+        "                      bcm2835 Headphones\n";
+    const char *drm = access("tmp", W_OK) == 0 ? "tmp/audio_pcm_drm" : "audio_pcm_drm";
+    char p1[128], p2[128], e1[160], e2[160];
+    snprintf(p1, sizeof p1, "%s/card1-HDMI-A-1", drm);
+    snprintf(p2, sizeof p2, "%s/card1-HDMI-A-2", drm);
+    snprintf(e1, sizeof e1, "%s/edid", p1);
+    snprintf(e2, sizeof e2, "%s/edid", p2);
+    mkdir(drm, 0755);
+    mkdir(p1, 0755);
+    mkdir(p2, 0755);
+    write_file(e1, "EDID");
+    write_file(e2, "");
+    audio_out_set_display_probe(drm, conn_hdmi1);
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "auto", false, fb, sizeof fb),
+                 "default:CARD=vc4hdmi0") == 0, "K1 display on HDMI 1 with a sink: its card, by the converting name");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "headphones", false, fb, sizeof fb),
+                 "plughw:2,0") == 0, "K2 headphones forced");
+    write_file(e1, "");
+    write_file(e2, "EDID");
+    audio_out_set_display_probe(drm, conn_hdmi2);
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "hdmi", false, fb, sizeof fb),
+                 "default:CARD=vc4hdmi1") == 0, "K3 display on HDMI 2: the second port's card");
+    audio_out_set_display_probe(drm, conn_hdmi1);
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "auto", false, fb, sizeof fb),
+                 "plughw:2,0") == 0, "K4 display port without an EDID: auto goes to the headphones");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "hdmi", false, fb, sizeof fb),
+                 "plughw:2,0") == 0, "K5 forced hdmi without a sink falls back to the auto order");
+    n = audio_out_entries(BOARD_RPI4, CARDS_KMS, false, false, en);
+    check(n == 2 && en[1].choice == AUDIO_OUT_CHOICE_HEADPHONES, "K6 no sink: the list has no HDMI row");
+    audio_out_set_display_probe(drm, conn_hdmi2);
+    n = audio_out_entries(BOARD_RPI4, CARDS_KMS, false, false, en);
+    check(n == 3 && en[1].choice == AUDIO_OUT_CHOICE_HDMI, "K7 a sink on the display's port: HDMI listed");
+    audio_out_set_display_probe(drm, conn_unknown);
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_KMS, "", NULL, "auto", false, fb, sizeof fb),
+                 "default:CARD=vc4hdmi1") == 0, "K8 display port unknown: the first port with an EDID");
+    check(strcmp(audio_out_pcm_select_pref(BOARD_RPI4, CARDS_PI3, "", NULL, "auto", false, fb, sizeof fb),
+                 "plughw:0,0") == 0, "K9 the firmware HDMI card keeps plughw");
+    audio_out_set_display_probe(NULL, NULL);
+    remove(e1);
+    remove(e2);
+    rmdir(p1);
+    rmdir(p2);
+    rmdir(drm);
 
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

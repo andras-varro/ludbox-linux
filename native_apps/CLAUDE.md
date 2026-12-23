@@ -720,7 +720,7 @@ Four rules live there:
   out is only accidentally right. The open reads the GRANTED count back and uses it.
 - **ALSA (`plughw:N,0` for `/dev/dspN`) is the only backend, compiled only under `-DAUDIO_OUT_HAVE_ALSA`, which
   both device build paths set — never `__has_include`** (reason and the period request's: comments in
-  `audio_out.c`). An ARM build without the define stops at an `#error` rather than shipping silent. `/etc/audio_pcm.conf` (`onboard_pcm`, `usb_pcm`, `onboard_cards`) overrides the PCM choice; the rpi4 default is `onboard_cards=HDMI,Headphones`.
+  `audio_out.c`). An ARM build without the define stops at an `#error` rather than shipping silent. `/etc/audio_pcm.conf` (`onboard_pcm`, `usb_pcm`, `onboard_cards`) overrides the PCM choice; the rpi4 default is `onboard_cards=HDMI,Headphones`. On KMS the HDMI card is the vc4 card of the display's port (the Display page OUTPUT, through `kms_probe()`), opened as `default:CARD=<id>`, and only when that port read an EDID: vc4 plays HDMI audio only to a display that reports it (`audio_out_pcm_select()` in `audio_out.h`, `tests/audio_pcm_test.c`).
 - ⚠️ **A write must never stop mid-frame.** Half a frame handed to the kernel swaps L and R for the rest of the
   stream, permanently, and a stereo-only interface has no mono path underneath to absorb it.
   `audio_write_frames()` is the only code that decides when to stop: on frame boundaries, or it reports
