@@ -100,7 +100,7 @@ Games have no on-screen menu button: **hold two fingers on the screen for a seco
 | Control Panel, VNC Client | Settings and tests for the unit itself; shows another computer's screen (both section 4). |
 | ScummVM | Runs classic point-and-click adventures. **No game data is included.** |
 
-**ScummVM games: you bring your own.** USB sticks work (the Files app lists them): copy a game folder
+**ScummVM games: you bring your own.** USB sticks work (the Files app lists FAT, exFAT and ext4 sticks; NTFS does not): copy a game folder
 from a stick into the games folder with **Files**, then **Add Game** in ScummVM's own launcher.
 [unverified: that exact route end to end on the current image; the games folder is
 `/home/root/data/games`] The other route is a copy over SSH (section 5), for example
