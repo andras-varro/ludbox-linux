@@ -172,7 +172,8 @@ stats line.
 **Wine Cellar on a KMS test kernel, measured 2026-12-22 (Pi 4, `kernel/rpi4/kms-trial.sh`, `build-image.sh --kms --test-tag`).**
 Xorg runs on `modesetting` with glamor and DRI3 (`windows_apps/xstart.sh` picks it when a DRM card has a connector), and GL and
 Direct3D programs ran up to about 1.9× faster than on fbdev at 1024x768, less at 640x480; a program bound by CPU work in Mesa gained
-nothing. A program may pace itself to the mode's refresh, as it would on any real display; fbdev reports no refresh, so the same
+nothing. A Direct3D 9 program on Nine with the deferred present copy gained about 1.03× at 1024x768 on the
+default SHM path and about 1.07× over DRI3. A program may pace itself to the mode's refresh, as it would on any real display; fbdev reports no refresh, so the same
 program ran unpaced there, and the pacing stays the program's own choice. Measured side effects still to handle before KMS ships:
 Gallium Nine over DRI3 needs `DRI_PRIME=1`, because the display-only vc4 card opens first and Nine crashes on it (the default SHM
 path opens the render node and works); without an EDID the connector offers only 1024x768, 800x600, 848x480 and 640x480, so a
