@@ -12,18 +12,26 @@
  * hw_set_backlight(), which is scaled by the SAVED value.  The ROTATION row
  * writes its key at once for the same reason: what the page
  * shows is what the next launch gets.
+ *
+ * OUTPUT, RESOLUTION and PICTURE are shown only on a unit with a KMS display
+ * (kms_probe()), OUTPUT only when the card has more than one HDMI connector.
+ * They write the system keys display_output, display_mode and display_fit,
+ * which common/framebuffer.c reads at fb_init, so a change applies when the
+ * Control Panel returns to the launcher.  RESOLUTION lists the modes of the
+ * connector the saved OUTPUT picks.  The row logic is display_modes.h.
  */
 #include "cp_page.h"
 #include "cp_ui.h"
+#include "display_modes.h"
 #include "../common/ui_flow.h"
 #include "../common/common.h"
 #include "../common/hardware.h"
+#include "../common/kms_probe.h"
 #include "../common/rotation.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
-#include <sys/ioctl.h>
-#include <linux/fb.h>
 
 /* Legacy flag, read at launch only when the rotation key is absent
  * (config_rotation_stored()); the page deletes it whenever it writes the key. */
@@ -70,8 +78,6 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
     int page = 0;
     const int pages = 6;
     bool disp_running = true;
-    struct fb_var_screeninfo vinfo;
-    ioctl(fb->fd, FBIOGET_VSCREENINFO, &vinfo);
 
     while (disp_running) {
         fb_clear(fb, COLOR_BLACK);
@@ -83,7 +89,7 @@ static void test_display(Framebuffer *fb, TouchInput *touch) {
                 snprintf(buf, sizeof(buf), fmt, __VA_ARGS__); \
                 fb_draw_text(fb, 40, row, buf, COLOR_CYAN, 2); row += 30;
             INFO_LINE("Resolution:  %dx%d", fb->width, fb->height);
-            INFO_LINE("BPP:         %d", vinfo.bits_per_pixel);
+            INFO_LINE("BPP:         %d", (int)fb->bytes_per_pixel * 8);
             INFO_LINE("Line length: %d bytes", fb->line_length);
             INFO_LINE("Screen size: %d bytes", (int)fb->screen_size);
             INFO_LINE("Bytes/pixel: %d", fb->bytes_per_pixel);
@@ -250,6 +256,17 @@ static int  rot_deg;             /* config key rotation: 0/90/180/270 (config_ro
 static bool rot_vrfb;            /* /sys/class/graphics/fb0/rotate_type == 2 */
 static int  queued_test = -1;    /* test to run full-screen, -1 none */
 static int  blank_min;           /* config key blank_minutes: 0 = never */
+static bool kms_on;              /* a KMS display is attached: OUTPUT, RESOLUTION and PICTURE are shown */
+static char kms_conn[128];       /* the connector directory the saved OUTPUT picks, for the mode list */
+static KmsConn out_list[DOUT_MAX];    /* entry 0 is Auto, then the card's HDMI connectors */
+static int  out_n;
+static int  out_sel;             /* entry of out_list that config key display_output names */
+static char out_stored[CONFIG_VAL_LEN];   /* display_output as saved; not in out_list shows as Auto */
+static KmsSize res_list[DMODE_MAX];   /* entry 0 is Auto, then the connector's modes */
+static int  res_n;
+static int  res_sel;             /* entry of res_list that config key display_mode names */
+static char res_stored[CONFIG_VAL_LEN];   /* display_mode as saved; not in res_list shows as Auto */
+static bool fit_fill;            /* config key display_fit: fill, else fit */
 
 /* What the SCREEN OFF button cycles through. */
 static const int blank_choices[] = { 0, 1, 2, 5, 10, 30 };
@@ -270,6 +287,26 @@ static void apply_backlight(int brightness_pct) {
         fprintf(stderr, "control_panel: backlight preview write failed\n");
 }
 
+/* The card's HDMI connectors as OUTPUT's choices and the picked connector's
+ * modes as RESOLUTION's, the saved choices found in them.  The connector is the
+ * one kms_probe() picks for the saved OUTPUT.  Runs when the page opens, so a
+ * display connected since the panel started is offered its own modes, and again
+ * after OUTPUT changes. */
+static void kms_scan(void) {
+    char card[32];
+    kms_on = kms_probe("", out_stored, card, sizeof(card), kms_conn, sizeof(kms_conn)) == 0;
+
+    KmsConn conns[DOUT_RAW_MAX];
+    int nc = kms_on ? kms_connectors_read("", conns, DOUT_RAW_MAX) : 0;
+    out_n   = dout_build(out_list, DOUT_MAX, conns, nc);
+    out_sel = dout_index(out_list, out_n, out_stored);
+
+    KmsSize modes[KMS_MODES_MAX];
+    int n = kms_on ? kms_modes_read(kms_conn, modes, KMS_MODES_MAX) : 0;
+    res_n   = dmode_build(res_list, DMODE_MAX, modes, n);
+    res_sel = dmode_index(res_list, res_n, res_stored);
+}
+
 static void display_page_load(const Config *cfg) {
     backlight = clamp_backlight(config_get_int(cfg, "backlight_brightness",
                                                DEFAULT_BACKLIGHT_BRIGHTNESS));
@@ -282,6 +319,15 @@ static void display_page_load(const Config *cfg) {
         if (fscanf(rt, "%d", &v) == 1) rot_vrfb = (v == 2);
         fclose(rt);
     }
+
+    snprintf(out_stored, sizeof(out_stored), "%s", config_get(cfg, "display_output", "auto"));
+    snprintf(res_stored, sizeof(res_stored), "%s", config_get(cfg, "display_mode", "auto"));
+    fit_fill = dmode_fit_is_fill(config_get(cfg, "display_fit", "fit"));
+    kms_scan();
+}
+
+static void display_page_enter(void) {
+    kms_scan();
 }
 
 /* Writes the key into the FILE by re-reading it, not by saving the caller's
@@ -342,6 +388,28 @@ static void rotation_persist(Config *mem) {
     }
 }
 
+/* display_output, display_mode and display_fit are system-class keys (config.h),
+ * saved the same re-read way.  A panel that is not root hands them to the
+ * privileged helper, which can refuse; the caller then keeps the old choice, and
+ * so does the in-memory Config, since what the page shows is what the next
+ * launch gets. */
+static bool kms_apply_due;       /* a saved display key waits for the next draw, which holds the fb */
+
+static bool display_key_persist(Config *mem, const char *key, const char *value) {
+    Config disk;
+    config_init(&disk);
+    config_load(&disk);
+    config_set(&disk, key, value);
+    if (config_save(&disk) != 0) {
+        fprintf(stderr, "control_panel: %s save failed\n", key);
+        cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        return false;
+    }
+    config_set(mem, key, value);
+    kms_apply_due = true;
+    return true;
+}
+
 /* For the control panel's RESET DEFAULTS, called AFTER config_clear(cfg):
  * removes the key from the file as well, reloads hardware.c's cache and
  * re-applies, so page, file and panel agree on the default — otherwise the
@@ -355,6 +423,9 @@ static void display_page_reset_defaults(Config *cfg) {
         config_remove(&disk, "backlight_brightness");
         config_remove(&disk, "blank_minutes");
         config_remove(&disk, "rotation");
+        config_remove(&disk, "display_output");
+        config_remove(&disk, "display_mode");
+        config_remove(&disk, "display_fit");
         if (config_save(&disk) != 0)
             fprintf(stderr, "control_panel: backlight default save failed\n");
     }
@@ -362,6 +433,7 @@ static void display_page_reset_defaults(Config *cfg) {
     unlink(PORTRAIT_FLAG_FILE);
     display_page_load(cfg);
     apply_backlight(backlight);
+    kms_apply_due = true;
 }
 
 static void display_page_run_fullscreen(Framebuffer *fb, TouchInput *touch) {
@@ -416,6 +488,7 @@ static uint32_t geom_rows_format(char *edges, size_t elen, char *reach, size_t r
 /* ── Layout ─────────────────────────────────────────────────────────────── */
 
 static Button       rot_btn;
+static Button       out_btn, res_btn, fit_btn;
 static Button       bl_minus_btn, bl_plus_btn;
 static Button       blank_btn;
 static Button       test_btns[DISP_TEST_COUNT];
@@ -423,10 +496,11 @@ static Button       test_btns[DISP_TEST_COUNT];
 static int  sec_disp_y, bl_label_y, bar_x, bar_y, bar_w;
 static int  note_y, visible_y, edges_y, reach_y, sec_tests_y;
 static bool stacked;      /* backlight controls on their own row under the label */
-/* The rows a unit may lack, filtered once per layout by cp_caps_select(). */
-enum { DROW_BL, DROW_ROT, DROW_GEOM, DROW_COUNT };
+/* The rows a unit may lack, filtered once per layout by cp_caps_select().  A KMS
+ * display is no capability of cp_caps.h, so the last three are cut by kms_on after. */
+enum { DROW_BL, DROW_ROT, DROW_GEOM, DROW_OUT, DROW_RES, DROW_FIT, DROW_COUNT };
 static const unsigned disp_row_needs[DROW_COUNT] = {
-    CP_NEED_BACKLIGHT, CP_NEED_VRFB, CP_NEED_TOUCH
+    CP_NEED_BACKLIGHT, CP_NEED_VRFB, CP_NEED_TOUCH, 0, 0, 0
 };
 static bool row_on[DROW_COUNT];
 static int  test_vis[DISP_TEST_COUNT];    /* disp_tests[] index of each shown test */
@@ -434,6 +508,9 @@ static int  test_n;                       /* how many are shown */
 
 #define DISP_BL_LABEL        "BACKLIGHT"
 #define DISP_ROT_WIDEST      "ROTATION: 180 (UNSUPPORTED)"
+#define DISP_OUT_WIDEST      "OUTPUT: HDMI 2 (NO DISPLAY)"
+#define DISP_RES_WIDEST      "RESOLUTION: 3840x2160"
+#define DISP_FIT_WIDEST      "PICTURE: FILL"
 #define DISP_PORTRAIT_NOTE   "ON NEXT LAUNCH - CALIBRATE AT ROTATION 0"
 #define DISP_STEP_BTN_W      45
 #define DISP_STEP_BTN_H      30
@@ -452,6 +529,11 @@ static void display_page_layout(void) {
                                DROW_COUNT, row_vis);
     for (int i = 0; i < DROW_COUNT; i++) row_on[i] = false;
     for (int i = 0; i < row_n; i++) row_on[row_vis[i]] = true;
+    if (!kms_on) {
+        row_on[DROW_RES] = false;
+        row_on[DROW_FIT] = false;
+    }
+    row_on[DROW_OUT] = dout_row_shown(kms_on, out_n);
     test_n = cp_caps_select(&caps, &disp_tests[0].needs, sizeof(disp_tests[0]),
                             DISP_TEST_COUNT, test_vis);
 
@@ -503,6 +585,39 @@ static void display_page_layout(void) {
     } else {
         note_y    = blank_y;   /* unused */
         visible_y = blank_y + DISP_STEP_BTN_H + 12;
+    }
+
+    /* OUTPUT, RESOLUTION and PICTURE take the slot above the info rows. */
+    int next_y = row_on[DROW_ROT] ? visible_y : blank_y + DISP_STEP_BTN_H + 16;
+    int out_w = text_measure_width(DISP_OUT_WIDEST, 2) + 24;
+    if (out_w > CONTENT_WIDTH - 10) {
+        out_w = CONTENT_WIDTH - 10;
+    }
+    int res_w = text_measure_width(DISP_RES_WIDEST, 2) + 24;
+    if (res_w > CONTENT_WIDTH - 10) {
+        res_w = CONTENT_WIDTH - 10;
+    }
+    int fit_w = text_measure_width(DISP_FIT_WIDEST, 2) + 24;
+    if (fit_w > CONTENT_WIDTH - 10) {
+        fit_w = CONTENT_WIDTH - 10;
+    }
+    if (row_on[DROW_OUT]) {
+        button_init_full(&out_btn, CONTENT_LEFT + 5, next_y, out_w, DISP_STEP_BTN_H,
+                         "", RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        next_y += DISP_STEP_BTN_H + 16;
+    }
+    if (row_on[DROW_RES]) {
+        button_init_full(&res_btn, CONTENT_LEFT + 5, next_y, res_w, DISP_STEP_BTN_H,
+                         "", RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        next_y += DISP_STEP_BTN_H + 16;
+    }
+    if (row_on[DROW_FIT]) {
+        button_init_full(&fit_btn, CONTENT_LEFT + 5, next_y, fit_w, DISP_STEP_BTN_H,
+                         "", RGB(80, 80, 80), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+        next_y += DISP_STEP_BTN_H + 16;
+    }
+    if (row_on[DROW_OUT] || row_on[DROW_RES] || row_on[DROW_FIT]) {
+        visible_y = next_y - 4;
     }
     int info_bottom = visible_y + DISP_INFO_ROW_H;
     if (row_on[DROW_GEOM]) {
@@ -558,6 +673,22 @@ static void display_page_layout(void) {
         }
         if (row_on[DROW_BL] && bl_plus_btn.x + bl_plus_btn.width > right)
             right = bl_plus_btn.x + bl_plus_btn.width;
+        const struct { int on; const Button *btn; const char *widest; } kms_rows[] = {
+            { row_on[DROW_OUT], &out_btn, DISP_OUT_WIDEST },
+            { row_on[DROW_RES], &res_btn, DISP_RES_WIDEST },
+            { row_on[DROW_FIT], &fit_btn, DISP_FIT_WIDEST },
+        };
+        for (size_t i = 0; i < sizeof(kms_rows) / sizeof(kms_rows[0]); i++) {
+            if (!kms_rows[i].on) {
+                continue;
+            }
+            if (!ui_label_fits(kms_rows[i].widest, 2, kms_rows[i].btn->width)) {
+                clipped++;
+            }
+            if (kms_rows[i].btn->x + kms_rows[i].btn->width > right) {
+                right = kms_rows[i].btn->x + kms_rows[i].btn->width;
+            }
+        }
         for (int i = 0; i < test_n; i++)
             if (test_btns[i].x + test_btns[i].width > right)
                 right = test_btns[i].x + test_btns[i].width;
@@ -576,6 +707,12 @@ static void display_page_layout(void) {
 /* ── Draw and input ─────────────────────────────────────────────────────── */
 
 static void display_page_draw(Framebuffer *fb) {
+    if (kms_apply_due) {
+        kms_apply_due = false;
+        if (fb_kms_apply(fb) != 0) {
+            cp_status("DISPLAY CHANGE FAILED", false);
+        }
+    }
     draw_section_header(fb, sec_disp_y, "DISPLAY");
 
     if (row_on[DROW_BL]) {
@@ -599,6 +736,25 @@ static void display_page_draw(Framebuffer *fb) {
     if (row_on[DROW_ROT] && rot_deg != 0)
         fb_draw_text(fb, CONTENT_LEFT + 5, note_y, DISP_PORTRAIT_NOTE,
                      RGB(255, 200, 80), 1);
+
+    if (row_on[DROW_OUT]) {
+        char ol[48], txt[64];
+        dout_label(out_list, out_n, out_sel, ol, sizeof(ol));
+        snprintf(txt, sizeof(txt), "OUTPUT: %s", ol);
+        button_set_text(&out_btn, txt);
+        button_draw(fb, &out_btn);
+    }
+    if (row_on[DROW_RES]) {
+        char rv[24], txt[48];
+        dmode_value(res_list, res_n, res_sel, rv, sizeof(rv));
+        snprintf(txt, sizeof(txt), "RESOLUTION: %s", rv);
+        button_set_text(&res_btn, txt);
+        button_draw(fb, &res_btn);
+    }
+    if (row_on[DROW_FIT]) {
+        button_set_text(&fit_btn, fit_fill ? "PICTURE: FILL" : "PICTURE: FIT");
+        button_draw(fb, &fit_btn);
+    }
 
     char buf[48];
     snprintf(buf, sizeof(buf), "%dx%d OF %dx%d",
@@ -625,6 +781,34 @@ static CpPageResult display_page_input(Config *cfg, int tx, int ty,
     if (row_on[DROW_ROT] && button_update(&rot_btn, tx, ty, touching, now)) {
         rot_deg = rotation_next_degrees(rot_deg);
         rotation_persist(cfg);
+        act = CP_PAGE_REDRAW;
+    }
+
+    if (row_on[DROW_OUT] && button_update(&out_btn, tx, ty, touching, now)) {
+        char v[CONFIG_VAL_LEN];
+        dout_value(out_list, out_n, dmode_next(out_sel, out_n), v, sizeof(v));
+        if (display_key_persist(cfg, "display_output", v)) {
+            snprintf(out_stored, sizeof(out_stored), "%s", v);
+            kms_scan();   /* the new connector offers its own modes */
+        }
+        act = CP_PAGE_REDRAW;
+    }
+
+    if (row_on[DROW_RES] && button_update(&res_btn, tx, ty, touching, now)) {
+        int next = dmode_next(res_sel, res_n);
+        char v[CONFIG_VAL_LEN];
+        dmode_value(res_list, res_n, next, v, sizeof(v));
+        if (strcmp(v, res_stored) != 0 && display_key_persist(cfg, "display_mode", v)) {
+            snprintf(res_stored, sizeof(res_stored), "%s", v);
+            res_sel = next;
+        }
+        act = CP_PAGE_REDRAW;
+    }
+
+    if (row_on[DROW_FIT] && button_update(&fit_btn, tx, ty, touching, now)) {
+        if (display_key_persist(cfg, "display_fit", dmode_fit_value(!fit_fill))) {
+            fit_fill = !fit_fill;
+        }
         act = CP_PAGE_REDRAW;
     }
 
@@ -665,6 +849,15 @@ static int display_page_focusables(UiRect *out, int max) {
     if (row_on[DROW_BL]) n = focus_add_button(out, n, max, &bl_minus_btn);
     if (row_on[DROW_BL]) n = focus_add_button(out, n, max, &bl_plus_btn);
     n = focus_add_button(out, n, max, &blank_btn);
+    if (row_on[DROW_OUT]) {
+        n = focus_add_button(out, n, max, &out_btn);
+    }
+    if (row_on[DROW_RES]) {
+        n = focus_add_button(out, n, max, &res_btn);
+    }
+    if (row_on[DROW_FIT]) {
+        n = focus_add_button(out, n, max, &fit_btn);
+    }
     for (int i = 0; i < test_n; i++)
         n = focus_add_button(out, n, max, &test_btns[i]);
     return n;
@@ -674,6 +867,7 @@ const CpPage cp_display_page = {
     .name           = "Display",
     .icon           = "cp_display",
     .load           = display_page_load,
+    .enter          = display_page_enter,
     .layout         = display_page_layout,
     .draw           = display_page_draw,
     .input          = display_page_input,

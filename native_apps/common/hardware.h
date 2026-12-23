@@ -71,6 +71,11 @@ void hw_blank_set_enabled(bool enabled);
  * black except where the mouse pointer repainted).  framebuffer.c registers a
  * full re-present of the back buffer; NULL unregisters. */
 void hw_blank_set_wake_hook(void (*fn)(void *arg), void *arg);
+/* Replaces the /dev/fb0 FBIOBLANK above with fn(arg, dark), which returns false
+ * when the display refused: framebuffer.c registers it while it drives a KMS
+ * display (fb0 is then the kernel's emulation, not the picture).  NULL restores
+ * FBIOBLANK. */
+void hw_blank_set_blank_hook(bool (*fn)(void *arg, bool dark), void *arg);
 
 /**
  * Set individual LED brightness

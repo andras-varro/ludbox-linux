@@ -156,46 +156,16 @@ normal user carried an older, root-Wine Cellar, and its install failed on the Pi
 component's output next to `winlab.id`, and make the release refuse (or rebuild) when it differs from the commit it builds.
 **Done when** a stale `arca-out/winlab` stops the release with a message naming both commits.
 
-### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
+### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
-On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
-rendered on the GPU, read back with `glReadPixels` and copied into `/dev/fb0` (`native_apps/retro/retro_hw.c`). Measured on the
-Pi 400 in Crazy Taxi (Flycast): the read-back costs ~9.4 ms of a 16.7 ms frame (5.2 ms GPU wait + 4.2 ms Mesa de-tile; the
-stats line's `rd`/`swz`); async 2-PBO and `GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the
-current answer and is enough for the games tried. With KMS, EGL on GBM could scan out the core's buffer directly. **Cost, why it is
-future:** every component assumes `/dev/fb0` (native apps, ScummVM, `vnc_client`, `screen_mirror`); the KMS fbdev emulation would
-need the native-mode sizing (`common/fb_native.c`, mailbox EDID), the bpp switch and the crash heal in `device-files/arca-app`
-re-done or re-tested, and the retro frontend needs a DRM/GBM output path. Pi only: the RW20 has no GPU and no KMS. **Done when**
-the Pi image boots on KMS with every component drawing correctly, and a GLES core presents with no read-back, measured in the
-stats line.
-
-**Wine Cellar on a KMS test kernel, measured 2026-12-22 (Pi 4, `kernel/rpi4/kms-trial.sh`, `build-image.sh --kms --test-tag`).**
-Xorg runs on `modesetting` with glamor and DRI3 (`windows_apps/xstart.sh` picks it when a DRM card has a connector), and GL and
-Direct3D programs ran up to about 1.9× faster than on fbdev at 1024x768, less at 640x480; a program bound by CPU work in Mesa gained
-nothing. A Direct3D 9 program on Nine with the deferred present copy gained about 1.03× at 1024x768 on the
-default SHM path and about 1.07× over DRI3. A program may pace itself to the mode's refresh, as it would on any real display; fbdev reports no refresh, so the same
-program ran unpaced there, and the pacing stays the program's own choice. Measured side effects still to handle before KMS ships:
-Gallium Nine over DRI3 needs `DRI_PRIME=1`, because the display-only vc4 card opens first and Nine crashes on it (the default SHM
-path opens the render node and works); without an EDID the connector offers only 1024x768, 800x600, 848x480 and 640x480, so a
-tile or probe size that is not one of them keeps the current mode (`win.sh` says so); HDMI audio plays only when the connected
-display's EDID marks it as HDMI (`vc4_hdmi_audio_can_stream` in the 6.12 kernel; the connector re-reads the EDID on hotplug), so
-the trial, with no display reporting one, played on the headphone jack; `/dev/fb0` is the KMS fbdev emulation at the display
-mode.
-
-**What choosing KMS by hardware needs (code survey 2026-12-22, 6.12 kernel source).** The KMS fbdev emulation keeps the mode's
-size and pixel format: `drm_fb_helper_check_var` rejects a larger size or depth and passes a smaller one without applying it, so
-`fb_set_bpp` and the 800x480 sizing in `native_apps/common/framebuffer.c` and `fb_native.c` report success and the apps draw
-unscaled in a corner of the screen (the firmware framebuffer scales today; only `frame`, `jfvideo` and `jellyfin` scale their own
-output). Apps that need a fixed depth (`clock` exits without 32 bpp; `vnc_client` and ScummVM draw 16 bpp) depend on the same fix.
-Proposal: a DRM output in the shared framebuffer library that puts each app's buffer, at its own size and format, on a plane the
-HVS scales, with DRM-master handoff between the launcher and the programs it starts. `board_profile()`
-(`native_apps/common/board.c`) and `lib/arca-board.sh` tell the boards apart but not a KMS display from the firmware one; a KMS
-probe (a connected connector under `/sys/class/drm`, as `win.sh` and `xstart.sh` scan) is to be defined once for C and shell.
-The Pi 3 and Pi 4 share the card's `config.txt` and kernel command line (`tests/arca_board_test.sh`), so the overlay needs a
-per-board section; with `DRM_VC4` as a module, a boot script that opens `/dev/fb0` (the screen mirror at S93) can run before it
-exists. The RW20's omapfb paths are gated by `board_profile`, `/sys/module/omapdss` or the rotate type and are not affected.
-**Open:** the scaler design (operator decision), then the depth fixes, the probe, the boot order, and the launcher's framebuffer
-restore after an X session on KMS.
+The Pi 4 shows every app through vc4 KMS: the shared framebuffer library puts the app's buffer on the CRTC's primary plane
+(`native_apps/common/fb_drm.c`). A GLES core still renders on the V3D render node, reads the frame back with `glReadPixels` and
+copies it into that buffer (`native_apps/retro/retro_hw.c`). Measured on the Pi 400 with Flycast on the firmware framebuffer, the
+read-back took more than half of a 60 Hz frame (GPU wait plus Mesa de-tile; the stats line's `rd`/`swz`); async 2-PBO and
+`GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the current answer. **Next:** EGL on GBM in the retro
+frontend, the core's buffer added as a DRM framebuffer and committed on the plane `fb_drm.c` drives, under that file's DRM-master
+handover. Pi only: the RW20 has no GPU and no KMS. **Done when** a GLES core presents with no read-back, measured in the stats
+line.
 
 ### Potential ideas (not planned)
 

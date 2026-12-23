@@ -199,6 +199,15 @@ const char *config_audio_bt_addr_stored(void);
  * config_audio_device_stored() above. */
 int config_rotation_stored(void);
 
+/* The KMS display settings, system-class keys read at every fb_init:
+ * "display_output" ("auto" or a connector name such as "HDMI-A-1"),
+ * "display_mode" ("auto" or "WxH") and "display_fit" ("fit" or "fill"), each
+ * "auto"/"fit" when absent and not validated here.  Plain types only, for
+ * ScummVM, as config_audio_device_stored() above. */
+const char *config_display_output_stored(void);
+const char *config_display_mode_stored(void);
+const char *config_display_fit_stored(void);
+
 /* Check if LED effects are disabled. Reads "led_enabled" key (default: true). */
 bool config_led_enabled(const Config *cfg);
 

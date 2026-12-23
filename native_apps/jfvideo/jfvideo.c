@@ -21,6 +21,7 @@
 #include "common.h"
 #include "framebuffer.h"
 #include "fb_native.h"
+#include "fb_drm.h"
 #include "touch_input.h"
 #include "gamepad.h"
 #include "hardware.h"
@@ -479,7 +480,11 @@ int main(int argc, char *argv[])
     core.channels = audio_out_device_is_onboard() ? 1 : 2;   /* what the sink can take; rate keeps the core default */
     {   /* the decoder is what the probe found (an M2M H.264 decoder, else libavcodec); the stream request is the screen's own size clamped to that decoder's ceiling */
         int sw = (int)fb.width, sh = (int)fb.height;
-        fb_native_probe(&sw, &sh);   /* a Pi's monitor size from its EDID; -1 elsewhere leaves the surface size */
+        if (fb.kms) {
+            fb_drm_mode_size(&sw, &sh);   /* the display mode; the firmware has no EDID for it under KMS */
+        } else {
+            fb_native_probe(&sw, &sh);   /* a Pi's monitor size from its EDID; -1 elsewhere leaves the surface size */
+        }
         const JvDecoder dec = jv_decoder_choose(vid_v4l2_available());
         JvStreamLimits sl = jv_stream_request(dec, sw, sh);
         core.hw = dec == JV_DEC_HW;

@@ -237,6 +237,8 @@ step() { echo "[$1] $2..."; }
 step " 1/40" "framebuffer";  $CC "${WARN[@]}" -O2 -c common/framebuffer.c    -o build/framebuffer.o
 $CC "${WARN[@]}" -O2 -c common/font.c           -o build/font.o
 $CC "${WARN[@]}" -O2 -c common/fb_native.c      -o build/fb_native.o
+$CC "${WARN[@]}" -O2 -c common/fb_drm.c         -o build/fb_drm.o
+$CC "${WARN[@]}" -O2 -c common/kms_probe.c      -o build/kms_probe.o
 step " 2/40" "touch_input";  $CC "${WARN[@]}" -O2 -c common/touch_input.c    -o build/touch_input.o
 step " 3/40" "touch_calib";  $CC "${WARN[@]}" -O2 -c common/touch_calib.c    -o build/touch_calib.o
 step " 4/40" "hardware";     $CC "${WARN[@]}" -O2 -c common/hardware.c        -o build/hardware.o
@@ -293,7 +295,7 @@ step "19/40" "gamepad";      $CC "${WARN[@]}" -O2 -c common/gamepad.c         -o
 # (gamepad.o), so every binary naming COMMON_OBJ also names GAMEPAD_OBJ.
 GAMEPAD_OBJ=(build/gamepad.o build/input_scan.o build/input_nodes.o build/input_slots.o build/start_menu.o)
 
-COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/font.o build/touch_input.o build/hardware.o build/board.o
+COMMON_OBJ=(build/framebuffer.o build/fb_native.o build/fb_drm.o build/kms_probe.o build/font.o build/touch_input.o build/hardware.o build/board.o
             build/common.o build/highscore.o build/keyboard.o build/pointer.o
             build/audio.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/audio_out.o
             build/audio_wav.o build/audio_bed.o build/config.o)
@@ -415,7 +417,7 @@ $CC "${WARN[@]}" -O2 update/arca_tryboot.c -o build/arca_tryboot
 # arca_btlst: 2 s link supervision timeout on one Bluetooth link (run by device-files/bluetooth for input devices); libc only.
 $CC "${WARN[@]}" -O2 -I. arca_btlst/arca_btlst.c common/bt_lst.c -o build/arca_btlst
 # arca-audio-pcm: prints the PCM the audio resolver picks now (the Wine Cellar reads it); the resolver half of audio.c, no framebuffer.
-$CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/config.o build/board.o build/hardware.o -o build/arca-audio-pcm -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. arca_audio_pcm/arca_audio_pcm.c build/audio_out.o build/kms_probe.o build/audio_gen.o build/audio_eq.o build/audio_enh.o build/config.o build/board.o build/hardware.o -o build/arca-audio-pcm -lm "${AUDIO_LIBS[@]}"
 
 # The terminal: /bin/login in a pty, drawn with libvterm.  The one binary with
 # VTERM_CFLAGS / VTERM_LIBS; common/term_keymap.h is its pure key table (host test

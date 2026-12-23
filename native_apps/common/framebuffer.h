@@ -30,6 +30,7 @@ typedef struct {
     int view_x;              // Logical surface origin within the panel (bezel left)
     int view_y;              // Logical surface origin within the panel (bezel top)
     bool native_mode;        // rpi4 only: the surface is the display's own size, not the boot mode (fb_set_native)
+    bool kms;                // rpi4 vc4 KMS display (fb_drm.h): fd is -1, buffer is a plane's dumb buffer
 } Framebuffer;
 
 // ---------------------------------------------------------------------------
@@ -269,6 +270,19 @@ int  fb_set_native(Framebuffer *fb, bool on);
 //   == -1; fb_close stays safe). Any non-boot size is restored by fb_close and
 //   healed by the next fb_init / fb_set_bpp.
 int  fb_set_size(Framebuffer *fb, int w, int h);
+// KMS display (rpi4 booted with vc4 KMS, card*-HDMI-* in /sys/class/drm). fb_init
+//   puts the app's surface, at its own size and bpp, on the CRTC's primary plane
+//   and the display scales it to the mode: display_output picks the connector,
+//   display_mode the mode ("auto" = preferred, or "WxH"), display_fit "fit"
+//   (aspect kept, black bars) or "fill". fb->fd is -1 and fb->kms true; fb_close
+//   keeps the last frame on screen for the next process. Rotation is not applied.
+// fb_kms_poll(fb): 1 when the connector's modes or the three settings changed
+//   (checked at most every 3 s), and the caller then calls fb_kms_apply (or
+//   re-inits as after a child process); 0 otherwise and always 0 without KMS.
+// fb_kms_apply(fb): re-reads the three settings and moves the surface onto the
+//   new output, mode or scaling at once, size kept. 0 on success or without KMS.
+int  fb_kms_poll(Framebuffer *fb);
+int  fb_kms_apply(Framebuffer *fb);
 int  fb_ui_scale_pct(void);
 // fb_ui_pc(px) / fb_ui_text(s): a shared widget's design constant (800x480 pixels,
 //   integer text scale) at the live fb_ui_scale_pct(); the argument itself at 100.

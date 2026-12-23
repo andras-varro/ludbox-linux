@@ -256,6 +256,9 @@ int main(void) {
     cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall admin");
     cls("wine-status", PRIV_OPEN, "wine-status open");
     cls("setting-set wifi on", PRIV_ADMIN, "setting-set admin");
+    cls("setting-set display_fit fill", PRIV_ADMIN, "setting-set display_fit");
+    cls("setting-set display_mode 1920x1080", PRIV_ADMIN, "setting-set display_mode");
+    cls("setting-set display_output HDMI-A-2", PRIV_ADMIN, "setting-set display_output");
     cls("remote-tap-enable on", PRIV_DEBUG, "remote-tap debug");
     cls("mirror-enable restart", PRIV_DEBUG, "mirror debug");
     cls("users-passwd root", PRIV_ADMIN, "users-passwd admin");
@@ -268,6 +271,8 @@ int main(void) {
         "setting-set ssh_mode on", "setting-set ssh_root_login root", "setting-set update_channel nightly", "setting-set update_source -x;y",
         "setting-set update_source a$b", "setting-set update_source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "setting-set usb_modules UPPER", "setting-set usb_modules a;b", "setting-set screen_mirror ON", "setting-set screen_mirror_control 1",
+        "setting-set display_fit stretch", "setting-set display_mode 1920x1080;x", "setting-set display_mode 123456789012", "setting-set display_mode",
+        "setting-set display_output HDMI/A", "setting-set display_output ../card0", "setting-set display_output HDMI-A-1-very-long",
         "remote-tap-enable maybe", "users-passwd mallory", "users-passwd", "admin-mode-set maybe", "led 101", "led -1", "led 5x", "led",
         "usb-eject /etc", "usb-eject /media/usbx", "usb-eject /media/usb0 x", "hostname-set Bad_Name", "hostname-set a;b", "wifi-ctl",
         "wifi-ctl ../x", "wifi-ctl 1wlan", "wifi-ctl wlan0 x", "console-graphics x", "--from /etc", "mirror-enable maybe", "wifi-up now" };
