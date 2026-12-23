@@ -21,6 +21,16 @@
 #define LOGGER_LIB_CLIENT
 #include "logger.h"
 
+/* CLOSEFB is Linux 6.8 uapi; the build host's kernel headers can be older. The
+ * ioctl is runtime-optional (failure falls back to RMFB), so a local copy is safe. */
+#ifndef DRM_IOCTL_MODE_CLOSEFB
+struct drm_mode_closefb {
+    __u32 fb_id;
+    __u32 pad;
+};
+#define DRM_IOCTL_MODE_CLOSEFB DRM_IOWR(0xD0, struct drm_mode_closefb)
+#endif
+
 // Plain-type prototypes: config.h cannot be included here (fb_drm.o is also
 // built inside ScummVM, whose own config.h shadows ours).
 const char *config_display_output_stored(void);
