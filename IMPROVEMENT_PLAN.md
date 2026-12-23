@@ -132,6 +132,10 @@ Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Measured 2026-12-
 
 IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Done when** each row shows where it comes from (for example the export's folder name).
 
+### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
+
+The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
+
 ### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
 
 On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
