@@ -50,5 +50,21 @@ check "the Add program tile is not privileged and runs the wrapper" '! grep -q "
 # rejects any other verb; the stem rule is the one place a tile name is checked (arca_priv_test, priv_argv_test).
 check "no tile names a verb of its own" '! grep -rqE "^args=.*(wine-bottle|wine-add|wine-exec)" "$A"'
 
+# The Install tile opens the game settings first (settings=), and what it chose (install.size, .winver, .pad) goes to each
+# program the install added, not to the tiles that were there before.
+check "the Install tile names the game settings screen" 'grep -qx "settings=/opt/games/control_panel --game-settings" "$A/install.app"'
+check "the other fixed tiles have no settings line" '! grep -q "^settings=" "$A/uninstall.app" "$A/files.app" "$A/add.app"'
+PM="$H/.wine/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs"
+find "$H/.wine/drive_c" -iname '*.lnk' | sort > "$T/before"
+printf 'MZ new.exe' > "$PM/Fresh Game.lnk"
+printf 'win98\n' > "$A/install.winver"; printf '800x600\n' > "$A/install.size"
+HOME=$H LUDBOX=$LB WINUSER=wine PATH="$BIN:$PATH" sh "$WE" new "$T/before" > "$T/out2" 2>&1
+F=$(ls "$A"/w-fresh-game-*.app 2>/dev/null | head -n 1); F=${F%.app}
+check "the new program has the chosen version" '[ -n "$F" ] && [ "$(cat "$F.winver")" = win98 ]'
+check "the new program has the chosen screen size" '[ -n "$F" ] && [ "$(cat "$F.size")" = 800x600 ]'
+check "no pad file chosen, none copied" '[ ! -e "$F.pad" ]'
+check "a tile that was there before gets nothing" 'C=$(ls "$A"/w-cool-game-*.app | head -n 1); [ ! -e "${C%.app}.winver" ]'
+rm -f "$A/install.winver" "$A/install.size"
+
 echo "winentries_shape_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

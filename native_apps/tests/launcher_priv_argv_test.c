@@ -30,6 +30,12 @@ int main(void) {
             CHECK(ok && (r != 0 || pp.kind == PRIV_LAUNCH), "a hostile stem is refused or is only a wine-launch stem");
         }
     }
+    /* the Install tile opens its game settings first (windows_apps/winentries.sh gives it settings=): the page's choices
+     * are the session's, and the programs the installer adds inherit them */
+    CHECK(launcher_settings_first("install", 1, "/opt/games/control_panel --game-settings") == 1, "Install with a settings command: settings first");
+    CHECK(launcher_settings_first("install", 1, "") == 0 && launcher_settings_first("install", 1, NULL) == 0, "no settings command: start at once");
+    CHECK(launcher_settings_first("install", 0, "x") == 0, "not a privileged tile: start at once");
+    CHECK(launcher_settings_first("uninstall", 1, "x") == 0 && launcher_settings_first("files", 1, "x") == 0 && launcher_settings_first("w-aoe-0a1b", 1, "x") == 0 && launcher_settings_first(NULL, 1, "x") == 0, "every other tile starts at once");
     printf("launcher_priv_argv_test: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }
