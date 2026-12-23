@@ -1,0 +1,92 @@
+--- a/libs/vkd3d/libs/vkd3d-shader/d3d_asm.c
++++ b/libs/vkd3d/libs/vkd3d-shader/d3d_asm.c
+@@ -796,6 +796,20 @@
+     vkd3d_string_buffer_printf(&compiler->buffer, "l%s%s", compiler->colours.reset, suffix);
+ }
+ 
++/* A def operand as Windows prints it ("def c0, 1, 0.5, 0, 0"): programs edit that text and reassemble it, and
++ * assemblers read neither an '=' nor an exponent there. */
++static void shader_print_def_literal(struct vkd3d_d3d_asm_compiler *compiler, float f)
++{
++    char text[64];
++
++    snprintf(text, sizeof(text), "%.9g", f);
++    if (strchr(text, 'e'))
++    {
++        snprintf(text, sizeof(text), "%.9f", f);
++    }
++    vkd3d_string_buffer_printf(&compiler->buffer, ", %s%s%s", compiler->colours.literal, text, compiler->colours.reset);
++}
++
+ static void shader_print_int_literal(struct vkd3d_d3d_asm_compiler *compiler,
+         const char *prefix, int i, const char *suffix)
+ {
+@@ -1273,6 +1287,13 @@
+ 
+     shader_dump_register(compiler, &param->reg, is_declaration);
+ 
++    /* Windows omits a full write mask in shader model 1-3 disassembly, and programs that edit that text before
++     * reassembling it (d3d8to9) depend on it. */
++    if (compiler->shader_version.major < 4 && write_mask == VKD3DSP_WRITEMASK_ALL)
++    {
++        write_mask = 0;
++    }
++
+     if (write_mask && param->reg.dimension == VSIR_DIMENSION_VEC4)
+     {
+         static const char write_mask_chars[] = "xyzw";
+@@ -1835,10 +1856,10 @@
+             vkd3d_string_buffer_printf(buffer, " %sc%u%s", compiler->colours.reg,
+                     shader_get_float_offset(ins->dst[0].reg.type, ins->dst[0].reg.idx[0].offset),
+                     compiler->colours.reset);
+-            shader_print_float_literal(compiler, " = ", ins->src[0].reg.u.immconst_float[0], "");
+-            shader_print_float_literal(compiler, ", ", ins->src[0].reg.u.immconst_float[1], "");
+-            shader_print_float_literal(compiler, ", ", ins->src[0].reg.u.immconst_float[2], "");
+-            shader_print_float_literal(compiler, ", ", ins->src[0].reg.u.immconst_float[3], "");
++            for (i = 0; i < 4; ++i)
++            {
++                shader_print_def_literal(compiler, ins->src[0].reg.u.immconst_float[i]);
++            }
+             break;
+ 
+         case VKD3DSIH_DEFI:
+--- a/libs/vkd3d/libs/vkd3d-shader/d3dbc.c
++++ b/libs/vkd3d/libs/vkd3d-shader/d3dbc.c
+@@ -574,6 +574,14 @@
+ 
+     if (!(element = find_signature_element_by_register_index(signature, register_index)))
+     {
++        /* Direct3D 8 vertex shaders declare their inputs in the vertex declaration, so their bytecode has no
++         * DCL; Windows disassembles it. */
++        if (!output && sm1->p.shader_version.type == VKD3D_SHADER_TYPE_VERTEX && sm1->p.shader_version.major == 1)
++        {
++            vkd3d_shader_parser_warning(&sm1->p, VKD3D_SHADER_WARNING_D3DBC_UNDECLARED_SEMANTIC,
++                    "Input register %u was used without being declared.", register_index);
++            return;
++        }
+         vkd3d_shader_parser_error(&sm1->p, VKD3D_SHADER_ERROR_D3DBC_UNDECLARED_SEMANTIC,
+                 "%s register %u was used without being declared.", output ? "Output" : "Input", register_index);
+         return;
+@@ -814,10 +822,10 @@
+      * The version check below should work in general. */
+     if (sm1->p.shader_version.major < 2)
+     {
++        /* The implicit address register is a0.x; assemblers reject any other swizzle on it. */
+         *addr_token = (1u << 31)
+                 | ((VKD3DSPR_ADDR << VKD3D_SM1_REGISTER_TYPE_SHIFT2) & VKD3D_SM1_REGISTER_TYPE_MASK2)
+-                | ((VKD3DSPR_ADDR << VKD3D_SM1_REGISTER_TYPE_SHIFT) & VKD3D_SM1_REGISTER_TYPE_MASK)
+-                | (VKD3D_SM1_SWIZZLE_DEFAULT << VKD3D_SM1_SWIZZLE_SHIFT);
++                | ((VKD3DSPR_ADDR << VKD3D_SM1_REGISTER_TYPE_SHIFT) & VKD3D_SM1_REGISTER_TYPE_MASK);
+         return;
+     }
+ 
+--- a/libs/vkd3d/libs/vkd3d-shader/vkd3d_shader_private.h
++++ b/libs/vkd3d/libs/vkd3d-shader/vkd3d_shader_private.h
+@@ -165,6 +165,7 @@
+     VKD3D_SHADER_ERROR_D3DBC_UNDECLARED_SEMANTIC        = 7006,
+ 
+     VKD3D_SHADER_WARNING_D3DBC_IGNORED_INSTRUCTION_FLAGS= 7300,
++    VKD3D_SHADER_WARNING_D3DBC_UNDECLARED_SEMANTIC      = 7301,
+ 
+     VKD3D_SHADER_ERROR_DXIL_OUT_OF_MEMORY               = 8000,
+     VKD3D_SHADER_ERROR_DXIL_INVALID_SIZE                = 8001,
