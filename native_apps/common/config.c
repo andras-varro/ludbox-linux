@@ -162,7 +162,8 @@ static const char *const user_prefixes[] = {
 #ifdef CONFIG_TESTING
 const char *const config_system_keys_documented[] = {
     "wifi", "screen_mirror", "screen_mirror_control", "remote_tap", "ssh_mode",
-    "ssh_root_login", "usb_modules", "update_source", "update_channel", NULL
+    "ssh_root_login", "usb_modules", "update_source", "update_channel", "display_output",
+    "display_mode", "display_fit", NULL
 };
 #endif
 
@@ -454,6 +455,29 @@ int config_rotation_stored(void) {
     if (config_get(&cfg, "rotation", NULL) == NULL)
         return access("/opt/games/portrait.mode", F_OK) == 0 ? 270 : 0;
     return config_get_int(&cfg, "rotation", 0);
+}
+
+static const char *display_stored(char *buf, size_t cap, const char *key, const char *def) {
+    Config cfg;
+    config_init(&cfg);
+    config_load(&cfg);          /* silent if the file is missing */
+    snprintf(buf, cap, "%s", config_get(&cfg, key, def));
+    return buf;
+}
+
+const char *config_display_output_stored(void) {
+    static char buf[CONFIG_VAL_LEN];
+    return display_stored(buf, sizeof(buf), "display_output", "auto");
+}
+
+const char *config_display_mode_stored(void) {
+    static char buf[CONFIG_VAL_LEN];
+    return display_stored(buf, sizeof(buf), "display_mode", "auto");
+}
+
+const char *config_display_fit_stored(void) {
+    static char buf[CONFIG_VAL_LEN];
+    return display_stored(buf, sizeof(buf), "display_fit", "fit");
 }
 
 const char *config_audio_bt_addr(const Config *cfg) {

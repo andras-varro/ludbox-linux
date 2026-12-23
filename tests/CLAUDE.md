@@ -20,7 +20,7 @@ numbers is current without running it, so do not write a fourth.)
 refuse to build if it fails** (`--skip-tests` opts out). Three phases, each driven by a data table in the
 script: the shell suites here, the host-gcc regressions under `native_apps/tests/` (plus a `-fsyntax-only` pass over `control_panel/*.c`, read from `build-and-deploy.sh`; warnings do not fail it, as in the ARM build), and `shellcheck`
 over every tracked `*.sh`. `--list` prints the tables; `--scope=deploy` omits `doc_check.sh`, which grades
-documentation and cannot change a deployed byte; `--self-test` runs the negative controls. Exit 0 pass,
+documentation and cannot change a deployed byte; `--self-test` runs the negative controls; `--jobs=N` caps how many subjects run at once (default the CPU count, reported in table order; the `ALONE_ROWS` run by themselves). Exit 0 pass,
 1 a subject failed, **2 the gate could not judge** — an empty subject list, a required tool absent, a
 `*_test.c` in neither table, or a suite that itself exited 2. Two is deliberately not "a test failed": a
 gate that inspected nothing is a worse reason to deploy than a red one. Its cost, and which suite
@@ -81,11 +81,11 @@ never fail. Regenerate it deliberately, and only after reading what changed. Tri
 file's analysis** (exit 1, `SC1072`/`SC1073`) — and *prose* is enough: a comment explaining a directive
 and opening with the checker's name is parsed as one (measured: a file's count fell 69 → 2). A small
 post-patch total is therefore not evidence; the expected per-code distribution is. A directive in front
-of one `case` branch does it too — put it before the function. **`-x` changes nothing** (measured
-byte-identical); `# shellcheck source-path=SCRIPTDIR` clears `SC1091` and is valid only above the first
+of one `case` branch does it too — put it before the function. **`-x` changes nothing on the whole set** (measured
+byte-identical), which is why the gate can run batches of 8 files with `-x` (`sc_run` in `run-all.sh`); `# shellcheck source-path=SCRIPTDIR` clears `SC1091` and is valid only above the first
 command (four findings with it removed or moved below `set -e`, zero above; worked example at the top of
-`native_apps/build-and-deploy.sh`). **Measure in the gate's shape** — `shellcheck -f gcc $(git ls-files --
-'*.sh')` from the repo root — never one file alone: alone, it reports four `SC1091` the gate does not.
+`native_apps/build-and-deploy.sh`). **Measure on the whole set** — `shellcheck -f gcc $(git ls-files --
+'*.sh')` from the repo root — never one file alone without `-x`: alone, it reports four `SC1091` the gate does not.
 
 ⚠️ **Running the whole gate as root does NOT reach phase 2 on this host, so a root-only C regression is
 reached by compiling and running that one test as root** — its own header carries the command. Two

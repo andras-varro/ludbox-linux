@@ -390,6 +390,11 @@ if [[ -n "$UPDATE_KERNEL_OUT3$UPDATE_KERNEL_OUT4" ]]; then
     # the same file, rootfs/make-card-image.sh), so a line added there reaches an installed unit with the kernel.
     UPDATE_PI_CONFIG="$SCRIPT_DIR/rootfs/board/rpi4/boot/config.txt"
     [[ -s "$UPDATE_PI_CONFIG" ]] || err "--update-kernel-rpi3/-rpi4: $UPDATE_PI_CONFIG is missing or empty (the Pi config.txt the kernel parts carry). Nothing was built."
+    # The Pi 4 part adds the card image's video= word to the slot command line (arca-update's args file): vc4 KMS reads it
+    # from there, and an updated unit keeps the command line it was installed with.
+    UPDATE_PI4_CMDLINE="$SCRIPT_DIR/rootfs/board/rpi4/boot/cmdline.txt"
+    grep -q '\(^\| \)video=' "$UPDATE_PI4_CMDLINE" 2>/dev/null \
+        || err "--update-kernel-rpi3/-rpi4: $UPDATE_PI4_CMDLINE is missing or has no video= word (the Pi 4 part's args). Nothing was built."
 fi
 
 echo ""
@@ -987,7 +992,7 @@ UPDATE_ASSETS=(); UPDATE_SIGS=(); UPDATE_SIGS2=()
 UPDATE_SIGTOOL=""
 UPDATE_WORK="$(mktemp -d /tmp/arca-update-asset.XXXXXX)" || err "cannot make a work directory for the update asset"
 
-# --update-kernel-rpi3/-rpi4: lay each build output out as $ARCA_UPDATE_KERNEL_DIR/rpi4/<model>/{KERNEL,zImage,dtb/,overlays/,modules/<release>/,config.txt}.
+# --update-kernel-rpi3/-rpi4: lay each build output out as $ARCA_UPDATE_KERNEL_DIR/rpi4/<model>/{KERNEL,zImage,dtb/,overlays/,modules/<release>/,config.txt}, and for the Pi 4 an args file.
 # The module tree gets what the card image gets (xpadneo under extra/, no build/source symlinks into the
 # build host, a depmod run), because the unit has no depmod step after an update.
 stage_update_kernel() {   # stage_update_kernel <model> <out dir> <release>
@@ -1008,6 +1013,9 @@ stage_update_kernel() {   # stage_update_kernel <model> <out dir> <release>
     [[ -f "$ukm/modules.dep" ]] || err "update kernel: no modules.dep after depmod"
     echo "$rel" > "$uk/KERNEL"
     cp "$UPDATE_PI_CONFIG" "$uk/config.txt" || err "update kernel: cannot stage $UPDATE_PI_CONFIG"
+    if [[ "$m" == rpi4 ]]; then
+        tr ' ' '\n' < "$UPDATE_PI4_CMDLINE" | grep '^video=' > "$uk/args" || err "update kernel: cannot stage the $m args"
+    fi
     ok "Update kernel part ($m): $rel, $(find "$uk" -type f | wc -l | tr -d ' ') file(s), rpi4 asset only"
 }
 if [[ "$UPDATE_KERNEL_ANY" -eq 1 ]]; then

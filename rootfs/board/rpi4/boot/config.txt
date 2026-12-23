@@ -11,18 +11,16 @@ cmdline=cmdline-pi3.txt
 kernel=kernel7.img
 [pi4]
 kernel=kernel7l.img
-# The 3D core as a render node only (/dev/dri/renderD128, kernel/rpi4/overlays/v3d-only-overlay.dts): the
-# display stays on the firmware framebuffer. The retro frontend renders GPU cores on it (N64). Pi 4 family only:
-# the overlay is the Pi 4 family's V3D 4.2 (a Pi 3 unit hides GPU systems at runtime).
-dtoverlay=v3d-only
 # The CPU at 1.8 GHz instead of 1.5 GHz where the firmware allows it: later Pi 4B revisions (two-phase power
 # delivery) and the Pi 400. Raspberry Pi OS ships the same line.
 arm_boost=1
 [all]
 
-# The legacy firmware framebuffer (bcm2708_fb): no vc4-kms-v3d overlay, so the firmware drives the
-# display and the kernel gets /dev/fb0 at the size of the rw20 panel. The 7-inch DSI display shows it
-# when attached, HDMI otherwise. framebuffer_ignore_alpha: the apps write XRGB8888 with a zero top byte.
+# The legacy firmware framebuffer (bcm2708_fb) is the Pi 3's display and a Pi 4's on dtoverlay=v3d-only: the lines up to
+# the touch comment below configure only it, and the vc4 KMS display of the Pi 4 does not read them (it disables the
+# firmware framebuffer and takes its mode from the display). The firmware drives the display and the kernel gets /dev/fb0
+# at the size of the rw20 panel. The 7-inch DSI display shows it when attached, HDMI otherwise. framebuffer_ignore_alpha:
+# the apps write XRGB8888 with a zero top byte.
 display_default_lcd=1
 # Always create the framebuffer, even when no display answers at power-on (a TV that is off or on another
 # input): without a display the firmware passes fbwidth=0 and there is no /dev/fb0 until the next boot.
@@ -38,8 +36,9 @@ disable_overscan=1
 # The firmware polls the DSI display's touch controller and adds the rpi-ft5406 node for
 # raspberrypi-ts when that display is present.
 
-# snd_bcm2835: the headphone jack and HDMI (the parameter adds snd_bcm2835.enable_headphones=1 and
-# snd_bcm2835.enable_hdmi=1 to the kernel command line).
+# snd_bcm2835: the headphone jack, and HDMI on the firmware framebuffer (the parameter adds snd_bcm2835.enable_headphones=1
+# and snd_bcm2835.enable_hdmi=1 to the kernel command line on a Pi 4 Model B). Under vc4-kms-v3d the overlay adds
+# snd_bcm2835.enable_hdmi=0 and HDMI audio is the vc4-hdmi card of the vc4 driver.
 dtparam=audio=on
 
 # The hardware watchdog /sbin/watchdog feeds (rcS.d/S06watchdog). On by default, stated here.
@@ -54,3 +53,12 @@ enable_uart=1
 # Both Pis: the overlay is in the firmware overlay set and its default region is used (what it reserves, and
 # that the contents survive a watchdog reset, are unmeasured; overlays/README in the kernel out directory says).
 dtoverlay=ramoops
+[pi4]
+# The display is vc4 KMS (kernel/rpi4/arca.config: DRM_VC4): /dev/fb0 is its fbdev emulation and the 3D core is the render
+# node /dev/dri/renderD128. The first HDMI connector is forced on by video=HDMI-A-1:e in cmdline.txt. Replacing this
+# line with dtoverlay=v3d-only (the render node only, kernel/rpi4/overlays/v3d-only-overlay.dts) boots the firmware
+# framebuffer of the [all] section on the same kernel. Pi 4 family only: the overlay is the Pi 4 family's V3D 4.2 (a
+# Pi 3 unit hides GPU systems at runtime). Last in the file: the firmware applies a dtparam that follows a dtoverlay
+# line to that overlay, and the overlay has an audio parameter of its own, so dtparam=audio=on below it would never
+# reach the board and the headphone jack would stay off.
+dtoverlay=vc4-kms-v3d

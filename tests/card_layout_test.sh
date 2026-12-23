@@ -294,7 +294,7 @@ echo "$KR" > "$KO/kernel.release"
 { head -c 36 /dev/zero; printf '\030\050\157\001'; head -c 24 /dev/zero; } > "$KO/zImage"
 for d in bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4; do echo dtb > "$KO/dtbs/$d.dtb"; done
 echo dtbo > "$KO/overlays/rpi-ft5406.dtbo"
-echo dtbo > "$KO/overlays/v3d-only.dtbo"
+echo dtbo > "$KO/overlays/vc4-kms-v3d.dtbo"
 echo dtbo > "$KO/overlays/ramoops.dtbo"
 for m in btusb xpad usb-storage snd-usb-audio snd-bcm2835 brcmfmac hci_uart; do : > "$KO/modules/lib/modules/$KR/kernel/drivers/$m.ko"; done
 kocase() { rm -rf "$TMP/ko2"; cp -r "$KO" "$TMP/ko2"; }
@@ -365,8 +365,8 @@ if [ "$HAVE_DEPMOD" = yes ]; then
 else
     skipped "complete Pi inputs control" "depmod not installed"
 fi
-kocase; rm "$TMP/ko2/overlays/v3d-only.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
-refuses_with 1 "loads v3d-only, and --kernel-out $TMP/ko2 has no overlays/v3d-only.dtbo" "negative control: a --kernel-out without the overlay config.txt loads is refused"
+kocase; rm "$TMP/ko2/overlays/vc4-kms-v3d.dtbo"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --gpu "$GPUF" a.tar "$NEVER"
+refuses_with 1 "loads vc4-kms-v3d, and --kernel-out $TMP/ko2 has no overlays/vc4-kms-v3d.dtbo" "negative control: a --kernel-out without the overlay config.txt loads is refused"
 kocase; rm "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
 refuses_with 1 "has no kernel.release" "a --kernel-out without kernel.release is refused"
 kocase; echo 'not/a release' > "$TMP/ko2/kernel.release"; pi --kernel-out "$TMP/ko2" --firmware "$FWF" --no-gpu a.tar "$NEVER"
@@ -634,7 +634,8 @@ if [ "$HAVE_SFDISK" = yes ]; then
     table_case yes "$TMP/grown.img" "$GROWN" "4G" "p3 grown to 3x (same start) is accepted"
     P2MOVED="${ARCA_TABLE/start=147456/start=147454}"
     table_case no "$TMP/p2moved.img" "$P2MOVED" "" "p2 start -2 sectors is rejected (+2 overlaps p3, which newer sfdisk refuses to write)"
-    P3MOVED="${ARCA_TABLE/start=2244608/start=2244610}"
+    # Shrunk by the same 2 sectors: newer sfdisk refuses a partition that ends past the image.
+    P3MOVED="${ARCA_TABLE/start=2244608, size=1441792/start=2244610, size=1441790}"
     table_case no "$TMP/p3moved.img" "$P3MOVED" "" "p3 start +2 sectors is rejected (its start is pinned)"
     TWO='label: dos
 1 : start=63, size=144522, type=c, bootable

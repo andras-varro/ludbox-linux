@@ -464,7 +464,18 @@ static int blank_raw_backlight(void) {
  * HDMI off with hdmi_blanking=1 in config.txt.  A short-lived fd of our own,
  * so no caller has to hand one in.  Never used where a backlight node exists
  * (rw20), so that path is unchanged.  False when the ioctl is refused. */
+static bool  (*blank_hook)(void *, bool) = NULL;
+static void   *blank_hook_arg = NULL;
+
+void hw_blank_set_blank_hook(bool (*fn)(void *arg, bool dark), void *arg) {
+    blank_hook = fn;
+    blank_hook_arg = arg;
+}
+
 static bool blank_fb(bool dark) {
+    if (blank_hook) {
+        return blank_hook(blank_hook_arg, dark);
+    }
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (fd < 0) return false;
     int r = ioctl(fd, FBIOBLANK, dark ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK);

@@ -9,7 +9,7 @@
  *    (it stops Wine) and win.sh then returns to the launcher. The unit is never rebooted.
  * 2. Unless the .pad file says pad_mouse=0, turns a game pad into a virtual mouse and keyboard (uinput):
  *    right stick pointer, triggers and sticks and buttons as keys, per the file (winwatch_core.h). The pad is
- *    grabbed then, so Wine does not read it a second time (X itself ignores pads, xorg-fbdev.conf).
+ *    grabbed then, so Wine does not read it a second time (X itself ignores pads, xorg-lab.conf).
  *
  * Event-driven: poll() blocks with no timeout; a timer runs only during an exit hold, while the right stick is
  * deflected, and for the 3 s after a request to stop Xorg. Devices come and go through inotify on /dev/input.

@@ -86,6 +86,11 @@ long long hw_blank_peek_wake(void);
  * whose release never reaches them). */
 unsigned hw_input_epoch(void);
 void hw_input_epoch_bump(void);
+/* Replaces the /dev/fb0 FBIOBLANK above with fn(arg, dark), which returns false
+ * when the display refused: framebuffer.c registers it while it drives a KMS
+ * display (fb0 is then the kernel's emulation, not the picture).  NULL restores
+ * FBIOBLANK. */
+void hw_blank_set_blank_hook(bool (*fn)(void *arg, bool dark), void *arg);
 
 /**
  * Set individual LED brightness

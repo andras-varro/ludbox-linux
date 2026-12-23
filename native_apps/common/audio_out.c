@@ -3,6 +3,7 @@
 #include "audio_enh.h"
 #include "config.h"
 #include "board.h"
+#include "kms_probe.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -898,6 +899,119 @@ static bool read_small(const char *path, char *buf, size_t n)
     return true;
 }
 
+/* The vc4 KMS driver registers one HDMI card per port, driver "vc4-hdmi", name
+ * "vc4-hdmi-N" for connector HDMI-A-(N+1).  Its PCM takes only IEC958 subframes, which
+ * alsa-lib's cards/vc4-hdmi.conf converts behind "default:CARD=<id>"; plughw bypasses
+ * that.  It sends audio only to a sink whose EDID it read. */
+static char probe_drm_dir[256] = "/sys/class/drm";
+
+static int display_conn_stored(char *conn, int n)
+{
+    char card[64];
+    return kms_probe("", config_display_output_stored(), card, (int)sizeof(card), conn, n);
+}
+
+static int (*probe_display_conn)(char *conn, int n) = display_conn_stored;
+
+void audio_out_set_display_probe(const char *drm_dir, int (*conn_fn)(char *conn, int n))
+{
+    snprintf(probe_drm_dir, sizeof(probe_drm_dir), "%s", drm_dir ? drm_dir : "/sys/class/drm");
+    probe_display_conn = conn_fn ? conn_fn : display_conn_stored;
+}
+
+static int vc4_hdmi_port(const char *e, size_t n)
+{
+    static const char drv[] = "]: vc4-hdmi - vc4-hdmi-";
+    const char *rb = memchr(e, ']', n);
+    if (!rb || (size_t)(e + n - rb) <= sizeof(drv) - 1 || strncmp(rb, drv, sizeof(drv) - 1) != 0) {
+        return -1;
+    }
+    char d = rb[sizeof(drv) - 1];
+    return (d >= '0' && d <= '9') ? d - '0' : -1;
+}
+
+/* 1: the port's connector has an EDID, 0: it has none, -1: no connector to ask. */
+static int vc4_port_edid(int port)
+{
+    for (int c = 0; c < 8; c++) {
+        char path[320];
+        snprintf(path, sizeof(path), "%s/card%d-HDMI-A-%d/edid", probe_drm_dir, c, port + 1);
+        FILE *f = fopen(path, "rb");
+        if (!f) {
+            continue;
+        }
+        unsigned char b[8];
+        size_t got = fread(b, 1, sizeof(b), f);
+        fclose(f);
+        return got > 0 ? 1 : 0;
+    }
+    return -1;
+}
+
+/* The port the display is driven on (the Display page's OUTPUT choice), -1 when unknown. */
+static int display_port(void)
+{
+    char conn[32];
+    int port = -1;
+    if (probe_display_conn(conn, (int)sizeof(conn)) == 0 && strncmp(conn, "HDMI-A-", 7) == 0 &&
+        conn[7] >= '1' && conn[7] <= '9' && conn[8] == '\0') {
+        port = conn[7] - '1';
+    }
+    return port;
+}
+
+/* An onboard card matches its needle, and a vc4 HDMI card only on the display's port with a sink. */
+static bool onboard_entry_matches(const char *e, size_t n, const void *arg)
+{
+    if (!contains_nocase(e, n, (const char *)arg)) {
+        return false;
+    }
+    int port = vc4_hdmi_port(e, n);
+    if (port < 0) {
+        return true;
+    }
+    int shown = display_port();
+    return (shown < 0 || shown == port) && vc4_port_edid(port) != 0;
+}
+
+static int onboard_card_find(const char *cards_text, const char *wanted)
+{
+    if (!wanted || !*wanted) {
+        return -1;
+    }
+    return cards_scan(cards_text, onboard_entry_matches, wanted);
+}
+
+typedef struct {
+    int card;
+    char *id;
+    size_t n;
+} CardIdWant;
+
+static bool entry_vc4_id(const char *e, size_t n, const void *arg)
+{
+    const CardIdWant *w = arg;
+    const char *p = e;
+    while (p < e + n && *p == ' ') {
+        p++;
+    }
+    if (atoi(p) != w->card || vc4_hdmi_port(e, n) < 0) {
+        return false;
+    }
+    const char *lb = memchr(p, '[', (size_t)(e + n - p));
+    const char *rb = lb ? memchr(lb, ']', (size_t)(e + n - lb)) : NULL;
+    if (!rb) {
+        return false;
+    }
+    const char *s = lb + 1;
+    const char *t = rb;
+    while (t > s && t[-1] == ' ') {
+        t--;
+    }
+    snprintf(w->id, w->n, "%.*s", (int)(t - s), s);
+    return t > s;
+}
+
 const char *audio_out_pcm_select(BoardId board, const char *cards_text, const char *fixed,
                                  const char *onboard_cards, bool usb, char *buf, size_t n)
 {
@@ -928,7 +1042,7 @@ const char *audio_out_pcm_select_pref(BoardId board, const char *cards_text, con
         if (pref && strcmp(pref, "hdmi") == 0)            needle = ONB_HDMI_NEEDLE;
         else if (pref && strcmp(pref, "headphones") == 0) needle = ONB_HP_NEEDLE;
         if (needle) {
-            card = audio_out_card_find(cards_text, needle);
+            card = onboard_card_find(cards_text, needle);
             if (card < 0) {
                 static bool said_forced = false;
                 if (!said_forced) {
@@ -941,7 +1055,7 @@ const char *audio_out_pcm_select_pref(BoardId board, const char *cards_text, con
         snprintf(list, sizeof(list), "%s", onboard_cards ? onboard_cards : "HDMI,Headphones");
         for (char *save = NULL, *tok = strtok_r(list, ",", &save); tok && card < 0;
              tok = strtok_r(NULL, ",", &save)) {
-            card = audio_out_card_find(cards_text, tok);
+            card = onboard_card_find(cards_text, tok);
         }
         if (card < 0) {
             static bool said = false;
@@ -950,6 +1064,12 @@ const char *audio_out_pcm_select_pref(BoardId board, const char *cards_text, con
                 said = true;
             }
             card = 0;
+        }
+        char id[32];
+        CardIdWant w = { card, id, sizeof(id) };
+        if (cards_scan(cards_text, entry_vc4_id, &w) >= 0) {
+            snprintf(buf, n, "default:CARD=%s", id);
+            return buf;
         }
     } else {
         card = 0;
@@ -983,9 +1103,9 @@ int audio_out_entries(BoardId board, const char *cards_text, bool bt, bool usb,
     if (bt)  out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_BT,  "bluetooth", "BLUETOOTH" };
     if (usb) out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_USB, "usb",       "USB" };
     if (board == BOARD_RPI4) {
-        if (cards_text && audio_out_card_find(cards_text, ONB_HDMI_NEEDLE) >= 0)
+        if (cards_text && onboard_card_find(cards_text, ONB_HDMI_NEEDLE) >= 0)
             out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_HDMI, "hdmi", "HDMI" };
-        if (cards_text && audio_out_card_find(cards_text, ONB_HP_NEEDLE) >= 0)
+        if (cards_text && onboard_card_find(cards_text, ONB_HP_NEEDLE) >= 0)
             out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_HEADPHONES, "headphones", "HEADPHONES" };
     } else {
         out[n++] = (AudioOutEntry){ AUDIO_OUT_CHOICE_ONBOARD, "onboard", "SPEAKER" };

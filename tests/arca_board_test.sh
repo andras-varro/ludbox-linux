@@ -369,7 +369,15 @@ CMDLINE3="$PI_DIR/boot/cmdline-pi3.txt"
 one_line "$CMDLINE3"; chk "E cmdline-pi3.txt is one line"
 [ "$(console_level "$CMDLINE3")" = 3 ]; chk "E cmdline-pi3.txt sets the console level 3 (quiet loglevel=3)"
 root_ok "$CMDLINE3"; chk "E cmdline-pi3.txt boots the same root as cmdline.txt"
-[ "$(sed 's/ quiet loglevel=3$//' "$CMDLINE3")" = "$(cat "$CMDLINE")" ]; chk "E cmdline-pi3.txt is cmdline.txt plus quiet loglevel=3"
+[ "$(sed 's/ video=HDMI-A-1:e$//' "$CMDLINE") quiet loglevel=3" = "$(cat "$CMDLINE3")" ]; chk "E cmdline-pi3.txt is cmdline.txt without video= plus quiet loglevel=3"
+
+# has_video FILE: the first HDMI connector is forced on (the vc4 KMS display of the Pi 4 family, config.txt [pi4]); the Pi 3's firmware framebuffer has no connector.
+has_video() { tr ' ' '\n' < "$1" | grep -qx 'video=HDMI-A-1:e'; }
+has_video "$CMDLINE"; chk "E cmdline.txt forces the first HDMI connector on (video=HDMI-A-1:e)"
+! has_video "$CMDLINE3"; chk "E cmdline-pi3.txt has no video= (the Pi 3 has the firmware framebuffer)"
+sed 's/ video=HDMI-A-1:e//' "$CMDLINE" > "$T/cmdline.novideo"
+differs "$CMDLINE" "$T/cmdline.novideo" "cmdline without video="
+! has_video "$T/cmdline.novideo"; chk "E negative control: a cmdline.txt without video=HDMI-A-1:e"
 
 # config_ok FILE: 32-bit, each model's own kernel under its [pi3]/[pi4] filter (the file's order), the UART the console is on.
 config_ok() {
@@ -377,9 +385,11 @@ config_ok() {
     for l in arm_64bit=0 enable_uart=1; do
         grep -qx "$l" "$1" || return 1
     done
-    [ "$(grep -v '^#' "$1" | grep -vx -e 'dtoverlay=v3d-only' -e 'arm_boost=1' | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ] || return 1
-    # the V3D overlay is in [pi4] and in no other section: the Pi 3 has no V3D
-    [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="dtoverlay=v3d-only"{print s}')" = "[pi4]" ] || return 1
+    [ "$(grep -v '^#' "$1" | grep -vx -e 'dtoverlay=vc4-kms-v3d' -e 'arm_boost=1' | sed -n '/^\[pi3\]$/,/^\[all\]$/p' | tr '\n' ' ')" = "[pi3] cmdline=cmdline-pi3.txt kernel=kernel7.img [pi4] kernel=kernel7l.img [all] " ] || return 1
+    # the KMS display overlay (the V3D 4.2 of the Pi 4 family) is in [pi4] and in no other section, and it is the only display overlay
+    [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} /^dtoverlay=(vc4-|v3d)/{print s " " $0}')" = "[pi4] dtoverlay=vc4-kms-v3d" ] || return 1
+    # and below every dtparam: the firmware gives a dtparam that follows a dtoverlay line to that overlay (dtparam=audio=on, the headphone jack)
+    [ "$(grep -v '^#' "$1" | awk '/^dtparam=/{p=NR} $0=="dtoverlay=vc4-kms-v3d"{k=NR} END{print (p > 0 && k > p)}')" = 1 ] || return 1
     # the 1.8 GHz clock is a Pi 4 family setting: once, in [pi4]
     [ "$(grep -v '^#' "$1" | awk '/^\[/{s=$0} $0=="arm_boost=1"{print s}')" = "[pi4]" ] || return 1
     # the ramoops overlay (the crash record in RAM, kernel/rpi4/arca.config pstore) is for both Pis: once, in [all]
@@ -404,6 +414,18 @@ differs "$CONFIG" "$T/config.noboost" "config without arm_boost"
 grep -vx 'arm_boost=1' "$CONFIG" | sed 's/^disable_overscan=1$/&\narm_boost=1/' > "$T/config.boostall"
 differs "$CONFIG" "$T/config.boostall" "config with arm_boost in [all]"
 ! config_ok "$T/config.boostall"; chk "E negative control: a config.txt with arm_boost=1 in [all] instead of [pi4]"
+grep -vx 'dtoverlay=vc4-kms-v3d' "$CONFIG" | sed 's/^disable_overscan=1$/&\ndtoverlay=vc4-kms-v3d/' > "$T/config.kmsall"
+differs "$CONFIG" "$T/config.kmsall" "config with the KMS overlay in [all]"
+! config_ok "$T/config.kmsall"; chk "E negative control: a config.txt with dtoverlay=vc4-kms-v3d in [all] instead of [pi4]"
+grep -vx 'dtoverlay=vc4-kms-v3d' "$CONFIG" | sed 's/^kernel=kernel7l\.img$/&\ndtoverlay=vc4-kms-v3d/' > "$T/config.kmsfirst"
+differs "$CONFIG" "$T/config.kmsfirst" "config with the KMS overlay above the dtparams"
+! config_ok "$T/config.kmsfirst"; chk "E negative control: a config.txt with dtoverlay=vc4-kms-v3d above dtparam=audio=on"
+sed 's/^dtoverlay=vc4-kms-v3d$/dtoverlay=v3d-only/' "$CONFIG" > "$T/config.v3donly"
+differs "$CONFIG" "$T/config.v3donly" "config with the render-node overlay"
+! config_ok "$T/config.v3donly"; chk "E negative control: a config.txt on dtoverlay=v3d-only (the firmware framebuffer)"
+sed 's/^dtoverlay=vc4-kms-v3d$/&\ndtoverlay=v3d-only/' "$CONFIG" > "$T/config.both"
+differs "$CONFIG" "$T/config.both" "config with both display overlays"
+! config_ok "$T/config.both"; chk "E negative control: a config.txt with both display overlays"
 
 # fw_ok LIST: well-formed and pinned, carries both Pis' p1 boot files (Pi 4: start4/fixup4; Pi 3: bootcode/start/fixup), a licence document per source commit.
 # Prints the first defect.

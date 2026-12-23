@@ -63,7 +63,7 @@ diff -ruN a/d3d9-nine/meson.build b/d3d9-nine/meson.build
 diff -ruN a/d3d9-nine/shm.c b/d3d9-nine/shm.c
 --- a/d3d9-nine/shm.c	1970-01-01 01:00:00.000000000 +0100
 +++ b/d3d9-nine/shm.c	2026-12-17 21:40:28.399666300 +0100
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,338 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Wine SHM interface
@@ -214,6 +214,7 @@ diff -ruN a/d3d9-nine/shm.c b/d3d9-nine/shm.c
 +    struct D3DWindowBuffer *buffer;
 +    struct shm_pixmap_priv *pp;
 +    xcb_generic_error_t *error;
++    xcb_gcontext_t gc;
 +    xcb_shm_seg_t seg;
 +    void *addr;
 +    int shmid;
@@ -292,8 +293,18 @@ diff -ruN a/d3d9-nine/shm.c b/d3d9-nine/shm.c
 +        goto err;
 +    }
 +
-+    pp->gc = xcb_generate_id(conn);
-+    xcb_create_gc(conn, pp->gc, pp->pixmap, 0, NULL);
++    /* checked: the PRESENT code frees the pixmap on its own connection, so a buffer destroyed right after its
++     * creation would otherwise have this request reach the server after the pixmap is gone */
++    gc = xcb_generate_id(conn);
++    error = xcb_request_check(conn, xcb_create_gc_checked(conn, gc, pp->pixmap, 0, NULL));
++    if (error)
++    {
++        free(error);
++        ERR("Failed to create the GC\n");
++        xcb_free_pixmap(conn, pp->pixmap);
++        goto err;
++    }
++    pp->gc = gc;
 +
 +    if (!PRESENTPixmapInit(present_priv, pp->pixmap, &buffer->present_pixmap_priv))
 +    {

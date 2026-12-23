@@ -179,6 +179,7 @@ build_tree() {
     # the Pi config.txt the --update-kernel-rpi3/-rpi4 parts carry (the card image's own file)
     mkdir -p "$t/rootfs/board/rpi4/boot"
     cp "$REPO_DIR/rootfs/board/rpi4/boot/config.txt" "$t/rootfs/board/rpi4/boot/config.txt"
+    cp "$REPO_DIR/rootfs/board/rpi4/boot/cmdline.txt" "$t/rootfs/board/rpi4/boot/cmdline.txt"
     # The update asset: the plan compiler, the rules it compiles with every file they install,
     # and the signer's source. Copied from the repo, so a rules record whose source is missing
     # fails here as it would on a release.
@@ -1228,6 +1229,10 @@ exists "$HX/update/kernel-rpi4/overlays/vc4-kms-v3d.dtbo" "H2i the overlays ride
 HCFG="$REPO_DIR/rootfs/board/rpi4/boot/config.txt"
 if cmp -s "$HCFG" "$HX/update/kernel-rpi3/config.txt" && cmp -s "$HCFG" "$HX/update/kernel-rpi4/config.txt"; then ok "H2j both parts carry the image's config.txt byte for byte"; else bad "H2j a kernel part lacks rootfs/board/rpi4/boot/config.txt"; fi
 assert_eq "1" "$(grep -c ' update/kernel-rpi4/config.txt$' "$HX/update/MANIFEST.md5")" "H4e MANIFEST.md5 lists kernel-rpi4/config.txt"
+HVID=$(tr ' ' '\n' < "$REPO_DIR/rootfs/board/rpi4/boot/cmdline.txt" | grep '^video=')
+assert_eq "$HVID" "$(cat "$HX/update/kernel-rpi4/args" 2>/dev/null)" "H2k kernel-rpi4/args is the video= word of the image's cmdline.txt (non-empty: $HVID)"
+if [ ! -e "$HX/update/kernel-rpi3/args" ]; then ok "H2l (control) the Pi 3 part carries no args"; else bad "H2l the Pi 3 part carries an args file"; fi
+assert_eq "1" "$(grep -c ' update/kernel-rpi4/args$' "$HX/update/MANIFEST.md5")" "H4f MANIFEST.md5 lists kernel-rpi4/args"
 exists "$HX/root/lib/modules/$HREL/modules.dep" "H3 the v7 modules ride under root/lib/modules/<release> with a modules.dep"
 exists "$HX/root/lib/modules/$HREL4/modules.dep" "H3a and the v7l modules likewise"
 exists "$HX/root/lib/modules/$HREL/extra/hid-xpadneo.ko" "H3b the third-party module is under extra/ (v7)"
@@ -1267,6 +1272,9 @@ if [ "$ST" -ne 0 ] && printf '%s\n' "$OUT_TXT" | grep -qF "choose one" && [ "$(g
 mv "$GTREE/rootfs/board/rpi4/boot/config.txt" "$TMP/hcfg.saved"
 H_REFUSED "H7j a tree without rootfs/board/rpi4/boot/config.txt is refused" "config.txt is missing" --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/out4"
 mv "$TMP/hcfg.saved" "$GTREE/rootfs/board/rpi4/boot/config.txt"
+mv "$GTREE/rootfs/board/rpi4/boot/cmdline.txt" "$TMP/hcmd.saved"
+H_REFUSED "H7k a tree without rootfs/board/rpi4/boot/cmdline.txt is refused" "has no video= word" --update-kernel-rpi3 "$HK/out3" --update-kernel-rpi4 "$HK/out4"
+mv "$TMP/hcmd.saved" "$GTREE/rootfs/board/rpi4/boot/cmdline.txt"
 unset ARCA_DEPMOD
 
 

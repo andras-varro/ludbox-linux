@@ -1871,6 +1871,15 @@ int main(int argc, char *argv[]) {
             }
         }
 
+        /* A KMS display whose modes or display settings changed: the same buffer
+         * goes onto the connector, mode and rect they now name. */
+        if (fb_kms_poll(&launcher.fb)) {
+            LOG_INFO(&launcher.logger, "Display changed: applying the display settings");
+            if (fb_kms_apply(&launcher.fb) == 0) {
+                launcher.needs_redraw = true;
+            }
+        }
+
         /* Detect any visual state changes from input handling */
         if (modal_dialog_is_active(&bl_dialog) != old_bl || bl_dialog.focus != old_bl_focus ||
             modal_dialog_is_active(&notice_dialog) != old_notice ||

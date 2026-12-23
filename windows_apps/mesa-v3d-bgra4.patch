@@ -1,0 +1,14 @@
+--- a/src/gallium/drivers/v3d/v3dx_format_table.c	2026-12-22 12:37:52.888162600 +0100
++++ b/src/gallium/drivers/v3d/v3dx_format_table.c	2026-12-22 12:40:10.144239800 +0100
+@@ -76,6 +76,11 @@
+         FORMAT(R10G10B10A2_UINT,  RGB10_A2UI,   RGB10_A2UI,  SWIZ_XYZW, 16, 0),
+ 
+         FORMAT(A4B4G4R4_UNORM,    ABGR4444,     RGBA4,       SWIZ_XYZW, 16, 0),
++        /* Direct3D's A4R4G4B4 and X4R4G4B4: the RGBA4 texture type reads the high nibble as red, so a swizzle
++         * puts the channels back. Sampling only; the TLB has no output format for this order.
++         */
++        FORMAT(B4G4R4A4_UNORM,    NO,           RGBA4,       SWIZ_YZWX, 16, 0),
++        FORMAT(B4G4R4X4_UNORM,    NO,           RGBA4,       SWIZ_YZW1, 16, 0),
+ 
+         FORMAT(A1B5G5R5_UNORM,    ABGR1555,     RGB5_A1,     SWIZ_XYZW, 16, 0),
+         FORMAT(X1B5G5R5_UNORM,    ABGR1555,     RGB5_A1,     SWIZ_XYZ1, 16, 0),

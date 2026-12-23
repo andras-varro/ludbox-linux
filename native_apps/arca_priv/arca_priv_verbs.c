@@ -65,7 +65,8 @@ static const struct { const char *key, *enums, *charset; size_t min, max; } SETT
     { "screen_mirror_control", "on|off", NULL, 0, 0 }, { "remote_tap", "on|off", NULL, 0, 0 },
     { "ssh_mode", "off|key|password", NULL, 0, 0 }, { "ssh_root_login", "no|prohibit-password|yes", NULL, 0, 0 },
     { "usb_modules", NULL, "_ -", 0, 128 }, { "update_source", NULL, "._/-", 1, 64 },
-    { "update_channel", "stable|beta", NULL, 0, 0 },
+    { "update_channel", "stable|beta", NULL, 0, 0 }, { "display_fit", "fit|fill", NULL, 0, 0 },
+    { "display_mode", NULL, "", 1, 11 }, { "display_output", NULL, "-", 1, 15 },
 };
 
 static int enum_has(const char *list, const char *v) {

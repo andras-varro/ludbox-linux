@@ -1,4 +1,6 @@
-/* arca_mirror: RFB/WebSocket/HTTP mirror of the Linux framebuffer; view-only unless --control. */
+/* arca_mirror: RFB/WebSocket/HTTP mirror of the Linux display (KMS scanout buffer or framebuffer
+ * device); view-only unless --control. */
+#include "mirror_drm.h"
 #include "mirror_fb.h"
 #include "mirror_input.h"
 #include "product.h"
@@ -37,11 +39,20 @@
 #define UNACKED_TIMEOUT_MS 30000
 #define IDLE_AFTER_US 500000LL
 #define IDLE_PERIOD_US 500000LL
+#define SOURCE_RETRY_US 1000000LL
+#define NO_SOURCE_W 640
+#define NO_SOURCE_H 480
 
 static volatile sig_atomic_t g_stop;
 static long long g_input_us;
 
+typedef enum { SRC_NONE, SRC_FBDEV, SRC_DRM } Source;
+
 typedef struct {
+    Source src;
+    long long retry_us;
+    char card[32];
+    MirrorDrm drm;
     int fd;
     uint8_t *map;
     size_t map_len;
@@ -76,7 +87,8 @@ static void usage(const char *prog)
 {
     fprintf(stderr,
             "usage: %s --password-file <path> --www <dir> [--fb /dev/fb0] [--port 5900]\n"
-            "          [--http-port 5800] [--fps 10] [--control]\n", prog);
+            "          [--http-port 5800] [--fps 10] [--control]\n"
+            "  --fb is the framebuffer device read when no KMS device with a connector exists.\n", prog);
 }
 
 static int parse_int(const char *s, int lo, int hi, int *out)
@@ -160,12 +172,76 @@ static int resize(Mirror *m, uint32_t w, uint32_t h)
     return 0;
 }
 
-static uint32_t grab(Mirror *m)
+/* The mirror takes the size of the frame it shows, so viewer coordinates map 1:1 to it. */
+static int fit_size(Mirror *m, uint32_t w, uint32_t h)
+{
+    if (w == m->w && h == m->h) {
+        return 0;
+    }
+    if (resize(m, w, h) < 0) {
+        log_once(m, 5, "out of memory resizing the mirror");
+        return -1;
+    }
+    m->conv_ok = 0;
+    return 0;
+}
+
+/* Copies a w x h frame of layout fmt, rows stride bytes apart, into the mirror and returns the
+ * number of changed tiles. */
+static uint32_t present(Mirror *m, const uint8_t *src, uint32_t stride, uint32_t w, uint32_t h,
+                        const MirrorFmt *fmt)
+{
+    size_t rowb;
+
+    if (fit_size(m, w, h) < 0) {
+        return 0;
+    }
+    if (!m->conv_ok || memcmp(fmt, &m->fmt, sizeof *fmt) != 0) {
+        const rfbPixelFormat *pf = &m->screen->serverFormat;
+
+        m->fmt = *fmt;
+        m->conv_ok = mirror_conv_init(&m->conv, &m->fmt, pf->redShift, pf->greenShift, pf->blueShift) == 0;
+    }
+    if (!m->conv_ok) {
+        log_once(m, 6, "unsupported pixel bitfields, frames skipped");
+        return 0;
+    }
+    rowb = (size_t)m->w * (fmt->bpp / 8);
+    if (m->raw_cap < rowb * m->h) {
+        uint8_t *raw = realloc(m->raw, rowb * m->h);
+
+        if (raw == NULL) {
+            log_once(m, 7, "out of memory for the frame copy");
+            return 0;
+        }
+        m->raw = raw;
+        m->raw_cap = rowb * m->h;
+    }
+    m->last_err = 0;
+    /* Framebuffer memory is uncached: reading it pixel by pixel in the conversion costs several
+       times more than one bulk copy per row into ordinary memory. */
+    for (uint32_t y = 0; y < m->h; y++) {
+        memcpy(m->raw + y * rowb, src + (size_t)y * stride, rowb);
+    }
+    mirror_convert(&m->conv, m->raw, (uint32_t)rowb, m->w, m->h, m->cur);
+    return mirror_diff_tiles(m->shown, m->cur, m->w, m->h, TILE, mark_rect, m);
+}
+
+static uint32_t show_black(Mirror *m, uint32_t w, uint32_t h)
+{
+    if (fit_size(m, w, h) < 0) {
+        return 0;
+    }
+    memset(m->cur, 0, (size_t)m->w * m->h * 4);
+    return mirror_diff_tiles(m->shown, m->cur, m->w, m->h, TILE, mark_rect, m);
+}
+
+static uint32_t grab_fbdev(Mirror *m)
 {
     struct fb_var_screeninfo v;
     struct fb_fix_screeninfo f;
     MirrorFmt fmt;
-    size_t off, rowb;
+    size_t off;
 
     if (ioctl(m->fd, FBIOGET_VSCREENINFO, &v) < 0 || ioctl(m->fd, FBIOGET_FSCREENINFO, &f) < 0) {
         log_once(m, 1, "framebuffer ioctl failed");
@@ -201,44 +277,132 @@ static uint32_t grab(Mirror *m)
         log_once(m, 4, "visible page lies outside the mapping, frames skipped");
         return 0;
     }
-    if (v.xres != m->w || v.yres != m->h) {
-        if (resize(m, v.xres, v.yres) < 0) {
-            log_once(m, 5, "out of memory resizing the mirror");
-            return 0;
-        }
-        m->conv_ok = 0;
-    }
     fmt = (MirrorFmt){ v.bits_per_pixel, v.red.offset, v.red.length,
                        v.green.offset, v.green.length, v.blue.offset, v.blue.length };
-    if (!m->conv_ok || memcmp(&fmt, &m->fmt, sizeof fmt) != 0) {
-        const rfbPixelFormat *pf = &m->screen->serverFormat;
+    return present(m, m->map + off, f.line_length, v.xres, v.yres, &fmt);
+}
 
-        m->fmt = fmt;
-        m->conv_ok = mirror_conv_init(&m->conv, &m->fmt, pf->redShift, pf->greenShift, pf->blueShift) == 0;
+static void source_close(Mirror *m)
+{
+    if (m->map != NULL) {
+        munmap(m->map, m->map_len);
+        m->map = NULL;
     }
-    if (!m->conv_ok) {
-        log_once(m, 6, "unsupported pixel bitfields, frames skipped");
+    if (m->fd >= 0) {
+        close(m->fd);
+        m->fd = -1;
+    }
+    mirror_drm_close(&m->drm);
+    m->src = SRC_NONE;
+}
+
+static void lose_source(Mirror *m, const char *msg)
+{
+    log_once(m, 12, msg);
+    source_close(m);
+    m->retry_us = now_us() + SOURCE_RETRY_US;
+}
+
+static uint32_t grab_drm(Mirror *m)
+{
+    MirrorDrmFrame f;
+
+    if (m->drm.fd < 0 && mirror_drm_open(&m->drm, m->card) < 0) {
+        int e = errno;
+        char msg[96];
+
+        snprintf(msg, sizeof msg, "cannot open %s: %s", m->card, strerror(e));
+        if (e == ENOENT || e == ENODEV) {
+            lose_source(m, msg);
+        } else {
+            log_once(m, 9, msg);
+        }
         return 0;
     }
-    rowb = (size_t)m->w * (v.bits_per_pixel / 8);
-    if (m->raw_cap < rowb * m->h) {
-        uint8_t *raw = realloc(m->raw, rowb * m->h);
+    switch (mirror_drm_frame(&m->drm, &f)) {
+    case MIRROR_DRM_FRAME:
+        return present(m, f.base, f.stride, f.w, f.h, &f.fmt);
+    case MIRROR_DRM_BLACK:
+        log_once(m, 10, f.note);
+        return show_black(m, f.w, f.h);
+    case MIRROR_DRM_IDLE:
+        log_once(m, 11, f.note);
+        return 0;
+    case MIRROR_DRM_LOST:
+        lose_source(m, f.note);
+        return 0;
+    case MIRROR_DRM_FAIL:
+    default:
+        log_once(m, 13, f.note);
+        return 0;
+    }
+}
 
-        if (raw == NULL) {
-            log_once(m, 7, "out of memory for the frame copy");
+static uint32_t grab(Mirror *m)
+{
+    switch (m->src) {
+    case SRC_FBDEV:
+        return grab_fbdev(m);
+    case SRC_DRM:
+        return grab_drm(m);
+    default:
+        return 0;
+    }
+}
+
+/* Picks the capture source: a KMS device with a connector when there is one, else the
+ * framebuffer device.  Returns 0 with m->src set, or -1 when neither is ready.  *w and *h are
+ * the framebuffer's size; they are untouched for KMS, whose size follows the scanout buffer. */
+static int acquire(Mirror *m, const char *fb_path, uint32_t *w, uint32_t *h)
+{
+    struct fb_var_screeninfo v;
+    char why[96];
+    char msg[160];
+
+    if (mirror_drm_find(m->card, sizeof m->card) == 0) {
+        m->src = SRC_DRM;
+        return 0;
+    }
+    m->fd = open(fb_path, O_RDONLY);
+    if (m->fd >= 0) {
+        if (ioctl(m->fd, FBIOGET_VSCREENINFO, &v) == 0 && v.xres != 0 && v.yres != 0) {
+            m->src = SRC_FBDEV;
+            *w = v.xres;
+            *h = v.yres;
             return 0;
         }
-        m->raw = raw;
-        m->raw_cap = rowb * m->h;
+        snprintf(why, sizeof why, "%s reports no usable mode", fb_path);
+        close(m->fd);
+        m->fd = -1;
+    } else {
+        snprintf(why, sizeof why, "cannot open %s: %s", fb_path, strerror(errno));
     }
-    m->last_err = 0;
-    /* Framebuffer memory is uncached: reading it pixel by pixel in the conversion costs several
-       times more than one bulk copy per row into ordinary memory. */
-    for (uint32_t y = 0; y < m->h; y++) {
-        memcpy(m->raw + y * rowb, m->map + off + (size_t)y * f.line_length, rowb);
+    snprintf(msg, sizeof msg, "no display yet (no KMS device; %s), retrying", why);
+    log_once(m, 8, msg);
+    return -1;
+}
+
+static const char *source_name(const Mirror *m, const char *fb_path)
+{
+    switch (m->src) {
+    case SRC_FBDEV:
+        return fb_path;
+    case SRC_DRM:
+        return m->card;
+    default:
+        return "no display yet";
     }
-    mirror_convert(&m->conv, m->raw, (uint32_t)rowb, m->w, m->h, m->cur);
-    return mirror_diff_tiles(m->shown, m->cur, m->w, m->h, TILE, mark_rect, m);
+}
+
+static void retry_source(Mirror *m, const char *fb_path)
+{
+    uint32_t w, h;
+
+    m->retry_us = now_us() + SOURCE_RETRY_US;
+    if (acquire(m, fb_path, &w, &h) == 0) {
+        m->last_err = 0;
+        fprintf(stderr, "arca_mirror: capturing from %s\n", source_name(m, fb_path));
+    }
 }
 
 /* A viewer that vanishes without closing never errors on a static screen; probes find it. */
@@ -647,7 +811,7 @@ static int start_failed(Mirror *m)
 {
     control_stop();
     rfbScreenCleanup(m->screen);
-    close(m->fd);
+    source_close(m);
     return 1;
 }
 
@@ -660,7 +824,6 @@ int main(int argc, char **argv)
     char password[VNC_PASSWD_MAX + 1];
     char *pw_list[2];
     struct sigaction sa;
-    struct fb_var_screeninfo v;
     Mirror m;
     int vargc = 0;
     long long period, slow;
@@ -718,16 +881,11 @@ int main(int argc, char **argv)
     }
 
     memset(&m, 0, sizeof m);
-    m.fd = open(fb_path, O_RDONLY);
-    if (m.fd < 0) {
-        fprintf(stderr, "arca_mirror: cannot open %s: %s\n", fb_path, strerror(errno));
-        return 1;
-    }
-    if (ioctl(m.fd, FBIOGET_VSCREENINFO, &v) < 0 || v.xres == 0 || v.yres == 0) {
-        fprintf(stderr, "arca_mirror: %s reports no usable mode\n", fb_path);
-        close(m.fd);
-        return 1;
-    }
+    m.fd = -1;
+    m.drm.fd = -1;
+    m.w = NO_SOURCE_W;
+    m.h = NO_SOURCE_H;
+    acquire(&m, fb_path, &m.w, &m.h);
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal;
@@ -737,14 +895,12 @@ int main(int argc, char **argv)
     rfbLog = log_discard;
     rfbErr = log_limited;
 
-    m.screen = rfbGetScreen(&vargc, NULL, (int)v.xres, (int)v.yres, 8, 3, 4);
+    m.screen = rfbGetScreen(&vargc, NULL, (int)m.w, (int)m.h, 8, 3, 4);
     if (m.screen == NULL) {
         fprintf(stderr, "arca_mirror: cannot create the RFB screen\n");
-        close(m.fd);
+        source_close(&m);
         return 1;
     }
-    m.w = v.xres;
-    m.h = v.yres;
     m.shown = calloc((size_t)m.w * m.h, 4);
     m.cur = calloc((size_t)m.w * m.h, 4);
     if (m.shown == NULL || m.cur == NULL) {
@@ -790,8 +946,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "arca_mirror: cannot create the HTTP gate: %s\n", strerror(errno));
         return start_failed(&m);
     }
-    fprintf(stderr, "arca_mirror: %s -> RFB %d, HTTP %d, %d fps%s\n", fb_path, port, http_port, fps,
-            control ? ", remote control on" : "");
+    fprintf(stderr, "arca_mirror: %s -> RFB %d, HTTP %d, %d fps%s\n", source_name(&m, fb_path), port, http_port,
+            fps, control ? ", remote control on" : "");
 
     period = 1000000LL / fps;
     slow = period > IDLE_PERIOD_US ? period : IDLE_PERIOD_US;
@@ -799,6 +955,9 @@ int main(int argc, char **argv)
         long long start = now_us();
         long long deadline = start + period;
 
+        if (m.src == SRC_NONE && start >= m.retry_us) {
+            retry_source(&m, fb_path);
+        }
         if (have_viewer(m.screen)) {
             if (grab(&m) > 0) {
                 active_us = start;
@@ -807,6 +966,10 @@ int main(int argc, char **argv)
             if (start - active_us >= IDLE_AFTER_US) {
                 deadline = start + slow;
             }
+        } else {
+            /* An open card keeps its console from being restored when the last app exits and pins the
+               buffer it maps. */
+            mirror_drm_close(&m.drm);
         }
         for (;;) {
             long long left;
@@ -863,10 +1026,7 @@ int main(int argc, char **argv)
     control_stop();
     rfbScreenCleanup(m.screen);
     close(standin);
-    if (m.map != NULL) {
-        munmap(m.map, m.map_len);
-    }
-    close(m.fd);
+    source_close(&m);
     free(m.shown);
     free(m.cur);
     free(m.raw);

@@ -137,18 +137,16 @@ IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `nativ
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
 
-### F177. Pi 4/400: KMS display (`vc4-kms-v3d`) so GPU cores render to the screen without a read-back — open, operator decision 2026-12-14, future
+### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
-On the Pi the display is the legacy firmware framebuffer (`/dev/fb0`) and V3D is only a render node, so a GLES core's frame is
-rendered on the GPU, read back with `glReadPixels` and copied into `/dev/fb0` (`native_apps/retro/retro_hw.c`). Measured on the
-Pi 400 in Crazy Taxi (Flycast): the read-back costs ~9.4 ms of a 16.7 ms frame (5.2 ms GPU wait + 4.2 ms Mesa de-tile; the
-stats line's `rd`/`swz`); async 2-PBO and `GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the
-current answer and is enough for the games tried. With KMS, EGL on GBM could scan out the core's buffer directly. **Cost, why it is
-future:** every component assumes `/dev/fb0` (native apps, ScummVM, `vnc_client`, `screen_mirror`); the KMS fbdev emulation would
-need the native-mode sizing (`common/fb_native.c`, mailbox EDID), the bpp switch and the crash heal in `device-files/arca-app`
-re-done or re-tested, and the retro frontend needs a DRM/GBM output path. Pi only: the RW20 has no GPU and no KMS. **Done when**
-the Pi image boots on KMS with every component drawing correctly, and a GLES core presents with no read-back, measured in the
-stats line.
+The Pi 4 shows every app through vc4 KMS: the shared framebuffer library puts the app's buffer on the CRTC's primary plane
+(`native_apps/common/fb_drm.c`). A GLES core still renders on the V3D render node, reads the frame back with `glReadPixels` and
+copies it into that buffer (`native_apps/retro/retro_hw.c`). Measured on the Pi 400 with Flycast on the firmware framebuffer, the
+read-back took more than half of a 60 Hz frame (GPU wait plus Mesa de-tile; the stats line's `rd`/`swz`); async 2-PBO and
+`GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the current answer. **Next:** EGL on GBM in the retro
+frontend, the core's buffer added as a DRM framebuffer and committed on the plane `fb_drm.c` drives, under that file's DRM-master
+handover. Pi only: the RW20 has no GPU and no KMS. **Done when** a GLES core presents with no read-back, measured in the stats
+line.
 
 ### Potential ideas (not planned)
 

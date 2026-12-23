@@ -113,7 +113,8 @@ x_wait() {
     return 1
 }
 
-# session <command>...: run the command under VirtualGL in the current directory and wait for the end.
+# session <command>...: run the command (under VirtualGL unless the X server has GPU GL) in the current directory and
+# wait for the end.
 session() {
     stop_wine
     : > "$LOG"
@@ -129,8 +130,20 @@ session() {
     watch=$!
     # The pipe stays open until the last Windows process exits, and the cap stops an error loop. The frame is
     # read back off the program's rendering thread (virtualgl-async-readback.patch) unless VGL_READBACK is set.
-    DISPLAY=:0 WINEDEBUG=-all VGL_READBACK="${VGL_READBACK:-async}" /opt/VirtualGL/bin/vglrun -d egl "$@" 2>&1 \
-        | head -c 50000000 >> "$LOG"
+    # An X server that renders GL on the GPU itself (KMS, glamor and DRI3) needs no VirtualGL; on fbdev the
+    # server's GL is software only.
+    vgl="/opt/VirtualGL/bin/vglrun -d egl"
+    case $(DISPLAY=:0 glxinfo -B 2>/dev/null | sed -n 's/^OpenGL renderer string: //p') in
+    "" | *llvmpipe* | *softpipe*) ;;
+    *) vgl= ;;
+    esac
+    # V3D's OpenGL driver copies one texture into another on the CPU, de-tiling and re-tiling every pixel, and
+    # wined3d copies surfaces of one format with glCopyImageSubData whenever GL_ARB_copy_image is offered;
+    # without the extension it copies them with a framebuffer blit on the GPU. A caller's own override, even an
+    # empty one, replaces this one.
+    DISPLAY=:0 WINEDEBUG=-all VGL_READBACK="${VGL_READBACK:-async}" \
+        MESA_EXTENSION_OVERRIDE="${MESA_EXTENSION_OVERRIDE--GL_ARB_copy_image}" \
+        $vgl "$@" 2>&1 | head -c 50000000 >> "$LOG"
     wineserver -w 2>/dev/null
     kill "$watch" 2>/dev/null
     stop

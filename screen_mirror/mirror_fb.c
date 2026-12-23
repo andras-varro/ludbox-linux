@@ -1,5 +1,7 @@
 #include "mirror_fb.h"
 
+#include <drm/drm_fourcc.h>
+
 #include <string.h>
 
 int mirror_conv_init(MirrorConv *c, const MirrorFmt *f,
@@ -51,6 +53,36 @@ int mirror_page_fits(size_t offset, uint32_t line_length, uint32_t yres,
     }
     last_row = offset + (size_t)(yres - 1) * line_length;
     return last_row + (size_t)xres * (bpp / 8) <= smem_len;
+}
+
+int mirror_drm_fmt(uint32_t fourcc, int has_modifier, uint64_t modifier, MirrorFmt *fmt)
+{
+    if (has_modifier && modifier != DRM_FORMAT_MOD_LINEAR) {
+        return -1;
+    }
+    switch (fourcc) {
+    case DRM_FORMAT_XRGB8888:
+    case DRM_FORMAT_ARGB8888:
+        *fmt = (MirrorFmt){ 32, 16, 8, 8, 8, 0, 8 };
+        return 0;
+    case DRM_FORMAT_RGB565:
+        *fmt = (MirrorFmt){ 16, 11, 5, 5, 6, 0, 5 };
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+size_t mirror_drm_span(uint32_t offset, uint32_t pitch, uint32_t w, uint32_t h, uint32_t bpp)
+{
+    uint64_t row = (uint64_t)w * (bpp / 8);
+    uint64_t span;
+
+    if (w == 0 || h == 0 || pitch < row) {
+        return 0;
+    }
+    span = offset + (uint64_t)(h - 1) * pitch + row;
+    return span > MIRROR_DRM_SPAN_MAX ? 0 : (size_t)span;
 }
 
 void mirror_convert(const MirrorConv *c, const uint8_t *src, uint32_t stride,

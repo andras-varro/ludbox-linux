@@ -14,19 +14,25 @@
 #   2. host C regressions  native_apps/tests/*_test.c, host gcc, no device
 #   3. shellcheck          every tracked *.sh, in two tiers (see PHASE 3)
 #
-# MEASURED COST, this host, 2026-09-08, warm cache:
-#   phase 1  185 s   — arca_ssh_test.sh alone is 121 s (it starts a real sshd
-#                      and probes TEST-NET-1, so most of that is timeouts);
-#                      doc_check.sh 36 s; the other ten total 28 s
-#   phase 2   14 s   — ten builds plus ten runs
-#   phase 3   10 s
-#   Total    ~3.5 min, which is less than one ScummVM rebuild.
+# MEASURED COST, this host (WSL, as root), --jobs at the CPU count:
+#   phases 1 and 2 overlap their rows, so a run takes about as long as its
+#   slowest row, commission_offline_test.sh (root only), plus the ALONE_ROWS;
+#   phase 3 is short.  --jobs=1 is about six times longer.
 #
 # SCOPE
 #   --scope=deploy  omits doc_check.sh, which grades documentation and cannot
 #                   affect a deployed byte.  This is what deploy-all.sh runs.
 #   --scope=all     everything.  The default, and what release.sh runs, since
 #                   a release bundle ships the documentation too.
+#
+# JOBS
+#   --jobs=N        run up to N subjects at once; the default is the CPU count.
+#                   Phases 1, 2 and 2b start their rows as background jobs and
+#                   report them in table order, so the output and every count
+#                   read as a --jobs=1 run's.  The rows in ALONE_ROWS run one at
+#                   a time after the rest, because each judges a wall-clock
+#                   window that a loaded host misses.  Never run two gates at
+#                   once: several suites use fixed names under /tmp.
 #
 # EXIT
 #   0  every subject passed
@@ -160,23 +166,23 @@ SUITE_ROWS=(
 # already skips and labels "host-compiled tests" — a count that tracks whatever
 # build/ happens to hold, so it is not written here.
 CTEST_ROWS=(
-    "audio_alsa_lost_test|-I common -DAUDIO_OUT_HAVE_ALSA -I tests/alsa_stub -Wl,--wrap=clock_gettime -Wl,--wrap=opendir|common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_gen.c common/config.c"
-    "audio_bed_test|-I common|common/audio_bed.c common/config.c common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c"
-    "audio_carry_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
-    "audio_sysvol_test|-I. -Wl,--wrap=audio_out_open_resolved -Wl,--wrap=config_init|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
+    "audio_alsa_lost_test|-I common -DAUDIO_OUT_HAVE_ALSA -I tests/alsa_stub -Wl,--wrap=clock_gettime -Wl,--wrap=opendir|common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_gen.c common/config.c"
+    "audio_bed_test|-I common|common/audio_bed.c common/config.c common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c"
+    "audio_carry_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
+    "audio_sysvol_test|-I. -Wl,--wrap=audio_out_open_resolved -Wl,--wrap=config_init|common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
     "audio_eq_test|-I common|common/audio_eq.c"
     "audio_tap_test|-I common|"
     "audio_enh_test|-I common|common/audio_enh.c"
     "audio_gen_test|-I common|common/audio_gen.c"
     "audio_gain_test|-I common|common/audio_gen.c"
-    "audio_out_test|-I common|common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_gen.c common/config.c"
+    "audio_out_test|-I common|common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_gen.c common/config.c"
     "audio_sample_test|-I.|common/audio_wav.c common/audio_gen.c"
     "audio_stream_test|-I.|common/audio_wav.c common/audio_gen.c"
     "audio_stereo_test|-I common|common/audio_gen.c"
     "audio_stream_stereo_test|-I.|common/audio_wav.c common/audio_gen.c"
-    "audio_music_stereo_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
-    "audio_stream_fd_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
-    "audio_tone_test|-I.|common/audio.c common/audio_gen.c common/audio_out.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
+    "audio_music_stereo_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
+    "audio_stream_fd_test|-I. -Wl,--wrap=audio_out_open_resolved|common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
+    "audio_tone_test|-I.|common/audio.c common/audio_gen.c common/audio_out.c common/kms_probe.c common/board.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c"
     "bt_ctl_test|-I.|control_panel/bt_ctl.c common/priv_client.c common/config.c"
     "wifi_logic_test|-I.|control_panel/wifi_logic.c"
     "net_mark_test|-I.|common/net_mark.c common/bt_mark.c control_panel/wifi_ctl.c control_panel/wifi_logic.c common/priv_client.c common/config.c"
@@ -193,9 +199,9 @@ CTEST_ROWS=(
     "winset_logic_test|-I.|control_panel/winset_logic.c"
     "wine_paths_test|-I.|common/wine_paths.c common/priv_client.c common/config.c"
     "wifi_ctl_test|-I.|control_panel/wifi_ctl.c common/priv_client.c common/config.c"
-    "button_latch_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "clock_monotonic_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "bezel_scale_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c"
+    "button_latch_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "clock_monotonic_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "bezel_scale_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c"
     "config_test|-I common|common/config.c"
     "config_split_test|-I common|common/config.c"
     "safe_write_test|-I common|common/config.c"
@@ -203,7 +209,7 @@ CTEST_ROWS=(
     "cpu_hold_test|-I common|common/cpu_hold.c"
     "soc_temp_test|-I.|control_panel/soc_temp.c"
     "round_save_test|-I common|common/round_save.c common/config.c"
-    "save_slots_test|-I common|common/save_slots.c common/game_pause.c common/round_save.c common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "save_slots_test|-I common|common/save_slots.c common/game_pause.c common/round_save.c common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "tetris_save_test|-I common|tetris/tetris_save.c common/round_save.c common/config.c"
     "snake_save_test|-I common|snake/snake_save.c common/round_save.c common/config.c"
     "samegame_save_test|-I common|samegame/samegame_save.c common/round_save.c common/config.c"
@@ -212,9 +218,9 @@ CTEST_ROWS=(
     "coffee_run_save_test|-I common|coffee_run/coffee_run_save.c common/round_save.c common/config.c"
     "brick_breaker_save_test|-I common|brick_breaker/brick_breaker_save.c common/round_save.c common/config.c"
     "platformer_save_test|-I common|platformer/platformer_save.c common/round_save.c common/config.c"
-    "start_menu_test|-I common|common/start_menu.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "gameover_flow_test|-I common|common/start_menu.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "modal_dialog_input_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "start_menu_test|-I common|common/start_menu.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "gameover_flow_test|-I common|common/start_menu.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "modal_dialog_input_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "jf_visu_test|-I. -I jellyfin|jellyfin/jf_visu.c"
     "mon_ring_test|-I.|sysmon/mon_ring.c"
     "cad_keys_test|-I.|arca_cad/cad_keys.c"
@@ -228,17 +234,17 @@ CTEST_ROWS=(
     "theremin_dsp_test|-I theremin|"
     "usbfault_test|-I.|"
     "mon_graph_test|-I.|control_panel/mon_graph.c"
-    "evdev_resync_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
-    "fb_rotate_test|-O2 -I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c"
-    "framebuffer_surround_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
-    "framebuffer_present_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
-    "framebuffer_bpp_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
-    "font_pixel_diff_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "evdev_resync_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
+    "fb_rotate_test|-O2 -I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c"
+    "framebuffer_surround_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "framebuffer_present_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "framebuffer_bpp_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "font_pixel_diff_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "font_test|-I common|common/font.c"
     "utf8_test|-I common|"
-    "gamepad_announce_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
-    "gamepad_latch_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
-    "gamepad_hotplug_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lm -lpthread"
+    "gamepad_announce_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
+    "gamepad_latch_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
+    "gamepad_hotplug_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lm -lpthread"
     "hidden_apps_test|-I common|"
     "grid_menu_test|-I common|"
     "grid_view_test|-I common|"
@@ -257,20 +263,20 @@ CTEST_ROWS=(
     "profile_access_test|-I common|"
     "cp_list_nav_test|-I control_panel -I common|"
     "cp_pane_test|-I control_panel -I common|"
-    "cp_subview_back_test|-I. -I common -I control_panel|common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "cp_subview_back_test|-I. -I common -I control_panel|common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "players_pick_test|-I control_panel -I common|common/input_slots.c"
-    "gamepad_text_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
-    "gamepad_rescan_hold_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
-    "gamepad_slots_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
+    "gamepad_text_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
+    "gamepad_rescan_hold_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
+    "gamepad_slots_test|-I common|common/gamepad.c common/input_nodes.c common/input_slots.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread"
     "jv_media_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_tracks.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c common/config.c common/json.c|-lm"
-    "gamepad_media_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
-    "gamepad_wake_test|-I common -Wl,--allow-multiple-definition|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
+    "gamepad_media_test|-I common|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
+    "gamepad_wake_test|-I common -Wl,--allow-multiple-definition|common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c|-lpthread -lpthread"
     "avrcp_player_test|-I common|common/avrcp_logic.c"
-    "gradient_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
-    "fb_alpha_rect_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
-    "eq_panel_test|-I common|common/eq_panel.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "eq_hslider_test|-I common|common/eq_panel.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "icons_test|-I common|common/icons.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "gradient_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "fb_alpha_rect_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
+    "eq_panel_test|-I common|common/eq_panel.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "eq_hslider_test|-I common|common/eq_panel.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "icons_test|-I common|common/icons.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c common/touch_input.c"
     "http_test|-I common -fsanitize=undefined|common/http.c|-lssl -lcrypto"
     "http_tls_test|-I common -fsanitize=undefined|common/http.c|-lssl -lcrypto"
     "http_fetch_test|-I common -fsanitize=undefined|common/http_fetch.c common/http.c|-lssl -lcrypto"
@@ -291,7 +297,7 @@ CTEST_ROWS=(
     "jf_queue_store_test|-I common -I jellyfin -I jf_shared|jellyfin/jf_queue_store.c jf_shared/jf_url.c common/config.c"
     "jf_login_test|-I common -I jellyfin -I jf_shared|jf_shared/jf_login.c jf_shared/jf_url.c common/config.c"
     "jf_tags_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jf_shared/jf_tags.c"
-    "jf_ui_layout_test|-I. -I common -I jellyfin -I jf_shared|jellyfin/jf_ui.c common/eq_panel.c jf_shared/jf_art.c jellyfin/jf_fmt_icon.c common/icons.c common/jf_img.c common/logger.c common/ui_focus.c jellyfin/jf_core.c jf_shared/jf_tags.c jf_shared/jf_url.c jellyfin/jf_url_music.c jf_shared/jf_model.c jf_shared/jf_login.c common/json.c common/http.c common/list_view.c common/top_pick.c common/ui_zone.c common/top_bar.c common/icon_grid.c common/ppm.c common/pointer.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lssl -lcrypto -lpthread"
+    "jf_ui_layout_test|-I. -I common -I jellyfin -I jf_shared|jellyfin/jf_ui.c common/eq_panel.c jf_shared/jf_art.c jellyfin/jf_fmt_icon.c common/icons.c common/jf_img.c common/logger.c common/ui_focus.c jellyfin/jf_core.c jf_shared/jf_tags.c jf_shared/jf_url.c jellyfin/jf_url_music.c jf_shared/jf_model.c jf_shared/jf_login.c common/json.c common/http.c common/list_view.c common/top_pick.c common/ui_zone.c common/top_bar.c common/icon_grid.c common/ppm.c common/pointer.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lssl -lcrypto -lpthread"
     "jf_model_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jf_shared/jf_model.c common/json.c"
     "jf_genre_test|-I common -I jellyfin -I jf_shared -fsanitize=undefined|jf_shared/jf_model.c common/json.c"
     "jf_url_test|-I common -I jellyfin -I jf_shared|jf_shared/jf_url.c jellyfin/jf_url_music.c"
@@ -317,27 +323,27 @@ CTEST_ROWS=(
     "jv_tracks_test|-I jfvideo -fsanitize=undefined,address|jfvideo/jv_tracks.c"
     "jv_model_test|-I jfvideo -I jf_shared -I common -fsanitize=undefined,address|jfvideo/jv_model.c jfvideo/jv_tracks.c jf_shared/jf_model.c common/json.c"
     "jv_core_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_core.c jfvideo/jv_model.c jfvideo/jv_tracks.c jfvideo/jv_url.c jfvideo/jv_settings.c jfvideo/jv_last.c jf_shared/jf_model.c jf_shared/jf_url.c jf_shared/jf_login.c common/config.c common/json.c|-lm"
-    "jv_ui_layout_test|-I. -I common -I jfvideo -I jf_shared|jfvideo/jv_ui_layout.c common/top_bar.c common/eq_panel.c common/icons.c common/jf_img.c common/logger.c common/ui_focus.c common/json.c common/http.c common/list_view.c common/top_pick.c common/ui_zone.c common/icon_grid.c common/ppm.c common/pointer.c common/status_line.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c control_panel/cpu_load.c|-lm -lssl -lcrypto -lpthread"
+    "jv_ui_layout_test|-I. -I common -I jfvideo -I jf_shared|jfvideo/jv_ui_layout.c common/top_bar.c common/eq_panel.c common/icons.c common/jf_img.c common/logger.c common/ui_focus.c common/json.c common/http.c common/list_view.c common/top_pick.c common/ui_zone.c common/icon_grid.c common/ppm.c common/pointer.c common/status_line.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c control_panel/cpu_load.c|-lm -lssl -lcrypto -lpthread"
     "jv_settings_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_settings.c jfvideo/jv_tracks.c jf_shared/jf_url.c common/config.c"
     "jv_last_test|-I common -I jf_shared -I jfvideo -fsanitize=undefined,address|jfvideo/jv_last.c jf_shared/jf_url.c common/config.c"
-    "icon_grid_focus_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "modal_dialog_layout_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "modal_dialog_outside_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "icon_grid_nav_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "icon_grid_drag_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "network_fmt_test|-I common -I control_panel|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "icon_grid_label_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "keyboard_symbols_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "keyboard_typed_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "keyboard_pin_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "keyboard_order_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "launcher_args_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
-    "launcher_requires_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
-    "launcher_folder_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
+    "icon_grid_focus_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "modal_dialog_layout_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "modal_dialog_outside_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "icon_grid_nav_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "icon_grid_drag_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "network_fmt_test|-I common -I control_panel|common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "icon_grid_label_test|-I common|common/icon_grid.c common/ppm.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "keyboard_symbols_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "keyboard_typed_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "keyboard_pin_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "keyboard_order_test|-I common|common/pointer.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "launcher_args_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
+    "launcher_requires_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
+    "launcher_folder_test|-I. -Dmain=app_launcher_main_unused|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/common.c common/highscore.c common/keyboard.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/config.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/ppm.c common/icon_grid.c common/logger.c common/product.c common/customization.c common/pointer.c common/start_menu.c common/status_line.c common/top_bar.c common/update_trial.c common/net_mark.c common/bt_mark.c common/audio_mark.c common/top_marks.c control_panel/cpu_load.c control_panel/wifi_ctl.c common/priv_client.c control_panel/wifi_logic.c common/cpu_hold.c common/profiles.c control_panel/profiles_logic.c common/pin_gate.c common/pin_hash.c arca_priv/sha512crypt.c common/priv_ui.c common/idle_lock.c|-lpthread -lpthread"
     "logger_tz_test|-I common|common/logger.c"
-    "list_view_test|-I common|common/list_view.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "tile_grid_test|-I common|common/list_view.c common/tile_grid.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "top_pick_test|-I common|common/top_pick.c common/icons.c common/list_view.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "list_view_test|-I common|common/list_view.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "tile_grid_test|-I common|common/list_view.c common/tile_grid.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "top_pick_test|-I common|common/top_pick.c common/icons.c common/list_view.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
     "status_line_test|-I.|common/status_line.c control_panel/cpu_load.c"
     "arca_rescue_test|-I arca_rescue -I arca_priv|arca_rescue/rescue_core.c arca_priv/sha512crypt.c"
     "arca_priv_test|-I arca_priv -I common -DARCA_PRIV_TESTING|arca_priv/arca_priv_verbs.c arca_priv/sha512crypt.c control_panel/sys_settings.c common/priv_client.c"
@@ -347,34 +353,36 @@ CTEST_ROWS=(
     "update_keep_test|-I.|common/update_trial.c"
     "board_test|-I common|common/board.c"
     "fb_native_test|-I common|common/fb_native.c common/board.c"
+    "kms_probe_test|-I common|common/kms_probe.c"
     "retro_scale_test|-I retro|retro/retro_scale.c"
     "retro_dir_test|-I retro|retro/retro_dir.c"
     "retro_unzip_test|-I retro|retro/retro_unzip.c"
     "retro_unpack_hint_test|-I retro_picker|retro_picker/unpack_hint.c"
     "retro_lists_test|-I retro_picker|retro_picker/retro_lists.c"
-    "retro_picker_scan_test|-I. -I common -I retro_picker -Dmain=retro_picker_main_unused|retro_picker/retro_lists.c retro_picker/unpack_hint.c common/list_view.c common/ui_focus.c common/top_bar.c common/top_pick.c common/icon_grid.c common/ppm.c common/icons.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/logger.c common/product.c common/gpu_cap.c|-lm -lpthread"
-    "retro_requires_test|-I. -I common -I retro_picker -Dmain=retro_picker_main_unused|retro_picker/retro_lists.c retro_picker/unpack_hint.c common/list_view.c common/ui_focus.c common/top_bar.c common/top_pick.c common/icon_grid.c common/ppm.c common/icons.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/logger.c common/product.c|-lm -lpthread"
+    "retro_picker_scan_test|-I. -I common -I retro_picker -Dmain=retro_picker_main_unused|retro_picker/retro_lists.c retro_picker/unpack_hint.c common/list_view.c common/ui_focus.c common/top_bar.c common/top_pick.c common/icon_grid.c common/ppm.c common/icons.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/logger.c common/product.c common/gpu_cap.c|-lm -lpthread"
+    "retro_requires_test|-I. -I common -I retro_picker -Dmain=retro_picker_main_unused|retro_picker/retro_lists.c retro_picker/unpack_hint.c common/list_view.c common/ui_focus.c common/top_bar.c common/top_pick.c common/icon_grid.c common/ppm.c common/icons.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c common/logger.c common/product.c|-lm -lpthread"
     "hardware_board_test|-I common|common/hardware.c common/board.c common/config.c"
-    "audio_pcm_test|-I common|common/audio_out.c common/board.c common/config.c common/audio_eq.c common/audio_enh.c common/audio_gen.c"
-    "touch_optional_test|-I. -I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/font.c common/hardware.c common/config.c common/status_line.c control_panel/cpu_load.c"
-    "top_bar_test|-I. -I common|common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "audio_mark_test|-I. -I common|common/audio_mark.c common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "ui_native_scale_test|-I. -I common|common/top_bar.c common/list_view.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lm -lpthread"
-    "pointer_test|-I common|common/pointer.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c"
+    "audio_pcm_test|-I common|common/audio_out.c common/kms_probe.c common/board.c common/config.c common/audio_eq.c common/audio_enh.c common/audio_gen.c"
+    "touch_optional_test|-I. -I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/font.c common/hardware.c common/config.c common/status_line.c control_panel/cpu_load.c"
+    "top_bar_test|-I. -I common|common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "audio_mark_test|-I. -I common|common/audio_mark.c common/top_bar.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "ui_native_scale_test|-I. -I common|common/top_bar.c common/list_view.c common/icon_grid.c common/ppm.c common/status_line.c control_panel/cpu_load.c common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lm -lpthread"
+    "pointer_test|-I common|common/pointer.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c"
     "ppm_test|-I common|common/ppm.c"
     "product_test|-I common|common/product.c"
     "customization_test|-I common|common/customization.c common/product.c"
-    "text_truncate_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
-    "touch_calib_test|-I common|common/touch_calib.c common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/font.c common/hardware.c common/config.c"
-    "remote_tap_test|-I common|common/remote_tap.c common/touch_calib.c common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/font.c common/hardware.c common/config.c"
-    "touch_map_test|-I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/font.c common/hardware.c common/config.c"
-    "touch_multi_test|-I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/font.c common/hardware.c common/config.c"
+    "text_truncate_test|-I common|common/common.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/touch_input.c common/hardware.c common/config.c common/highscore.c common/keyboard.c common/pointer.c common/audio.c common/audio_gen.c common/audio_out.c common/audio_eq.c common/audio_enh.c common/audio_wav.c common/start_menu.c common/gamepad.c common/input_slots.c common/input_scan.c common/input_nodes.c|-lpthread -lpthread"
+    "touch_calib_test|-I common|common/touch_calib.c common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/font.c common/hardware.c common/config.c"
+    "remote_tap_test|-I common|common/remote_tap.c common/touch_calib.c common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/font.c common/hardware.c common/config.c"
+    "touch_map_test|-I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/font.c common/hardware.c common/config.c"
+    "touch_multi_test|-I common|common/touch_input.c common/board.c common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/font.c common/hardware.c common/config.c"
     "ui_focus_test|-I common|common/ui_focus.c"
     "ui_flow_test|-I common|common/ui_flow.c"
-    "ui_scale_test|-I common|common/framebuffer.c common/fb_native.c common/board.c common/font.c common/hardware.c common/config.c"
+    "ui_scale_test|-I common|common/framebuffer.c common/fb_native.c common/fb_drm.c common/kms_probe.c common/board.c common/font.c common/hardware.c common/config.c"
     "ui_zone_test|-I common|common/ui_zone.c common/ui_focus.c"
     "cp_page_name_test|-I.|control_panel/cp_page_name.c"
     "cp_caps_test|-I.|"
+    "display_modes_test|-I.|common/kms_probe.c"
     "sys_settings_test|-I.|control_panel/sys_settings.c"
     "cp_exec_test|-I.|control_panel/cp_exec.c"
     "backup_parse_test|-I.|control_panel/backup_parse.c"
@@ -408,21 +416,31 @@ CTEST_NOT_HOST=(
     "ch_test"           # device only
 )
 
+# Rows that run with nothing else beside them (see JOBS in the header): fixed
+# sleeps in the four suites, a poll-latency bound in http_test and timer
+# windows in wifi_ctl_test.
+ALONE_ROWS=(
+    "bt_watch_test.sh" "arca_winlab_test.sh" "arca_app_test.sh" "arca_respawn_user_test.sh"
+    "http_test" "wifi_ctl_test"
+)
+
 SCOPE="all"
 ONLY=""
 SUITE_DIR="${ARCA_SUITE_DIR:-$REPO_ROOT/tests}"
 CTEST_DIR="${ARCA_CTEST_DIR:-$REPO_ROOT/native_apps/tests}"
 SC_BASELINE="${ARCA_SC_BASELINE:-$REPO_ROOT/tests/shellcheck-baseline.txt}"
 LOGDIR=""
+JOBS="$(nproc 2>/dev/null || echo 1)"
 
 usage() {
-    sed -n '2,60p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^# ---/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 0
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --scope=*)   SCOPE="${1#*=}" ;;
+        --jobs=*)    JOBS="${1#*=}" ;;
         --only=*)    ONLY="${1#*=}" ;;
         --list)      ONLY="list" ;;
         --self-test) ONLY="selftest" ;;
@@ -435,6 +453,9 @@ done
 case "$SCOPE" in
     all|deploy|docs) : ;;
     *) printf 'run-all.sh: --scope must be all, deploy or docs\n' >&2; exit 2 ;;
+esac
+case "$JOBS" in
+    ''|*[!0-9]*|0*) printf 'run-all.sh: --jobs must be a positive integer\n' >&2; exit 2 ;;
 esac
 
 in_scope() { [ "$SCOPE" = "all" ] || [ "$1" = "$SCOPE" ]; }
@@ -495,6 +516,9 @@ if [ "$ONLY" = "selftest" ]; then
     printf '#!/bin/bash\necho ok\n' > "$T/failing/doc_check.sh"
     control "3 a suite that exits 1 fails the gate" 1 \
         env ARCA_SUITE_DIR="$T/failing" bash "$ME" --only=suites --scope=deploy
+    control "12 …and fails it at --jobs=1 too" 1 \
+        env ARCA_SUITE_DIR="$T/failing" bash "$ME" --only=suites --scope=deploy --jobs=1
+    control "13 --jobs=0 is refused, not run" 2 bash "$ME" --jobs=0 --list
 
     cp -a "$T/failing" "$T/harness"
     printf '#!/bin/bash\necho "HARNESS ERROR"\nexit 2\n' > "$T/harness/arca_identify_test.sh"
@@ -644,7 +668,67 @@ trap 'rm -rf "$LOGDIR"' EXIT
 
 harness() { harness_n=$((harness_n+1)); HARNESS_LIST+=("$1"); bad "HARNESS ERROR: $1"; }
 
+# ── the job pool ───────────────────────────────────────────────────────────
+# A job writes its log, then "<fields>" to <name>.res by rename, so a .res on
+# disk is always complete.  The parent grades the rows in table order as their
+# .res files appear (flush_rows), which keeps every counter in this shell.
+is_alone() { case " ${ALONE_ROWS[*]} " in *" $1 "*) return 0 ;; esac; return 1; }
+pool_wait_slot() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
+res_write() { printf '%s\n' "$2" > "$LOGDIR/$1.res.tmp" && mv "$LOGDIR/$1.res.tmp" "$LOGDIR/$1.res"; }
+flush_rows() { # suite|ctest: grades every leading row of row_names whose job has finished
+    while [ "$row_next" -lt "${#row_names[@]}" ] && [ -f "$LOGDIR/${row_names[$row_next]}.res" ]; do
+        case "$1" in
+            suite) suite_report "${row_names[$row_next]}" ;;
+            ctest) ctest_report "${row_names[$row_next]}" ;;
+        esac
+        row_next=$((row_next+1))
+    done
+}
+row_names=(); row_next=0
+
 # ── PHASE 1: the shell suites ──────────────────────────────────────────────
+suite_job() { # name path
+    local t0 rc=0
+    t0=$(date +%s)
+    # stdin from /dev/null: arca_provision_test's ssh stub runs `cat` on fd 0
+    # on purpose, and under a caller whose stdin never reaches EOF (a tool
+    # or background shell) it blocked until the 420 s cap -- measured.
+    timeout 420 bash "$2" </dev/null >"$LOGDIR/$1.log" 2>&1 || rc=$?
+    res_write "$1" "$rc $(( $(date +%s) - t0 ))"
+}
+
+suite_report() { # name
+    local name="$1" rc secs log="$LOGDIR/$1.log" plain="$LOGDIR/$1.plain" verdict
+    read -r rc secs < "$LOGDIR/$name.res"
+    # ⚠️ Match on a DECOLOURISED copy, never on the raw log. The suites
+    # colour their own words, so commission_offline_test.sh emits
+    # ESC[1;33mskip ESC[0m — the character before "skip" is `m`, so a
+    # pattern like (^|[^a-z])skip cannot match it. Measured 2026-09-08:
+    # that is exactly how this gate first reported a skipped suite as a
+    # PASS, while a self-test control using a plain-text fixture said the
+    # detection worked. A fixture cleaner than reality proves nothing.
+    sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\000' > "$plain"
+    verdict="$(grep -aoE '[0-9]+ passed, [0-9]+ failed' "$plain" | tail -1)"
+    case "$rc" in
+    0)  # exit 0 with a skip banner is NOT a pass — see the header.
+        if [ -z "$verdict" ] && grep -qiE '(^|[^[:alnum:]])skip' "$plain"; then
+            skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
+            skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$secs" \
+                "$(grep -iE '(^|[^[:alnum:]])skip' "$plain" | head -1 | cut -c1-64)")"
+        else
+            pass_n=$((pass_n+1))
+            ok "$(printf '%-32s %4ss  %s' "$name" "$secs" "$verdict")"
+        fi ;;
+    2)  harness "$name exited 2 — it could not judge; see its own output"
+        sed -n '$p' "$log" | tr -d '\000' | sed 's/^/    /' ;;
+    124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+        bad "$(printf '%-32s %4ss  TIMED OUT at 420 s — a hang is a result' "$name" "$secs")" ;;
+    *)  fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+        bad "$(printf '%-32s %4ss  exit %s  %s' "$name" "$secs" "$rc" "$verdict")"
+        grep -aE '(FAIL|✗)' "$log" | tr -d '\000' | head -6 | sed 's/^/    /' ;;
+    esac
+}
+
 phase_suites() {
     head2 "PHASE 1  shell suites  (scope: $SCOPE)"
 
@@ -663,7 +747,8 @@ phase_suites() {
         esac
     done
 
-    local row name scope path rc t0 t1 log plain verdict
+    local row name scope path alone=()
+    row_names=(); row_next=0
     for row in "${SUITE_ROWS[@]}"; do
         name="${row%%|*}"; scope="${row#*|}"
         in_scope "$scope" || continue
@@ -672,42 +757,20 @@ phase_suites() {
             harness "$name is in the table but not on disk at $path"
             continue
         fi
-        log="$LOGDIR/$name.log"
-        t0=$(date +%s)
-        rc=0
-        # stdin from /dev/null: arca_provision_test's ssh stub runs `cat` on fd 0
-        # on purpose, and under a caller whose stdin never reaches EOF (a tool
-        # or background shell) it blocked until the 420 s cap -- measured.
-        timeout 420 bash "$path" </dev/null >"$log" 2>&1 || rc=$?
-        t1=$(date +%s)
-        # ⚠️ Match on a DECOLOURISED copy, never on the raw log. The suites
-        # colour their own words, so commission_offline_test.sh emits
-        # ESC[1;33mskip ESC[0m — the character before "skip" is `m`, so a
-        # pattern like (^|[^a-z])skip cannot match it. Measured 2026-09-08:
-        # that is exactly how this gate first reported a skipped suite as a
-        # PASS, while a self-test control using a plain-text fixture said the
-        # detection worked. A fixture cleaner than reality proves nothing.
-        plain="$LOGDIR/$name.plain"
-        sed 's/\x1b\[[0-9;]*m//g' "$log" | tr -d '\000' > "$plain"
-        verdict="$(grep -aoE '[0-9]+ passed, [0-9]+ failed' "$plain" | tail -1)"
-        case "$rc" in
-        0)  # exit 0 with a skip banner is NOT a pass — see the header.
-            if [ -z "$verdict" ] && grep -qiE '(^|[^[:alnum:]])skip' "$plain"; then
-                skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
-                skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$((t1-t0))" \
-                    "$(grep -iE '(^|[^[:alnum:]])skip' "$plain" | head -1 | cut -c1-64)")"
-            else
-                pass_n=$((pass_n+1))
-                ok "$(printf '%-32s %4ss  %s' "$name" "$((t1-t0))" "$verdict")"
-            fi ;;
-        2)  harness "$name exited 2 — it could not judge; see its own output"
-            sed -n '$p' "$log" | tr -d '\000' | sed 's/^/    /' ;;
-        124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-            bad "$(printf '%-32s %4ss  TIMED OUT at 420 s — a hang is a result' "$name" "$((t1-t0))")" ;;
-        *)  fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-            bad "$(printf '%-32s %4ss  exit %s  %s' "$name" "$((t1-t0))" "$rc" "$verdict")"
-            grep -aE '(FAIL|✗)' "$log" | tr -d '\000' | head -6 | sed 's/^/    /' ;;
-        esac
+        row_names+=("$name")
+        if is_alone "$name"; then
+            alone+=("$name|$path")
+            continue
+        fi
+        pool_wait_slot
+        suite_job "$name" "$path" &
+        flush_rows suite
+    done
+    wait
+    flush_rows suite
+    for row in "${alone[@]}"; do
+        suite_job "${row%%|*}" "${row#*|}"
+        flush_rows suite
     done
 }
 
@@ -742,75 +805,100 @@ phase_ctests() {
     local na
     na="$(dirname "$CTEST_DIR")"
     mkdir -p "$na/build"
-    local row name cflags srcs libs rc t0 t1 log
+    # ASLR off: this WSL's gcc 9.4 ASAN runtime segfaults before main in about 1 run in 4
+    # (vm.mmap_rnd_bits=32), and its DEADLYSIGNAL handler then spins until the timeout, which
+    # reads as a hung test.  Measured 2026-10-21 on an empty main(): 31 of 140 runs; 0 of 40
+    # under setarch -R.  Nothing under test depends on address randomisation.
+    local norand=()
+    command -v setarch >/dev/null 2>&1 && setarch "$(uname -m)" -R true 2>/dev/null \
+        && norand=(setarch "$(uname -m)" -R)
+    local row name alone=()
+    row_names=(); row_next=0
     for row in "${CTEST_ROWS[@]}"; do
         name="${row%%|*}"
-        cflags="$(printf '%s' "$row" | cut -d'|' -f2)"
-        srcs="$(printf '%s' "$row" | cut -d'|' -f3)"
-        libs="$(printf '%s' "$row" | cut -d'|' -f4)"
-        log="$LOGDIR/$name.log"
-        t0=$(date +%s); rc=0
-        # shellcheck disable=SC2086  # cflags and srcs are word lists by design
-        ( cd "$na" && gcc -Wall -Wextra -Wno-unused-parameter $cflags \
-              -o "build/$name" "tests/$name.c" $srcs $libs -lm ) >"$log" 2>&1 || rc=$?
-        if [ "$rc" -ne 0 ]; then
-            t1=$(date +%s); fail_n=$((fail_n+1)); FAILED_LIST+=("$name (build)")
-            bad "$(printf '%-32s %4ss  BUILD FAILED' "$name" "$((t1-t0))")"
-            grep -E 'error:|fatal error' "$log" | head -4 | sed 's/^/    /'
+        row_names+=("$name")
+        if is_alone "$name"; then
+            alone+=("$row")
             continue
         fi
-        rc=0
-        run="$LOGDIR/$name.run"
-        # ASLR off: this WSL's gcc 9.4 ASAN runtime segfaults before main in about 1 run in 4
-        # (vm.mmap_rnd_bits=32), and its DEADLYSIGNAL handler then spins until the timeout, which
-        # reads as a hung test.  Measured 2026-10-21 on an empty main(): 31 of 140 runs; 0 of 40
-        # under setarch -R.  Nothing under test depends on address randomisation.
-        norand=()
-        command -v setarch >/dev/null 2>&1 && setarch "$(uname -m)" -R true 2>/dev/null \
-            && norand=(setarch "$(uname -m)" -R)
-        ( cd "$na" && timeout 180 "${norand[@]}" "./build/$name" ) >"$run" 2>&1 || rc=$?
-        cat "$run" >>"$log"
-        t1=$(date +%s)
-        # A SKIP IS NOT A PASS here either.  Phase 1 has had this since a
-        # skipping suite was counted green; phase 2 did not, and exit 0 was an
-        # unconditional pass — so a C regression that cannot reach its subject
-        # (gamepad_announce_test needs /dev/uinput, which is root-only on this
-        # host) would have been reported as having tested it.  Two details that
-        # are easy to get wrong: decolourise first, because the tests colour
-        # their own words and the byte before "skip" is then `m`, which a
-        # pattern anchored on a non-alphanumeric cannot match; and read the RUN
-        # output only, not $log, which also holds the compiler's — a warning
-        # quoting a source comment must not be able to mark a test skipped.
-        # ⚠️ The pattern is ANCHORED, and that is the whole design: a phase-2
-        # test signals a skip by printing `skip` as the FIRST token on a line,
-        # the way its banner does.  Matching the word anywhere reported three
-        # PASSING tests as skipped — they name cases "a middle gap is skipped",
-        # "the RIFF pad byte is skipped", "comments and blanks are skipped" —
-        # which understates coverage exactly as badly as absorbing a real skip
-        # overstates it.  Nor can a verdict line be used as the guard the way
-        # phase 1 does: these tests print four different shapes
-        # (`PASSED (0 failures)`, `PASSED 24 check(s), 0 failure(s)`,
-        # `63 checks, 0 failures`) and none is the `N passed, M failed` phase 1
-        # greps for, so that test is vacuously true here.
-        plain="$LOGDIR/$name.plain"
-        sed 's/\x1b\[[0-9;]*m//g' "$run" | tr -d '\000' > "$plain"
-        case "$rc" in
-        0)   if grep -qiE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain"; then
-                 skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
-                 skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$((t1-t0))" \
-                     "$(grep -iE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain" | head -1 | cut -c1-64)")"
-             else
-                 pass_n=$((pass_n+1)); ok "$(printf '%-32s %4ss' "$name" "$((t1-t0))")"
-             fi ;;
-        2)   harness "$name exited 2 — it could not judge; see its own output"
-             grep -aE '(Refusing|refuse|could not|NOTHING)' "$plain" | head -3 | sed 's/^/    /' ;;
-        124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-             bad "$(printf '%-32s %4ss  TIMED OUT at 180 s — a hang is a result' "$name" "$((t1-t0))")" ;;
-        *)   fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
-             bad "$(printf '%-32s %4ss  exit %s' "$name" "$((t1-t0))" "$rc")"
-             grep -aE '(FAIL|✗)' "$log" | head -6 | sed 's/^/    /' ;;
-        esac
+        pool_wait_slot
+        ctest_job "$row" &
+        flush_rows ctest
     done
+    wait
+    flush_rows ctest
+    for row in "${alone[@]}"; do
+        ctest_job "$row"
+        flush_rows ctest
+    done
+}
+
+ctest_job() { # table row; reads na and norand from phase_ctests
+    local name cflags srcs libs log t0 rc=0 stage=build
+    name="${1%%|*}"
+    cflags="$(printf '%s' "$1" | cut -d'|' -f2)"
+    srcs="$(printf '%s' "$1" | cut -d'|' -f3)"
+    libs="$(printf '%s' "$1" | cut -d'|' -f4)"
+    log="$LOGDIR/$name.log"
+    t0=$(date +%s)
+    # shellcheck disable=SC2086  # cflags and srcs are word lists by design
+    ( cd "$na" && gcc -Wall -Wextra -Wno-unused-parameter $cflags \
+          -o "build/$name" "tests/$name.c" $srcs $libs -lm ) >"$log" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        stage=run
+        ( cd "$na" && timeout 180 "${norand[@]}" "./build/$name" ) </dev/null >"$LOGDIR/$name.run" 2>&1 || rc=$?
+        cat "$LOGDIR/$name.run" >>"$log"
+    fi
+    res_write "$name" "$stage $rc $(( $(date +%s) - t0 ))"
+}
+
+ctest_report() { # name
+    local name="$1" stage rc secs log="$LOGDIR/$1.log" plain="$LOGDIR/$1.plain"
+    read -r stage rc secs < "$LOGDIR/$name.res"
+    if [ "$stage" = build ]; then
+        fail_n=$((fail_n+1)); FAILED_LIST+=("$name (build)")
+        bad "$(printf '%-32s %4ss  BUILD FAILED' "$name" "$secs")"
+        grep -E 'error:|fatal error' "$log" | head -4 | sed 's/^/    /'
+        return
+    fi
+    # A SKIP IS NOT A PASS here either.  Phase 1 has had this since a
+    # skipping suite was counted green; phase 2 did not, and exit 0 was an
+    # unconditional pass — so a C regression that cannot reach its subject
+    # (gamepad_announce_test needs /dev/uinput, which is root-only on this
+    # host) would have been reported as having tested it.  Two details that
+    # are easy to get wrong: decolourise first, because the tests colour
+    # their own words and the byte before "skip" is then `m`, which a
+    # pattern anchored on a non-alphanumeric cannot match; and read the RUN
+    # output only, not $log, which also holds the compiler's — a warning
+    # quoting a source comment must not be able to mark a test skipped.
+    # ⚠️ The pattern is ANCHORED, and that is the whole design: a phase-2
+    # test signals a skip by printing `skip` as the FIRST token on a line,
+    # the way its banner does.  Matching the word anywhere reported three
+    # PASSING tests as skipped — they name cases "a middle gap is skipped",
+    # "the RIFF pad byte is skipped", "comments and blanks are skipped" —
+    # which understates coverage exactly as badly as absorbing a real skip
+    # overstates it.  Nor can a verdict line be used as the guard the way
+    # phase 1 does: these tests print four different shapes
+    # (`PASSED (0 failures)`, `PASSED 24 check(s), 0 failure(s)`,
+    # `63 checks, 0 failures`) and none is the `N passed, M failed` phase 1
+    # greps for, so that test is vacuously true here.
+    sed 's/\x1b\[[0-9;]*m//g' "$LOGDIR/$name.run" | tr -d '\000' > "$plain"
+    case "$rc" in
+    0)   if grep -qiE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain"; then
+             skip_n=$((skip_n+1)); SKIPPED_LIST+=("$name")
+             skipmsg "$(printf '%-32s %4ss  SKIPPED — %s' "$name" "$secs" \
+                 "$(grep -iE '^[[:space:]]*skip([^[:alnum:]]|$)' "$plain" | head -1 | cut -c1-64)")"
+         else
+             pass_n=$((pass_n+1)); ok "$(printf '%-32s %4ss' "$name" "$secs")"
+         fi ;;
+    2)   harness "$name exited 2 — it could not judge; see its own output"
+         grep -aE '(Refusing|refuse|could not|NOTHING)' "$plain" | head -3 | sed 's/^/    /' ;;
+    124) fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+         bad "$(printf '%-32s %4ss  TIMED OUT at 180 s — a hang is a result' "$name" "$secs")" ;;
+    *)   fail_n=$((fail_n+1)); FAILED_LIST+=("$name")
+         bad "$(printf '%-32s %4ss  exit %s' "$name" "$secs" "$rc")"
+         grep -aE '(FAIL|✗)' "$log" | head -6 | sed 's/^/    /' ;;
+    esac
 }
 
 # ── PHASE 2b: ARM apps with no host regression, syntax-checked ─────────────
@@ -838,7 +926,18 @@ phase_apps() {
     t0=$(date +%s)
     for s in $srcs; do
         [ -f "$na/$s" ] || { harness "$s is named by the build script and absent on disk"; return; }
-        ( cd "$na" && gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter -I. "$s" ) >>"$log" 2>&1 || rc=1
+    done
+    local i=0 j
+    for s in $srcs; do
+        i=$((i+1))
+        pool_wait_slot
+        { ( cd "$na" && gcc -fsyntax-only -Wall -Wextra -Wno-unused-parameter -I. "$s" ) \
+              >"$LOGDIR/cp.$i.log" 2>&1 || : > "$LOGDIR/cp.$i.fail"; } &
+    done
+    wait
+    for ((j = 1; j <= i; j++)); do
+        cat "$LOGDIR/cp.$j.log" >>"$log"
+        [ -f "$LOGDIR/cp.$j.fail" ] && rc=1
     done
     t1=$(date +%s)
     local n_src nw
@@ -872,6 +971,21 @@ phase_apps() {
 #     backlog stays visible as open work instead of being suppressed with
 #     disable= directives in shipped source, which is also how this gate
 #     avoids adding SC1124 risk of its own.
+#
+# sc_run runs shellcheck in batches of 8 files, $JOBS batches at a time, with
+# -x, because a batch does not hold every file a script sources: without -x a
+# source outside the batch is an extra SC1091.  Measured on the tracked
+# scripts with 0.7.0: the same (file, line, code) findings as one plain
+# run, only some SC1091 texts worded differently, and every consumer below
+# counts or sorts them.
+sc_run() { # newline file list, output file
+    rm -f "$2".[0-9]*
+    # shellcheck disable=SC2016  # the inner sh expands $0, $$ and $@
+    printf '%s\n' "$1" | ( cd "$REPO_ROOT" && xargs -d '\n' -P "$JOBS" -n 8 \
+        sh -c 'shellcheck -x -f gcc "$@" > "$0.$$" 2>&1' "$2" )
+    cat "$2".[0-9]* > "$2" 2>/dev/null
+}
+
 phase_shellcheck() {
     head2 "PHASE 3  shellcheck"
 
@@ -891,8 +1005,7 @@ phase_shellcheck() {
     note "$(printf '%s scripts, baseline %s rows' "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" "$(grep -c '^[^#[:space:]]' "$SC_BASELINE" | tr -d ' ')")"
 
     local raw="$LOGDIR/sc.txt"
-    # shellcheck disable=SC2086  # $files is a newline list of paths, no spaces
-    ( cd "$REPO_ROOT" && shellcheck -f gcc $files ) >"$raw" 2>&1
+    sc_run "$files" "$raw"
 
     # TIER 1
     local t1_err t1_11
@@ -957,8 +1070,7 @@ phase_baseline() {
     local raw="$LOGDIR/sc.txt" files
     files="$(cd "$REPO_ROOT" && git ls-files -- '*.sh')"
     [ -n "$files" ] || { harness "git ls-files returned no scripts"; return; }
-    # shellcheck disable=SC2086
-    ( cd "$REPO_ROOT" && shellcheck -f gcc $files ) >"$raw" 2>&1
+    sc_run "$files" "$raw"
     sed -E 's/^([^:]+):[0-9]+:[0-9]+: [a-z]+: .*\[(SC[0-9]+)\]$/\1 \2/' "$raw" \
         | grep -E '^[^ ]+ SC[0-9]+$' | sort | uniq -c \
         | awk '{print $2" "$3" "$1}' | sort > "$SC_BASELINE.rows"

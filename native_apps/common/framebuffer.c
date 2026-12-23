@@ -2,6 +2,7 @@
 #include "hardware.h"
 #include "board.h"
 #include "fb_native.h"
+#include "fb_drm.h"
 #include "font.h"
 #include "utf8.h"
 #include <stdio.h>
@@ -382,6 +383,20 @@ static int fb_apply_viewport(Framebuffer *fb, int surf_w, int surf_h) {
     return 0;
 }
 
+// Shrink the drawing surface to the visible rectangle. Bad margins fall
+// back to no bezel rather than leaving the app with an unusable screen.
+static void fb_viewport_or_none(Framebuffer *fb, int panel_w, int panel_h) {
+    if (fb_apply_viewport(fb, panel_w, panel_h) < 0) {
+        fprintf(stderr, "Bezel margins T=%d B=%d L=%d R=%d unusable on a %dx%d panel"
+                        " — ignoring them\n",
+                screen_bezel_top, screen_bezel_bottom,
+                screen_bezel_left, screen_bezel_right, panel_w, panel_h);
+        screen_bezel_top = screen_bezel_bottom = 0;
+        screen_bezel_left = screen_bezel_right = 0;
+        fb_apply_viewport(fb, panel_w, panel_h);
+    }
+}
+
 // Paint the whole panel black, so the bezel bands are clean and nothing from a
 // previously running app survives outside the logical surface.
 static void fb_black_panel(Framebuffer *fb) {
@@ -487,7 +502,75 @@ static void fb_convert_rows(const uint8_t *src, size_t sstride, int sbpp,
     }
 }
 
+// rpi4 under vc4 KMS (fb_drm.h): the surface is a dumb buffer on a plane at the
+// app's own size and depth, and the HVS scales it to the display mode. /dev/fb0 is
+// then the kernel's fbdev emulation, which nothing here touches.
+static int  fb_kms_bpp = 32;    // the depth of the next fb_init, set by fb_set_bpp
+static bool fb_kms_rot_noted;
+
+static bool fb_kms_mode(void) {
+    return board_profile() == BOARD_RPI4 && fb_drm_available();
+}
+
+static bool fb_kms_blank(void *arg, bool dark) {
+    return fb_drm_blank(dark) == 0;
+}
+
+// A w x h surface at bpp on the plane, published like fb_surface_setup does. On
+// failure the fb is unchanged and its previous buffer stays on screen.
+static int fb_kms_surface(Framebuffer *fb, int w, int h, int bpp) {
+    uint32_t *back = (uint32_t *)malloc((size_t)w * (size_t)h * (size_t)(bpp / 8));
+    if (back == NULL) {
+        LIB_LOG(LOG_LEVEL_ERROR, "Framebuffer: no memory for a %dx%d back buffer", w, h);
+        return -1;
+    }
+    void *map;
+    uint32_t pitch;
+    size_t len;
+    if (fb_drm_show(w, h, bpp, &map, &pitch, &len) < 0) {
+        free(back);
+        return -1;
+    }
+    if (!fb_kms_rot_noted && rotation_from_degrees(config_rotation_stored()) != ROT_0) {
+        LIB_LOG(LOG_LEVEL_WARN, "Framebuffer: the KMS display does not rotate, drawing at 0");
+        fb_kms_rot_noted = true;
+    }
+    fb->rotation = ROT_0;
+    fb->sw_rotate = false;
+    fb->portrait_mode = false;
+    screen_rotation = ROT_0;
+    fb->phys_width = (uint32_t)w;
+    fb->phys_height = (uint32_t)h;
+    fb->native_mode = w != FB_BOOT_W || h != FB_BOOT_H;
+    fb_ui_native = fb->native_mode;
+    fb_viewport_or_none(fb, w, h);
+
+    fb->bytes_per_pixel = (uint32_t)(bpp / 8);
+    fb->line_length = pitch;
+    fb->screen_size = (size_t)pitch * (size_t)h;
+    fb->buffer = (uint32_t *)map;
+    free(fb->back_buffer);
+    fb->back_buffer = back;
+    fb->back_buffer_size = (size_t)fb->width * fb->height * fb->bytes_per_pixel;
+    fb->double_buffering = true;
+    fb->draw_offset_x = 0;
+    fb->draw_offset_y = 0;
+    fb_black_surround(fb);
+    fb_kms_bpp = bpp;
+
+    LIB_LOG(fb_note, "Framebuffer initialized: %dx%d logical at (%d,%d) on a %dx%d surface, %d bpp, KMS %s",
+           fb->width, fb->height, fb->view_x, fb->view_y, w, h, bpp, fb_drm_desc());
+    return 0;
+}
+
 int fb_set_bpp(const char *device, int bpp) {
+    if (fb_kms_mode()) {
+        if (bpp != 16 && bpp != 32) {
+            return -1;
+        }
+        fb_kms_bpp = bpp;
+        return 0;
+    }
     int fd = open(device, O_RDWR);
     if (fd < 0) return -1;
 
@@ -658,17 +741,7 @@ static int fb_surface_setup(Framebuffer *fb, const struct fb_var_screeninfo *vin
                screen_bezel_left, screen_bezel_right);
     }
 
-    // Shrink the drawing surface to the visible rectangle. Bad margins fall
-    // back to no bezel rather than leaving the app with an unusable screen.
-    if (fb_apply_viewport(fb, panel_w, panel_h) < 0) {
-        fprintf(stderr, "Bezel margins T=%d B=%d L=%d R=%d unusable on a %dx%d panel"
-                        " — ignoring them\n",
-                screen_bezel_top, screen_bezel_bottom,
-                screen_bezel_left, screen_bezel_right, panel_w, panel_h);
-        screen_bezel_top = screen_bezel_bottom = 0;
-        screen_bezel_left = screen_bezel_right = 0;
-        fb_apply_viewport(fb, panel_w, panel_h);
-    }
+    fb_viewport_or_none(fb, panel_w, panel_h);
 
     fb->bytes_per_pixel = vinfo.bits_per_pixel / 8;
 
@@ -740,6 +813,34 @@ static void fb_wake_repaint(void *arg) { fb_present_full((Framebuffer *)arg); }
 
 /* The surface the idle lock draws on and restores: the last one fb_init gave. */
 static Framebuffer *fb_lock_target = NULL;
+// A KMS display that is there but cannot be set up fails fb_init: fb0 is then
+// only the fbdev emulation, not a usable fallback.
+static int fb_init_kms(Framebuffer *fb) {
+    fb->fd = -1;
+    fb->kms = true;
+    fb->buffer = (uint32_t *)MAP_FAILED;
+    fb->back_buffer = NULL;
+    int mw, mh;
+    if (fb_drm_open(&mw, &mh) < 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "Framebuffer: a KMS display is present but its setup failed");
+        return -1;
+    }
+    int w = FB_BOOT_W, h = FB_BOOT_H;
+    if (fb_native_requested) {
+        fb_native_decide(BOARD_RPI4, FB_BOOT_W, FB_BOOT_H, mw, mh, &w, &h);
+    }
+    if (fb_kms_surface(fb, w, h, fb_kms_bpp) < 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "Framebuffer: no %dx%d %d bpp surface on the KMS display",
+               w, h, fb_kms_bpp);
+        fb_drm_release();
+        return -1;
+    }
+    hw_blank_set_wake_hook(fb_wake_repaint, fb);
+    hw_blank_set_blank_hook(fb_kms_blank, NULL);
+    fb_announced = true;
+    fb_note = LOG_LEVEL_INFO;
+    return 0;
+}
 
 int fb_init(Framebuffer *fb, const char *device) {
     struct fb_var_screeninfo vinfo;
@@ -751,6 +852,10 @@ int fb_init(Framebuffer *fb, const char *device) {
     // Load bezel margins from calibration config
     fb_load_bezel();
 
+    if (fb_kms_mode()) {
+        return fb_init_kms(fb);
+    }
+    fb->kms = false;
     fb->fd = open(device, O_RDWR);
     if (fb->fd == -1) {
         perror("Error opening framebuffer device");
@@ -795,6 +900,18 @@ int fb_init(Framebuffer *fb, const char *device) {
 
 void fb_close(Framebuffer *fb) {
     hw_blank_set_wake_hook(NULL, NULL);
+    // The buffer stays on the plane, so the last frame is visible until the next
+    // process or fb_init draws.
+    if (fb->kms) {
+        hw_blank_set_blank_hook(NULL, NULL);
+        fb->native_mode = false;
+        fb_ui_native = false;
+        free(fb->back_buffer);
+        fb->back_buffer = NULL;
+        fb->buffer = (uint32_t *)MAP_FAILED;
+        fb_drm_release();
+        return;
+    }
     // A native-mode surface goes back to the boot mode on a clean exit (the
     // launcher re-inits right after); a crash is healed by the next fb_init.
     if (fb->native_mode && fb->fd != -1) {
@@ -851,6 +968,14 @@ bool fb_lock_due(void) {
 
 int fb_set_size(Framebuffer *fb, int w, int h) {
     if (board_profile() != BOARD_RPI4) return 0;    // no-op: nothing is read or PUT
+    if (fb->kms) {
+        fb_size_clamp(&w, &h);
+        if ((int)fb->phys_width == w && (int)fb->phys_height == h) {
+            return 0;
+        }
+        fb_load_bezel();
+        return fb_kms_surface(fb, w, h, (int)fb->bytes_per_pixel * 8);
+    }
     if (fb->fd == -1) return -1;
     fb_size_clamp(&w, &h);
 
@@ -886,8 +1011,24 @@ int fb_set_size(Framebuffer *fb, int w, int h) {
 int fb_set_native(Framebuffer *fb, bool on) {
     if (board_profile() != BOARD_RPI4) return 0;
     int w = FB_BOOT_W, h = FB_BOOT_H;
+    if (fb->kms) {
+        if (on) {
+            int mw, mh;
+            fb_drm_mode_size(&mw, &mh);
+            fb_native_decide(BOARD_RPI4, FB_BOOT_W, FB_BOOT_H, mw, mh, &w, &h);
+        }
+        return fb_set_size(fb, w, h);
+    }
     if (on && fb_native_probe(&w, &h) < 0) return -1;   // no EDID: stay as is
     return fb_set_size(fb, w, h);
+}
+
+int fb_kms_poll(Framebuffer *fb) {
+    return fb->kms ? fb_drm_poll() : 0;
+}
+
+int fb_kms_apply(Framebuffer *fb) {
+    return fb->kms ? fb_drm_apply() : 0;
 }
 
 static void fb_present_full(Framebuffer *fb) {

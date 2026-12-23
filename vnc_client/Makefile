@@ -24,6 +24,8 @@ SRCS = vnc_client.c \
        vnc_pad.c \
        $(COMMON_DIR)/framebuffer.c \
        $(COMMON_DIR)/fb_native.c \
+       $(COMMON_DIR)/fb_drm.c \
+       $(COMMON_DIR)/kms_probe.c \
        $(COMMON_DIR)/font.c \
        $(COMMON_DIR)/touch_input.c \
        $(COMMON_DIR)/hardware.c \

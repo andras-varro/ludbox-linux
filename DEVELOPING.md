@@ -29,7 +29,7 @@ SYSTEM_ANALYSIS.md, open work belongs in IMPROVEMENT_PLAN.md. Link, don't copy.
 | Board | Hardware | Display | Kernel |
 |---|---|---|---|
 | **RW20** (Steelcase RoomWizard) | TI OMAP3503, Cortex-A8 @ 600 MHz, **no GPU, no DSP**, 234 MB RAM | 800×480 LCD, legacy `omapfb`/`omapdss` (no DRM/KMS), projected-capacitive touch | our mainline 7.3.4 (vendor shipped 4.14.52), SysVinit |
-| **Raspberry Pi 4 / 400** | Cortex-A72, 4 cores | firmware framebuffer, 800×480 at boot, the monitor's own size on request | `raspberrypi/linux` pin, no U-Boot |
+| **Raspberry Pi 4 / 400** | Cortex-A72, 4 cores | vc4 KMS (fbdev emulation as `fb0`); the fallback `dtoverlay=v3d-only` gives the firmware framebuffer, 800×480 at boot, the monitor's own size on request | `raspberrypi/linux` pin, no U-Boot |
 
 Details: [boards/rw20/SYSTEM.md](boards/rw20/SYSTEM.md), [boards/rpi4/README.md](boards/rpi4/README.md). All code is cross-compiled on the dev host and deployed over SSH — there is no local app to run.
 
@@ -90,7 +90,7 @@ A clean-container build (`build-env/`, see *Release prerequisites* below) found 
 The host gate: every test that needs no device, in one command. It runs the shell suites in `tests/`, the
 host-gcc regressions under `native_apps/tests/`, and `shellcheck` over every tracked script. `deploy-all.sh` and
 `release.sh` **run it first and refuse to build if it fails**; `--skip-tests` on either is the override. `--list`
-shows what it will run, `--self-test` runs its own negative controls, and exit **2** means it could not judge rather
+shows what it will run, `--self-test` runs its own negative controls, `--jobs=N` caps how many subjects run at once (default the CPU count), and exit **2** means it could not judge rather
 than that a test failed. One suite needs root and reports itself SKIPPED without it, which the summary names — a skip
 is never counted as a pass. Authoring rules: `tests/CLAUDE.md`.
 

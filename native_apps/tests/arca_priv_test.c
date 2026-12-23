@@ -39,6 +39,7 @@ static char *get(const char *rel) { static char b[8][70000]; static int i; char 
 
 /* Runs the helper's real main in a child.  hook: 1 closes fd 2 and sets RLIMIT_FSIZE 0 first. */
 static size_t in_len_override;   /* nonzero: feed this many bytes of `in` (it may hold no NUL) */
+static uid_t call_uid;           /* nonzero: the child drops to this uid and gid before the helper runs */
 static int call(const char *pw, const char *in, int hook, const char *args) {
     int ip[2], pp[2];
     char *av[16];
@@ -58,6 +59,9 @@ static int call(const char *pw, const char *in, int hook, const char *args) {
         dup2(pp[0], 3);
         if (hook) { close(2); struct rlimit rl = { 0, RLIM_INFINITY }; setrlimit(RLIMIT_FSIZE, &rl); }
         close(ip[1]); close(pp[1]);
+        if (call_uid && (setresgid(call_uid, call_uid, call_uid) != 0 || setresuid(call_uid, call_uid, call_uid) != 0)) {
+            _exit(99);
+        }
         _exit(arca_priv_main_(n, av));
     }
     close(ip[0]); close(pp[0]);
@@ -194,7 +198,9 @@ static void wine_tests(void) {
     cls("wine-exec / true", PRIV_ROOT_ONLY, "wine-exec is root-only class");
     refused("wine-exec", "wine-exec bare"); refused("wine-exec /", "wine-exec without a command"); refused("wine-exec rel true", "wine-exec relative root");
     refused("wine-exec /a/../b true", "wine-exec dotdot root"); refused("wine-exec / a b", "wine-exec: the command is ONE word (extra argument)");
+    call_uid = getuid() == 0 ? 65534 : 0;   /* run as root, the caller must still be someone else */
     CHECK(call(NULL, NULL, 0, "wine-exec / true") == 1, "wine-exec by a non-root caller is refused with exit 1");
+    call_uid = 0;
     cls("wine-bottle list", PRIV_OPEN, "wine-bottle list open"); cls("wine-bottle switch a", PRIV_OPEN, "wine-bottle switch open");
     cls("wine-bottle new a", PRIV_OPEN, "wine-bottle new open"); cls("wine-bottle copy a b", PRIV_OPEN, "wine-bottle copy open");
     cls("wine-bottle delete a", PRIV_ADMIN, "wine-bottle delete admin"); cls("wine-bottle import /media/usb0/b nb", PRIV_OPEN, "wine-bottle import from a stick open");
@@ -256,6 +262,9 @@ int main(void) {
     cls("wine-uninstall", PRIV_ADMIN, "wine-uninstall admin");
     cls("wine-status", PRIV_OPEN, "wine-status open");
     cls("setting-set wifi on", PRIV_ADMIN, "setting-set admin");
+    cls("setting-set display_fit fill", PRIV_ADMIN, "setting-set display_fit");
+    cls("setting-set display_mode 1920x1080", PRIV_ADMIN, "setting-set display_mode");
+    cls("setting-set display_output HDMI-A-2", PRIV_ADMIN, "setting-set display_output");
     cls("remote-tap-enable on", PRIV_DEBUG, "remote-tap debug");
     cls("mirror-enable restart", PRIV_DEBUG, "mirror debug");
     cls("users-passwd root", PRIV_ADMIN, "users-passwd admin");
@@ -268,6 +277,8 @@ int main(void) {
         "setting-set ssh_mode on", "setting-set ssh_root_login root", "setting-set update_channel nightly", "setting-set update_source -x;y",
         "setting-set update_source a$b", "setting-set update_source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "setting-set usb_modules UPPER", "setting-set usb_modules a;b", "setting-set screen_mirror ON", "setting-set screen_mirror_control 1",
+        "setting-set display_fit stretch", "setting-set display_mode 1920x1080;x", "setting-set display_mode 123456789012", "setting-set display_mode",
+        "setting-set display_output HDMI/A", "setting-set display_output ../card0", "setting-set display_output HDMI-A-1-very-long",
         "remote-tap-enable maybe", "users-passwd mallory", "users-passwd", "admin-mode-set maybe", "led 101", "led -1", "led 5x", "led",
         "usb-eject /etc", "usb-eject /media/usbx", "usb-eject /media/usb0 x", "hostname-set Bad_Name", "hostname-set a;b", "wifi-ctl",
         "wifi-ctl ../x", "wifi-ctl 1wlan", "wifi-ctl wlan0 x", "console-graphics x", "--from /etc", "mirror-enable maybe", "wifi-up now" };

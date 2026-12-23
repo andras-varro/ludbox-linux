@@ -2,7 +2,7 @@ diff --git a/configure b/configure
 index 480916a2..0e9b9005 100755
 --- a/configure
 +++ b/configure
-@@ -4369,6 +4369,24 @@ case $_backend in
+@@ -4369,6 +4369,26 @@ case $_backend in
  		append_var DEFINES "-DUSE_NULL_DRIVER"
  		_text_console=yes
  		;;
@@ -12,12 +12,14 @@ index 480916a2..0e9b9005 100755
 +		append_var INCLUDES "-I\$(srcdir)/../native_apps/common"
 +		append_var OBJS "../native_apps/common/framebuffer.o"
 +		append_var OBJS "../native_apps/common/fb_native.o"
++		append_var OBJS "../native_apps/common/fb_drm.o"
 +		append_var OBJS "../native_apps/common/font.o"
 +		append_var OBJS "../native_apps/common/touch_input.o"
 +		append_var OBJS "../native_apps/common/hardware.o"
 +		append_var OBJS "../native_apps/common/board.o"
 +		append_var OBJS "../native_apps/common/config.o"
 +		append_var OBJS "../native_apps/common/audio_out.o"
++		append_var OBJS "../native_apps/common/kms_probe.o"
 +		append_var OBJS "../native_apps/common/audio_gen.o"
 +		append_var OBJS "../native_apps/common/audio_eq.o"
 +		append_var OBJS "../native_apps/common/audio_enh.o"
@@ -27,7 +29,7 @@ index 480916a2..0e9b9005 100755
  	opendingux | miyoo | miyoomini | sailfish)
  		_sdlconfig=sdl-config
  		_sdl=auto
-@@ -4864,7 +4882,7 @@ fi
+@@ -4864,7 +4884,7 @@ fi
  # Enable 16bit support only for backends which support it
  #
  case $_backend in

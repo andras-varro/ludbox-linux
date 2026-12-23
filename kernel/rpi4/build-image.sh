@@ -42,6 +42,7 @@ TEST_TAG="${ARCA_KERNEL_TEST_TAG:-}"
 usage() {
     cat <<'USAGE'
 Usage: kernel/rpi4/build-image.sh [--board rpi4|rpi3] [--work <dir>] [--out <dir>] [--dl <dir>] [--reuse] [--keep-tree]
+                                  [--test-tag <t>]
 
 Fetch the raspberrypi/linux archive of the commit pinned in kernel/rpi4/linux.hash (sha256-checked
 before tar xf), configure the board's defconfig + kernel/rpi4/arca.config + olddefconfig, assert every
@@ -90,7 +91,7 @@ case "$BOARD" in
         KERNEL_RELEASE="6.12.61-v7l"
         DTBS="bcm2711-rpi-4-b bcm2711-rpi-400 bcm2711-rpi-cm4"
         OWN_OVERLAYS="v3d-only"
-        BOARD_MODULES="v3d.ko"
+        BOARD_MODULES="v3d.ko vc4.ko drm_display_helper.ko cec.ko snd-soc-hdmi-codec.ko"
         WORK_DIR="${WORK_DIR:-${HOME}/rpi4-kbuild}" ;;
     rpi3)
         DEFCONFIG="bcm2709_defconfig"
@@ -188,10 +189,6 @@ while IFS= read -r line; do
     esac
 done < "$FRAGMENT"
 [ "$bad" -eq 0 ] || exit 1
-if grep -qE '^CONFIG_DRM_VC4=[ym]' "${KERNEL_DIR}/.config"; then
-    echo "ERROR: CONFIG_DRM_VC4 is set: KMS would take the display the firmware framebuffer needs"
-    exit 1
-fi
 # kernelrelease reads include/config/auto.conf, which olddefconfig leaves as it was in a reused tree: sync it for a tagged build.
 [ -z "$TEST_TAG" ] || "${KMAKE[@]}" -s syncconfig
 release="$("${KMAKE[@]}" -s kernelrelease)"

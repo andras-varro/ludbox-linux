@@ -4,8 +4,9 @@ Rules and traps for the screen mirror. Device facts are in
 [`../SYSTEM_ANALYSIS.md`](../SYSTEM_ANALYSIS.md). Open work is in
 [`../IMPROVEMENT_PLAN.md`](../IMPROVEMENT_PLAN.md).
 
-`arca_mirror` serves a copy of `/dev/fb0` to a browser at `http://<ip>:5800/` (noVNC) and
-to any VNC viewer on port 5900. It reads the framebuffer read-only, converts each frame to the RFB pixel
+`arca_mirror` serves a copy of the display to a browser at `http://<ip>:5800/` (noVNC) and
+to any VNC viewer on port 5900. It reads the display read-only (the KMS scanout buffer, or `/dev/fb0`
+without KMS, see Capture source), converts each frame to the RFB pixel
 format (`mirror_fb.c`) and marks changed 32-pixel tiles. It is **view-only**: pointer, key and clipboard
 input is dropped, unless it is started with `--control` (see Remote control). It is a LibVNCServer
 program and links the static libraries `../vnc_client` builds into `deps/`, plus
@@ -45,6 +46,38 @@ starts it after; start does nothing while the key is off. **It never writes
   `www/` missing, no valid password file (absent, empty, or a first line over 8 characters), process gone right after it was started). The daemon's stderr goes to
   `/var/run/screen-mirror.log` (tmpfs), truncated at each start.
 
+## Capture source
+
+- **A KMS device wins over the framebuffer device.** At start and at every retry `mirror_drm_find` takes the
+  first `/dev/dri/cardN` whose `DRM_IOCTL_MODE_GETRESOURCES` reports a connector (the render-only card has
+  none). Without one the daemon reads `--fb` (default `/dev/fb0`) through `grab_fbdev`, the path of every
+  kernel without KMS and of the RW20 board.
+- **No source yet is not an error.** `vc4` is a module and the daemon starts at boot, possibly before it
+  loads. With neither source ready the RFB screen is `NO_SOURCE_W` x `NO_SOURCE_H` and black, one line
+  (`no display yet ...`) is logged, and the search repeats every `SOURCE_RETRY_US` until one is found
+  (`capturing from <source>`). A source that vanishes (`ENODEV` from the card, `ENOENT` opening it) is
+  dropped the same way and found again.
+- **The KMS grab uses raw DRM ioctls, no libdrm** (`mirror_drm.c`). The card is opened read-only with
+  `DRM_CLIENT_CAP_UNIVERSAL_PLANES`; the frame is the framebuffer on the primary plane (property `type`) of
+  an active CRTC, looked up again on every grab, described by `DRM_IOCTL_MODE_GETFB2` and mapped with
+  `MAP_DUMB` and a read-only `mmap`. Only linear XRGB8888, ARGB8888 (alpha ignored) and RGB565 are
+  readable (`mirror_drm_fmt`). Another format, a modifier other than linear (a tiled X server buffer) or a
+  buffer that cannot be mapped shows a black frame of the framebuffer's size, and one line is logged per
+  streak, not per framebuffer id.
+- **`GETFB2` hands out buffer handles only to root or the master**, so the daemon runs as root (the init
+  script, `arca_priv`) and gives up the master the kernel assigns to the first opener of a card
+  (`DRM_IOCTL_DROP_MASTER` right after open): an app opening the card later must become master to
+  modeset. Every `GETFB2` returns new GEM handles; they are closed at once, and the `MAP_DUMB` offset
+  names the buffer behind them. The same offset keeps the mapping, a new buffer unmaps the old one and
+  maps itself, and a mapping is dropped while nothing is scanned out.
+- **The card is open only while a viewer is logged in.** An open descriptor keeps the kernel from
+  restoring the console when the last app closes the card, and a mapping keeps its buffer alive.
+- **The mirror takes the size of the frame it shows.** Under KMS that is the app's own buffer, before the
+  display hardware scales it, so a viewer's coordinates are the app's coordinates. `fit_size` resizes the
+  RFB framebuffer between grabs; `rfbNewFramebuffer` repaints it and sends the new size to clients that
+  take it (noVNC does; a viewer that does not keeps its old size, inferred). The pointer path reads the
+  size when the event arrives, so it follows.
+
 ## Logging and the event loop
 
 - **LibVNCServer's `rfbLog` is silenced and `rfbErr` is rate-limited** (`RATE_MAX_LINES` per `RATE_WINDOW_US`, in
@@ -74,7 +107,8 @@ starts it after; start does nothing while the key is off. **It never writes
   keepalive probes and an unacknowledged-data timeout (`KEEPALIVE_*`, `UNACKED_TIMEOUT_MS`).
 - **Each frame is copied out of the framebuffer row by row before it is converted.** The mapping is
   uncached, and reading it pixel by pixel in the conversion costs several times more than one bulk copy
-  per row (measured on a Pi 4, 2026-12-07).
+  per row (measured on a Pi 4 with the framebuffer device, 2026-12-07; the KMS buffer is copied the same
+  way).
 
 ## Remote control
 
@@ -112,8 +146,8 @@ that key and restarts the service) makes a viewer's keyboard and mouse act on th
   detents (`mirror_ptr_event`). The position goes first, so a click lands where the viewer clicked. The
   apps map the value back to framebuffer pixels and then through the rotation and the view origin, the
   chain touch uses (`input_abs_point` in `input_scan.c`), so the pointer is where the viewer points from
-  the first event on, also after an app switch. The fixed range keeps the device valid when an app
-  changes the framebuffer size.
+  the first event on, also after an app switch. The fixed range keeps the device valid when the served
+  frame changes size.
 - **Relative mode follows the QEMU Pointer Motion Change pseudo-encoding (-257), per client.** A client
   whose latest SetEncodings lists -257 is relative: the server sends it one FramebufferUpdate with a -257
   rectangle (x 0, y 0, the framebuffer size) and reads its PointerEvent x and y as a signed delta plus
@@ -183,9 +217,11 @@ tarball, measured), run `./build-and-deploy.sh`, and check the page in a browser
 ## Tests
 
 `../tests/arca_screen_mirror_test.sh` grades the init script through a stub daemon;
-`../native_apps/tests/mirror_fb_test.c` grades the pixel conversion and tile diff;
+`../native_apps/tests/mirror_fb_test.c` grades the pixel conversion, the tile diff, the DRM format
+acceptance and the mapped span of a DRM buffer;
 `../native_apps/tests/mirror_input_test.c` grades the keysym map, the held-key table, the absolute and relative pointer models and the mode
 sequence (list, rectangle, back to absolute). Blind: BusyBox's `sleep` on a unit, the uinput devices and
 how the apps classify them, the SetEncodings and rectangle exchange with a real client, the HTTP gate,
-`relative-mouse.js` in a browser (`fetch-novnc.sh` checks only that the noVNC names it uses exist), and the daemon against a real
-framebuffer and browser.
+`relative-mouse.js` in a browser (`fetch-novnc.sh` checks only that the noVNC names it uses exist), the
+daemon against a real framebuffer and browser, and the whole KMS path on a `vc4` unit (`GETFB2` as root,
+mapping a scanout buffer, master and console restore, a size change in a viewer).
