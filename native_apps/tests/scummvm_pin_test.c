@@ -54,7 +54,7 @@ int main(void) {
     memset(px, 200, sizeof px);
     CHECK(scummvm_pin_write(dir, "monkey", "Monkey Island", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
     scummvm_pin__path(p, sizeof p, dir, "monkey", "sh");
-    CHECK(slurp(p) && strcmp(slurp(p), "#!/bin/sh\nexec '/opt/games/scummvm' 'monkey'\n") == 0);
+    CHECK(slurp(p) && strcmp(slurp(p), "#!/bin/sh\nexport ARCA_SVM_DIRECT=1\nexec '/opt/games/scummvm' 'monkey'\n") == 0);
     struct stat st;
     CHECK(stat(p, &st) == 0 && (st.st_mode & 0100));
     scummvm_pin__path(p, sizeof p, dir, "monkey", "ppm");
