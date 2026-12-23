@@ -4,7 +4,8 @@
 # framebuffer and the input devices. USB sticks are mounted (arca-storage) and bound into the chroot,
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session
 # runs on a framebuffer of the size in its <id>.size (the user's choice, the Game settings page), else in its
-# <id>.screen (winsession records it), and on PROBE_SCREEN when there is neither; the launcher puts the unit's size back when it takes the framebuffer again. An install,
+# <id>.screen (winsession records it), and on PROBE_SCREEN when there is neither; the launcher puts the unit's size back when it takes the framebuffer again. An install
+# session runs on install.size and install.pad when the Install tile's settings page wrote them; an
 # uninstall or files session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
 # /opt/games/winwatch runs for the session (exit gestures; a pad as mouse and keys).
@@ -66,6 +67,15 @@ play)
     ;;
 install)
     cmd="winsession install"
+    # The settings page of the Install tile (install.size, install.pad; the Windows version is read by winsession) are this
+    # session's. With no size chosen the session keeps the unit's size.
+    padcopy=$(mktemp /tmp/winpad.XXXXXX) || padcopy=
+    if [ -n "$padcopy" ]; then
+        wine_read "$APPS/install.pad" 2048 > "$padcopy" 2>/dev/null || : > "$padcopy"
+        pad=$padcopy
+    fi
+    screen=$(wine_read "$APPS/install.size" 32 2>/dev/null) || screen=
+    screen_ok "$screen" || screen=
     ;;
 uninstall)
     cmd="winsession uninstall"

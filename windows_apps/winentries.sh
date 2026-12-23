@@ -228,6 +228,9 @@ make_folder() {
         printf 'name=%s\nexec=%s\nicon=%s/%s.ppm\nprivileged=yes\npinned=yes\n' "${t#*:}" "$HELPER" \
             "$HOST_APPS" "${t%%:*}" > "$APPS/${t%%:*}.app"
         [ "${t%%:*}" != files ] || echo keep=yes >> "$APPS/files.app"   # Files stays when every other tile is hidden
+        # Install opens the game settings (screen size, Windows version, pad) before it starts; they are the session's and
+        # the programs it adds inherit them (winentries new).
+        [ "${t%%:*}" != install ] || echo "settings=/opt/games/control_panel --game-settings" >> "$APPS/install.app"
     done
     # Add program: the Control Panel page that copies a program without an installer in (winadd.sh); it needs no root.
     printf 'name=Add program\nexec=%s\nicon=%s/add.ppm\npinned=yes\n' "$ADD_SH" "$HOST_APPS" \
@@ -383,6 +386,12 @@ new)
         if [ -s "${3:-}" ]; then
             cp "$3" "${app%.app}.cd"
         fi
+        # The settings the user chose for the install session (install.size, .winver, .pad) go to each program it added.
+        for ext in size winver pad; do
+            if [ -s "$APPS/install.$ext" ]; then
+                cp "$APPS/install.$ext" "${app%.app}.$ext"
+            fi
+        done
         api "${app%.app}.run"
     done
     rm -f "$tiles"

@@ -416,9 +416,15 @@ install)
     # The drive links come first: path_key names each installer by them.
     drives
     inno_defaults
+    # The Install tile's settings page may have chosen a version (install.winver): that is the session's instead of winme.
+    sver=$(head -c 16 "$APPS/install.winver" 2>/dev/null | tr -d '\r\n')
+    case $sver in
+    win95 | win98 | winme | win2k | winxp | win7 | win10) ;;
+    *) sver=winme ;;
+    esac
     # The marker is made inside the session, because session's stop removes it, at the start and at the end.
     cd "$HOME" && session sh -c ": > $INSTALL_MARK; [ -e $VERSION_OLD ] || wine reg query 'HKCU\\Software\\Wine' /v Version > $VERSION_OLD 2>/dev/null; \
-        wine reg add 'HKCU\\Software\\Wine' /v Version /d winme /f >/dev/null && exec wine explorer 'D:\\'"
+        wine reg add 'HKCU\\Software\\Wine' /v Version /d $sver /f >/dev/null && exec wine explorer 'D:\\'"
     version_restore
     rm -f "$VERSION_OLD"
     inno_clear

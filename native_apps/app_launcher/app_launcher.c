@@ -698,6 +698,36 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 /*  App launching                                                          */
 /* ════════════════════════════════════════════════════════════════════════ */
 
+static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
+                       const char *fb_dev, const char *touch_dev);
+
+/* The tile's settings=<command> [args] screen: run as the tile's exec is, then `[args] <apps dir> <stem>`. */
+static void run_settings(Launcher *l, const AppManifest *tile, const char *stem, const char *fb_dev, const char *touch_dev)
+{
+    AppManifest sm = *tile;
+    char cmd[sizeof sm.settings];
+    snprintf(cmd, sizeof cmd, "%s", sm.settings);
+    char *words[3] = { NULL, NULL, NULL };
+    int nw = 0;
+    for (char *p = strtok(cmd, " \t"); p && nw < 3; p = strtok(NULL, " \t")) words[nw++] = p;
+    struct stat st;
+    if (nw == 0 || stat(words[0], &st) != 0 || !(st.st_mode & S_IXUSR)) {
+        LOG_WARN(&l->logger, "settings command not runnable for %s: %s", stem, sm.settings);
+        return;
+    }
+    snprintf(sm.exec_path, sizeof sm.exec_path, "%s", words[0]);
+    snprintf(sm.name, sizeof sm.name, "%.40s settings", tile->name);
+    sm.cpu_max = false;
+    sm.privileged = false;   /* the settings screen runs as the launcher does; the helper carries no arguments */
+    const char *extra[6];
+    int ne = 0;
+    for (int w = 1; w < nw; w++) extra[ne++] = words[w];
+    extra[ne++] = apps_dir;
+    extra[ne++] = stem;
+    extra[ne] = NULL;
+    launch_app(l, &sm, NULL, extra, fb_dev, touch_dev);
+}
+
 /* `extra`, a NULL-terminated list or NULL, is passed as the last arguments (control_panel opens
  * that page).  `app` may point into l->apps: it is not used after the final
  * re-scan, which is the last thing this function does. */
@@ -733,6 +763,16 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
     if (restricted_active() && profile_access_denied(stem, app)) {
         LOG_WARN(&l->logger, "Refused for a restricted profile: %s (%s)", app->name, app->exec_path);
         return;
+    }
+    /* The Install tile asks for its game settings first; they are the whole install session's. */
+    AppManifest self;
+    char sbuf[64];
+    if (stem && !extra && launcher_settings_first(stem, app->privileged, app->settings)) {
+        self = *app;
+        app = &self;                       /* the settings run re-scans, which can move l->apps */
+        snprintf(sbuf, sizeof sbuf, "%s", stem);
+        stem = sbuf;                       /* the stem may point into l->apps too */
+        run_settings(l, &self, stem, fb_dev, touch_dev);
     }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 
@@ -1328,29 +1368,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
         launch_app(l, &l->apps[hide_tile].m, l->apps[hide_tile].stem, NULL, fb_dev, touch_dev);
     } else if (act == HD_SETTINGS) {
-        /* settings=<command> [args]: run as the tile's exec is, then `[args] <apps dir> <stem>`; back to the grid after. */
-        AppManifest sm = l->apps[hide_tile].m;
-        char cmd[sizeof sm.settings];
-        snprintf(cmd, sizeof cmd, "%s", sm.settings);
-        char *words[3] = { NULL, NULL, NULL };
-        int nw = 0;
-        for (char *p = strtok(cmd, " \t"); p && nw < 3; p = strtok(NULL, " \t")) words[nw++] = p;
-        struct stat st;
-        if (nw == 0 || stat(words[0], &st) != 0 || !(st.st_mode & S_IXUSR)) {
-            LOG_WARN(&l->logger, "settings command not runnable for %s: %s", l->apps[hide_tile].stem, sm.settings);
-        } else {
-            snprintf(sm.exec_path, sizeof sm.exec_path, "%s", words[0]);
-            snprintf(sm.name, sizeof sm.name, "%.40s settings", l->apps[hide_tile].m.name);
-            sm.cpu_max = false;
-            sm.privileged = false;   /* the settings screen runs as the launcher does; the helper carries no arguments */
-            const char *extra[6];
-            int ne = 0;
-            for (int w = 1; w < nw; w++) extra[ne++] = words[w];
-            extra[ne++] = apps_dir;
-            extra[ne++] = l->apps[hide_tile].stem;
-            extra[ne] = NULL;
-            launch_app(l, &sm, NULL, extra, fb_dev, touch_dev);
-        }
+        run_settings(l, &l->apps[hide_tile].m, l->apps[hide_tile].stem, fb_dev, touch_dev);   /* back to the grid after */
     } else if (act == HD_ADDHOME) {
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);

@@ -3,7 +3,7 @@
 # winsession_install_test.sh - `winsession install` reports Windows ME for the session and puts the prefix's own
 # Windows version back afterwards. A session killed before that restore leaves the prefix at winme and the saved
 # original in the version file: the next install must keep that file, or it records winme as the original and
-# restores winme for good. The script runs whole against a fake wine whose registry is one file.
+# restores winme for good. A version chosen on the Install tile (install.winver) replaces winme. The script runs whole against a fake wine whose registry is one file.
 # Host-only, no device. Run from the repo root in WSL: ./tests/winsession_install_test.sh
 # shellcheck disable=SC2016,SC2034
 set -u
@@ -53,6 +53,14 @@ check "a normal install leaves no saved version behind" '[ ! -e "$T/winsession-v
 check "a prefix with no version of its own ends with none" '[ -z "$(run_install "" "")" ]'
 # The killed install: the prefix is at winme and the saved original (win10) is still there.
 check "a leftover winme is not recorded as the original" '[ "$(run_install winme win10)" = win10 ]'
+
+# The Install tile's settings page chose a version: the session reports it instead of winme, and the prefix's own comes back.
+echo win98 > "$T/apps/install.winver"
+check "a chosen version is restored after the session" '[ "$(run_install win10 "")" = win10 ]'
+check "the session reported the chosen version" 'grep -qx win98 "$T/reg.hist" && ! grep -qx winme "$T/reg.hist"'
+echo "win98; rm -rf /" > "$T/apps/install.winver"
+check "a name outside the list is winme again" '[ "$(run_install win10 "")" = win10 ] && grep -qx winme "$T/reg.hist"'
+rm -f "$T/apps/install.winver"
 
 echo "winsession_install_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
