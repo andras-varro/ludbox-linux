@@ -12,9 +12,15 @@
  *      refused, row stride padding is skipped;
  *   C  tile diff: identical frames report nothing, one changed pixel reports
  *      its tile once, edge tiles are clipped, reported tiles are copied into
- *      the shown buffer so the next diff is empty. */
+ *      the shown buffer so the next diff is empty;
+ *   D  DRM framebuffers: linear XRGB8888, ARGB8888 and RGB565 are accepted
+ *      with the matching bitfields (a modifier flag with linear passes), any
+ *      other format or modifier is refused; the mapped span covers the offset,
+ *      the padded rows and the last row's pixels, and a short pitch, an empty
+ *      frame or an oversized span gives 0. */
 #include "mirror_fb.h"
 
+#include <drm/drm_fourcc.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -123,6 +129,38 @@ int main(void)
         CHECK(mirror_diff_tiles(shown, cur, W, H, 32, rect_cb, &r) == 6 && r.n == 6);
         CHECK(memcmp(shown, cur, sizeof cur) == 0);
         CHECK(mirror_diff_tiles(shown, cur, W, H, 0, rect_cb, &r) == 0);
+    }
+
+    /* D */
+    {
+        MirrorFmt f;
+
+        memset(&f, 0, sizeof f);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_XRGB8888, 0, 0, &f) == 0 && memcmp(&f, &xrgb, sizeof f) == 0);
+        memset(&f, 0, sizeof f);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_ARGB8888, 1, DRM_FORMAT_MOD_LINEAR, &f) == 0
+              && memcmp(&f, &xrgb, sizeof f) == 0);
+        memset(&f, 0, sizeof f);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_RGB565, 0, 0, &f) == 0 && memcmp(&f, &r565, sizeof f) == 0);
+        CHECK(mirror_conv_init(&c, &f, 0, 8, 16) == 0);
+
+        CHECK(mirror_drm_fmt(DRM_FORMAT_XRGB8888, 1, DRM_FORMAT_MOD_BROADCOM_VC4_T_TILED, &f) == -1);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_RGB565, 1, DRM_FORMAT_MOD_INVALID, &f) == -1);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_XBGR8888, 0, 0, &f) == -1);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_XRGB2101010, 0, 0, &f) == -1);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_RGB888, 0, 0, &f) == -1);
+        CHECK(mirror_drm_fmt(DRM_FORMAT_NV12, 0, 0, &f) == -1);
+
+        CHECK(mirror_drm_span(0, 3200, 800, 480, 32) == 3200u * 479u + 3200u);
+        CHECK(mirror_drm_span(0, 4096, 800, 480, 32) == 4096u * 479u + 3200u);
+        CHECK(mirror_drm_span(4096, 4096, 800, 480, 32) == 4096u + 4096u * 479u + 3200u);
+        CHECK(mirror_drm_span(0, 1600, 800, 480, 16) == 1600u * 480u);
+        CHECK(mirror_drm_span(0, 3199, 800, 480, 32) == 0);
+        CHECK(mirror_drm_span(0, 3200, 0, 480, 32) == 0);
+        CHECK(mirror_drm_span(0, 3200, 800, 0, 32) == 0);
+        CHECK(mirror_drm_span(0, 3840u * 4u, 3840, 2160, 32) == 3840u * 4u * 2160u);
+        CHECK(mirror_drm_span(0, 65536, 16384, 4096, 32) == 0);
+        CHECK(mirror_drm_span(0xFFFFFFF0u, 4, 1, 1, 32) == 0);
     }
 
     printf("%d passed, %d failed\n", checks - fails, fails);

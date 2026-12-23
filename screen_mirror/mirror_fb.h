@@ -1,5 +1,6 @@
 /* Pure logic of the framebuffer mirror: visible-page offset, bitfield pixel
- * conversion to a 32-bit buffer, and tile diffing.  No I/O, no libvncserver. */
+ * conversion to a 32-bit buffer, tile diffing, and the rules for reading a DRM
+ * framebuffer.  No I/O, no libvncserver. */
 #ifndef MIRROR_FB_H
 #define MIRROR_FB_H
 
@@ -35,6 +36,21 @@ size_t mirror_visible_offset(uint32_t yoffset, uint32_t line_length,
 /* True when the visible page lies inside a mapping of smem_len bytes. */
 int mirror_page_fits(size_t offset, uint32_t line_length, uint32_t yres,
                      uint32_t xres, uint32_t bpp, size_t smem_len);
+
+/* The pixel layout of a DRM framebuffer the mirror reads: XRGB8888, ARGB8888 (alpha is
+ * ignored) or RGB565, linear.  Returns 0 and fills fmt, or -1 for any other format or any
+ * modifier but linear.  has_modifier is DRM_MODE_FB_MODIFIERS in the framebuffer's flags;
+ * without it the layout is linear. */
+int mirror_drm_fmt(uint32_t fourcc, int has_modifier, uint64_t modifier, MirrorFmt *fmt);
+
+/* The largest span a DRM framebuffer may have: a 32-bit process maps less than that, and the
+ * converted copy (4 bytes a pixel) of anything within it fits a 32-bit size. */
+#define MIRROR_DRM_SPAN_MAX (1u << 26)
+
+/* Bytes from the start of the buffer that a w x h frame of bpp bits per pixel, at byte
+ * offset with the given pitch, occupies up to the end of its last row.  0 when the frame is
+ * empty, the pitch is shorter than a row, or the span exceeds MIRROR_DRM_SPAN_MAX. */
+size_t mirror_drm_span(uint32_t offset, uint32_t pitch, uint32_t w, uint32_t h, uint32_t bpp);
 
 /* Converts w x h pixels from src (row stride in bytes) to a packed w-pixel-wide
  * 32-bit buffer. */
