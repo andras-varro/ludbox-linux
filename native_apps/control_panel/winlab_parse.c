@@ -215,8 +215,10 @@ static void wl_add(const char *dir, const char *label, WlImport *out, int *n, in
     (*n)++;
 }
 
-/* The backup export's files folder: <files>/home/<account>/bottles/<name>, exactly three levels, each listed once. */
-static void wl_scan_export(const char *files, WlImport *out, int *n, int max) {
+/* The backup export's files folder: <files>/home/<account>/bottles/<name>, exactly three levels, each listed once.
+ * from is the files folder's own name, put in the label so an export bottle is told apart from a folder
+ * of the same name ("<name> (<from>)"); wl_add cuts the label to its buffer. */
+static void wl_scan_export(const char *files, const char *from, WlImport *out, int *n, int max) {
     char hd[300];
     if (snprintf(hd, sizeof hd, "%s/home", files) >= (int)sizeof hd) return;
     DIR *h = opendir(hd);
@@ -231,7 +233,9 @@ static void wl_scan_export(const char *files, WlImport *out, int *n, int max) {
             if (e->d_name[0] == '.' || strlen(bd) + strlen(e->d_name) + 2 > sizeof out[0].path) continue;
             char bot[300];
             if (snprintf(bot, sizeof bot, "%s/%s", bd, e->d_name) >= (int)sizeof bot) continue;
-            wl_add(bot, e->d_name, out, n, max);
+            char lab[300];
+            snprintf(lab, sizeof lab, "%s (%s)", e->d_name, from);
+            wl_add(bot, lab, out, n, max);
         }
         if (b) closedir(b);
     }
@@ -252,7 +256,7 @@ void wl_scan_imports(const char *root, const char *stick, WlImport *out, int *n,
         if (snprintf(sub, sizeof sub, "%s/%s", root, f->d_name) >= (int)sizeof sub) continue;
         wl_add(sub, f->d_name, out, n, max);
         if (wl_is_files_dir(f->d_name)) {
-            wl_scan_export(sub, out, n, max);
+            wl_scan_export(sub, f->d_name, out, n, max);
         } else {
             /* one folder around the export (the folder the backup was written to) */
             DIR *s = opendir(sub);
@@ -261,7 +265,7 @@ void wl_scan_imports(const char *root, const char *stick, WlImport *out, int *n,
                 if (!wl_is_files_dir(g->d_name) || strlen(sub) + strlen(g->d_name) + 2 > sizeof sub) continue;
                 char ex[300];
                 if (snprintf(ex, sizeof ex, "%s/%s", sub, g->d_name) >= (int)sizeof ex) continue;
-                wl_scan_export(ex, out, n, max);
+                wl_scan_export(ex, g->d_name, out, n, max);
             }
             if (s) closedir(s);
         }

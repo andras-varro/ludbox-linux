@@ -130,7 +130,7 @@ Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Measured 2026-12-
 
 ### B120. Wine Cellar import: two bottles with the same name look identical in the list — open, measured 2026-12-22
 
-IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Done when** each row shows where it comes from (for example the export's folder name).
+IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Implemented, host-tested:** an export bottle's label is now `<name> (<export folder>)`, e.g. `Default (ludbox-files-<host>)`, built in `wl_scan_imports`; the label buffer is 33 bytes, so a long name cuts the suffix. **Done when** the operator sees the two rows on a Pi 400 IMPORT list with the stick holding both, and each reads where it comes from.
 
 ### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
 

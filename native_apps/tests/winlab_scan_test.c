@@ -50,6 +50,8 @@ int main(void) {
     mk("sD/ludbox-files-x/home/wine/bottles/ok/prefix/drive_c/deep/er");
     mk("sE/notfiles/home/wine/bottles/x/prefix/drive_c");
     mk("sE/ludbox-files-y/etc/bottles/z/prefix/drive_c");
+    mk("sF/Default/prefix/drive_c");
+    mk("sF/ludbox-files-host/home/wine/bottles/Default/prefix/drive_c");
 
     /* A */
     int n = scan("sA", o);
@@ -58,16 +60,21 @@ int main(void) {
     CHECK(n == 1 && has(o, n, "sR"));
     /* B */
     n = scan("sB", o);
-    CHECK(n == 2 && has(o, n, "game1") && has(o, n, "game2"));
+    CHECK(n == 2 && has(o, n, "game1 (ludbox-files-host)") && has(o, n, "game2 (ludbox-files-host)"));
     CHECK(n >= 1 && strstr(o[0].path, "/ludbox-files-host/home/wine/bottles/game") != NULL);
     n = scan("sC", o);
-    CHECK(n == 1 && has(o, n, "game3"));
+    CHECK(n == 1 && has(o, n, "game3 (ludbox-files-host)"));
     /* C */
     n = scan("sD", o);
-    CHECK(n == 1 && has(o, n, "ok"));
+    CHECK(n == 1 && has(o, n, "ok (ludbox-files-x)"));
     /* D */
     n = scan("sE", o);
     CHECK(n == 0);
+    /* E: a bare Default folder and an export's Default bottle get different labels */
+    n = scan("sF", o);
+    CHECK(n == 2);
+    CHECK(has(o, n, "Default") && has(o, n, "Default (ludbox-files-host)"));
+    CHECK(n == 2 && strcmp(o[0].label, o[1].label) != 0);
 
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", base);
