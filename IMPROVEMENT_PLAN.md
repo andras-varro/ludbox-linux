@@ -124,9 +124,10 @@ Rise of Rome `EMPIRESX.EXE` shows an error box with no text. **Next:** run the s
 note the last DirectX probe it makes; take the same log during the Start Game hang.
 **Done when** the setup completes and a game starts, or each cause is written down in `windows_apps/README.md`.
 
-### B119. Backup import: the "winecellar-bottles" item cannot be restored as a user — open, measured 2026-12-22
+### B119. Backup import: restoring "winecellar-bottles" through the Backup page, last step unverified — open, measured 2026-12-22
 
-`arca-backup import <archive> winecellar-bottles` copies the item's files (`files=yes`, `unit=no`) in `sync_files` (`device-files/arca-backup:444`) as the calling account. As the `arca` account it fails with "cannot write to the unit: Permission denied"; as root it writes root-owned files the `wine` account cannot use. The write-as-owner logic (`home_owner`, defined at `device-files/arca-backup:170`, used at `:1117`) runs only on the system-restore path. Measured on a Pi 400. **Done when** an import run as the Control Panel's account restores a bottle owned by `wine` and the bottle's game starts.
+`arca-backup import` as the Control Panel's account hands a files= item inside another account's home to the privilege helper as a system tar (`sys-f<n>.tar`, verb `restore-system`), and `restore-system-stream` writes each file as the owning account through `su`. Measured on a Pi 400: the stream restore, run as root with a scrubbed environment (the way the helper execs it), restores a bottle owned by the `wine` account; the cause of the earlier failure was `home_owner` returning `nobody` (home `/home`, listed before `wine`), now the longest matching home wins (`tests/arca_backup_test.sh`). **Unverified:** the Backup page's admin-password prompt followed through on a unit, and the restored bottle's game start.
+**Done when** an import from the Backup page on a unit restores a bottle owned by `wine` and its game starts.
 
 ### B120. Wine Cellar import: two bottles with the same name look identical in the list — open, measured 2026-12-22
 

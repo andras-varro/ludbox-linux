@@ -698,6 +698,7 @@ echo reg > "$W/b1/home/wine/bottles/g1/prefix/system.reg"; echo exe > "$W/b1/hom
 ln -s ../drive_c "$W/b1/home/wine/bottles/g1/prefix/dosdevices"
 urun "$W/b1" 1 export "$W/bstick" winecellar-bottles > /dev/null
 mkunit "$W/b2" /home/arca
+echo 'nobody:x:65534:65534::/home:/bin/false' >> "$W/b2/etc/passwd"
 echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b2/etc/passwd"
 cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b2/opt/arca/backup.d/"
 mkdir -p "$W/b2/home/wine"
