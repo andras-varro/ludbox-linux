@@ -796,6 +796,7 @@ static void group_p(void) {
 
 static void group_q(void) {
     CHECK(fm_name_cd_kind("a.iso") == FM_CD_ISO && fm_name_cd_kind("B.ISO") == FM_CD_ISO, "Q iso names");
+    CHECK(fm_name_cd_kind("d.udf") == FM_CD_ISO && fm_name_cd_kind("E.UDF") == FM_CD_ISO, "Q udf names (mounted like an iso: iso9660 then udf)");
     CHECK(fm_name_cd_kind("g.cue") == FM_CD_CUE && fm_name_cd_kind("G.Cue") == FM_CD_CUE, "Q cue names");
     CHECK(fm_name_cd_kind("a.bin") == FM_CD_NONE && fm_name_cd_kind("iso") == FM_CD_NONE && fm_name_cd_kind("a.iso.txt") == FM_CD_NONE, "Q not disc names");
     CHECK(fm_fs_listed("nodev\tsysfs\n\text4\n\tiso9660\n", "iso9660"), "Q fs listed");

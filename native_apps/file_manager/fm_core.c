@@ -711,7 +711,7 @@ bool fm_open_cmd(FmOpenCmd *c, bool image, bool edit, const char *fb, const char
 FmCdKind fm_name_cd_kind(const char *name) {
     const char *x = name_ext(name);
     if (!x) return FM_CD_NONE;
-    if (!strcasecmp(x, "iso")) return FM_CD_ISO;
+    if (!strcasecmp(x, "iso") || !strcasecmp(x, "udf")) return FM_CD_ISO;
     if (!strcasecmp(x, "cue")) return FM_CD_CUE;
     return FM_CD_NONE;
 }

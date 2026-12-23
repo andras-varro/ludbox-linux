@@ -228,7 +228,7 @@ bool fm_open_cmd(FmOpenCmd *c, bool image, bool edit, const char *fb, const char
 /* ── CD images (mounted read-only through a loop device) ─────────────────── */
 
 typedef enum { FM_CD_NONE, FM_CD_ISO, FM_CD_CUE } FmCdKind;
-/* .iso -> FM_CD_ISO, .cue -> FM_CD_CUE (case-insensitive); anything else FM_CD_NONE. */
+/* .iso and .udf -> FM_CD_ISO (the mount tries iso9660, then udf), .cue -> FM_CD_CUE (case-insensitive); anything else FM_CD_NONE. */
 FmCdKind fm_name_cd_kind(const char *name);
 /* Is the filesystem `fs` named in the text of /proc/filesystems (last word of a line, so "nodev iso9660" counts and
  * "xiso9660" does not)? */
