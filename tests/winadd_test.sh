@@ -175,8 +175,8 @@ echo "H  settings= key: game tiles only"
 WE=$REPO_DIR/windows_apps/winentries.sh
 check "tile() (a game tile) writes the settings= line" \
     'awk "/^tile\(\)/,/^}/" "$WE" | grep -qF "settings=/opt/games/control_panel --game-settings"'
-check "the Install/Uninstall/Files and Add program manifests carry none" \
-    '[ "$(grep -c "settings=" "$WE")" = 1 ]'
+check "only the Install tile among the fixed ones carries settings= (Uninstall, Files, Add program none)" \
+    '[ "$(grep -c "settings=" "$WE")" = 2 ] && awk "/^make_folder\(\)/,/^}/" "$WE" | grep -q "!= install .*settings="'
 
 echo "J  the job lock is held through the rename and the tile, and any file is openable"
 # The lock is taken by winadd.sh itself (root), read-only, and held to its end. Decoys record whether it is held at the
