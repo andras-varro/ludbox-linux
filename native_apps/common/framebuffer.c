@@ -813,8 +813,8 @@ static void fb_wake_repaint(void *arg) { fb_present_full((Framebuffer *)arg); }
 
 /* The surface the idle lock draws on and restores: the last one fb_init gave. */
 static Framebuffer *fb_lock_target = NULL;
-// A KMS display that is there but cannot be set up fails fb_init: fb0 is then
-// only the fbdev emulation, not a usable fallback.
+// A KMS display that is there but cannot be set up fails here; fb_init then falls back to fb0
+// (the fbdev emulation), which is degraded but better than a black screen.
 static int fb_init_kms(Framebuffer *fb) {
     fb->fd = -1;
     fb->kms = true;
@@ -853,7 +853,10 @@ int fb_init(Framebuffer *fb, const char *device) {
     fb_load_bezel();
 
     if (fb_kms_mode()) {
-        return fb_init_kms(fb);
+        if (fb_init_kms(fb) == 0) return 0;
+        // Robustness: a KMS display that cannot be set up falls back to the fb0 path (the fbdev emulation on KMS) rather than a black screen.
+        LIB_LOG(LOG_LEVEL_ERROR, "Framebuffer: KMS init failed, falling back to %s", device);
+        fb->kms = false;
     }
     fb->kms = false;
     fb->fd = open(device, O_RDWR);
