@@ -135,6 +135,7 @@ SUITE_ROWS=(
     "arca_winlab_test.sh|deploy"
     "winlab_fresh_test.sh|deploy"
     "win_read_test.sh|deploy"
+    "win_audio_test.sh|deploy"
     "win_dev_test.sh|deploy"
     "app_manifest_priv_test.sh|deploy"
     "arca_storage_test.sh|deploy"

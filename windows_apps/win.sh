@@ -113,22 +113,40 @@ trap 'exit 130' INT TERM HUP
 # the Control Panel's fixed device) names the PCM for this moment, and the chroot's /etc/asound.conf points
 # "default" at it. Without the resolver tool, or with an answer that is not a plain PCM name, the file is
 # removed and Wine keeps the chroot default.
-rm -f "$R/etc/asound.conf"
-AUDIO_PCM=
-for t in /opt/games/arca-audio-pcm /usr/bin/arca-audio-pcm; do
-    if [ -x "$t" ]; then
-        AUDIO_PCM=$("$t" 2>/dev/null)
-        break
+# Two things make that work for the wine account (measured on a Pi 400 with a Bluetooth headset): this script
+# runs as root under the privilege helper's umask 077, so the files it writes are 0600 root and Wine, which runs
+# as the wine account, could not read asound.conf (the device then counts as absent and Wine falls back to
+# HDMI), hence the chmod; and Debian's libasound2-plugin-bluez ships the plugin libraries but no ALSA
+# configuration that defines pcm.bluealsa, so the unit's own definition (plain ALSA configuration, no host paths)
+# is copied into the chroot for the session and a stale copy is removed when the unit has none. A link in the
+# chroot's path is never followed: the copy is skipped.
+audio_setup() {
+    rm -f "$R/etc/asound.conf"
+    AUDIO_PCM=
+    for t in /opt/games/arca-audio-pcm /usr/bin/arca-audio-pcm; do
+        if [ -x "$t" ]; then
+            AUDIO_PCM=$("$t" 2>/dev/null)
+            break
+        fi
+    done
+    case $AUDIO_PCM in
+    # pcm.bluealsa is a plug already; Wine's process crashes opening a plug over it (measured), so the name goes without.
+    plug:bluealsa) AUDIO_PCM=bluealsa ;;
+    esac
+    case $AUDIO_PCM in
+    "" | *[!A-Za-z0-9:,=._-]*) ;;
+    *) printf 'pcm.!default {\n    type plug\n    slave.pcm "%s"\n}\n' "$AUDIO_PCM" > "$R/etc/asound.conf" ;;
+    esac
+    [ -f "$R/etc/asound.conf" ] && chmod 0644 "$R/etc/asound.conf"
+    ba_dir="$R/etc/alsa/conf.d"
+    ba_host=/etc/alsa/conf.d/20-bluealsa.conf
+    rm -f "$ba_dir/20-bluealsa.conf"
+    if [ -f "$ba_host" ] && [ ! -L "$R/etc/alsa" ] && [ ! -L "$ba_dir" ]; then
+        mkdir -p "$ba_dir" && chmod 0755 "$R/etc/alsa" "$ba_dir" &&
+            cp "$ba_host" "$ba_dir/20-bluealsa.conf" && chmod 0644 "$ba_dir/20-bluealsa.conf"
     fi
-done
-case $AUDIO_PCM in
-# pcm.bluealsa is a plug already; Wine's process crashes opening a plug over it (measured), so the name goes without.
-plug:bluealsa) AUDIO_PCM=bluealsa ;;
-esac
-case $AUDIO_PCM in
-"" | *[!A-Za-z0-9:,=._-]*) ;;
-*) printf 'pcm.!default {\n    type plug\n    slave.pcm "%s"\n}\n' "$AUDIO_PCM" > "$R/etc/asound.conf" ;;
-esac
+}
+audio_setup
 # winwatch ends the session on an exit gesture and maps a pad to mouse and keys (<tile id>.pad); it starts before Xorg
 # so its virtual devices are there when Xorg looks for keyboards and mice.
 if [ -x /opt/games/winwatch ]; then
