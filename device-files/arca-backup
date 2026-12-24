@@ -642,6 +642,9 @@ cmd_export() {
     mkdir -p "$sysx"
     for st in "$systars"/*.tar; do
       [ -f "$st" ] || continue
+      # An item whose system paths are all absent gives the helper nothing to send: an empty file is no tar
+      # to BusyBox, and there is nothing in it to merge.
+      [ -s "$st" ] || continue
       sys_tar_check "$st"
       tar -xf "$st" -C "$sysx" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
     done
@@ -1259,7 +1262,19 @@ cmd_export_system_stream() {
   done
   sort -u "$TMP/list" | prune_covered > "$TMP/list.u"
   [ -s "$TMP/list.u" ] || exit 0
-  tar -cf - -C "${ROOT:-/}" -T "$TMP/list.u" || die "tar failed"
+  # A directory in the list is walked by tar with every link in it (a bottle's dosdevices: z: -> /), and the
+  # stream may hold regular files and directories only. So a directory is replaced by its regular files (the
+  # restore makes the directories above them); a path that is itself a link or file is kept as listed.
+  : > "$TMP/list.f"
+  while IFS= read -r esl_p; do
+    if [ -d "${ROOT:-}/$esl_p" ] && [ ! -L "${ROOT:-}/$esl_p" ]; then
+      (cd "${ROOT:-/}" && find "$esl_p" -type f) >> "$TMP/list.f"
+    else
+      echo "$esl_p" >> "$TMP/list.f"
+    fi
+  done < "$TMP/list.u"
+  [ -s "$TMP/list.f" ] || exit 0
+  tar -cf - -C "${ROOT:-/}" -T "$TMP/list.f" || die "tar failed"
 }
 
 # keyclass <key>: user or system, by key_is_system (the host test compares it with config.c)

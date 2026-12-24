@@ -720,6 +720,36 @@ check "bottle import as the user: the files are in the tar, the export holds no 
 : > "$W/su.log"
 SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/b2" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/bso/sys-f1.tar" > /dev/null 2>&1
 check "bottle import: the helper stream writes the bottle through the wine account" "wine reg" "$(sort -u "$W/su.log") $(cat "$W/b2/home/wine/bottles/g1/prefix/system.reg" 2> /dev/null)"
+# a bottle's prefix holds the drive links (c:, z: -> /, the stick letters): the helper's system stream carries
+# regular files only, so the export is not refused, and the bottle restores from it
+mkunit "$W/b3" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b3/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b3/opt/arca/backup.d/"
+mkdir -p "$W/b3/home/wine/bottles/Default/prefix/drive_c" "$W/b3/home/wine/bottles/Default/prefix/dosdevices" "$W/b3/home/arca" "$W/b3st"
+echo reg > "$W/b3/home/wine/bottles/Default/prefix/system.reg"; echo exe > "$W/b3/home/wine/bottles/Default/prefix/drive_c/g.exe"
+ln -s ../drive_c "$W/b3/home/wine/bottles/Default/prefix/dosdevices/c:"
+ln -s / "$W/b3/home/wine/bottles/Default/prefix/dosdevices/z:"
+ln -s /dev/ttyS0 "$W/b3/home/wine/bottles/Default/prefix/dosdevices/com1"
+urun "$W/b3" 1 export-system-stream winecellar-bottles > "$W/b3st/sys-1.tar"
+check "export-system-stream: a bottle's drive links are not in the stream" "0" "$(tar -tvf "$W/b3st/sys-1.tar" | grep -c '^l\|dosdevices/')"
+check "export-system-stream: the bottle's files are" "home/wine/bottles/Default/prefix/drive_c/g.exe home/wine/bottles/Default/prefix/system.reg" "$(tar -tf "$W/b3st/sys-1.tar" | sed 's,^\./,,' | grep -v '/$' | sort | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "$W/b3stick"
+check "export with a bottle's system tar is not refused" "1" "$(urun "$W/b3" 0 export --system-tars "$W/b3st" "$W/b3stick" winecellar-bottles | grep -c '^exported ')"
+mkunit "$W/b4" /home/arca
+echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b4/etc/passwd"
+cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b4/opt/arca/backup.d/"
+mkdir -p "$W/b4/home/wine" "$W/b4/home/arca"
+rm -rf "$W/b4so"
+urun "$W/b4" 0 import --system-out "$W/b4so" "$W/b3stick"/ludbox-backup-*.tar.gz winecellar-bottles > /dev/null
+: > "$W/su.log"
+SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/b4" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/b4so/sys-1.tar" > /dev/null 2>&1
+check "bottle round trip: the files come back through the wine account" "reg exe" "$(cat "$W/b4/home/wine/bottles/Default/prefix/system.reg" 2> /dev/null) $(cat "$W/b4/home/wine/bottles/Default/prefix/drive_c/g.exe" 2> /dev/null)"
+# an item with a system part whose paths are all absent hands the helper an empty stream: an empty tar is not an error
+mkunit "$W/e1" /home/arca
+mkdir -p "$W/e1st" "$W/e1stick"
+urun "$W/e1" 1 export-system-stream touch > "$W/e1st/sys-1.tar"
+check "export-system-stream: nothing to carry is an empty stream" "0" "$(wc -c < "$W/e1st/sys-1.tar" | tr -d ' ')"
+check "export with an empty system tar is not refused" "1" "$(urun "$W/e1" 0 export --system-tars "$W/e1st" "$W/e1stick" touch | grep -c '^exported ')"
 # ownership of imported files never follows a link (own_tree), and no chown -R is left
 awk '/^own_tree\(\) \{/,/^}/' "$ENGINE" > "$W/own_fn.sh"
 mkdir -p "$W/chs" "$W/own/t" "$W/outside"; : > "$W/own/t/f"; : > "$W/outside/victim"; ln -s "$W/outside" "$W/own/t/lnk"
