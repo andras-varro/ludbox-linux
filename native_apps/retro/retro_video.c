@@ -410,22 +410,45 @@ static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, in
 }
 
 /* Zero-copy frames (retro_hw.c): a GPU frame in a scanout buffer goes on the KMS plane in place of the
- * surface, at the rect gfb_frame would draw it on the surface carried through the plane's map. */
-static const FbDrmScanout *zc_next;
+ * surface, at the rect gfb_frame would draw it on the surface carried through the plane's map. The commit
+ * never waits for the display: a frame that finds the last commit still pending is held, and the frame
+ * loop's idle wait commits it once that flip is in (video_kms_retry), unless a newer frame replaces it. */
+static const FbDrmScanout *zc_next, *zc_held;
 static unsigned zc_w, zc_h; static float zc_aspect;
-static int zc_shown, zc_broken;
+static int zc_shown, zc_broken, zc_drop;   /* zc_drop: this GPU frame had no free scanout buffer */
 
 int video_kms_ok(void) { return gfb_open && gfb.kms && !gfb.sw_rotate && !zc_broken; }
 
 void video_kms_queue(const void *s, unsigned w, unsigned h, float aspect)
 {
-    zc_next = (const FbDrmScanout *)s; zc_w = w; zc_h = h; zc_aspect = aspect;
+    zc_next = (const FbDrmScanout *)s; zc_held = NULL; zc_drop = !s; zc_w = w; zc_h = h; zc_aspect = aspect;
 }
 
 void video_kms_own(void)
 {
-    zc_next = NULL;
+    zc_next = zc_held = NULL; zc_drop = 0;
     if (zc_shown) { fb_drm_own(); zc_shown = 0; g_w = 0; }
+}
+
+/* s on the plane: 0 committed (counted in vstat_present), 1 held for video_kms_retry, -1 read-back for good */
+static int zc_commit(const FbDrmScanout *s)
+{
+    int mw, mh, mx, my, pw, ph, x, y, cw, ch;
+    fb_drm_mode_size(&mw, &mh);
+    kms_fit_rect((int)gfb.width, (int)gfb.height, mw, mh, fb_drm_fill(), &mx, &my, &pw, &ph);
+    video_kms_rect(gfb.width, gfb.height, zc_w, zc_h, zc_aspect, mx, my, pw, ph, &x, &y, &cw, &ch);
+    double t0 = now_s();
+    int rc = fb_drm_scanout_show(s, (int)zc_w, (int)zc_h, x, y, cw, ch);
+    if (rc < 0) {
+        fprintf(stderr, "retro: hw render: plane commit failed (%s), read-back from now on\n", strerror(errno));
+        zc_broken = 1; zc_shown = 1; video_kms_own(); return -1;
+    }
+    if (rc > 0) { zc_held = s; return 1; }   /* the last frame still waits for its vblank, or the display is dark */
+    zc_held = NULL;
+    vstat_present += now_s() - t0;
+    if (!zc_shown) fprintf(stderr, "retro: video %ux%u -> %dx%d at %d,%d (KMS plane, mode %dx%d)\n", zc_w, zc_h, cw, ch, x, y, mw, mh);
+    zc_shown = 1;
+    return 0;
 }
 
 static void zc_present(void)
@@ -433,23 +456,18 @@ static void zc_present(void)
     const FbDrmScanout *s = zc_next; zc_next = NULL;
     hw_blank_poll();
     if (fb_lock_due()) { video_kms_own(); fb_lock_check(); }
-    int mw, mh, mx, my, pw, ph, x, y, cw, ch;
-    fb_drm_mode_size(&mw, &mh);
-    kms_fit_rect((int)gfb.width, (int)gfb.height, mw, mh, fb_drm_fill(), &mx, &my, &pw, &ph);
-    video_kms_rect(gfb.width, gfb.height, zc_w, zc_h, zc_aspect, mx, my, pw, ph, &x, &y, &cw, &ch);
-    double t0 = now_s();
-    if (fb_drm_scanout_show(s, (int)zc_w, (int)zc_h, x, y, cw, ch) != 0) {
-        fprintf(stderr, "retro: hw render: plane commit failed (%s), read-back from now on\n", strerror(errno));
-        zc_broken = 1; zc_shown = 1; video_kms_own(); return;
-    }
-    vstat_present += now_s() - t0;
-    if (!zc_shown) fprintf(stderr, "retro: video %ux%u -> %dx%d at %d,%d (KMS plane, mode %dx%d)\n", zc_w, zc_h, cw, ch, x, y, mw, mh);
-    zc_shown = 1;
+    zc_commit(s);
+}
+
+int video_kms_retry(void)
+{
+    return zc_held && gfb_open && !zc_broken && zc_commit(zc_held) == 0;
 }
 
 static void gfb_present(void)
 {
     if (!gfb_open) return;
+    if (zc_drop) { zc_drop = 0; return; }   /* the plane keeps the frame it shows */
     if (zc_next) { zc_present(); return; }
     double t0 = now_s();
     fb_swap(&gfb);

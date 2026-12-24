@@ -41,6 +41,9 @@ void video_build_map(unsigned *map, unsigned dn, unsigned sn);
  * onto mx,my mw x mh of the mode (kms_fit_rect): the plane rect a frame bypassing the surface takes. */
 void video_kms_rect(unsigned sw, unsigned sh, unsigned w, unsigned h, float aspect,
                     int mx, int my, int mw, int mh, int *x, int *y, int *cw, int *ch);
+/* The scanout buffer (of n) a zero-copy GPU frame may be drawn into: the first from turn on, wrapping, whose
+ * busy[] is 0 (busy: on the display plane, or in a commit still waiting for its vblank).  -1 when none is. */
+int  video_zc_pick(int n, const int *busy, int turn);
 int  video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw, unsigned dh,
                         const unsigned *xmap, const unsigned *ymap,
                         const void *src, size_t pitch, int fmt);
@@ -76,6 +79,7 @@ void hw_close(void);
 int  video_kms_ok(void);
 void video_kms_queue(const void *scanout, unsigned w, unsigned h, float aspect);
 void video_kms_own(void);
+int  video_kms_retry(void);   /* commit a held zero-copy frame whose turn has come: 1 when one went to the plane */
 bool hw_zc_frame(unsigned w, unsigned h, float aspect);   /* true: the frame went to the plane */
 
 /* audio */

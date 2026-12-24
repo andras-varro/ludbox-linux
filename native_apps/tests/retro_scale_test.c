@@ -11,6 +11,7 @@
  *   E  an unsupported destination depth is rejected and writes nothing
  *   F  video_resolve: the backend choice, with and without the OMAP display subsystem
  *   G  video_kms_rect: the plane rect of a frame that bypasses the surface
+ *   H  video_zc_pick: which scanout buffer the next GPU frame may be drawn into
  */
 #include "retro.h"
 
@@ -105,6 +106,19 @@ int main(void)
         check(x == 0 && y == 80 && w == 1600 && h == 800, "G4 letterboxed in y, 2x mode");
         video_kms_rect(1280, 720, 640, 480, 4.0f / 3, 0, 0, 1366, 768, &x, &y, &w, &h);
         check(x >= 0 && w > 0 && x + w <= 1366 && y >= 0 && y + h <= 768 && h == 768, "G5 odd ratio: inside the mode, full height");
+    }
+
+    /* H: video_zc_pick: the scanout buffer a GPU frame may be drawn into, never the one on the plane nor the queued one */
+    {
+        int b0[3] = { 0, 0, 0 }, b1[3] = { 1, 0, 0 }, b2[3] = { 1, 1, 0 }, b3[3] = { 0, 1, 1 }, b4[3] = { 1, 1, 1 };
+        check(video_zc_pick(3, b0, 0) == 0, "H1 all free: the next in turn");
+        check(video_zc_pick(3, b0, 2) == 2, "H2 all free, turn 2: buffer 2");
+        check(video_zc_pick(3, b1, 0) == 1, "H3 the turn's buffer is on the plane: the next free one");
+        check(video_zc_pick(3, b2, 0) == 2, "H4 shown and queued: the third");
+        check(video_zc_pick(3, b3, 1) == 0, "H5 the search wraps past the end");
+        check(video_zc_pick(3, b4, 0) == -1, "H6 none free: -1 (the frame is dropped)");
+        check(video_zc_pick(3, b0, 5) == 2 || video_zc_pick(3, b0, 5) == 0, "H7 a turn past n stays inside");
+        check(video_zc_pick(0, b0, 0) == -1, "H8 no buffers: -1");
     }
 
     printf("retro_scale_test: %d checks, %d failed\n", checks, fails);

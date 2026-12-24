@@ -1,11 +1,12 @@
 /* retro — the core's OpenGL / OpenGL ES context (libretro SET_HW_RENDER), on the Raspberry Pi 4 only.
  *
- * The Pi 4 card carries Mesa's V3D driver, and its device tree enables the V3D render node beside the
- * firmware framebuffer (no KMS). The context is EGL surfaceless on that node. The core renders into a
- * frame buffer object of ours; each frame that is shown is read back into an XRGB8888 copy, which takes
- * the software path to fb0 like any other frame. EGL is loaded with dlopen, so the frontend runs
- * unchanged on a card without it, and refuses the request there. The ABI subset is declared here, as
- * retro.h declares libretro's. */
+ * The Pi 4 card carries Mesa's V3D driver, and the context is EGL surfaceless on the V3D render node. The
+ * core renders into a frame buffer object of ours. Under vc4 KMS each shown frame is blitted by the GPU into
+ * a scanout buffer and goes on the display plane with a non-blocking commit (zero-copy, below). Otherwise
+ * (the firmware framebuffer, a rotated screen, the pause menu's grab, any failed zero-copy step) the frame
+ * is read back into an XRGB8888 copy, which takes the software path to the surface like any other frame.
+ * EGL is loaded with dlopen, so the frontend runs unchanged on a card without it, and refuses the request
+ * there. The ABI subset is declared here, as retro.h declares libretro's. */
 #define _GNU_SOURCE
 #include "retro.h"
 #include "gpu_cap.h"
@@ -282,7 +283,9 @@ const void *hw_frame(unsigned w, unsigned h, size_t *pitch)
 
 /* Zero-copy present (vc4 KMS): the shown frame is blitted into a scanout buffer the GPU imported as an
  * EGLImage, and that buffer goes on the display plane; no read-back, no swizzle, no copy to the surface.
- * Any failed step leaves the read-back path. */
+ * Any failed step leaves the read-back path. Three buffers: one on the plane, one in a commit waiting for its
+ * vblank, one to draw into, so neither the GPU nor the core ever waits for the display; a frame that finds
+ * the last commit still pending is dropped (fb_drm_scanout_show answers 1). */
 #define ZC_N 3
 static FbDrmScanout zs[ZC_N];
 static void *zimg[ZC_N];
@@ -363,6 +366,10 @@ bool hw_zc_frame(unsigned w, unsigned h, float aspect)
     double t0 = now_s();
     if (w > fb_w) { w = fb_w; }
     if (h > fb_h) { h = fb_h; }
+    /* never the buffer on the plane nor the one whose commit waits for its vblank: with three, one is free */
+    int busy[ZC_N];
+    for (int i = 0; i < zn; i++) { busy[i] = fb_drm_scanout_busy(&zs[i]); }
+    if ((zi = video_zc_pick(zn, busy, zi)) < 0) { zi = 0; video_kms_queue(NULL, w, h, aspect); return true; }   /* dropped */
     int prev_rd = 0, prev_dr = 0;
     gl.GetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_rd);
     gl.GetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_dr);   /* = GL_DRAW_FRAMEBUFFER_BINDING */

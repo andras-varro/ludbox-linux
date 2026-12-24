@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +46,7 @@ const char *config_display_fit_stored(void);
 #define KMS_MAX_PROPS     64
 #define KMS_REQ_OBJS      32
 #define KMS_REQ_PROPS     128
+#define ZC_FLIP_LOST_MS   250   /* a scanout flip event this late is not coming: forget the commit */
 
 #define U64(p) ((uint64_t)(uintptr_t)(p))
 
@@ -89,6 +91,8 @@ static struct {
     char set_output[64], set_mode[64], set_fit[64];
     KmsProps p;
     KmsBuf cur;
+    uint32_t zc_shown, zc_pending;  /* scanout fb ids on the plane and in a non-blocking commit */
+    long zc_since;                  /* ms clock at the pending commit */
     time_t last_poll;
     char desc[96];
 } K = { .fd = -1 };
@@ -837,6 +841,8 @@ const char *fb_drm_desc(void) {
     return K.desc;
 }
 
+static void flip_drain(int wait_ms);
+
 static int blank_locked(int dark) {
     if (K.fd < 0 || !K.master || K.pid != getpid()) {
         return -1;
@@ -844,6 +850,7 @@ static int blank_locked(int dark) {
     if (K.active == !dark) {
         return 0;
     }
+    flip_drain(ZC_FLIP_LOST_MS);   /* a pending scanout flip first: its event belongs to the lit CRTC */
     KmsReq q;
     memset(&q, 0, sizeof q);
     req_add(&q, K.crtc_id, K.p.crtc_active, dark ? 0 : 1);
@@ -909,14 +916,16 @@ static int apply_locked(void) {
 static int k_busy;
 static volatile sig_atomic_t k_pending;
 
-static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h);
+static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h, uint32_t flags);
 
 static void recommit(void) {
     int was_active = K.active;
     typeof(K_zc) zc = K_zc;   /* commit_buf clears it: a GPU buffer showing is re-put after K.cur */
     if (commit_buf(&K.cur) == 0) {
-        if (zc.fb_id && zc_put(zc.fb_id, zc.sw, zc.sh, zc.x, zc.y, zc.w, zc.h) == 0) {
+        if (zc.fb_id && zc_put(zc.fb_id, zc.sw, zc.sh, zc.x, zc.y, zc.w, zc.h, 0) == 0) {
             K_zc = zc;
+            K.zc_shown = zc.fb_id;   /* the blocking commit has flipped; a stale pending flip is moot */
+            K.zc_pending = 0;
         }
         if (!was_active) {   /* it was blanked: stay dark */
             KmsReq q;
@@ -1050,7 +1059,67 @@ static int plane_has_locked(uint32_t fourcc) {
     return 0;
 }
 
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+
+/* Reads the flip events of the non-blocking scanout commits, waiting up to
+ * wait_ms for the pending one (0: only what has arrived). */
+static void flip_drain(int wait_ms) {
+    long end = mono_ms() + wait_ms;
+    while (K.zc_pending) {
+        long left = end - mono_ms();
+        struct pollfd p = { .fd = K.fd, .events = POLLIN };
+        int r = poll(&p, 1, left > 0 ? (int)left : 0);
+        if (r < 0 && errno == EINTR) {
+            continue;
+        }
+        if (r <= 0) {
+            break;
+        }
+        char buf[256];
+        ssize_t n = read(K.fd, buf, sizeof buf);
+        if (n <= 0) {
+            break;
+        }
+        for (ssize_t off = 0; off + (ssize_t)sizeof(struct drm_event) <= n;) {
+            struct drm_event ev;
+            memcpy(&ev, buf + off, sizeof ev);
+            if (ev.type == DRM_EVENT_FLIP_COMPLETE && K.zc_pending) {
+                K.zc_shown = K.zc_pending;
+                K.zc_pending = 0;
+            }
+            if (ev.length < sizeof ev) {
+                break;
+            }
+            off += ev.length;
+        }
+    }
+    if (K.zc_pending && mono_ms() - K.zc_since > ZC_FLIP_LOST_MS) {
+        LIB_LOG(LOG_LEVEL_WARN, "KMS: no flip event for fb %u in %d ms; taking it as shown", K.zc_pending, ZC_FLIP_LOST_MS);
+        K.zc_shown = K.zc_pending;
+        K.zc_pending = 0;
+    }
+}
+
+static int scanout_busy_locked(const FbDrmScanout *s) {
+    if (!fb_drm_mine() || !s->fb_id) {
+        return 0;
+    }
+    flip_drain(0);
+    return s->fb_id == K.zc_shown || s->fb_id == K.zc_pending;
+}
+
 static void scanout_free_locked(FbDrmScanout *s) {
+    if (s->fb_id && fb_drm_mine()) {
+        flip_drain(ZC_FLIP_LOST_MS);   /* a buffer in a pending commit must not go */
+        if (s->fb_id == K.zc_shown) {
+            K.zc_shown = 0;
+        }
+    }
     if (s->fd >= 0) {
         close(s->fd);
     }
@@ -1115,7 +1184,7 @@ static int scanout_new_locked(int w, int h, uint32_t fourcc, FbDrmScanout *s) {
     return 0;
 }
 
-static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h) {
+static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h, uint32_t flags) {
     KmsReq q;
     memset(&q, 0, sizeof q);
     req_add(&q, K.plane_id, K.p.fb, fb_id);
@@ -1128,7 +1197,7 @@ static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h) {
     req_add(&q, K.plane_id, K.p.crtc_y, (uint64_t)(int64_t)y);
     req_add(&q, K.plane_id, K.p.crtc_w, (uint64_t)w);
     req_add(&q, K.plane_id, K.p.crtc_h, (uint64_t)h);
-    return req_commit(&q, 0);
+    return req_commit(&q, flags);
 }
 
 static int scanout_show_locked(const FbDrmScanout *s, int sw, int sh, int x, int y, int w, int h) {
@@ -1137,20 +1206,27 @@ static int scanout_show_locked(const FbDrmScanout *s, int sw, int sh, int x, int
         return -1;
     }
     if (!K.active) {
-        return 0;   /* blanked: nothing to show, and no vblank to wait for */
+        return 1;   /* blanked: nothing to show, and a commit with a flip event would be refused */
     }
-    int rc = zc_put(s->fb_id, sw, sh, x, y, w, h);
-    if (rc == 0) {
-        K_zc.fb_id = s->fb_id;
-        K_zc.sw = sw; K_zc.sh = sh; K_zc.x = x; K_zc.y = y; K_zc.w = w; K_zc.h = h;
+    flip_drain(0);
+    if (K.zc_pending) {
+        return 1;   /* the last frame is still waiting for its vblank */
     }
-    return rc;
+    if (zc_put(s->fb_id, sw, sh, x, y, w, h, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT) != 0) {
+        return errno == EBUSY ? 1 : -1;   /* busy: a commit the kernel still holds (ours or the library's) */
+    }
+    K.zc_pending = s->fb_id;
+    K.zc_since = mono_ms();
+    K_zc.fb_id = s->fb_id;
+    K_zc.sw = sw; K_zc.sh = sh; K_zc.x = x; K_zc.y = y; K_zc.w = w; K_zc.h = h;
+    return 0;
 }
 
 static int own_locked(void) {
     if (!fb_drm_mine() || !K.cur.fb_id || K.cur.closed) {
         return -1;
     }
+    flip_drain(ZC_FLIP_LOST_MS);   /* the library's commit must not race a pending scanout flip */
     KmsReq q;
     memset(&q, 0, sizeof q);
     req_plane(&q, &K.cur);   /* plane only while blanked: commit_buf would light the CRTC */
@@ -1158,6 +1234,7 @@ static int own_locked(void) {
         LIB_LOG(LOG_LEVEL_ERROR, "KMS: taking the plane back failed: %s", strerror(errno));
         return -1;
     }
+    K.zc_shown = 0;
     return 0;
 }
 
@@ -1195,6 +1272,13 @@ int fb_drm_scanout_show(const FbDrmScanout *s, int sw, int sh, int x, int y, int
 int fb_drm_own(void) {
     busy_enter();
     int rc = own_locked();
+    busy_leave();
+    return rc;
+}
+
+int fb_drm_scanout_busy(const FbDrmScanout *s) {
+    busy_enter();
+    int rc = scanout_busy_locked(s);
     busy_leave();
     return rc;
 }

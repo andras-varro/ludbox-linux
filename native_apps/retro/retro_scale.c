@@ -83,3 +83,13 @@ void video_kms_rect(unsigned sw, unsigned sh, unsigned w, unsigned h, float aspe
     *x = map_edge(fx, sw, mx, mw); *cw = map_edge(fx + fw, sw, mx, mw) - *x;
     *y = map_edge(fy, sh, my, mh); *ch = map_edge(fy + fh, sh, my, mh) - *y;
 }
+
+int video_zc_pick(int n, const int *busy, int turn)
+{
+    int i = turn >= 0 && turn < n ? turn : 0;
+    for (int k = 0; k < n; k++) {
+        if (!busy[i]) return i;
+        i = i + 1 < n ? i + 1 : 0;
+    }
+    return -1;
+}

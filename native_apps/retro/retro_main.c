@@ -481,6 +481,7 @@ int main(int argc, char **argv)
         double t = now_s();
         if (t < next && !ff_on) {
             aud_service();
+            if (video_kms_retry()) st_pres++;   /* a GPU frame held back by a pending flip */
             double d = next - t;
             if (d > 0.0005) usleep((useconds_t)(d * 1e6 > 4000 ? 4000 : d * 1e6));
             continue;

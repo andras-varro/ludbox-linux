@@ -70,12 +70,19 @@ int fb_drm_scanout_new(int w, int h, uint32_t fourcc, FbDrmScanout *s);
 void fb_drm_scanout_free(FbDrmScanout *s);
 
 /* The sw x sh top-left part of s on the plane at x,y w x h of the mode: a
- * blocking plane-only commit, so it returns after the flip (the buffer shown
- * before is free again).  A blanked display commits nothing.  0, or -1 with
- * errno. */
+ * non-blocking plane-only commit with a flip event, so it returns at once
+ * and s stays busy until the flip event (read by the scanout calls here) is
+ * in.  0: committed.  1: nothing committed, and the frame is to be dropped:
+ * the last commit still waits for its vblank, the kernel answered EBUSY, or
+ * the display is blanked.  -1 with errno: the commit was refused. */
 int fb_drm_scanout_show(const FbDrmScanout *s, int sw, int sh, int x, int y, int w, int h);
 
-/* The library's own buffer back on the plane, at its own rect.  0 or -1. */
+/* 1 while s is on the plane or in a commit not yet flipped: not to be drawn
+ * into.  Reads the flip events that have arrived; never blocks. */
+int fb_drm_scanout_busy(const FbDrmScanout *s);
+
+/* The library's own buffer back on the plane, at its own rect, after a
+ * pending scanout flip is in (waits up to 250 ms).  0 or -1. */
 int fb_drm_own(void);
 
 /* 1 when the display setting is "fill", 0 for "fit". */
