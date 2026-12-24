@@ -1,8 +1,8 @@
 #!/bin/bash
 # chroot-setup.sh - inside the lab chroot, run by setup.sh from /root/winlab-src: Debian packages, box86
 # (with local patches) and VirtualGL (with a local patch) built from pinned commits, the native preloads,
-# i386 Wine from WineHQ checked against pinned hashes with its ddraw.dll and d2d1.dll rebuilt from the
-# same version's source and local patches, the wrappers, the X config, and a Wine prefix with the lab
+# i386 Wine from WineHQ checked against pinned hashes with the DLLs in PE_DLLS rebuilt from the same
+# version's source and local patches, the wrappers, the X config, and a Wine prefix with the lab
 # defaults. A second run skips the builds, the Wine download and the prefix creation when they are already
 # in place.
 set -euo pipefail
@@ -63,8 +63,8 @@ if [ ! -x /root/wine/bin/wine ]; then
     get-wine "$WINE_VER" /root/wine "${WINE_SHA[@]}"
 fi
 
-# Only the patched PE DLLs are built; the tools they need come from the same configure.
-PE_ID="$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')"
+# Only the PE DLLs in PE_DLLS are built, through mingw-as-load.sh; the tools they need come from the same configure.
+PE_ID="$WINE_SRC_SHA ${PE_DLLS[*]} $(sha256sum "${WINE_PATCHES[@]}" "$SRC/mingw-as-load.sh" | cut -d' ' -f1 | tr '\n' ' ')"
 if [ "$(cat /root/wine/pe-dlls.id 2>/dev/null)" != "$PE_ID" ]; then
     WINE_SRC=/root/dl/winehq/wine-$WINE_VER.tar.xz
     mkdir -p /root/dl/winehq
@@ -81,9 +81,13 @@ if [ "$(cat /root/wine/pe-dlls.id 2>/dev/null)" != "$PE_ID" ]; then
     for dll in "${PE_DLLS[@]}"; do
         PE_PATHS+=("dlls/$dll/i386-windows/$dll.dll")
     done
+    dpkg-divert --quiet --rename --divert /usr/bin/i686-w64-mingw32-as.real --add /usr/bin/i686-w64-mingw32-as
+    install -m 755 "$SRC/mingw-as-load.sh" /usr/bin/i686-w64-mingw32-as
     (cd /root/src/wine/build \
         && ../configure -q --enable-archs=i386 --without-x --without-freetype --disable-tests \
         && make -j"$(nproc)" "${PE_PATHS[@]}")
+    rm /usr/bin/i686-w64-mingw32-as
+    dpkg-divert --quiet --rename --remove /usr/bin/i686-w64-mingw32-as
     for dll in "${PE_DLLS[@]}"; do
         i686-w64-mingw32-strip -o "/root/wine/lib/wine/i386-windows/$dll.dll" \
             "/root/src/wine/build/dlls/$dll/i386-windows/$dll.dll"

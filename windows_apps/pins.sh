@@ -85,7 +85,9 @@ OTVDM_PATCHES=(
     "$SRC/otvdm-mingw.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
-PE_DLLS=(ddraw d2d1 mcicda ntdll wined3d ws2_32)
+# kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
+# a program can copy the start of their functions (see there).
+PE_DLLS=(ddraw d2d1 kernel32 kernelbase mcicda ntdll user32 wined3d ws2_32)
 # win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
 # A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
 WIN32U_PATCHES=(

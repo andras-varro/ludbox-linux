@@ -44,16 +44,32 @@ inside_x86() {
     mkdir -p /build/wine/build
     tar -xJf "/x86/wine-$WINE_VER.tar.xz" -C /build/wine --strip-components=1
     git -C /build/wine apply "${WINE_PATCHES[@]}"
+    dpkg-divert --quiet --rename --divert /usr/bin/i686-w64-mingw32-as.real --add /usr/bin/i686-w64-mingw32-as
+    install -m 755 "$SRC/mingw-as-load.sh" /usr/bin/i686-w64-mingw32-as
     # Only the patched PE DLLs (PE_DLLS) are built; the tools they need come from the same configure.
-    local dll paths=()
+    local dll paths=() built left
     for dll in "${PE_DLLS[@]}"; do
         paths+=("dlls/$dll/i386-windows/$dll.dll")
     done
     (cd /build/wine/build \
         && ../configure -q --enable-archs=i386 --without-x --without-freetype --disable-tests \
         && make -j"$(nproc)" "${paths[@]}")
+    # libgcc is linked in prebuilt; its helpers are never exported, so their store-form moves are left.
+    i686-w64-mingw32-nm -g --defined-only "$(i686-w64-mingw32-gcc -print-libgcc-file-name)" 2>/dev/null \
+        | awk '$2 == "T" { print $3 }' > /build/libgcc.syms
     for dll in "${PE_DLLS[@]}"; do
-        i686-w64-mingw32-strip -o "/x86/$dll.dll" "/build/wine/build/dlls/$dll/i386-windows/$dll.dll"
+        built=/build/wine/build/dlls/$dll/i386-windows/$dll.dll
+        i686-w64-mingw32-strip -o "/x86/$dll.dll" "$built"
+        # Code that reached no assembler through mingw-as-load.sh shows up as store-form register moves.
+        left=$(i686-w64-mingw32-objdump -d -j .text "$built" | awk '
+            NR == FNR { lib["<" $1 ">:"] = 1; next }
+            /^[0-9a-f]+ <.*>:$/ { inlib = ($2 in lib); next }
+            !inlib && /^ *[0-9a-f]+:\t(66 )?8[89] [c-f][0-9a-f] +\tmov / { n++ }
+            END { print n + 0 }' /build/libgcc.syms -)
+        if [ "$left" != 0 ]; then
+            echo "build-component.sh: $dll.dll has $left register-to-register moves in store form outside libgcc" >&2
+            exit 1
+        fi
     done
 }
 
@@ -466,7 +482,7 @@ LIST
         > "$RT/usr/local/lib/box86.id"
     echo "$VGL_COMMIT $(sha256sum "${VGL_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')" \
         > "$RT/opt/VirtualGL/.id"
-    echo "$WINE_SRC_SHA $(sha256sum "${WINE_PATCHES[@]}" | cut -d' ' -f1 | tr '\n' ' ')" \
+    echo "$WINE_SRC_SHA ${PE_DLLS[*]} $(sha256sum "${WINE_PATCHES[@]}" "$SRC/mingw-as-load.sh" | cut -d' ' -f1 | tr '\n' ' ')" \
         > "$RT/root/wine/pe-dlls.id"
     echo "$OTVDM_COMMIT $(sha256sum "${OTVDM_PATCHES[@]}" "$SRC/winevdm-shim.c" | cut -d' ' -f1 | tr '\n' ' ')" \
         > "$RT/usr/local/share/winlab/otvdm.id"
@@ -536,7 +552,7 @@ LIST
         cd "$SRC"
         sha256sum pins.sh build-component.sh growstack.c noaffinity.c wincue.c wincd-define.c wine.sh wineserver.sh \
             get-wine.sh xstart.sh winsession.sh winentries.sh wincd.sh winnine.sh wingl.sh xorg-lab.conf drirc prefix.reg \
-            winevdm-shim.c run.sh play.sh win.sh folder.sh wine-add.sh winadd.sh launch.sh backup.d/winecellar-bottles.item
+            winevdm-shim.c mingw-as-load.sh run.sh play.sh win.sh folder.sh wine-add.sh winadd.sh launch.sh backup.d/winecellar-bottles.item
         for f in "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
                  "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}"; do
             sha256sum "$(basename "$f")"
