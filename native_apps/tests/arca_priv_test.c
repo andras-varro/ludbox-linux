@@ -706,6 +706,11 @@ int main(void) {
       CHECK(call(NULL, "1 2 3 4\nrm -rf /\n", 0, "calib-save") == 1, "calib-save: a stray later line refused");
       CHECK(call(NULL, "1 2 3 4\nreach 1 2 3\n", 0, "calib-save") == 1, "calib-save: short reach line refused");
       CHECK(call(NULL, "", 0, "calib-save") == 1, "calib-save: empty body refused");
+      CHECK(call(NULL, "# Line 1: touch calibration \xe2\x80\x94 the raw\xe2\x86\x92panel curve\n10 20 30 40  50 60 70 80\n", 0, "calib-save") == 0 && strstr(get("/etc/touch_calibration.conf"), "\xe2\x80\x94") != NULL, "calib-save: a UTF-8 comment line is accepted and written");
+      put("/etc/touch_calibration.conf", good, 0644);
+      CHECK(call(NULL, "10 20 30 40  50 60 70 80\n1 2 3 4 \xc3\xa9\n", 0, "calib-save") == 1, "calib-save: a non-comment line with a byte >= 0x80 refused");
+      CHECK(call(NULL, "# bad \x01 comment\n10 20 30 40  50 60 70 80\n", 0, "calib-save") == 1, "calib-save: a comment line with a control byte refused");
+      CHECK(call(NULL, "# bad \x7f comment\n10 20 30 40  50 60 70 80\n", 0, "calib-save") == 1, "calib-save: a comment line with DEL refused");
       { static char big[5000]; memset(big, '#', sizeof big - 1); big[0] = '1'; memcpy(big, "1 2 3 4\n#", 9); big[4098] = '\n'; big[4099] = 0;
         CHECK(call(NULL, big, 0, "calib-save") == 1, "calib-save: over 4 KB refused"); }
       CHECK(strcmp(get("/etc/touch_calibration.conf"), good) == 0, "calib-save: every refusal left the file untouched");

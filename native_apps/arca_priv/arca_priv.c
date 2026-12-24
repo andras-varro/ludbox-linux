@@ -820,7 +820,9 @@ static int calib_words(const char *line, size_t len, const char *keyword, int n)
 }
 
 /* The body must be the file touch_save_calibration writes: comments, one 8-number (or legacy 4-number) curve line first,
- * then optionally the 4-number bezel line and the `reach` line.  Anything else is refused: the file is read by every app. */
+ * then optionally the 4-number bezel line and the `reach` line.  Anything else is refused: the file is read by every app.
+ * Comment lines may carry UTF-8 text (bytes >= 0x80); control bytes and DEL are refused on every line, and every non-comment
+ * line stays printable ASCII. */
 static int calib_valid(const char *b, size_t len) {
     int curve = 0, bezel = 0, reach = 0;
     if (len < 1 || len > PRIV_CALIB_CAP || memchr(b, '\0', len)) return 0;
@@ -829,7 +831,8 @@ static int calib_valid(const char *b, size_t len) {
         const char *nl = memchr(l, '\n', len - i);
         size_t ll = nl ? (size_t)(nl - l) : len - i;
         i += nl ? ll + 1 : ll;
-        for (size_t k = 0; k < ll; k++) if ((unsigned char)l[k] < 0x20 || (unsigned char)l[k] > 0x7e) return 0;
+        int cmt = ll > 0 && l[0] == '#';   /* a comment may carry UTF-8 (>= 0x80); no line may carry a control byte or DEL */
+        for (size_t k = 0; k < ll; k++) { unsigned char c = (unsigned char)l[k]; if (c < 0x20 || c == 0x7f || (c > 0x7e && !cmt)) return 0; }
         if (ll == 0 || l[0] == '#') continue;
         if (!curve) { if (!calib_words(l, ll, NULL, 8) && !calib_words(l, ll, NULL, 4)) return 0; curve = 1; }
         else if (!bezel && calib_words(l, ll, NULL, 4)) bezel = 1;

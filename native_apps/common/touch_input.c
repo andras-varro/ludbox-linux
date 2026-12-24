@@ -732,12 +732,12 @@ int touch_format_calibration(TouchInput *touch, char *buf, size_t n) {
     if (!f) return -1;
 
     fprintf(f, "# Screen configuration\n");
-    fprintf(f, "# Line 1: touch calibration — the raw→panel curve, per axis the raw\n");
+    fprintf(f, "# Line 1: touch calibration -- the raw->panel curve, per axis the raw\n");
     fprintf(f, "#         readings at panel 0, dim/4, 3*dim/4 and dim-1:\n");
     fprintf(f, "#           x0 x_knot_lo x_knot_hi x1   y0 y_knot_lo y_knot_hi y1\n");
     fprintf(f, "#         Three linear segments, least-squares fitted over the interior\n");
     fprintf(f, "#         targets. The endpoints are the FIT's own values and may fall\n");
-    fprintf(f, "#         outside 0..4095 — that is correct and must not be clamped: the\n");
+    fprintf(f, "#         outside 0..4095 -- that is correct and must not be clamped: the\n");
     fprintf(f, "#         digitiser saturates before the physical edge, so clamping tilts\n");
     fprintf(f, "#         the outer segment and the cursor runs ahead of the finger.\n");
     fprintf(f, "#         Four numbers here is the legacy endpoint-only form and is still\n");
@@ -747,13 +747,13 @@ int touch_format_calibration(TouchInput *touch, char *buf, size_t n) {
             touch->raw_knot_hi_x, touch->raw_max_x,
             touch->raw_min_y, touch->raw_knot_lo_y,
             touch->raw_knot_hi_y, touch->raw_max_y);
-    fprintf(f, "# Line 2: bezel margins — top bottom left right\n");
+    fprintf(f, "# Line 2: bezel margins -- top bottom left right\n");
     fprintf(f, "#         (panel pixels hidden by the bezel; the drawing surface is\n");
     fprintf(f, "#          the rectangle inside them. Omit the line for the defaults.)\n");
     fprintf(f, "%d %d %d %d\n",
             touch->calib.bezel_top, touch->calib.bezel_bottom,
             touch->calib.bezel_left, touch->calib.bezel_right);
-    fprintf(f, "# Line 3 (optional): 'reach' — the raw extremes the physical EDGES\n");
+    fprintf(f, "# Line 3 (optional): 'reach' -- the raw extremes the physical EDGES\n");
     fprintf(f, "#         actually emit, from the wizard's edge sweep:\n");
     fprintf(f, "#           reach x_lo x_hi y_lo y_hi\n");
     fprintf(f, "#         Pushed through line 1's curve, these give the band that is\n");
