@@ -44,7 +44,7 @@ dtparam=audio=on
 # The hardware watchdog /sbin/watchdog feeds (rcS.d/S06watchdog). On by default, stated here.
 dtparam=watchdog=on
 
-# Serial console on the mini UART, GPIO 14/15 (ttyS0, cmdline.txt and /etc/inittab). The PL011 stays
+# The mini UART on GPIO 14/15 (ttyS0) is on, but carries no kernel console and no getty: nothing drains it at shutdown, so a console on it blocks poweroff. The PL011 stays
 # with the on-board Bluetooth, which the kernel attaches itself (krnbt, on by default).
 enable_uart=1
 

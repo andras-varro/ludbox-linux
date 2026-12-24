@@ -4,7 +4,7 @@ What a Ludbox Linux card for the Raspberry Pi carries beyond the shared root fil
 
 | Path | What it is |
 |---|---|
-| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`; `kernel=kernel7.img` under `[pi3]`, `kernel=kernel7l.img` under `[pi4]`), the vc4 KMS overlay of the Pi 4 family (`dtoverlay=vc4-kms-v3d` under `[pi4]`), the 800x480 firmware framebuffer of the Pi 3, audio, the watchdog and the mini UART (`enable_uart=1`). |
+| `boot/config.txt` | The firmware's boot configuration, copied to p1: 32-bit kernel (`arm_64bit=0`; `kernel=kernel7.img` under `[pi3]`, `kernel=kernel7l.img` under `[pi4]`), the vc4 KMS overlay of the Pi 4 family (`dtoverlay=vc4-kms-v3d` under `[pi4]`), the 800x480 firmware framebuffer of the Pi 3, audio, the watchdog and the mini UART (`enable_uart=1`, no console on it). |
 | `boot/cmdline.txt` | The kernel command line, copied to p1. One line; `root=` names the root role of `ARCA_PART_ROLES` in `lib/arca-identify.sh`, the serial console is the one the inittab's getty runs on, and `video=HDMI-A-1:e` keeps the first HDMI connector of the KMS display on. |
 | `boot/cmdline-pi3.txt` | The Pi 3's command line (`cmdline.txt` without `video=` plus `quiet loglevel=3`), selected by `cmdline=` under `[pi3]` in `config.txt`; same `root=` rule. |
 | `overlay/` | Files that replace the shared root filesystem's on a Pi. Each one has an `rpi4` install record in `device-files/provision-rules.conf`, so the card builder and `provision.sh` install the same set. |
@@ -57,7 +57,7 @@ The commits are in `firmware.list`, one list for both Pis; the licence rows abov
 
 ## Console and touch
 
-The serial console is the mini UART on GPIO 14/15 at 115200 baud: `console=ttyS0,115200` in `cmdline.txt` and the getty on `ttyS0` in `overlay/etc/inittab`, which is otherwise the shared inittab.
+There is no serial console: the mini UART on GPIO 14/15 (ttyS0) never drains on our card (`/proc/tty/driver/serial` showed `tx:35` after an hour, measured on a Pi 400 and a Pi 3), so a `console=ttyS0` or a getty on it blocks the `rc 0` echo to `/dev/console` and `poweroff` hangs. `cmdline.txt` names only `console=tty0`, and `overlay/etc/inittab` is the shared one without its serial getty.
 
 The official 7-inch DSI display's touch is `rpi-ft5406`, an overlay the firmware applies itself when it finds that display; `config.txt` does not name it. That this happens on our card is unverified.
 

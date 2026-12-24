@@ -21,8 +21,8 @@
 #      on /usr/lib/arca/arca-board.sh; the gate is the first command after the source line;
 #      ARCA_BOARDS is the set the table maps to; native_apps/common/board.c holds the same table (with
 #      a fixture control); the card's PI_DTBS are the DTBs kernel/rpi4/build-image.sh builds
-#   E  the Pi boot pack: the Pi inittab is the image's with the getty on ttyS0; cmdline.txt is one
-#      line booting the ARCA_PART_ROLES root, its serial console the getty's tty and baud; config.txt
+#   E  the Pi boot pack: the Pi inittab is the image's without the serial getty; cmdline.txt is one
+#      line booting the ARCA_PART_ROLES root, with no serial console= (both cmdlines); config.txt
 #      keeps its load-bearing lines; firmware.list is well-formed, pinned to commits, with a licence
 #      document per source commit; the README names every destination; the rpi4 provision records
 #      and the overlay's files are one set. Every check has a fixture control
@@ -311,19 +311,19 @@ FWLIST="$PI_DIR/firmware.list"
 README="$PI_DIR/README.md"
 RULES="$REPO_DIR/device-files/provision-rules.conf"
 
-# inittab_ok ARCA PI: the Pi's inittab is the image's with ttyO1 on ttyS0 and the ctrlaltdel line
+# inittab_ok ARCA PI: the Pi's inittab is the image's without its ttyO1 getty (the mini UART is off: a console or getty on it blocks shutdown, the Pi has no ttyO1) and with the ctrlaltdel line
 # on arca-ctrlaltdel (Ctrl+Alt+Del ends a Wine session on the Pi, else reboots), comments aside.
-# Only those two substitutions are expected; any other difference fails the diff.
+# Only those two changes are expected; any other difference fails the diff.
 inittab_ok() {
-    diff <(grep -v '^#' "$1" | sed -e 's/ttyO1/ttyS0/g' -e 's|^::ctrlaltdel:/sbin/reboot$|::ctrlaltdel:/usr/sbin/arca-ctrlaltdel|') <(grep -v '^#' "$2") > /dev/null \
-        && grep -q '^ttyS0::respawn:/sbin/getty ' "$2" && ! grep -q ttyO1 "$2"
+    diff <(grep -v -e '^#' -e '^$' "$1" | grep -v '^ttyO1::respawn:' | sed -e 's|^::ctrlaltdel:/sbin/reboot$|::ctrlaltdel:/usr/sbin/arca-ctrlaltdel|') <(grep -v -e '^#' -e '^$' "$2") > /dev/null \
+        && ! grep -q '^tty[A-Za-z0-9]*::respawn:' "$2" && ! grep -q ttyO1 "$2"
 }
-inittab_ok "$ARCA_INITTAB" "$PI_INITTAB"; chk "E the Pi inittab is the image's with the getty on ttyS0"
+inittab_ok "$ARCA_INITTAB" "$PI_INITTAB"; chk "E the Pi inittab is the image's without the serial getty"
 { cat "$PI_INITTAB"; echo '::sysinit:/bin/true'; } > "$T/inittab.extra"
 ! inittab_ok "$ARCA_INITTAB" "$T/inittab.extra"; chk "E negative control: an inittab with an extra line"
-sed 's/ttyS0/ttyO1/g' "$PI_INITTAB" > "$T/inittab.o1"
-differs "$PI_INITTAB" "$T/inittab.o1" "inittab on ttyO1"
-! inittab_ok "$ARCA_INITTAB" "$T/inittab.o1"; chk "E negative control: an inittab still on ttyO1"
+{ cat "$PI_INITTAB"; echo 'ttyS0::respawn:/sbin/getty -L 115200 ttyS0 vt102'; } > "$T/inittab.getty"
+differs "$PI_INITTAB" "$T/inittab.getty" "inittab with a getty on ttyS0"
+! inittab_ok "$ARCA_INITTAB" "$T/inittab.getty"; chk "E negative control: an inittab with a getty on ttyS0"
 
 # one_line FILE: exactly one line, newline-terminated.
 one_line() { [ "$(wc -l < "$1")" -eq 1 ] && [ "$(tail -c 1 "$1" | od -An -tx1 | tr -d ' \n')" = 0a ]; }
@@ -344,20 +344,14 @@ sed 's|root=[^ ]* ||' "$CMDLINE" > "$T/cmdline.noroot"
 differs "$CMDLINE" "$T/cmdline.noroot" "cmdline without root="
 ! root_ok "$T/cmdline.noroot"; chk "E negative control: a cmdline.txt with no root="
 
-# console_ok CMDLINE INITTAB: the serial console= is the tty and baud of the getty.
-console_ok() {
-    local c g
-    c=$(grep -oE 'console=tty[A-Za-z]+[0-9]+,[0-9]+' "$1" | head -1 | sed 's/^console=\(.*\),\(.*\)$/\1 \2/')
-    g=$(sed -n 's|^\(tty[A-Za-z0-9]*\)::respawn:/sbin/getty -L \([0-9]*\) \1 .*|\1 \2|p' "$2")
-    [ -n "$c" ] && [ "$c" = "$g" ]
-}
-console_ok "$CMDLINE" "$PI_INITTAB"; chk "E the serial console of cmdline.txt is the getty's tty and baud"
-sed 's/console=ttyS0,115200/console=ttyS0,9600/' "$CMDLINE" > "$T/cmdline.baud"
-differs "$CMDLINE" "$T/cmdline.baud" "cmdline at 9600"
-! console_ok "$T/cmdline.baud" "$PI_INITTAB"; chk "E negative control: a console at another baud"
-sed 's/ttyS0/ttyAMA0/g' "$PI_INITTAB" > "$T/inittab.ama"
-differs "$PI_INITTAB" "$T/inittab.ama" "getty on ttyAMA0"
-! console_ok "$CMDLINE" "$T/inittab.ama"; chk "E negative control: a getty on another tty"
+# no_serial_console FILE: no console= on a ttyS, the disabled mini UART. A kernel console that never drains
+# blocks the shutdown entries' own echo to /dev/console, so poweroff hangs forever (measured on a Pi 400 and a Pi 3).
+no_serial_console() { ! tr ' ' '\n' < "$1" | grep -q '^console=ttyS'; }
+no_serial_console "$CMDLINE"; chk "E cmdline.txt has no console= on ttyS0 (the mini UART never drains)"
+no_serial_console "$PI_DIR/boot/cmdline-pi3.txt"; chk "E cmdline-pi3.txt has no console= on ttyS0"
+sed 's/^/console=ttyS0,115200 /' "$CMDLINE" > "$T/cmdline.s0"
+differs "$CMDLINE" "$T/cmdline.s0" "cmdline with console=ttyS0"
+! no_serial_console "$T/cmdline.s0"; chk "E negative control: a cmdline.txt with console=ttyS0"
 
 # console_level FILE: the console loglevel the command line sets (quiet = 4, loglevel=N). The shared Pi card's one
 # cmdline.txt leaves it alone; the Pi 3 has cmdline-pi3.txt (`quiet loglevel=3`, [pi3] cmdline=): a 3 B Bluetooth UART overruns on console output.
