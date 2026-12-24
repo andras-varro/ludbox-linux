@@ -52,6 +52,11 @@ starts it after; start does nothing while the key is off. **It never writes
   first `/dev/dri/cardN` whose `DRM_IOCTL_MODE_GETRESOURCES` reports a connector (the render-only card has
   none). Without one the daemon reads `--fb` (default `/dev/fb0`) through `grab_fbdev`, the path of every
   kernel without KMS and of the RW20 board.
+- **`arca_mirror --snapshot <file|->` is the one-shot of the same capture** (`snapshot()`): `mirror_drm_find`,
+  `mirror_drm_open`, one `mirror_drm_frame`, written as a binary PPM by `mirror_ppm_write`; no password, web
+  directory or switch needed, and a running daemon or the app holding the card is not disturbed. Exit 1 with
+  a reason when there is no KMS device or no readable frame (it never reads fb0). `fbshot.sh` uses it on a KMS board,
+  where the app scans out its own buffer and fb0 shows a stale frame.
 - **No source yet is not an error.** `vc4` is a module and the daemon starts at boot, possibly before it
   loads. With neither source ready the RFB screen is `NO_SOURCE_W` x `NO_SOURCE_H` and black, one line
   (`no display yet ...`) is logged, and the search repeats every `SOURCE_RETRY_US` until one is found

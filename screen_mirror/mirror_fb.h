@@ -5,6 +5,7 @@
 #define MIRROR_FB_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 /* Bitfields as reported by FBIOGET_VSCREENINFO. */
@@ -56,6 +57,12 @@ size_t mirror_drm_span(uint32_t offset, uint32_t pitch, uint32_t w, uint32_t h, 
  * 32-bit buffer. */
 void mirror_convert(const MirrorConv *c, const uint8_t *src, uint32_t stride,
                     uint32_t w, uint32_t h, uint32_t *dst);
+
+/* Writes a w x h frame (layout fmt, rows stride bytes apart) as a binary PPM (P6) to out, so
+ * a reader needs no stride or depth.  Returns 0, or -1 on an unsupported format, a size of 0
+ * or over 16384, or a write error. */
+int mirror_ppm_write(FILE *out, const MirrorFmt *fmt, const uint8_t *src, uint32_t stride,
+                     uint32_t w, uint32_t h);
 
 typedef void (*MirrorRectFn)(void *ud, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 

@@ -156,7 +156,7 @@ A generic card carries no key and refuses SSH until the panel opens it; the step
 
 ### Developing on a unit — update, then deploy
 
-Build/deploy loop for writing code; the unit runs our own root and takes key-only SSH. To look at the panel: `./fbshot.sh <ip> [out.png]` in WSL (one ssh, decoded at the device's own stride; keep the PNG outside the repo).
+Build/deploy loop for writing code; the unit runs our own root and takes key-only SSH. To look at the panel: `./fbshot.sh <ip> [out.png]` in WSL (one ssh; a KMS board is read through `arca_mirror --snapshot` because its app does not draw to fb0, else fb0 at the device's own stride; prints which; keep the PNG outside the repo).
 
 ```bash
 # Update the system setup: backs the unit's per-unit state up first, installs, reboots

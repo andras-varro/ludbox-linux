@@ -2,6 +2,8 @@
 
 #include <drm/drm_fourcc.h>
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int mirror_conv_init(MirrorConv *c, const MirrorFmt *f,
@@ -152,4 +154,45 @@ uint32_t mirror_diff_tiles(uint32_t *shown, const uint32_t *cur, uint32_t w, uin
         }
     }
     return n;
+}
+
+int mirror_ppm_write(FILE *out, const MirrorFmt *fmt, const uint8_t *src, uint32_t stride,
+                     uint32_t w, uint32_t h)
+{
+    MirrorConv c;
+    uint32_t *row;
+    uint8_t *rgb;
+
+    if (w == 0 || h == 0 || w > 16384 || h > 16384
+        || mirror_conv_init(&c, fmt, 0, 8, 16) < 0) {
+        return -1;
+    }
+    row = malloc((size_t)w * 4);
+    rgb = malloc((size_t)w * 3);
+    if (row == NULL || rgb == NULL) {
+        free(row);
+        free(rgb);
+        return -1;
+    }
+    if (fprintf(out, "P6\n%u %u\n255\n", w, h) < 0) {
+        free(row);
+        free(rgb);
+        return -1;
+    }
+    for (uint32_t y = 0; y < h; y++) {
+        mirror_convert(&c, src + (size_t)y * stride, stride, w, 1, row);
+        for (uint32_t x = 0; x < w; x++) {
+            rgb[x * 3] = (uint8_t)row[x];
+            rgb[x * 3 + 1] = (uint8_t)(row[x] >> 8);
+            rgb[x * 3 + 2] = (uint8_t)(row[x] >> 16);
+        }
+        if (fwrite(rgb, 3, w, out) != w) {
+            free(row);
+            free(rgb);
+            return -1;
+        }
+    }
+    free(row);
+    free(rgb);
+    return 0;
 }

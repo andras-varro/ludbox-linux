@@ -88,7 +88,8 @@ static void usage(const char *prog)
     fprintf(stderr,
             "usage: %s --password-file <path> --www <dir> [--fb /dev/fb0] [--port 5900]\n"
             "          [--http-port 5800] [--fps 10] [--control]\n"
-            "  --fb is the framebuffer device read when no KMS device with a connector exists.\n", prog);
+            "       %s --snapshot <file|->   one frame of the KMS scanout as a PPM, then exit\n"
+            "  --fb is the framebuffer device read when no KMS device with a connector exists.\n", prog, prog);
 }
 
 static int parse_int(const char *s, int lo, int hi, int *out)
@@ -815,6 +816,46 @@ static int start_failed(Mirror *m)
     return 1;
 }
 
+/* One-shot capture of the KMS scanout as a PPM: no password, no web directory, no server, and
+ * nothing that disturbs a running daemon or the app holding the card.  The app draws to its
+ * own DRM buffer, so /dev/fb0 on a KMS board shows a stale frame.  Exit 0, or 1 with the
+ * reason on stderr when there is no readable scanout. */
+static int snapshot(const char *path)
+{
+    MirrorDrm d = { .fd = -1 };
+    MirrorDrmFrame f;
+    char card[32];
+    FILE *out;
+    int rc = 1;
+
+    if (mirror_drm_find(card, sizeof card) < 0) {
+        fprintf(stderr, "arca_mirror: no KMS device with a connector\n");
+        return 1;
+    }
+    if (mirror_drm_open(&d, card) < 0) {
+        fprintf(stderr, "arca_mirror: cannot open %s: %s\n", card, strerror(errno));
+        return 1;
+    }
+    if (mirror_drm_frame(&d, &f) != MIRROR_DRM_FRAME) {
+        fprintf(stderr, "arca_mirror: no readable frame on %s: %s\n", card, f.note);
+        mirror_drm_close(&d);
+        return 1;
+    }
+    out = strcmp(path, "-") == 0 ? stdout : fopen(path, "wb");
+    if (out == NULL) {
+        fprintf(stderr, "arca_mirror: cannot write %s: %s\n", path, strerror(errno));
+    } else if (mirror_ppm_write(out, &f.fmt, f.base, f.stride, f.w, f.h) < 0 || fflush(out) != 0) {
+        fprintf(stderr, "arca_mirror: writing the snapshot failed\n");
+    } else {
+        rc = 0;
+    }
+    if (out != NULL && out != stdout) {
+        fclose(out);
+    }
+    mirror_drm_close(&d);
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     const char *fb_path = "/dev/fb0";
@@ -833,6 +874,9 @@ int main(int argc, char **argv)
     int standin;
     long long http_open_at = -HTTP_HOLD_US;
 
+    if (argc == 3 && strcmp(argv[1], "--snapshot") == 0) {
+        return snapshot(argv[2]);
+    }
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *val = (i + 1 < argc) ? argv[i + 1] : NULL;

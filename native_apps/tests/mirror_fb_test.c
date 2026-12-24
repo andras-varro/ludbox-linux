@@ -17,11 +17,14 @@
  *      with the matching bitfields (a modifier flag with linear passes), any
  *      other format or modifier is refused; the mapped span covers the offset,
  *      the padded rows and the last row's pixels, and a short pitch, an empty
- *      frame or an oversized span gives 0. */
+ *      frame or an oversized span gives 0;
+ *   E  PPM snapshot: P6 header, RGB byte order, padded rows skipped, RGB565 scaled,
+ *      an empty size or an unsupported depth refused. */
 #include "mirror_fb.h"
 
 #include <drm/drm_fourcc.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int fails, checks;
@@ -161,6 +164,38 @@ int main(void)
         CHECK(mirror_drm_span(0, 3840u * 4u, 3840, 2160, 32) == 3840u * 4u * 2160u);
         CHECK(mirror_drm_span(0, 65536, 16384, 4096, 32) == 0);
         CHECK(mirror_drm_span(0xFFFFFFF0u, 4, 1, 1, 32) == 0);
+    }
+
+
+    /* E  PPM snapshot: header, RGB order, row padding skipped, 565 scaled, bad input refused */
+    {
+        uint32_t px[2 * 4] = { 0x00FF8040, 0x00010203, 0xAAAAAAAA, 0xBBBBBBBB,
+                               0x00000000, 0x00FFFFFF, 0xCCCCCCCC, 0xDDDDDDDD };
+        uint16_t p16[2 * 2] = { 0xF800, 0x001F, 0xEEEE, 0xEEEE };
+        char *buf = NULL;
+        size_t len = 0;
+        FILE *o;
+
+        o = open_memstream(&buf, &len);
+        CHECK(mirror_ppm_write(o, &xrgb, (const uint8_t *)px, 16, 2, 2) == 0);
+        fclose(o);
+        CHECK(len == 11 + 12);
+        CHECK(memcmp(buf, "P6\n2 2\n255\n", 11) == 0);
+        CHECK(memcmp(buf + 11, "\xFF\x80\x40\x01\x02\x03\x00\x00\x00\xFF\xFF\xFF", 12) == 0);
+        free(buf);
+        buf = NULL;
+        o = open_memstream(&buf, &len);
+        CHECK(mirror_ppm_write(o, &r565, (const uint8_t *)p16, 4, 2, 1) == 0);
+        fclose(o);
+        CHECK(len == 11 + 6);
+        CHECK(memcmp(buf, "P6\n2 1\n255\n", 11) == 0);
+        CHECK(memcmp(buf + 11, "\xFF\x00\x00\x00\x00\xFF", 6) == 0);
+        free(buf);
+        o = open_memstream(&buf, &len);
+        CHECK(mirror_ppm_write(o, &xrgb, (const uint8_t *)px, 16, 0, 2) == -1);
+        CHECK(mirror_ppm_write(o, &(MirrorFmt){ 24, 16, 8, 8, 8, 0, 8 }, (const uint8_t *)px, 16, 2, 2) == -1);
+        fclose(o);
+        free(buf);
     }
 
     printf("%d passed, %d failed\n", checks - fails, fails);

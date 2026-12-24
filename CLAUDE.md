@@ -281,7 +281,7 @@ tool-level traps rather than device facts, and each has cost real time.
   of the gate: `SYSTEM_ANALYSIS.md#61-cortex-a8-has-no-hardware-integer-divide`.
 - **Framebuffer bpp is per-app — confirm it before decoding a screenshot.** Every native app pins
   **32bpp XRGB8888**; **ScummVM and the VNC remote session run 16bpp RGB565**. Screenshot:
-  `./fbshot.sh <ip> out.png` (in WSL; one ssh, decodes at the device's own stride and bpp). By hand:
+  `./fbshot.sh <ip> out.png` (in WSL; one ssh; on a KMS board it reads the live scanout through `arca_mirror --snapshot`, else fb0 at the device's own stride and bpp). By hand:
   `ssh root@<ip> cat /dev/fb0 > fb.raw`, then `python3 fb565_to_png.py fb.raw fb.png --stride <bytes>`
   (stride from `/sys/class/graphics/fb0/stride`; 8192 on the RW20, not 3200). ⚠️ **Run `fbset | grep geometry` on the device and believe it** —
   an app killed mid-session leaves the panel in a mode nothing running asked for, and a 32bpp frame is
