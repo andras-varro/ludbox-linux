@@ -71,6 +71,8 @@ typedef int32_t EGLint;
 #define EGL_DMA_BUF_PLANE0_FD_EXT 0x3272
 #define EGL_DMA_BUF_PLANE0_OFFSET_EXT 0x3273
 #define EGL_DMA_BUF_PLANE0_PITCH_EXT 0x3274
+#define EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT 0x3443
+#define EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT 0x3444
 
 static struct {
     EGLDisplay (*GetPlatformDisplay)(unsigned, void *, const intptr_t *);
@@ -305,9 +307,13 @@ static const char *zc_try(uint32_t fourcc)
 {
     for (int i = 0; i < ZC_N; i++) {
         if (fb_drm_scanout_new((int)fb_w, (int)fb_h, fourcc, &zs[i])) { return "no scanout buffer"; }
+        /* The modifier must be stated as linear (0): a V3D screen opened on the render node alone takes an
+         * import without one as UIF-tiled, and the display, which reads the dumb buffer linear, shows the
+         * tiles as a garbled picture. A driver without modifier import refuses the image: read-back. */
         EGLint a[] = { EGL_WIDTH, (EGLint)fb_w, EGL_HEIGHT, (EGLint)fb_h, EGL_LINUX_DRM_FOURCC_EXT, (EGLint)fourcc,
                        EGL_DMA_BUF_PLANE0_FD_EXT, zs[i].fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
-                       EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)zs[i].pitch, EGL_NONE };
+                       EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)zs[i].pitch,
+                       EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, 0, EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, 0, EGL_NONE };
         if (!(zimg[i] = gl.CreateImageKHR(dpy, NULL, EGL_LINUX_DMA_BUF_EXT, NULL, a))) {
             fprintf(stderr, "retro: hw render: dma-buf import failed (0x%x)\n", egl.GetError()); return "dma-buf import";
         }
