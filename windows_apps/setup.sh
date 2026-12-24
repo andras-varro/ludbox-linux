@@ -69,9 +69,10 @@ cat /etc/resolv.conf > "$R/etc/resolv.conf"
 cat /etc/hosts > "$R/etc/hosts"
 mkdir -p "$R/root/winlab-src" "$R/ludbox/apps"
 echo "$WINLAB" > "$R/ludbox/host-lab"
-for f in chroot-setup.sh pins.sh box86-epoll-pwait2.patch box86-signal-emu-state.patch box86-custommem-lock.patch box86-fault-read-write.patch box86-neon-memcpy.patch box86-d3dadapter9-window-info.patch box86-perfmap.patch virtualgl-async-readback.patch wine-ddraw-popup-windows.patch wine-d2d1-glyph-clip.patch wine-d2d1-geometry.patch wine-d2d1-mesh.patch get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-lab.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c wincue.c; do
+for f in chroot-setup.sh pins.sh get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-lab.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c wincue.c; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
+cp "$HERE"/*.patch "$R/root/winlab-src/"
 "$WINLAB/run.sh" --root "bash /root/winlab-src/chroot-setup.sh"
 # The prefix is made as the wine account, never as root.
 "$WINLAB/run.sh" "WINEDLLOVERRIDES=mscoree,mshtml= wine wineboot -i"
