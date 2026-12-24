@@ -3,6 +3,7 @@
  * when the helper wants one.  One implementation for every page and tool that calls the helper. */
 #ifndef ARCA_PRIV_UI_H
 #define ARCA_PRIV_UI_H
+#include <stdbool.h>
 #include <stddef.h>
 #include "framebuffer.h"
 #include "touch_input.h"
@@ -24,10 +25,13 @@ typedef enum {
 PrivState priv_state(int rc, const char *err);
 /* Short failure line for a page's status bar (upper case, no trailing stop); "" for PRIV_OK. */
 const char *priv_state_text(PrivState s);
+/* true: the typed password was wrong, so the prompt stays open (red WRONG PASSWORD line, empty field).
+ * false for every other state: the prompt closes and the page shows priv_state_text() (lockout included). */
+bool priv_pw_retry(PrivState s);
 
 /* Runs the verb.  On PRIV_AUTH asks for the password once (masked keyboard, pad and keyboard work; Esc or
- * pad B cancels = PRIV_CANCEL), retries with it and wipes the buffer.  A wrong password returns
- * PRIV_BAD_PASSWORD for the page to show; the operator repeats the action to enter another.
+ * pad B cancels = PRIV_CANCEL), retries with it and wipes the buffer.  A wrong password keeps the prompt open
+ * with a red line and an empty field; a lockout (PRIV_LOCKED) or any other failure closes it and is returned.
  * gm may be NULL (touch only).  Other arguments as priv_run(). */
 PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                     const void *in, size_t in_len, char *out, size_t out_cap);
