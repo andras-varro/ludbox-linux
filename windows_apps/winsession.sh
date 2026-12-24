@@ -27,6 +27,7 @@ INNO_KEYS=$HOME/winsession-inno
 VERKEYS=$HOME/winver-keys
 INSTALL_MARK=/tmp/winsession-install
 DESKTOP_MAX=/tmp/xstart-desktop
+DESKTOP_FIT=$HOME/winsession-fit
 
 # stop_wine: the start-of-session cleanup (no disc is touched: run.sh --cd drives made the drives just before).
 stop_wine() {
@@ -99,6 +100,34 @@ centre_desktops() {
     done
 }
 
+# fit_desktop: the Wine desktop's size (Explorer\Desktops Default, 800x480 from prefix.reg) matches the X screen when
+# win.sh could not give the session the tile's size (WIN_FIT_DESKTOP=1: no size chosen, or xrandr refused it), so a
+# larger display is not left with a small box in its middle. A session with its size chosen keeps the shipped default,
+# put back (once, by the marker) after a fitted one. The root window gets an arrow pointer where xsetroot is installed.
+fit_desktop() {
+    if command -v xsetroot >/dev/null 2>&1; then
+        DISPLAY=:0 xsetroot -cursor_name left_ptr 2>/dev/null
+    fi
+    want=
+    if [ "${WIN_FIT_DESKTOP:-}" = 1 ]; then
+        geo=$(DISPLAY=:0 xdotool getdisplaygeometry 2>/dev/null) || geo=
+        case $geo in
+        [0-9]*" "[0-9]*) want=${geo% *}x${geo#* } ;;
+        esac
+    elif [ -f "$DESKTOP_FIT" ]; then
+        want=800x480
+    fi
+    if [ -z "$want" ] || [ "$want" = "$(cat "$DESKTOP_FIT" 2>/dev/null)" ]; then
+        return 0
+    fi
+    WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\Explorer\Desktops' /v Default /d "$want" /f >> "$LOG" 2>&1 < /dev/null
+    if [ "${WIN_FIT_DESKTOP:-}" = 1 ]; then
+        echo "$want" > "$DESKTOP_FIT"
+    else
+        rm -f "$DESKTOP_FIT"
+    fi
+}
+
 # x_wait: the X server run.sh --x started answers this account (up to 30 s).
 x_wait() {
     i=0
@@ -119,6 +148,7 @@ session() {
     stop_wine
     : > "$LOG"
     x_wait >> "$LOG" 2>&1 || return 1
+    fit_desktop
     DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &
     drives
     (

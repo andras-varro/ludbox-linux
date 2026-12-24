@@ -153,6 +153,7 @@ SUITE_ROWS=(
     "license_patches_test.sh|deploy"
     "winsession_install_test.sh|deploy"
     "winsession_version_test.sh|deploy"
+    "winsession_fit_test.sh|deploy"
     "winnine_auto_test.sh|deploy"
     "wingl_test.sh|deploy"
     "folder_sh_test.sh|deploy"

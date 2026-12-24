@@ -163,10 +163,13 @@ for c in /sys/class/drm/card[0-9]*-*; do
     fi
 done
 if [ -n "$screen" ] && [ -n "$kms" ]; then
-    cmd="{ DISPLAY=:0 xrandr -s $screen || echo 'win.sh: $screen is not a display mode, the session keeps the current one' >&2; }; $cmd"
+    cmd="{ DISPLAY=:0 xrandr -s $screen || { echo 'win.sh: $screen is not a display mode, the session keeps the current one' >&2; export WIN_FIT_DESKTOP=1; }; }; $cmd"
 elif [ -n "$screen" ] && ! fbset -g "${screen%x*}" "${screen#*x}" "${screen%x*}" "${screen#*x}" 32; then
     echo "win.sh: the framebuffer refused $screen" >&2
     exit 1
+elif [ -z "$screen" ]; then
+    # No size chosen: the session keeps the unit's size, and the Wine desktop fills it (winsession fit_desktop).
+    cmd="export WIN_FIT_DESKTOP=1; $cmd"
 fi
 # The CD drives need root (loop device, mount): the tile's discs (<id>.cd, one Unix path per line, read as the wine
 # account) go through run.sh --cd, which mounts only regular files the wine account can read; restore unmounts them.
