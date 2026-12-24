@@ -150,14 +150,15 @@ static bool ask_new(Framebuffer *fb, TouchInput *touch, char *a, char *b) {
 static bool ask_current(Framebuffer *fb, TouchInput *touch, bool either, char *cur) {
     const char *const av[] = { "auth-check", either ? "either" : NULL, NULL };
     char buf[PW_MAX + 4], out[64];
+    const char *msg = NULL;     /* after a wrong one the dialog reopens with an empty field and says so in red */
     for (;;) {
-        if (keyboard_enter_masked(fb, touch, cp_gamepad(), either ? "CURRENT OR ADMIN PASSWORD" : "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+        if (keyboard_enter_masked_msg(fb, touch, cp_gamepad(), either ? "CURRENT OR ADMIN PASSWORD" : "ADMIN PASSWORD", msg, cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
         snprintf(buf, sizeof buf, "%s\n", cur);
         PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
         wipe(buf, sizeof buf);
         if (s == PRIV_OK) return true;
         if (s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) { cp_status(priv_state_text(s), false); return false; }
-        cp_status("WRONG PASSWORD", false);
+        msg = "WRONG PASSWORD";
         wipe(cur, PW_MAX + 2);
     }
 }
