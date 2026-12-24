@@ -21,7 +21,7 @@
 #
 # ── What it looks for ───────────────────────────────────────────────────────
 # Structural patterns, in this file (they name no person and no machine):
-#   HOME_PATH   /home/<anything but a device home>  (device homes: /home/root and every home in
+#   HOME_PATH   /home/<anything but a device home or a pax header name>  (device homes: /home/root and every home in
 #               rootfs/board/arca/users.table; a build host account with one of those names is not caught)
 #   USERS_PATH  /Users/<name>                    hard fail; the Jellyfin API words below are exempt
 #   WIN_USERS   <drive>:\Users
@@ -68,6 +68,9 @@ ALLOW_FILE="${ARCA_LEAK_ALLOW:-$SCRIPT_DIR/leak-allow.txt}"
 # like /home/root: an image or update that carries /etc/passwd carries them.
 USERS_TABLE="${ARCA_LEAK_USERS_TABLE:-$SCRIPT_DIR/../rootfs/board/arca/users.table}"
 DEVICE_HOMES='^/home/root$'
+# A pax-format tar names the extended header of /home/<x> "/home/PaxHeaders/<x>" (older GNU tar:
+# "PaxHeaders.<pid>"); the rootfs tar carries them for the homes. A tar format name, not a host home.
+DEVICE_HOMES="$DEVICE_HOMES|^/home/PaxHeaders(\\.[0-9]+)?\$"
 if [[ -r "$USERS_TABLE" ]]; then
     while read -r h; do
         [[ "$h" =~ ^/home/[A-Za-z0-9._-]+$ ]] && DEVICE_HOMES="$DEVICE_HOMES|^${h//./\\.}\$"
@@ -304,6 +307,7 @@ self_test() {
     {
         printf 'plain text, no host\0'
         printf '/%s/root/data /%s/%%s/Items /%s/AuthenticateByName\n' "$h" "$u" "$u"
+        printf '/%s/PaxHeaders/wine\0/%s/PaxHeaders.123/arca\0' "$h" "$h"
         printf 'usage: ssh [user@]hostname\n'
     } > "$d/decoy.bin"
     ( cd "$d" && tar -czf "$FX/clean.tar.gz" decoy.bin ); xz -c "$d/decoy.bin" > "$FX/clean.xz"
