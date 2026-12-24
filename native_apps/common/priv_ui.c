@@ -18,6 +18,7 @@ PrivState priv_state(int rc, const char *err) {
         if (err && strstr(err, "no admin password")) return PRIV_NO_ADMIN;
         if (err && strstr(err, "locked")) return PRIV_LOCKED;
         if (err && strstr(err, "wrong password")) return PRIV_BAD_PASSWORD;
+        /* "admin password needed" is the probe answer: PRIV_AUTH, so the caller opens its prompt */
         return PRIV_AUTH;
     default: return PRIV_NO_HELPER;
     }

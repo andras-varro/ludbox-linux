@@ -71,6 +71,7 @@ int main(void) {
     CHECK(priv_state(2, "arca_priv: wrong password\n") == PRIV_BAD_PASSWORD);
     CHECK(priv_state(2, "arca_priv: no admin password set\n") == PRIV_NO_ADMIN);
     CHECK(priv_state(2, "arca_priv: locked, try later\n") == PRIV_LOCKED);
+    CHECK(priv_state(2, "arca_priv: admin password needed\n") == PRIV_AUTH);
     for (int s = PRIV_AUTH; s <= PRIV_CANCEL; s++) CHECK(priv_state_text((PrivState)s)[0] != '\0');
     CHECK(priv_state_text(PRIV_OK)[0] == '\0');
 

@@ -57,6 +57,7 @@ static int call(const char *pw, const char *in, int hook, const char *args) {
         dup2(o, 1);
         dup2(ip[0], 0);
         dup2(pp[0], 3);
+        if (!hook) { int e = open(P("/stderr"), O_WRONLY | O_CREAT | O_TRUNC, 0600); if (e >= 0) dup2(e, 2); }
         if (hook) { close(2); struct rlimit rl = { 0, RLIM_INFINITY }; setrlimit(RLIMIT_FSIZE, &rl); }
         close(ip[1]); close(pp[1]);
         if (call_uid && (setresgid(call_uid, call_uid, call_uid) != 0 || setresuid(call_uid, call_uid, call_uid) != 0)) {
@@ -326,8 +327,40 @@ int main(void) {
     CHECK(call("rootpw\n", NULL, 0, "setting-set wifi on") == 0 && strcmp(get("/etc/arca/system.conf"), "# keep\nwifi=on\nssh_mode=key\n") == 0, "setting-set replaces one key, keeps the rest");
     CHECK(call("rootpw\n", NULL, 0, "setting-set update_channel beta") == 0 && strstr(get("/etc/arca/system.conf"), "update_channel=beta\n"), "setting-set adds a key");
     CHECK(call("rootpw\n", NULL, 0, "mirror-enable on") == 3 || 1, "debug verb needs auth");
+    {   /* no password at all is a probe, not a guess: no delay, no counter, no "wrong password" (the prompt opens on it) */
+        put("/run/arca-priv/fail", "", 0600);
+        int r = call(NULL, NULL, 0, "admin-mode-set on");
+        CHECK(r == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "no password: exit 2, nothing done");
+        CHECK(!strstr(get("/stderr"), "wrong password") && strstr(get("/stderr"), "admin password needed"), "no password: stderr says password needed, not wrong password");
+        CHECK(strcmp(get("/run/arca-priv/fail"), "") == 0, "no password: the fail counter is untouched");
+        call(NULL, NULL, 0, "admin-mode-set on"); call(NULL, NULL, 0, "admin-mode-set on");
+        CHECK(strcmp(get("/run/arca-priv/fail"), "") == 0, "three probes in a row: still no counter");
+        call("bad\n", NULL, 0, "admin-mode-set on");
+        CHECK(strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0 && strstr(get("/stderr"), "wrong password"), "one wrong password: the counter is exactly 1");
+        call("bad\n", NULL, 0, "admin-mode-set on");
+        CHECK(strncmp(get("/run/arca-priv/fail"), "2 ", 2) == 0, "two wrong passwords: the counter is 2");
+        put("/run/arca-priv/fail", "", 0600);
+    }
+    {   /* the Users page flows with a root password set and admin mode off: probe (free), then the change with the admin password */
+        char *sh0 = strdup(get("/etc/shadow"));
+        put("/run/arca-priv/fail", "", 0600);
+        CHECK(call("", NULL, 0, "users-passwd user") == 2 && strstr(get("/stderr"), "admin password needed") && strcmp(get("/run/arca-priv/fail"), "") == 0 && strcmp(get("/etc/shadow"), sh0) == 0, "users-passwd probe: needs the admin password, no counter, no change");
+        put("/etc/arca/admin-mode", "", 0644);
+        CHECK(call("", NULL, 0, "users-passwd user") == 1 && strcmp(get("/etc/shadow"), sh0) == 0, "users-passwd probe with admin mode on: refused as empty, shadow unchanged");
+        unlink(P("/etc/arca/admin-mode"));
+        CHECK(call("wrongpw\nnewpw\nnewpw\n", NULL, 0, "users-passwd user") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0 && strcmp(get("/etc/shadow"), sh0) == 0, "users-passwd with a wrong admin password: refused, counter exactly 1");
+        CHECK(call("rootpw\nnewpw\nnewpw\n", NULL, 0, "users-passwd user") == 0 && strcmp(get("/etc/shadow"), sh0) != 0 && strstr(get("/etc/shadow"), "\narca:$6$") && strcmp(get("/run/arca-priv/fail"), "") == 0, "users-passwd arca with the admin password: exit 0, hash changed, counter cleared");
+        char *sh1 = strdup(get("/etc/shadow"));
+        CHECK(call("rootpw\nnewroot\nnewroot\n", NULL, 0, "users-passwd root") == 0 && strcmp(get("/etc/shadow"), sh1) != 0 && strcmp(get("/run/arca-priv/fail"), "") == 0, "users-passwd root with the admin password: exit 0, hash changed, counter 0");
+        CHECK(call("newroot\nrootpw\nrootpw\n", NULL, 0, "users-passwd root") == 0, "the new root password works as the admin password (restores the fixture)");
+        put("/run/arca-priv/fail", "", 0600);
+        put("/etc/shadow", sh0, 0640);   /* the fixture back for the tests below */
+        free(sh0); free(sh1);
+    }
     for (int i = 0; i < 5; i++) call("bad\n", NULL, 0, "admin-mode-set on");
     CHECK(call("rootpw\n", NULL, 0, "admin-mode-set on") == 2 && access(P("/etc/arca/admin-mode"), F_OK) != 0, "locked after 5 failures, even the right password");
+    call(NULL, NULL, 0, "admin-mode-set on");
+    CHECK(strstr(get("/stderr"), "locked"), "locked and no password: stderr says locked");
     {   /* the lock window is on CLOCK_BOOTTIME: a wall-clock jump (the open time verb) cannot clear it */
         struct timespec bt; clock_gettime(CLOCK_BOOTTIME, &bt);
         char fl[64];

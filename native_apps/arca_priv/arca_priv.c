@@ -219,7 +219,10 @@ static int authenticate(const char *password) {
     clock_gettime(CLOCK_BOOTTIME, &ts);
     long now = (long)ts.tv_sec;
     if (count >= 5 && last <= now && now - last < 60) { fprintf(stderr, "arca_priv: locked, try later\n"); close(fd); return 2; }
-    if (password && sha512crypt_verify(password, field)) { if (ftruncate(fd, 0) != 0) { } close(fd); return 0; }
+    /* No password at all is a probe (the caller asks whether one is needed so it can open its prompt), not a guess:
+     * no delay and no failure counted, or every probe would burn a lockout slot.  The lock above still answers first. */
+    if (!password) { fprintf(stderr, "arca_priv: admin password needed\n"); close(fd); return 2; }
+    if (sha512crypt_verify(password, field)) { if (ftruncate(fd, 0) != 0) { } close(fd); return 0; }
 #ifndef ARCA_PRIV_TESTING
     sleep(2);   /* slow down guessing, lock still held; a test build skips it */
 #endif

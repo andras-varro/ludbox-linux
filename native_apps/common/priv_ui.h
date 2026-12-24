@@ -11,7 +11,7 @@
 typedef enum {
     PRIV_OK = 0,        /* exit 0 */
     PRIV_AUTH,          /* exit 2, no reason given: a password is needed */
-    PRIV_BAD_PASSWORD,  /* exit 2, "wrong password" */
+    PRIV_BAD_PASSWORD,  /* exit 2, "wrong password" (a guess was made and counted) */
     PRIV_NO_ADMIN,      /* exit 2, "no admin password set" */
     PRIV_LOCKED,        /* exit 2, "locked": too many wrong passwords */
     PRIV_REFUSED,       /* exit 1: the helper refused the verb or its words */

@@ -143,25 +143,25 @@ static bool ask_new(Framebuffer *fb, TouchInput *touch, char *a, char *b) {
     return true;
 }
 
-/* users-passwd <who>: without the current admin password first (first boot and admin-mode need none), and
- * with it on the helper's say-so. */
+/* users-passwd <who>.  Order: the helper is asked first, with an empty frame that changes nothing, whether it needs
+ * the current admin password; if it does, ADMIN PASSWORD is asked BEFORE the new password (twice) and travels with
+ * the change.  First boot and admin mode need none.  The probe counts no failed try. */
 static void set_password(Framebuffer *fb, TouchInput *touch, const char *who) {
-    char a[PW_MAX + 2] = "", b[PW_MAX + 2] = "", cur[PW_MAX + 2] = "", buf[3 * PW_MAX + 8], out[64];
+    char a[PW_MAX + 2] = "", b[PW_MAX + 2] = "", cur[PW_MAX + 2] = "", buf[3 * PW_MAX + 8] = "", out[64];
     const char *const av[] = { "users-passwd", who, NULL };
+    PrivState s = priv_state(priv_run(av, NULL, 0, "", out, sizeof out), priv_client_last_error());
+    bool need_cur = s == PRIV_AUTH;
+    if (s == PRIV_LOCKED || s == PRIV_NO_HELPER || s == PRIV_NO_ADMIN) { cp_status(priv_state_text(s), false); return; }
+    if (need_cur && keyboard_enter_masked(fb, touch, cp_gamepad(), "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
     if (ask_new(fb, touch, a, b)) {
-        snprintf(buf, sizeof buf, "%s\n%s\n", a, a);
-        PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
-        if (s == PRIV_AUTH) {
-            if (keyboard_enter_masked(fb, touch, cp_gamepad(), "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) s = PRIV_CANCEL;
-            else {
-                snprintf(buf, sizeof buf, "%s\n%s\n%s\n", cur, a, a);
-                s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
-                if (s == PRIV_AUTH) s = PRIV_BAD_PASSWORD;
-            }
-        }
+        if (need_cur) snprintf(buf, sizeof buf, "%s\n%s\n%s\n", cur, a, a);
+        else snprintf(buf, sizeof buf, "%s\n%s\n", a, a);
+        s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
+        if (s == PRIV_AUTH) s = PRIV_BAD_PASSWORD;
         if (s == PRIV_OK) cp_status("PASSWORD CHANGED", true);
-        else if (s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
+        else cp_status(priv_state_text(s), false);
     }
+done:
     wipe(a, sizeof a); wipe(b, sizeof b); wipe(cur, sizeof cur); wipe(buf, sizeof buf);
 }
 
