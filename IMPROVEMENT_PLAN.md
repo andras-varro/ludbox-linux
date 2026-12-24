@@ -166,7 +166,7 @@ From a deep folder, back goes up one level at a time to the root and only then l
 
 ### F211. Files: unpack an archive — open, operator request 2026-12-24 (Pi 400), needed
 
-An action on a zip (at least), and on tar and gz files, that unpacks into a folder beside the archive. **Measured:** `rootfs/board/arca/busybox.fragment` sets only `stat` options and the rest comes from the Buildroot BusyBox default configuration; **[unverified]** which of `unzip`, `tar` and `gunzip` the built image carries (check with `busybox --list` on a unit, or the built `.config`). **Next:** that check, then the action with progress and cancel like COPY. Shares its design with the Retro add-games entry, which must also unpack archives. **Done when** a zip, a tar and a gz on a stick unpack from Files on a unit.
+An action on a zip (at least), and on tar and gz files, that unpacks into a folder beside the archive. **Measured:** `rootfs/board/arca/busybox.fragment` sets only `stat` options and the rest comes from the Buildroot BusyBox default configuration; `busybox --list` on a v3.5.0 Pi 400 (2026-12-24) has `unzip`, `tar`, `gunzip`, `bunzip2`, `unxz` and `xz`, so no new tool is needed. **Next:** the action with progress and cancel like COPY. Shares its design with the Retro add-games entry, which must also unpack archives. **Done when** a zip, a tar and a gz on a stick unpack from Files on a unit.
 
 ### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
