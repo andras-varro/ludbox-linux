@@ -1539,6 +1539,8 @@ int main(int argc, char *argv[]) {
     uint32_t last_job_draw = 0;
     InputState in;
     memset(&in, 0, sizeof in);
+    TouchGuard tguard;
+    touch_guard_init(&tguard);
 
     while (running) {
         uint32_t now = get_time_ms();
@@ -1576,6 +1578,9 @@ int main(int argc, char *argv[]) {
 
         touch_poll(&touch);
         TouchState ts = touch_get_state(&touch);
+        /* A finger still down from the child (the terminal's EXIT fires on press) must not act on this screen:
+         * its release would tap the row under it and open the same file again. */
+        if (!touch_guard_pass(&tguard, ts.pressed || ts.held, now)) memset(&ts, 0, sizeof ts);
         gamepad_poll(&gp, &in, 0, 0, false);
         gamepad_tick(&gp, now);
         rk_poll(now);
@@ -1724,6 +1729,7 @@ int main(int argc, char *argv[]) {
             for (int k = 0; k < 2; k++) pane_reload(&P[k]);     /* the file may have changed; the cursor stays on it */
             if (pid < 0 || (WIFEXITED(cst) && WEXITSTATUS(cst) == 127)) set_status(ST_WARN, "CANNOT START THE VIEWER");
             hdr_press = -1; bar.press = TB_NONE;
+            touch_guard_screen_changed(&tguard, get_time_ms());
             needs_redraw = true;
             continue;
         }
