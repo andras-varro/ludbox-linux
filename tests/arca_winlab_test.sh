@@ -553,7 +553,7 @@ check "M cd_mount runs losetup under BusyBox 1.37 timeout syntax (timeout SECS l
 # the loop node is readable by the wine account once the image passed every check, and its old owner and mode come back on release
 m_share() { m_run "$MR/lib.sh" > /dev/null 2>&1 && grep -q "^chgrp $(id -g) /dev/loop8" "$JD/log" && grep -q '^chmod 0640 /dev/loop8' "$JD/log" && [ -s "$JD/st/i.perm" ]; }
 check "M cd_mount gives the wine account's group read access (0640) to the loop node after the checks" m_share
-m_noshare() { l_swap "$LB/lib.sh" && ! grep -q '^ch\(grp\|mod\|own\) /dev/' "$JD/log"; }
+m_noshare() { l_swap "$LB/lib.sh" && ! grep -q '^ch\(grp\|mod\|own\) .*/dev/loop' "$JD/log"; }
 check "M the loop node is not shared when a check detaches the image" m_noshare
 # shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
 m_unshare() { printf '/dev/loop8\n' > "$JD/st/i.loop"; printf '0:6:660\n' > "$JD/st/i.perm"; rm -f "$JD/log"; ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$JD/bin:$PATH"; . "$MR/lib.sh"; cd_release i ) > /dev/null 2>&1; grep -q '^chown 0:6 /dev/loop8' "$JD/log" && grep -q '^chmod 660 /dev/loop8' "$JD/log" && grep -q '^losetup -d /dev/loop8' "$JD/log" && [ ! -e "$JD/st/i.perm" ]; }
