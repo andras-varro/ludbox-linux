@@ -1,4 +1,4 @@
-/* priv_argv.h - the argv a privileged tile is started with when the launcher is not root.
+/* priv_argv.h - the argv a privileged tile is started with.
  * A Wine Cellar tile (privileged=yes, shortcut or not) goes through the helper's wine-launch verb, which
  * takes exactly one word, the tile's stem; the helper's own table decides everything else, so the
  * framebuffer and touch devices do not travel.  Kept as a pure function so a host test can see the argv. */
