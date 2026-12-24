@@ -1135,13 +1135,14 @@ cmd_import() {
 # ($ROOT/home, where the big trees live), never the tmpfs under /tmp: a 900 MB bottle buffered in RAM took 1.8 GB of it.
 # cleanup() removes it on every exit path; one a killed run left behind (its pid is gone) is swept here.
 stage_dest() {
-  mkdir -p "$ROOT/home" || die "cannot create $ROOT/home"
-  for sd in "$ROOT"/home/.arca-restore.*; do
+  sdir="$ROOT/home"
+  mkdir -p "$sdir" || die "cannot create $sdir"
+  for sd in "$sdir"/.arca-restore.*; do
     [ -d "$sd" ] || continue
     sp=${sd##*.}
     kill -0 "$sp" 2> /dev/null || rm -rf "$sd"
   done
-  TMP="$ROOT/home/.arca-restore.$$"
+  TMP="$sdir/.arca-restore.$$"
   rm -rf "$TMP"
   mkdir -m 0700 "$TMP" || die "cannot create the staging folder"
 }
