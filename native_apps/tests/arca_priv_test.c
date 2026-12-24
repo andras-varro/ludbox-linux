@@ -855,10 +855,10 @@ int main(void) {
         CHECK(call("userpw\n", NULL, 0, "users-passwd root") == 2, "users-passwd root never takes the user's password");
         unlink(P("/run/arca-priv/fail"));
         CHECK(call("bad\n", NULL, 0, "auth-check either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "auth-check either: a wrong password is refused and counted");
-        CHECK(call("userpw\nnewuser\nnewuser\n", NULL, 0, "users-passwd user either") == 0 && strcmp(get("/run/arca-priv/fail"), "") == 0, "users-passwd user either with the user's own password: changed, counter cleared");
+        CHECK(call("userpw\nnewuser\nnewuser\n", NULL, 0, "users-passwd user either") == 0 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "users-passwd user either with the user's own password: changed, the failure counter is NOT cleared");
         char fld[400];
         CHECK(shadow_field(get("/etc/shadow"), "arca", fld, sizeof fld) == 0 && sha512crypt_verify("newuser", fld) && shadow_field(get("/etc/shadow"), "root", fld, sizeof fld) == 0 && sha512crypt_verify("rootpw", fld), "only the default user's hash changed");
-        CHECK(call("wrong\nzz\nzz\n", NULL, 0, "users-passwd user either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0 && shadow_field(get("/etc/shadow"), "arca", fld, sizeof fld) == 0 && sha512crypt_verify("newuser", fld), "users-passwd user either with a wrong password: refused, counted, unchanged");
+        CHECK(call("wrong\nzz\nzz\n", NULL, 0, "users-passwd user either") == 2 && strncmp(get("/run/arca-priv/fail"), "2 ", 2) == 0 && shadow_field(get("/etc/shadow"), "arca", fld, sizeof fld) == 0 && sha512crypt_verify("newuser", fld), "users-passwd user either with a wrong password: refused, counted, unchanged");
         CHECK(call("rootpw\nviaroot\nviaroot\n", NULL, 0, "users-passwd user either") == 0, "users-passwd user either with the admin password works");
         put("/etc/shadow", dsh, 0640); unlink(P("/run/arca-priv/fail"));
         CHECK(call("x\n", NULL, 0, "auth-check either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "image default: a wrong password is counted");

@@ -225,12 +225,15 @@ static int authenticate(const char *password, int accept_user) {
     /* No password at all is a probe (the caller asks whether one is needed so it can open its prompt), not a guess:
      * no delay and no failure counted, or every probe would burn a lockout slot.  The lock above still answers first. */
     if (!password) { fprintf(stderr, "arca_priv: admin password needed\n"); close(fd); return 2; }
-    int good = sha512crypt_verify(password, field);
+    const int admin_ok = sha512crypt_verify(password, field);
+    int good = admin_ok;
     if (!good && accept_user && !default_pw_in_use()) {   /* the image default is never a credential: only the admin password works until it is changed */
         char ufield[400];
         good = shadow_field(sh, arca_user_name(), ufield, sizeof ufield) == 0 && ufield[0] && ufield[0] != '!' && ufield[0] != '*' && sha512crypt_verify(password, ufield);
     }
-    if (good) { if (ftruncate(fd, 0) != 0) { } close(fd); return 0; }
+    /* Only the admin password clears the failure counter: the default user's own password must not reset the admin
+     * lockout, or someone who knows it could interleave it with admin guesses and never reach the lock. */
+    if (good) { if (admin_ok && ftruncate(fd, 0) != 0) { } close(fd); return 0; }
 #ifndef ARCA_PRIV_TESTING
     sleep(2);   /* slow down guessing, lock still held; a test build skips it */
 #endif
