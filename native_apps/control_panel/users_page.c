@@ -143,20 +143,41 @@ static bool ask_new(Framebuffer *fb, TouchInput *touch, char *a, char *b) {
     return true;
 }
 
+/* The current password on the masked keyboard, checked at once by the helper's auth-check (the helper does the
+ * check; this only asks).  A wrong one is said so and asked again; the failure counts toward the shared lockout, so
+ * a lock ends the loop.  either: the default user's own current password is accepted as well as the admin one.
+ * False = cancelled, locked or the helper unavailable (status posted where one applies); *cur holds the password. */
+static bool ask_current(Framebuffer *fb, TouchInput *touch, bool either, char *cur) {
+    const char *const av[] = { "auth-check", either ? "either" : NULL, NULL };
+    char buf[PW_MAX + 4], out[64];
+    for (;;) {
+        if (keyboard_enter_masked(fb, touch, cp_gamepad(), either ? "CURRENT OR ADMIN PASSWORD" : "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) return false;
+        snprintf(buf, sizeof buf, "%s\n", cur);
+        PrivState s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
+        wipe(buf, sizeof buf);
+        if (s == PRIV_OK) return true;
+        if (s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) { cp_status(priv_state_text(s), false); return false; }
+        cp_status("WRONG PASSWORD", false);
+        wipe(cur, PW_MAX + 2);
+    }
+}
+
 /* users-passwd <who>.  Order: the helper is asked first, with an empty frame that changes nothing, whether it needs
- * the current admin password; if it does, ADMIN PASSWORD is asked BEFORE the new password (twice) and travels with
+ * the current admin password; if it does, the current password is asked and checked at once (ask_current: auth-check, wrong = asked again) BEFORE the new password (twice) and travels with
  * the change.  First boot and admin mode need none.  The probe counts no failed try. */
 static void set_password(Framebuffer *fb, TouchInput *touch, const char *who) {
     char a[PW_MAX + 2] = "", b[PW_MAX + 2] = "", cur[PW_MAX + 2] = "", buf[3 * PW_MAX + 8] = "", out[64];
     const char *const av[] = { "users-passwd", who, NULL };
+    const bool user_pw = strcmp(who, "user") == 0;   /* the default user's change also takes that user's own current password */
+    const char *const av_user[] = { "users-passwd", who, "either", NULL };
     PrivState s = priv_state(priv_run(av, NULL, 0, "", out, sizeof out), priv_client_last_error());
     bool need_cur = s == PRIV_AUTH;
     if (s == PRIV_LOCKED || s == PRIV_NO_HELPER || s == PRIV_NO_ADMIN) { cp_status(priv_state_text(s), false); return; }
-    if (need_cur && keyboard_enter_masked(fb, touch, cp_gamepad(), "ADMIN PASSWORD", cur, PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) goto done;
+    if (need_cur && !ask_current(fb, touch, user_pw, cur)) goto done;
     if (ask_new(fb, touch, a, b)) {
         if (need_cur) snprintf(buf, sizeof buf, "%s\n%s\n%s\n", cur, a, a);
         else snprintf(buf, sizeof buf, "%s\n%s\n", a, a);
-        s = priv_state(priv_run(av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
+        s = priv_state(priv_run(need_cur && user_pw ? av_user : av, NULL, 0, buf, out, sizeof out), priv_client_last_error());
         if (s == PRIV_AUTH) s = PRIV_BAD_PASSWORD;
         if (s == PRIV_OK) cp_status("PASSWORD CHANGED", true);
         else cp_status(priv_state_text(s), false);

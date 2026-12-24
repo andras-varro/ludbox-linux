@@ -327,8 +327,8 @@ Who administers the unit. The unit ships with root locked; the Users page sets t
 
 | Control | What it does | Only with |
 |---|---|---|
-| SET / CHANGE ADMIN PASSWORD | Types the new password twice on the masked on-screen keyboard. Once a password exists (and admin mode is off) it first asks for the current admin password | |
-| SET / CHANGE (user name) PASSWORD | The same for the ordinary user's password, which the Terminal and SSH ask for | |
+| SET / CHANGE ADMIN PASSWORD | Types the new password twice on the masked on-screen keyboard. Once a password exists (and admin mode is off) it first asks for the current admin password and checks it at once (a wrong one is refused before you type the new one; it counts toward the same lockout as any wrong try) | |
+| SET / CHANGE (user name) PASSWORD | The same for the ordinary user's password, which the Terminal and SSH ask for. The current password may be the admin password or the user's own current one, except while the user still has the image default password (then only the admin password works). Wrong tries share the one lockout | |
 | (user name) IS ADMIN: YES / NO | Admin mode: while YES, anyone at the screen may change system settings with no password. Not secure; leave it NO once an admin password is set | |
 | MAKE THIS USER ADMIN (NOT SECURE) | First-start choice only: admin mode with no password asked. Its neighbour, SET ADMIN PASSWORD, is the secure choice | first start |
 

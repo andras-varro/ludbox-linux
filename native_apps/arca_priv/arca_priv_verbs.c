@@ -306,9 +306,10 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->kind = events ? PRIV_WIFI_EVENTS : PRIV_WIFI_CTL; out->cls = PRIV_OPEN; out->needs_stdin = !events; out->a[0] = i;
         return 0;
     }
-    if (strcmp(verb, "auth-check") == 0) {
-        if (argc != 2) return refuse(out);
-        out->kind = PRIV_AUTH_CHECK; out->cls = PRIV_ADMIN;
+    if (strcmp(verb, "auth-check") == 0) {   /* [either]: "either" also accepts the default user's own current password (never the image default) */
+        int either = argc == 3 && strcmp(argv[2], "either") == 0;
+        if (argc != 2 && !either) return refuse(out);
+        out->kind = PRIV_AUTH_CHECK; out->cls = PRIV_ADMIN; out->a[1] = either ? "either" : NULL;
         return 0;
     }
     if (strcmp(verb, "users-status") == 0) {
@@ -355,9 +356,10 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         if (argc != 3 || !(strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0 || strcmp(argv[2], "restart") == 0)) return refuse(out);
         return set_exec(out, PRIV_DEBUG, "/etc/init.d/screen-mirror", strcmp(argv[2], "on") == 0 ? "start" : strcmp(argv[2], "off") == 0 ? "stop" : "restart", NULL);
     }
-    if (strcmp(verb, "users-passwd") == 0) {
-        if (argc != 3 || !(strcmp(argv[2], "root") == 0 || strcmp(argv[2], "user") == 0)) return refuse(out);
-        out->kind = PRIV_USERS_PASSWD; out->cls = PRIV_ADMIN; out->a[0] = argv[2];
+    if (strcmp(verb, "users-passwd") == 0) {   /* root|user, and for user an optional "either": the current password may be the default user's own */
+        int either = argc == 4 && strcmp(argv[2], "user") == 0 && strcmp(argv[3], "either") == 0;
+        if (!either && (argc != 3 || !(strcmp(argv[2], "root") == 0 || strcmp(argv[2], "user") == 0))) return refuse(out);
+        out->kind = PRIV_USERS_PASSWD; out->cls = PRIV_ADMIN; out->a[0] = argv[2]; out->a[1] = either ? "either" : NULL;
         return 0;
     }
     if (strcmp(verb, "admin-mode-set") == 0) {

@@ -831,6 +831,54 @@ int main(void) {
         put("/etc/arca/admin-mode", "", 0644);
         free(shs);
     }
+    /* --- auth-check either / users-passwd user either: the default user's own current password also passes, never the
+     * image default; every wrong try counts on the one shared lockout --- */
+    {
+        char rh[200], uh[200], shw[900], dsh[900], *shs;
+        sha512crypt_with_salt("rootpw", "abcdefgh", 5000, rh, sizeof rh);
+        sha512crypt_with_salt("userpw", "ijklmnop", 5000, uh, sizeof uh);
+        snprintf(shw, sizeof shw, "daemon:*:1:1\nroot:%s:19000:0:99999:7:::\narca:%s:19000:0:99999:7:::\nwine:!:1\n", rh, uh);
+        snprintf(dsh, sizeof dsh, "daemon:*:1:1\nroot:%s:19000:0:99999:7:::\narca:%s:19000:0:99999:7:::\nwine:!:1\n", rh, ARCA_DEFAULT_PW_HASH);
+        shs = strdup(get("/etc/shadow"));
+        put("/etc/shadow", shw, 0640);
+        unlink(P("/run/arca-priv/fail")); unlink(P("/etc/arca/admin-mode"));
+        cls("auth-check either", PRIV_ADMIN, "auth-check either is an admin verb");
+        cls("users-passwd user either", PRIV_ADMIN, "users-passwd user either is an admin verb");
+        refused("auth-check other", "auth-check takes only the word either");
+        refused("auth-check either now", "auth-check either takes no more words");
+        refused("users-passwd root either", "either exists for the default user only");
+        refused("users-passwd user other", "users-passwd user takes only the word either");
+        CHECK(call("userpw\n", NULL, 0, "auth-check either") == 0, "auth-check either: the default user's own current password passes");
+        CHECK(call("rootpw\n", NULL, 0, "auth-check either") == 0, "auth-check either: the admin password passes");
+        CHECK(strstr(get("/var/log/arca/priv.log"), "auth-check") != NULL, "auth-check either is audited");
+        CHECK(call("userpw\n", NULL, 0, "auth-check") == 2, "plain auth-check never takes the user's password");
+        CHECK(call("userpw\n", NULL, 0, "users-passwd root") == 2, "users-passwd root never takes the user's password");
+        unlink(P("/run/arca-priv/fail"));
+        CHECK(call("bad\n", NULL, 0, "auth-check either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "auth-check either: a wrong password is refused and counted");
+        CHECK(call("userpw\nnewuser\nnewuser\n", NULL, 0, "users-passwd user either") == 0 && strcmp(get("/run/arca-priv/fail"), "") == 0, "users-passwd user either with the user's own password: changed, counter cleared");
+        char fld[400];
+        CHECK(shadow_field(get("/etc/shadow"), "arca", fld, sizeof fld) == 0 && sha512crypt_verify("newuser", fld) && shadow_field(get("/etc/shadow"), "root", fld, sizeof fld) == 0 && sha512crypt_verify("rootpw", fld), "only the default user's hash changed");
+        CHECK(call("wrong\nzz\nzz\n", NULL, 0, "users-passwd user either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0 && shadow_field(get("/etc/shadow"), "arca", fld, sizeof fld) == 0 && sha512crypt_verify("newuser", fld), "users-passwd user either with a wrong password: refused, counted, unchanged");
+        CHECK(call("rootpw\nviaroot\nviaroot\n", NULL, 0, "users-passwd user either") == 0, "users-passwd user either with the admin password works");
+        put("/etc/shadow", dsh, 0640); unlink(P("/run/arca-priv/fail"));
+        CHECK(call("x\n", NULL, 0, "auth-check either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "image default: a wrong password is counted");
+        CHECK(call("rootpw\n", NULL, 0, "auth-check either") == 0, "image default: the admin password still passes");
+        unlink(P("/run/arca-priv/fail"));
+        CHECK(call("", NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " defpw=yes "), "control: the fixture really carries the image default");
+        unlink(P("/run/arca-priv/fail"));
+        CHECK(call("imagedefault\n", NULL, 0, "auth-check either") == 2 && strncmp(get("/run/arca-priv/fail"), "1 ", 2) == 0, "image default: arca's own (default) password is refused as current and counted");
+        CHECK(call("imagedefault\nzz\nzz\n", NULL, 0, "users-passwd user either") == 2 && strcmp(get("/etc/shadow"), dsh) == 0, "image default: users-passwd user either with the default password refused, shadow unchanged");
+        put("/etc/shadow", shw, 0640); unlink(P("/run/arca-priv/fail"));
+        for (int i = 0; i < 5; i++) call("bad\n", NULL, 0, "auth-check either");
+        CHECK(call("userpw\n", NULL, 0, "auth-check either") == 2 && call("rootpw\n", NULL, 0, "auth-check either") == 2, "auth-check either shares the lock with the admin check after 5 failures");
+        unlink(P("/run/arca-priv/fail"));
+        for (int i = 0; i < 3; i++) call("bad\n", NULL, 0, "auth-check");
+        for (int i = 0; i < 2; i++) call("bad\n", NULL, 0, "auth-check either");
+        CHECK(call("userpw\n", NULL, 0, "auth-check either") == 2, "failures of both verbs add up on one counter");
+        unlink(P("/run/arca-priv/fail"));
+        put("/etc/shadow", shs, 0640); free(shs);
+        put("/etc/arca/admin-mode", "", 0644);
+    }
     /* --- users-status keys=: root's authorized_keys, a regular file, a line that is not blank or a comment --- */
     {
         const char *ak = "/home/root/.ssh/authorized_keys";

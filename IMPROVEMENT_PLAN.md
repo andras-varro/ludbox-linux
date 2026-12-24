@@ -132,14 +132,6 @@ With no resolution chosen the X screen stays 1920x1200 and the Wine desktop (Fil
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
 
-### F205. Users page: check the admin password right after the ADMIN step — open, operator request 2026-12-23
-
-The password change in `native_apps/control_panel/users_page.c` (`set_password`) asks ADMIN, NEW, REPEAT and sends all three to the helper at the end, so a mistyped admin password (easy on the touch keyboard) is reported only after the new password was typed twice. **Next:** right after the ADMIN step, check it with the helper's existing check-only verb (`auth-check`, `PRIV_AUTH_CHECK`, class `PRIV_ADMIN`, `native_apps/arca_priv/arca_priv_verbs.c` around line 309); on a wrong password say so at once and return to ADMIN. It counts toward the same lockout as any wrong try. **Done when** a wrong admin password is refused before NEW is asked, and the lockout counts it.
-
-### F206. Change the default user's password with the admin password or its own current one — open, operator request 2026-12-23
-
-Changing the arca (default user) password should accept the admin password or the user's own current password; ask the current one first, then the new one twice. While the user still has the image default password only the admin password works. The lockout is shared with the admin password. Not covered by another entry (checked by grep of this file). **Done when** both current passwords change the password, a wrong one counts toward the shared lockout, and the image default is refused as "current".
-
 ### F207. Retro: add games from within Retro — open, idea 2026-12-23, design open
 
 Add ROMs to the library directly from Retro, for example by picking them on a USB stick and copying them in. Source, system assignment and destination are not decided. **Needs a design agreed with the operator before any work starts.** The design must include unpacking archives, shared with the Files unpack entry (F211).

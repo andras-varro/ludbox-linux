@@ -32,7 +32,7 @@ typedef enum {
     PRIV_LAUNCH,           /* wine-launch: exec of a generated entry; the caller checks ownership first */
     PRIV_CONSOLE_GRAPHICS, /* in-process KDSETMODE KD_GRAPHICS on /dev/tty0 */
     PRIV_SETTING_SET,      /* a[0]=key a[1]=value (setting-set and remote-tap-enable) */
-    PRIV_USERS_PASSWD,     /* a[0]="root" or "user"; passwords on fd 3 */
+    PRIV_USERS_PASSWD,     /* a[0]="root" or "user"; a[1]="either": the current password may be the default user's own (not the image default); passwords on fd 3 */
     PRIV_WIFI_CTL,         /* a[0]=interface; one wpa_supplicant command on stdin */
     PRIV_WIFI_EVENTS,      /* a[0]=interface; relays wpa_supplicant unsolicited events to stdout until it is closed */
     PRIV_KILL_FOREGROUND,  /* SIGTERM then SIGKILL every process of the default user */
@@ -59,7 +59,7 @@ typedef enum {
     PRIV_UPDATE_NOTICE_ACK, /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
     PRIV_CD_MOUNT,         /* a[0]=a disc image (.iso/.udf/.bin, absolute): loop-mounted read-only, nosuid nodev, on /media/cd0 */
     PRIV_CD_UMOUNT,        /* no arguments: unmounts /media/cd0 */
-    PRIV_AUTH_CHECK        /* no action: succeeds only when the root password on fd 3 is right; admin-mode and the first-boot state never stand in for it */
+    PRIV_AUTH_CHECK        /* no action: succeeds only when the root password on fd 3 is right (a[1]="either": or the default user's own, never the image default); admin-mode and the first-boot state never stand in for it */
 } PrivKind;
 
 typedef struct {
