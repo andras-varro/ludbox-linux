@@ -177,20 +177,23 @@ static bool service_running(void) {
     return run_init("status") == 0;
 }
 
-static void persist_key(Config *cfg, const char *key, bool on) {
+/* Writes the key; false (the reason is on the status line) when it did not land, and the caller must not act on it. */
+static bool persist_key(Config *cfg, const char *key, bool on) {
     config_set(cfg, key, on ? "on" : "off");
-    if (config_save(cfg) != 0) {
-        cp_status("SAVE FAILED (NEEDS ROOT)", false);
-    }
+    return cp_config_save(cfg);
 }
 
+/* A toggle whose key could not be saved goes back to what the file says; the status line keeps the reason. */
 static CpPageResult mirror_input(Config *cfg, int tx, int ty, bool touching, uint32_t now) {
     if (pending != PEND_NONE) {               /* the status line was painted: do the slow part */
         int what = pending;
         pending = PEND_NONE;
         if (what == PEND_CONTROL) {
-            persist_key(cfg, "screen_mirror_control", ctl_on);
-            if (run_init("restart") != 0) {
+            bool want = ctl_on;
+            if (!persist_key(cfg, "screen_mirror_control", want)) {
+                ctl_on = !want;
+                config_set(cfg, "screen_mirror_control", ctl_on ? "on" : "off");
+            } else if (run_init("restart") != 0) {
                 cp_status("REMOTE CONTROL FAILED", false);
                 ctl_on = false;
                 persist_key(cfg, "screen_mirror_control", false);
@@ -199,8 +202,10 @@ static CpPageResult mirror_input(Config *cfg, int tx, int ty, bool touching, uin
             }
         } else {
             bool on = what == PEND_START;
-            persist_key(cfg, "screen_mirror", on);
-            if (run_init(on ? "start" : "stop") != 0) {
+            if (!persist_key(cfg, "screen_mirror", on)) {
+                mirror_on = !on;
+                config_set(cfg, "screen_mirror", mirror_on ? "on" : "off");
+            } else if (run_init(on ? "start" : "stop") != 0) {
                 cp_status("SCREEN MIRROR FAILED", false);
                 mirror_on = service_running();
                 persist_key(cfg, "screen_mirror", mirror_on);

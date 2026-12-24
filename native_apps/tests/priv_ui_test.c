@@ -9,7 +9,8 @@
  * B  priv_run() hands the helper's stderr back (priv_client_last_error);
  * C  priv_call(): an open verb never prompts; an admin verb prompts once and retries with the typed
  *    password; a wrong password is PRIV_BAD_PASSWORD; cancel is PRIV_CANCEL and runs nothing more;
- *    "no admin password set" and a missing helper are reported without a second run. */
+ *    "no admin password set" and a missing helper are reported without a second run;
+ * G  the Control Panel system-key writer prompts instead of failing, and the session cache asks once per visit. */
 #include "priv_ui.h"
 #include "priv_client.h"
 #include "keyboard.h"
@@ -37,7 +38,8 @@ int keyboard_enter_masked(Framebuffer *fb, TouchInput *t, GamepadManager *g, con
     if (kb_result == KB_RESULT_OK) strcpy(buf, kb_text);
     return kb_result;
 }
-void config_set_system_writer(int (*w)(const char *, const char *)) { (void)w; }
+static int (*captured_writer)(const char *, const char *);
+void config_set_system_writer(int (*w)(const char *, const char *)) { captured_writer = w; }
 
 int main(void) {
     char fake[] = "/tmp/priv_ui_fake_XXXXXX";
@@ -53,6 +55,10 @@ int main(void) {
         "refuse) exit 1;;\n"
         "fail) exit 3;;\n"
         "noadmin) echo 'arca_priv: no admin password set' >&2; exit 2;;\n"
+        "setting-set) IFS= read -r pw <&3 2>/dev/null || pw=\n"
+        "  if [ \"$pw\" = pw ]; then exit 0; fi\n"
+        "  if [ -n \"$pw\" ]; then echo 'arca_priv: wrong password' >&2; fi\n"
+        "  exit 2;;\n"
         "admin) IFS= read -r pw <&3 2>/dev/null || pw=\n"
         "  if [ \"$pw\" = pw ]; then echo done; exit 0; fi\n"
         "  if [ -n \"$pw\" ]; then echo 'arca_priv: wrong password' >&2; fi\n"
@@ -97,6 +103,44 @@ int main(void) {
     CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_BAD_PASSWORD && prompts == 1);
     kb_result = KB_RESULT_CANCEL; prompts = 0;
     CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_CANCEL && prompts == 1);
+
+    /* G  the Control Panel's system-key writer (config_save of a non-root caller): with an admin password set the
+     *    helper answers `auth`, and the writer must prompt and retry rather than fail silently; a cancelled or
+     *    wrong password is a failed write whose state the page can show; the session cache asks once per visit. */
+    {
+        kb_result = KB_RESULT_OK; kb_text = "pw"; prompts = 0;
+#ifdef PRE_FIX
+        priv_client_register();
+#else
+        priv_ui_register_config(NULL, NULL, NULL);
+#endif
+        CHECK(captured_writer != NULL);
+        CHECK(captured_writer && captured_writer("screen_mirror", "on") == 0);
+        CHECK(prompts == 1);
+        kb_text = "nope"; prompts = 0;
+        CHECK(captured_writer && captured_writer("screen_mirror", "on") != 0);
+        CHECK(prompts == 1);
+        kb_result = KB_RESULT_CANCEL; prompts = 0;
+        CHECK(captured_writer && captured_writer("wifi", "on") != 0);
+        CHECK(prompts == 1);
+#ifndef PRE_FIX
+        CHECK(priv_ui_system_last() == PRIV_CANCEL);
+        CHECK(priv_ui_system_last() == PRIV_OK);   /* read once, cleared */
+
+        kb_result = KB_RESULT_OK; kb_text = "pw"; prompts = 0;
+        priv_ui_session_cache(1);
+        CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_OK && prompts == 1);
+        CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_OK && prompts == 1);
+        CHECK(captured_writer("screen_mirror", "off") == 0 && prompts == 1);
+        priv_ui_forget();                          /* a new page visit asks again */
+        CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_OK && prompts == 2);
+        priv_ui_session_cache(0);                  /* off: wiped, and every call asks */
+        prompts = 0;
+        CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_OK && prompts == 1);
+        CHECK(priv_call(NULL, NULL, NULL, v_admin, NULL, 0, out, sizeof out) == PRIV_OK && prompts == 2);
+#endif
+        kb_result = KB_RESULT_OK; kb_text = "pw";
+    }
 
     /* D  priv_call_fds(): the retry after the prompt sees the whole stdin again and an empty stdout. */
     {

@@ -409,9 +409,8 @@ static bool display_key_persist(Config *mem, const char *key, const char *value)
     config_init(&disk);
     config_load(&disk);
     config_set(&disk, key, value);
-    if (config_save(&disk) != 0) {
+    if (!cp_config_save(&disk)) {
         fprintf(stderr, "control_panel: %s save failed\n", key);
-        cp_status("SAVE FAILED (NEEDS ROOT)", false);
         return false;
     }
     config_set(mem, key, value);

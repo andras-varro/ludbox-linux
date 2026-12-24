@@ -449,6 +449,7 @@ static void set_view(AppState *state, const CpPage *page) {
      * status_msg, so a page's BACKUP line must not follow BACK out of it.  The
      * view change repaints anyway. */
     if (page != prev_page) {
+        priv_ui_forget();   /* the admin password is remembered for one page visit only */
         return_to = NULL;
         state->status_msg[0]  = '\0';
         state->status_hold_ms = 0;
@@ -760,6 +761,15 @@ bool cp_priv(const char *const argv[], const void *in, size_t in_len, char *out,
     PrivState s = priv_call(g_fb, g_touch, &g_pad, argv, in, in_len, out, out_cap);
     if (s != PRIV_OK && s != PRIV_CANCEL) cp_status(priv_state_text(s), false);
     return s == PRIV_OK;
+}
+
+/* Saves cfg; when a system key could not be written, says why on the status line (the helper's answer, or
+ * "needs root" when the user file failed) and returns false.  The pages that persist a system key use this. */
+bool cp_config_save(const Config *cfg) {
+    if (config_save(cfg) == 0) return true;
+    PrivState s = priv_ui_system_last();
+    cp_status(s != PRIV_OK ? priv_state_text(s) : "SAVE FAILED (NEEDS ROOT)", false);
+    return false;
 }
 
 /* Like cp_priv for a verb that streams through files: in_fd is its stdin and out_fd its stdout (-1 = none).
@@ -1626,7 +1636,8 @@ int main(int argc, char *argv[]) {
     memset(&state, 0, sizeof(state));
     g_state = &state;
     config_init(&state.cfg);
-    priv_client_register();
+    priv_ui_register_config(g_fb, g_touch, &g_pad);   /* a system key saved by a page asks for the admin password */
+    priv_ui_session_cache(1);                         /* ...once per page visit: set_view() forgets it */
     config_load(&state.cfg);
 
     /* state.page is NULL: the home grid is the startup view. */

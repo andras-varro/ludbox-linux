@@ -32,6 +32,19 @@ const char *priv_state_text(PrivState s);
 PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                     const void *in, size_t in_len, char *out, size_t out_cap);
 
+/* Session cache (off by default, so a game or tool asks every time).  With it on, the password the helper last
+ * accepted is tried before the prompt, and kept until priv_ui_forget() or the cache is switched off (both wipe
+ * it); a stale one falls back to the prompt.  The Control Panel switches it on and forgets on every page change. */
+void priv_ui_session_cache(int on);
+void priv_ui_forget(void);
+
+/* Makes config_save() of a non-root caller hand each changed system key to `setting-set` through priv_call, so the
+ * password is asked for (and cached when the cache is on) instead of the save failing silently.  The writer
+ * replaces priv_client_register()'s non-prompting one.  priv_ui_system_last() returns the state of the last such
+ * write and clears it, for the page's failure line. */
+void priv_ui_register_config(Framebuffer *fb, TouchInput *touch, GamepadManager *gm);
+PrivState priv_ui_system_last(void);
+
 /* priv_call() for a verb that streams: the helper reads in_fd (-1: none) and writes out_fd (-1: dropped) as its
  * stdin and stdout.  Same prompt-once flow; before the retry in_fd is rewound and out_fd emptied, so the
  * refused first try leaves nothing behind.  Both must be seekable files when given. */

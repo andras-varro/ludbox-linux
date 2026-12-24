@@ -232,6 +232,10 @@ const InputState *cp_list_keys(void);
  * once more when it expires; the page need not return CP_PAGE_REDRAW for it. */
 void cp_status(const char *msg, bool ok);
 
+/* config_save() for a page that persists a system key (wifi, screen mirror, display): false, with the reason on the
+ * status line, when it could not be written.  The admin password is asked for once per page visit. */
+bool cp_config_save(const Config *cfg);
+
 /* Like cp_status(), but for a RESULT the operator must not miss: it stays in
  * the title bar until the page posts another message, the bar is tapped (not
  * on BACK), or the page is left (BACK or another view clears every message). */

@@ -484,7 +484,11 @@ static CpPageResult wifi_input(Config *cfg, int tx, int ty, bool touching, uint3
         bool on = pending_sw == 1;
         pending_sw = 0;
         config_set(cfg, "wifi", on ? "on" : "off");
-        if (config_save(cfg) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
+        if (!cp_config_save(cfg)) {           /* wifi-up reads the key: with it unsaved the verb would do nothing */
+            config_set(cfg, "wifi", on ? "off" : "on");
+            wifi_on = !on;
+            return CP_PAGE_REDRAW;
+        }
         const char *const argv[] = { on ? "wifi-up" : "wifi-down", NULL };
         if (!on) close_ctl();
         (void)cp_priv(argv, NULL, 0, NULL, 0);
