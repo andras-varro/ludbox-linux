@@ -976,6 +976,7 @@ static void set_view(Dev *d, int v)
 /* A list changed: rebuild the drop-down, stay in the view (All games if it
  * just emptied) and keep the cursor on game `at` (a row of the current list),
  * else on the same row number. */
+static bool g_force_rebuild;               /* set by ADD: the open view lists games that did not exist when it was built */
 static void lists_changed(Dev *d, int at)
 {
     Game cur;
@@ -986,7 +987,8 @@ static void lists_changed(Dev *d, int at)
     int kind = g_views[g_view].kind;
     build_views();
     g_view = find_view(key);
-    if (kind == VK_FAV || kind == VK_RECENT || strcmp(view_key(g_view), key) != 0) {
+    if (g_force_rebuild || kind == VK_FAV || kind == VK_RECENT || strcmp(view_key(g_view), key) != 0) {
+        g_force_rebuild = false;
         loading_frame(d);
         build_view(g_view);
         lv_reset(&g_lv);
@@ -1445,7 +1447,7 @@ int main(int argc, char **argv)
             g_bar.press = TB_NONE;
             key_armed = lp_on = false;
             top_bar_info_invalidate(&g_bar);
-            if (added > 0) lists_changed(&dev, g_lv.cursor);
+            if (added > 0) { g_force_rebuild = true; lists_changed(&dev, g_lv.cursor); }
             if (am[0]) { snprintf(g_msg, sizeof g_msg, "%s", am); g_msg_ms = get_time_ms(); }
             redraw = true;
         } else if (edit) {

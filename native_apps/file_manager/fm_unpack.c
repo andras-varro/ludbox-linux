@@ -49,11 +49,13 @@ static FmuState fail(FmUnpack *u, const char *what) {
 
 static int extract_start(FmUnpack *u) {
     if (mkdir(u->dest, 0755) < 0) { snprintf(u->err, sizeof u->err, "%s", strerror(errno)); return -1; }
+    (void)chmod(u->dest, 0755);                       /* a restrictive process umask must not make the library unreadable to other profiles */
     u->phase = 2;
     pid_t pid = fork();
     if (pid < 0) { snprintf(u->err, sizeof u->err, "CANNOT START"); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
+        umask(022);                                   /* unpacked files 0644, folders 0755 */
         int nul = open("/dev/null", O_RDWR);
         if (u->kind == FM_ARC_GZ) {
             char o[FM_NAME_MAX], p[FM_PATH_MAX];
@@ -100,6 +102,7 @@ int fmu_start(FmUnpack *u, const char *src, const char *arc_name, const char *de
     if (pid < 0) { close(pf[0]); close(pf[1]); snprintf(u->err, sizeof u->err, "CANNOT START"); return -1; }
     if (pid == 0) {
         setpgid(0, 0);
+        umask(022);                                   /* unpacked files 0644, folders 0755 */
         close(pf[0]);
         int nul = open("/dev/null", O_RDWR);
         dup2(pf[1], 1);

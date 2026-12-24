@@ -15,6 +15,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/wait.h>
+#include <errno.h>
 
 #define COLOR_BG RGB(20, 20, 30)
 static void copy_str(char *dst, size_t n, const char *s) { if (n) snprintf(dst, n, "%.*s", (int)(n - 1), s); }
@@ -79,6 +81,9 @@ static void br_row(void *x, int i, LvRow *o)
 }
 static void br_load(Br *b, ListView *lv, const char *path)
 {
+    char want[FM_PATH_MAX];
+    copy_str(want, sizeof want, path);                /* `path` may be b->path itself: copy before it is overwritten */
+    path = want;
     fm_dir_free(&b->d);
     b->d.n = 0; b->roots = 0;
     copy_str(b->path, sizeof b->path, path);
@@ -134,19 +139,23 @@ static int guess_for(const AddSys *s, int n, const char *path, bool dir)
 }
 
 /* The system chooser: a list of installed systems, prefilled; Enter/tap twice or OK picks.  Returns an index or -1. */
-static const AddSys *g_ss; static int g_nss;
+static const AddSys *g_ss; static int g_nss, g_pre = -1;
 static int ss_n(void *x) { (void)x; return g_nss; }
 static void ss_row(void *x, int i, LvRow *o)
 {
-    static char ex[48];
+    static char ex[48], ti[64];
     (void)x;
     o->title = g_ss[i].name;
+    if (g_pre >= 0) {                                 /* a guess was made: its row carries a check mark and the word */
+        o->glyph = i == g_pre ? LV_GLYPH_CHECKED : LV_GLYPH_BLANK;
+        if (i == g_pre) { snprintf(ti, sizeof ti, "%.40s  (SUGGESTED)", g_ss[i].name); o->title = ti; }
+    }
     snprintf(ex, sizeof ex, "%.40s%s", g_ss[i].exts, strlen(g_ss[i].exts) > 40 ? ".." : "");   /* a long list must not run over the name */
     o->detail = ex;
 }
 static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *item)
 {
-    g_ss = s; g_nss = n;
+    g_ss = s; g_nss = n; g_pre = pre >= 0 && pre < n ? pre : -1;
     ListView lv;
     int top = SCREEN_SAFE_TOP + fb_ui_pc(60), bot = SCREEN_SAFE_BOTTOM - fb_ui_pc(52);
     lv_init(&lv, (LvSource){ ss_n, ss_row, NULL }, (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, bot - top }, fb_ui_pc(34));
@@ -240,6 +249,14 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
     return rc;
 }
 
+/* An archive keeps the modes it was packed with (often 0600): make the unpacked library readable for every profile. */
+static void share_readable(const char *dest)
+{
+    pid_t pid = fork();
+    if (pid == 0) { execlp("chmod", "chmod", "-R", "u+rwX,go+rX", "--", dest, (char *)NULL); _exit(127); }
+    if (pid > 0) { int st; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { } }
+}
+
 static int unpack_item(Ctx *c, const char *src, const char *roms, char *err, size_t en)
 {
     char dest[FM_PATH_MAX], dn[FM_NAME_MAX], sdir[FM_PATH_MAX];
@@ -256,7 +273,7 @@ static int unpack_item(Ctx *c, const char *src, const char *roms, char *err, siz
     for (;;) {
         tick(c);
         FmuState st = fmu_step(&u, c->now);
-        if (st == FMU_DONE) return 0;
+        if (st == FMU_DONE) { share_readable(dest); return 0; }
         if (st == FMU_FAIL) { snprintf(err, en, "%.60s", u.err); return -1; }
         int a = modal_dialog_input(&d, &c->in, 0);
         if (a < 0) a = modal_dialog_update(&d, c->ts.x, c->ts.y, c->ts.pressed || c->ts.held, c->now);
@@ -411,6 +428,13 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
             } else if (have && dir) br_load(&br, &lv, cur);
             else if (have) do_sel = true;
         }
+        /* a mount root (or the roots view) is a whole stick, never one game: opening it stays allowed */
+        bool is_root = have && (br.roots || (dir && !strncmp(cur, "/media/usb", 10) && !strchr(cur + 10, '/')));
+        if (do_sel && is_root && !done) {
+            note(&c, "NOT A GAME", "OPEN THE STICK AND PICK A GAME");
+            memset(&c.in, 0, sizeof c.in);
+            do_sel = false;
+        }
         if (do_sel && have && !done) {
             const AddSys *pick = NULL;
             int g = preselect_sys >= 0 && preselect_sys < nsys ? preselect_sys : guess_for(sys, nsys, cur, dir);
@@ -427,7 +451,9 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
                     int r = add_one(&c, pick, cur, dir, msg, msgn);
                     added += r;
                     if (msg[0]) note(&c, r ? "DONE" : "NOT ADDED", msg);
-                    br_load(&br, &lv, br.roots ? "" : br.path);
+                    int keep = lv.cursor;
+                    br_load(&br, &lv, br.roots ? "" : br.path);   /* stay in the folder, on the same row */
+                    if (lv.count > 0) lv_move_to(&lv, keep < lv.count ? keep : lv.count - 1);
                 }
             }
             memset(&c.in, 0, sizeof c.in);
