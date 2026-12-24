@@ -1107,8 +1107,14 @@ static void unpack_remove_dest(void) {
     if (pid > 0) while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
 }
 
+/* An unpack child leads its own process group (setpgid in the child), so a .tgz's "sh -c 'gunzip | tar'" stops as a
+ * whole: signalling the sh alone leaves gunzip and tar writing into the folder that is about to be removed. */
+static void unpack_kill(pid_t pid) {
+    if (kill(-pid, SIGTERM) < 0) kill(pid, SIGTERM);
+}
+
 static void unpack_cancel(void) {
-    if (up.pid > 0) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} }
+    if (up.pid > 0) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} }
     if (up.phase == 2) unpack_remove_dest();
     unpack_end();
     pane_reload(&P[up.pane]);
@@ -1137,6 +1143,7 @@ static bool unpack_extract_start(void) {
     pid_t pid = fork();
     if (pid < 0) { unpack_fail("CANNOT START"); return false; }
     if (pid == 0) {
+        setpgid(0, 0);
         int nul = open("/dev/null", O_RDWR);
         if (up.kind == FM_ARC_GZ) {
             char o[FM_NAME_MAX], p[FM_PATH_MAX];
@@ -1166,12 +1173,12 @@ static void unpack_frame(void) {
         char buf[4096];
         ssize_t r;
         while ((r = read(up.fd, buf, sizeof buf)) > 0) {
-            if (up.len + (size_t)r + 1 > UP_LIST_MAX) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("THE ARCHIVE HAS TOO MANY FILES"); return; }
+            if (up.len + (size_t)r + 1 > UP_LIST_MAX) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("THE ARCHIVE HAS TOO MANY FILES"); return; }
             if (up.len + (size_t)r + 1 > up.cap) {
                 size_t nc = up.cap ? up.cap * 2 : 65536;
                 while (nc < up.len + (size_t)r + 1) nc *= 2;
                 char *nb = realloc(up.out, nc);
-                if (!nb) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("OUT OF MEMORY"); return; }
+                if (!nb) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("OUT OF MEMORY"); return; }
                 up.out = nb; up.cap = nc;
             }
             memcpy(up.out + up.len, buf, (size_t)r);
@@ -1250,6 +1257,7 @@ static void do_unpack(void) {
     pid_t pid = fork();
     if (pid < 0) { close(pf[0]); close(pf[1]); unpack_fail("CANNOT START"); return; }
     if (pid == 0) {
+        setpgid(0, 0);
         close(pf[0]);
         int nul = open("/dev/null", O_RDWR);
         dup2(pf[1], 1);
