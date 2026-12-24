@@ -1149,9 +1149,9 @@ static bool unpack_extract_start(void) {
         } else {
             if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
             if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-q", "-n", up.src, "-d", up.dest, (char *)NULL);
-            else execlp("tar", "tar", "-x", "-o", up.kind == FM_ARC_TGZ ? "-z" : "-f", up.kind == FM_ARC_TGZ ? "-f" : up.src,
-                        up.kind == FM_ARC_TGZ ? up.src : "-C", up.kind == FM_ARC_TGZ ? "-C" : up.dest,
-                        up.kind == FM_ARC_TGZ ? up.dest : (char *)NULL, (char *)NULL);
+            else if (up.kind == FM_ARC_TGZ)   /* our BusyBox tar has no -z: a pipe, whose status is tar's */
+                execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -x -o -f - -C \"$2\"", "sh", up.src, up.dest, (char *)NULL);
+            else execlp("tar", "tar", "-x", "-o", "-f", up.src, "-C", up.dest, (char *)NULL);
         }
         _exit(127);
     }
@@ -1255,7 +1255,8 @@ static void do_unpack(void) {
         dup2(pf[1], 1);
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); }
         if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-l", up.src, (char *)NULL);
-        else execlp("tar", "tar", up.kind == FM_ARC_TGZ ? "-tzvf" : "-tvf", up.src, (char *)NULL);
+        else if (up.kind == FM_ARC_TGZ) execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -tvf -", "sh", up.src, (char *)NULL);
+        else execlp("tar", "tar", "-tvf", up.src, (char *)NULL);
         _exit(127);
     }
     close(pf[1]);
