@@ -823,17 +823,17 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
         }
         for (; extra && *extra && n < 3 + 7; extra++) av[n++] = *extra;
         av[n] = NULL;
-        /* Run as root (a unit whose boot loop still starts the launcher as root):
-         * exec the binary as always.  Otherwise a privileged app is a Wine Cellar tile and goes
-         * through the setuid helper's wine-launch verb: it takes the one stem word and starts the
-         * lab's own entry script, so the framebuffer and touch devices built above do not travel. */
+        /* A privileged app is a Wine Cellar tile and goes through the setuid helper's wine-launch verb,
+         * also when the launcher runs as root (a unit whose boot loop still starts it as root): its exec=
+         * only names the helper, which takes the one stem word and starts the lab's own entry script, so
+         * the framebuffer and touch devices built above do not travel. */
         const char *pv[4];
-        if (app->privileged && geteuid() != 0 && launcher_priv_argv(stem, pv, 4) > 0) {
+        if (app->privileged && launcher_priv_argv(stem, pv, 4) > 0) {
             execv(ARCA_PRIV_PATH, (char *const *)pv);
             perror("execv arca_priv failed");
             _exit(1);
         }
-        if (app->privileged && geteuid() != 0) {   /* never fall through to exec=: a folder's manifest is another account's */
+        if (app->privileged) {   /* never fall through to exec=: a folder's manifest is another account's */
             fprintf(stderr, "app_launcher: no helper stem for %s\n", app->name);
             _exit(1);
         }

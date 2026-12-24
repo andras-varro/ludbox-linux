@@ -646,6 +646,11 @@ o_created() { rm -f "$OL"; OB="$OT/of3"; mkfix "$OB"; WINJOB_LOCK=$OL wl "$OB" 0
 check "O a lock file this job creates is mode 666, so the other account can open it" o_created
 check "O winadd.sh takes the lock itself (see winadd_test group J)" test -n "$(grep -F 'job_hold' "$WS")"
 check "O the launcher shows a notice for exit status 75 of a privileged tile" grep -q 'WEXITSTATUS(status) == 75' "$REPO_DIR/native_apps/app_launcher/app_launcher.c"
+# A privileged tile's exec= only names the helper: a launcher running as root must take the wine-launch path too.
+o_no_root_guard() { ! grep 'app->privileged' "$1" | grep -q 'geteuid'; }
+check "O the launcher starts a privileged tile through wine-launch whether or not it runs as root" o_no_root_guard "$REPO_DIR/native_apps/app_launcher/app_launcher.c"
+printf '%s\n' '        if (app->privileged && geteuid() != 0 && launcher_priv_argv(stem, pv, 4) > 0) {' > "$TMP/root-guard-decoy.c"
+control "O control: a root guard on the privileged branch is seen" o_no_root_guard "$TMP/root-guard-decoy.c"
 
 echo ""
 echo "arca_winlab_test: $PASS passed, $FAIL failed"
