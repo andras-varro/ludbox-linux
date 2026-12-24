@@ -112,9 +112,33 @@ The operator saw the same game, Civilization II, freeze more than once: the pict
 
 IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Implemented, host-tested:** an export bottle's label is now `<name> (<export folder>)`, e.g. `Default (ludbox-files-<host>)`, built in `wl_scan_imports`; the label buffer is 33 bytes, so a long name cuts the suffix. **Done when** the operator sees the two rows on a Pi 400 IMPORT list with the stick holding both, and each reads where it comes from.
 
+### B121. Profiles: going from none to two or more is not seen by the running launcher until a reboot — open, operator report 2026-12-23 (Pi 400)
+
+Measured on a Pi 400: after the first ADD in the Control Panel's Profiles page the power menu has no SWITCH PROFILE and the title shows no profile name until the unit reboots. Cause read from code, not yet reproduced under a debugger: `native_apps/app_launcher/app_launcher.c` loads the registry once at start (sets `g_reg_ok`, around line 1608) and `refresh_title` (around line 342) reloads only if `g_reg_ok` was already true, so a launcher started with no registry never gets one. **[inferred, not measured]** data an app saves between that ADD and the restart lands in the pre-migration paths, because the first `profiles_add` migrates the account's data into the first profile (`native_apps/common/profiles.c`, the `lr == 1` branch). **Next:** after the first ADD (the migration) restart the launcher into the picker, and add a host test for it. Workaround: reboot. **Done when** a unit with no profiles shows the picker, SWITCH PROFILE and the title name right after the first ADD, with no reboot.
+
+### B122. Profiles editor: avatars drawn with white as the transparent colour — open, operator report 2026-12-23
+
+The avatars in the Profiles editor show holes where the artwork is white; the launcher's picker draws the same files opaque. **Read from code:** `ppm_load` returns pixels as `0xFF000000 | rgb` (`native_apps/common/ppm.c`), so a white pixel is exactly `0xFFFFFFFF`, and `draw_icon` in `native_apps/control_panel/profiles_page.c` (around line 159) passes that value as `color_key` to `fb_blit_sprite_scaled`, which skips matching pixels. The picker goes through `icon_grid_draw_tile`, whose `draw_ppm_icon` (`native_apps/common/icon_grid.c`, around line 143) uses `fb_draw_pixel` and no key. **Next:** draw the editor's avatars as the picker does (or reuse `draw_ppm_icon`). **Done when** the editor and the picker show the same pixels.
+
+### B123. Raspberry Pi 3: a freshly flashed v3.5.0 card shows a black screen instead of the first-start password screen — open, operator report 2026-12-23
+
+On a Pi 3, freshly flashed, left idle a while after boot: black screen with HDMI and backlight still on (looks blanked) instead of the first-start password screen; mouse and keyboard do not wake it. No SSH was open on the fresh card, so no device state was captured and the cause is unknown. The Pi 4 and 400 have not been seen to do this. **Next:** reproduce with SSH open and capture, while dark, the framebuffer blank state, the running processes and the app log; read the first-start screen and the blank and wake path at code level for the firmware framebuffer (the Pi 3 has no KMS). **Done when** the cause is named and a Pi 3 idle at first start keeps or regains its screen.
+
 ### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
+
+### F205. Users page: check the admin password right after the ADMIN step — open, operator request 2026-12-23
+
+The password change in `native_apps/control_panel/users_page.c` (`set_password`) asks ADMIN, NEW, REPEAT and sends all three to the helper at the end, so a mistyped admin password (easy on the touch keyboard) is reported only after the new password was typed twice. **Next:** right after the ADMIN step, check it with the helper's existing check-only verb (`auth-check`, `PRIV_AUTH_CHECK`, class `PRIV_ADMIN`, `native_apps/arca_priv/arca_priv_verbs.c` around line 309); on a wrong password say so at once and return to ADMIN. It counts toward the same lockout as any wrong try. **Done when** a wrong admin password is refused before NEW is asked, and the lockout counts it.
+
+### F206. Change the default user's password with the admin password or its own current one — open, operator request 2026-12-23
+
+Changing the arca (default user) password should accept the admin password or the user's own current password; ask the current one first, then the new one twice. While the user still has the image default password only the admin password works. The lockout is shared with the admin password. Not covered by another entry (checked by grep of this file). **Done when** both current passwords change the password, a wrong one counts toward the shared lockout, and the image default is refused as "current".
+
+### F207. Retro: add games from within Retro — open, idea 2026-12-23, design open
+
+Add ROMs to the library directly from Retro, for example by picking them on a USB stick and copying them in. Source, system assignment and destination are not decided. **Needs a design agreed with the operator before any work starts.**
 
 ### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
