@@ -70,4 +70,8 @@ bool profiles_add_note_needed(int count);
  * whether or not an admin password exists. */
 typedef struct { bool helper_missing, no_root, add_delete, admin_warn; } ProfilesHints;
 ProfilesHints profiles_hints(bool helper_ok, bool root_set, bool admin_mode);
+/* The colour key the Profiles editor passes when it blits an avatar.  ppm_load returns every pixel as 0xFF000000 | rgb,
+ * so pure white is 0xFFFFFFFF: using that as the key (as the code once did) cut holes where the artwork is white,
+ * while the launcher picker draws the same files opaque.  Zero has a zero alpha byte, which no loaded pixel has: nothing is keyed out. */
+#define PROFILES_AVATAR_COLOR_KEY 0x00000000u
 #endif

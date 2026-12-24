@@ -1,6 +1,9 @@
 /* profiles_logic_test.c - which authorization a profile edit needs, and which add or delete is refused unasked. */
 #include "../control_panel/profiles_logic.h"
 #include "../common/profiles.h"
+#include "../common/ppm.h"
+#include <stdlib.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -92,6 +95,26 @@ int main(void) {
         CHECK(h.add_delete && h.admin_warn, "P49 admin mode on: the warning joins the hint");
         h = profiles_hints(true, false, true);
         CHECK(h.no_root && h.admin_warn && !h.add_delete, "P50 admin mode and no password: both warnings");
+    }
+    {   /* an avatar's white must not be the colour key (it is what ppm_load returns for white) */
+        char path[] = "/tmp/profiles_logic_avatar_XXXXXX";
+        int fd = mkstemp(path);
+        CHECK(fd >= 0, "P40 temp file");
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "wb");
+            fputs("P6\n2 1\n255\n", f);
+            fwrite("\xFF\xFF\xFF\x10\x20\x30", 1, 6, f);
+            fclose(f);
+            int w = 0, h = 0;
+            uint32_t *px = ppm_load(path, &w, &h);
+            CHECK(px && w == 2 && h == 1, "P41 the fixture loads");
+            if (px) {
+                CHECK(px[0] != PROFILES_AVATAR_COLOR_KEY, "P42 a white avatar pixel is not keyed out");
+                CHECK(px[1] != PROFILES_AVATAR_COLOR_KEY, "P43 a coloured avatar pixel is not keyed out");
+                free(px);
+            }
+            remove(path);
+        }
     }
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("profiles_logic_test: all passed\n");

@@ -156,7 +156,7 @@ static void load_icons(void) {
 
 static void draw_icon(Framebuffer *fb, int avatar, int x, int y, int px) {
     if (avatar >= 1 && avatar <= AVATARS && icons[avatar])
-        fb_blit_sprite_scaled(fb, icons[avatar], ICON_SRC, 0, 0, ICON_SRC, ICON_SRC, x, y, px, px, 0xFFFFFFFF);
+        fb_blit_sprite_scaled(fb, icons[avatar], ICON_SRC, 0, 0, ICON_SRC, ICON_SRC, x, y, px, px, PROFILES_AVATAR_COLOR_KEY);
     else
         fb_fill_rect(fb, x, y, px, px, RGB(70, 70, 90));
 }
