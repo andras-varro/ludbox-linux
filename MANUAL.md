@@ -624,7 +624,8 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 | MARK, ALL, SORT | Mark the row; mark all; cycle NAME, SIZE, DATE | |
 | EJECT, RESCAN | Safely unmount the stick in the pane; look for sticks again | |
 | EXPERT / SIMPLE | Switch mode (saved). Expert adds SYSTEM and permissions; `/`, top-level folders and `/proc`, `/sys`, `/dev` are protected | |
-| Back arrow (top left), Esc, Backspace | Up one folder; at the top level, leave | |
+| Back arrow (top left) | Leave Files from any folder | |
+| Backspace, pad Select | Up one folder (also the `..` row); at the top level, leave | |
 
 ![Files delete dialog](docs/manual/files-delete.png)
 

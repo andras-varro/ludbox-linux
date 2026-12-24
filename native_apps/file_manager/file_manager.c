@@ -20,7 +20,7 @@
  * scroll, tap a header to switch pane or open the root list), keyboard (Tab,
  * arrows, Enter, Backspace, F2-F10, Insert, Delete, PgUp/PgDn/Home/End,
  * keypad + and -), pad (D-pad, A activate, X or Space-key mark the cursor row and step down,
- * B / Select / Start back (up a folder, or exit at a non-folder pane), LB/RB switch pane, no Y
+ * B / Select / Start back (up a folder, or exit at a non-folder pane; the bar's back arrow always exits), LB/RB switch pane, no Y
  * mapping).  Enter opens; Space never opens.  gamepad.c turns a keyboard into nine abstract buttons and has
  * no function keys, so the function keys are read from the keyboard nodes
  * here, the way terminal.c reads its keys.
@@ -1608,7 +1608,8 @@ int main(int argc, char *argv[]) {
             if (now - last_job_draw >= 100 || !job_active || dlg_kind != D_PROGRESS) needs_redraw = true;
         } else if (!had_dialog && !dlg.active) {
             Act action = A_NONE;
-            bool back_req = false;   /* Esc, Back, or the bar's back arrow: one folder up, or leave at the top */
+            bool back_req = false;   /* Esc, Backspace, pad B: one folder up, or leave at the top */
+            bool bar_exit = false;   /* the bar's back arrow: leave the app from any folder, like every app */
 
             /* the touch targets: action bar, top-bar exit, pane headers */
             for (int i = 0; i < B_COUNT; i++)
@@ -1621,7 +1622,7 @@ int main(int argc, char *argv[]) {
                         ts.y >= P[k].hdr.y && ts.y < P[k].hdr.y + P[k].hdr.h) hdr_press = k;
             }
             if (ts.released) {
-                if (bar_hit == TB_BACK) back_req = true;
+                if (bar_hit == TB_BACK) bar_exit = true;
                 if (hdr_press >= 0 && ts.x >= P[hdr_press].hdr.x && ts.x < P[hdr_press].hdr.x + P[hdr_press].hdr.w &&
                     ts.y >= P[hdr_press].hdr.y && ts.y < P[hdr_press].hdr.y + P[hdr_press].hdr.h) {
                     if (hdr_press == act) pane_open_roots(&P[act]);      /* the active header opens the folder list */
@@ -1671,11 +1672,12 @@ int main(int argc, char *argv[]) {
             }
             if (zo.activate_row >= 0) pane_activate(&P[act]);
             if (zo.activate >= 0) {
-                if (zf.zone == Z_BAR) back_req = true;      /* the bar's back arrow, as Enter on it */
+                if (zf.zone == Z_BAR) bar_exit = true;      /* the bar's back arrow, as Enter on it */
                 else action = btn_act[zo.activate];
             }
             if (zo.back) back_req = true;
             if (back_req) action = (P[act].mode == PM_DIR) ? A_UP : A_EXIT;   /* the one back path */
+            if (bar_exit) action = A_EXIT;
             if (mark_key) action = A_MARK;      /* mark_next(): toggle the cursor row, step down */
 
             /* keyboard */
