@@ -1364,7 +1364,7 @@ int main(int argc, char **argv)
                     if (g_nsys) open_pick();
                     key_armed = lp_on = false;
                     redraw = true;
-                } else if (g_sfocus == 0 && bt[BTN_ID_UP].pressed && g_lv.cursor == 0) {
+                } else if (g_sfocus == 0 && bt[BTN_ID_UP].pressed && g_lv.cursor <= 0) {
                     /* Up on the first row: the search field */
                     g_sfocus = 1;
                     key_armed = lp_on = false;

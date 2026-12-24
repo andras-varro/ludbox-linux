@@ -136,7 +136,14 @@ static int guess_for(const AddSys *s, int n, const char *path, bool dir)
 /* The system chooser: a list of installed systems, prefilled; Enter/tap twice or OK picks.  Returns an index or -1. */
 static const AddSys *g_ss; static int g_nss;
 static int ss_n(void *x) { (void)x; return g_nss; }
-static void ss_row(void *x, int i, LvRow *o) { (void)x; o->title = g_ss[i].name; o->detail = g_ss[i].exts; }
+static void ss_row(void *x, int i, LvRow *o)
+{
+    static char ex[48];
+    (void)x;
+    o->title = g_ss[i].name;
+    snprintf(ex, sizeof ex, "%.40s%s", g_ss[i].exts, strlen(g_ss[i].exts) > 40 ? ".." : "");   /* a long list must not run over the name */
+    o->detail = ex;
+}
 static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *item)
 {
     g_ss = s; g_nss = n;
@@ -187,6 +194,8 @@ static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *it
 }
 
 /* Copy src (file or folder) into dstdir by a FmJob, with a progress dialog.  0 ok, -1 failed or cancelled. */
+static void remove_tree(const char *path);
+
 static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, size_t en)
 {
     char sdir[FM_PATH_MAX];
@@ -194,6 +203,9 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
     const char *name = fm_base(src);
     const char *names[1] = { name };
     FmJob j;
+    char made[FM_PATH_MAX];
+    struct stat mst;
+    bool fresh = fm_path_join(dstdir, name, made, sizeof made) && lstat(made, &mst) != 0;   /* only what this copy creates is removed again */
     if (fm_job_init(&j, FM_OP_COPY, sdir, dstdir, names, 1, err, en) != 0) return -1;
     ModalDialog d;
     modal_dialog_init(&d, "ADDING", "", 1);
@@ -224,6 +236,7 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
         present(c);
     }
     fm_job_free(&j);
+    if (rc != 0 && fresh) remove_tree(made);   /* a cancelled or failed copy leaves no half game behind */
     return rc;
 }
 
