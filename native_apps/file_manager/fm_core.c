@@ -417,6 +417,8 @@ int fm_job_init(FmJob *j, FmOp op, const char *src_dir, const char *dst_dir,
         if (!j->names[i]) BAD("OUT OF MEMORY");
         j->n_names = i + 1;
     }
+    j->files_total = -1;
+    if (op != FM_OP_DELETE) { int t; if (fm_count_files(j->src_dir, (const char *const *)j->names, n, &t)) j->files_total = t; }
     j->buf = op == FM_OP_DELETE ? NULL : malloc(FM_CHUNK);
     if (op != FM_OP_DELETE && !j->buf) BAD("OUT OF MEMORY");
 #undef BAD
@@ -781,4 +783,174 @@ int fm_cd_helper_argv(const char *image, const char *av[3]) {
     if (image) av[n++] = image;
     av[n++] = NULL;
     return n;
+}
+
+/* ── File count of a selection ───────────────────────────────────────────── */
+
+static bool count_walk(const char *path, int depth, int *files) {
+    struct stat st;
+    if (lstat(path, &st) < 0) return false;
+    if (!S_ISDIR(st.st_mode)) { return ++*files <= FM_COUNT_MAX; }
+    if (depth >= FM_MAX_DEPTH) return false;
+    DIR *d = opendir(path);
+    if (!d) return false;
+    bool ok = true;
+    struct dirent *de;
+    while (ok && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char sub[FM_PATH_MAX];
+        if (!fm_path_join(path, de->d_name, sub, sizeof sub)) { ok = false; break; }
+        ok = count_walk(sub, depth + 1, files);
+    }
+    closedir(d);
+    return ok;
+}
+
+bool fm_count_files(const char *src_dir, const char *const *names, int n, int *files) {
+    int c = 0;
+    for (int i = 0; i < n; i++) {
+        char p[FM_PATH_MAX];
+        if (!fm_name_ok(names[i]) || !fm_path_join(src_dir, names[i], p, sizeof p)) return false;
+        if (!count_walk(p, 0, &c)) return false;
+    }
+    *files = c;
+    return true;
+}
+
+/* ── Archives ────────────────────────────────────────────────────────────── */
+
+static bool ends_ci(const char *s, const char *suf) {
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && !strcasecmp(s + a - b, suf);
+}
+
+FmArcKind fm_archive_kind(const char *name) {
+    if (ends_ci(name, ".zip")) return FM_ARC_ZIP;
+    if (ends_ci(name, ".tar")) return FM_ARC_TAR;
+    if (ends_ci(name, ".tar.gz") || ends_ci(name, ".tgz")) return FM_ARC_TGZ;
+    if (ends_ci(name, ".gz")) return FM_ARC_GZ;
+    return FM_ARC_NONE;
+}
+
+static size_t arc_base_len(const char *name) {
+    size_t l = strlen(name);
+    static const char *const suf[] = { ".tar.gz", ".tgz", ".zip", ".tar", ".gz" };
+    for (size_t i = 0; i < sizeof suf / sizeof *suf; i++) {
+        size_t s = strlen(suf[i]);
+        if (l >= s && !strcasecmp(name + l - s, suf[i])) return l - s;
+    }
+    return l;
+}
+
+bool fm_archive_dest_name(const char *dir, const char *archive, char *out, size_t outn) {
+    size_t bl = arc_base_len(archive);
+    if (bl == 0 || bl > FM_NAME_MAX - 16) return false;
+    char base[FM_NAME_MAX];
+    memcpy(base, archive, bl);
+    base[bl] = '\0';
+    for (int i = 1; i < 1000; i++) {
+        char cand[FM_NAME_MAX + 16], p[FM_PATH_MAX];
+        if (i == 1) snprintf(cand, sizeof cand, "%s", base);
+        else        snprintf(cand, sizeof cand, "%s-%d", base, i);
+        if (!fm_name_ok(cand) || !fm_path_join(dir, cand, p, sizeof p)) return false;
+        struct stat st;
+        if (lstat(p, &st) < 0 && errno == ENOENT) {
+            if (strlen(cand) >= outn) return false;
+            memcpy(out, cand, strlen(cand) + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+void fm_archive_gz_out(const char *archive, char *out, size_t outn) {
+    size_t l = strlen(archive);
+    if (l > 3 && !strcasecmp(archive + l - 3, ".gz")) l -= 3; else l = 0;
+    if (l == 0 || l >= outn) { snprintf(out, outn, "file"); return; }
+    memcpy(out, archive, l);
+    out[l] = '\0';
+}
+
+bool fm_archive_member_safe(const char *path) {
+    if (!path || !*path || path[0] == '/') return false;
+    const char *s = path;
+    while (*s) {
+        const char *e = strchr(s, '/');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        if (len == 2 && s[0] == '.' && s[1] == '.') return false;
+        if (!e) break;
+        s = e + 1;
+    }
+    return true;
+}
+
+static void arc_bad(char *bad, size_t badn, const char *s, size_t len) {
+    if (!bad || !badn) return;
+    if (len >= badn) len = badn - 1;
+    memcpy(bad, s, len);
+    bad[len] = '\0';
+}
+
+/* Skip one run of spaces, then one token; returns the end of the token. */
+static const char *arc_tok(const char *p) {
+    while (*p == ' ') p++;
+    while (*p && *p != ' ') p++;
+    return p;
+}
+
+/* `rest` is "name" or "name -> target" or "name link to target": every piece is a path to check. */
+static bool arc_pieces_safe(const char *rest, size_t len, char *bad, size_t badn) {
+    char buf[FM_PATH_MAX + 64];
+    if (len >= sizeof buf) { arc_bad(bad, badn, rest, len); return false; }
+    memcpy(buf, rest, len);
+    buf[len] = '\0';
+    char *seg = buf;
+    for (;;) {
+        char *a = strstr(seg, " -> ");
+        char *b = strstr(seg, " link to ");
+        char *cut = a && (!b || a < b) ? a : b;
+        size_t sep = cut == a ? 4 : 9;
+        if (cut) *cut = '\0';
+        if (!fm_archive_member_safe(seg)) { arc_bad(bad, badn, seg, strlen(seg)); return false; }
+        if (!cut) return true;
+        seg = cut + sep;
+    }
+}
+
+bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn) {
+    if (bad && badn) bad[0] = '\0';
+    for (const char *l = listing; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        while (len && l[len - 1] == '\r') len--;
+        char line[FM_PATH_MAX + 128];
+        if (len >= sizeof line) { arc_bad(bad, badn, l, len); return false; }
+        memcpy(line, l, len);
+        line[len] = '\0';
+        if (len) {
+            if (kind == FM_ARC_ZIP) {
+                /* "  Length  Date  Time  Name": a digit count first, then date, time, name */
+                const char *p = line;
+                while (*p == ' ') p++;
+                if (*p >= '0' && *p <= '9') {
+                    const char *q = arc_tok(p);          /* past the length */
+                    q = arc_tok(q);                      /* past the date */
+                    q = arc_tok(q);                      /* past the time */
+                    while (*q == ' ') q++;
+                    if (*q && !arc_pieces_safe(q, strlen(q), bad, badn)) return false;
+                }
+            } else {
+                /* "perms owner/group size date time name [-> target]" */
+                if (strchr("cbp", line[0])) { arc_bad(bad, badn, line, len); return false; }
+                const char *q = line;
+                for (int i = 0; i < 5; i++) q = arc_tok(q);
+                if (*q != ' ') { arc_bad(bad, badn, line, len); return false; }     /* not a listing line */
+                q++;
+                if (!arc_pieces_safe(q, strlen(q), bad, badn)) return false;
+            }
+        }
+        if (!e) break;
+        l = e + 1;
+    }
+    return true;
 }

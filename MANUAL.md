@@ -620,6 +620,7 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 | Pane header | Active pane: folder list. Other pane: make it active | touch |
 | RENAME, MKDIR, DELETE | Rename the cursor row; new folder; delete marked rows after "DELETE?" | |
 | EDIT | Opens a regular file in nano | |
+| UNPACK (F11) | Unpacks the cursor file (.zip, .tar, .tar.gz, .tgz, .gz) into a new folder named after it, in the background; an archive with an absolute or `..` path is refused | |
 | COPY, MOVE | Into the other pane's folder, with progress; FILE EXISTS asks OVERWRITE, SKIP, ALL, CANCEL | |
 | MARK, ALL, SORT | Mark the row; mark all; cycle NAME, SIZE, DATE | |
 | EJECT, RESCAN | Safely unmount the stick in the pane; look for sticks again | |

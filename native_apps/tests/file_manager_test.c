@@ -820,6 +820,87 @@ static void group_q(void) {
     CHECK(fm_cd_helper_argv(NULL, ha) == 2 && !strcmp(ha[0], "cd-umount") && ha[1] == NULL, "Q helper unmount argv");
 }
 
+
+/* R: the file count of a selection (copy/move progress "n OF total FILES") */
+static void group_r(void) {
+    char r[FM_PATH_MAX], a[FM_PATH_MAX], b[FM_PATH_MAX], f[FM_PATH_MAX];
+    P(r, TMP, "cnt"); mk(r);
+    P(a, r, "d1"); mk(a);
+    P(b, a, "d2"); mk(b);
+    P(f, r, "top.bin"); put(f, 10, 1);
+    P(f, a, "x.bin"); put(f, 10, 2);
+    P(f, b, "y.bin"); put(f, 10, 3);
+    P(f, b, "z.bin"); put(f, 10, 4);
+    P(f, r, "lnk"); symlink("d1", f);
+    int n = -1;
+    const char *one[] = { "top.bin" }, *all[] = { "top.bin", "d1", "lnk" }, *bad[] = { "nope" };
+    CHECK(fm_count_files(r, one, 1, &n) && n == 1, "R one file counts 1, got %d", n);
+    CHECK(fm_count_files(r, all, 3, &n) && n == 5, "R file + folder tree (3) + link (1) = 5, got %d", n);
+    CHECK(!fm_count_files(r, bad, 1, &n), "R a missing name fails");
+    P(f, r, "empty"); mk(f);
+    const char *em[] = { "empty" };
+    CHECK(fm_count_files(r, em, 1, &n) && n == 0, "R an empty folder counts 0");
+    {
+        FmJob j;
+        char err[80];
+        P(a, TMP, "cntdst"); mk(a);
+        CHECK(fm_job_init(&j, FM_OP_COPY, r, a, all, 3, err, sizeof err) == 0 && j.files_total == 5, "R a copy job counts its files up front, got %d", j.files_total);
+        fm_job_free(&j);
+        CHECK(fm_job_init(&j, FM_OP_DELETE, r, NULL, one, 1, err, sizeof err) == 0 && j.files_total == -1, "R a delete job has no total");
+        fm_job_free(&j);
+    }
+}
+
+/* S: unpacking: type, destination name, the unsafe-member check */
+static void group_s(void) {
+    CHECK(fm_archive_kind("a.zip") == FM_ARC_ZIP && fm_archive_kind("A.ZIP") == FM_ARC_ZIP, "S zip");
+    CHECK(fm_archive_kind("a.tar") == FM_ARC_TAR, "S tar");
+    CHECK(fm_archive_kind("a.tar.gz") == FM_ARC_TGZ && fm_archive_kind("a.TGZ") == FM_ARC_TGZ, "S tgz");
+    CHECK(fm_archive_kind("a.gz") == FM_ARC_GZ && fm_archive_kind("a.txt") == FM_ARC_NONE && fm_archive_kind("zip") == FM_ARC_NONE, "S gz / none");
+    char d[FM_PATH_MAX], o[64];
+    P(d, TMP, "arc"); mk(d);
+    CHECK(fm_archive_dest_name(d, "game.tar.gz", o, sizeof o) && !strcmp(o, "game"), "S dest name strips .tar.gz, got %s", o);
+    char p[FM_PATH_MAX];
+    P(p, d, "game"); mk(p);
+    CHECK(fm_archive_dest_name(d, "game.tar.gz", o, sizeof o) && !strcmp(o, "game-2"), "S taken name -> game-2, got %s", o);
+    P(p, d, "game-2"); put(p, 1, 1);         /* a file of that name also counts as taken */
+    CHECK(fm_archive_dest_name(d, "game.zip", o, sizeof o) && !strcmp(o, "game-3"), "S file also blocks, got %s", o);
+    CHECK(fm_archive_dest_name(d, "x.Zip", o, sizeof o) && !strcmp(o, "x"), "S mixed-case suffix");
+    CHECK(!fm_archive_dest_name(d, ".zip", o, sizeof o), "S nothing left of the name");
+    CHECK(!fm_archive_dest_name(d, "game.zip", o, 4), "S too small a buffer");
+    fm_archive_gz_out("notes.txt.gz", o, sizeof o);
+    CHECK(!strcmp(o, "notes.txt"), "S gz out");
+    fm_archive_gz_out(".gz", o, sizeof o);
+    CHECK(!strcmp(o, "file"), "S gz out fallback");
+
+    CHECK(fm_archive_member_safe("a/b.txt") && fm_archive_member_safe("./a") && fm_archive_member_safe("a/..b/c") && fm_archive_member_safe("a/"), "S safe members");
+    CHECK(!fm_archive_member_safe("/etc/passwd") && !fm_archive_member_safe("../x") && !fm_archive_member_safe("a/../../x") && !fm_archive_member_safe("a/..") && !fm_archive_member_safe(""), "S unsafe members");
+
+    char bad[128];
+    const char *tar_ok =
+        "drwxr-xr-x user/user         0 2026-12-24 13:33:14 a/\n"
+        "-rw-r--r-- user/user         3 2026-12-24 13:33:14 a/f g.txt\n"
+        "lrwxrwxrwx user/user         0 2026-12-24 13:33:14 a/l -> ../x\n";
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, tar_ok, bad, sizeof bad) && !strcmp(bad, "../x"), "S tar link out of the folder refused, bad=%s", bad);
+    tar_ok =
+        "drwxr-xr-x user/user         0 2026-12-24 13:33:14 a/\n"
+        "-rw-r--r-- user/user         3 2026-12-24 13:33:14 a/f g.txt\n"
+        "lrwxrwxrwx user/user         0 2026-12-24 13:33:14 a/l -> f g.txt\n"
+        "-rw-r--r-- user/user         0 2026-12-24 13:33:14 a/hard -> a/f g.txt\n";
+    CHECK(fm_archive_list_safe(FM_ARC_TGZ, tar_ok, bad, sizeof bad), "S tar listing of safe members passes (%s)", bad);
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, "-rw-r--r-- u/u 3 2026-12-24 13:33:14 /etc/x\n", bad, sizeof bad) && !strcmp(bad, "/etc/x"), "S tar absolute member");
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, "-rw-r--r-- u/u 3 2026-12-24 13:33:14 a/../../x\n", bad, sizeof bad), "S tar dotdot member");
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, "lrwxrwxrwx u/u 0 2026-12-24 13:33:14 ok -> ok -> /etc/passwd\n", bad, sizeof bad), "S tar name that hides a link target");
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, "crw-r--r-- u/u 0 2026-12-24 13:33:14 dev/null\n", bad, sizeof bad), "S tar device member");
+    CHECK(!fm_archive_list_safe(FM_ARC_TAR, "garbage\n", bad, sizeof bad), "S tar non-listing line refused");
+    const char *zip_ok =
+        "Archive:  z.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n"
+        "        0  12-24-2026 13:33   a/\n        3  12-24-2026 13:33   a/f g.txt\n --------                     -------\n        6                     3 files\n";
+    CHECK(fm_archive_list_safe(FM_ARC_ZIP, zip_ok, bad, sizeof bad), "S zip listing of safe members passes (%s)", bad);
+    CHECK(!fm_archive_list_safe(FM_ARC_ZIP, "        3  12-24-2026 13:33   ../evil\n", bad, sizeof bad) && !strcmp(bad, "../evil"), "S zip dotdot");
+    CHECK(!fm_archive_list_safe(FM_ARC_ZIP, "        3  12-24-2026 13:33   /abs/evil\n", bad, sizeof bad), "S zip absolute");
+}
+
 int main(void) {
     setenv("ARCA_TEST_HOME", "/home/root", 1);   /* the data directory the cases below name; arca_home() reads it in this build */
     snprintf(TMP, sizeof TMP, "/tmp/fm_test_XXXXXX");
@@ -827,7 +908,7 @@ int main(void) {
 
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
     group_g(); group_h(); group_i(); group_j(); group_k(); group_l();
-    group_m(); group_n(); group_o(); group_p(); group_q();
+    group_m(); group_n(); group_o(); group_p(); group_q(); group_r(); group_s();
 
     rmtree(TMP);
     printf("%d checks, %d failures\n", checks, fails);

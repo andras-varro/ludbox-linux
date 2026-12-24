@@ -162,6 +162,7 @@ typedef struct {
     /* totals */
     long long  bytes_done;
     int        files_done, skipped, errors;
+    int        files_total;     /* files in the selection, counted at init; -1 when not counted (delete, or too many) */
     bool       all_overwrite, all_skip;
     /* a conflict waiting for an answer */
     char       pend_src[FM_PATH_MAX], pend_dst[FM_PATH_MAX];
@@ -254,3 +255,28 @@ FmCdPath fm_cd_path(int euid, bool loop_control_rw, bool helper_present);
 int fm_cd_helper_argv(const char *image, const char *av[3]);
 
 #endif /* FM_CORE_H */
+
+/* ── File count of a selection (copy/move progress "n OF total FILES") ───── */
+
+/* Non-folder entries (files, links, anything else) under names[0..n) of src_dir, walking
+ * folders without following links.  False when the walk is unreadable or passes FM_COUNT_MAX
+ * entries (the caller then shows no total). */
+#define FM_COUNT_MAX 20000
+bool fm_count_files(const char *src_dir, const char *const *names, int n, int *files);
+
+/* ── Unpacking an archive into a new folder ──────────────────────────────── */
+
+typedef enum { FM_ARC_NONE, FM_ARC_ZIP, FM_ARC_TAR, FM_ARC_TGZ, FM_ARC_GZ } FmArcKind;
+/* By name, case-insensitive: .zip, .tar, .tar.gz / .tgz, and any other .gz (one file). */
+FmArcKind fm_archive_kind(const char *name);
+/* The new folder's name for `archive` inside `dir`: the name without its archive suffix, else
+ * "<base>-2", "-3", ... until nothing of that name exists.  False when none is free or it will not fit. */
+bool fm_archive_dest_name(const char *dir, const char *archive, char *out, size_t outn);
+/* The file a .gz becomes: its name without ".gz" ("file" when nothing is left). */
+void fm_archive_gz_out(const char *archive, char *out, size_t outn);
+/* A member path that stays inside the folder: not empty, not absolute, no ".." component. */
+bool fm_archive_member_safe(const char *path);
+/* Check a whole listing -- `tar -tv` output for TAR/TGZ, `unzip -l` output for ZIP -- line by line:
+ * every member name, every link target, and no device or fifo member.  True when all are safe;
+ * else false with the offending text in bad. */
+bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn);

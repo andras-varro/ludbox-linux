@@ -481,6 +481,8 @@ static bool open_file(Pane *p, const FmEntry *e, bool force_edit) {
 static bool cd_supported(void);
 static void cd_open(Pane *p, const FmEntry *e);
 static void cook_cancel(void);
+static void unpack_cancel(void);
+static void unpack_frame(void);
 static void cook_frame(void);
 static void cd_unmount(void);
 static void busy_banner(const char *msg);
@@ -543,21 +545,21 @@ static bool panes_revalidate(void) {
 
 typedef enum {
     B_REN, B_EDIT, B_COPY, B_MOVE, B_MKDIR, B_DEL, B_MARK,
-    B_ALL, B_SORT, B_EJECT, B_SCAN, B_MODE, B_COUNT
+    B_ALL, B_SORT, B_EJECT, B_SCAN, B_UNPACK, B_MODE, B_COUNT
 } BarBtn;
 #define BAR_ROW1 6      /* buttons on the first bar row; the rest are on the second */
 
 typedef enum {
     A_NONE, A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT,
-    A_EJECT, A_SCAN, A_EXIT, A_SWITCH, A_UP, A_CLEAR, A_MODE
+    A_EJECT, A_SCAN, A_EXIT, A_SWITCH, A_UP, A_CLEAR, A_MODE, A_UNPACK
 } Act;
 
 static const char *const btn_label[B_COUNT] = {
     "RENAME", "EDIT", "COPY", "MOVE", "MKDIR", "DELETE", "MARK",
-    "ALL", "SORT", "EJECT", "RESCAN", "EXPERT"
+    "ALL", "SORT", "EJECT", "RESCAN", "UNPACK", "EXPERT"
 };
 static const Act btn_act[B_COUNT] = {
-    A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT, A_EJECT, A_SCAN, A_MODE
+    A_REN, A_EDIT, A_COPY, A_MOVE, A_MKDIR, A_DEL, A_MARK, A_ALL, A_SORT, A_EJECT, A_SCAN, A_UNPACK, A_MODE
 };
 
 static Button  btn[B_COUNT];
@@ -643,7 +645,7 @@ static void layout(Framebuffer *fb) {
 
 /* ── dialogs ─────────────────────────────────────────────────────────────── */
 
-typedef enum { D_NONE, D_INFO, D_DELETE, D_CONFLICT, D_ERROR, D_ERROR_FATAL, D_PROGRESS, D_COOK } DlgKind;
+typedef enum { D_NONE, D_INFO, D_DELETE, D_CONFLICT, D_ERROR, D_ERROR_FATAL, D_PROGRESS, D_COOK, D_UNPACK } DlgKind;
 static ModalDialog dlg;
 static DlgKind     dlg_kind;
 
@@ -682,6 +684,7 @@ static void update_progress(void) {
     char t[16];
     fm_format_size(job.bytes_done, t, sizeof t);
     if (job.op == FM_OP_DELETE) snprintf(l3, sizeof l3, "%d DELETED", job.files_done);
+    else if (job.files_total >= 0) snprintf(l3, sizeof l3, "%s  %d OF %d FILES", t, job.files_done < job.files_total ? job.files_done : job.files_total, job.files_total);
     else                        snprintf(l3, sizeof l3, "TOTAL %s  %d FILES", t, job.files_done);
     snprintf(dlg.message, sizeof dlg.message, "%.70s\n%.20s\n%.30s", nm, l2, l3);
 }
@@ -774,6 +777,9 @@ static void dialog_answered(int a) {
     case D_DELETE:
         if (a == 0) { job_active = true; show_progress(); update_progress(); }
         else        { fm_job_free(&job); dlg_kind = D_NONE; }
+        break;
+    case D_UNPACK:
+        unpack_cancel();
         break;
     case D_COOK:
         cook_cancel();
@@ -1055,6 +1061,208 @@ static void cd_open(Pane *p, const FmEntry *e) {
     modal_dialog_set_button(&dlg, 0, "CANCEL", BTN_COLOR_DANGER, COLOR_WHITE);
     dlg_show(D_COOK, -1);
     cook_progress();
+}
+
+
+/* ── UNPACK: an archive into a new folder named after it ─────────────────── */
+/* Two background steps, both child processes (BusyBox tar / unzip / gunzip), polled once a frame like the
+ * disc conversion: first the member list is read and checked (fm_archive_list_safe: no absolute path, no "..",
+ * no escaping link, no device), then the extraction runs into a folder that did not exist.  A .gz is one file
+ * with no list to check.  Permissions are the user's own: a folder this user cannot write fails at mkdir. */
+
+#define UP_LIST_MAX (4 * 1024 * 1024)
+
+static struct {
+    bool active;
+    int phase;                       /* 1 listing, 2 extracting */
+    pid_t pid;
+    int fd;                          /* read end of the listing pipe */
+    char *out; size_t len, cap;
+    FmArcKind kind;
+    char src[FM_PATH_MAX], dest[FM_PATH_MAX], dest_name[FM_NAME_MAX], arc_name[FM_NAME_MAX];
+    int pane;
+    char src_dir_for_count[FM_PATH_MAX];
+    uint32_t count_ms;
+    int count;
+} up;
+
+static void unpack_end(void) {
+    if (up.fd >= 0) { close(up.fd); up.fd = -1; }
+    free(up.out);
+    up.out = NULL; up.len = up.cap = 0;
+    up.active = false;
+    up.pid = -1;
+    modal_dialog_hide(&dlg);
+    dlg_kind = D_NONE;
+}
+
+static void unpack_remove_dest(void) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+        execlp("rm", "rm", "-rf", "--", up.dest, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+}
+
+static void unpack_cancel(void) {
+    if (up.pid > 0) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} }
+    if (up.phase == 2) unpack_remove_dest();
+    unpack_end();
+    pane_reload(&P[up.pane]);
+    set_status(ST_WARN, "CANCELLED");
+}
+
+static void unpack_message(void) {
+    char nm[96];
+    lv_fit(nm, sizeof nm, up.arc_name, 380, 2);
+    if (up.phase == 1) snprintf(dlg.message, sizeof dlg.message, "%.70s\nCHECKING THE FILE LIST", nm);
+    else if (up.kind == FM_ARC_GZ) snprintf(dlg.message, sizeof dlg.message, "%.70s\nINTO A NEW FOLDER", nm);
+    else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.count);
+}
+
+static void unpack_fail(const char *what) {
+    if (up.phase == 2) unpack_remove_dest();
+    int pane = up.pane;
+    unpack_end();
+    pane_reload(&P[pane]);
+    dlg_info("CANNOT UNPACK", what);
+}
+
+static bool unpack_extract_start(void) {
+    if (mkdir(up.dest, 0755) < 0) { unpack_fail(strerror(errno)); return false; }
+    up.phase = 2;
+    pid_t pid = fork();
+    if (pid < 0) { unpack_fail("CANNOT START"); return false; }
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (up.kind == FM_ARC_GZ) {
+            char o[FM_NAME_MAX], p[FM_PATH_MAX];
+            fm_archive_gz_out(up.arc_name, o, sizeof o);
+            int fd = fm_path_join(up.dest, o, p, sizeof p) ? open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) : -1;
+            if (fd < 0) _exit(126);
+            dup2(fd, 1);
+            if (nul >= 0) dup2(nul, 2);
+            execlp("gunzip", "gunzip", "-c", up.src, (char *)NULL);
+        } else {
+            if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
+            if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-q", "-n", up.src, "-d", up.dest, (char *)NULL);
+            else execlp("tar", "tar", "-x", "-o", up.kind == FM_ARC_TGZ ? "-z" : "-f", up.kind == FM_ARC_TGZ ? "-f" : up.src,
+                        up.kind == FM_ARC_TGZ ? up.src : "-C", up.kind == FM_ARC_TGZ ? "-C" : up.dest,
+                        up.kind == FM_ARC_TGZ ? up.dest : (char *)NULL, (char *)NULL);
+        }
+        _exit(127);
+    }
+    up.pid = pid;
+    up.count_ms = get_time_ms();
+    up.count = 0;
+    return true;
+}
+
+static void unpack_frame(void) {
+    if (up.phase == 1) {
+        char buf[4096];
+        ssize_t r;
+        while ((r = read(up.fd, buf, sizeof buf)) > 0) {
+            if (up.len + (size_t)r + 1 > UP_LIST_MAX) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("THE ARCHIVE HAS TOO MANY FILES"); return; }
+            if (up.len + (size_t)r + 1 > up.cap) {
+                size_t nc = up.cap ? up.cap * 2 : 65536;
+                while (nc < up.len + (size_t)r + 1) nc *= 2;
+                char *nb = realloc(up.out, nc);
+                if (!nb) { kill(up.pid, SIGTERM); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("OUT OF MEMORY"); return; }
+                up.out = nb; up.cap = nc;
+            }
+            memcpy(up.out + up.len, buf, (size_t)r);
+            up.len += (size_t)r;
+        }
+        if (r < 0 && errno != EAGAIN && errno != EINTR) r = 0;
+        if (r != 0) return;                              /* EAGAIN: more may come */
+        int st;
+        pid_t w;
+        do w = waitpid(up.pid, &st, 0); while (w < 0 && errno == EINTR);   /* EOF: the child is closing */
+        up.pid = -1;
+        if (w < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) { unpack_fail("THE FILE IS NOT A VALID ARCHIVE,\nOR TAR / UNZIP IS MISSING"); return; }
+        if (up.out) up.out[up.len] = '\0';
+        char bad[96];
+        if (!fm_archive_list_safe(up.kind, up.out ? up.out : "", bad, sizeof bad)) {
+            char m[200], bf[96];
+            lv_fit(bf, sizeof bf, bad, 380, 2);
+            snprintf(m, sizeof m, "UNSAFE ARCHIVE, NOTHING UNPACKED:\n%.90s", bf);
+            unpack_fail(m);
+            return;
+        }
+        free(up.out); up.out = NULL; up.len = up.cap = 0;
+        close(up.fd); up.fd = -1;
+        if (unpack_extract_start()) unpack_message();
+        return;
+    }
+    int st;
+    pid_t w = waitpid(up.pid, &st, WNOHANG);
+    if (w == 0) {
+        uint32_t now = get_time_ms();
+        if (up.kind != FM_ARC_GZ && now - up.count_ms >= 1000) {
+            const char *nm[1] = { up.dest_name };
+            int c;
+            if (fm_count_files(up.src_dir_for_count, nm, 1, &c)) up.count = c;
+            up.count_ms = now;
+        }
+        unpack_message();
+        return;
+    }
+    bool ok = w == up.pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    up.pid = -1;
+    if (!ok) { unpack_fail("THE ARCHIVE COULD NOT BE UNPACKED.\nIS THE DISK FULL?"); return; }
+    char name[FM_NAME_MAX];
+    snprintf(name, sizeof name, "%s", up.dest_name);
+    int pane = up.pane;
+    unpack_end();
+    pane_load(&P[pane], name, 0);
+    if (P[1 - pane].mode == PM_DIR) pane_reload(&P[1 - pane]);
+    set_status(ST_OK, "UNPACKED INTO %.60s", name);
+}
+
+static Pane *AP(void);
+static void do_unpack(void) {
+    Pane *p = AP();
+    if (p->mode != PM_DIR) { set_status(ST_WARN, "OPEN A FOLDER FIRST"); return; }
+    FmEntry *e = entry_at(p, p->lv.cursor);
+    if (!e || e->type != FM_T_FILE || fm_archive_kind(e->name) == FM_ARC_NONE) { set_status(ST_WARN, "SELECT A .ZIP, .TAR, .TGZ OR .GZ FILE"); return; }
+    if (expert && fm_path_pseudo(p->path)) { set_status(ST_WARN, "SYSTEM FOLDER"); return; }
+    memset(&up, 0, sizeof up);
+    up.fd = -1; up.pid = -1;
+    up.kind = fm_archive_kind(e->name);
+    snprintf(up.arc_name, sizeof up.arc_name, "%s", e->name);
+    if (!fm_path_join(p->path, e->name, up.src, sizeof up.src) ||
+        !fm_archive_dest_name(p->path, e->name, up.dest_name, sizeof up.dest_name) ||
+        !fm_path_join(p->path, up.dest_name, up.dest, sizeof up.dest)) { set_status(ST_WARN, "CANNOT NAME THE NEW FOLDER"); return; }
+    snprintf(up.src_dir_for_count, sizeof up.src_dir_for_count, "%s", p->path);
+    up.pane = (int)(p - P);
+    modal_dialog_init(&dlg, "UNPACKING", "", 1);
+    modal_dialog_set_button(&dlg, 0, "CANCEL", BTN_COLOR_DANGER, COLOR_WHITE);
+    dlg_show(D_UNPACK, -1);
+    up.active = true;
+    if (up.kind == FM_ARC_GZ) { up.phase = 2; if (unpack_extract_start()) unpack_message(); return; }
+    int pf[2];
+    if (pipe(pf) < 0) { unpack_fail("CANNOT START"); return; }
+    up.phase = 1;
+    pid_t pid = fork();
+    if (pid < 0) { close(pf[0]); close(pf[1]); unpack_fail("CANNOT START"); return; }
+    if (pid == 0) {
+        close(pf[0]);
+        int nul = open("/dev/null", O_RDWR);
+        dup2(pf[1], 1);
+        if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); }
+        if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-l", up.src, (char *)NULL);
+        else execlp("tar", "tar", up.kind == FM_ARC_TGZ ? "-tzvf" : "-tvf", up.src, (char *)NULL);
+        _exit(127);
+    }
+    close(pf[1]);
+    fcntl(pf[0], F_SETFL, fcntl(pf[0], F_GETFL, 0) | O_NONBLOCK);
+    up.fd = pf[0];
+    up.pid = pid;
+    unpack_message();
 }
 
 /* ── physical keyboard (function keys and friends) ───────────────────────── */
@@ -1457,6 +1665,7 @@ static void do_action(Act a) {
     case A_SORT:   if (AP()->mode == PM_DIR) pane_sort_next(AP()); break;
     case A_EJECT:  do_eject(); break;
     case A_SCAN:   do_rescan(); break;
+    case A_UNPACK: do_unpack(); break;
     case A_MODE:   toggle_expert(); break;
     case A_EXIT:   running = false; break;
     case A_SWITCH: set_active(1 - act); break;
@@ -1603,6 +1812,7 @@ int main(int argc, char *argv[]) {
         }
 
         if (cook_active) { cook_frame(); needs_redraw = true; }
+        if (up.active) { unpack_frame(); needs_redraw = true; }
         if (job_active && (!dlg.active || dlg_kind == D_PROGRESS)) {
             job_frame();
             if (now - last_job_draw >= 100 || !job_active || dlg_kind != D_PROGRESS) needs_redraw = true;
@@ -1689,6 +1899,7 @@ int main(int argc, char *argv[]) {
             if (rk_take(KEY_F7))       action = A_MKDIR;
             if (rk_take(KEY_F8) || rk_take(KEY_DELETE)) action = A_DEL;
             if (rk_take(KEY_F9))       action = A_SCAN;
+            if (rk_take(KEY_F11))      action = A_UNPACK;
             if (rk_take(KEY_F10))      action = A_EXIT;
             if (rk_take(KEY_INSERT))   action = A_MARK;
             if (rk_take(KEY_KPPLUS))   action = A_ALL;
@@ -1741,11 +1952,12 @@ int main(int argc, char *argv[]) {
         bool ptr_moved = !needs_redraw && pointer_paint(&ptr, &fb);
         fb_overtemp_poll(&fb);
         bool lists_live = lv_needs_frames(&P[0].lv) || lv_needs_frames(&P[1].lv);
-        usleep((needs_redraw || job_active || cook_active || ptr_moved || lists_live) ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
+        usleep((needs_redraw || job_active || cook_active || up.active || ptr_moved || lists_live) ? FRAME_DELAY_ACTIVE_US : FRAME_DELAY_IDLE_US);
     }
 
     if (job_active) { fm_job_cancel(&job); fm_job_free(&job); }
     if (cook_active) cook_cancel();
+    if (up.active) unpack_cancel();
     if (cd_ours) cd_unmount();
     for (int k = 0; k < 2; k++) { fm_dir_free(&P[k].dir); lv_free(&P[k].lv); }
     hw_leds_off();
