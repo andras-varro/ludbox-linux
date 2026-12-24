@@ -318,7 +318,7 @@ static int kb_edge_action(bool pause, bool cancel, bool back) {
 }
 
 static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
-                  const char *title, char *buf, int max_len, KeyboardLayout layout,
+                  const char *title, const char *msg, char *buf, int max_len, KeyboardLayout layout,
                   bool mask) {
 
     /* ── Select key layout ───────────────────────────────────────────── */
@@ -547,6 +547,12 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                 int hw = text_measure_width(hint, 1);
                 fb_draw_text(fb, box_x + (box_w - hw) / 2, 108, hint,
                              (hint_hot && !kb_ok_allowed(layout, cursor)) ? COLOR_YELLOW : RGB(120, 120, 120), 1);
+            }
+
+            /* An error line from the caller (a wrong password), red, under the field */
+            if (msg && *msg) {
+                int mw = text_measure_width(msg, 1);
+                fb_draw_text(fb, box_x + (box_w - mw) / 2, 108, msg, COLOR_RED, 1);
             }
 
             /* Key grid */
@@ -788,20 +794,26 @@ static int kb_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
 /* Text entry on for the life of the screen: a physical keyboard types into the
  * field (see gamepad_text_entry), and every other app is untouched. */
 static int kb_run_typed(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
-                        const char *title, char *buf, int max_len, KeyboardLayout layout,
+                        const char *title, const char *msg, char *buf, int max_len, KeyboardLayout layout,
                         bool mask) {
     if (gm) gamepad_text_entry(gm, true);
-    int r = kb_run(fb, touch, gm, title, buf, max_len, layout, mask);
+    int r = kb_run(fb, touch, gm, title, msg, buf, max_len, layout, mask);
     if (gm) gamepad_text_entry(gm, false);
     return r;
 }
 
 int keyboard_enter(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                    const char *title, char *buf, int max_len, KeyboardLayout layout) {
-    return kb_run_typed(fb, touch, gm, title, buf, max_len, layout, false);
+    return kb_run_typed(fb, touch, gm, title, NULL, buf, max_len, layout, false);
 }
 
 int keyboard_enter_masked(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                           const char *title, char *buf, int max_len, KeyboardLayout layout) {
-    return kb_run_typed(fb, touch, gm, title, buf, max_len, layout, true);
+    return kb_run_typed(fb, touch, gm, title, NULL, buf, max_len, layout, true);
+}
+
+int keyboard_enter_masked_msg(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
+                              const char *title, const char *msg, char *buf, int max_len,
+                              KeyboardLayout layout) {
+    return kb_run_typed(fb, touch, gm, title, msg, buf, max_len, layout, true);
 }

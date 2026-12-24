@@ -4,6 +4,7 @@
 #include "keyboard.h"
 #include "config.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -61,25 +62,60 @@ void priv_ui_session_cache(int on) {
 
 void priv_ui_forget(void) { wipe_buf(cache_frame, sizeof cache_frame); }
 
+/* What the prompt does with the helper's answer to a typed password (pure, host-tested): a wrong password
+ * keeps the dialog open (red line, empty field) so the operator can retype; anything else ends it: OK is
+ * done, LOCKED and the rest go back to the page, which shows the line at the top. */
+bool priv_pw_retry(PrivState s) { return s == PRIV_BAD_PASSWORD; }
+
+/* Asks for the password until the helper takes it, the operator cancels, or the helper stops answering with
+ * "wrong password" (locked out, no admin password, ...).  try_pw runs the verb with the frame and returns the
+ * state.  A wrong password reopens the keyboard with an empty field and a red WRONG PASSWORD line. */
+static PrivState ask_loop(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
+                          PrivState (*try_pw)(void *ctx, const char *frame), void *ctx, int cacheable) {
+    char pw[PRIV_PW_MAX + 1] = "", frame[PRIV_PW_MAX + 4];
+    const char *msg = NULL;
+    for (;;) {
+        pw[0] = '\0';
+        if (keyboard_enter_masked_msg(fb, touch, gm, "ADMIN PASSWORD", msg, pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
+            wipe_buf(pw, sizeof pw);
+            return PRIV_CANCEL;
+        }
+        pw_frame(frame, sizeof frame, pw);
+        PrivState s = try_pw(ctx, frame);
+        if (cacheable && cache_on && s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) memcpy(cache_frame, frame, sizeof cache_frame);
+        wipe_buf(pw, sizeof pw); wipe_buf(frame, sizeof frame);
+        if (s == PRIV_AUTH) s = PRIV_BAD_PASSWORD;
+        if (!priv_pw_retry(s)) return s;
+        msg = "WRONG PASSWORD";
+    }
+}
+
+typedef struct { const char *const *argv; const void *in; size_t in_len; char *out; size_t out_cap; } CallCtx;
+static PrivState try_call(void *c, const char *frame) {
+    CallCtx *k = c;
+    return priv_state(priv_run(k->argv, k->in, k->in_len, frame, k->out, k->out_cap), priv_client_last_error());
+}
+
 PrivState priv_call(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                     const void *in, size_t in_len, char *out, size_t out_cap) {
+    CallCtx k = { argv, in, in_len, out, out_cap };
     PrivState s = priv_state(priv_run(argv, in, in_len, NULL, out, out_cap), priv_client_last_error());
     if (s != PRIV_AUTH) return s;
     if (cache_on && cache_frame[0]) {
         s = priv_state(priv_run(argv, in, in_len, cache_frame, out, out_cap), priv_client_last_error());
         if (s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) return s;
-        priv_ui_forget();   /* stale (the password changed): ask */
+        priv_ui_forget();   /* stale (the password changed): wipe it, then ask with the retry loop */
     }
-    char pw[PRIV_PW_MAX + 1] = "", frame[PRIV_PW_MAX + 4];
-    if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
-        wipe_buf(pw, sizeof pw);
-        return PRIV_CANCEL;
-    }
-    pw_frame(frame, sizeof frame, pw);
-    s = priv_state(priv_run(argv, in, in_len, frame, out, out_cap), priv_client_last_error());
-    if (cache_on && s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) memcpy(cache_frame, frame, sizeof cache_frame);
-    wipe_buf(pw, sizeof pw); wipe_buf(frame, sizeof frame);
-    return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
+    return ask_loop(fb, touch, gm, try_call, &k, 1);
+}
+
+typedef struct { const char *const *argv; int in_fd, out_fd; } FdCtx;
+static PrivState try_fds(void *c, const char *frame) {
+    FdCtx *k = c;
+    /* The refused earlier try may have read part of in_fd or written to out_fd: start both over. */
+    if (k->in_fd >= 0) (void)lseek(k->in_fd, 0, SEEK_SET);
+    if (k->out_fd >= 0) { (void)lseek(k->out_fd, 0, SEEK_SET); if (ftruncate(k->out_fd, 0)) { /* best effort */ } }
+    return priv_state(priv_run_fds(k->argv, k->in_fd, k->out_fd, frame), priv_client_last_error());
 }
 
 /* The system-key writer of a non-root app with a screen: config_save() hands each changed system key here, and it
@@ -109,18 +145,8 @@ PrivState priv_call_fds_pw(Framebuffer *fb, TouchInput *touch, GamepadManager *g
     PrivState s = priv_state(priv_run_fds(argv, in_fd, out_fd, known_pw && *known_pw ? known_pw : NULL),
                              priv_client_last_error());
     if (s != PRIV_AUTH) return s;
-    char pw[PRIV_PW_MAX + 1] = "", frame[PRIV_PW_MAX + 4];
-    if (keyboard_enter_masked(fb, touch, gm, "ADMIN PASSWORD", pw, PRIV_PW_MAX, KB_LAYOUT_FULL) != KB_RESULT_OK) {
-        wipe_buf(pw, sizeof pw);
-        return PRIV_CANCEL;
-    }
-    /* The refused first try may have read part of in_fd or written to out_fd: start both over. */
-    if (in_fd >= 0) (void)lseek(in_fd, 0, SEEK_SET);
-    if (out_fd >= 0) { (void)lseek(out_fd, 0, SEEK_SET); if (ftruncate(out_fd, 0)) { /* best effort */ } }
-    pw_frame(frame, sizeof frame, pw);
-    s = priv_state(priv_run_fds(argv, in_fd, out_fd, frame), priv_client_last_error());
-    wipe_buf(pw, sizeof pw); wipe_buf(frame, sizeof frame);
-    return s == PRIV_AUTH ? PRIV_BAD_PASSWORD : s;
+    FdCtx k = { argv, in_fd, out_fd };
+    return ask_loop(fb, touch, gm, try_fds, &k, 0);
 }
 
 PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],

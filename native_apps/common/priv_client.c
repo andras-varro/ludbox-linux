@@ -138,10 +138,12 @@ int priv_run(const char *const argv[], const void *in, size_t in_len, const char
 }
 
 int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *password) {
-    int pwp[2];
+    int pwp[2], errp[2];
     const char *av[16];
     if (build_argv(av, argv) != 0) return -1;
+    last_err[0] = '\0';
     if (pipe2(pwp, O_CLOEXEC)) return -1;
+    if (pipe2(errp, O_CLOEXEC)) { close(pwp[0]); close(pwp[1]); return -1; }   /* the helper's stderr line (wrong password, locked) */
     sigset_t block, old;
     int was_pending = block_sigpipe(&block, &old);
     pid_t pid = fork();
@@ -152,6 +154,9 @@ int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *pa
         if (pw < 3) pw = fcntl(pw, F_DUPFD_CLOEXEC, 10);   /* never let the dups below overwrite it */
         if (src_in < 3) src_in = fcntl(src_in, F_DUPFD_CLOEXEC, 10);
         if (src_out < 3) src_out = fcntl(src_out, F_DUPFD_CLOEXEC, 10);
+        int ef = errp[1];
+        if (ef < 3) ef = fcntl(ef, F_DUPFD_CLOEXEC, 10);
+        dup2(ef, 2);
         dup2(src_in, 0);
         dup2(src_out, 1);
         if (pw != 3) dup2(pw, 3); else fcntl(3, F_SETFD, 0);
@@ -161,15 +166,23 @@ int priv_run_fds(const char *const argv[], int in_fd, int out_fd, const char *pa
         execv(helper_path, (char *const *)av);
         _exit(127);
     }
-    close(pwp[0]);
+    close(pwp[0]); close(errp[1]);
     int rc = -1;
     if (pid > 0) {
         if (password && *password && write(pwp[1], password, strlen(password)) < 0) { /* helper gone: reported by its exit */ }
         close(pwp[1]);
         int st = 0;
+        char tmpb[256]; ssize_t er; size_t egot = 0;   /* drain stderr to EOF before waiting: a chatty helper must not block on a full pipe */
+        while ((er = read(errp[0], tmpb, sizeof tmpb)) > 0 || (er < 0 && errno == EINTR)) {
+            if (er > 0 && egot < sizeof last_err - 1) {
+                size_t k = (size_t)er < sizeof last_err - 1 - egot ? (size_t)er : sizeof last_err - 1 - egot;
+                memcpy(last_err + egot, tmpb, k); egot += k; last_err[egot] = '\0';
+            }
+        }
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
         if (WIFEXITED(st) && WEXITSTATUS(st) <= 3) rc = WEXITSTATUS(st);
     } else close(pwp[1]);
+    close(errp[0]);
     restore_sigpipe(&block, &old, was_pending);
     return rc;
 }

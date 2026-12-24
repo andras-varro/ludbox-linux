@@ -55,4 +55,10 @@ int keyboard_enter(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
 int keyboard_enter_masked(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
                           const char *title, char *buf, int max_len, KeyboardLayout layout);
 
+/* keyboard_enter_masked() with a red line (msg, may be NULL) under the field: a retry after a wrong
+ * password says so inside the dialog.  buf starts as given (pass it empty to clear the field). */
+int keyboard_enter_masked_msg(Framebuffer *fb, TouchInput *touch, GamepadManager *gm,
+                              const char *title, const char *msg, char *buf, int max_len,
+                              KeyboardLayout layout);
+
 #endif /* KEYBOARD_H */
