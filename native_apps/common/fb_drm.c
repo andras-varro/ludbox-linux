@@ -586,6 +586,10 @@ static void req_plane(KmsReq *q, const KmsBuf *b) {
     req_add(q, K.plane_id, K.p.crtc_h, (uint64_t)h);
 }
 
+/* The foreign (GPU) scanout buffer on the plane, if one is showing: the SIGCONT re-put must
+ * bring that back, not K.cur.  commit_buf puts K.cur on the plane, so it clears this. */
+static struct { uint32_t fb_id; int sw, sh, x, y, w, h; } K_zc;
+
 static int commit_buf(const KmsBuf *b) {
     KmsRes r;
     if (res_read(&r) != 0) {
@@ -617,6 +621,7 @@ static int commit_buf(const KmsBuf *b) {
         }
         if (rc == 0) {
             K.active = 1;
+            K_zc.fb_id = 0;
             return 0;
         }
         if (full) {
@@ -904,14 +909,22 @@ static int apply_locked(void) {
 static int k_busy;
 static volatile sig_atomic_t k_pending;
 
+static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h);
+
 static void recommit(void) {
     int was_active = K.active;
-    if (commit_buf(&K.cur) == 0 && !was_active) {   /* it was blanked: stay dark */
-        KmsReq q;
-        memset(&q, 0, sizeof q);
-        req_add(&q, K.crtc_id, K.p.crtc_active, 0);
-        if (req_commit(&q, DRM_MODE_ATOMIC_ALLOW_MODESET) == 0) {
-            K.active = 0;
+    typeof(K_zc) zc = K_zc;   /* commit_buf clears it: a GPU buffer showing is re-put after K.cur */
+    if (commit_buf(&K.cur) == 0) {
+        if (zc.fb_id && zc_put(zc.fb_id, zc.sw, zc.sh, zc.x, zc.y, zc.w, zc.h) == 0) {
+            K_zc = zc;
+        }
+        if (!was_active) {   /* it was blanked: stay dark */
+            KmsReq q;
+            memset(&q, 0, sizeof q);
+            req_add(&q, K.crtc_id, K.p.crtc_active, 0);
+            if (req_commit(&q, DRM_MODE_ATOMIC_ALLOW_MODESET) == 0) {
+                K.active = 0;
+            }
         }
     }
 }
@@ -1005,6 +1018,183 @@ int fb_drm_blank(int dark) {
 int fb_drm_apply(void) {
     busy_enter();
     int rc = apply_locked();
+    busy_leave();
+    return rc;
+}
+
+/* ── Foreign scanout buffers (a GPU renders into them) ────────────────── */
+
+static int fb_drm_mine(void) {
+    return K.fd >= 0 && K.master && K.pid == getpid();
+}
+
+static int plane_has_locked(uint32_t fourcc) {
+    if (!fb_drm_mine()) {
+        return 0;
+    }
+    uint32_t fmts[128];
+    struct drm_mode_get_plane gp;
+    memset(&gp, 0, sizeof gp);
+    gp.plane_id = K.plane_id;
+    gp.count_format_types = 128;
+    gp.format_type_ptr = U64(fmts);
+    if (kioctl(DRM_IOCTL_MODE_GETPLANE, &gp) != 0) {
+        return 0;
+    }
+    uint32_t n = gp.count_format_types < 128 ? gp.count_format_types : 128;
+    for (uint32_t i = 0; i < n; i++) {
+        if (fmts[i] == fourcc) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void scanout_free_locked(FbDrmScanout *s) {
+    if (s->fd >= 0) {
+        close(s->fd);
+    }
+    if (s->fb_id == K_zc.fb_id) {
+        K_zc.fb_id = 0;
+    }
+    if (s->fb_id && fb_drm_mine()) {
+        uint32_t id = s->fb_id;
+        kioctl(DRM_IOCTL_MODE_RMFB, &id);
+    }
+    if (s->handle && K.fd >= 0 && K.pid == getpid()) {
+        struct drm_mode_destroy_dumb d = { .handle = s->handle };
+        kioctl(DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+    }
+    memset(s, 0, sizeof *s);
+    s->fd = -1;
+}
+
+static int scanout_new_locked(int w, int h, uint32_t fourcc, FbDrmScanout *s) {
+    memset(s, 0, sizeof *s);
+    s->fd = -1;
+    if (!fb_drm_mine()) {
+        return -1;
+    }
+    struct drm_mode_create_dumb cd;
+    memset(&cd, 0, sizeof cd);
+    cd.width = (uint32_t)w;
+    cd.height = (uint32_t)h;
+    cd.bpp = 32;
+    if (kioctl(DRM_IOCTL_MODE_CREATE_DUMB, &cd) != 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "KMS: scanout CREATE_DUMB %dx%d failed: %s", w, h, strerror(errno));
+        return -1;
+    }
+    s->handle = cd.handle;
+    s->pitch = cd.pitch;
+    s->w = w;
+    s->h = h;
+    s->fourcc = fourcc;
+    struct drm_mode_fb_cmd2 fc;
+    memset(&fc, 0, sizeof fc);
+    fc.width = (uint32_t)w;
+    fc.height = (uint32_t)h;
+    fc.pixel_format = fourcc;
+    fc.handles[0] = cd.handle;
+    fc.pitches[0] = cd.pitch;
+    if (kioctl(DRM_IOCTL_MODE_ADDFB2, &fc) != 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "KMS: scanout ADDFB2 %dx%d failed: %s", w, h, strerror(errno));
+        scanout_free_locked(s);
+        return -1;
+    }
+    s->fb_id = fc.fb_id;
+    struct drm_prime_handle ph;
+    memset(&ph, 0, sizeof ph);
+    ph.handle = cd.handle;
+    ph.flags = DRM_CLOEXEC | DRM_RDWR;
+    if (kioctl(DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph) != 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "KMS: scanout PRIME_HANDLE_TO_FD failed: %s", strerror(errno));
+        scanout_free_locked(s);
+        return -1;
+    }
+    s->fd = ph.fd;
+    return 0;
+}
+
+static int zc_put(uint32_t fb_id, int sw, int sh, int x, int y, int w, int h) {
+    KmsReq q;
+    memset(&q, 0, sizeof q);
+    req_add(&q, K.plane_id, K.p.fb, fb_id);
+    req_add(&q, K.plane_id, K.p.crtc, K.crtc_id);
+    req_add(&q, K.plane_id, K.p.src_x, 0);
+    req_add(&q, K.plane_id, K.p.src_y, 0);
+    req_add(&q, K.plane_id, K.p.src_w, (uint64_t)sw << 16);
+    req_add(&q, K.plane_id, K.p.src_h, (uint64_t)sh << 16);
+    req_add(&q, K.plane_id, K.p.crtc_x, (uint64_t)(int64_t)x);
+    req_add(&q, K.plane_id, K.p.crtc_y, (uint64_t)(int64_t)y);
+    req_add(&q, K.plane_id, K.p.crtc_w, (uint64_t)w);
+    req_add(&q, K.plane_id, K.p.crtc_h, (uint64_t)h);
+    return req_commit(&q, 0);
+}
+
+static int scanout_show_locked(const FbDrmScanout *s, int sw, int sh, int x, int y, int w, int h) {
+    if (!fb_drm_mine() || !s->fb_id) {
+        errno = ENODEV;
+        return -1;
+    }
+    if (!K.active) {
+        return 0;   /* blanked: nothing to show, and no vblank to wait for */
+    }
+    int rc = zc_put(s->fb_id, sw, sh, x, y, w, h);
+    if (rc == 0) {
+        K_zc.fb_id = s->fb_id;
+        K_zc.sw = sw; K_zc.sh = sh; K_zc.x = x; K_zc.y = y; K_zc.w = w; K_zc.h = h;
+    }
+    return rc;
+}
+
+static int own_locked(void) {
+    if (!fb_drm_mine() || !K.cur.fb_id || K.cur.closed) {
+        return -1;
+    }
+    KmsReq q;
+    memset(&q, 0, sizeof q);
+    req_plane(&q, &K.cur);   /* plane only while blanked: commit_buf would light the CRTC */
+    if (K.active ? commit_buf(&K.cur) != 0 : req_commit(&q, 0) != 0) {
+        LIB_LOG(LOG_LEVEL_ERROR, "KMS: taking the plane back failed: %s", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+int fb_drm_fill(void) {
+    return K.fill;
+}
+
+int fb_drm_plane_has(uint32_t fourcc) {
+    busy_enter();
+    int rc = plane_has_locked(fourcc);
+    busy_leave();
+    return rc;
+}
+
+void fb_drm_scanout_free(FbDrmScanout *s) {
+    busy_enter();
+    scanout_free_locked(s);
+    busy_leave();
+}
+
+int fb_drm_scanout_new(int w, int h, uint32_t fourcc, FbDrmScanout *s) {
+    busy_enter();
+    int rc = scanout_new_locked(w, h, fourcc, s);
+    busy_leave();
+    return rc;
+}
+
+int fb_drm_scanout_show(const FbDrmScanout *s, int sw, int sh, int x, int y, int w, int h) {
+    busy_enter();
+    int rc = scanout_show_locked(s, sw, sh, x, y, w, h);
+    busy_leave();
+    return rc;
+}
+
+int fb_drm_own(void) {
+    busy_enter();
+    int rc = own_locked();
     busy_leave();
     return rc;
 }

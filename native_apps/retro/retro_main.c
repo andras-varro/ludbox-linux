@@ -259,6 +259,7 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
     if (!data || !want_video) return;
     int fmt = pixfmt;
     if (data == RETRO_HW_FRAME) {
+        if (!grab && hw_zc_frame(w, h, cur_aspect(w, h))) { return; }   /* the pause menu's grab needs pixels */
         if (!(data = hw_frame(w, h, &pitch))) { return; }
         fmt = PF_XRGB8888;
     }

@@ -37,6 +37,10 @@ void video_dst_rect(unsigned w, unsigned h, float aspect, int integer,
 void video_fit_rect(unsigned pw, unsigned ph, unsigned w, unsigned h, float aspect, int integer,
                     unsigned *x, unsigned *y, unsigned *dw, unsigned *dh);
 void video_build_map(unsigned *map, unsigned dn, unsigned sn);
+/* The mode-space rect of what video_fit_rect shows on a sw x sh surface that the display plane maps
+ * onto mx,my mw x mh of the mode (kms_fit_rect): the plane rect a frame bypassing the surface takes. */
+void video_kms_rect(unsigned sw, unsigned sh, unsigned w, unsigned h, float aspect,
+                    int mx, int my, int mw, int mh, int *x, int *y, int *cw, int *ch);
 int  video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw, unsigned dh,
                         const unsigned *xmap, const unsigned *ymap,
                         const void *src, size_t pitch, int fmt);
@@ -67,6 +71,12 @@ int  hw_start(unsigned max_w, unsigned max_h, void (**reset)(void));
 const void *hw_frame(unsigned w, unsigned h, size_t *pitch);
 void (*hw_destroy_fn(void))(void);
 void hw_close(void);
+/* the fbdev backend's KMS plane, for zero-copy GPU frames (retro_video.c): usable now; queue a scanout
+ * buffer (an FbDrmScanout) for the next present; put the library surface back on the plane */
+int  video_kms_ok(void);
+void video_kms_queue(const void *scanout, unsigned w, unsigned h, float aspect);
+void video_kms_own(void);
+bool hw_zc_frame(unsigned w, unsigned h, float aspect);   /* true: the frame went to the plane */
 
 /* audio */
 int  aud_open(double core_rate, double core_fps);

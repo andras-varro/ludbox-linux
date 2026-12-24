@@ -11,6 +11,8 @@
 #include "retro.h"
 #include "framebuffer.h"
 #include "hardware.h"
+#include "fb_drm.h"
+#include "kms_probe.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -407,11 +409,51 @@ static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, in
     vstat_conv += now_s() - t0;
 }
 
+/* Zero-copy frames (retro_hw.c): a GPU frame in a scanout buffer goes on the KMS plane in place of the
+ * surface, at the rect gfb_frame would draw it on the surface carried through the plane's map. */
+static const FbDrmScanout *zc_next;
+static unsigned zc_w, zc_h; static float zc_aspect;
+static int zc_shown, zc_broken;
+
+int video_kms_ok(void) { return gfb_open && gfb.kms && !gfb.sw_rotate && !zc_broken; }
+
+void video_kms_queue(const void *s, unsigned w, unsigned h, float aspect)
+{
+    zc_next = (const FbDrmScanout *)s; zc_w = w; zc_h = h; zc_aspect = aspect;
+}
+
+void video_kms_own(void)
+{
+    zc_next = NULL;
+    if (zc_shown) { fb_drm_own(); zc_shown = 0; g_w = 0; }
+}
+
+static void zc_present(void)
+{
+    const FbDrmScanout *s = zc_next; zc_next = NULL;
+    hw_blank_poll();
+    if (fb_lock_due()) { video_kms_own(); fb_lock_check(); }
+    int mw, mh, mx, my, pw, ph, x, y, cw, ch;
+    fb_drm_mode_size(&mw, &mh);
+    kms_fit_rect((int)gfb.width, (int)gfb.height, mw, mh, fb_drm_fill(), &mx, &my, &pw, &ph);
+    video_kms_rect(gfb.width, gfb.height, zc_w, zc_h, zc_aspect, mx, my, pw, ph, &x, &y, &cw, &ch);
+    double t0 = now_s();
+    if (fb_drm_scanout_show(s, (int)zc_w, (int)zc_h, x, y, cw, ch) != 0) {
+        fprintf(stderr, "retro: hw render: plane commit failed (%s), read-back from now on\n", strerror(errno));
+        zc_broken = 1; zc_shown = 1; video_kms_own(); return;
+    }
+    vstat_present += now_s() - t0;
+    if (!zc_shown) fprintf(stderr, "retro: video %ux%u -> %dx%d at %d,%d (KMS plane, mode %dx%d)\n", zc_w, zc_h, cw, ch, x, y, mw, mh);
+    zc_shown = 1;
+}
+
 static void gfb_present(void)
 {
     if (!gfb_open) return;
+    if (zc_next) { zc_present(); return; }
     double t0 = now_s();
     fb_swap(&gfb);
+    video_kms_own();   /* after the copy: the surface comes back with this frame on it */
     vstat_present += now_s() - t0;
 }
 
@@ -421,12 +463,13 @@ static void gfb_fill(uint16_t c)
     unsigned r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
     fb_clear(&gfb, RGB((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)));
     fb_swap(&gfb);
+    video_kms_own();
     g_w = 0;
 }
 
 static void gfb_close(void)
 {
-    if (gfb_open) { fb_clear(&gfb, 0); fb_swap(&gfb); fb_close(&gfb); gfb_open = 0; }
+    if (gfb_open) { fb_clear(&gfb, 0); fb_swap(&gfb); video_kms_own(); fb_close(&gfb); gfb_open = 0; }
     free(g_xmap); free(g_ymap); g_xmap = g_ymap = NULL;
 }
 

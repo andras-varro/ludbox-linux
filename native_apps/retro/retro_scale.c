@@ -69,3 +69,17 @@ int video_blit_nearest(void *dst, size_t dst_pitch, unsigned dbpp, unsigned dw, 
     }
     return 0;
 }
+
+static int map_edge(unsigned v, unsigned s, int m0, int m)
+{
+    return m0 + (int)(((uint64_t)v * (unsigned)m + s / 2) / s);
+}
+
+void video_kms_rect(unsigned sw, unsigned sh, unsigned w, unsigned h, float aspect,
+                    int mx, int my, int mw, int mh, int *x, int *y, int *cw, int *ch)
+{
+    unsigned fx, fy, fw, fh;
+    video_fit_rect(sw, sh, w, h, aspect, 1, &fx, &fy, &fw, &fh);
+    *x = map_edge(fx, sw, mx, mw); *cw = map_edge(fx + fw, sw, mx, mw) - *x;
+    *y = map_edge(fy, sh, my, mh); *ch = map_edge(fy + fh, sh, my, mh) - *y;
+}

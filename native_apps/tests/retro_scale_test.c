@@ -10,6 +10,7 @@
  *   D  video_blit_nearest: 32bpp and 16bpp output from each source format
  *   E  an unsupported destination depth is rejected and writes nothing
  *   F  video_resolve: the backend choice, with and without the OMAP display subsystem
+ *   G  video_kms_rect: the plane rect of a frame that bypasses the surface
  */
 #include "retro.h"
 
@@ -90,6 +91,21 @@ int main(void)
     check(!strcmp(video_resolve("overlay", 0), "fbdev") && !strcmp(video_resolve("sw", 0), "fbdev") &&
           !strcmp(video_resolve(NULL, 0), "fbdev") && !strcmp(video_resolve("fbdev", 0), "fbdev"),
           "F4 no omap: every request is fbdev");
+
+    /* G: video_kms_rect: the fallback's rect on the surface, carried through the surface->mode map of the plane */
+    {
+        int x, y, w, h;
+        video_kms_rect(800, 480, 640, 480, 4.0f / 3, 0, 0, 800, 480, &x, &y, &w, &h);
+        check(x == 80 && y == 0 && w == 640 && h == 480, "G1 surface = mode: the video_fit_rect result");
+        video_kms_rect(800, 480, 640, 480, 4.0f / 3, 60, 0, 1800, 1080, &x, &y, &w, &h);
+        check(x == 240 && y == 0 && w == 1440 && h == 1080, "G2 800x480 fit on 1920x1080: 4:3 centred, full height");
+        video_kms_rect(800, 480, 640, 480, 4.0f / 3, 0, 0, 1920, 1080, &x, &y, &w, &h);
+        check(x == 192 && y == 0 && w == 1536 && h == 1080, "G3 fill: stretched with the surface");
+        video_kms_rect(800, 480, 400, 200, 2.0f, 0, 0, 1600, 960, &x, &y, &w, &h);
+        check(x == 0 && y == 80 && w == 1600 && h == 800, "G4 letterboxed in y, 2x mode");
+        video_kms_rect(1280, 720, 640, 480, 4.0f / 3, 0, 0, 1366, 768, &x, &y, &w, &h);
+        check(x >= 0 && w > 0 && x + w <= 1366 && y >= 0 && y + h <= 768 && h == 768, "G5 odd ratio: inside the mode, full height");
+    }
 
     printf("retro_scale_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

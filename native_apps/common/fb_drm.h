@@ -51,6 +51,36 @@ int fb_drm_poll(void);
  * mode and rect they name.  0 on success, -1 (logged). */
 int fb_drm_apply(void);
 
+/* Scanout buffers another device renders into (the GPU through the dma-buf
+ * fd): a 32bpp dumb buffer with a framebuffer of the given fourcc.  The
+ * library's own buffer stays the one fb_drm_release() and fb_drm_show()
+ * manage; these are never removed by them, so take the plane back with
+ * fb_drm_own() before fb_drm_scanout_free() (removing a buffer on screen
+ * turns the plane off). */
+typedef struct {
+    uint32_t fb_id, handle, pitch, fourcc;
+    int fd, w, h;
+} FbDrmScanout;
+
+/* 1 when the primary plane lists fourcc. */
+int fb_drm_plane_has(uint32_t fourcc);
+
+/* 0 with s filled (fd: the dma-buf), or -1 (logged) with s->fd = -1. */
+int fb_drm_scanout_new(int w, int h, uint32_t fourcc, FbDrmScanout *s);
+void fb_drm_scanout_free(FbDrmScanout *s);
+
+/* The sw x sh top-left part of s on the plane at x,y w x h of the mode: a
+ * blocking plane-only commit, so it returns after the flip (the buffer shown
+ * before is free again).  A blanked display commits nothing.  0, or -1 with
+ * errno. */
+int fb_drm_scanout_show(const FbDrmScanout *s, int sw, int sh, int x, int y, int w, int h);
+
+/* The library's own buffer back on the plane, at its own rect.  0 or -1. */
+int fb_drm_own(void);
+
+/* 1 when the display setting is "fill", 0 for "fit". */
+int fb_drm_fill(void);
+
 /* The connector the display settings select: display_output, then kms_probe()
  * on the live sysfs.  0 and conn = "/sys/class/drm/cardN-HDMI-A-M", or -1
  * when there is no KMS display. */
