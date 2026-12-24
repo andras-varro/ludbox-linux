@@ -12,6 +12,7 @@
 #include "../common/arca_user.h"
 #include "../common/safe_write.h"
 #include "../control_panel/sys_settings.h"
+#include "../control_panel/mirror_logic.h"
 
 /* The image default password hash of the default user: build-and-deploy.sh writes it from the users table
  * into build/gen/arca_default_pw.h, so the default has one home.  A host test build has no such file and
@@ -432,10 +433,25 @@ static int user_keys_present(void) {
     return keys_file_present(rp(path));
 }
 
+/* The screen mirror's password file is root-only, so the Control Panel cannot read it; the status carries its state
+ * (never its text): "set" for a first line the page accepts, "none" for no file, "bad" otherwise. */
+static const char *mirror_pw_state(void) {
+    char buf[80], pw[MIRROR_PW_MAX + 1];
+    int fd = open(rp("/opt/screen_mirror/password"), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? "none" : "bad";
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n < 0) n = 0;
+    buf[n] = '\0';
+    const char *r = mirror_pw_parse(buf, pw, sizeof pw) == 0 ? "set" : "bad";
+    explicit_bzero(buf, sizeof buf); explicit_bzero(pw, sizeof pw);
+    return r;
+}
+
 static int users_status(void) {
-    printf("root=%s user=%s admin=%s firstboot=%s keys=%s defpw=%s ukeys=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
+    printf("root=%s user=%s admin=%s firstboot=%s keys=%s defpw=%s ukeys=%s mirror=%s\n", account_state("root") == 1 ? "set" : "locked", account_state(arca_user_name()) == 1 ? "set" : "locked",
            admin_mode() ? "on" : "off", first_boot_state() ? "yes" : "no", keys_file_present(rp("/home/root/.ssh/authorized_keys")) ? "yes" : "no",
-           default_pw_in_use() ? "yes" : "no", user_keys_present() ? "yes" : "no");
+           default_pw_in_use() ? "yes" : "no", user_keys_present() ? "yes" : "no", mirror_pw_state());
     return fflush(stdout) == 0 ? 0 : 3;
 }
 

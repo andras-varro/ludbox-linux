@@ -78,6 +78,9 @@ int sys_ssh_has_key(int helper_keys, int file_key);
 int sys_users_status_ukeys(const char *line);
 /* The optional `defpw=yes|no` field: the default user's password is still the image default: 1 yes, 0 no, -1 absent or unknown. */
 int sys_users_status_defpw(const char *line);
+/* The optional `mirror=set|none|bad` field: the screen mirror password file (root-only) holds a valid password (1), is
+ * absent (0), or is present and invalid (2); -1 when the field is absent or unknown. */
+int sys_users_status_mirror(const char *line);
 /* The `user=set|locked` field: the default user's password is set (1) or locked (0), -1 absent or unknown. */
 int sys_users_status_user(const char *line);
 /* The SSH page's password line, "ROOT SET, <USER> DEFAULT": root set/not set, the user DEFAULT (defpw=1) / SET / NOT SET

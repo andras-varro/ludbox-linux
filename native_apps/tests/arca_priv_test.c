@@ -769,7 +769,16 @@ int main(void) {
         cls("users-status", PRIV_OPEN, "users-status is open");
         unlink(P("/etc/arca/admin-mode")); unlink(P("/etc/arca/first-boot-done")); unlink(P("/run/arca-priv/fail"));
         put("/etc/shadow", lk, 0640);
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no defpw=no ukeys=no\n") == 0, "users-status on a fresh image");
+        unlink(P("/opt/screen_mirror/password"));
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=off firstboot=yes keys=no defpw=no ukeys=no mirror=none\n") == 0, "users-status on a fresh image");
+        /* the mirror password is root-only (0600); the status says its state without the text */
+        put("/opt/screen_mirror/password", "abcd1234\n", 0600);
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " mirror=set\n") != NULL && strstr(get("/stdout"), "abcd1234") == NULL, "users-status: mirror=set for a valid 0600 password file, text never printed");
+        put("/opt/screen_mirror/password", "has space\n", 0600);
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " mirror=bad\n") != NULL, "users-status: mirror=bad for an invalid first line");
+        put("/opt/screen_mirror/password", "\n", 0600);
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " mirror=bad\n") != NULL, "users-status: mirror=bad for an empty file");
+        unlink(P("/opt/screen_mirror/password"));
         CHECK(call(NULL, NULL, 0, "setting-set wifi on") != 2, "undecided first boot has admin power: setting-set needs no auth");
         CHECK(call("x\nx\n", NULL, 0, "users-passwd user") == 0 && access(P("/etc/arca/first-boot-done"), F_OK) != 0, "undecided: users-passwd user needs no auth and is not a choice (no marker)");
         CHECK(call(NULL, NULL, 0, "mirror-enable on") != 2, "undecided first boot: debug verbs need no auth either");
@@ -781,13 +790,13 @@ int main(void) {
         unlink(P("/etc/arca/admin-mode"));
         CHECK(call("fb1\nfb1\n", NULL, 0, "users-passwd root") == 0 && shadow_field(get("/etc/shadow"), "root", fld, sizeof fld) == 0 && sha512crypt_verify("fb1", fld), "first boot: root password set without auth");
         CHECK(access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: marker written");
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=set user=locked admin=off firstboot=no keys=no defpw=no ukeys=no\n") == 0, "users-status after the choice");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=set user=locked admin=off firstboot=no keys=no defpw=no ukeys=no mirror=none\n") == 0, "users-status after the choice");
         CHECK(call("zz\nzz\n", NULL, 0, "users-passwd root") == 2, "after first boot users-passwd root needs the password again");
         CHECK(call("fb1\nzz\nzz\n", NULL, 0, "users-passwd root") == 0, "with the current password it works");
         /* second choice: user is admin */
         unlink(P("/etc/arca/first-boot-done")); put("/etc/shadow", lk, 0640);
         CHECK(call(NULL, NULL, 0, "admin-mode-set on") == 0 && access(P("/etc/arca/admin-mode"), F_OK) == 0 && access(P("/etc/arca/first-boot-done"), F_OK) == 0, "first boot: admin-mode-set on without auth, marker written");
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=on firstboot=no keys=no defpw=no ukeys=no\n") == 0, "users-status with admin-mode");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strcmp(get("/stdout"), "root=locked user=locked admin=on firstboot=no keys=no defpw=no ukeys=no mirror=none\n") == 0, "users-status with admin-mode");
         CHECK(call(NULL, NULL, 0, "admin-mode-set off") == 1 && access(P("/etc/arca/admin-mode"), F_OK) == 0, "admin-mode stays on while root is locked");
         /* never re-entered */
         unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));
@@ -906,19 +915,19 @@ int main(void) {
         put("/etc/passwd", "root:x:0:0:root:/home/root:/bin/sh\narca:x:1000:1000:arca:/home/arca:/bin/sh\n", 0644);
         mkdir(P("/home"), 0755); mkdir(P("/home/arca"), 0755); mkdir(P("/home/arca/.ssh"), 0700);
         unlink(P(ak));
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no\n"), "users-status ukeys: missing file is no");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no "), "users-status ukeys: missing file is no");
         put(ak, "# comment only\n\n", 0600);
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no\n"), "users-status ukeys: comment-only file is no");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no "), "users-status ukeys: comment-only file is no");
         put(ak, key, 0600);
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=yes\n") && strstr(get("/stdout"), " keys=no "), "users-status ukeys: one key is yes, root's field is its own");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=yes ") && strstr(get("/stdout"), " keys=no "), "users-status ukeys: one key is yes, root's field is its own");
         unlink(P(ak));
         put("/home/arca/keysrc", key, 0600);
         symlink(P("/home/arca/keysrc"), P(ak));
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no\n"), "users-status ukeys: symlinked file is no");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no "), "users-status ukeys: symlinked file is no");
         unlink(P(ak)); unlink(P("/home/arca/keysrc"));
         put(ak, key, 0600);
         put("/etc/passwd", "root:x:0:0:root:/home/root:/bin/sh\n", 0644);
-        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no\n"), "users-status ukeys: no passwd entry is no");
+        CHECK(call(NULL, NULL, 0, "users-status") == 0 && strstr(get("/stdout"), " ukeys=no "), "users-status ukeys: no passwd entry is no");
         unlink(P(ak));
     }
     /* --- the client: a password goes to fd 3, never argv --- */

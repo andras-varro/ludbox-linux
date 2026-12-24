@@ -400,6 +400,8 @@ int main(void) {
         CHECK(sys_users_status_ukeys("root=set keys=yes ukeys=no admin=off\n") == 0, "U2 user has no key");
         CHECK(sys_users_status_ukeys("root=set keys=yes\n") == -1, "U3 absent field is unknown");
         CHECK(sys_users_status_defpw("root=set defpw=yes ukeys=no\n") == 1 && sys_users_status_defpw("defpw=no\n") == 0 && sys_users_status_defpw("root=set\n") == -1 && sys_users_status_defpw("xdefpw=yes\n") == -1, "defpw field: yes, no, absent, not a prefix match");
+        CHECK(sys_users_status_mirror("root=set mirror=set\n") == 1 && sys_users_status_mirror("mirror=none\n") == 0 && sys_users_status_mirror("a=b mirror=bad\n") == 2, "mirror field: set, none, bad");
+        CHECK(sys_users_status_mirror("root=set\n") == -1 && sys_users_status_mirror("xmirror=set\n") == -1 && sys_users_status_mirror("mirror=garbage\n") == -1 && sys_users_status_mirror("mirror=\n") == -1 && sys_users_status_mirror(NULL) == -1, "mirror field: absent, not a prefix match, garbage, empty, NULL");
         CHECK(sys_users_status_user("root=set user=set admin=off\n") == 1 && sys_users_status_user("root=set user=locked\n") == 0 && sys_users_status_user("root=set\n") == -1 && sys_users_status_user("xuser=set\n") == -1, "SP1 user field: set, locked, absent, not a prefix match");
         { char b[64];
           CHECK(sys_ssh_pw_text(b, sizeof b, 1, 1, 1, "ARCA") && !strcmp(b, "ROOT SET, ARCA DEFAULT"), "SP2 root set, user default");

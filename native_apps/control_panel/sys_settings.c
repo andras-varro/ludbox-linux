@@ -472,6 +472,23 @@ int sys_users_status_defpw(const char *line) {
     return -1;
 }
 
+/* mirror=set|none|bad: the state of the screen mirror's password file, which is root-only, so the unprivileged Control
+ * Panel cannot read it itself.  set: the first line passes the page's own rule (mirror_pw_parse); none: no file; bad:
+ * anything else.  -1 when the field is absent.  The text is never in the answer. */
+int sys_users_status_mirror(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "mirror=")) != NULL; p += 7) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 7;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "set", 3) == 0) return 1;
+        if (n == 4 && strncmp(v, "none", 4) == 0) return 0;
+        if (n == 3 && strncmp(v, "bad", 3) == 0) return 2;
+        return -1;
+    }
+    return -1;
+}
+
 int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key) {
     return (root_login_on == 1 && root_key == 1) || user_key == 1;
 }

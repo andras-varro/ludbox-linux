@@ -5,7 +5,7 @@
  * The switch is the config key screen_mirror=on|off, which /etc/init.d/screen-mirror
  * reads at boot; the page starts and stops the service by running that script,
  * so no start logic lives here.  REMOTE CONTROL is screen_mirror_control=on|off; a change
- * restarts the service.  The password is the first line of MIRROR_PW_FILE, which the page
+ * restarts the service.  The password is the first line of MIRROR_PW_FILE (root-only; its state comes from the helper), which the page
  * writes from the masked keyboard and never reads back for display; the mirror cannot be
  * switched on without one.  Pure text rules are mirror_logic.c.
  * Exposed as cp_mirror_page.
@@ -14,6 +14,8 @@
 #include "cp_ui.h"
 #include "cp_exec.h"
 #include "mirror_logic.h"
+#include "sys_settings.h"
+#include "../common/priv_client.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
 
@@ -73,8 +75,17 @@ static void wipe(void *p, size_t n) {
     }
 }
 
-/* The state of the password file only; the text never leaves this function. */
+/* The state of the password file only; the text never leaves this function.  The file is root-only, so the helper's
+ * users-status says its state (mirror=set|none|bad); an older helper has no such field, and then the page reads the
+ * file itself, which only works while the file is readable to this user. */
 static void read_password(void) {
+    char st[160] = "";
+    const char *const sargv[] = { "users-status", NULL };
+    int m = priv_run(sargv, NULL, 0, NULL, st, sizeof st) == 0 ? sys_users_status_mirror(st) : -1;
+    if (m >= 0) {
+        pw_state = m == 1 ? MIRROR_PW_OK : m == 0 ? MIRROR_PW_ABSENT : MIRROR_PW_UNREADABLE;
+        return;
+    }
     char buf[64] = "", pw[MIRROR_PW_MAX + 1];
     FILE *f = fopen(MIRROR_PW_FILE, "r");
     if (!f) {

@@ -35,7 +35,7 @@ starts it after; start does nothing while the key is off. **It never writes
 - **The password** is `/opt/screen_mirror/password`, mode 0600, one line of 1 to 8 printable characters
   with no space, typed on the Control Panel page (masked keyboard, entered twice, written by temp file and
   rename, the running service restarted, which logs every viewer out). The init script never creates it, and the page never shows it,
-  only whether one is set. The page refuses to switch the mirror on without one. VNC passwords are at most 8
+  only whether one is set (the Control Panel runs as the unprivileged user and cannot read the 0600 file, so it takes that state from the privilege helper's status). The page refuses to switch the mirror on without one. VNC passwords are at most 8
   characters, and `arca_mirror` refuses to start on a longer or empty first line.
 - **Ports are fixed**: HTTP 5800 (noVNC and its landing page `index.vnc`, where LibVNCServer substitutes
   `$PORT`), RFB 5900.
