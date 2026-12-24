@@ -10,6 +10,7 @@ bool users_parse_status(const char *s, UsersStatus *o) {
     o->user_set = strstr(s, "user=set") != NULL;
     o->admin = strstr(s, "admin=on") != NULL;
     o->firstboot = strstr(s, "firstboot=yes") != NULL;
+    o->defpw = strstr(s, "defpw=yes") != NULL;
     return true;
 }
 

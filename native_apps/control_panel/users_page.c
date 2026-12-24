@@ -169,7 +169,8 @@ static bool ask_current(Framebuffer *fb, TouchInput *touch, bool either, char *c
 static void set_password(Framebuffer *fb, TouchInput *touch, const char *who) {
     char a[PW_MAX + 2] = "", b[PW_MAX + 2] = "", cur[PW_MAX + 2] = "", buf[3 * PW_MAX + 8] = "", out[64];
     const char *const av[] = { "users-passwd", who, NULL };
-    const bool user_pw = strcmp(who, "user") == 0;   /* the default user's change also takes that user's own current password */
+    /* the default user's change also takes that user's own current password, unless it is still the image default: the helper refuses that as a credential, so only the admin one can pass */
+    const bool user_pw = strcmp(who, "user") == 0 && !st.defpw;
     const char *const av_user[] = { "users-passwd", who, "either", NULL };
     PrivState s = priv_state(priv_run(av, NULL, 0, "", out, sizeof out), priv_client_last_error());
     bool need_cur = s == PRIV_AUTH;

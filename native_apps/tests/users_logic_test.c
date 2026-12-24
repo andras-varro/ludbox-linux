@@ -24,6 +24,8 @@ int main(void) {
     CHECK(users_parse_status("root=set user=locked admin=on firstboot=no keys=no ukeys=no\n", &s) && !users_security_off(&s), "L13 root password set and admin mode: still not off");
     CHECK(!users_security_off(NULL), "L14 NULL is not off");
     { UsersStatus bad; users_parse_status("garbage", &bad); CHECK(!users_security_off(&bad), "L15 an unreadable status claims nothing"); }
+    CHECK(users_parse_status("root=set user=set admin=off firstboot=no defpw=yes keys=no ukeys=no\n", &s) && s.defpw, "L16 defpw=yes");
+    CHECK(users_parse_status("root=set user=set admin=off firstboot=no defpw=no keys=no ukeys=no\n", &s) && !s.defpw && users_parse_status("root=set user=set admin=off firstboot=no\n", &s) && !s.defpw, "L17 defpw=no or absent");
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("users_logic_test: all passed\n");
     return 0;

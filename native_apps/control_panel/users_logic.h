@@ -3,7 +3,7 @@
 #define USERS_LOGIC_H
 #include <stdbool.h>
 
-typedef struct { bool valid, root_set, user_set, admin, firstboot; } UsersStatus;
+typedef struct { bool valid, root_set, user_set, admin, firstboot, defpw; } UsersStatus;   /* defpw: the default user still has the image-default password */
 
 /* Parses the helper's "root=set|locked user=... admin=on|off firstboot=yes|no ..." line; valid only when all four fields are there. */
 bool users_parse_status(const char *s, UsersStatus *o);
