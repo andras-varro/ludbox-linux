@@ -15,6 +15,7 @@
  *   - Bilinear interpolation for smooth downscaling
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -772,6 +773,7 @@ static int vnc_session(const char *host, int port, int attempt) {
 
     while (g_running) {
         int result = WaitForMessage(g_vnc_client, 10000);
+        if (result < 0 && errno == EINTR) continue;   /* a signal (e.g. SIGCONT after the Ctrl+Alt+Del screen) interrupted select(): not a lost connection */
         if (result < 0) {
             LOG_ERROR(&g_logger, "VNC connection lost");
             break;

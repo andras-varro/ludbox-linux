@@ -1,6 +1,7 @@
 /* bt_lst.c -- see bt_lst.h. */
 #include "bt_lst.h"
 
+#include <errno.h>
 #include <ctype.h>
 #include <poll.h>
 #include <stdio.h>
@@ -122,7 +123,9 @@ static bool hci_xfer(int s, uint16_t handle, uint16_t slots, uint16_t *timeout) 
         struct pollfd pf = { s, POLLIN, 0 };
         uint8_t st;
         uint16_t h;
-        if (poll(&pf, 1, 1000) <= 0) {
+        int pr = poll(&pf, 1, 1000);
+        if (pr < 0 && errno == EINTR) continue;   /* interrupted by a signal: poll again */
+        if (pr <= 0) {
             return false;
         }
         ssize_t r = read(s, b, sizeof b);
