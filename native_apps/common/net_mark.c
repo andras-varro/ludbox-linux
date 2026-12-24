@@ -228,14 +228,12 @@ static void wifi_service(NetMark *m, uint32_t now_ms) {
         return;
     }
     if (!wifi_ctl_is_open(&m->ctl)) {
-        char path[128];
         if (m->have_reopen && (int32_t)(now_ms - m->reopen_ms) < 0) {
             return;
         }
         m->have_reopen = true;
         m->reopen_ms = now_ms + NET_MARK_REOPEN_MS;
-        snprintf(path, sizeof(path), "%s/%s", NET_MARK_CTRL_DIR, m->wifi_if);
-        if (access(path, F_OK) != 0 || wifi_ctl_open(&m->ctl, NET_MARK_CTRL_DIR, m->wifi_if, NULL) != 0) {
+        if (wifi_ctl_open(&m->ctl, NET_MARK_CTRL_DIR, m->wifi_if, NULL) != 0) {
             return;
         }
         if (wifi_ctl_send_nb(&m->ctl, "ATTACH") != 0) {

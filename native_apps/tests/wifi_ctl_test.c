@@ -24,7 +24,8 @@
  *      open fails ECONNREFUSED, or a request on a live client does;
  *   H  close unlinks the client socket and the event queue is bounded;
  *   I  helper mode (not root): events from a fake `arca_priv wifi-events`, commands through a fake
- *      `wifi-ctl`, ATTACH answered locally, EOF of the events helper reads as a dead socket.
+ *      `wifi-ctl`, ATTACH answered locally, EOF of the events helper reads as a dead socket, and a
+ *      ctrl folder the caller cannot search still opens through the helper.
  */
 #define _GNU_SOURCE
 #include "control_panel/wifi_ctl.h"
@@ -234,6 +235,35 @@ static void helper_mode_tests(void)
     CHECK(n == -1 && errno == ECONNREFUSED, "reply_nb after EOF -> ECONNREFUSED");
     wifi_ctl_close(&c);
     unsetenv("WCHT_ONESHOT");
+
+    /* a ctrl folder the caller cannot search (root's 0750 on the device): the helper still opens;
+     * a root runner drops to nobody in the child, because access() ignores modes for root */
+    {
+        char locked[160], lsock[200];
+        pid_t pid;
+        int st = 0;
+
+        snprintf(locked, sizeof locked, "%s/locked", hd);
+        snprintf(lsock, sizeof lsock, "%s/wlan0", locked);
+        mkdir(locked, 0755);
+        write_file(lsock, "");
+        chmod(locked, 0);
+        chmod(hd, 0755);
+        pid = fork();
+        if (pid == 0) {
+            WifiCtl lc;
+            char lev[300] = "";
+            if (geteuid() == 0 && (setgid(65534) != 0 || setuid(65534) != 0)) _exit(3);
+            if (wifi_ctl_open(&lc, locked, "wlan0", NULL) != 0) _exit(1);
+            if (!wait_event(&lc, lev, sizeof lev) || strcmp(lev, "CTRL-EVENT-SCAN-RESULTS")) _exit(2);
+            wifi_ctl_close(&lc);
+            _exit(0);
+        }
+        CHECK(pid > 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+              "helper mode: unsearchable ctrl folder opens through the helper (child exit %d)",
+              WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+        chmod(locked, 0755); unlink(lsock); rmdir(locked);
+    }
 
     wifi_ctl_set_mode(WIFI_CTL_DIRECT);
     priv_client_set_helper_path(NULL);

@@ -72,7 +72,8 @@ static int helper_open(WifiCtl *c, const char *ctrl_dir, const char *iface)
     n = snprintf(path, sizeof path, "%s/%s", ctrl_dir, iface);
     if (n < 0 || (size_t)n >= sizeof path) { errno = ENAMETOOLONG; return -1; }
     if (strlen(iface) >= sizeof c->iface) { errno = ENAMETOOLONG; return -1; }
-    if (access(path, F_OK) != 0) { errno = ENOENT; return -1; }
+    /* EACCES: the ctrl_interface folder is root's 0750, so only the helper can tell whether the socket exists. */
+    if (access(path, F_OK) != 0 && errno != EACCES) { errno = ENOENT; return -1; }
     if (pipe2(p, O_CLOEXEC) < 0) return -1;
     pid = fork();
     if (pid < 0) { int e = errno; close(p[0]); close(p[1]); errno = e; return -1; }
