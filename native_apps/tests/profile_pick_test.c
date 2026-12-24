@@ -94,6 +94,15 @@ int main(void)
     CHECK(profile_runtime_write(path, NULL) == 0 && access(path, F_OK) != 0);
     CHECK(profile_runtime_write(path, NULL) == 0);                  /* already gone is fine */
 
+    {   /* a launcher that started with no registry restarts once one appears (the first ADD) */
+        ProfileRegistry r0 = { 0 }, r1 = { 0 }, r2 = { 0 };
+        r1.count = 1; r2.count = 2;
+        CHECK(profile_pick_restart_needed(0, &r1) == 1);
+        CHECK(profile_pick_restart_needed(0, &r2) == 1);
+        CHECK(profile_pick_restart_needed(0, &r0) == 0);   /* a registry with nobody in it is still none */
+        CHECK(profile_pick_restart_needed(0, NULL) == 0);
+        CHECK(profile_pick_restart_needed(1, &r2) == 0);   /* one that had it never restarts here */
+    }
     if (fails) { printf("profile_pick_test: %d FAILED\n", fails); return 1; }
     printf("profile_pick_test: all passed\n");
     return 0;

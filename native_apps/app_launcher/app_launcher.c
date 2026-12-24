@@ -331,12 +331,20 @@ static void draw_tile(Framebuffer *fb, const AppEntry *app, int tx, int ty) {
                         app->icon_color, false);
 }
 
+static void reexec_launcher(Launcher *l);
+
 /* The title bar text: a folder's own title; on the home the operator's
  * launcher_title (customization.h), else the product name.  Read at start and
  * again whenever an app returns, so a change made in the Control Panel shows
  * without restarting the launcher.  The bar holds l->title, a copy that only
  * this function writes. */
 static void refresh_title(Launcher *l) {
+    if (!folder_title && !g_reg_ok) {
+        /* Started with no profiles: the first ADD in the Control Panel created the registry behind this launcher's
+         * back.  Start over so the normal start path activates the profile or shows the picker. */
+        ProfileRegistry fresh;
+        if (profiles_load(&fresh) == 0 && profile_pick_restart_needed(g_reg_ok, &fresh)) reexec_launcher(l);
+    }
     /* A rename in the Control Panel happened in another process: take the registry again (a failed read keeps the
      * old one) so the name below is the current one. */
     if (!folder_title && g_reg_ok) {

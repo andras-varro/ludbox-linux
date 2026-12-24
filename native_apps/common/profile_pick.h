@@ -51,6 +51,13 @@ static inline int profile_pick_auto_asks(ProfilePickMode mode, const char *pin)
 /* The power dialog offers SWITCH PROFILE only when there is someone to switch to. */
 static inline int profile_pick_switch_offered(const ProfileRegistry *reg) { return reg && reg->count >= 2; }
 
+/* A launcher that started with no registry (no profile existed) and now finds one: the first ADD in the Control
+ * Panel has migrated the account's data into profile 1, so this launcher must start over (through the normal
+ * start path: one profile is activated, two or more show the picker) instead of carrying on without profiles. */
+static inline int profile_pick_restart_needed(int had_registry, const ProfileRegistry *fresh) {
+    return !had_registry && fresh && fresh->count >= 1;
+}
+
 /* Focus: sel = tile, shown = ring drawn (the launcher moves it; the first key only reveals the ring). */
 typedef struct { int sel; int shown; } ProfilePickFocus;
 
