@@ -61,17 +61,17 @@ the monitor's native mode ([`boards/rpi4/README.md`](boards/rpi4/README.md)).
    Ethernet cable. **Pi:** plug in the USB-C supply. For network, plug in a network cable (the network
    needs a DHCP server); a Pi can also use Wi-Fi once set up. It also works with no network at all: every app
    starts, the network apps say so, and plugging the cable in later brings the network up.
-5. **The first boot is slower** on both boards, because the system grows its storage to fill the card.
-   **RW20, on a 128 GB card:** about **3 minutes** before the launcher appears; later boots are fast.
-   What you will see: the two LEDs
-   flash for the first few seconds; after about 8 seconds the screen comes on and boot
-   text scrolls; it pauses a little (around 11 seconds) at "starting udevd"; then the
-   unit names itself (`arca-` plus four random hex digits; "arca" is the project's
-   codename and shows up in names like this) and spends about 2 minutes 20 seconds
-   growing its storage to fill the card, with little on screen. After that it starts the
-   network. With no DHCP server it waits about 15 seconds, then carries on without it.
-   The launcher is up at about 3 minutes. A smaller card grows faster. **Pi:** the first-boot
-   timings are unmeasured. [unverified: times on RW20 cards other than 128 GB]
+5. **The first boot takes several minutes. Do not switch the unit off during it.** The system grows its storage to
+   fill the whole card, and for most of that time little changes on the screen, so it can look stuck. The time grows
+   with the card's size and with a slower card: an RW20 on a 128 GB card needs about **3 minutes** before the launcher
+   appears, and a bigger or slower card can take longer. Switching off part-way risks the card's file system; if the
+   unit then does not start, flash the card again. This happens once: later boots are fast.
+   What you will see on an RW20: the two LEDs flash for the first few seconds; after about 8 seconds the screen comes
+   on and boot text scrolls; it pauses a little (around 11 seconds) at "starting udevd"; then the unit names itself
+   (`arca-` plus four random hex digits; "arca" is the project's codename and shows up in names like this) and spends
+   about 2 minutes 20 seconds growing its storage, with little on screen. With no DHCP server it then waits about
+   15 seconds for the network and carries on without it. **Pi:** the first-boot timings are unmeasured.
+   [unverified: times on RW20 cards other than 128 GB]
    What the LEDs mean on an RW20: [`boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view`](boards/rw20/SYSTEM.md#what-the-two-leds-mean-user-view).
 6. The launcher appears: a grid of tiles. Tap one to start it. Leaving an app returns to
    the launcher. The mark at the top left shows the network: a cable when wired, Wi-Fi arcs by signal (moving while it connects), dim with a red cross when offline. Tap it for the Wi-Fi or Network page.

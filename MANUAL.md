@@ -2,6 +2,8 @@
 
 Ludbox Linux turns a small display device into a games and apps platform: a launcher, a Control Panel, media clients, tools, games and emulators. This manual describes what is on the screen and what each control does. Flashing, first start and developer topics are in [README.md](README.md). Screenshots were taken on a RoomWizard (RW20) unless a caption says "(Raspberry Pi)".
 
+**The first start of a newly flashed card takes several minutes.** The unit grows its storage to fill the card while the screen shows little or nothing new. Leave it switched on until the launcher appears; switching off part-way can leave a card that has to be flashed again. Later starts are fast. Details: [README.md](README.md#2-flash-insert-use), step 5.
+
 The **Only with** column in the tables says when a control exists or which input reaches it: "touch" means only on a unit with a touchscreen, or only by touching; "keyboard, pad" means only with those devices; "backlight", "LEDs" and "updater" need that part; "RoomWizard" and "Raspberry Pi" name the only board that has it. An empty cell means it is always there and every input reaches it. A control whose capability is missing is removed, not greyed out.
 
 ## Input
