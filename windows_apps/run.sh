@@ -303,6 +303,9 @@ cd_image() {
 LOOP_SYS=/sys/block
 cd_mount() {
     mkdir -p "$CD_STATE" "$R/mnt/cd/$1" || return 1
+    # The privilege helper that runs this as root sets umask 077, so the folders just made are 0700 root; the wine account
+    # must traverse them to reach the mount (Wine shows drive I: empty otherwise), so they are set explicitly.
+    chmod 0755 "$R/mnt/cd" "$R/mnt/cd/$1" || return 1
     # Just before the attach: no component of the path is a link (the wine account can swap one in after cd_image's
     # checks), and the file is still a regular one.
     cm_want=$(readlink -f "$R$2") || return 1

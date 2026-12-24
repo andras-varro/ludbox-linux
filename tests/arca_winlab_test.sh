@@ -316,6 +316,19 @@ check "J root side refuses an image the wine account cannot read" j_no /img/secr
 check "J root side refuses a missing file" j_no /img/none.iso
 j_mount() { rm -f "$JD/log"; jrun "$JD/lib.sh" cd_mount i /img/a.iso > /dev/null && grep -q 'losetup -r /dev/loop7 ' "$JD/log" && grep -q 'mount -r -t iso9660,udf -o ro,nosuid,nodev,noexec /dev/loop7' "$JD/log"; }
 check "J cd_mount attaches read-only and mounts with the hardening options" j_mount
+# cd_mount under the privilege helper's umask 077: the mount folders must be 0755 so the wine account can traverse them
+# (chmod is not stubbed here: the fixture's stub would hide the very call under test)
+PM="$TMP/cdperm"; rm -rf "$PM"; mkdir -p "$PM/root/img" "$PM/bin" "$PM/st" "$PM/sys/loop7/loop"
+echo iso > "$PM/root/img/a.iso"; printf '%s' "$(readlink -f "$PM/root/img/a.iso")" > "$PM/sys/loop7/loop/backing_file"
+cp "$JD/bin/"* "$PM/bin/"; rm -f "$PM/bin/chmod"
+sed -e "s|^CD_STATE=.*|CD_STATE=$PM/st|" -e "s|^LOOP_SYS=.*|LOOP_SYS=$PM/sys|" "$JD/lib.sh" > "$PM/lib.sh"
+# shellcheck disable=SC1090,SC2030,SC2031  # the cut-out lib is sourced from the fixture
+pm_run() { ( umask 077; export R=$PM/root; export PATH="$PM/bin:$PATH"; eval "$JSTUB"; . "$1"; cd_mount i /img/a.iso > /dev/null ); }
+pm_modes() { rm -rf "$PM/root/mnt"; pm_run "$1"; [ "$(stat -c %a "$PM/root/mnt/cd")" = 755 ] && [ "$(stat -c %a "$PM/root/mnt/cd/i")" = 755 ]; }
+check "M cd_mount under umask 077 leaves the mount folders 0755 for the wine account" pm_modes "$PM/lib.sh"
+# shellcheck disable=SC2016  # literal shell text searched for
+sed '/^ *chmod 0755 "\$R\/mnt\/cd"/d' "$PM/lib.sh" > "$PM/decoy.sh"
+control "M control: the mode assertion fails against a cd_mount that does not chmod" pm_modes "$PM/decoy.sh"
 # the decoy: a root side that skips the wine account's readability test accepts the unreadable image
 sed '/\[ -r /d' "$JD/lib.sh" > "$JD/decoy.sh"
 j_decoy() { ! jrun "$JD/decoy.sh" cd_image /img/secret.iso > /dev/null 2>&1; }
@@ -540,7 +553,7 @@ check "M cd_mount runs losetup under BusyBox 1.37 timeout syntax (timeout SECS l
 # the loop node is readable by the wine account once the image passed every check, and its old owner and mode come back on release
 m_share() { m_run "$MR/lib.sh" > /dev/null 2>&1 && grep -q "^chgrp $(id -g) /dev/loop8" "$JD/log" && grep -q '^chmod 0640 /dev/loop8' "$JD/log" && [ -s "$JD/st/i.perm" ]; }
 check "M cd_mount gives the wine account's group read access (0640) to the loop node after the checks" m_share
-m_noshare() { l_swap "$LB/lib.sh" && ! grep -q '^ch\(grp\|mod\|own\) ' "$JD/log"; }
+m_noshare() { l_swap "$LB/lib.sh" && ! grep -q '^ch\(grp\|mod\|own\) /dev/' "$JD/log"; }
 check "M the loop node is not shared when a check detaches the image" m_noshare
 # shellcheck disable=SC1090,SC2016,SC2030,SC2031,SC2034,SC2155  # sourced fixtures, literal text, subshell-local variables
 m_unshare() { printf '/dev/loop8\n' > "$JD/st/i.loop"; printf '0:6:660\n' > "$JD/st/i.perm"; rm -f "$JD/log"; ( export R=$JR ARCA_WINE_USER=$(id -un); export PATH="$JD/bin:$PATH"; . "$MR/lib.sh"; cd_release i ) > /dev/null 2>&1; grep -q '^chown 0:6 /dev/loop8' "$JD/log" && grep -q '^chmod 660 /dev/loop8' "$JD/log" && grep -q '^losetup -d /dev/loop8' "$JD/log" && [ ! -e "$JD/st/i.perm" ]; }
