@@ -48,6 +48,12 @@
  * starts the game, `--play`), CANCEL, and in the Recent view also REMOVE and CLEAR ALL (after a
  * confirm); driven by touch, mouse, keyboard and pad alike.
  *
+ * ADD (a button right of the search field; Right from the search field focuses it, Left returns, Down goes to the
+ * list, Enter/Space/A/X act; disabled when no system is installed) opens retro_add.h: browse any folder or file
+ * (Right = SELECT the highlighted item), choose the system (prefilled from the view or the extension), confirm the
+ * admin or user password once, then copy or unpack into the system's roms folder; duplicates are checked by
+ * add_logic.h.
+ *
  * Launch model mirrors app_launcher: release pad, touch and framebuffer, fork +
  * exec, waitpid, restore 32bpp, re-open everything, swallow the keys still held.
  *
@@ -72,6 +78,7 @@
 #include "../common/term_keymap.h"
 #include "retro_lists.h"
 #include "unpack_hint.h"
+#include "retro_add.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -112,7 +119,7 @@ static Game   *g_full;                 /* the whole current view */
 static int     g_nfull;
 #define SEARCH_MAX 40
 static char    g_query[SEARCH_MAX + 1];   /* the search text; kept across views, not saved */
-static int     g_sfocus;               /* pad/keyboard focus: 0 the list, 1 the search field, 2 its clear box */
+static int     g_sfocus;               /* pad/keyboard focus: 0 the list, 1 the search field, 2 its clear box, 3 the ADD button */
 enum { VK_FAV, VK_RECENT, VK_ALL, VK_SYS };
 typedef struct { int kind, sys; } View;  /* sys: index into g_sys for VK_SYS */
 static View    g_views[MAX_SYSTEMS + 3];
@@ -863,6 +870,7 @@ static TpExt pick_ext(void)
 }
 
 static UiRect   g_sr;           /* the search field, clear box included */
+static UiRect   g_ar;           /* the ADD button right of it */
 
 /* Bar, search field and list against the live screen: call after fb_init() + touch_init() and after every dev_open(). */
 static void layout(void)
@@ -872,7 +880,9 @@ static void layout(void)
     top_bar_layout(&g_bar);
     int top = g_bar.L.bottom + 7, bot = SCREEN_SAFE_BOTTOM - MSG_H;
     int sh = fb_ui_pc(36);
-    g_sr = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, sh };
+    int aw = fb_ui_pc(80), gap = fb_ui_pc(6);
+    g_sr = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16 - aw - gap, sh };
+    g_ar = (UiRect){ g_sr.x + g_sr.w + gap, top, aw, sh };
     top += sh + fb_ui_pc(6);
     g_lv.rect = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, bot - top };
 }
@@ -902,6 +912,9 @@ static void draw_search(Framebuffer *fb)
     }
     if (g_sfocus == 1) ui_focus_ring(fb, r->x, r->y, g_query[0] ? r->w - sh : r->w, sh, 0, false);
     if (g_sfocus == 2) ui_focus_ring(fb, r->x + r->w - sh, r->y, sh, sh, 0, false);
+    fb_fill_rect(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, g_nsys ? RGB(40, 110, 60) : RGB(50, 52, 62));
+    text_draw_centered(fb, g_ar.x + g_ar.w / 2, g_ar.y + g_ar.h / 2, "ADD", g_nsys ? COLOR_WHITE : RGB(130, 134, 160), sc);
+    if (g_sfocus == 3) ui_focus_ring(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, 0, false);
 }
 
 /* The query changed: refilter the current view and put the list back on its first row. */
@@ -1257,7 +1270,7 @@ int main(int argc, char **argv)
         if (top_bar_tick(&g_bar, now)) redraw = true;
 
         bool had_dlg = g_dlg.active;
-        bool was_up = g_pick.up, open = false, quit = false, edit = false;
+        bool was_up = g_pick.up, open = false, quit = false, edit = false, add_now = false;
         int  want_view = -1, fav_row = -1;
 
         /* Typed keys (gamepad_text_entry is on): printable ones extend the search, Backspace
@@ -1321,6 +1334,10 @@ int main(int argc, char **argv)
                 TbHit bar_hit = top_bar_touch(&g_bar, &ts);
                 static int s_press;                 /* search_hit() at the press, acted on at the release */
                 if (ts.pressed) { s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
+                static bool s_add;
+                bool on_add = ts.x >= g_ar.x && ts.x < g_ar.x + g_ar.w && ts.y >= g_ar.y && ts.y < g_ar.y + g_ar.h;
+                if (ts.pressed) s_add = on_add;
+                if (ts.released) { if (s_add && on_add && g_nsys) add_now = true; s_add = false; }
                 if (ts.released) {
                     if (bar_hit == TB_BACK) quit = true;
                     int sh = search_hit(ts.x, ts.y);
@@ -1358,9 +1375,12 @@ int main(int argc, char **argv)
                     if (g_nsys && bt[BTN_ID_PREV].pressed) want_view = (g_view - 1 + g_nviews) % g_nviews;
                     if (bt[BTN_ID_DOWN].pressed) { g_sfocus = 0; redraw = true; }
                     if (bt[BTN_ID_LEFT].pressed && g_sfocus == 2) { g_sfocus = 1; redraw = true; }
+                    if (bt[BTN_ID_LEFT].pressed && g_sfocus == 3) { g_sfocus = 1; redraw = true; }
+                    if (bt[BTN_ID_RIGHT].pressed && ((g_sfocus == 1 && !g_query[0]) || g_sfocus == 2) && g_nsys) { g_sfocus = 3; redraw = true; }
                     if (bt[BTN_ID_RIGHT].pressed && g_sfocus == 1 && g_query[0]) { g_sfocus = 2; redraw = true; }
                     if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) {
-                        if (g_sfocus == 2) { g_query[0] = 0; query_changed(); }
+                        if (g_sfocus == 3) { if (g_nsys) add_now = true; }
+                        else if (g_sfocus == 2) { g_query[0] = 0; query_changed(); }
                         else edit = true;
                         redraw = true;
                     }
@@ -1405,6 +1425,28 @@ int main(int argc, char **argv)
         if ((go_back && !was_up) || quit) break;      /* with the drop-down open, Back only closed it */
         if (want_view >= 0 && want_view != g_view) {
             set_view(&dev, want_view);
+            redraw = true;
+        } else if (add_now) {
+            AddSys as[MAX_SYSTEMS];
+            for (int i = 0; i < g_nsys; i++) {
+                memset(&as[i], 0, sizeof as[i]);
+                copy_str(as[i].id, sizeof as[i].id, g_sys[i].id);
+                copy_str(as[i].name, sizeof as[i].name, g_sys[i].name);
+                copy_str(as[i].exts, sizeof as[i].exts, g_sys[i].exts);
+                copy_str(as[i].roms, sizeof as[i].roms, g_sys[i].roms);
+            }
+            int pre = g_views[g_view].kind == VK_SYS ? g_views[g_view].sys : -1;
+            char am[80];
+            int added = retro_add_run(&dev.fb, &dev.touch, &dev.gp, &dev.ptr, as, g_nsys, pre, am, sizeof am);
+            memset(&in, 0, sizeof in);
+            pointer_drain(&dev.ptr);
+            touch_drain_events(&dev.touch);
+            cooldown_until = get_time_ms() + RETURN_COOLDOWN_MS;
+            g_bar.press = TB_NONE;
+            key_armed = lp_on = false;
+            top_bar_info_invalidate(&g_bar);
+            if (added > 0) lists_changed(&dev, g_lv.cursor);
+            if (am[0]) { snprintf(g_msg, sizeof g_msg, "%s", am); g_msg_ms = get_time_ms(); }
             redraw = true;
         } else if (edit) {
             edit_query(&dev);

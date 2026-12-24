@@ -41,6 +41,7 @@
 #include "../common/usb_watch.h"
 #include "../common/priv_client.h"
 #include "fm_core.h"
+#include "fm_unpack.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1065,57 +1066,24 @@ static void cd_open(Pane *p, const FmEntry *e) {
 
 
 /* ── UNPACK: an archive into a new folder named after it ─────────────────── */
-/* Two background steps, both child processes (BusyBox tar / unzip / gunzip), polled once a frame like the
- * disc conversion: first the member list is read and checked (fm_archive_list_safe: no absolute path, no "..",
- * no escaping link, no device), then the extraction runs into a folder that did not exist.  A .gz is one file
- * with no list to check.  Permissions are the user's own: a folder this user cannot write fails at mkdir. */
-
-#define UP_LIST_MAX (4 * 1024 * 1024)
+/* The child processes live in fm_unpack.c (shared with the Retro picker); this half is the dialog, the cancel button,
+ * the pane reload and the status lines.  Permissions are the user's own: a folder this user cannot write fails at mkdir. */
 
 static struct {
     bool active;
-    int phase;                       /* 1 listing, 2 extracting */
-    pid_t pid;
-    int fd;                          /* read end of the listing pipe */
-    char *out; size_t len, cap;
-    FmArcKind kind;
-    char src[FM_PATH_MAX], dest[FM_PATH_MAX], dest_name[FM_NAME_MAX], arc_name[FM_NAME_MAX];
+    FmUnpack u;
+    char dest_name[FM_NAME_MAX];
     int pane;
-    char src_dir_for_count[FM_PATH_MAX];
-    uint32_t count_ms;
-    int count;
 } up;
 
 static void unpack_end(void) {
-    if (up.fd >= 0) { close(up.fd); up.fd = -1; }
-    free(up.out);
-    up.out = NULL; up.len = up.cap = 0;
     up.active = false;
-    up.pid = -1;
     modal_dialog_hide(&dlg);
     dlg_kind = D_NONE;
 }
 
-static void unpack_remove_dest(void) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        int nul = open("/dev/null", O_RDWR);
-        if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
-        execlp("rm", "rm", "-rf", "--", up.dest, (char *)NULL);
-        _exit(127);
-    }
-    if (pid > 0) while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
-}
-
-/* An unpack child leads its own process group (setpgid in the child), so a .tgz's "sh -c 'gunzip | tar'" stops as a
- * whole: signalling the sh alone leaves gunzip and tar writing into the folder that is about to be removed. */
-static void unpack_kill(pid_t pid) {
-    if (kill(-pid, SIGTERM) < 0) kill(pid, SIGTERM);
-}
-
 static void unpack_cancel(void) {
-    if (up.pid > 0) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} }
-    if (up.phase == 2) unpack_remove_dest();
+    fmu_cancel(&up.u);
     unpack_end();
     pane_reload(&P[up.pane]);
     set_status(ST_WARN, "CANCELLED");
@@ -1123,104 +1091,23 @@ static void unpack_cancel(void) {
 
 static void unpack_message(void) {
     char nm[96];
-    lv_fit(nm, sizeof nm, up.arc_name, 380, 2);
-    if (up.phase == 1) snprintf(dlg.message, sizeof dlg.message, "%.70s\nCHECKING THE FILE LIST", nm);
-    else if (up.kind == FM_ARC_GZ) snprintf(dlg.message, sizeof dlg.message, "%.70s\nINTO A NEW FOLDER", nm);
-    else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.count);
+    lv_fit(nm, sizeof nm, up.u.arc_name, 380, 2);
+    if (fmu_phase(&up.u) == 1) snprintf(dlg.message, sizeof dlg.message, "%.70s\nCHECKING THE FILE LIST", nm);
+    else if (fmu_kind(&up.u) == FM_ARC_GZ) snprintf(dlg.message, sizeof dlg.message, "%.70s\nINTO A NEW FOLDER", nm);
+    else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.u.count);
 }
 
 static void unpack_fail(const char *what) {
-    if (up.phase == 2) unpack_remove_dest();
     int pane = up.pane;
     unpack_end();
     pane_reload(&P[pane]);
     dlg_info("CANNOT UNPACK", what);
 }
 
-static bool unpack_extract_start(void) {
-    if (mkdir(up.dest, 0755) < 0) { unpack_fail(strerror(errno)); return false; }
-    up.phase = 2;
-    pid_t pid = fork();
-    if (pid < 0) { unpack_fail("CANNOT START"); return false; }
-    if (pid == 0) {
-        setpgid(0, 0);
-        int nul = open("/dev/null", O_RDWR);
-        if (up.kind == FM_ARC_GZ) {
-            char o[FM_NAME_MAX], p[FM_PATH_MAX];
-            fm_archive_gz_out(up.arc_name, o, sizeof o);
-            int fd = fm_path_join(up.dest, o, p, sizeof p) ? open(p, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) : -1;
-            if (fd < 0) _exit(126);
-            dup2(fd, 1);
-            if (nul >= 0) dup2(nul, 2);
-            execlp("gunzip", "gunzip", "-c", up.src, (char *)NULL);
-        } else {
-            if (nul >= 0) { dup2(nul, 1); dup2(nul, 2); }
-            if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-q", "-n", up.src, "-d", up.dest, (char *)NULL);
-            else if (up.kind == FM_ARC_TGZ)   /* our BusyBox tar has no -z: a pipe, whose status is tar's */
-                execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -x -o -f - -C \"$2\"", "sh", up.src, up.dest, (char *)NULL);
-            else execlp("tar", "tar", "-x", "-o", "-f", up.src, "-C", up.dest, (char *)NULL);
-        }
-        _exit(127);
-    }
-    up.pid = pid;
-    up.count_ms = get_time_ms();
-    up.count = 0;
-    return true;
-}
-
 static void unpack_frame(void) {
-    if (up.phase == 1) {
-        char buf[4096];
-        ssize_t r;
-        while ((r = read(up.fd, buf, sizeof buf)) > 0) {
-            if (up.len + (size_t)r + 1 > UP_LIST_MAX) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("THE ARCHIVE HAS TOO MANY FILES"); return; }
-            if (up.len + (size_t)r + 1 > up.cap) {
-                size_t nc = up.cap ? up.cap * 2 : 65536;
-                while (nc < up.len + (size_t)r + 1) nc *= 2;
-                char *nb = realloc(up.out, nc);
-                if (!nb) { unpack_kill(up.pid); while (waitpid(up.pid, NULL, 0) < 0 && errno == EINTR) {} up.pid = -1; unpack_fail("OUT OF MEMORY"); return; }
-                up.out = nb; up.cap = nc;
-            }
-            memcpy(up.out + up.len, buf, (size_t)r);
-            up.len += (size_t)r;
-        }
-        if (r < 0 && errno != EAGAIN && errno != EINTR) r = 0;
-        if (r != 0) return;                              /* EAGAIN: more may come */
-        int st;
-        pid_t w;
-        do w = waitpid(up.pid, &st, 0); while (w < 0 && errno == EINTR);   /* EOF: the child is closing */
-        up.pid = -1;
-        if (w < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) { unpack_fail("THE FILE IS NOT A VALID ARCHIVE,\nOR TAR / UNZIP IS MISSING"); return; }
-        if (up.out) up.out[up.len] = '\0';
-        char bad[96];
-        if (!fm_archive_list_safe(up.kind, up.out ? up.out : "", bad, sizeof bad)) {
-            char m[200], bf[96];
-            lv_fit(bf, sizeof bf, bad, 380, 2);
-            snprintf(m, sizeof m, "UNSAFE ARCHIVE, NOTHING UNPACKED:\n%.90s", bf);
-            unpack_fail(m);
-            return;
-        }
-        free(up.out); up.out = NULL; up.len = up.cap = 0;
-        close(up.fd); up.fd = -1;
-        if (unpack_extract_start()) unpack_message();
-        return;
-    }
-    int st;
-    pid_t w = waitpid(up.pid, &st, WNOHANG);
-    if (w == 0) {
-        uint32_t now = get_time_ms();
-        if (up.kind != FM_ARC_GZ && now - up.count_ms >= 1000) {
-            const char *nm[1] = { up.dest_name };
-            int c;
-            if (fm_count_files(up.src_dir_for_count, nm, 1, &c)) up.count = c;
-            up.count_ms = now;
-        }
-        unpack_message();
-        return;
-    }
-    bool ok = w == up.pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
-    up.pid = -1;
-    if (!ok) { unpack_fail("THE ARCHIVE COULD NOT BE UNPACKED.\nIS THE DISK FULL?"); return; }
+    FmuState s = fmu_step(&up.u, get_time_ms());
+    if (s == FMU_RUN) { unpack_message(); return; }
+    if (s == FMU_FAIL) { unpack_fail(up.u.err); return; }
     char name[FM_NAME_MAX];
     snprintf(name, sizeof name, "%s", up.dest_name);
     int pane = up.pane;
@@ -1237,40 +1124,17 @@ static void do_unpack(void) {
     FmEntry *e = entry_at(p, p->lv.cursor);
     if (!e || e->type != FM_T_FILE || fm_archive_kind(e->name) == FM_ARC_NONE) { set_status(ST_WARN, "SELECT A .ZIP, .TAR, .TGZ OR .GZ FILE"); return; }
     if (expert && fm_path_pseudo(p->path)) { set_status(ST_WARN, "SYSTEM FOLDER"); return; }
+    char src[FM_PATH_MAX], dest[FM_PATH_MAX];
     memset(&up, 0, sizeof up);
-    up.fd = -1; up.pid = -1;
-    up.kind = fm_archive_kind(e->name);
-    snprintf(up.arc_name, sizeof up.arc_name, "%s", e->name);
-    if (!fm_path_join(p->path, e->name, up.src, sizeof up.src) ||
+    if (!fm_path_join(p->path, e->name, src, sizeof src) ||
         !fm_archive_dest_name(p->path, e->name, up.dest_name, sizeof up.dest_name) ||
-        !fm_path_join(p->path, up.dest_name, up.dest, sizeof up.dest)) { set_status(ST_WARN, "CANNOT NAME THE NEW FOLDER"); return; }
-    snprintf(up.src_dir_for_count, sizeof up.src_dir_for_count, "%s", p->path);
+        !fm_path_join(p->path, up.dest_name, dest, sizeof dest)) { set_status(ST_WARN, "CANNOT NAME THE NEW FOLDER"); return; }
     up.pane = (int)(p - P);
     modal_dialog_init(&dlg, "UNPACKING", "", 1);
     modal_dialog_set_button(&dlg, 0, "CANCEL", BTN_COLOR_DANGER, COLOR_WHITE);
     dlg_show(D_UNPACK, -1);
     up.active = true;
-    if (up.kind == FM_ARC_GZ) { up.phase = 2; if (unpack_extract_start()) unpack_message(); return; }
-    int pf[2];
-    if (pipe(pf) < 0) { unpack_fail("CANNOT START"); return; }
-    up.phase = 1;
-    pid_t pid = fork();
-    if (pid < 0) { close(pf[0]); close(pf[1]); unpack_fail("CANNOT START"); return; }
-    if (pid == 0) {
-        setpgid(0, 0);
-        close(pf[0]);
-        int nul = open("/dev/null", O_RDWR);
-        dup2(pf[1], 1);
-        if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); }
-        if (up.kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-l", up.src, (char *)NULL);
-        else if (up.kind == FM_ARC_TGZ) execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -tvf -", "sh", up.src, (char *)NULL);
-        else execlp("tar", "tar", "-tvf", up.src, (char *)NULL);
-        _exit(127);
-    }
-    close(pf[1]);
-    fcntl(pf[0], F_SETFL, fcntl(pf[0], F_GETFL, 0) | O_NONBLOCK);
-    up.fd = pf[0];
-    up.pid = pid;
+    if (fmu_start(&up.u, src, e->name, dest, p->path, up.dest_name) < 0) { unpack_fail(up.u.err); return; }
     unpack_message();
 }
 

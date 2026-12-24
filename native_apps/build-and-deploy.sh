@@ -447,7 +447,7 @@ $CC "${WARN[@]}" -O2 -I. "${VTERM_CFLAGS[@]}" terminal/terminal.c common/priv_cl
 # fm_core.c is its screen-free half (host test tests/file_manager_test.c); the top
 # bar, the pointer and the list widget are the shared objects built above.
 step "34/40" "file_manager"
-$CC "${WARN[@]}" -O2 -I. file_manager/file_manager.c file_manager/fm_core.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/list_view.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o build/ui_zone.o control_panel/cpu_load.c common/status_line.c common/usb_watch.c common/priv_client.c -o build/file_manager -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. file_manager/file_manager.c file_manager/fm_core.c file_manager/fm_unpack.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" build/list_view.o build/top_bar.o build/icon_grid.o build/ppm.o build/ui_flow.o build/ui_focus.o build/ui_zone.o control_panel/cpu_load.c common/status_line.c common/usb_watch.c common/priv_client.c -o build/file_manager -lm "${AUDIO_LIBS[@]}"
 
 # ludfin: music client (jellyfin/ sources + the generic Jellyfin layer in jf_shared/).  jf_core/jf_api/jf_model/jf_url/jf_login are screen-free (host tests);
 # jf_ui.c draws, jellyfin.c is the loop.  http.o and json.o come from the common block above.
@@ -465,7 +465,7 @@ $CC "${WARN[@]}" -O2 -I. -Icommon retro/retro_main.c retro/retro_video.c retro/r
 
 # retro_picker: the launcher-side list of installed cores and their content; it execs /opt/games/retro.
 step "38/40" "retro_picker"
-$CC "${WARN[@]}" -O2 -I. -Icommon retro_picker/retro_picker.c retro_picker/retro_lists.c retro_picker/unpack_hint.c common/gpu_cap.c build/list_view.o build/ui_focus.o build/top_bar.o build/top_pick.o build/icon_grid.o build/ppm.o common/icons.c common/status_line.c control_panel/cpu_load.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro_picker -lm "${AUDIO_LIBS[@]}"
+$CC "${WARN[@]}" -O2 -I. -Icommon retro_picker/retro_picker.c retro_picker/retro_lists.c retro_picker/unpack_hint.c retro_picker/retro_add.c retro_picker/add_logic.c file_manager/fm_core.c file_manager/fm_unpack.c common/priv_ui.c common/priv_client.c common/gpu_cap.c build/list_view.o build/ui_focus.o build/top_bar.o build/top_pick.o build/icon_grid.o build/ppm.o common/icons.c common/status_line.c control_panel/cpu_load.c "${COMMON_OBJ[@]}" "${GAMEPAD_OBJ[@]}" -o build/retro_picker -lm "${AUDIO_LIBS[@]}"
 
 # frame: the picture frame (library import + slideshow). Carries its own stb_image in frame_core.c, so no common/jf_img.c.
 step "39/40" "frame"

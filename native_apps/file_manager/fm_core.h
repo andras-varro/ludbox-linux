@@ -254,7 +254,6 @@ FmCdPath fm_cd_path(int euid, bool loop_control_rw, bool helper_present);
  * NULL-terminated into av[] (room for 3).  Returns the count including the NULL. */
 int fm_cd_helper_argv(const char *image, const char *av[3]);
 
-#endif /* FM_CORE_H */
 
 /* ── File count of a selection (copy/move progress "n OF total FILES") ───── */
 
@@ -280,3 +279,5 @@ bool fm_archive_member_safe(const char *path);
  * every member name, every link target, and no device or fifo member.  True when all are safe;
  * else false with the offending text in bad. */
 bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn);
+
+#endif /* FM_CORE_H */

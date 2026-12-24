@@ -120,9 +120,13 @@ On a Pi 3, freshly flashed, left idle a while after boot: black screen with HDMI
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
 
-### F207. Retro: add games from within Retro — open, idea 2026-12-23, design open
+### F207. Retro: add games from within Retro — implemented, pending device test (2026-12-24)
 
-Add ROMs to the library directly from Retro, for example by picking them on a USB stick and copying them in. Source, system assignment and destination are not decided. **Needs a design agreed with the operator before any work starts.** The design must include unpacking archives, which Files already does (`unpack_start`, `native_apps/file_manager/file_manager.c`); share that code.
+**Built, not yet run on a unit.** An ADD button next to SEARCH opens a one-pane browser (`native_apps/retro_picker/retro_add.c`; pure decisions in `add_logic.c`; unpacking shared with Files in `native_apps/file_manager/fm_unpack.c`). It selects a file or a whole folder, starting at the plugged-in stick, else home. The system is always confirmed from a prefilled list (the extension's best guess; ADD pressed inside a system prefills that system). The admin or `arca` user's password is asked once per ADD session (`auth-check either`). Games go to `<data>/roms/<system id>`, owned by the `arca` user, so the copy needs no helper. An archive is copied as it is when the system's extension list names it, else unpacked. Duplicates: identical content (same size, then FNV-1a) against the same name or the same normalised title is "ALREADY IN THE LIBRARY"; the same normalised title asks KEEP BOTH (a unique "name (2).ext" through a hidden staging folder, never overwriting), REPLACE OLD or CANCEL. Progress shows N OF M FILES with CANCEL; the list rescans after.
+
+**Needs a device test:** the browser on a real stick; folder copy; zip unpack and zip kept as an archive; the password prompt with the admin password, with the `arca` password and a wrong one; both duplicate outcomes; cancel mid-copy; the rescan; the pad and keyboard paths; ADD in every picker view.
+
+**Limitations:** `.rar` and `.7z` cannot be unpacked; the identical-content check covers entries with the same name or title only, not the whole library, and is skipped for archives that are unpacked; the browser does not refresh when a stick is plugged in while it is open; no similarity search beyond the title key.
 
 ### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
