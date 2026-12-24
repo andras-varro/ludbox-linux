@@ -131,7 +131,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 | Update | Shows the installed version and checks for a newer release (CHECK FOR UPDATE); INSTALL UPDATE asks first, then downloads, verifies, backs up and applies it, and the unit reboots. While the download runs a dialog shows how much has arrived and offers CANCEL, which stops it and removes the partial files (the page cannot be left until then; the dialog has no CANCEL once the download is done and the update is being checked and applied). A failed run shows its message and can be retried. Shown only on a unit that has been provisioned with `arca-update`. |
 | Input | Touch calibration and diagnostics; keyboard, mouse and pad testers; which pad is player 1 to 4. |
 | Network | Gateway, DNS, and each interface's state, IP address and MAC. |
-| SSH | Remote login: mode, root login, host name. Passwords are set on the Users page. |
+| SSH | Remote login: mode, root login, host name. The PASSWORD line shows root and the default user ("ROOT SET, ARCA DEFAULT"; KEY + PASSWORD waits while the user still has the image password), and the USERS button opens the Users page, where passwords are set. |
 | Users | Administration: the admin password, the user's password, and whether the user is admin. Shows **Security: off** until an admin password is set. |
 | Monitor | Uptime, load, temperature, memory and storage, with graphs. |
 | System, Log | Date, time and time zone; the unit's logs, read-only. |

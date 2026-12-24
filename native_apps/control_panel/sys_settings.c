@@ -491,3 +491,30 @@ const char *sys_ssh_refuse_change_k(SshMode cur_mode, SshRootLogin cur_root, Ssh
                     sys_ssh_refuse(cur_mode, cur_root, cur_has_key, has_password) == NULL;
     return cur_open ? why : NULL;
 }
+
+/* The `user=set|locked` field: the default user's password is set (1) or locked (0); -1 absent or unknown. */
+int sys_users_status_user(const char *line) {
+    if (!line) return -1;
+    for (const char *p = line; (p = strstr(p, "user=")) != NULL; p += 5) {
+        if (p != line && p[-1] != ' ' && p[-1] != '\n') continue;
+        const char *v = p + 5;
+        size_t n = strcspn(v, " \n\r");
+        if (n == 3 && strncmp(v, "set", 3) == 0) return 1;
+        if (n == 6 && strncmp(v, "locked", 6) == 0) return 0;
+        return -1;
+    }
+    return -1;
+}
+
+/* "ROOT SET, <USER> DEFAULT": both accounts on one line.  The user reads DEFAULT while the image password is still
+ * on it (that is what refuses KEY+PASS), whatever its own state says. */
+int sys_ssh_pw_text(char *out, size_t cap, int root_pw, int user_pw, int defpw, const char *user) {
+    if (!out || cap == 0) return 0;
+    out[0] = '\0';
+    if (root_pw < 0 && user_pw < 0 && defpw < 0) { snprintf(out, cap, "UNKNOWN"); return (size_t)strlen(out) + 1 <= cap; }
+    const char *u = defpw == 1 ? "DEFAULT" : user_pw == 1 ? "SET" : user_pw == 0 ? "NOT SET" : "UNKNOWN";
+    int n = snprintf(out, cap, "ROOT %s, %s %s", root_pw == 1 ? "SET" : root_pw == 0 ? "NOT SET" : "UNKNOWN",
+                     user && *user ? user : "USER", u);
+    if (n < 0 || (size_t)n >= cap) { out[0] = '\0'; return 0; }
+    return 1;
+}

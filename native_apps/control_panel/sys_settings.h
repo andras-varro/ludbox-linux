@@ -78,6 +78,11 @@ int sys_ssh_has_key(int helper_keys, int file_key);
 int sys_users_status_ukeys(const char *line);
 /* The optional `defpw=yes|no` field: the default user's password is still the image default: 1 yes, 0 no, -1 absent or unknown. */
 int sys_users_status_defpw(const char *line);
+/* The `user=set|locked` field: the default user's password is set (1) or locked (0), -1 absent or unknown. */
+int sys_users_status_user(const char *line);
+/* The SSH page's password line, "ROOT SET, <USER> DEFAULT": root set/not set, the user DEFAULT (defpw=1) / SET / NOT SET
+ * (each argument 1, 0 or -1 unknown; all unknown gives "UNKNOWN").  1 when it fitted `cap`, else 0 and an empty string. */
+int sys_ssh_pw_text(char *out, size_t cap, int root_pw, int user_pw, int defpw, const char *user);
 /* The KEY ONLY rule: a key login is possible when root may log in (root_login_on) and has a key, or the default
  * user has a key.  Each argument is 1 yes, 0 no, -1 unknown; unknown counts as no. */
 int sys_ssh_keyonly_allowed(int root_login_on, int root_key, int user_key);

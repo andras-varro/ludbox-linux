@@ -13,9 +13,8 @@
  *               listener SIGHUP, so open sessions survive.
  *   ROOT LOGIN  PermitRootLogin prohibit-password <-> yes.  Separate from MODE:
  *               a password only reaches root when both allow it.
- *   PASSWORD    root's password is shown, not edited here: it is set on the Users
- *   PASSWORD    root's password is shown, not edited here: it is set on the Users
- *               page.  The state comes from the open verb users-status.
+ *   PASSWORD    root's and the default user's password state is shown ("ROOT SET, <USER> DEFAULT"), not edited here: the USERS button opens the Users
+ *               page (through a confirmation: a page cannot be opened from input()).  The state comes from the open verb users-status.
  *   HOST NAME   typed on the keyboard, confirmed, then applied at once.
  *
  * Every write (sshd_config, the OFF marker, the service, the host name) is an admin verb of
@@ -29,6 +28,7 @@
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "sys_settings.h"
+#include "../common/arca_user.h"
 #include "../common/common.h"
 #include "../common/keyboard.h"
 #include "../common/priv_client.h"
@@ -40,6 +40,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +63,8 @@ static bool         has_pw;
 static int          root_key, user_key;        /* 1 yes, 0 no: an authorized key for root / for the default user */
 static bool         pw_known;                  /* false: users-status gave no answer */
 static bool         def_pw;                    /* the default user still has the image default password */
+static int          user_pw = -1;              /* the default user's password: 1 set, 0 locked, -1 unknown */
+static char         uname[12];                 /* the default user's name, upper case, cut to fit the PASSWORD row */
 static char         host[HOST_MAX + 1];
 static char         ip[20];
 static uint32_t     sampled_ms;
@@ -104,6 +107,14 @@ static void read_ssh(void) {
     int pw = pw_ok ? sys_users_status_root(st) : -1;
     int hk = pw_ok ? sys_users_status_keys(st) : -1;
     def_pw = pw_ok && sys_users_status_defpw(st) == 1;
+    user_pw = pw_ok ? sys_users_status_user(st) : -1;
+    {
+        struct passwd *pwd = getpwuid(getuid());
+        const char *n = pwd ? pwd->pw_name : arca_user_name();
+        size_t i = 0;
+        for (; n[i] && i < sizeof uname - 1; i++) uname[i] = (n[i] >= 'a' && n[i] <= 'z') ? (char)(n[i] - 32) : n[i];
+        uname[i] = '\0';
+    }
     pw_known = pw >= 0;
     has_pw = pw == 1;
     /* root's file is unreadable to this user: only the helper's keys= field can say yes; the user's key is the helper's ukeys=; unknown counts as no key */
@@ -158,7 +169,7 @@ static const struct { SshMode mode; const char *label; } mode_choice[SSH_MODE_N]
 #define NOTE_OFF      "SSH IS OFF, AND STAYS OFF AFTER A REBOOT"
 #define NOTE_NO_PW    "ROOT HAS NO PASSWORD: SET ONE ON THE USERS PAGE"
 
-static Button mode_btn[SSH_MODE_N], root_btn, host_btn;
+static Button mode_btn[SSH_MODE_N], root_btn, host_btn, users_btn;
 static int sec_ssh_y, mode_y, root_y, pw_y, sec_net_y, host_y, hostval_y, ip_y, note_y;
 static int vx;                      /* the value column: past the widest label */
 
@@ -214,7 +225,9 @@ static void ssh_page_layout(void) {
                      RGB(0, 110, 60), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
     y += SSH_BAND_H;
     pw_y = y;
-    y += SSH_ROW_H;
+    button_init_full(&users_btn, CONTENT_RIGHT - SSH_BTN_W, y, SSH_BTN_W, SSH_BTN_H, "USERS",
+                     RGB(0, 90, 160), COLOR_WHITE, BTN_COLOR_HIGHLIGHT, 2);
+    y += SSH_BAND_H;
     note_y = y;     y += 8 + SSH_GAP;               /* one scale-1 line */
     y += SSH_GAP;
     sec_net_y = y;  y += SSH_HEADER_H;
@@ -244,6 +257,10 @@ static void ssh_page_layout(void) {
         if (w + 8 > root_btn.x) clash = "ROOT LOGIN VALUE";
         w = CONTENT_LEFT + 10 + text_measure_width("PASSWORD:", 2) + SSH_VALUE_GAP;   /* the info row: its label must end before the value column */
         if (w > vx) clash = "PASSWORD LABEL";
+        { char worst[64]; snprintf(worst, sizeof worst, "ROOT NOT SET, %.11s NOT SET", "WWWWWWWWWWW");   /* the longest line, the longest name */
+          w = vx + text_measure_width(worst, 2);
+          if (w + 8 > users_btn.x) clash = "PASSWORD VALUE"; }
+        if (text_measure_width("USERS", 2) + 8 > users_btn.width) clash = "USERS BUTTON";
         w = vx + text_measure_width("UNKNOWN", 2);
         if (w > right) right = w;
         w = vx + text_measure_width("NOT SET", 2);
@@ -288,8 +305,13 @@ static void ssh_page_draw(Framebuffer *fb) {
     draw_info_row_at(fb, root_y + 4, "ROOT LOGIN:", root_name(root),
                      root == SSH_ROOT_PASSWORD ? COLOR_YELLOW : root == SSH_ROOT_KEY ? COLOR_GREEN : COLOR_ORANGE, vx);
     button_draw(fb, &root_btn);
-    draw_info_row_at(fb, pw_y, "PASSWORD:", !pw_known ? "UNKNOWN" : has_pw ? "SET" : "NOT SET",
-                     !pw_known ? COLOR_ORANGE : has_pw ? COLOR_GREEN : COLOR_LABEL, vx);
+    {
+        char pwt[64];
+        sys_ssh_pw_text(pwt, sizeof pwt, pw_known ? (has_pw ? 1 : 0) : -1, user_pw, def_pw ? 1 : (pw_known ? 0 : -1), uname);
+        draw_info_row_at(fb, pw_y + 4, "PASSWORD:", pwt,
+                         !pw_known ? COLOR_ORANGE : def_pw ? COLOR_YELLOW : has_pw ? COLOR_GREEN : COLOR_LABEL, vx);
+        button_draw(fb, &users_btn);
+    }
     if (mode == SSH_MODE_OFF)
         fb_draw_text(fb, CONTENT_LEFT, note_y, NOTE_OFF, COLOR_LABEL, 1);
     else if (mode == SSH_MODE_PASSWORD && root != SSH_ROOT_PASSWORD)
@@ -353,13 +375,25 @@ static const char *key_refusal(const char *why, SshRootLogin r) {
     return why;
 }
 
+/* Opens the Users page, where both passwords are set; BACK from it returns here (cp_goto_page). */
+static void goto_users(Config *cfg) { (void)cfg; cp_goto_page(&cp_users_page); }
+
+/* The USERS button and the refusal of KEY+PASS while the default user has the image password: a page cannot be
+ * opened from input(), so both go through a confirmation whose OK does it. */
+static void ask_users(bool refused) {
+    char msg[96];
+    if (refused) snprintf(msg, sizeof msg, "CHANGE THE %s PASSWORD FIRST\nOPEN THE USERS PAGE?", uname);
+    else         snprintf(msg, sizeof msg, "ROOT AND %s PASSWORDS\nARE SET ON THE USERS PAGE", uname);
+    cp_confirm(refused ? "DEFAULT PASSWORD" : "PASSWORDS", msg, "USERS PAGE", goto_users);
+}
+
 static void ask_mode(SshMode target) {
     read_ssh();     /* a key or password can arrive over SSH while the page is open */
     if (target == mode) { cp_status("ALREADY SET", true); return; }
     /* a root login sshd refuses outright (PermitRootLogin no) is judged as key only */
     SshRootLogin r = root == SSH_ROOT_UNKNOWN ? SSH_ROOT_KEY : root;
-    const char *why = target == SSH_MODE_PASSWORD && def_pw ? "CHANGE THE DEFAULT PASSWORD FIRST"
-                    : target == SSH_MODE_OFF ? NULL
+    if (target == SSH_MODE_PASSWORD && def_pw) { ask_users(true); return; }   /* refused, and the dialog says where to fix it */
+    const char *why = target == SSH_MODE_OFF ? NULL
                     : key_refusal(sys_ssh_refuse_change_k(mode, r, target, r, key_ok(r), key_ok(r), has_pw), r);
     if (why) {
         char msg[64];
@@ -414,6 +448,10 @@ static CpPageResult ssh_page_input(Config *cfg, int tx, int ty, bool touching, u
         ask_root();
         return CP_PAGE_REDRAW;
     }
+    if (button_update(&users_btn, tx, ty, touching, now)) {
+        ask_users(false);
+        return CP_PAGE_REDRAW;
+    }
     if (button_update(&host_btn, tx, ty, touching, now)) {
         host_queued = true;
         return CP_PAGE_FULLSCREEN;
@@ -457,6 +495,7 @@ static int ssh_page_focusables(UiRect *out, int max) {
     int n = 0;
     for (int i = 0; i < SSH_MODE_N; i++) n = focus_add_button(out, n, max, &mode_btn[i]);
     n = focus_add_button(out, n, max, &root_btn);
+    n = focus_add_button(out, n, max, &users_btn);
     return focus_add_button(out, n, max, &host_btn);
 }
 
