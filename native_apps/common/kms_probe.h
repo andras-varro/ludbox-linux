@@ -42,4 +42,14 @@ int kms_mode_parse(const char *s, KmsSize *out);
  * x, y, w and h even. */
 void kms_fit_rect(int sw, int sh, int mw, int mh, int fill, int *x, int *y, int *w, int *h);
 
+/* 1 when an fbdev fix.id names the kernel's DRM fbdev emulation ("<driver>drmfb", e.g. "vc4drmfb"):
+ * /dev/fb0 is then on screen only while the emulation's own buffer is on the plane. */
+int kms_fbdev_emulated(const char *fix_id);
+
+/* What a KMS app does on SIGCONT (a Ctrl+Alt+Del screen may have put the fbdev emulation on its plane):
+ * re-put its own buffer now, later (another call into the KMS layer is running: it re-puts on its way
+ * out), or nothing (not the master, a forked child, or no buffer shown yet). */
+enum { KMS_RESUME_SKIP, KMS_RESUME_NOW, KMS_RESUME_DEFER };
+int kms_resume_action(int master, int same_pid, int has_buf, int busy);
+
 #endif

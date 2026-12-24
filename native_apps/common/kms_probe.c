@@ -199,3 +199,16 @@ void kms_fit_rect(int sw, int sh, int mw, int mh, int fill, int *x, int *y, int 
     *x = ((mw - *w) / 2) & ~1;
     *y = ((mh - *h) / 2) & ~1;
 }
+
+int kms_fbdev_emulated(const char *fix_id) {
+    static const char sfx[] = "drmfb";
+    size_t n = fix_id ? strlen(fix_id) : 0, s = sizeof sfx - 1;
+    return n > s && strcmp(fix_id + n - s, sfx) == 0;
+}
+
+int kms_resume_action(int master, int same_pid, int has_buf, int busy) {
+    if (!master || !same_pid || !has_buf) {
+        return KMS_RESUME_SKIP;
+    }
+    return busy ? KMS_RESUME_DEFER : KMS_RESUME_NOW;
+}

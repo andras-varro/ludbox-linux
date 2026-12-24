@@ -264,6 +264,9 @@ int main(void)
     if (have_fb) {
         fb_attach_snapshot(&fba);
         fb_attach_unblank(&fba);
+        char so[192];
+        if (fb_attach_scanout(so, sizeof so) == 0) syslog(LOG_NOTICE, "scanout before: %s", so);
+        if (fb_attach_take_scanout(&fba) > 0 && fb_attach_scanout(so, sizeof so) == 0) syslog(LOG_NOTICE, "scanout after taking it: %s", so);
         if (hw_backlight_present() && hw_get_backlight() == 0) { hw_set_backlight_raw(100); bl_raised = 1; }
         omap_plane_save_hide(&plane);
         char stats[8][96]; int ns;
@@ -351,6 +354,8 @@ int main(void)
         if (bl_raised) hw_set_backlight_raw(0);
         ungrab_all(&in);
         signal_all(frozen, nf, SIGCONT);
+        char so[192];   /* the resumed app re-puts its own buffer on SIGCONT (KMS only) */
+        if (have_fb && fb_attach_scanout(so, sizeof so) == 0) { sleep_ms(300); fb_attach_scanout(so, sizeof so); syslog(LOG_NOTICE, "scanout after resume: %s", so); }
     }
     if (have_fb) fb_attach_close(&fba);
     omap_plane_close(&plane);

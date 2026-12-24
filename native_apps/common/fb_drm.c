@@ -9,6 +9,7 @@
 #include <drm/drm_mode.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -718,7 +719,7 @@ int kms_display_conn(char *conn, int n) {
     return kms_probe("", config_display_output_stored(), card, sizeof card, conn, n);
 }
 
-int fb_drm_open(int *mode_w, int *mode_h) {
+static int open_locked(int *mode_w, int *mode_h) {
     *mode_w = *mode_h = 0;
     if (K.fd >= 0 && K.pid != getpid()) {
         forget_inherited();
@@ -764,7 +765,7 @@ int fb_drm_open(int *mode_w, int *mode_h) {
     return 0;
 }
 
-int fb_drm_show(int w, int h, int bpp, void **map, uint32_t *pitch, size_t *len) {
+static int show_locked(int w, int h, int bpp, void **map, uint32_t *pitch, size_t *len) {
     if (K.fd < 0 || !K.master) {
         LIB_LOG(LOG_LEVEL_ERROR, "KMS: no display to show a buffer on");
         return -1;
@@ -791,7 +792,7 @@ int fb_drm_show(int w, int h, int bpp, void **map, uint32_t *pitch, size_t *len)
     return 0;
 }
 
-void fb_drm_release(void) {
+static void release_locked(void) {
     if (K.fd < 0) {
         return;
     }
@@ -831,7 +832,7 @@ const char *fb_drm_desc(void) {
     return K.desc;
 }
 
-int fb_drm_blank(int dark) {
+static int blank_locked(int dark) {
     if (K.fd < 0 || !K.master || K.pid != getpid()) {
         return -1;
     }
@@ -879,7 +880,7 @@ int fb_drm_poll(void) {
     return changed;
 }
 
-int fb_drm_apply(void) {
+static int apply_locked(void) {
     if (K.fd < 0 || !K.master || K.cur.fb_id == 0) {
         return -1;
     }
@@ -891,4 +892,119 @@ int fb_drm_apply(void) {
         return -1;
     }
     return 0;
+}
+
+/* ── Resume after a freeze ────────────────────────────────────────────── */
+
+/* The Ctrl+Alt+Del screen SIGSTOPs this process with its buffer on the plane, then forces the
+ * kernel's fbdev emulation back onto it (fb_attach_take_scanout) to draw on /dev/fb0; nothing
+ * tells us when it SIGCONTs us, so a SIGCONT handler puts our buffer back.  The handler may run
+ * on any thread, so it only commits while no other call into this file is running (k_busy);
+ * otherwise that call re-puts on its way out.  The re-put uses only the stack and ioctls. */
+static int k_busy;
+static volatile sig_atomic_t k_pending;
+
+static void recommit(void) {
+    int was_active = K.active;
+    if (commit_buf(&K.cur) == 0 && !was_active) {   /* it was blanked: stay dark */
+        KmsReq q;
+        memset(&q, 0, sizeof q);
+        req_add(&q, K.crtc_id, K.p.crtc_active, 0);
+        if (req_commit(&q, DRM_MODE_ATOMIC_ALLOW_MODESET) == 0) {
+            K.active = 0;
+        }
+    }
+}
+
+static int resume_action(int busy) {
+    return kms_resume_action(K.master, K.pid == getpid(), K.cur.fb_id != 0 && !K.cur.closed, busy);
+}
+
+static void on_cont(int sig) {
+    (void)sig;
+    int saved = errno;
+    int busy = __atomic_exchange_n(&k_busy, 1, __ATOMIC_SEQ_CST);
+    int act = resume_action(busy);
+    if (act == KMS_RESUME_DEFER) {
+        k_pending = 1;
+    } else if (!busy) {
+        if (act == KMS_RESUME_NOW) {
+            recommit();
+        }
+        __atomic_store_n(&k_busy, 0, __ATOMIC_SEQ_CST);
+    }
+    errno = saved;
+}
+
+/* Only when nothing else handles SIGCONT; SA_RESTART keeps reads and writes from failing. */
+static void install_on_cont(void) {
+    struct sigaction cur;
+    if (sigaction(SIGCONT, NULL, &cur) != 0 || cur.sa_handler == on_cont) {
+        return;
+    }
+    if (cur.sa_handler != SIG_DFL || (cur.sa_flags & SA_SIGINFO)) {
+        LIB_LOG(LOG_LEVEL_WARN, "KMS: SIGCONT has a handler: the picture is not re-put after a freeze");
+        return;
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_cont;
+    sa.sa_flags = SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGCONT, &sa, NULL);
+}
+
+static void busy_enter(void) {
+    while (__atomic_exchange_n(&k_busy, 1, __ATOMIC_SEQ_CST)) {
+        struct timespec t = { 0, 1000000L };   /* a handler on another thread is committing */
+        nanosleep(&t, NULL);
+    }
+}
+
+static void busy_leave(void) {
+    if (k_pending) {
+        k_pending = 0;
+        if (resume_action(0) == KMS_RESUME_NOW) {
+            recommit();
+            LIB_LOG(LOG_LEVEL_INFO, "KMS: resumed: fb %u back on plane %u", K.cur.fb_id, K.plane_id);
+        }
+    }
+    __atomic_store_n(&k_busy, 0, __ATOMIC_SEQ_CST);
+}
+
+int fb_drm_open(int *mode_w, int *mode_h) {
+    busy_enter();
+    int rc = open_locked(mode_w, mode_h);
+    if (rc == 0) {
+        install_on_cont();
+    }
+    busy_leave();
+    return rc;
+}
+
+int fb_drm_show(int w, int h, int bpp, void **map, uint32_t *pitch, size_t *len) {
+    busy_enter();
+    int rc = show_locked(w, h, bpp, map, pitch, len);
+    busy_leave();
+    return rc;
+}
+
+void fb_drm_release(void) {
+    busy_enter();
+    release_locked();
+    busy_leave();
+}
+
+int fb_drm_blank(int dark) {
+    busy_enter();
+    int rc = blank_locked(dark);
+    busy_leave();
+    return rc;
+}
+
+int fb_drm_apply(void) {
+    busy_enter();
+    int rc = apply_locked();
+    busy_leave();
+    return rc;
 }

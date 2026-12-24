@@ -162,6 +162,21 @@ int main(void) {
     }
     CHECK(fit_is(0, 480, 1920, 1080, 0, 0, 0, 1920, 1080));
 
+    CHECK(kms_fbdev_emulated("vc4drmfb") == 1);
+    CHECK(kms_fbdev_emulated("simpledrmdrmfb") == 1);
+    CHECK(kms_fbdev_emulated("omapfb") == 0);
+    CHECK(kms_fbdev_emulated("BCM2708 FB") == 0);
+    CHECK(kms_fbdev_emulated("simple") == 0);
+    CHECK(kms_fbdev_emulated("drmfb") == 0);
+    CHECK(kms_fbdev_emulated("") == 0);
+    CHECK(kms_fbdev_emulated(NULL) == 0);
+    CHECK(kms_resume_action(1, 1, 1, 0) == KMS_RESUME_NOW);
+    CHECK(kms_resume_action(1, 1, 1, 1) == KMS_RESUME_DEFER);
+    CHECK(kms_resume_action(0, 1, 1, 0) == KMS_RESUME_SKIP);
+    CHECK(kms_resume_action(1, 0, 1, 0) == KMS_RESUME_SKIP);
+    CHECK(kms_resume_action(1, 1, 0, 0) == KMS_RESUME_SKIP);
+    CHECK(kms_resume_action(0, 0, 0, 1) == KMS_RESUME_SKIP);
+
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     if (system(cmd) != 0) {

@@ -1,5 +1,12 @@
 /* fb_attach.c: see fb_attach.h. */
 #include "fb_attach.h"
+#include "kms_probe.h"
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+/* the uapi linux/fb.h value (512); the cross toolchain's linux/fb.h does not define it */
+#ifndef FB_ACTIVATE_KD_TEXT
+#define FB_ACTIVATE_KD_TEXT 512
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,4 +99,49 @@ void fb_attach_close(FbAttach *a)
     free(a->fb.back_buffer); a->fb.back_buffer = NULL;
     if (a->fb.fd >= 0) close(a->fb.fd);
     a->fb.fd = -1;
+}
+
+int fb_attach_take_scanout(FbAttach *a)
+{
+    struct fb_fix_screeninfo fix;
+    if (a->fb.fd < 0 || ioctl(a->fb.fd, FBIOGET_FSCREENINFO, &fix) < 0) return -1;
+    char id[sizeof fix.id + 1];
+    memcpy(id, fix.id, sizeof fix.id); id[sizeof fix.id] = '\0';
+    if (!kms_fbdev_emulated(id)) return 0;
+    /* FB_ACTIVATE_KD_TEXT makes the DRM fbdev helper's set_par restore its own mode with force, ignoring the
+     * frozen app that is still DRM master (drm_fb_helper_set_par, the path a display server uses on its way
+     * out); FORCE gets past fb_set_var's "nothing changed" shortcut.  The mode itself is the current one. */
+    struct fb_var_screeninfo v = a->var;
+    v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE | FB_ACTIVATE_KD_TEXT;
+    if (ioctl(a->fb.fd, FBIOPUT_VSCREENINFO, &v) < 0) { perror("fb_attach: forced fbdev restore"); return -1; }
+    return 1;
+}
+
+int fb_attach_scanout(char *out, size_t n)
+{
+    char card[64], conn[256];
+    out[0] = '\0';
+    if (kms_probe("", NULL, card, sizeof card, conn, sizeof conn) != 0) return -1;
+    int fd = open(card, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct drm_set_client_cap planes = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+    ioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &planes);
+    uint32_t ids[128];
+    struct drm_mode_get_plane_res pr;
+    memset(&pr, 0, sizeof pr);
+    pr.plane_id_ptr = (uint64_t)(uintptr_t)ids;
+    pr.count_planes = 128;
+    size_t used = 0;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) == 0) {
+        for (uint32_t i = 0; i < pr.count_planes && i < 128 && used + 32 < n; i++) {
+            struct drm_mode_get_plane gp;
+            memset(&gp, 0, sizeof gp);
+            gp.plane_id = ids[i];
+            if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) == 0 && gp.fb_id)
+                used += (size_t)snprintf(out + used, n - used, "%splane %u fb %u", used ? ", " : "", gp.plane_id, gp.fb_id);
+        }
+    }
+    close(fd);
+    if (!used) snprintf(out, n, "no plane shows a buffer");
+    return 0;
 }
