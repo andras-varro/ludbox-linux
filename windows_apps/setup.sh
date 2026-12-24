@@ -69,7 +69,7 @@ cat /etc/resolv.conf > "$R/etc/resolv.conf"
 cat /etc/hosts > "$R/etc/hosts"
 mkdir -p "$R/root/winlab-src" "$R/ludbox/apps"
 echo "$WINLAB" > "$R/ludbox/host-lab"
-for f in chroot-setup.sh pins.sh get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-lab.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c wincue.c; do
+for f in chroot-setup.sh pins.sh mingw-as-load.sh get-wine.sh growstack.c noaffinity.c prefix.reg wine.sh wineserver.sh xorg-lab.conf xstart.sh winsession.sh winentries.sh wincd.sh wincd-define.c wincue.c; do
     cp "$HERE/$f" "$R/root/winlab-src/$f"
 done
 cp "$HERE"/*.patch "$R/root/winlab-src/"
