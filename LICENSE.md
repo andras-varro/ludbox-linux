@@ -264,7 +264,9 @@ with its `wine-<dll>-*.patch` files; `win32u.so` (Wine's Unix part of win32u) is
 `wine-win32u-*.patch` files, in place of WineHQ's; `growstack.so`, `noaffinity.so` and `wincue` are this project's MIT code. For Direct3D 9 on the V3D GPU it holds
 Mesa 24.3.4's Gallium Nine adapter `d3dadapter9.so.1.0.0` with the V3D driver (**MIT**, cross-built for armhf by `build-component.sh --inside-mesa`,
 with the `mesa-*.patch` files) and the Nine bridge `d3d9-nine.dll.so` (wine-nine-standalone 0.10, **LGPL-2.1-or-later**, a 32-bit winelib built by
-`build-component.sh --inside-nine` against Debian's Wine 8.0 headers and import libraries, with the `nine-*.patch` files). No Windows program and no part of Windows
+`build-component.sh --inside-nine` against Debian's Wine 8.0 headers and import libraries, with the `nine-*.patch` files). For Direct3D 8 it holds d3d8to9 1.16.0's
+`d3d8to9.dll` (**BSD-2-Clause**, the author's release build, fetched by `build-component.sh --inside-nine` and checked against its sha256 in `windows_apps/pins.sh`; the
+licence text is `/usr/share/doc/d3d8to9/copyright` in the tree; no source duty). No Windows program and no part of Windows
 is included. It also holds **otvdm** (a fork of winevdm, built from source with MinGW by `build-component.sh --inside-otvdm`), **GPL-2.0**, whose
 CPU core is MAME's i386 emulator (**BSD-3-Clause**) with Bochs/SoftFloat 2b floating-point code (its own free licence; keep the notices) and whose
 `libwine`, `krnl386` and related parts are **LGPL-2.1-or-later** (Wine heritage), combined under the GPL-2.0 [read from the headers and licence

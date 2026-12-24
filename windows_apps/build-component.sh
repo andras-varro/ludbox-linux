@@ -7,7 +7,7 @@
 #      does not depend on the machine that compiled it, so native speed is free here;
 #   1c. an amd64 container cross-builds Mesa's d3dadapter9 (Gallium Nine, with the V3D driver) for armhf, and
 #   1d. an i386 container (through linux32) builds the Nine bridge, the d3d9.dll that hands Direct3D 9 to it,
-#      as a 32-bit winelib, and
+#      as a 32-bit winelib, and fetches d3d8to9, the d3d8.dll that hands Direct3D 8 to the bridge, and
 #   1e. a second i386 container builds the patched Unix part of Wine's win32u the same way: box86 runs both as
 #      x86 code, so none of the three needs qemu;
 #   2. an armhf container (qemu on an x86 host) builds box86, VirtualGL and the preloads into a staging
@@ -233,8 +233,9 @@ CROSS
 
 # ---------------------------------------------------------------------------------------------------------
 # stage 1d, inside an i386 container (started through linux32): wine-nine-standalone as a 32-bit winelib
-# against Debian's Wine tools and headers, with Mesa's d3dadapter9 headers from stage 1c. /src is this folder,
-# /x86 receives the Nine source archive and /x86/d3d9-nine.dll.so.
+# against Debian's Wine tools and headers, with Mesa's d3dadapter9 headers from stage 1c; then the pinned d3d8to9
+# release DLL and its licence text. /src is this folder, /x86 receives the Nine source archive,
+# /x86/d3d9-nine.dll.so, /x86/d3d8to9.dll and /x86/d3d8to9-LICENSE.md.
 inside_nine() {
     export SRC=/src DEBIAN_FRONTEND=noninteractive
     # shellcheck disable=SC1090,SC1091  # SRC differs between the unit and the container
@@ -292,6 +293,10 @@ CROSS
         echo "build-component.sh: d3d9-nine.dll.so is not an i386 module with the adapter path" >&2
         exit 1
     fi
+    curl -fsSL -o /x86/d3d8to9.dll "$D3D8TO9_URL"
+    curl -fsSL -o /x86/d3d8to9-LICENSE.md "$D3D8TO9_LICENSE_URL"
+    printf '%s  %s\n' "$D3D8TO9_SHA" /x86/d3d8to9.dll "$D3D8TO9_LICENSE_SHA" /x86/d3d8to9-LICENSE.md \
+        | sha256sum -c --quiet
 }
 
 # ---------------------------------------------------------------------------------------------------------
@@ -434,12 +439,16 @@ LIST
     install -m 755 "$SRC/winnine.sh" "$RT/usr/local/bin/winnine"
     install -m 755 "$SRC/wingl.sh" "$RT/usr/local/bin/wingl"
     install -m 644 "$SRC/xorg-lab.conf" "$RT/etc/X11/xorg-lab.conf"
-    # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge into a
-    # program's folder.
+    # Gallium Nine: box86 loads the native adapter from exactly this path; winnine links the bridge and d3d8to9
+    # into a program's folder.
     install -d "$RT/usr/lib/arm-linux-gnueabihf/d3d" "$RT/usr/local/lib/wine-nine"
     install -m 644 /x86/d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1.0.0"
     ln -sf d3dadapter9.so.1.0.0 "$RT/usr/lib/arm-linux-gnueabihf/d3d/d3dadapter9.so.1"
     install -m 644 /x86/d3d9-nine.dll.so "$RT/usr/local/lib/wine-nine/d3d9-nine.dll.so"
+    install -m 644 /x86/d3d8to9.dll "$RT/usr/local/lib/wine-nine/d3d8to9.dll"
+    # The documentation trim below keeps a file named copyright: d3d8to9's licence asks for its text beside the binary.
+    install -d "$RT/usr/share/doc/d3d8to9"
+    install -m 644 /x86/d3d8to9-LICENSE.md "$RT/usr/share/doc/d3d8to9/copyright"
     # Mesa reads driver options from /etc/drirc
     install -m 644 "$SRC/drirc" "$RT/etc/drirc"
     # The prefix is made on the unit; this is the registry file it imports.

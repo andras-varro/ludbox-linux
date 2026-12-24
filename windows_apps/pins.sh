@@ -128,6 +128,13 @@ NINE_PATCHES=(
     # through a bridge-side call: box86 has replaced the group's vtable entries with native functions by then.
     "$SRC/nine-group-release.patch"
 )
+# d3d8to9 1.16.0 (BSD-2-Clause): the author's release build of a Windows DLL that implements Direct3D 8 on
+# Direct3D 9; winnine links it into a program's folder as d3d8.dll beside the Nine bridge. The licence text is
+# the tag's.
+D3D8TO9_URL=https://github.com/crosire/d3d8to9/releases/download/v1.16.0/d3d8.dll
+D3D8TO9_SHA=122928cfe225c25d30decf7184a5d37e490cecf3b58256ba3206c7e1853f8ab8
+D3D8TO9_LICENSE_URL=https://raw.githubusercontent.com/crosire/d3d8to9/v1.16.0/LICENSE.md
+D3D8TO9_LICENSE_SHA=fa65d158beefa55f270ee0c69c42cf5e92cc607d14336e7d74b8524b59a08902
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
