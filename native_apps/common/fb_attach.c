@@ -3,10 +3,7 @@
 #include "kms_probe.h"
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
-/* the uapi linux/fb.h value (512); the cross toolchain's linux/fb.h does not define it */
-#ifndef FB_ACTIVATE_KD_TEXT
-#define FB_ACTIVATE_KD_TEXT 512
-#endif
+#include <linux/kd.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,6 +98,46 @@ void fb_attach_close(FbAttach *a)
     a->fb.fd = -1;
 }
 
+/* The DRM fbdev emulation's mode as the plane shows it after a take: the CRTC mode of the plane that scans out a
+ * buffer with /dev/fb0's pitch and depth.  0 and *w, *h set, or -1. */
+static int shown_mode(const FbAttach *a, uint32_t *w, uint32_t *h)
+{
+    char card[64], conn[256];
+    if (kms_probe("", NULL, card, sizeof card, conn, sizeof conn) != 0) return -1;
+    int fd = open(card, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct drm_set_client_cap planes = { DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1 };
+    ioctl(fd, DRM_IOCTL_SET_CLIENT_CAP, &planes);
+    uint32_t ids[128];
+    struct drm_mode_get_plane_res pr;
+    memset(&pr, 0, sizeof pr);
+    pr.plane_id_ptr = (uint64_t)(uintptr_t)ids;
+    pr.count_planes = 128;
+    int ret = -1;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr) == 0) {
+        for (uint32_t i = 0; i < pr.count_planes && i < 128 && ret < 0; i++) {
+            struct drm_mode_get_plane gp;
+            memset(&gp, 0, sizeof gp);
+            gp.plane_id = ids[i];
+            if (ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &gp) != 0 || !gp.fb_id || !gp.crtc_id) continue;
+            struct drm_mode_fb_cmd fb;
+            memset(&fb, 0, sizeof fb);
+            fb.fb_id = gp.fb_id;
+            if (ioctl(fd, DRM_IOCTL_MODE_GETFB, &fb) != 0) continue;
+            if (fb.handle) { struct drm_gem_close gc = { fb.handle, 0 }; ioctl(fd, DRM_IOCTL_GEM_CLOSE, &gc); }
+            if (fb.pitch != a->fb.line_length || fb.bpp != a->var.bits_per_pixel) continue;
+            struct drm_mode_crtc c;
+            memset(&c, 0, sizeof c);
+            c.crtc_id = gp.crtc_id;
+            if (ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &c) == 0 && c.mode_valid && c.mode.hdisplay && c.mode.vdisplay) {
+                *w = c.mode.hdisplay; *h = c.mode.vdisplay; ret = 0;
+            }
+        }
+    }
+    close(fd);
+    return ret;
+}
+
 int fb_attach_take_scanout(FbAttach *a)
 {
     struct fb_fix_screeninfo fix;
@@ -108,12 +145,38 @@ int fb_attach_take_scanout(FbAttach *a)
     char id[sizeof fix.id + 1];
     memcpy(id, fix.id, sizeof fix.id); id[sizeof fix.id] = '\0';
     if (!kms_fbdev_emulated(id)) return 0;
-    /* FB_ACTIVATE_KD_TEXT makes the DRM fbdev helper's set_par restore its own mode with force, ignoring the
-     * frozen app that is still DRM master (drm_fb_helper_set_par, the path a display server uses on its way
-     * out); FORCE gets past fb_set_var's "nothing changed" shortcut.  The mode itself is the current one. */
-    struct fb_var_screeninfo v = a->var;
-    v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE | FB_ACTIVATE_KD_TEXT;
-    if (ioctl(a->fb.fd, FBIOPUT_VSCREENINFO, &v) < 0) { perror("fb_attach: forced fbdev restore"); return -1; }
+    /* The DRM fbdev helper puts its own buffer back on the plane over a present DRM master only when its set_par
+     * sees FB_ACTIVATE_KD_TEXT, and the fbdev ioctl strips that flag from every user call (measured: an
+     * FBIOPUT_VSCREENINFO carrying it commits nothing).  The one way in from user space is fbcon leaving graphics
+     * mode: a KD_GRAPHICS -> KD_TEXT switch on the console, the path a display server takes on its way out.  Back to
+     * KD_GRAPHICS at once so fbcon stops drawing; the console text it paints meanwhile is drawn over next. */
+    int tty = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+    if (tty < 0) { perror("fb_attach: /dev/tty0"); return -1; }
+    int mode = KD_TEXT;
+    ioctl(tty, KDGETMODE, &mode);
+    if (mode == KD_TEXT) ioctl(tty, KDSETMODE, KD_GRAPHICS);   /* KD_TEXT over KD_TEXT does nothing */
+    int r = ioctl(tty, KDSETMODE, KD_TEXT);
+    if (r < 0) perror("fb_attach: KD_TEXT");
+    ioctl(tty, KDSETMODE, KD_GRAPHICS);
+    close(tty);
+    if (r < 0) return -1;
+    /* The plane now shows the emulation's whole mode, which can be larger than the xres x yres an earlier app left in
+     * /dev/fb0's var: draw on all of it, as far as the mapping and the stride allow. */
+    uint32_t w, h;
+    if (shown_mode(a, &w, &h) == 0 && (w != a->fb.width || h != a->fb.height)) {
+        size_t bpp = a->fb.bytes_per_pixel;
+        size_t off = (size_t)a->var.yoffset * a->fb.line_length + (size_t)a->var.xoffset * bpp;
+        uint32_t *bb = NULL;
+        if ((size_t)w * bpp <= a->fb.line_length && off + (size_t)a->fb.line_length * h <= a->map_len
+            && (bb = calloc(1, (size_t)w * h * bpp)) != NULL) {
+            free(a->fb.back_buffer);
+            a->fb.back_buffer = bb; a->fb.back_buffer_size = (size_t)w * h * bpp;
+            a->page_off = off;
+            a->fb.buffer = (uint32_t *)(void *)(a->map + off);
+            a->fb.width = a->fb.phys_width = w;
+            a->fb.height = a->fb.phys_height = h;
+        }
+    }
     return 1;
 }
 
