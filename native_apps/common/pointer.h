@@ -42,6 +42,7 @@
 #include "touch_input.h"
 #include "gamepad.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Hotspot bounds, right/bottom exclusive. */
@@ -102,6 +103,9 @@ typedef struct {
     bool repaint;               /* a patch may have covered it: draw it again */
     bool stick_active;          /* the right stick is out of its dead zone */
     uint32_t last_ms;           /* previous pointer_update(), 0 = none yet */
+    int  saved_x, saved_y;      /* the position last written to the shared file */
+    int  prev_x, prev_y;        /* position at the previous pointer_update() */
+    uint32_t moved_ms;          /* when it last moved, 0 = not since the last save */
     uint8_t under[POINTER_UNDER_W * POINTER_SPRITE_H * POINTER_SCALE_MAX * 4];   /* save-under, raw pixels */
 } Pointer;
 
@@ -141,5 +145,30 @@ void pointer_repaint(Pointer *p);
  * fb_swap_rect() of its rectangles only.  Returns whether it touched the
  * panel (nothing changed: false, nothing drawn). */
 bool pointer_paint(Pointer *p, Framebuffer *fb);
+
+
+/* ── The shared position ────────────────────────────────────────────────────
+ * Every app keeps its own Pointer, so each start used to put the arrow in the
+ * centre.  One tmpfs file, ARCA_POINTER_FILE, carries the last position
+ * between apps (and between the root and the arca user: /tmp is the one
+ * directory both may write; the file is 0666 and rewritten in place, since a
+ * rename over another user's file is refused in a sticky directory).  Format:
+ * "arca-pointer 1 <nx> <ny>\n", nx/ny 0..65535 across SCREEN_SAFE_*, so a
+ * different surface size scales it.  pointer_init() reads it, a corrupt or
+ * missing file leaves the centre; pointer_update() writes it once the mouse
+ * has been still for POINTER_SAVE_SETTLE_MS after moving, so an app needs no
+ * exit hook.  The keyboard/pad focus is not part of it.  The env var
+ * ARCA_POINTER_FILE replaces the path (tests). */
+#define ARCA_POINTER_FILE "/tmp/arca-pointer"
+#define POINTER_SAVE_SETTLE_MS 200
+#define POINTER_NORM_MAX 65535
+
+/* Text for (x,y) inside b into buf; returns its length (0 if buf is too small). */
+int pointer_pos_encode(int x, int y, PointerBounds b, char *buf, size_t len);
+/* Parse text and scale into b; false (x,y untouched) unless it is exactly the format above. */
+bool pointer_pos_decode(const char *text, PointerBounds b, int *x, int *y);
+/* File forms; path NULL = the default (env override, then ARCA_POINTER_FILE). */
+bool pointer_pos_save(const char *path, int x, int y, PointerBounds b);
+bool pointer_pos_load(const char *path, PointerBounds b, int *x, int *y);
 
 #endif /* POINTER_H */

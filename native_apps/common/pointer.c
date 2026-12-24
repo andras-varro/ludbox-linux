@@ -3,7 +3,13 @@
  */
 #include "pointer.h"
 #include "common.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <time.h>
 
 /* ── The model (pure) ───────────────────────────────────────────────────── */
@@ -112,6 +118,73 @@ bool pointer_route_touch(const PointerModel *m, PointerTouch t, TouchState *ts) 
     return true;
 }
 
+
+/* ── The shared position (pointer.h) ────────────────────────────────────── */
+
+static int norm_axis(int v, int lo, int hi_excl) {
+    int span = hi_excl - lo - 1;
+    if (span <= 0) return 0;
+    if (v < lo) v = lo;
+    if (v > lo + span) v = lo + span;
+    return (int)(((int64_t)(v - lo) * POINTER_NORM_MAX + span / 2) / span);
+}
+
+static int denorm_axis(int n, int lo, int hi_excl) {
+    int span = hi_excl - lo - 1;
+    if (span <= 0) return lo;
+    return clamp_axis(lo + (int)(((int64_t)n * span + POINTER_NORM_MAX / 2) / POINTER_NORM_MAX), lo, hi_excl);
+}
+
+int pointer_pos_encode(int x, int y, PointerBounds b, char *buf, size_t len) {
+    int n = snprintf(buf, len, "arca-pointer 1 %d %d\n",
+                     norm_axis(x, b.left, b.right), norm_axis(y, b.top, b.bottom));
+    return (n > 0 && (size_t)n < len) ? n : 0;
+}
+
+bool pointer_pos_decode(const char *text, PointerBounds b, int *x, int *y) {
+    if (!text) return false;
+    int ver = 0, nx = -1, ny = -1, used = 0;
+    if (sscanf(text, "arca-pointer %d %d %d%n", &ver, &nx, &ny, &used) != 3 || ver != 1) return false;
+    if (text[used] != '\n' && text[used] != '\0') return false;
+    if (nx < 0 || nx > POINTER_NORM_MAX || ny < 0 || ny > POINTER_NORM_MAX) return false;
+    *x = denorm_axis(nx, b.left, b.right);
+    *y = denorm_axis(ny, b.top, b.bottom);
+    return true;
+}
+
+static const char *pos_path(const char *path) {
+    if (path) return path;
+    const char *e = getenv("ARCA_POINTER_FILE");
+    return (e && *e) ? e : ARCA_POINTER_FILE;
+}
+
+bool pointer_pos_save(const char *path, int x, int y, PointerBounds b) {
+    char buf[64];
+    int n = pointer_pos_encode(x, y, b, buf, sizeof buf);
+    if (!n) return false;
+    path = pos_path(path);
+    /* Without O_CREAT first: a sticky /tmp refuses O_CREAT on another user's file. */
+    int fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC);
+    if (fd < 0 && errno == ENOENT) {
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+        if (fd >= 0) (void)fchmod(fd, 0666);          /* umask would have trimmed the create */
+    }
+    if (fd < 0) return false;
+    bool ok = write(fd, buf, (size_t)n) == (ssize_t)n;
+    close(fd);
+    return ok;
+}
+
+bool pointer_pos_load(const char *path, PointerBounds b, int *x, int *y) {
+    int fd = open(pos_path(path), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    char buf[64];
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return false;
+    buf[n] = '\0';
+    return pointer_pos_decode(buf, b, x, y);
+}
 /* ── The on-screen pointer ──────────────────────────────────────────────── */
 
 /* Integer arrow scale: the native-mode UI scale rounded, 1 at the boot mode. */
@@ -152,6 +225,12 @@ static PointerBounds safe_bounds(void) {
 void pointer_init(Pointer *p) {
     memset(p, 0, sizeof(*p));
     pointer_model_init(&p->m, safe_bounds());
+    int lx, ly;
+    if (pointer_pos_load(NULL, safe_bounds(), &lx, &ly)) { p->m.x = lx; p->m.y = ly; }
+    p->saved_x = p->m.x;
+    p->saved_y = p->m.y;
+    p->prev_x = p->m.x;
+    p->prev_y = p->m.y;
 }
 
 static uint32_t mono_ms(void) {
@@ -185,6 +264,20 @@ void pointer_update(Pointer *p, const InputState *in, bool touch_press,
     pi.nav_key       = nav_key;
     PointerTouch t = pointer_model_step(&p->m, &pi, safe_bounds());
     pointer_route_touch(&p->m, t, ts);
+    const int px = p->prev_x, py = p->prev_y;
+    p->prev_x = p->m.x;
+    p->prev_y = p->m.y;
+    /* Share the position once the mouse has settled (no exit hook needed). */
+    if (p->m.x != p->saved_x || p->m.y != p->saved_y) {
+        bool moved = p->m.x != px || p->m.y != py;
+        if (moved || !p->moved_ms) p->moved_ms = now;
+        else if (now - p->moved_ms >= POINTER_SAVE_SETTLE_MS) {
+            pointer_pos_save(NULL, p->m.x, p->m.y, safe_bounds());
+            p->saved_x = p->m.x;
+            p->saved_y = p->m.y;
+            p->moved_ms = 0;
+        }
+    }
 }
 
 bool pointer_stick_active(const Pointer *p) {

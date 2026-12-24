@@ -18,7 +18,8 @@
  * arrow erased after a partial present (pointer_repaint) and after a full one
  * (pointer_invalidate), a covered still arrow drawn again, the back buffer
  * never holding it; group 10 an absolute pointer: it lands on the reported
- * point whatever the delta, clamped, and relative motion goes on from there.
+ * point whatever the delta, clamped, and relative motion goes on from there;
+ * group 11 the shared position file: format, scaling to another surface, save/load, corrupt-file fallback.
  *
  * ⚠️ What it cannot see: whether each app calls pointer_repaint() after its own
  * partial presents, whether each app passes the REAL finger press and its
@@ -28,8 +29,15 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 static int fails;
+
+static PointerBounds safe_b(void) {
+    PointerBounds b = { SCREEN_SAFE_LEFT, SCREEN_SAFE_TOP, SCREEN_SAFE_RIGHT, SCREEN_SAFE_BOTTOM };
+    return b;
+}
 
 static void expect(const char *what, int got, int want) {
     if (got != want) {
@@ -387,6 +395,78 @@ int main(void) {
         expect("... on the point", am.x, 200);
     }
 
+
+    printf("[11] the shared position: encode/decode, save/load, scale, corrupt file\n");
+    {
+        PointerBounds sb = { 0, 0, 800, 480 }, big = { 0, 0, 1920, 1080 };
+        char buf[64];
+        int x = -1, y = -1;
+        expect("encode fits", pointer_pos_encode(400, 240, sb, buf, sizeof buf) > 0, 1);
+        expect("encode too small buffer", pointer_pos_encode(400, 240, sb, buf, 8), 0);
+        pointer_pos_encode(400, 240, sb, buf, sizeof buf);
+        expect("decode back x", pointer_pos_decode(buf, sb, &x, &y) && x == 400, 1);
+        expect("decode back y", y == 240, 1);
+        expect("scaled to a 1920x1080 surface x", pointer_pos_decode(buf, big, &x, &y) && x >= 959 && x <= 961, 1);
+        expect("... y", y >= 539 && y <= 541, 1);
+        pointer_pos_encode(799, 479, sb, buf, sizeof buf);
+        pointer_pos_decode(buf, big, &x, &y);
+        expect("far corner stays the far corner x", x, 1919);
+        expect("... y", y, 1079);
+        x = y = 77;
+        expect("garbage refused", pointer_pos_decode("hello", sb, &x, &y), 0);
+        expect("wrong version refused", pointer_pos_decode("arca-pointer 2 1 1\n", sb, &x, &y), 0);
+        expect("out of range refused", pointer_pos_decode("arca-pointer 1 70000 1\n", sb, &x, &y), 0);
+        expect("negative refused", pointer_pos_decode("arca-pointer 1 -1 1\n", sb, &x, &y), 0);
+        expect("trailing junk refused", pointer_pos_decode("arca-pointer 1 1 1 zz\n", sb, &x, &y), 0);
+        expect("refusal leaves x", x, 77);
+
+        const char *path = "pointer_test_pos.tmp";
+        remove(path);
+        setenv("ARCA_POINTER_FILE", path, 1);
+        expect("no file: load false", pointer_pos_load(NULL, sb, &x, &y), 0);
+        expect("save", pointer_pos_save(NULL, 123, 456 - 100, sb), 1);
+        expect("load true", pointer_pos_load(NULL, sb, &x, &y), 1);
+        expect("loaded x", x, 123);
+        expect("loaded y", y, 356);
+
+        /* pointer_init picks it up (default bounds are SCREEN_SAFE_*). */
+        Pointer p;
+        pointer_pos_save(NULL, 600, 300, safe_b());
+        pointer_init(&p);
+        expect("init starts at the shared x", p.m.x, 600);
+        expect("init starts at the shared y", p.m.y, 300);
+        expect("... still hidden", p.m.shown, 0);
+
+        /* a settled move is written; a still pointer writes nothing. */
+        remove(path);
+        pointer_init(&p);
+        expect("no file: centre", p.m.x, SCREEN_SAFE_LEFT + (SCREEN_SAFE_RIGHT - SCREEN_SAFE_LEFT) / 2);
+        InputState is; memset(&is, 0, sizeof is);
+        TouchState ts; memset(&ts, 0, sizeof ts);
+        pointer_update(&p, &is, false, false, &ts);
+        usleep(250000);
+        pointer_update(&p, &is, false, false, &ts);
+        expect("a never-moved pointer writes no file", pointer_pos_load(NULL, safe_b(), &x, &y), 0);
+        is.mouse_dx = 40; is.mouse_dy = -30;
+        pointer_update(&p, &is, false, false, &ts);
+        is.mouse_dx = is.mouse_dy = 0;
+        pointer_update(&p, &is, false, false, &ts);
+        expect("moving: not yet written", pointer_pos_load(NULL, safe_b(), &x, &y), 0);
+        usleep(250000);
+        pointer_update(&p, &is, false, false, &ts);
+        expect("settled: written", pointer_pos_load(NULL, safe_b(), &x, &y), 1);
+        expect("written x", x, p.m.x);
+        expect("written y", y, p.m.y);
+
+        /* a corrupt file falls back to the centre. */
+        FILE *f = fopen(path, "w"); fputs("\x01\xff garbage", f); fclose(f);
+        pointer_init(&p);
+        expect("corrupt file: centre x", p.m.x, SCREEN_SAFE_LEFT + (SCREEN_SAFE_RIGHT - SCREEN_SAFE_LEFT) / 2);
+        f = fopen(path, "w"); fclose(f);
+        pointer_init(&p);
+        expect("empty file: centre y", p.m.y, SCREEN_SAFE_TOP + (SCREEN_SAFE_BOTTOM - SCREEN_SAFE_TOP) / 2);
+        remove(path);
+    }
 
     printf("\n%s (%d failure%s)\n", fails ? "REGRESSION" : "ALL PASS",
            fails, fails == 1 ? "" : "s");
