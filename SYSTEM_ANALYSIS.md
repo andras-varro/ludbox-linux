@@ -686,6 +686,8 @@ Never compute `(now.tv_sec - epoch_0) * 1000000L`: it overflows. Baseline timers
 
 ⚠️ **BusyBox `wc -c` on the Pi's 32-bit system silently wraps at 4 GB**: a larger file or stream is reported modulo 2^32, with no error and exit 0 (measured by the operator on a Pi unit, 2026-12-06; the wrap misled a series of size measurements). Never size anything that can pass 4 GB (an image, a backup archive, a `dd` stream) with `wc -c` on a unit; measure it on the host, or cross-check a device-side size against a second method (`stat -c %s`, `du`) [unverified that those two are exempt].
 
+⚠️ **The unit's BusyBox `tar` has no `-z`, and its `tar` and `unzip` do not refuse `../` or absolute member names: they strip the leading `../` and `/` themselves** (measured on a Pi 3, BusyBox 1.37, 2026-12). Unpack a `.tgz` as `gunzip -c <file> | tar -x -f - -C <dir>`; such a member lands inside the target folder, so a path check on the member list is not what keeps an unpack contained. A symbolic-link member is the one to refuse (`unpack_start`, `native_apps/file_manager/file_manager.c`).
+
 ---
 
 ## 7. Kernel policy

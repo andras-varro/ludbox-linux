@@ -55,7 +55,7 @@ Pi 4 only. The RW20 is out of scope (one Cortex-A8 core, 234 MB RAM) [inferred, 
 | `xorg-lab.conf`, `xstart.sh` | `/etc/X11/xorg-lab.conf` (fbdev on `/dev/fb0`, or on a kernel with KMS the modesetting driver with glamor on the first DRM card with a connector, which gives the server DRI3; keyboards and mice are added and removed as they come and go, through the unit's udev, which `run.sh` binds into the chroot, so a KVM switch or a replugged USB device works mid-session) and `xstart`, which falls back to one evdev device per keyboard and mouse present when there is no udev data, starts Xorg as `:0` as root (`run.sh --x`; `xstart stop` ends it) and waits for its socket. |
 | `winevdm-shim.c` | `winevdm.exe`, a Windows program (MIT): the stand-in for Wine's own `winevdm.exe` that hands every 16-bit program to otvdm (see 16-bit programs). |
 | `otvdm-mingw.patch` | otvdm at the pinned commit: lets the MinGW headers and import libraries build it. |
-| `prefix.reg` | Prefix defaults: the virtual desktop at 800x480, a black desktop background, a fixed Direct3D video memory size, I: to L: as CD-ROM drives, `.iso` and `.cue` files opened with `wincd insert`, and our `winevdm.exe` as a native file. |
+| `prefix.reg` | Prefix defaults: the virtual desktop at 800x480 (`winsession` sizes it to the X screen when no tile size is chosen or `xrandr` refuses it), a black desktop background, a fixed Direct3D video memory size, I: to L: as CD-ROM drives, `.iso` and `.cue` files opened with `wincd insert`, and our `winevdm.exe` as a native file. |
 
 ## Shipping it as a component
 

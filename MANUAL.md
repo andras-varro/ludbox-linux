@@ -620,13 +620,13 @@ Roots ("OPEN A FOLDER"): DATA (`/home/root/data`), GAMES, AUDIO, each mounted US
 | Pane header | Active pane: folder list. Other pane: make it active | touch |
 | RENAME, MKDIR, DELETE | Rename the cursor row; new folder; delete marked rows after "DELETE?" | |
 | EDIT | Opens a regular file in nano | |
-| UNPACK | Unpacks the cursor file (.zip, .tar, .tar.gz, .tgz, .gz) into a new folder named after it, in the background; an archive with an absolute or `..` path is refused | |
+| UNPACK | Unpacks the cursor file (.zip, .tar, .tar.gz, .tgz, .gz) into a new folder named after it, in the background; an archive that holds a symbolic link is refused | |
 | COPY, MOVE | Into the other pane's folder, with progress; FILE EXISTS asks OVERWRITE, SKIP, ALL, CANCEL | |
 | MARK, ALL, SORT | Mark the row; mark all; cycle NAME, SIZE, DATE | |
 | EJECT, RESCAN | Safely unmount the stick in the pane; look for sticks again | |
 | EXPERT / SIMPLE | Switch mode (saved). Expert adds SYSTEM and permissions; `/`, top-level folders and `/proc`, `/sys`, `/dev` are protected | |
 | Back arrow (top left) | Leave Files from any folder | |
-| Backspace, pad Select | Up one folder (also the `..` row); at the top level, leave | |
+| Esc, Backspace, pad B or Select | Up one folder (also the `..` row); at the top level, leave | |
 
 ![Files delete dialog](docs/manual/files-delete.png)
 

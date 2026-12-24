@@ -116,17 +116,9 @@ IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `nativ
 
 On a Pi 3, freshly flashed, left idle a while after boot: black screen with HDMI and backlight still on (looks blanked) instead of the first-start password screen; mouse and keyboard do not wake it. No SSH was open on the fresh card, so no device state was captured. The Pi 4 and 400 have not been seen to do this. At first start the launcher runs `control_panel --first-boot` (`first_boot_check`, `native_apps/app_launcher/app_launcher.c`, around line 1548). Candidate causes from code, most likely first, none measured: (1) the idle blank issues `FBIOBLANK` `FB_BLANK_POWERDOWN` (`native_apps/common/hardware.c`, around line 481) and, on the firmware framebuffer with `hdmi_blanking=1` (`rootfs/board/rpi4/boot/config.txt`, line 30), HDMI does not come back on unblank; (2) the first-start screen opened no mouse or keyboard, so nothing wakes it; (3) the screen went dark before the idle timeout (a crash: check `respawn.log` and `app_stdout.log`). **Next:** reproduce with SSH open; while dark read `/sys/class/graphics/fb0/blank` and `vcgencmd display_power` and the processes; A/B by removing `hdmi_blanking=1`. **Done when** the cause is named and a Pi 3 idle at first start keeps or regains its screen.
 
-### B124. Files: leaving nano with the terminal's EXIT button opens nano again on the same file — open, operator report 2026-12-24 (Pi 400)
-
-Files, OPEN on a text file, then the terminal's EXIT (bottom left): nano comes back on the same file instead of returning to Files. Not reproduced and no log read. Read from code: Files starts `terminal --exec nano` through `fm_open_cmd` (`native_apps/file_manager/fm_core.c`, around line 683) and waits for it once (`waitpid`, `native_apps/file_manager/file_manager.c`, around line 1696); neither side loops, and the terminal's EXIT sets `running = false` (`native_apps/terminal/terminal.c`, around line 891). **[inferred]** the EXIT tap's release (or a mouse click that follows it) reaches Files after it takes the screen back, lands on the list row under the pointer, whose cursor stays on the file (`pane_activate`, same file, around line 456), and so OPENs it again. **Next:** reproduce with the log open and tell a respawn (a new `terminal` process) from a second OPEN; if the click is the cause, discard input until release after the child returns. **Done when** EXIT in the editor returns to the Files list and stays there.
-
 ### B125. Raspberry Pi 4/400: the Ctrl+Alt+Del screen is invisible in every app — open, operator report 2026-12-23 (Pi 400), a known issue of v3.5.0
 
 The screen does not show; Esc and Enter act blind. **[inferred from code, not measured]** `arca_cad` draws through `fb_attach` on `/dev/fb0` (`native_apps/arca_cad/arca_cad.c`, around line 261), while on the Pi the running app scans out its own DRM dumb buffer and holds DRM master (`SET_MASTER` at `native_apps/common/fb_drm.c` around line 750, `DROP_MASTER` at close around line 818), so `fb0` is never shown. **Direction:** on the signal the app drops DRM master (or `arca_cad` presents through KMS), and takes it back afterwards; roughly 60 to 100 lines across `framebuffer.c`, `fb_drm.c` and `arca_cad.c`. Those files are linked by `native_apps`, `vnc_client` and ScummVM, so all three are redeployed. The RW20 (omapfb) and the Pi 3 (firmware framebuffer) draw on `fb0` as before and are untested. **Done when** the screen is visible over a native app, Retro and ScummVM on a Pi 400, and Esc and Enter act on what is seen.
-
-### B126. Wine Cellar: on a high-resolution screen the Wine desktop is a small centred box — open, operator report 2026-12-24 (Pi 400, 1920x1200)
-
-With no resolution chosen the X screen stays 1920x1200 and the Wine desktop (File Manager, for example) is a small box in the middle; outside it the pointer is the bare X root cross. Wanted: the desktop fills the screen (or the X screen matches the desktop) and a normal pointer outside it. **Likely cause [inferred]:** the prefix template sets Explorer Desktops Default to 800x480, the RW20 panel size (`windows_apps/prefix.reg`, line 35). **Next:** size the desktop from the X screen at start, and set the root cursor. **Done when** on a 1920x1200 screen the desktop fills it with the normal pointer everywhere.
 
 ### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
 
@@ -134,23 +126,7 @@ The operator believes the Files app needs admin rights, or at least a design pas
 
 ### F207. Retro: add games from within Retro — open, idea 2026-12-23, design open
 
-Add ROMs to the library directly from Retro, for example by picking them on a USB stick and copying them in. Source, system assignment and destination are not decided. **Needs a design agreed with the operator before any work starts.** The design must include unpacking archives, shared with the Files unpack entry (F211).
-
-### F208. Files: the copy progress reads "0 FILES" while one big file copies — open, operator report 2026-12-24 (Pi 400)
-
-The line reads `TOTAL 234 MB  0 FILES` while a single large file copies, because the number is files finished, not files in the job (`native_apps/file_manager/file_manager.c`, line 685, `job.files_done`; measured by reading the line, no pre-count exists). **Options:** relabel it ("0 FILES DONE"), or count the selection first and show "0 OF 1 FILES". **Done when** the line cannot be read as "nothing to copy" during a one-file copy.
-
-### F209. One mouse pointer position shared by all apps — open, operator request 2026-12-24 (Pi 400)
-
-Each app keeps its own pointer: a newly started app puts it in the centre and a returning one finds it where that app left it, so switching apps makes it jump. **Agreed direction (operator):** one shared position, written on exit and read, scaled to the app's screen, on start, in `native_apps/common/pointer.c`. Keyboard and pad focus restore stays per app. **Next:** read the start and exit paths of `pointer.c` and decide where the position is stored (the profile's runtime directory is the first candidate). **Done when** starting and leaving apps keeps the pointer where the operator last put it, on screens of different sizes.
-
-### F210. Files: the back arrow walks up folder by folder before it exits — open, operator request 2026-12-24 (Pi 400)
-
-From a deep folder, back goes up one level at a time to the root and only then leaves; the operator finds it bothersome. **Decision open:** Esc and back exit Files directly (up stays on the ".." row and the toolbar), or a separate EXIT button is added. **Done when** the operator has ruled and leaving Files from a deep folder takes one action.
-
-### F211. Files: unpack an archive — open, operator request 2026-12-24 (Pi 400), needed
-
-An action on a zip (at least), and on tar and gz files, that unpacks into a folder beside the archive. **Measured:** `rootfs/board/arca/busybox.fragment` sets only `stat` options and the rest comes from the Buildroot BusyBox default configuration; `busybox --list` on a v3.5.0 Pi 400 (2026-12-24) has `unzip`, `tar`, `gunzip`, `bunzip2`, `unxz` and `xz`, so no new tool is needed. **Next:** the action with progress and cancel like COPY. Shares its design with the Retro add-games entry, which must also unpack archives. **Done when** a zip, a tar and a gz on a stick unpack from Files on a unit.
+Add ROMs to the library directly from Retro, for example by picking them on a USB stick and copying them in. Source, system assignment and destination are not decided. **Needs a design agreed with the operator before any work starts.** The design must include unpacking archives, which Files already does (`unpack_start`, `native_apps/file_manager/file_manager.c`); share that code.
 
 ### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 
