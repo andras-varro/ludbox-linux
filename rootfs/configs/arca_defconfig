@@ -77,5 +77,12 @@ BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
 BR2_PACKAGE_DOSFSTOOLS=y
 BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y
 
+# bsdtar unpacks .7z, .rar, .xz and .bz2 archives for the Files UNPACK and the Retro ADD (BusyBox tar and unzip read
+# only tar, gzip and zip). libarchive reads 7z and tar.xz through xz (LZMA) and tar.bz2 through bzip2; RAR it reads itself.
+BR2_PACKAGE_XZ=y
+BR2_PACKAGE_BZIP2=y
+BR2_PACKAGE_LIBARCHIVE=y
+BR2_PACKAGE_LIBARCHIVE_BSDTAR=y
+
 BR2_TARGET_ROOTFS_TAR=y
 # BR2_TARGET_ROOTFS_EXT2 is not set

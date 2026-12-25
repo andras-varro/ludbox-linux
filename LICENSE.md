@@ -176,7 +176,7 @@ the test build (operator, 2026-10-30).
 
 Every package in the card's p3 comes from one Buildroot build (`rootfs/configs/arca_defconfig`,
 pinned and sha256-checked by `rootfs/build-rootfs.sh`). **Measured 2026-10-10** by running Buildroot's
-`make -k legal-info` over that tree in WSL: its `manifest.csv` lists the 25 target packages below, and
+`make -k legal-info` over that tree in WSL: its `manifest.csv` lists the target packages below (25 when measured; libarchive, xz and bzip2 added 2026-12-24 from the same build), and
 the licence strings are Buildroot's own `<PKG>_LICENSE` for that version, not ours. Buildroot itself
 (GPL-2.0-or-later) and the host build tools are not shipped. Shared libraries pulled in as dependencies
 are on the card too, so they have rows.
@@ -200,6 +200,9 @@ are on the card too, so they have rows.
 | PCRE2 | 10.46 | BSD-3-Clause |
 | expat | 2.8.4 | MIT |
 | zlib (`libzlib`) | 1.3.2 | zlib licence |
+| libarchive (`bsdtar`, `libarchive.so`) | 3.8.9 | **BSD-2-Clause** (most files), BSD-3-Clause, CC0-1.0, OpenSSL, Apache-2.0 (Buildroot lists them; the licence file is `COPYING`). `bsdtar` unpacks `.7z`, `.rar`, `.tar.xz` and `.tar.bz2` for the Files UNPACK and the Retro ADD; it is a separate program the apps start, not linked into them |
+| xz (`liblzma`; the `xz` tools) | 5.6.4 | 0BSD for the library; the tools carry GPL-2.0-or-later and GPL-3.0-or-later (Buildroot's string: 0BSD, GPL-2.0+, GPL-3.0+, LGPL-2.1+, public domain). A dependency of libarchive |
+| bzip2 (`libbz2`) | 1.0.8 | the bzip2 licence (BSD-style). A dependency of libarchive |
 | ncurses | 6.4-20230603 | MIT (with the advertising clause) |
 | nano | 8.2 | **GPL-3.0-or-later** (a separate program, `/usr/bin/nano`, linked to ncurses only; the Files app starts it through the Terminal app) |
 | eudev | 3.2.14 | **GPL-2.0-or-later** (programs), **LGPL-2.1-or-later** (libraries) |
