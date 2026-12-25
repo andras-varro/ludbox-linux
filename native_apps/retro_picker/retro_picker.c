@@ -79,6 +79,7 @@
 #include "retro_lists.h"
 #include "unpack_hint.h"
 #include "retro_add.h"
+#include "log_rotate.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -810,6 +811,7 @@ static void run_game(Dev *d, const System *s, const Game *g)
     if (pid == 0) {
         char logp[260];
         snprintf(logp, sizeof logp, "%s/last.log", g_data);
+        log_rotate(logp);                               /* keep the previous run's log as last.log.1 */
         int fd = open(logp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
         if (s->opts[0]) setenv("RETRO_OPTS", s->opts, 1);
