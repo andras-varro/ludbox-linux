@@ -111,6 +111,10 @@ IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `nativ
 
 On a Pi 3, freshly flashed, left idle a while after boot: black screen with HDMI and backlight still on (looks blanked) instead of the first-start password screen; mouse and keyboard do not wake it. No SSH was open on the fresh card, so no device state was captured. The Pi 4 and 400 have not been seen to do this. At first start the launcher runs `control_panel --first-boot` (`first_boot_check`, `native_apps/app_launcher/app_launcher.c`, around line 1548). Candidate causes from code, most likely first, none measured: (1) the idle blank issues `FBIOBLANK` `FB_BLANK_POWERDOWN` (`native_apps/common/hardware.c`, around line 481) and, on the firmware framebuffer with `hdmi_blanking=1` (`rootfs/board/rpi4/boot/config.txt`, line 30), HDMI does not come back on unblank; (2) the first-start screen opened no mouse or keyboard, so nothing wakes it; (3) the screen went dark before the idle timeout (a crash: check `respawn.log` and `app_stdout.log`). **Next:** reproduce with SSH open; while dark read `/sys/class/graphics/fb0/blank` and `vcgencmd display_power` and the processes; A/B by removing `hdmi_blanking=1`. **Done when** the cause is named and a Pi 3 idle at first start keeps or regains its screen.
 
+### B124. Ctrl+Alt+Del during N64 play: the logged scanout fb id is the picker's, not the one on screen — open, measured 2026-12-24 (Pi 400)
+
+The `scanout before` and `scanout after resume` syslog lines of `native_apps/arca_cad/arca_cad.c` (via `fb_attach_scanout`) name the plane's fb id of the picker's earlier buffer, while plane dumps taken in the same run show the zero-copy GPU buffers on screen. The picture and the frame rate were correct, so the effect is cosmetic (a misleading log). **Not investigated;** one suspect to read first is whether `fb_attach_scanout` reads a cached id rather than the live plane.
+
 ### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
@@ -130,17 +134,6 @@ The operator's game sticks hold many games as `.7z` (a whole N64 folder, for one
 **Proposed approach:** add libarchive's `bsdtar` (BSD-2-Clause; reads 7z, zip, rar, tar.xz, tar.bz2) as a Buildroot package in `rootfs/`, and route every archive kind `fm_unpack` cannot handle through `bsdtar -x`. Alternative: p7zip (LGPL-2.1-or-later, with an unRAR restriction on its RAR code only). Licence work: add the package to the shipped-third-party record in `LICENSE.md` and to the source offer (`rootfs/make-source-offer.sh`). Delivery is a rootfs change, so a unit gets it through `provision.sh` or a new card image.
 
 **Done when** on a Pi 400, Files UNPACK of a `.7z` and Retro ADD of a `.7z` N64 game both work and the game launches.
-
-### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
-
-The Pi 4 shows every app through vc4 KMS: the shared framebuffer library puts the app's buffer on the CRTC's primary plane
-(`native_apps/common/fb_drm.c`). A GLES core still renders on the V3D render node, reads the frame back with `glReadPixels` and
-copies it into that buffer (`native_apps/retro/retro_hw.c`). Measured on the Pi 400 with Flycast on the firmware framebuffer, the
-read-back took more than half of a 60 Hz frame (GPU wait plus Mesa de-tile; the stats line's `rd`/`swz`); async 2-PBO and
-`GL_BGRA` reads were each slower. Frame skipping (the Game options page) is the current answer. **Next:** EGL on GBM in the retro
-frontend, the core's buffer added as a DRM framebuffer and committed on the plane `fb_drm.c` drives, under that file's DRM-master
-handover. Pi only: the RW20 has no GPU and no KMS. **Done when** a GLES core presents with no read-back, measured in the stats
-line.
 
 ### Potential ideas (not planned)
 
