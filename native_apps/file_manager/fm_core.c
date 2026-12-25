@@ -957,3 +957,14 @@ bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t
     }
     return true;
 }
+
+int fm_progress_index(int done, int total, bool in_progress) {
+    int n = done + (in_progress ? 1 : 0);
+    if (n < 1) n = 1;
+    if (total >= 0 && n > total) n = total;
+    return n;
+}
+
+bool fm_back_exits(bool esc_or_b, bool at_folder) {
+    return esc_or_b || !at_folder;
+}

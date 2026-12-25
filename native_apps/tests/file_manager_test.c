@@ -918,6 +918,33 @@ static void group_s(void) {
     }
 }
 
+/* T: the progress file number and the back keys */
+static void group_t(void) {
+    char s[FM_PATH_MAX], d[FM_PATH_MAX], p[FM_PATH_MAX], x[256];
+    P(s, TMP, "tsrc"); P(d, TMP, "tdst"); mk(s); mk(d);
+    P(p, s, "big.bin"); put(p, 3 << 20, 7);
+    P(p, s, "small.cue"); put(p, 40, 9);
+    const char *nm[2] = { "big.bin", "small.cue" };
+    FmJob j;
+    CHECK(fm_job_init(&j, FM_OP_COPY, s, d, nm, 2, x, sizeof x) == 0 && j.files_total == 2, "T init");
+    FmJobState st = fm_job_step(&j, 64 * 1024);        /* partway through the big file */
+    CHECK(st == FM_J_RUN && j.files_done == 0, "T mid-copy of the first file (state %d done %d)", (int)st, j.files_done);
+    CHECK(fm_progress_index(j.files_done, j.files_total, true) == 1, "T the count reads 1 OF 2 while the big file copies, got %d", fm_progress_index(j.files_done, j.files_total, true));
+    int guard = 0;
+    while (st == FM_J_RUN && j.files_done < 1 && guard++ < 100000) st = fm_job_step(&j, 64 * 1024);
+    CHECK(fm_progress_index(j.files_done, j.files_total, true) == 2, "T 2 OF 2 on the second file, got %d", fm_progress_index(j.files_done, j.files_total, true));
+    while (st == FM_J_RUN && guard++ < 100000) st = fm_job_step(&j, 64 * 1024);
+    CHECK(st == FM_J_DONE && fm_progress_index(j.files_done, j.files_total, true) == 2, "T never above the total");
+    fm_job_free(&j);
+    CHECK(fm_progress_index(0, -1, true) == 1, "T uncounted total: 1");
+    CHECK(fm_progress_index(5, 3, true) == 3, "T capped at the total");
+
+    CHECK(fm_back_exits(true, true),   "T Esc / B exits even inside a folder");
+    CHECK(fm_back_exits(true, false),  "T Esc / B exits at a non-folder pane");
+    CHECK(!fm_back_exits(false, true), "T Backspace / Select goes up inside a folder");
+    CHECK(fm_back_exits(false, false), "T Backspace / Select leaves at a non-folder pane");
+}
+
 int main(void) {
     setenv("ARCA_TEST_HOME", "/home/root", 1);   /* the data directory the cases below name; arca_home() reads it in this build */
     snprintf(TMP, sizeof TMP, "/tmp/fm_test_XXXXXX");
@@ -925,7 +952,7 @@ int main(void) {
 
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
     group_g(); group_h(); group_i(); group_j(); group_k(); group_l();
-    group_m(); group_n(); group_o(); group_p(); group_q(); group_r(); group_s();
+    group_m(); group_n(); group_o(); group_p(); group_q(); group_r(); group_s(); group_t();
 
     rmtree(TMP);
     printf("%d checks, %d failures\n", checks, fails);

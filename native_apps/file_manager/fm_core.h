@@ -263,6 +263,14 @@ int fm_cd_helper_argv(const char *image, const char *av[3]);
 #define FM_COUNT_MAX 20000
 bool fm_count_files(const char *src_dir, const char *const *names, int n, int *files);
 
+/* The file number a progress dialog shows: the one in progress (done + 1 while a file is open or
+ * the job is not finished), never 0 and never above the total (total < 0: no cap). */
+int fm_progress_index(int done, int total, bool in_progress);
+
+/* Back keys in the Files app: Esc, Start and pad B leave at once; Backspace and Select go up a folder
+ * (leave at a non-folder pane).  Returns true when the app must exit. */
+bool fm_back_exits(bool esc_or_b, bool at_folder);
+
 /* ── Unpacking an archive into a new folder ──────────────────────────────── */
 
 typedef enum { FM_ARC_NONE, FM_ARC_ZIP, FM_ARC_TAR, FM_ARC_TGZ, FM_ARC_GZ, FM_ARC_BSD } FmArcKind;

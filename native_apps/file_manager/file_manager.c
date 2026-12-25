@@ -20,7 +20,7 @@
  * scroll, tap a header to switch pane or open the root list), keyboard (Tab,
  * arrows, Enter, Backspace, F2-F10, Insert, Delete, PgUp/PgDn/Home/End,
  * keypad + and -), pad (D-pad, A activate, X or Space-key mark the cursor row and step down,
- * B / Select / Start back (up a folder, or exit at a non-folder pane; the bar's back arrow always exits), LB/RB switch pane, no Y
+ * Esc / B / Start leave at once, Backspace / Select go up a folder (or leave at a non-folder pane; the back arrow always exits), LB/RB switch pane, no Y
  * mapping).  Enter opens; Space never opens.  gamepad.c turns a keyboard into nine abstract buttons and has
  * no function keys, so the function keys are read from the keyboard nodes
  * here, the way terminal.c reads its keys.
@@ -685,7 +685,7 @@ static void update_progress(void) {
     char t[16];
     fm_format_size(job.bytes_done, t, sizeof t);
     if (job.op == FM_OP_DELETE) snprintf(l3, sizeof l3, "%d DELETED", job.files_done);
-    else if (job.files_total >= 0) snprintf(l3, sizeof l3, "%s  %d OF %d FILES", t, job.files_done < job.files_total ? job.files_done : job.files_total, job.files_total);
+    else if (job.files_total >= 0) snprintf(l3, sizeof l3, "%s  %d OF %d FILES", t, fm_progress_index(job.files_done, job.files_total, true), job.files_total);
     else                        snprintf(l3, sizeof l3, "TOTAL %s  %d FILES", t, job.files_done);
     snprintf(dlg.message, sizeof dlg.message, "%.70s\n%.20s\n%.30s", nm, l2, l3);
 }
@@ -1691,7 +1691,7 @@ int main(int argc, char *argv[]) {
             if (now - last_job_draw >= 100 || !job_active || dlg_kind != D_PROGRESS) needs_redraw = true;
         } else if (!had_dialog && !dlg.active) {
             Act action = A_NONE;
-            bool back_req = false;   /* Esc, Backspace, pad B: one folder up, or leave at the top */
+            bool back_req = false;   /* Esc, Start, pad B leave; Backspace, Select: one folder up, or leave at the top */
             bool bar_exit = false;   /* the bar's back arrow: leave the app from any folder, like every app */
 
             /* the touch targets: action bar, top-bar exit, pane headers */
@@ -1759,7 +1759,9 @@ int main(int argc, char *argv[]) {
                 else action = btn_act[zo.activate];
             }
             if (zo.back) back_req = true;
-            if (back_req) action = (P[act].mode == PM_DIR) ? A_UP : A_EXIT;   /* the one back path */
+            /* Esc, Start and pad B leave at once; Backspace and Select go up a folder */
+            bool esc_exit = lin.buttons[BTN_ID_PAUSE].pressed || lin.buttons[BTN_ID_CANCEL].pressed;
+            if (back_req) action = fm_back_exits(esc_exit, P[act].mode == PM_DIR) ? A_EXIT : A_UP;   /* the one back path */
             if (bar_exit) action = A_EXIT;
             if (mark_key) action = A_MARK;      /* mark_next(): toggle the cursor row, step down */
 

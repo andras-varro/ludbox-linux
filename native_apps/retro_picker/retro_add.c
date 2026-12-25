@@ -238,7 +238,7 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
         char t[16], nm[96];
         fm_format_size(j.bytes_done, t, sizeof t);
         lv_fit(nm, sizeof nm, fm_base(fm_job_current(&j)), 380, 2);
-        if (j.files_total >= 0) snprintf(d.message, sizeof d.message, "%.70s\n%s  %d OF %d FILES", nm, t, j.files_done < j.files_total ? j.files_done : j.files_total, j.files_total);
+        if (j.files_total >= 0) snprintf(d.message, sizeof d.message, "%.70s\n%s  %d OF %d FILES", nm, t, fm_progress_index(j.files_done, j.files_total, true), j.files_total);
         else snprintf(d.message, sizeof d.message, "%.70s\n%s  %d FILES", nm, t, j.files_done);
         fb_clear(c->fb, COLOR_BG);
         modal_dialog_draw(&d, c->fb);
