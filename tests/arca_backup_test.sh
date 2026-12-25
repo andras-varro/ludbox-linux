@@ -730,11 +730,13 @@ echo reg > "$W/b3/home/wine/bottles/Default/prefix/system.reg"; echo exe > "$W/b
 ln -s ../drive_c "$W/b3/home/wine/bottles/Default/prefix/dosdevices/c:"
 ln -s / "$W/b3/home/wine/bottles/Default/prefix/dosdevices/z:"
 ln -s /dev/ttyS0 "$W/b3/home/wine/bottles/Default/prefix/dosdevices/com1"
-urun "$W/b3" 1 export-system-stream winecellar-bottles > "$W/b3st/sys-1.tar"
-check "export-system-stream: a bottle's drive links are not in the stream" "0" "$(tar -tvf "$W/b3st/sys-1.tar" | grep -c '^l\|dosdevices/')"
-check "export-system-stream: the bottle's files are" "home/wine/bottles/Default/prefix/drive_c/g.exe home/wine/bottles/Default/prefix/system.reg" "$(tar -tf "$W/b3st/sys-1.tar" | sed 's,^\./,,' | grep -v '/$' | sort | tr '\n' ' ' | sed 's/ $//')"
+urun "$W/b3" 1 export-system-stream winecellar-bottles > "$W/b3st/sys-f1.tar"
+check "export-system-stream: a bottle's drive links are not in the stream" "0" "$(tar -tvf "$W/b3st/sys-f1.tar" | grep -c '^l\|dosdevices/')"
+check "export-system-stream: the bottle's files are" "home/wine/bottles/Default/prefix/drive_c/g.exe home/wine/bottles/Default/prefix/system.reg" "$(tar -tf "$W/b3st/sys-f1.tar" | sed 's,^\./,,' | grep -v '/$' | sort | tr '\n' ' ' | sed 's/ $//')"
 rm -rf "$W/b3stick"
 check "export with a bottle's system tar is not refused" "1" "$(urun "$W/b3" 0 export --system-tars "$W/b3st" "$W/b3stick" winecellar-bottles | grep -c '^exported ')"
+check "export: a bottle's system tar is copied into the files folder, not nested in the archive" "g.exe-copied nested=0" "$(f=$(ls -d "$W"/b3stick/ludbox-files-*/home/wine/bottles/Default/prefix/drive_c/g.exe 2> /dev/null); [ -f "$f" ] && printf "g.exe-copied "; printf "nested=%s" "$(tar -tzf "$W"/b3stick/ludbox-backup-*.tar.gz | grep -c ludbox-system)")"
+check "export-system-ids marks a files=yes item" "system winecellar-bottles files" "$(urun "$W/b3" 1 export-system-ids winecellar-bottles)"
 mkunit "$W/b4" /home/arca
 echo 'wine:x:1001:1001::/home/wine:/bin/sh' >> "$W/b4/etc/passwd"
 cp "$HERE/windows_apps/backup.d/winecellar-bottles.item" "$W/b4/opt/arca/backup.d/"
@@ -742,7 +744,7 @@ mkdir -p "$W/b4/home/wine" "$W/b4/home/arca"
 rm -rf "$W/b4so"
 urun "$W/b4" 0 import --system-out "$W/b4so" "$W/b3stick"/ludbox-backup-*.tar.gz winecellar-bottles > /dev/null
 : > "$W/su.log"
-SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/b4" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/b4so/sys-1.tar" > /dev/null 2>&1
+SU_LOG="$W/su.log" ARCA_BACKUP_SU="$W/su" ARCA_ROOT="$W/b4" TMPDIR="$W/tmp" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream winecellar-bottles < "$W/b4so/sys-f1.tar" > /dev/null 2>&1
 check "bottle round trip: the files come back through the wine account" "reg exe" "$(cat "$W/b4/home/wine/bottles/Default/prefix/system.reg" 2> /dev/null) $(cat "$W/b4/home/wine/bottles/Default/prefix/drive_c/g.exe" 2> /dev/null)"
 # an item with a system part whose paths are all absent hands the helper an empty stream: an empty tar is not an error
 mkunit "$W/e1" /home/arca

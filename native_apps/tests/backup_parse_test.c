@@ -102,6 +102,8 @@ int main(void) {
     CHECK(!bk_parse_system("system -x", sid, sizeof sid));
     CHECK(!bk_parse_system("system", sid, sizeof sid));
     CHECK(!bk_parse_system("imported wifi", sid, sizeof sid));
+    CHECK(bk_parse_system_files("system winecellar-bottles files\n") && bk_parse_system("system winecellar-bottles files\n", sid, sizeof sid) && !strcmp(sid, "winecellar-bottles"));
+    CHECK(!bk_parse_system_files("system wifi\n") && !bk_parse_system_files("system skipped files") && !bk_parse_system_files("imported x files"));
     CHECK(bk_parse_systemtar("systemtar /home/u/tmp/x/sys-1.tar wifi ssh-keys\n", sfile, sizeof sfile, sids) == 2);
     CHECK(!strcmp(sfile, "/home/u/tmp/x/sys-1.tar") && !strcmp(sids[0], "wifi") && !strcmp(sids[1], "ssh-keys"));
     CHECK(bk_parse_systemtar("systemtar /t/sys-2.tar a b c d e f g h i", sfile, sizeof sfile, sids) == 9);

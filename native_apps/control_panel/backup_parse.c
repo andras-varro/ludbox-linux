@@ -178,6 +178,13 @@ bool bk_parse_system(const char *line, char *id, size_t n) {
     return true;
 }
 
+bool bk_parse_system_files(const char *line) {
+    const char *p;
+    char w[BK_ID_MAX];
+    if (!keyword(line, "system", &p) || !word(&p, w, sizeof w) || strcmp(w, "skipped") == 0) return false;
+    return word(&p, w, sizeof w) && strcmp(w, "files") == 0;
+}
+
 /* Reads up to max further ids from p; returns the count, or -1 when a word is bad or there are more. */
 static int id_words(const char *p, char ids[][BK_ID_MAX], int max) {
     int k = 0;

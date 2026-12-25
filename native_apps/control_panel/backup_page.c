@@ -592,9 +592,13 @@ static void sys_dir_remove(void) {
 
 static char sys_ids[MAX_ITEMS][BK_ID_MAX];
 static int  n_sys_ids;
+static char sysf_ids[MAX_ITEMS][BK_ID_MAX];   /* files=yes items: their part is copied beside the archive */
+static int  n_sysf_ids;
 static void line_system(const char *l) {
     char id[BK_ID_MAX];
-    if (n_sys_ids < MAX_ITEMS && bk_parse_system(l, id, sizeof id)) strcpy(sys_ids[n_sys_ids++], id);
+    if (!bk_parse_system(l, id, sizeof id)) return;
+    if (bk_parse_system_files(l)) { if (n_sysf_ids < MAX_ITEMS) strcpy(sysf_ids[n_sysf_ids++], id); }
+    else if (n_sys_ids < MAX_ITEMS) strcpy(sys_ids[n_sys_ids++], id);
 }
 
 /* Runs `verb <ids>` (backup-system / restore-system) through the helper with in/out the given files. */
@@ -607,21 +611,25 @@ static PrivState helper_chunk(const char *verb, char ids[][BK_ID_MAX], int n, in
     return cp_priv_fds(argv, in_fd, out_fd, root_frame);
 }
 
-/* Fetches the system part of the marked items' ids (n_sys_ids of them) into sys_dir/sys-N.tar.
+/* Fetches the system part of the n ids into sys_dir/<prefix>N.tar ("sys-" for the archive, "sys-f" for files=yes items).
  * true = every chunk came; false = refused or failed (sys_why says why), the folder may hold partial files. */
-static bool sys_fetch(void) {
+static bool sys_fetch_ids(char ids[][BK_ID_MAX], int total, const char *prefix) {
     int chunk = 0;
-    for (int i = 0; i < n_sys_ids; i += BK_SYS_IDS, chunk++) {
-        int n = n_sys_ids - i < BK_SYS_IDS ? n_sys_ids - i : BK_SYS_IDS;
-        char path[sizeof sys_dir + 24];
-        snprintf(path, sizeof path, "%s/sys-%d.tar", sys_dir, chunk);
+    for (int i = 0; i < total; i += BK_SYS_IDS, chunk++) {
+        int n = total - i < BK_SYS_IDS ? total - i : BK_SYS_IDS;
+        char path[sizeof sys_dir + 32];
+        snprintf(path, sizeof path, "%s/%s%d.tar", sys_dir, prefix, chunk);
         int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
         if (fd < 0) { snprintf(sys_why, sizeof sys_why, "NO TEMP SPACE"); return false; }
-        PrivState s = helper_chunk("backup-system", &sys_ids[i], n, -1, fd);
+        PrivState s = helper_chunk("backup-system", &ids[i], n, -1, fd);
         close(fd);
         if (s != PRIV_OK) { sys_why_set(s); return false; }
     }
     return true;
+}
+
+static bool sys_fetch(void) {
+    return sys_fetch_ids(sys_ids, n_sys_ids, "sys-") && sys_fetch_ids(sysf_ids, n_sysf_ids, "sys-f");
 }
 
 static void fail_status(const char *what, const char *why) {
@@ -651,6 +659,7 @@ static void do_export(void) {
      * export still happens without it. */
     bool sys_skipped = false;
     n_sys_ids = 0;
+    n_sysf_ids = 0;
     sys_why[0] = '\0';
     iargv[0] = (char *)ENGINE;
     iargv[1] = (char *)"export-system-ids";
@@ -658,7 +667,7 @@ static void do_export(void) {
     for (int k = 3; argv[k]; k++) iargv[ni++] = argv[k];
     iargv[ni] = NULL;
     if (run_engine(iargv, why, sizeof why) == 0) each_line(out_buf, line_system);
-    if (n_sys_ids > 0) {
+    if (n_sys_ids + n_sysf_ids > 0) {
         if (sys_dir_make() && sys_fetch()) {
             marked_argv(argv, ARGV_MAX, "export", "--system-tars", sys_dir, dir, home_items);
         } else {

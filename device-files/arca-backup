@@ -27,7 +27,7 @@
 #   board <id> skipped: made on <b>, this is <b2>   (import: a board=yes item whose archive is from another board; not restored)
 #   line skipped <path> locked    (a line= item whose shadow line has a locked or empty password: not saved, not written back)
 #   imported <id>
-#   system <id>                   (export-system-ids: one line per item with a system part)
+#   system <id> [files]           (export-system-ids: one line per item with a system part; "files" = a files=yes item, whose part is fetched as sys-f<n>.tar and copied beside the archive)
 #   systemtar <file> <id>...      (import --system-out: a tar for the helper verb restore-system, at most nine ids per tar)
 #   system skipped <id>...        (import without --system-out, as a user: no way to write them)
 #   done reboot=<yes|no>
@@ -553,7 +553,9 @@ cmd_export_system_ids() {
   [ $# -ge 1 ] || die "usage: export-system-ids <id>..."
   for id in "$@"; do
     item_file "$id" > /dev/null || die "unknown item $id"
-    has_system_part "$id" && echo "system $id"
+    if has_system_part "$id"; then
+      if [ "$(getkey "$ITEMDIR/$id.item" files)" = yes ]; then echo "system $id files"; else echo "system $id"; fi
+    fi
   done
   return 0
 }
@@ -624,6 +626,16 @@ cmd_export() {
     for id in $fids; do fpaths="$fpaths $(item_paths "$id")"; done
     # shellcheck disable=SC2086
     sync_files "${ROOT:-/}" "$dir/$fdir" stick $fpaths
+    # The part of those items the caller cannot read (a wine bottle) comes through the helper as sys-f<n>.tar:
+    # copied into the same folder, never nested in the archive. Merging a multi-GB tar needs as much again on
+    # /tmp, a RAM disk, and ran it out ("tar failed", nothing from tar).
+    if [ -n "$systars" ]; then
+      for st in "$systars"/sys-f*.tar; do
+        [ -s "$st" ] || continue
+        sys_tar_check "$st"
+        tar -xf "$st" -C "$dir/$fdir" 2> "$TMP/tarerr" || die "$(err_reason stick "tar failed" "$TMP/tarerr")"
+      done
+    fi
   fi
   out="$dir/ludbox-backup-$host-$nstamp.tar.gz"
   n=1
@@ -645,6 +657,7 @@ cmd_export() {
       # An item whose system paths are all absent gives the helper nothing to send: an empty file is no tar
       # to BusyBox, and there is nothing in it to merge.
       [ -s "$st" ] || continue
+      case "${st##*/}" in sys-f*) continue ;; esac   # a files=yes item's part: copied above
       sys_tar_check "$st"
       tar -xf "$st" -C "$sysx" 2> "$TMP/tarerr" || die "$(err_reason unit "tar failed" "$TMP/tarerr")"
     done
