@@ -247,6 +247,25 @@ int main(void) {
         close(in_fd); close(out_fd); unlink(inp); unlink(outp);
     }
     }
+    /* H  with the session cache on, priv_call_fds_pw() with no known password asks once for two calls in a row (a
+     * system export fetches the archive part and the files part as two helper calls). */
+    {
+        char inp[] = "/tmp/priv_ui_in3_XXXXXX", outp[] = "/tmp/priv_ui_out3_XXXXXX";
+        int in_fd = mkstemp(inp), out_fd = mkstemp(outp);
+        CHECK(write(in_fd, "DATA", 4) == 4);
+        lseek(in_fd, 0, SEEK_SET);
+        const char *const v_fd[] = { "fdecho", NULL };
+        priv_ui_session_cache(0);
+        priv_ui_session_cache(1);
+        kb_reset("pw", "pw", NULL);
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "") == PRIV_OK && prompts == 1);
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "") == PRIV_OK && prompts == 1);
+        priv_ui_session_cache(0);
+        kb_reset("pw", "pw", NULL);
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "") == PRIV_OK && prompts == 1);
+        CHECK(priv_call_fds_pw(NULL, NULL, NULL, v_fd, in_fd, out_fd, "") == PRIV_OK && prompts == 2);
+        close(in_fd); close(out_fd); unlink(inp); unlink(outp);
+    }
     /* E  more argv words than the helper line holds is refused, not cut; */
     {
         const char *const many[] = { "open", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", NULL };

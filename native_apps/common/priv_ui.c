@@ -142,11 +142,17 @@ void priv_ui_register_config(Framebuffer *fb, TouchInput *touch, GamepadManager 
 /* One try of priv_call_fds: the helper reads in_fd and writes out_fd from their current offsets. */
 PrivState priv_call_fds_pw(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],
                            int in_fd, int out_fd, const char *known_pw) {
+    /* No password from the caller: use the session cache (a password the helper took earlier in this visit), so a
+     * system export that runs several helper calls asks once, and the first typed password is cached for the next. */
+    if (!(known_pw && *known_pw) && cache_on && cache_frame[0]) known_pw = cache_frame;
     PrivState s = priv_state(priv_run_fds(argv, in_fd, out_fd, known_pw && *known_pw ? known_pw : NULL),
                              priv_client_last_error());
-    if (s != PRIV_AUTH) return s;
+    if (known_pw == cache_frame) {
+        if (s != PRIV_AUTH && s != PRIV_BAD_PASSWORD) return s;
+        priv_ui_forget();   /* stale: wiped, then ask */
+    } else if (s != PRIV_AUTH) return s;
     FdCtx k = { argv, in_fd, out_fd };
-    return ask_loop(fb, touch, gm, try_fds, &k, 0);
+    return ask_loop(fb, touch, gm, try_fds, &k, 1);
 }
 
 PrivState priv_call_fds(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const char *const argv[],

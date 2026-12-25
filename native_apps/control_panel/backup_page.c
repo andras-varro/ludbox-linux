@@ -29,6 +29,7 @@
  * out of the list and counted in a note.  The line parsing is backup_parse.c
  * (host test tests/backup_parse_test.c).
  */
+#define _LARGEFILE64_SOURCE   /* O_LARGEFILE, see sys_fetch_ids */
 #include "cp_page.h"
 #include "cp_ui.h"
 #include "cp_exec.h"
@@ -619,7 +620,9 @@ static bool sys_fetch_ids(char ids[][BK_ID_MAX], int total, const char *prefix) 
         int n = total - i < BK_SYS_IDS ? total - i : BK_SYS_IDS;
         char path[sizeof sys_dir + 32];
         snprintf(path, sizeof path, "%s/%s%d.tar", sys_dir, prefix, chunk);
-        int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+        /* O_LARGEFILE: this is a 32-bit build without _FILE_OFFSET_BITS, and the helper inherits this open file
+         * description: without the flag its write fails with EFBIG at 2 GiB (a Wine bottles stream is ~3 GB). */
+        int fd = open(path, O_RDWR | O_CREAT | O_TRUNC | O_LARGEFILE, 0600);
         if (fd < 0) { snprintf(sys_why, sizeof sys_why, "NO TEMP SPACE"); return false; }
         PrivState s = helper_chunk("backup-system", &ids[i], n, -1, fd);
         close(fd);
