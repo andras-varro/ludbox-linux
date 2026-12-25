@@ -12,7 +12,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define UNZIP_DIR "/tmp/retro-unzip"
+/* One folder per user: a folder another account left behind (a root test run) cannot be emptied by the app user. */
+static char unzip_dir[64];
 
 static int eq_ci(const char *a, const char *b, size_t n)
 {
@@ -100,12 +101,13 @@ static void scan(const char *dir, const char *rel, const char *exts, int depth,
 int retro_unzip(const char *zip, const char *exts, char *out, size_t outsz)
 {
     if (!zip || !exts || !out || outsz == 0) return -1;
-    if (mkdir(UNZIP_DIR, 0755) != 0 && errno != EEXIST) {
-        fprintf(stderr, "retro: cannot create %s: %s\n", UNZIP_DIR, strerror(errno));
+    snprintf(unzip_dir, sizeof unzip_dir, "/tmp/retro-unzip-%lu", (unsigned long)getuid());
+    if (mkdir(unzip_dir, 0755) != 0 && errno != EEXIST) {
+        fprintf(stderr, "retro: cannot create %s: %s\n", unzip_dir, strerror(errno));
         return -1;
     }
-    if (wipe(UNZIP_DIR, 4) != 0) {
-        fprintf(stderr, "retro: cannot empty %s\n", UNZIP_DIR);
+    if (wipe(unzip_dir, 4) != 0) {
+        fprintf(stderr, "retro: cannot empty %s\n", unzip_dir);
         return -1;
     }
 
@@ -115,7 +117,7 @@ int retro_unzip(const char *zip, const char *exts, char *out, size_t outsz)
         return -1;
     }
     if (pid == 0) {
-        execlp("unzip", "unzip", "-o", "-q", zip, "-d", UNZIP_DIR, (char *)NULL);
+        execlp("unzip", "unzip", "-o", "-q", zip, "-d", unzip_dir, (char *)NULL);
         _exit(127);
     }
     int status = 0;
@@ -133,12 +135,12 @@ int retro_unzip(const char *zip, const char *exts, char *out, size_t outsz)
     char best[PATH_MAX];
     int found = 0;
     best[0] = 0;
-    scan(UNZIP_DIR, "", exts, 1, best, sizeof best, &found);
+    scan(unzip_dir, "", exts, 1, best, sizeof best, &found);
     if (!found) {
         fprintf(stderr, "retro: no file with a core extension (%s) in %s\n", exts, zip);
         return -1;
     }
-    if (snprintf(out, outsz, "%s/%s", UNZIP_DIR, best) >= (int)outsz) {
+    if (snprintf(out, outsz, "%s/%s", unzip_dir, best) >= (int)outsz) {
         fprintf(stderr, "retro: extracted path too long\n");
         return -1;
     }

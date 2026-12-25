@@ -4,11 +4,14 @@
  *       tests/retro_unzip_test.c retro/retro_unzip.c && ./build/retro_unzip_test
  *
  *   A  retro_ext_in_list: the name's extension against the core's '|' list; zip never counts
+ *   B  retro_unzip extracts into a folder named for the calling uid
  */
 #include "retro.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 static int checks;
@@ -41,6 +44,25 @@ int main(void)
     check(retro_ext_in_list("dir/b.nes", "nes|fds") == 1, "A14 extension after a directory");
     check(retro_ext_in_list(NULL, "nes|fds") == 0 && retro_ext_in_list("x.nes", NULL) == 0,
           "A15 NULL arguments");
+
+    /* B: the extraction folder belongs to the calling user. A folder left behind by another account (a root
+     * test run, say) cannot be emptied by the app user, and the zip was then handed to the core unpacked. */
+    {
+        char dir[] = "/tmp/retro_unzip_test_XXXXXX";
+        if (mkdtemp(dir)) {
+            char cmd[600], out[600] = "", ep[64];
+            snprintf(cmd, sizeof cmd, "cd %s && : > g.nes && (zip -q g.zip g.nes || python3 -c \"import zipfile;zipfile.ZipFile('g.zip','w').write('g.nes')\")", dir);
+            if (system(cmd) == 0) {
+                snprintf(cmd, sizeof cmd, "%s/g.zip", dir);
+                int rc = retro_unzip(cmd, "nes|fds", out, sizeof out);
+                snprintf(ep, sizeof ep, "/tmp/retro-unzip-%lu/", (unsigned long)getuid());
+                check(rc == 0, "B1 a zip is unpacked");
+                check(strncmp(out, ep, strlen(ep)) == 0, "B2 the folder is named for the calling uid");
+            } else printf("SKIP B: no zip tool\n");
+            snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+            system(cmd);
+        }
+    }
 
     printf("retro_unzip_test: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

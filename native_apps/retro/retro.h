@@ -55,7 +55,7 @@ const char *video_resolve(const char *name, int omap_present);
 int  retro_ensure_dir(const char *path);
 /* retro_unzip.c: a zip content file unpacked for a core that loads from memory. retro_ext_in_list: 1 when
  * the name's extension is a token of the core's '|' list, case-insensitive, and never "zip". retro_unzip:
- * unpacks `zip` into /tmp/retro-unzip and writes the path of the first matching file to out; -1 on failure. */
+ * unpacks `zip` into /tmp/retro-unzip-<uid> and writes the path of the first matching file to out; -1 on failure. */
 int  retro_ext_in_list(const char *name, const char *exts);
 int  retro_unzip(const char *zip, const char *exts, char *out, size_t outsz);
 int  fb0_open(void);       /* shared: fd of /dev/fb0, 16bpp 2-page mode */
