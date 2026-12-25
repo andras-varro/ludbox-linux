@@ -129,6 +129,12 @@ void pointer_update(Pointer *p, const InputState *in, bool touch_press,
  * new press and starts the run again.  The position is kept. */
 void pointer_drain(Pointer *p);
 
+/* The launcher stays alive while its child runs, and the child moves the
+ * pointer and shares the position (pointer_pos_save).  Call after the run:
+ * adopt that position, so the arrow does not jump to where the launcher left
+ * it.  False (position kept) when there is no usable file. */
+bool pointer_resync(Pointer *p);
+
 /* The right stick is deflected past its dead zone as of the last pointer_update():
  * the caller keeps its loop at the active rate while this holds. */
 bool pointer_stick_active(const Pointer *p);

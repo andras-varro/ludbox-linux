@@ -465,6 +465,17 @@ int main(void) {
         f = fopen(path, "w"); fclose(f);
         pointer_init(&p);
         expect("empty file: centre y", p.m.y, SCREEN_SAFE_TOP + (SCREEN_SAFE_BOTTOM - SCREEN_SAFE_TOP) / 2);
+        /* the launcher outlives its child: after a run it takes up the position the child left. */
+        pointer_pos_save(NULL, 600, 300, safe_b());
+        pointer_init(&p);
+        pointer_pos_save(NULL, 200, 150, safe_b());
+        expect("resync finds the file", pointer_resync(&p), 1);
+        expect("resync x", p.m.x, 200);
+        expect("resync y", p.m.y, 150);
+        expect("resync: not re-saved", p.saved_x, 200);
+        remove(path);
+        expect("resync: no file keeps the position", pointer_resync(&p), 0);
+        expect("resync kept x", p.m.x, 200);
         remove(path);
     }
 

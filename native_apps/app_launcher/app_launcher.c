@@ -913,6 +913,7 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
      * the click that launched the child (pointer.h, pointer_drain). */
     memset(&l->input, 0, sizeof(l->input));
     pointer_drain(&l->pointer);
+    pointer_resync(&l->pointer);   /* the child may have moved it */
 
     /* Record return time — main loop will ignore ALL input for
      * LAUNCH_COOLDOWN_MS after this, as defense-in-depth against

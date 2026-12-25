@@ -288,6 +288,16 @@ void pointer_drain(Pointer *p) {
     p->m.down = false;
 }
 
+bool pointer_resync(Pointer *p) {
+    int x, y;
+    if (!pointer_pos_load(NULL, safe_bounds(), &x, &y)) return false;
+    p->m.x = p->saved_x = p->prev_x = x;
+    p->m.y = p->saved_y = p->prev_y = y;
+    p->moved_ms = 0;
+    p->on_screen = false;      /* the frame the child left has no arrow */
+    return true;
+}
+
 void pointer_invalidate(Pointer *p) {
     p->on_screen = false;
 }
