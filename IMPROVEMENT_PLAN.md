@@ -82,11 +82,6 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). Not yet run: (1) a pad press reaching a restored bottle's game (the title went to demo play, which the attract timer could also cause); (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
 
-### F195. ScummVM: per-profile game shortcuts — implemented, device checks left
-
-The Game tab of Edit Game has a "Show in launcher" checkbox that pins the game as a tile of the current profile (`scummvm-arca/backend-files/arca-pin.cpp`, `native_apps/common/scummvm_pin.h`). Measured on a Pi 400 with real profiles (Grown active, ScummVM built from the current tree): the pin wrote into the profile's own launcher dir (created when missing), the launcher rescanned on return and showed the tile on page 1; the earlier "no effect" report was the pre-fix build, which wrote nowhere when the profile had no launcher dir yet. Measured on an RW20 (no profile registry, a profile picked through the runtime file): the checkbox shows and the tile lands in that profile's launcher with the generic ScummVM icon (Lost Pig has none cached), it starts the game, and another profile shows no tile. **Not measured:** that a game saved from the tile writes to the profile's saves dir (the save dialog was reached, no file written), pinning in a second profile. The operator verified (2026-12-22) that unticking and removing the game in ScummVM remove the shortcut. **Return from a tile (operator-verified on an RW20, 2026-12-23, after a re-pin):** Return to Launcher (Ctrl+F5) in a game started from a tile lands in the Arca launcher. Without the wrapper flag it would land in ScummVM's own launcher, because `gui_return_to_launcher_at_exit` is on (set by `arca.cpp`, so leaving a game from ScummVM's own launcher stays there). The wrapper exports `ARCA_SVM_DIRECT=1`; a hunk of `arca-pin.patch` in `base/main.cpp` makes the first game's end quit ScummVM (`ArcaPin::directLaunchOnce`), so the boot loop shows the launcher. No upstream command-line switch does this (Return to Launcher always pushes the return event). Pins written before this change keep the old wrapper until re-pinned.
-
-
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
 The operator's test: a mid-1990s CD's 16-bit `SETUP.EXE`, run through otvdm (`windows_apps/winevdm-shim.c`), stopped with an error
@@ -127,6 +122,14 @@ The operator believes the Files app needs admin rights, or at least a design pas
 **Still needs a device test:** the wrong-password and `arca`-password paths; both duplicate outcomes (KEEP BOTH, REPLACE OLD); the Esc key during the copy progress (a scripted tap is too short to land there, a touch hold on CANCEL works); ADD placement in Favourites and Recent; the Kid profile; the pad path. Verified on the Pi 3: the browser, folder copy, zip kept and unpacked (0644/0755), empty-library keys, mount-root refusal, suggested mark, cancel removes the partial item, rescan, password asked per session.
 
 **Limitations:** `.rar` and `.7z` cannot be unpacked; the identical-content check covers entries with the same name or title only, not the whole library, and is skipped for archives that are unpacked; the browser does not refresh when a stick is plugged in while it is open; no similarity search beyond the title key.
+
+### F208. Unpack 7z (and rar, xz, bz2) archives in Files UNPACK and Retro ADD — open, operator-approved 2026-12-24
+
+The operator's game sticks hold many games as `.7z` (a whole N64 folder, for one). A core reads only raw ROM extensions (`/opt/arca/retro/systems/n64.sys`: `exts=z64,n64,v64`), and the unpack step (`native_apps/file_manager/fm_unpack.c`, shared by Files and Retro ADD) runs only `unzip`, `tar` and `gunzip | tar`, so a `.7z` can be neither unpacked nor added. **Measured 2026-12-24 on a Pi 400:** no `7z`, `7za`, `7zr` or `bsdtar` on the unit; `unzip` present.
+
+**Proposed approach:** add libarchive's `bsdtar` (BSD-2-Clause; reads 7z, zip, rar, tar.xz, tar.bz2) as a Buildroot package in `rootfs/`, and route every archive kind `fm_unpack` cannot handle through `bsdtar -x`. Alternative: p7zip (LGPL-2.1-or-later, with an unRAR restriction on its RAR code only). Licence work: add the package to the shipped-third-party record in `LICENSE.md` and to the source offer (`rootfs/make-source-offer.sh`). Delivery is a rootfs change, so a unit gets it through `provision.sh` or a new card image.
+
+**Done when** on a Pi 400, Files UNPACK of a `.7z` and Retro ADD of a `.7z` N64 game both work and the game launches.
 
 ### F177. Pi 4/400: GLES cores present on the KMS plane without a read-back — open, operator decision 2026-12-14, future
 

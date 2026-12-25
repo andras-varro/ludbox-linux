@@ -220,6 +220,8 @@ triple-taps swallowed the launcher Quit tap). Emit a synthetic `LBUTTONUP` when 
 
 "Show in <product> launcher" writes and removes the pin files of `../native_apps/common/scummvm_pin.h` in the current profile's launcher directory (glue: `backend-files/arca-pin.cpp`; the files are the only state). Upstream GUI code reaches it through `__has_include`, no define.
 `backend-files/arca-pin.patch` (applied by `restore`, like `mm-engine-data.patch`) carries those edits and the row in `gui/themes/common/*_layout.stx`; `build_scummvm()` rebuilds `scummremastered.zip` from them, so no binary zip is committed.
+**Where the pin lands, measured on a Pi 400 (2026-12-24, second profile) and an RW20.** The pin goes into the profile's own launcher dir and creates it when missing (the pre-fix build wrote nowhere then, which read as "no effect"); the launcher rescans on return and shows the tile. An RW20 has no profile registry: the profile comes from the runtime file, the tile gets the generic icon when none is cached, and another profile shows no tile. Unticking, or removing the game, removes the tile.
+**Return from a tile lands in the Arca launcher** (operator-verified on an RW20). `gui_return_to_launcher_at_exit` is on (set by `arca.cpp`), so without help Return to Launcher (Ctrl+F5) would land in ScummVM's own launcher. The tile's wrapper exports `ARCA_SVM_DIRECT=1`, and a hunk of `arca-pin.patch` in `base/main.cpp` makes the first game's end quit ScummVM (`ArcaPin::directLaunchOnce`); no upstream switch does this. Pins written before that change keep the old wrapper until re-pinned.
 
 ## Rendering
 
