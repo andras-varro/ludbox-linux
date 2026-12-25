@@ -227,6 +227,7 @@ CTEST_ROWS=(
     "mon_ring_test|-I.|sysmon/mon_ring.c"
     "cad_keys_test|-I.|arca_cad/cad_keys.c"
     "cad_pad_test|-I.|arca_cad/cad_pad.c"
+    "cad_chord_test|-I common|"
     "cad_proc_test|-I.|arca_cad/cad_proc.c"
     "mon_stats_test|-I.|sysmon/mon_stats.c sysmon/mon_ring.c"
     "overtemp_test|-I.|sysmon/mon_ring.c"

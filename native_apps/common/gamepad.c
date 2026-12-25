@@ -19,6 +19,7 @@
 #include "input_scan.h"
 #include "input_nodes.h"
 #include "blank_decide.h"
+#include "cad_chord.h"
 #define LOGGER_LIB_CLIENT
 #include "logger.h"
 
@@ -1227,7 +1228,10 @@ static void poll_media(GamepadManager *gm) {
  * keyboard: the typed-key queue and the latch.  In text entry a W/A/S/D/Space
  * press is a character, not a button; its release still goes through, so a key
  * held across the switch does not stay latched. */
+static CadChord g_cad_chord;   /* one keyboard state for every node, like a person's hands */
+
 static void keyboard_key_event(GamepadManager *gm, bool *latched, bool *down_ev, int code, int value) {
+    if (cad_chord_drop(&g_cad_chord, code, value)) return;   /* the Del of Ctrl+Alt+Del is the Ctrl+Alt+Del screen's, not ours */
     note_typed_key(gm, code, value);
     note_media_key(gm, code, value);
     if (!(gm->text_entry && value != 0 && text_shadowed_key(code)))

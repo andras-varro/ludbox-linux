@@ -47,7 +47,8 @@
 extern "C" {
 #include "input_scan.h"
 #include "hardware.h"       // hw_blank_note_activity / hw_blank_keepalive: the shared idle clock
-#include "blank_decide.h"   // blank_abs_is_input: which axis readings count as input
+#include "cad_chord.h"      // cad_chord_drop: the Del of Ctrl+Alt+Del never reaches ScummVM
+#include "blank_decide.h"  // blank_abs_is_input: which axis readings count as input
 
 // The gamepad node is a Bluetooth pad (bt_ping, input_scan.h); set where it is adopted.
 static bool s_padBt = false;
@@ -651,6 +652,10 @@ bool ArcaEventSource::pollKeyboardFd(int slot, Common::Event &event) {
 			break;
 		default: break;
 		}
+
+		// The Del of Ctrl+Alt+Del belongs to the Ctrl+Alt+Del screen (common/cad_chord.h).
+		static CadChord cadChord;
+		if (cad_chord_drop(&cadChord, ev.code, ev.value)) continue;
 
 		KeyMapping km = mapLinuxKey(ev.code, _modifierFlags);
 		if (km.keycode == Common::KEYCODE_INVALID) continue;

@@ -59,6 +59,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "../common/arca_user.h"
+#include "../common/cad_chord.h"
 
 #define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
 #define CD_MP           "/media/cd0"                /* the one mounted CD image */
@@ -1146,6 +1147,7 @@ static int          rk_n;
 static InputSigGate rk_gate;
 static int          rk_q[32];
 static int          rk_qn;
+static CadChord     rk_chord;
 
 static void rk_scan(void) {
     static const int cap[INPUT_KIND_COUNT] = { [INPUT_KIND_KEYBOARD] = 4, [INPUT_KIND_MOUSE] = 4 };
@@ -1167,6 +1169,7 @@ static void rk_poll(uint32_t now) {
         while ((r = read(rk_nodes[i].fd, &ev, sizeof ev)) == (ssize_t)sizeof ev) {
             if (input_syn_drop_skip(&sd, &ev)) continue;
             if (ev.type != EV_KEY) continue;
+            if (cad_chord_drop(&rk_chord, ev.code, ev.value)) continue;   /* Del of Ctrl+Alt+Del: would delete a file */
             if (ev.value == 1 && rk_qn < (int)(sizeof rk_q / sizeof rk_q[0]))
                 rk_q[rk_qn++] = ev.code;
         }
