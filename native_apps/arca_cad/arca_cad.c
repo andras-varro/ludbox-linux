@@ -12,6 +12,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
@@ -183,6 +184,37 @@ static void ungrab_all(Inputs *in)
     if (in->ts_fd >= 0) { ioctl(in->ts_fd, EVIOCGRAB, 0); close(in->ts_fd); in->ts_fd = -1; }
 }
 
+/* Black out the screen: what the next owner of the plane inherits for the moment before it paints. */
+static void blank_screen(FbAttach *a)
+{
+    fb_fill_rect(&a->fb, 0, 0, (int)a->fb.width, (int)a->fb.height, 0);
+    fb_attach_present(a);
+}
+
+/* An Xorg session (modesetting on KMS) keeps its own buffer on the plane and is not told that the Ctrl+Alt+Del screen
+ * took the plane for the fbdev emulation, so after the resume it still shows the emulation.  Switching each output off
+ * and on again at its current mode makes the server commit its buffer (measured on a Pi 400; a VT switch hangs and
+ * DPMS off/on does nothing).  Capped at 15 s; a failure leaves the picture as it is. */
+static void wine_repaint(void)
+{
+    pid_t p = fork();
+    if (p < 0) return;
+    if (p == 0) {
+        setsid();
+        execl(ARCA_WINE_LAB "/run.sh", "run.sh",
+              "export DISPLAY=:0; xrandr | awk '/ connected/{o=$1} /\\*/{print o, $1}' | while read o m; do xrandr --output $o --off; xrandr --output $o --mode $m; done",
+              (char *)NULL);
+        _exit(127);
+    }
+    for (int t = 0; t < 150; t++) {
+        int st;
+        if (waitpid(p, &st, WNOHANG) != 0) return;
+        sleep_ms(100);
+    }
+    kill(-p, SIGKILL);
+    waitpid(p, NULL, 0);
+}
+
 static int gone(const CadProc *procs_now, int n, int pid)
 {
     for (int i = 0; i < n; i++) if (procs_now[i].pid == pid) return procs_now[i].state == 'Z';
@@ -259,14 +291,15 @@ int main(void)
     /* 2. screen */
     fb_load_bezel();
     int have_fb = fb_attach_open(&fba, "/dev/fb0") == 0;
-    int bl_raised = 0;
+    int bl_raised = 0, taken = 0;   /* taken: the fbdev emulation was put on the plane over a KMS app */
     omap_plane_open(&plane, "/dev/fb1");
     if (have_fb) {
         fb_attach_snapshot(&fba);
         fb_attach_unblank(&fba);
         char so[192];
         if (fb_attach_scanout(so, sizeof so) == 0) syslog(LOG_NOTICE, "scanout before: %s", so);
-        if (fb_attach_take_scanout(&fba) > 0 && fb_attach_scanout(so, sizeof so) == 0) syslog(LOG_NOTICE, "scanout after taking it: %s", so);
+        taken = fb_attach_take_scanout(&fba) > 0;
+        if (taken && fb_attach_scanout(so, sizeof so) == 0) syslog(LOG_NOTICE, "scanout after taking it: %s", so);
         if (hw_backlight_present() && hw_get_backlight() == 0) { hw_set_backlight_raw(100); bl_raised = 1; }
         omap_plane_save_hide(&plane);
         char stats[8][96]; int ns;
@@ -346,14 +379,16 @@ int main(void)
             }
             signal_all(targets, nt, SIGKILL);
         }
+        if (have_fb) blank_screen(&fba);   /* no stale blue screen while the next app starts */
         ungrab_all(&in);   /* the fb snapshot is NOT restored (the launcher repaints) and the overlay plane stays hidden */
     } else {
         syslog(LOG_NOTICE, "Esc: resuming %d processes", nf);
-        if (have_fb) fb_attach_restore(&fba);
+        if (have_fb) { if (taken) blank_screen(&fba); else fb_attach_restore(&fba); }   /* the snapshot is the emulation's old text, not the app's picture: a KMS app re-puts its own */
         omap_plane_restore(&plane);
         if (bl_raised) hw_set_backlight_raw(0);
         ungrab_all(&in);
         signal_all(frozen, nf, SIGCONT);
+        if (wine && taken) wine_repaint();
         char so[192];   /* the resumed app re-puts its own buffer on SIGCONT (KMS only) */
         if (have_fb && fb_attach_scanout(so, sizeof so) == 0) { sleep_ms(300); fb_attach_scanout(so, sizeof so); syslog(LOG_NOTICE, "scanout after resume: %s", so); }
     }
