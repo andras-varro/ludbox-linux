@@ -123,13 +123,13 @@ The operator believes the Files app needs admin rights, or at least a design pas
 
 **Limitations:** `.rar` and `.7z` cannot be unpacked; the identical-content check covers entries with the same name or title only, not the whole library, and is skipped for archives that are unpacked; the browser does not refresh when a stick is plugged in while it is open; no similarity search beyond the title key.
 
-### F208. Unpack 7z (and rar, xz, bz2) archives in Files UNPACK and Retro ADD — open, operator-approved 2026-12-24
+### F208. Unpack 7z (and rar, xz, bz2) archives in Files UNPACK and Retro ADD — implemented, device checks left
 
 The operator's game sticks hold many games as `.7z` (a whole N64 folder, for one). A core reads only raw ROM extensions (`/opt/arca/retro/systems/n64.sys`: `exts=z64,n64,v64`), and the unpack step (`native_apps/file_manager/fm_unpack.c`, shared by Files and Retro ADD) runs only `unzip`, `tar` and `gunzip | tar`, so a `.7z` can be neither unpacked nor added. **Measured 2026-12-24 on a Pi 400:** no `7z`, `7za`, `7zr` or `bsdtar` on the unit; `unzip` present.
 
 **Proposed approach:** add libarchive's `bsdtar` (BSD-2-Clause; reads 7z, zip, rar, tar.xz, tar.bz2) as a Buildroot package in `rootfs/`, and route every archive kind `fm_unpack` cannot handle through `bsdtar -x`. Alternative: p7zip (LGPL-2.1-or-later, with an unRAR restriction on its RAR code only). Licence work: add the package to the shipped-third-party record in `LICENSE.md` and to the source offer (`rootfs/make-source-offer.sh`). Delivery is a rootfs change, so a unit gets it through `provision.sh` or a new card image.
 
-**Done when** on a Pi 400, Files UNPACK of a `.7z` and Retro ADD of a `.7z` N64 game both work and the game launches.
+**Implemented 2026-12-24:** `fm_archive_kind` sends `.7z`, `.rar`, `.tar.xz`/`.txz` and `.tar.bz2`/`.tbz2` to `bsdtar -x -k -o` (libarchive, xz and bzip2 in `rootfs/configs/arca_defconfig`); measured on a Pi 3 with a test copy of `bsdtar`: the ARM `fm_unpack` unpacked a `.7z` byte for byte, and without `bsdtar` it failed with its error and left no folder. Left: the same from a provisioned or flashed image, and through the UI. **Done when** on a Pi 400, Files UNPACK of a `.7z` and Retro ADD of a `.7z` N64 game both work and the game launches.
 
 ### Potential ideas (not planned)
 
