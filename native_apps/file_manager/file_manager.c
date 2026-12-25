@@ -1122,7 +1122,7 @@ static void do_unpack(void) {
     Pane *p = AP();
     if (p->mode != PM_DIR) { set_status(ST_WARN, "OPEN A FOLDER FIRST"); return; }
     FmEntry *e = entry_at(p, p->lv.cursor);
-    if (!e || e->type != FM_T_FILE || fm_archive_kind(e->name) == FM_ARC_NONE) { set_status(ST_WARN, "SELECT A .ZIP, .TAR, .TGZ OR .GZ FILE"); return; }
+    if (!e || e->type != FM_T_FILE || fm_archive_kind(e->name) == FM_ARC_NONE) { set_status(ST_WARN, "SELECT AN ARCHIVE: .ZIP .TAR .TGZ .GZ .7Z .RAR .XZ .BZ2"); return; }
     if (expert && fm_path_pseudo(p->path)) { set_status(ST_WARN, "SYSTEM FOLDER"); return; }
     char src[FM_PATH_MAX], dest[FM_PATH_MAX];
     memset(&up, 0, sizeof up);

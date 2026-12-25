@@ -265,8 +265,9 @@ bool fm_count_files(const char *src_dir, const char *const *names, int n, int *f
 
 /* ── Unpacking an archive into a new folder ──────────────────────────────── */
 
-typedef enum { FM_ARC_NONE, FM_ARC_ZIP, FM_ARC_TAR, FM_ARC_TGZ, FM_ARC_GZ } FmArcKind;
-/* By name, case-insensitive: .zip, .tar, .tar.gz / .tgz, and any other .gz (one file). */
+typedef enum { FM_ARC_NONE, FM_ARC_ZIP, FM_ARC_TAR, FM_ARC_TGZ, FM_ARC_GZ, FM_ARC_BSD } FmArcKind;
+/* By name, case-insensitive: .zip, .tar, .tar.gz / .tgz, any other .gz (one file), and what only bsdtar reads (FM_ARC_BSD):
+ * .7z, .rar, .tar.xz / .txz, .tar.bz2 / .tbz2 / .tbz. */
 FmArcKind fm_archive_kind(const char *name);
 /* The new folder's name for `archive` inside `dir`: the name without its archive suffix, else
  * "<base>-2", "-3", ... until nothing of that name exists.  False when none is free or it will not fit. */
@@ -275,7 +276,7 @@ bool fm_archive_dest_name(const char *dir, const char *archive, char *out, size_
 void fm_archive_gz_out(const char *archive, char *out, size_t outn);
 /* A member path that stays inside the folder: not empty, not absolute, no ".." component. */
 bool fm_archive_member_safe(const char *path);
-/* Check a whole listing -- `tar -tv` output for TAR/TGZ, `unzip -l` output for ZIP -- line by line:
+/* Check a whole listing -- `tar -tv` output for TAR/TGZ, `bsdtar -tv` output for BSD, `unzip -l` output for ZIP -- line by line:
  * every member name, every link target, and no device or fifo member.  True when all are safe;
  * else false with the offending text in bad. */
 bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn);

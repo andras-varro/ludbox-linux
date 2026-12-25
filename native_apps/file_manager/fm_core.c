@@ -828,13 +828,15 @@ FmArcKind fm_archive_kind(const char *name) {
     if (ends_ci(name, ".zip")) return FM_ARC_ZIP;
     if (ends_ci(name, ".tar")) return FM_ARC_TAR;
     if (ends_ci(name, ".tar.gz") || ends_ci(name, ".tgz")) return FM_ARC_TGZ;
+    if (ends_ci(name, ".7z") || ends_ci(name, ".rar") || ends_ci(name, ".tar.xz") || ends_ci(name, ".txz") ||
+        ends_ci(name, ".tar.bz2") || ends_ci(name, ".tbz2") || ends_ci(name, ".tbz")) return FM_ARC_BSD;
     if (ends_ci(name, ".gz")) return FM_ARC_GZ;
     return FM_ARC_NONE;
 }
 
 static size_t arc_base_len(const char *name) {
     size_t l = strlen(name);
-    static const char *const suf[] = { ".tar.gz", ".tgz", ".zip", ".tar", ".gz" };
+    static const char *const suf[] = { ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tbz", ".7z", ".rar", ".zip", ".tar", ".gz" };
     for (size_t i = 0; i < sizeof suf / sizeof *suf; i++) {
         size_t s = strlen(suf[i]);
         if (l >= s && !strcasecmp(name + l - s, suf[i])) return l - s;
@@ -940,10 +942,11 @@ bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t
                     if (*q && !arc_pieces_safe(q, strlen(q), bad, badn)) return false;
                 }
             } else {
-                /* "perms owner/group size date time name [-> target]" */
+                /* GNU tar: "perms owner/group size date time name [-> target]" */
                 if (strchr("cbp", line[0])) { arc_bad(bad, badn, line, len); return false; }
                 const char *q = line;
-                for (int i = 0; i < 5; i++) q = arc_tok(q);
+                /* bsdtar: "perms links owner group size month day time-or-year name", so eight tokens come first */
+                for (int i = 0; i < (kind == FM_ARC_BSD ? 8 : 5); i++) q = arc_tok(q);
                 if (*q != ' ') { arc_bad(bad, badn, line, len); return false; }     /* not a listing line */
                 q++;
                 if (!arc_pieces_safe(q, strlen(q), bad, badn)) return false;

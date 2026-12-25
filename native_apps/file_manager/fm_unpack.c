@@ -70,6 +70,8 @@ static int extract_start(FmUnpack *u) {
             if (u->kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-q", "-n", u->src, "-d", u->dest, (char *)NULL);
             else if (u->kind == FM_ARC_TGZ)   /* our BusyBox tar has no -z: a pipe, whose status is tar's */
                 execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -x -o -f - -C \"$2\"", "sh", u->src, u->dest, (char *)NULL);
+            else if (u->kind == FM_ARC_BSD)   /* -k: keep what exists (unzip -n); -o: not the archive's owner */
+                execlp("bsdtar", "bsdtar", "-x", "-k", "-o", "-f", u->src, "-C", u->dest, (char *)NULL);
             else execlp("tar", "tar", "-x", "-o", "-f", u->src, "-C", u->dest, (char *)NULL);
         }
         _exit(127);
@@ -109,6 +111,7 @@ int fmu_start(FmUnpack *u, const char *src, const char *arc_name, const char *de
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); }
         if (u->kind == FM_ARC_ZIP) execlp("unzip", "unzip", "-l", u->src, (char *)NULL);
         else if (u->kind == FM_ARC_TGZ) execlp("sh", "sh", "-c", "gunzip -c \"$1\" | tar -tvf -", "sh", u->src, (char *)NULL);
+        else if (u->kind == FM_ARC_BSD) execlp("bsdtar", "bsdtar", "-t", "-v", "-f", u->src, (char *)NULL);
         else execlp("tar", "tar", "-tvf", u->src, (char *)NULL);
         _exit(127);
     }
@@ -150,6 +153,8 @@ FmuState fmu_step(FmUnpack *u, uint32_t now_ms) {
         pid_t w;
         do w = waitpid(u->pid, &st, 0); while (w < 0 && errno == EINTR);   /* EOF: the child is closing */
         u->pid = -1;
+        if (w >= 0 && u->kind == FM_ARC_BSD && WIFEXITED(st) && WEXITSTATUS(st) == 127)   /* execlp failed: no such program */
+            return fail(u, "BSDTAR IS MISSING ON THIS UNIT,\nSO THIS TYPE OF ARCHIVE CANNOT BE UNPACKED");
         if (w < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0)
             return fail(u, "THE FILE IS NOT A VALID ARCHIVE,\nOR TAR / UNZIP IS MISSING");
         if (u->out) u->out[u->len] = '\0';

@@ -899,6 +899,23 @@ static void group_s(void) {
     CHECK(fm_archive_list_safe(FM_ARC_ZIP, zip_ok, bad, sizeof bad), "S zip listing of safe members passes (%s)", bad);
     CHECK(!fm_archive_list_safe(FM_ARC_ZIP, "        3  12-24-2026 13:33   ../evil\n", bad, sizeof bad) && !strcmp(bad, "../evil"), "S zip dotdot");
     CHECK(!fm_archive_list_safe(FM_ARC_ZIP, "        3  12-24-2026 13:33   /abs/evil\n", bad, sizeof bad), "S zip absolute");
+    /* bsdtar: .7z .rar .tar.xz .tar.bz2 */
+    CHECK(fm_archive_kind("a.7z") == FM_ARC_BSD && fm_archive_kind("A.RAR") == FM_ARC_BSD && fm_archive_kind("a.tar.xz") == FM_ARC_BSD &&
+          fm_archive_kind("a.txz") == FM_ARC_BSD && fm_archive_kind("a.tar.bz2") == FM_ARC_BSD && fm_archive_kind("a.tbz2") == FM_ARC_BSD, "S bsd kinds");
+    CHECK(fm_archive_kind("a.xz") == FM_ARC_NONE && fm_archive_kind("a.bz2") == FM_ARC_NONE && fm_archive_kind("7z") == FM_ARC_NONE, "S bare .xz/.bz2 is no archive");
+    {
+        char o[FM_NAME_MAX];
+        CHECK(fm_archive_dest_name("/tmp", "Game Set.7z", o, sizeof o) && !strcmp(o, "Game Set"), "S dest strips .7z, got %s", o);
+        CHECK(fm_archive_dest_name("/tmp", "g.tar.xz", o, sizeof o) && !strcmp(o, "g"), "S dest strips .tar.xz, got %s", o);
+        const char *bsd_ok = "drwxr-xr-x  0 0      0           0 Dec 24 22:41 src/\n-rwxr-xr-x  0 root   root       4 Dec 24 22:41 src/my game.z64\n"
+                             "lrwxrwxrwx  0 0      0           0 Jan  3  2020 src/l -> a.z64\n";
+        CHECK(fm_archive_list_safe(FM_ARC_BSD, bsd_ok, bad, sizeof bad), "S bsd listing of safe members passes (%s)", bad);
+        CHECK(!fm_archive_list_safe(FM_ARC_BSD, "-rwxr-xr-x  0 0      0           4 Dec 24 22:41 ../evil\n", bad, sizeof bad) && !strcmp(bad, "../evil"), "S bsd dotdot");
+        CHECK(!fm_archive_list_safe(FM_ARC_BSD, "-rwxr-xr-x  0 0      0           4 Dec 24 22:41 /abs\n", bad, sizeof bad), "S bsd absolute");
+        CHECK(!fm_archive_list_safe(FM_ARC_BSD, "lrwxrwxrwx  0 0      0           0 Dec 24 22:41 a -> ../../x\n", bad, sizeof bad), "S bsd link out");
+        CHECK(!fm_archive_list_safe(FM_ARC_BSD, "crw-r--r--  0 0      0           0 Dec 24 22:41 dev\n", bad, sizeof bad), "S bsd device");
+        CHECK(!fm_archive_list_safe(FM_ARC_BSD, "garbage\n", bad, sizeof bad), "S bsd non-listing line");
+    }
 }
 
 int main(void) {

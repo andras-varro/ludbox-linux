@@ -3,9 +3,11 @@
  *   cd native_apps && gcc -Wall -Wextra -I. -o build/fm_unpack_test tests/fm_unpack_test.c \
  *       file_manager/fm_core.c file_manager/fm_unpack.c && ./build/fm_unpack_test
  *
- * Real child processes (tar, gzip, gunzip) in a mkdtemp folder:
+ * Real child processes (tar, gzip, gunzip, bsdtar when present) in a mkdtemp folder:
  *   1 tar unpacks, content equal      2 tgz unpacks      3 unsafe member refused, dest absent
- *   4 garbage .tar fails, dest absent 5 cancel removes dest, no child left   6 .gz gives one file */
+ *   4 garbage .tar fails, dest absent 5 cancel removes dest, no child left   6 .gz gives one file
+ *   7 .7z, .tar.xz and .tar.bz2 unpack through bsdtar, an existing file is kept   8 unsafe member in a bsdtar archive refused
+ *   9 bsdtar missing: the error names it, dest absent */
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -100,6 +102,59 @@ int main(void) {
     snprintf(p, sizeof p, "%s/g/g.txt", root);
     CHECK(exists(p), "gz file");
 
+
+    /* 7: what only bsdtar reads.  Needs bsdtar, and 7za (or 7z) to make the .7z fixture. */
+    if (!have("bsdtar") || !have("xz") || !have("bzip2")) printf("SKIP cases 7-8: bsdtar, xz or bzip2 missing\n");
+    else {
+        const char *sz = have("7za") ? "7za" : have("7z") ? "7z" : NULL;
+        snprintf(c, sizeof c, "cd %s && mkdir -p s7/sub && echo seven >s7/a.txt && echo deep >s7/sub/b.txt && "
+                 "tar -cf t7.tar -C s7 . && xz -c t7.tar >t7.tar.xz && bzip2 -c t7.tar >t7.tar.bz2 && "
+                 "tar -cf dup.tar -C s7 a.txt && echo later >s7/a.txt && tar -rf dup.tar -C s7 a.txt && xz -c dup.tar >dup.tar.xz", root);
+        CHECK(system(c) == 0, "fixture");
+        if (sz) {
+            snprintf(c, sizeof c, "cd %s && %s a -bd t7.7z s7 >/dev/null", root, sz);
+            CHECK(system(c) == 0, "7z fixture");
+            CHECK(run(&u, "t7.7z", "t7z") == FMU_DONE, "7z done: %s", u.err);
+            CHECK(fmu_kind(&u) == FM_ARC_BSD, "kind bsd");
+            snprintf(p, sizeof p, "%s/t7z/s7/sub/b.txt", root);
+            CHECK(exists(p), "7z member");
+        } else printf("SKIP the .7z case: no 7za or 7z to make a fixture\n");
+        CHECK(run(&u, "t7.tar.xz", "t7x") == FMU_DONE, "tar.xz done: %s", u.err);
+        snprintf(p, sizeof p, "%s/t7x/sub/b.txt", root);
+        CHECK(exists(p), "tar.xz member");
+        CHECK(run(&u, "t7.tar.bz2", "t7b") == FMU_DONE, "tar.bz2 done: %s", u.err);
+        snprintf(p, sizeof p, "%s/t7b/a.txt", root);
+        CHECK(exists(p), "tar.bz2 member");
+        /* a name twice in one archive: the first stays (the no-overwrite rule, as unzip -n) */
+        CHECK(run(&u, "dup.tar.xz", "dup") == FMU_DONE, "dup done: %s", u.err);
+        snprintf(p, sizeof p, "%s/dup/a.txt", root);
+        f = fopen(p, "r"); b[0] = 0;
+        if (f) { if (!fgets(b, sizeof b, f)) b[0] = 0; fclose(f); }
+        CHECK(strcmp(b, "seven\n") == 0, "first member kept, got '%s'", b);
+        /* 8: a .. member */
+        snprintf(c, sizeof c, "cd %s && echo x >evil.txt && tar -cf e8.tar -P --transform='s,^evil.txt,../evil.txt,' evil.txt 2>/dev/null && xz -c e8.tar >e8.tar.xz", root);
+        if (system(c) != 0) printf("SKIP case 8: tar cannot make a .. member\n");
+        else {
+            CHECK(run(&u, "e8.tar.xz", "e8") == FMU_FAIL, "unsafe bsdtar member must fail");
+            CHECK(strstr(u.err, "UNSAFE ARCHIVE") != NULL, "err '%s'", u.err);
+            snprintf(p, sizeof p, "%s/e8", root);
+            CHECK(!exists(p), "dest absent");
+        }
+    }
+
+    /* 9: no bsdtar on the unit: the sentence says so, and nothing is left behind */
+    snprintf(c, sizeof c, "cd %s && echo notreal >m9.7z", root);
+    CHECK(system(c) == 0, "fixture");
+    {
+        char *old = getenv("PATH") ? strdup(getenv("PATH")) : NULL;
+        setenv("PATH", "/nonexistent", 1);
+        FmuState s9 = run(&u, "m9.7z", "m9");
+        if (old) { setenv("PATH", old, 1); free(old); }
+        CHECK(s9 == FMU_FAIL, "missing bsdtar fails");
+        CHECK(strstr(u.err, "BSDTAR IS MISSING") != NULL, "err '%s'", u.err);
+        snprintf(p, sizeof p, "%s/m9", root);
+        CHECK(!exists(p), "dest absent");
+    }
     snprintf(c, sizeof c, "rm -rf %s", root); if (system(c)) {}
     printf("fm_unpack_test: %d checks, %d failed\n", runs, fails);
     return fails ? 1 : 0;
