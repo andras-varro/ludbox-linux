@@ -753,7 +753,7 @@ static void do_import(void) {
         if (stop) { sys_skipped_n += tars[t].n; continue; }
         int fd = -1;
         if (dl && !strncmp(tars[t].file, sys_dir, dl) && tars[t].file[dl] == '/')
-            fd = open(tars[t].file, O_RDONLY);
+            fd = open(tars[t].file, O_RDONLY | O_LARGEFILE);   /* the helper reads past 2 GiB (a bottle tar) */
         if (fd < 0) { snprintf(sys_why, sizeof sys_why, "NO TEMP FILE"); sys_skipped_n += tars[t].n; continue; }
         PrivState s = helper_chunk("restore-system", tars[t].ids, tars[t].n, fd, -1);
         close(fd);
