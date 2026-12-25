@@ -62,6 +62,10 @@ See `SYSTEM_ANALYSIS.md#53-app-launcher-and-manifests`.
 
 **This directory holds no user name, uid or home.** `arca-user.sh` is the one shell home of the default user's and the Wine account's names (it derives homes and the media group from `/etc/passwd`); the accounts themselves come from `rootfs/board/arca/users.table`. A script here sources `arca-user.sh` and never types `arca`, `1000` or `/home/arca`. `sysctl.conf` sets `fs.protected_hardlinks`, `protected_symlinks`, `protected_fifos` and `protected_regular=2`, because root helpers work beside homes that the `wine` account can write (a planted link must not redirect root). The model: `native_apps/CLAUDE.md` → *Who runs what, and `arca_priv`*. Not measured on a unit `[unverified]`.
 
+## `arca-backup import` — a whole system stream
+
+**An import run as the Control Panel's account hands a `files=` item inside another account's home to the privilege helper as a system tar (verb `restore-system`), and the helper writes each file as the owning account through `su`; nothing is buffered in /tmp or in memory.** The engine stages the stream in a root-only (0700) directory on the **destination's** filesystem (`stage_dest`, `device-files/arca-backup`), and the helper cuts the stream at the destination's free space (`stream_limit`, `native_apps/arca_priv/arca_priv.c`), failing the verb (exit 3) past it; a fixed cap refused a bottle's tar of about 900 MB. `home_owner` picks the longest matching home, so a file under a `wine` home is owned by `wine`, not `nobody` (`tests/arca_backup_test.sh`). The page shows a skipped system part in red. Measured on a Pi 400, 2026-12-25 (operator): a bottle restored under a new name starts and runs a program.
+
 ## Redeploying anything here
 
 Changing a file in this directory does **not** go out with a component deploy. Only

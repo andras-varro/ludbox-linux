@@ -78,9 +78,9 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
 
-### F175. Wine Cellar: two things still unexercised — open, 2026-12-09
+### F175. Wine Cellar: an install from a FAT or exFAT stick is still unexercised — open, 2026-12-09
 
-The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). Not yet run: (1) a pad press reaching a restored bottle's game (the title went to demo play, which the attract timer could also cause); (2) an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** both are run on a unit and the result is recorded in the commit message.
+The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). A pad press reaching a restored bottle's game was verified by the operator on 2026-12-25. Not yet run: an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** it is run on a unit and the result is recorded in the commit message.
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
@@ -98,11 +98,6 @@ The operator saw the same game, Civilization II, freeze more than once: the pict
 
 **Done when** the lock the thread waits on is named and the freeze is fixed, or the cause is shown to lie elsewhere.
 
-### B119. Backup import: restoring "winecellar-bottles" through the Backup page, last step unverified — open, measured 2026-12-22
-
-`arca-backup import` as the Control Panel's account hands a files= item inside another account's home to the privilege helper as a system tar (`sys-f<n>.tar`, verb `restore-system`), and `restore-system-stream` writes each file as the owning account through `su`. Measured on a Pi 400: the stream restore, run as root with a scrubbed environment (the way the helper execs it), restores a bottle owned by the `wine` account; the cause of the earlier failure was `home_owner` returning `nobody` (home `/home`, listed before `wine`), now the longest matching home wins (`tests/arca_backup_test.sh`). **Measured on the Pi 400 (2026-12-23):** the page's admin-password prompt works, but the import failed: the helper refused any stream over a fixed 64 MB (the bottle's system tar is about 900 MB), and the engine buffered the stream in /tmp. Now the engine stages beside the destination home (`stage_dest`, `device-files/arca-backup`) and the helper bounds the stream by the destination's free space (`stream_limit`, `native_apps/arca_priv/arca_priv.c`); the page shows a skipped system part in red. Host-tested only; **unverified on a unit:** the import of the real bottle and its game start. One wrong password raised the lockout counter by 3 (cause not found).
-**Done when** an import from the Backup page on a unit restores a bottle owned by `wine` and its game starts.
-
 ### B120. Wine Cellar import: two bottles with the same name look identical in the list — open, measured 2026-12-22
 
 IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `native_apps/control_panel/winlab_parse.c`; measured on a Pi 400). A stick holding a bare `Default` folder and an export of a `Default` bottle lists two rows both reading "Default", with nothing telling them apart. **Implemented, host-tested:** an export bottle's label is now `<name> (<export folder>)`, e.g. `Default (ludbox-files-<host>)`, built in `wl_scan_imports`; the label buffer is 33 bytes, so a long name cuts the suffix. **Done when** the operator sees the two rows on a Pi 400 IMPORT list with the stick holding both, and each reads where it comes from.
@@ -111,9 +106,21 @@ IMPORT now also finds a bottle inside a backup export (`wl_scan_imports`, `nativ
 
 On a Pi 3, freshly flashed, left idle a while after boot: black screen with HDMI and backlight still on (looks blanked) instead of the first-start password screen; mouse and keyboard do not wake it. No SSH was open on the fresh card, so no device state was captured. The Pi 4 and 400 have not been seen to do this. At first start the launcher runs `control_panel --first-boot` (`first_boot_check`, `native_apps/app_launcher/app_launcher.c`, around line 1548). Candidate causes from code, most likely first, none measured: (1) the idle blank issues `FBIOBLANK` `FB_BLANK_POWERDOWN` (`native_apps/common/hardware.c`, around line 481) and, on the firmware framebuffer with `hdmi_blanking=1` (`rootfs/board/rpi4/boot/config.txt`, line 30), HDMI does not come back on unblank; (2) the first-start screen opened no mouse or keyboard, so nothing wakes it; (3) the screen went dark before the idle timeout (a crash: check `respawn.log` and `app_stdout.log`). **Next:** reproduce with SSH open; while dark read `/sys/class/graphics/fb0/blank` and `vcgencmd display_power` and the processes; A/B by removing `hdmi_blanking=1`. **Done when** the cause is named and a Pi 3 idle at first start keeps or regains its screen.
 
+### B130. Launcher: the mouse pointer jumps after a child app returns — fix pushed, device check left (operator report 2026-12-25, Pi 400)
+
+After Files or the Control Panel exits, the launcher's pointer jumped to another place. **Fix pushed, host-tested, not device-verified:** `pointer_resync` after the child returns, `pointer_flush` before the fork, and an `atexit` save (`native_apps/common/pointer.c`). **Done when** on a Pi 400 with a mouse the operator moves the pointer in Files or the Control Panel, exits, and the pointer stays where it was.
+
+### B131. Privilege prompt: one wrong password raised the lockout counter by 3 — open, measured 2026-12-23 (Pi 400)
+
+On the Backup page's admin-password prompt, one wrong password advanced the lockout counter by 3 instead of 1; the cause was not found. Look at the callers of the helper's password check (`native_apps/arca_priv/arca_priv.c`, `native_apps/common/priv_ui.h`) for a retry or a second check per entry. **Done when** one wrong password counts once, shown by reading the counter before and after.
+
 ### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
 
 The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
+
+### B129. Retro: an N64 game failed to start once from the launcher — open, operator report 2026-12-25 (Pi 400)
+
+The operator started an N64 game from the Retro picker and it did not start; the next try started it. **Measured:** 5 of 5 direct starts as the app user succeeded, so it is not the core or the ROM. The picker truncates its log on every run (`run_game`, `native_apps/retro_picker/retro_picker.c`: `last.log` opened with `O_TRUNC` under the data folder), so the failed run's output was lost when the next one began. **Next:** keep the previous run's log (rotate `last.log` to `last.log.1` before the open), then drive launcher starts until one fails and read both logs; read the failure's `last.log` before launching anything else. **Done when** a failed start's log is kept and the cause is named, or 20 launcher-driven starts all succeed.
 
 ### F207. Retro: add games from within Retro — implemented, pending device test (2026-12-24)
 
