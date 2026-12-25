@@ -222,7 +222,29 @@ static PointerBounds safe_bounds(void) {
     return b;
 }
 
+/* The exit hook cannot read the caller's Pointer (it may be a local of main,
+ * gone by the time atexit runs), so pointer_update keeps a copy here. */
+static int  g_unsaved;
+static int  g_last_x, g_last_y;
+
+static void pointer_exit_save(void) {
+    if (g_unsaved) pointer_pos_save(NULL, g_last_x, g_last_y, safe_bounds());
+    g_unsaved = 0;
+}
+
+void pointer_flush(Pointer *p) {
+    if (p->m.x != p->saved_x || p->m.y != p->saved_y) {
+        pointer_pos_save(NULL, p->m.x, p->m.y, safe_bounds());
+        p->saved_x = p->m.x;
+        p->saved_y = p->m.y;
+        p->moved_ms = 0;
+    }
+    g_unsaved = 0;
+}
+
 void pointer_init(Pointer *p) {
+    static int hooked;
+    if (!hooked) { hooked = 1; atexit(pointer_exit_save); }
     memset(p, 0, sizeof(*p));
     pointer_model_init(&p->m, safe_bounds());
     int lx, ly;
@@ -278,6 +300,9 @@ void pointer_update(Pointer *p, const InputState *in, bool touch_press,
             p->moved_ms = 0;
         }
     }
+    g_unsaved = p->m.x != p->saved_x || p->m.y != p->saved_y;
+    g_last_x  = p->m.x;
+    g_last_y  = p->m.y;
 }
 
 bool pointer_stick_active(const Pointer *p) {

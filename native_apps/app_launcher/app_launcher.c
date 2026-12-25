@@ -793,6 +793,7 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
     fb_close(&l->fb);
 
     if (app->cpu_max) cpu_hold_max();   /* released after waitpid, whatever the exit */
+    pointer_flush(&l->pointer);         /* the child starts where our arrow is */
     pid_t pid = fork();
     if (pid == 0) {
         /* ── Child process ────────────────────────────────────────── */

@@ -476,6 +476,16 @@ int main(void) {
         remove(path);
         expect("resync: no file keeps the position", pointer_resync(&p), 0);
         expect("resync kept x", p.m.x, 200);
+        /* a position that has not settled is shared on flush (launch, exit). */
+        p.m.x = 321; p.m.y = 123;
+        pointer_flush(&p);
+        {
+            int fx = 0, fy = 0;
+            expect("flush wrote the file", pointer_pos_load(NULL, safe_b(), &fx, &fy), 1);
+            expect("flush x", fx, 321);
+            expect("flush y", fy, 123);
+            expect("flush: saved_x tracks", p.saved_x, 321);
+        }
         remove(path);
     }
 

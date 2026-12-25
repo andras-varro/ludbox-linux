@@ -135,6 +135,12 @@ void pointer_drain(Pointer *p);
  * it.  False (position kept) when there is no usable file. */
 bool pointer_resync(Pointer *p);
 
+/* Share a position that has not settled yet (pointer_update saves only after
+ * POINTER_SAVE_SETTLE_MS of rest).  The launcher calls it before it starts a
+ * child; pointer_init also registers an exit hook that does the same, so a
+ * quick move then exit is not lost. */
+void pointer_flush(Pointer *p);
+
 /* The right stick is deflected past its dead zone as of the last pointer_update():
  * the caller keeps its loop at the active rate while this holds. */
 bool pointer_stick_active(const Pointer *p);
