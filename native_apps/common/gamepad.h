@@ -186,6 +186,8 @@ typedef struct {
      * points, and a pointer that keeps its own position takes it as is. */
     bool mouse_abs;
     int mouse_wheel;  /* net wheel detents this poll, + = up (away from user) */
+    /* Keyboard modifiers held now (not a pad button), and Space / Insert pressed this poll: the multi-select keys of list_view. */
+    bool kb_shift, kb_ctrl, kb_mark_pressed;
 } InputState;
 
 /* Touch button region — maps a screen area to an abstract button */
@@ -366,6 +368,8 @@ typedef struct {
      * keyboard opens still counts; the queue is filled only while text_entry. */
     bool text_entry;
     int  shift_held;              /* Shift keys currently down */
+    int  ctrl_held;               /* Ctrl keys currently down (left and right) */
+    bool mark_ev;                 /* a Space or Insert press landed since the last gamepad_poll */
     bool caps_on;                 /* Caps Lock toggled by its press */
     GamepadKeyEv key_q[GAMEPAD_KEYQ_MAX];
     int  key_q_n;

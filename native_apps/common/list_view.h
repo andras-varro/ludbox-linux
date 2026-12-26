@@ -177,6 +177,10 @@ typedef struct {
     bool     picked;     /* a row is held by the finger */
     int      pick_from, pick_to;  /* valid while picked, and for the LV_EV_REORDER it reports */
     uint32_t down_ms;    /* when the current press began */
+    bool     multi_keys; /* opt-in (default off): Space / Insert mark and step down, Shift+arrows extend a range from the anchor, Ctrl+click toggles a row, Shift+click marks to it; a list without it behaves as before */
+    int      mark_skip;  /* rows below this index are never marked by those keys (a ".." row) */
+    int      anchor;     /* range start for Shift keys and clicks, -1 = none (lv_init sets it) */
+    bool     mod_shift, mod_ctrl;  /* modifiers for a click: lv_input refreshes them from `in`, a caller whose list gets in == NULL sets them */
 } ListView;
 
 /* scale 2 (14 px text) from 28 px rows up, else 1.  rows are whole; a rect
@@ -217,6 +221,11 @@ void lv_mark_set(ListView *lv, int index, bool on);
 
 /* Returns LV_EV_CHANGED when something moved.  Mark keys work on any list. */
 LvEvent lv_key(ListView *lv, LvKey key);
+/* Shift+movement key (UP/DOWN/PGUP/PGDN/HOME/END): the cursor moves and the rows between the anchor (set to the cursor at the
+ * first one) and the cursor are marked; moving back toward the anchor unmarks.  Rows below mark_skip stay unmarked. */
+LvEvent lv_extend(ListView *lv, LvKey key);
+/* Mark (on) or unmark rows a..b inclusive (either order), rows below mark_skip excepted. */
+void lv_mark_range(ListView *lv, int a, int b, bool on);
 
 /* One frame of input.  Touch: press inside starts a gesture, a drag scrolls, a
  * release without a drag taps the row under the press (LV_EV_TAP; on a row

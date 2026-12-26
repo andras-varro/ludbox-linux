@@ -203,6 +203,7 @@ static LvEvent fling_step(ListView *lv, uint32_t now_ms) {
 
 void lv_init(ListView *lv, LvSource src, UiRect rect, int row_h) {
     memset(lv, 0, sizeof(*lv));
+    lv->anchor = -1;
     lv->src = src;
     lv->rect = rect;
     lv->row_h = row_h;
@@ -254,6 +255,7 @@ void lv_sync(ListView *lv) {
 }
 
 void lv_reset(ListView *lv) {
+    lv->anchor = -1;
     if (lv->marks) marks_clear_from(lv, 0);
     lv->count = 0;
     lv->cursor = 0;
@@ -309,8 +311,7 @@ LvEvent lv_key(ListView *lv, LvKey key) {
     case LV_KEY_MARK:
     case LV_KEY_MARK_NEXT:
         if (lv->cursor >= 0 && lv->marks) {
-            mark_toggle(lv, lv->cursor);
-            marks_changed = true;
+            if (lv->cursor >= lv->mark_skip) { mark_toggle(lv, lv->cursor); marks_changed = true; lv->anchor = lv->cursor; }
             if (key == LV_KEY_MARK_NEXT)
                 lv_move_to(lv, lv_cursor_after(lv->cursor, lv->count,
                                                lv_visible_rows(lv), LV_KEY_DOWN));
@@ -328,11 +329,32 @@ LvEvent lv_key(ListView *lv, LvKey key) {
         if (lv->marks) marks_clear_from(lv, 0);
         break;
     default:
+        lv->anchor = -1;
         lv_move_to(lv, lv_cursor_after(lv->cursor, lv->count, lv_visible_rows(lv), key));
         break;
     }
     return (marks_changed || lv->cursor != old_cur || lv->top != old_top)
            ? LV_EV_CHANGED : LV_EV_NONE;
+}
+
+void lv_mark_range(ListView *lv, int a, int b, bool on) {
+    if (a > b) { int t = a; a = b; b = t; }
+    if (a < lv->mark_skip) a = lv->mark_skip;
+    for (int i = a; i <= b && i < lv->count; i++) lv_mark_set(lv, i, on);
+}
+
+LvEvent lv_extend(ListView *lv, LvKey key) {
+    if (lv->cursor < 0) return LV_EV_NONE;
+    fling_stop(lv);
+    int old = lv->cursor;
+    if (lv->anchor < 0 || lv->anchor >= lv->count) lv->anchor = old;
+    lv_move_to(lv, lv_cursor_after(old, lv->count, lv_visible_rows(lv), key));
+    int a = lv->anchor, lo0 = a < old ? a : old, hi0 = a < old ? old : a;
+    int lo1 = a < lv->cursor ? a : lv->cursor, hi1 = a < lv->cursor ? lv->cursor : a;
+    for (int i = lo0; i <= hi0; i++)
+        if (i < lo1 || i > hi1) lv_mark_set(lv, i, false);     /* left the range by moving back toward the anchor */
+    lv_mark_range(lv, lo1, hi1, true);
+    return LV_EV_CHANGED;
 }
 
 bool lv_pick_due(bool reorder, bool dragging, uint32_t down_ms, uint32_t now_ms) {
@@ -444,7 +466,13 @@ static LvEvent touch_input_frame(ListView *lv, const TouchState *ts, uint32_t no
         } else if (!lv->swallow_tap) {
             int idx = lv_hit_row(lv->top, lv->drag.down_y - first_y, lv->row_h,
                                  vis, lv->count);
-            if (idx >= 0) {
+            if (idx >= 0 && lv->multi_keys && (lv->mod_ctrl || lv->mod_shift) && idx >= lv->mark_skip) {
+                if (lv->mod_shift) lv_mark_range(lv, lv->anchor >= 0 ? lv->anchor : lv->cursor, idx, true);
+                else { lv_mark_set(lv, idx, !lv_is_marked(lv, idx)); lv->anchor = idx; }
+                lv_move_to(lv, idx);
+                ev = lv->active ? LV_EV_CHANGED : LV_EV_TAP;      /* a modified click marks; it never opens */
+            } else if (idx >= 0) {
+                lv->anchor = -1;
                 bool again = (idx == lv->cursor && !lv->cursor_dragged);
                 lv_move_to(lv, idx);
                 ev = (again && (lv->active || lv->tap2_any)) ? LV_EV_ACTIVATE : LV_EV_TAP;
@@ -461,6 +489,7 @@ static LvEvent touch_input_frame(ListView *lv, const TouchState *ts, uint32_t no
 LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
                  uint32_t now_ms) {
     LvEvent ev = LV_EV_NONE;
+    if (in) { lv->mod_shift = in->kb_shift; lv->mod_ctrl = in->kb_ctrl; }
     if (ts) {
         ev = touch_input_frame(lv, ts, now_ms);
         if (arrow_input_frame(lv, ts) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
@@ -485,8 +514,11 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
     for (unsigned i = 0; i < nmap; i++) {
         const ButtonState *b = &in->buttons[map[i].btn];
         /* the press and the repeat pulses both come from gamepad.c (btn_step) */
-        if (btn_step(b) && lv_key(lv, map[i].key) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
+        if (!btn_step(b)) continue;
+        bool ext = lv->multi_keys && in->kb_shift && map[i].btn != BTN_ID_LEFT && map[i].btn != BTN_ID_RIGHT;
+        if ((ext ? lv_extend(lv, map[i].key) : lv_key(lv, map[i].key)) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
     }
+    if (lv->multi_keys && in->kb_mark_pressed && lv_key(lv, LV_KEY_MARK_NEXT) == LV_EV_CHANGED) ev = LV_EV_CHANGED;
     /* A wheel detent is three rows, through the same key path: up = LV_KEY_UP */
     for (int n = in->mouse_wheel; n != 0; n += (n > 0) ? -1 : 1) {
         LvKey key = n > 0 ? LV_KEY_UP : LV_KEY_DOWN;

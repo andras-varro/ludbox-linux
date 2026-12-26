@@ -695,6 +695,46 @@ int main(void) {
         lv_free(&q);
     }
 
+    /* 11. multi-select keys (opt-in) */
+    {
+        ListView m; make(&m, 12, 402, 40);
+        InputState in; memset(&in, 0, sizeof in);
+        in.kb_mark_pressed = true; m.active = true;
+        CHECK(lv_input(&m, NULL, &in, 0) == LV_EV_NONE && lv_mark_count(&m) == 0);   /* not opted in: Space/Insert do nothing */
+        m.multi_keys = true;
+        CHECK(lv_input(&m, NULL, &in, 0) == LV_EV_CHANGED && lv_is_marked(&m, 0) && m.cursor == 1);   /* mark, step down */
+        in.kb_mark_pressed = false;
+        m.mark_skip = 0;
+        lv_reset(&m); lv_sync(&m);
+        in.kb_shift = true; in.buttons[BTN_ID_DOWN].pressed = true;
+        lv_input(&m, NULL, &in, 0); lv_input(&m, NULL, &in, 0); lv_input(&m, NULL, &in, 0);
+        CHECK(m.cursor == 3 && lv_mark_count(&m) == 4 && lv_is_marked(&m, 0) && lv_is_marked(&m, 3));   /* Shift+Down x3: 0..3 */
+        in.buttons[BTN_ID_DOWN].pressed = false; in.buttons[BTN_ID_UP].pressed = true;
+        lv_input(&m, NULL, &in, 0);
+        CHECK(m.cursor == 2 && lv_mark_count(&m) == 3 && !lv_is_marked(&m, 3));    /* back toward the anchor unmarks */
+        in.kb_shift = false; in.buttons[BTN_ID_UP].pressed = false; in.buttons[BTN_ID_END].pressed = true;
+        lv_input(&m, NULL, &in, 0);
+        CHECK(m.cursor == 11 && lv_mark_count(&m) == 3 && m.anchor == -1);         /* a plain move keeps marks, drops the anchor */
+        m.mark_skip = 1; lv_reset(&m); lv_sync(&m);
+        lv_mark_range(&m, 0, 3, true);
+        CHECK(lv_mark_count(&m) == 3 && !lv_is_marked(&m, 0));                      /* rows below mark_skip stay clear */
+        /* clicks: row 5 spans y 21+200..; Ctrl toggles, Shift marks from the anchor */
+        in.buttons[BTN_ID_END].pressed = false;
+        lv_reset(&m); lv_sync(&m); m.mark_skip = 0; in.kb_ctrl = true;
+        TouchState t = T(100, 21 + 40 * 5 + 5, true, true, false); lv_input(&m, &t, &in, 0);
+        t = T(100, 21 + 40 * 5 + 5, false, false, true);
+        CHECK(lv_input(&m, &t, &in, 10) == LV_EV_CHANGED && lv_is_marked(&m, 5) && lv_mark_count(&m) == 1);
+        in.kb_ctrl = false; in.kb_shift = true;
+        t = T(100, 21 + 40 * 8 + 5, true, true, false); lv_input(&m, &t, &in, 20);
+        t = T(100, 21 + 40 * 8 + 5, false, false, true);
+        CHECK(lv_input(&m, &t, &in, 30) == LV_EV_CHANGED && lv_mark_count(&m) == 4 && lv_is_marked(&m, 8));
+        in.kb_shift = false;
+        t = T(100, 21 + 40 * 2 + 5, true, true, false); lv_input(&m, &t, &in, 40);
+        t = T(100, 21 + 40 * 2 + 5, false, false, true);
+        CHECK(lv_input(&m, &t, &in, 50) == LV_EV_TAP && lv_mark_count(&m) == 4);    /* a plain tap marks nothing */
+        lv_free(&m);
+    }
+
 
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

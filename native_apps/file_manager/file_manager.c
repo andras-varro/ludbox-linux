@@ -17,7 +17,7 @@
  * paths, folder links you can enter, permissions in the rows; system folders stay protected.
  *
  * Input: touch (tap a row, tap the cursor row again to open it, drag to
- * scroll, tap a header to switch pane or open the root list), keyboard (Tab,
+ * scroll, tap a header to switch pane or open the root list), keyboard (Space or Insert mark, Shift+arrows mark a range, Ctrl+click toggles, Shift+click marks to the click; Tab,
  * arrows, Enter, Backspace, F2-F10, Insert, Delete, PgUp/PgDn/Home/End,
  * keypad + and -), pad (D-pad, A activate, X or Space-key mark the cursor row and step down,
  * Esc / B / Start leave at once, Backspace / Select go up a folder (or leave at a non-folder pane; the back arrow always exits), LB/RB switch pane, no Y
@@ -1338,7 +1338,7 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y, cut, status_color, 2);
     } else {
         const char *hint = in && in->keyboard_connected
-            ? "TAB PANE  ENTER OPEN  BKSP UP  INS MARK  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  F9 RESCAN  F10 EXIT"
+            ? "TAB PANE  ENTER OPEN  SPACE MARK  SHIFT+ARROW RANGE  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  F10 EXIT"
             : in && in->gamepad_connected
             ? "PAD: DPAD MOVE   A OR X OPEN   LB RB PANE   B OR SELECT UP   MARK IS A BUTTON"
             : "TAP A ROW, TAP AGAIN TO OPEN   TAP A HEADER FOR THE FOLDER LIST   DRAG TO SCROLL";
@@ -1486,8 +1486,7 @@ static void do_mkdir(void) {
 static void mark_next(void) {
     Pane *p = AP();
     if (p->mode != PM_DIR) return;
-    if (p->has_up && p->lv.cursor == 0) { lv_key(&p->lv, LV_KEY_DOWN); return; }   /* ".." is never marked */
-    lv_key(&p->lv, LV_KEY_MARK_NEXT);
+    lv_key(&p->lv, LV_KEY_MARK_NEXT);   /* mark_skip keeps ".." unmarked and still steps down */
 }
 
 static void mark_all_toggle(void) {
@@ -1792,11 +1791,16 @@ int main(int argc, char *argv[]) {
             }
             /* the lists: touch on both, keys on the active one.  Paging keys (and their repeat) come
              * from gamepad.c through list_view; a paging key also reveals the focus ring. */
+            for (int k = 0; k < 2; k++) {       /* the list widget does the multi-select keys and clicks (list_view.h multi_keys) */
+                P[k].lv.multi_keys = P[k].mode == PM_DIR;
+                P[k].lv.mark_skip = (P[k].mode == PM_DIR && P[k].has_up) ? 1 : 0;      /* ".." is never marked */
+                P[k].lv.mod_shift = in.kb_shift; P[k].lv.mod_ctrl = in.kb_ctrl;
+            }
             InputState lin = in;
             for (int pb = BTN_ID_PGUP; pb <= BTN_ID_END; pb++)
                 if (btn_step(&in.buttons[pb])) zf.shown = true;
 
-            /* Pad X and keyboard Space mark the cursor row and step down (A_MARK) and never open.  gamepad.c
+            /* Pad X marks the cursor row and steps down (A_MARK) and never opens; keyboard Space and Insert are marked inside list_view.  gamepad.c
              * latches X as ACTION (Keyboard Enter does too) and Space as JUMP (pad A does too), so the raw
              * keyboard reader says which key this frame was: Enter keeps ACTION, Space takes JUMP.  The
              * stripped copy is cleared before uz_input, so the zone code cannot also activate on it. */
@@ -1808,7 +1812,8 @@ int main(int argc, char *argv[]) {
             bool enter_now = kb_enter || enter_owed, space_now = space_owed;
             enter_owed = kb_enter && !lin.buttons[BTN_ID_ACTION].pressed;
             space_owed = kb_space && !lin.buttons[BTN_ID_JUMP].pressed;
-            bool mark_key = kb_space;
+            bool mark_key = false;      /* pad X only: Space and Insert mark inside list_view (multi_keys) */
+            if (in.kb_mark_pressed) zf.shown = true;
             if (kb_space || space_now) lin.buttons[BTN_ID_JUMP].pressed = false;
             if (lin.buttons[BTN_ID_ACTION].pressed && !enter_now) { mark_key = true; lin.buttons[BTN_ID_ACTION].pressed = false; }
             if (mark_key) zf.shown = true;
@@ -1853,7 +1858,6 @@ int main(int argc, char *argv[]) {
             if (rk_take(KEY_F9))       action = A_SCAN;
             if (rk_take(KEY_F11))      action = A_UNPACK;
             if (rk_take(KEY_F10))      action = A_EXIT;
-            if (rk_take(KEY_INSERT))   action = A_MARK;
             if (rk_take(KEY_KPPLUS))   action = A_ALL;
             if (rk_take(KEY_KPMINUS))  action = A_CLEAR;
             rk_qn = 0;
