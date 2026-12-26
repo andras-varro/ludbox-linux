@@ -78,10 +78,6 @@ paths a launcher plus one game actually touch, listed from a BBB boot.
 
 **Future scope, operator-agreed, not scheduled:** mouse-only operation of the launcher, Control Panel and games, for a unit with no touch and no keyboard or pad. The operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch. The mouse pointer in the launcher and the Control Panel exists and is operator-verified; the games still take no mouse pointer.
 
-### F175. Wine Cellar: an install from a FAT or exFAT stick is still unexercised — open, 2026-12-09
-
-The page now installs from a stick that holds the signed asset, downloads with a progress dialog and CANCEL, and keeps its focus across it; the bottles export, a simulated re-flash and the import were measured on a Pi 400. Measured: a restored bottle's game (Stunt GP, imported with `arca-winlab bottle import`, then `bottle switch`) starts with sound under the chroot's own `/dev` (only its null, tty, fb, input, snd and dri nodes; the ALSA playback stream is RUNNING). A pad press reaching a restored bottle's game was verified by the operator on 2026-12-25. Not yet run: an install from a FAT or exFAT stick (measured only from an ext4 one). A real re-flash cannot be done remotely: `provision.sh` and the updater keep the data. **Done when** it is run on a unit and the result is recorded in the commit message.
-
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
 The operator's test: a mid-1990s CD's 16-bit `SETUP.EXE`, run through otvdm (`windows_apps/winevdm-shim.c`), stopped with an error
