@@ -40,6 +40,8 @@
 #include "../common/ui_flow.h"
 #include "../common/usb_watch.h"
 #include "../common/priv_client.h"
+#include "../common/priv_ui.h"
+#include "../common/pin_gate.h"
 #include "fm_core.h"
 #include "fm_unpack.h"
 
@@ -68,7 +70,6 @@
 #define GAMES_DIR       arca_data_path("games")     /* where scummvm-arca/README.md tells users to put game folders */
 #define AUDIO_DIR       "/opt/sound"                /* the effect clips and music beds (native_apps/build-and-deploy.sh) */
 #define SYSTEM_DIR      "/"                         /* the expert-mode root: the whole filesystem */
-#define KEY_EXPERT_CFG  "file_manager_expert"
 
 #define ROW_H      40
 #define HDR_H      26
@@ -107,9 +108,10 @@ static bool     cd_ours;       /* this run mounted it: unmount on leaving */
 static bool cd_is_mounted(void);
 
 /* Expert mode: the deeper, ordinary file manager (a SYSTEM root over "/",
- * absolute paths, enterable folder links, permissions in the rows).  Off by
- * default; kept in the shared config file so it survives a restart. */
+ * absolute paths, enterable folder links, permissions in the rows).  Always off at start
+ * (never saved); turning it on asks the admin password, kept in memory until Expert ends. */
 static bool   expert;
+static char   expert_pw[80];   /* the verified admin password as a helper frame ("<pw>\n"); empty in Simple mode */
 static Config cfg;
 
 static Root *root_add(const char *label, const char *path, bool usb, bool dim, const char *note) {
@@ -165,7 +167,7 @@ static int refresh_roots(void) {
     if (is_dir_path(DATA_DIR)) root_add("DATA", DATA_DIR, false, false, NULL);
     if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
     if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
-    if (is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
+    if (expert && is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
     if (expert) root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
 
     FmStLine lines[16];
@@ -417,7 +419,8 @@ static void pane_up(Pane *p) {
 
 static void pane_descend(Pane *p, const char *name) {
     char child[FM_PATH_MAX];
-    if (!fm_path_join(p->path, name, child, sizeof child) || !fm_path_within(p->root, child)) {
+    if (!fm_path_join(p->path, name, child, sizeof child) || !fm_path_within(p->root, child) ||
+        (!expert && !fm_root_contains_real(p->root, child))) {     /* Simple mode: a link cannot lead out of the root */
         set_status(ST_WARN, "CANNOT OPEN THAT");
         return;
     }
@@ -448,6 +451,63 @@ static void pane_follow_link(Pane *p, const char *name) {
 
 /* ── OPEN: a text file in nano (in the terminal), a picture in frame ─────── */
 
+/* ── Root edit: nano on a private copy, written back by the privileged helper (the sudoedit way) ───────── */
+
+static Framebuffer    *g_fb;       /* tentative definitions: the owners are further down */
+static TouchInput     *g_touch;
+static GamepadManager *g_gp;
+
+static char  edit_tmp[64];                       /* the private copy; empty when no root edit is pending */
+static char  edit_target[FM_PATH_MAX];           /* the real file the copy goes back to */
+static char  edit_orig[FM_ROOT_EDIT_MAX];
+static char  edit_cur[FM_ROOT_EDIT_MAX + 1];
+static ssize_t edit_orig_n;
+
+static void wipe_buf(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
+
+/* Copies `path` to a fresh 0600 file.  False (status set) when it cannot be read. */
+static bool root_edit_prepare(const char *path) {
+    int in = open(path, O_RDONLY | O_NOFOLLOW);
+    if (in < 0) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path), strerror(errno)); return false; }
+    ssize_t n = 0, r;
+    while (n < (ssize_t)sizeof edit_orig && (r = read(in, edit_orig + n, sizeof edit_orig - (size_t)n)) > 0) n += r;
+    close(in);
+    snprintf(edit_tmp, sizeof edit_tmp, "/tmp/files-edit-XXXXXX");
+    int out = mkstemp(edit_tmp);
+    if (out < 0) { edit_tmp[0] = '\0'; set_status(ST_WARN, "CANNOT MAKE A PRIVATE COPY"); return false; }
+    fchmod(out, 0600);
+    ssize_t w = 0;
+    while (w < n) { ssize_t k = write(out, edit_orig + w, (size_t)(n - w)); if (k <= 0) break; w += k; }
+    close(out);
+    if (w != n) { unlink(edit_tmp); edit_tmp[0] = '\0'; set_status(ST_WARN, "CANNOT MAKE A PRIVATE COPY"); return false; }
+    edit_orig_n = n;
+    snprintf(edit_target, sizeof edit_target, "%s", path);
+    return true;
+}
+
+/* After nano returns: if the copy changed, hand it to `file-write` with the kept password; then delete it. */
+static void root_edit_finish(void) {
+    if (!edit_tmp[0]) return;
+    int fd = open(edit_tmp, O_RDONLY | O_NOFOLLOW);
+    ssize_t n = 0, r;
+    if (fd >= 0) while (n < (ssize_t)sizeof edit_cur && (r = read(fd, edit_cur + n, sizeof edit_cur - (size_t)n)) > 0) n += r;
+    if (fd < 0) set_status(ST_WARN, "CANNOT READ THE EDITED COPY");
+    else if (n > FM_ROOT_EDIT_MAX) set_status(ST_WARN, "OVER 64 KB - NOT SAVED");
+    else if (n == edit_orig_n && !memcmp(edit_cur, edit_orig, (size_t)n)) set_status(COLOR_WHITE, "NO CHANGES");
+    else {
+        lseek(fd, 0, SEEK_SET);
+        const char *av[] = { "file-write", edit_target, NULL };
+        PrivState s = priv_call_fds_pw(g_fb, g_touch, g_gp, av, fd, -1, expert_pw);
+        if (s == PRIV_OK) set_status(ST_OK, "SAVED %.60s", fm_base(edit_target));
+        else set_status(ST_WARN, "NOT SAVED: %s", priv_state_text(s));
+    }
+    if (fd >= 0) close(fd);
+    unlink(edit_tmp);
+    edit_tmp[0] = '\0';
+    wipe_buf(edit_orig, sizeof edit_orig);
+    wipe_buf(edit_cur, sizeof edit_cur);
+}
+
 static FmOpenCmd open_cmd;
 static bool      open_pending;
 
@@ -475,7 +535,22 @@ static bool open_file(Pane *p, const FmEntry *e, bool force_edit) {
     int nm = 0;
     for (int i = 0; i < n_roots; i++) if (roots[i].usb) media[nm++] = roots[i].path;
     bool edit = force_edit || fm_open_editable(path, media, nm);
-    if (!fm_open_cmd(&open_cmd, image, edit, g_fb_path, g_touch_path, path)) return false;
+    if (!expert && !fm_root_contains_real(p->root, path)) return false;   /* Simple mode: a link cannot lead out of the root */
+    const char *run_path = path;
+    bool root_copy = false;
+    if (edit && !image) {
+        FmEditPlan pl = fm_edit_plan(path, expert, NULL);
+        if (pl == FM_EDIT_TOO_BIG) { set_status(ST_WARN, "OVER 64 KB - CANNOT BE EDITED AS ADMIN"); return true; }
+        if (pl == FM_EDIT_ROOT_COPY) {
+            if (!root_edit_prepare(path)) return true;
+            run_path = edit_tmp;
+            root_copy = true;
+        }
+    }
+    if (!fm_open_cmd(&open_cmd, image, edit, g_fb_path, g_touch_path, run_path)) {
+        if (root_copy) { unlink(edit_tmp); edit_tmp[0] = '\0'; }
+        return false;
+    }
     open_pending = true;
     return true;
 }
@@ -1473,51 +1548,31 @@ static void do_eject(void) {
     }
 }
 
-/* Same set-then-reload-then-save idiom as control_panel/led_page.c: the file is
- * re-read and only this key written, so another program's unsaved key in our
- * in-memory copy is never persisted by a tap here.  The write is read back,
- * because config_set drops a key past the file's key ceiling in silence. */
-static bool expert_persist(void) {
-    config_set_bool(&cfg, KEY_EXPERT_CFG, expert);
-    Config disk;
-    config_init(&disk);
-    config_load(&disk);                 /* a missing file just starts empty */
-    config_set_bool(&disk, KEY_EXPERT_CFG, expert);
-    int rc = config_save(&disk);
-    hw_reload_config();
-    return rc == 0 && config_get_bool(&disk, KEY_EXPERT_CFG, !expert) == expert;
+static void wipe_pw(void) {
+    volatile char *v = expert_pw;
+    for (size_t i = 0; i < sizeof expert_pw; i++) v[i] = 0;
 }
 
-/* Switch modes.  The SYSTEM root comes and goes; a pane that was inside it (or
- * in anything the simple mode could not reach) falls back to the folder list
- * through panes_revalidate, which is the same path a vanished stick takes. */
+/* Switch modes.  Turning Expert on asks the admin password (a wrong one leaves Simple mode on); the password is
+ * kept in memory for the privileged write-back of system files and wiped when Expert ends or Files closes.  The
+ * root list is rebuilt (SYSTEM and AUDIO come and go); a pane that was inside what Simple mode cannot reach falls
+ * back to the folder list through panes_revalidate, the same path a vanished stick takes. */
 static void toggle_expert(void) {
-    expert = !expert;
-    if (expert) {
-        int at = n_roots;                    /* before the sticks, after the fixed roots */
-        for (int i = 0; i < n_roots; i++) if (roots[i].usb) { at = i; break; }
-        if (n_roots < MAX_ROOTS) {
-            memmove(&roots[at + 1], &roots[at], (size_t)(n_roots - at) * sizeof roots[0]);
-            n_roots++;
-            Root *r = &roots[at];
-            memset(r, 0, sizeof *r);
-            snprintf(r->label, sizeof r->label, "SYSTEM");
-            snprintf(r->path, sizeof r->path, "%s", SYSTEM_DIR);
-            long long fr;
-            if (fm_space(SYSTEM_DIR, &fr, NULL)) {
-                char sz[16];
-                fm_format_size(fr, sz, sizeof sz);
-                snprintf(r->detail, sizeof r->detail, "%s FREE", sz);
-            }
+    if (!expert) {
+        if (!pin_gate_admin_check_keep(g_fb, g_touch, g_gp, expert_pw, sizeof expert_pw)) {
+            wipe_pw();
+            set_status(ST_WARN, "STAYING IN SIMPLE MODE");
+            return;
         }
+        expert = true;
     } else {
-        roots_remove(SYSTEM_DIR);
+        expert = false;
+        wipe_pw();
     }
+    refresh_roots();
     panes_revalidate();
     button_set_text(&btn[B_MODE], mode_label());
-    bool saved = expert_persist();
-    if (saved) set_status(ST_OK, expert ? "EXPERT MODE" : "SIMPLE MODE");
-    else       set_status(ST_WARN, "%s - NOT SAVED", expert ? "EXPERT MODE" : "SIMPLE MODE");
+    set_status(ST_OK, expert ? "EXPERT MODE (ENDS WHEN FILES CLOSES)" : "SIMPLE MODE");
 }
 
 static void do_edit(void) {
@@ -1574,7 +1629,7 @@ int main(int argc, char *argv[]) {
 
     config_init(&cfg);
     config_load(&cfg);                      /* a missing file just leaves the defaults */
-    expert = config_get_bool(&cfg, KEY_EXPERT_CFG, false);
+    expert = fm_expert_at_start();          /* always Simple: Expert is never read from the config or saved */
 
     fb_set_bpp(fb_device, 32);
     Framebuffer fb;
@@ -1817,6 +1872,7 @@ int main(int argc, char *argv[]) {
             pointer_drain(&ptr);
             top_bar_layout(&bar);
             layout(&fb);
+            root_edit_finish();                         /* a root edit: write the private copy back, then delete it */
             for (int k = 0; k < 2; k++) pane_reload(&P[k]);     /* the file may have changed; the cursor stays on it */
             if (pid < 0 || (WIFEXITED(cst) && WEXITSTATUS(cst) == 127)) set_status(ST_WARN, "CANNOT START THE VIEWER");
             hdr_press = -1; bar.press = TB_NONE;
@@ -1836,6 +1892,7 @@ int main(int argc, char *argv[]) {
     if (job_active) { fm_job_cancel(&job); fm_job_free(&job); }
     if (cook_active) cook_cancel();
     if (up.active) unpack_cancel();
+    wipe_pw();
     if (cd_ours) cd_unmount();
     for (int k = 0; k < 2; k++) { fm_dir_free(&P[k].dir); lv_free(&P[k].lv); }
     hw_leds_off();

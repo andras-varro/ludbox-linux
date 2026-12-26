@@ -945,6 +945,41 @@ static void group_t(void) {
     CHECK(fm_back_exits(false, false), "T Backspace / Select leaves at a non-folder pane");
 }
 
+static void group_u(void) {
+    char root[FM_PATH_MAX], in[FM_PATH_MAX], out[FM_PATH_MAX], lnk[FM_PATH_MAX], f[FM_PATH_MAX];
+    CHECK(!fm_expert_at_start(), "U expert is off at start");
+    P(root, TMP, "uroot"); P(out, TMP, "uoutside"); mk(root); mk(out);
+    P(in, root, "sub"); mk(in);
+    P(lnk, root, "escape"); (void)symlink(out, lnk);
+    P(f, out, "secret.txt"); put(f, 10, 1);
+    CHECK(fm_root_contains_real(root, in), "U a real subfolder is inside its root");
+    CHECK(fm_root_contains_real(root, root), "U the root is inside itself");
+    CHECK(!fm_root_contains_real(root, lnk), "U a link out of the root is refused");
+    CHECK(!fm_root_contains_real(root, out), "U a sibling folder is outside");
+    CHECK(!fm_root_contains_real(root, "/etc"), "U /etc is outside");
+    CHECK(!fm_root_contains_real(root, "/nonexistent-zz"), "U a missing path is refused");
+    /* the root itself reached through a link still contains its own children */
+    P(lnk, TMP, "uviaroot"); (void)symlink(root, lnk);
+    CHECK(fm_root_contains_real(lnk, in), "U a root reached by a link contains its children");
+
+    long long sz = -1;
+    FmEditPlan pl;
+    CHECK(fm_edit_plan(in, true, &sz) == FM_EDIT_REFUSED, "U a folder is refused");
+    P(f, root, "ro.conf"); put(f, 100, 2); chmod(f, 0444);
+    if (geteuid() == 0) printf("note: running as root, read-only edit cases skipped\n");
+    else {
+        pl = fm_edit_plan(f, true, &sz);
+        CHECK(pl == FM_EDIT_ROOT_COPY && sz == 100, "U read-only file in Expert goes the copy way (%d)", (int)pl);
+        CHECK(fm_edit_plan(f, false, NULL) == FM_EDIT_DIRECT, "U Simple mode keeps today's behaviour");
+        P(f, root, "big.conf"); put(f, FM_ROOT_EDIT_MAX + 1, 3); chmod(f, 0444);
+        CHECK(fm_edit_plan(f, true, NULL) == FM_EDIT_TOO_BIG, "U over 64 KB is refused for the root edit");
+        P(f, root, "edge.conf"); put(f, FM_ROOT_EDIT_MAX, 3); chmod(f, 0444);
+        CHECK(fm_edit_plan(f, true, NULL) == FM_EDIT_ROOT_COPY, "U exactly 64 KB is allowed");
+    }
+    P(f, root, "rw.conf"); put(f, 100, 2);
+    CHECK(fm_edit_plan(f, true, NULL) == FM_EDIT_DIRECT, "U a writable file is edited in place even in Expert");
+}
+
 int main(void) {
     setenv("ARCA_TEST_HOME", "/home/root", 1);   /* the data directory the cases below name; arca_home() reads it in this build */
     snprintf(TMP, sizeof TMP, "/tmp/fm_test_XXXXXX");
@@ -952,7 +987,7 @@ int main(void) {
 
     group_a(); group_b(); group_c(); group_d(); group_e(); group_f();
     group_g(); group_h(); group_i(); group_j(); group_k(); group_l();
-    group_m(); group_n(); group_o(); group_p(); group_q(); group_r(); group_s(); group_t();
+    group_m(); group_n(); group_o(); group_p(); group_q(); group_r(); group_s(); group_t(); group_u();
 
     rmtree(TMP);
     printf("%d checks, %d failures\n", checks, fails);
