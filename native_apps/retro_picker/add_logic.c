@@ -141,3 +141,180 @@ int add_chooser_marked(int i, int cursor)
 {
     return i == cursor;
 }
+
+static int ext_start(const char *t)    /* index of the extension dot when it is a 1..5 alnum suffix, else strlen */
+{
+    const char *dot = strrchr(t, '.');
+    size_t len = strlen(t);
+    if (!dot || dot == t) return (int)len;
+    size_t k = strlen(dot + 1);
+    if (k < 1 || k > 5) return (int)len;
+    for (size_t i = 1; i <= k; i++) if (!isalnum((unsigned char)dot[i])) return (int)len;
+    return (int)(dot - t);
+}
+
+int add_disc_key(const char *name, char *out, size_t n)
+{
+    char t[300];
+    snprintf(t, sizeof t, "%s", name);
+    t[ext_start(t)] = 0;
+    int len = (int)strlen(t), ms = -1, me = 0, no = 0;
+    for (int i = 0; i < len && ms < 0; i++) {
+        if (i && isalnum((unsigned char)t[i - 1])) continue;
+        int w = !strncasecmp(t + i, "disc", 4) || !strncasecmp(t + i, "disk", 4) ? 4 : !strncasecmp(t + i, "cd", 2) ? 2 : 0;
+        if (!w) continue;
+        int j = i + w;
+        while (t[j] == ' ' || t[j] == '_' || t[j] == '-') j++;
+        if (!isdigit((unsigned char)t[j])) continue;
+        int v = 0, d = 0;
+        while (isdigit((unsigned char)t[j]) && d < 3) { v = v * 10 + (t[j] - '0'); j++; d++; }
+        if (d > 2 || isalnum((unsigned char)t[j])) continue;
+        if (v < 1) continue;
+        ms = i; no = v; me = j;
+        int q = me;
+        while (t[q] == ' ') q++;
+        if (!strncasecmp(t + q, "of", 2) && t[q + 2] == ' ') {          /* "of N" */
+            int r = q + 3;
+            while (t[r] == ' ') r++;
+            if (isdigit((unsigned char)t[r])) { while (isdigit((unsigned char)t[r])) r++; me = r; }
+        }
+    }
+    size_t o = 0;
+    if (n) out[0] = 0;
+    if (ms < 0) {
+        if (n) snprintf(out, n, "%s", t);
+        return 0;
+    }
+    char r[300];
+    snprintf(r, sizeof r, "%.*s%s", ms, t, t + me);
+    char c[300];
+    size_t k = 0;
+    for (const char *p = r; *p && k + 1 < sizeof c; p++) {            /* emptied brackets go, runs of blanks collapse */
+        if ((*p == '(' && p[1] == ')') || (*p == '[' && p[1] == ']')) { p++; continue; }
+        if (*p == ' ' && (k == 0 || c[k - 1] == ' ')) continue;
+        c[k++] = *p;
+    }
+    c[k] = 0;
+    while (k && (c[k - 1] == ' ' || c[k - 1] == '-' || c[k - 1] == '_')) c[--k] = 0;
+    for (const char *p = c; *p && o + 1 < n; p++) out[o++] = *p;
+    if (n) out[o] = 0;
+    return no;
+}
+
+int add_disc_groups(const char *const *names, int n, int *group, int *disc)
+{
+    int groups = 0;
+    for (int i = 0; i < n; i++) group[i] = -1;
+    for (int i = 0; i < n; i++) {
+        char ki[300];
+        disc[i] = add_disc_key(names[i], ki, sizeof ki);
+    }
+    for (int i = 0; i < n; i++) {
+        if (disc[i] <= 0 || group[i] >= 0) continue;
+        char ki[300], kj[300];
+        add_disc_key(names[i], ki, sizeof ki);
+        int cnt = 0, dup = 0;
+        for (int j = i; j < n; j++) {
+            if (disc[j] <= 0) continue;
+            add_disc_key(names[j], kj, sizeof kj);
+            if (strcasecmp(ki, kj)) continue;
+            cnt++;
+            for (int m = i; m < j; m++) {
+                char km[300];
+                if (disc[m] != disc[j]) continue;
+                add_disc_key(names[m], km, sizeof km);
+                if (!strcasecmp(km, ki)) dup = 1;
+            }
+        }
+        if (cnt < 2 || dup) continue;
+        for (int j = i; j < n; j++) {
+            if (disc[j] <= 0) continue;
+            add_disc_key(names[j], kj, sizeof kj);
+            if (!strcasecmp(ki, kj)) group[j] = i;
+        }
+        groups++;
+    }
+    return groups;
+}
+
+int add_disc_m3u(const char *const *names, const int *disc, int n, const int *group, int g,
+                 char *m3u, size_t cap, char *title, size_t tn)
+{
+    size_t o = 0;
+    int cnt = 0, last = 0;
+    if (cap) m3u[0] = 0;
+    if (!cap) return -1;
+    for (;;) {
+        int best = -1;
+        for (int i = 0; i < n; i++)
+            if (group[i] == g && disc[i] > last && (best < 0 || disc[i] < disc[best])) best = i;
+        if (best < 0) break;
+        size_t l = strlen(names[best]);
+        if (o + l + 2 > cap) { m3u[0] = 0; return -1; }
+        memcpy(m3u + o, names[best], l);
+        o += l;
+        m3u[o++] = '\n';
+        m3u[o] = 0;
+        last = disc[best];
+        cnt++;
+    }
+    if (cnt && tn) add_disc_key(names[g], title, tn);
+    return cnt;
+}
+
+int add_m3u_next(const char **p, char *out, size_t n)
+{
+    const char *s = *p;
+    while (*s) {
+        const char *e = s;
+        while (*e && *e != '\n') e++;
+        const char *a = s, *b = e;
+        while (a < b && (*a == ' ' || *a == '\t' || *a == '\r')) a++;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;
+        s = *e ? e + 1 : e;
+        if (a == b || *a == '#') continue;
+        snprintf(out, n, "%.*s", (int)(b - a), a);
+        *p = s;
+        return 1;
+    }
+    *p = s;
+    return 0;
+}
+
+int add_rel_safe(const char *rel)
+{
+    if (!rel[0] || rel[0] == '/') return 0;
+    for (const char *p = rel; *p; ) {
+        const char *e = strchr(p, '/');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == 2 && p[0] == '.' && p[1] == '.') return 0;
+        p += l;
+        if (*p == '/') p++;
+    }
+    return 1;
+}
+
+int add_sys_has_ext(const AddSys *s, const char *ext)
+{
+    size_t k = strlen(ext);
+    const char *p = s->exts;
+    while (*p) {
+        const char *e = strchr(p, ',');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == k && strncasecmp(p, ext, k) == 0) return 1;
+        p += l;
+        if (*p == ',') p++;
+    }
+    return 0;
+}
+
+void add_opt_sources(const char *name, char *a, size_t na, char *b, size_t nb)
+{
+    snprintf(a, na, "%s.opt", name);
+    snprintf(b, nb, "%.*s.opt", ext_start(name), name);
+}
+
+void add_opt_target(const char *final_name, char *out, size_t n)
+{
+    snprintf(out, n, "%s.opt", final_name);
+}

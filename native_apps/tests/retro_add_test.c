@@ -83,6 +83,59 @@ int main(void)
     CHECK(add_chooser_start(3, 5) == 3 && add_chooser_start(-1, 5) == 0 && add_chooser_start(7, 5) == 0);
     CHECK(add_chooser_marked(2, 2) == 1 && add_chooser_marked(3, 2) == 0);   /* guess row 3, cursor moved to 2: the X is on 2 */
     { int cur = add_chooser_start(3, 5), marks = 0; cur = 1; for (int i = 0; i < 5; i++) marks += add_chooser_marked(i, cur); CHECK(marks == 1 && add_chooser_marked(1, cur) && !add_chooser_marked(3, cur)); }
+    /* disc grouping: names that differ only by a disc marker */
+    {
+        char k[64];
+        CHECK(add_disc_key("Game (Disc 1).cue", k, sizeof k) == 1 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("Game (Europe) (Disc 2).cue", k, sizeof k) == 2 && !strcmp(k, "Game (Europe)"));
+        CHECK(add_disc_key("Game (Disk 3 of 4).adf", k, sizeof k) == 3 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("Game CD1.cue", k, sizeof k) == 1 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("Game - Disc 2.iso", k, sizeof k) == 2 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("Game [disc 2].chd", k, sizeof k) == 2 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("Game_CD_2.cue", k, sizeof k) == 2 && !strcmp(k, "Game"));
+        CHECK(add_disc_key("ACD1.cue", k, sizeof k) == 0);            /* CD1 inside a word is not a marker */
+        CHECK(add_disc_key("Game.cue", k, sizeof k) == 0);
+        CHECK(add_disc_key("Disc1x.cue", k, sizeof k) == 0);          /* digits must end the marker */
+        const char *nm[7] = { "Game (Disc 2).cue", "Other.cue", "Game (Disc 1).cue", "Solo (Disc 1).cue",
+                              "GAME (Disc 3).cue", "Dup (Disc 1).cue", "Dup (Disc 1).bin" };
+        int grp[7], disc[7];
+        CHECK(add_disc_groups(nm, 7, grp, disc) == 1);
+        CHECK(grp[0] == 0 && grp[2] == 0 && grp[4] == 0);              /* case-insensitive key; group id = first member */
+        CHECK(grp[1] == -1 && grp[3] == -1);                           /* not a disc / one disc alone */
+        CHECK(grp[5] == -1 && grp[6] == -1);                           /* the same disc number twice: not grouped */
+        char m3u[256], title[64];
+        CHECK(add_disc_m3u(nm, disc, 7, grp, 0, m3u, sizeof m3u, title, sizeof title) == 3);
+        CHECK(!strcmp(m3u, "Game (Disc 1).cue\nGame (Disc 2).cue\nGAME (Disc 3).cue\n") && !strcmp(title, "Game"));
+        CHECK(add_disc_m3u(nm, disc, 7, grp, 0, m3u, 20, title, sizeof title) == -1);   /* too small: refused, not cut */
+    }
+    /* .m3u parsing: relative paths, one per line, # comments and blanks skipped, CRLF tolerated */
+    {
+        const char *txt = "#EXTM3U\r\nDisc 1.cue\r\n\r\n  # note\r\n sub/Disc 2.cue \r\nlast.cue";
+        const char *p = txt;
+        char l[64];
+        CHECK(add_m3u_next(&p, l, sizeof l) == 1 && !strcmp(l, "Disc 1.cue"));
+        CHECK(add_m3u_next(&p, l, sizeof l) == 1 && !strcmp(l, "sub/Disc 2.cue"));
+        CHECK(add_m3u_next(&p, l, sizeof l) == 1 && !strcmp(l, "last.cue"));
+        CHECK(add_m3u_next(&p, l, sizeof l) == 0);
+        const char *e = "";
+        CHECK(add_m3u_next(&e, l, sizeof l) == 0);
+        CHECK(add_rel_safe("a.cue") && add_rel_safe("sub/a.cue") && add_rel_safe("a..b/c"));
+        CHECK(!add_rel_safe("/etc/passwd") && !add_rel_safe("../x") && !add_rel_safe("a/../../x") && !add_rel_safe("a/..") && !add_rel_safe(""));
+    }
+    /* system capability and .opt names */
+    {
+        AddSys a, b;
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+        strcpy(a.exts, "m3u,cue,chd"); strcpy(b.exts, "cue,m3u8");
+        CHECK(add_sys_has_ext(&a, "m3u") && add_sys_has_ext(&a, "CHD") && !add_sys_has_ext(&b, "m3u") && !add_sys_has_ext(&b, "m3"));
+        char o1[80], o2[80];
+        add_opt_sources("Game.cue", o1, sizeof o1, o2, sizeof o2);
+        CHECK(!strcmp(o1, "Game.cue.opt") && !strcmp(o2, "Game.opt"));
+        add_opt_sources("noext", o1, sizeof o1, o2, sizeof o2);
+        CHECK(!strcmp(o1, "noext.opt") && !strcmp(o2, "noext.opt"));
+        add_opt_target("Game (2).cue", o1, sizeof o1);                  /* the frontend reads <content path>.opt: follows a rename */
+        CHECK(!strcmp(o1, "Game (2).cue.opt"));
+    }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);
     return fails ? 1 : 0;

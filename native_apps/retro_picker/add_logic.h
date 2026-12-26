@@ -31,4 +31,28 @@ void add_unique_name(const char *name, int is_dir, const char *const *taken, int
  * whether row i carries the X for the current cursor. */
 int add_chooser_start(int pre, int n);
 int add_chooser_marked(int i, int cursor);
+/* Several discs of one game.  add_disc_key: `name` without its extension and without one disc marker ("(Disc 2)",
+ * "[Disk 2 of 3]", " - Disc 2", "CD2", "_CD_2": the word disc/disk/cd, an optional space, '_' or '-', 1..2 digits,
+ * an optional " of N"; the marker must start at a word boundary and end at a non-alphanumeric), emptied brackets and
+ * trailing " -_" removed, case kept.  Returns the disc number, 0 when the name has no marker.
+ * add_disc_groups: group[i] = index of the first member of i's group, else -1; disc[i] = its disc number.  A group
+ * is 2 or more names with the same key (case-insensitive) and all different disc numbers (the same disc twice,
+ * e.g. a .cue and its .bin, stays ungrouped).  Returns the number of groups.
+ * add_disc_m3u: the member names of group g in disc order, one per line, into m3u; title = the shared key.  Returns
+ * the member count, -1 when m3u is too small (never cut). */
+int  add_disc_key(const char *name, char *out, size_t n);
+int  add_disc_groups(const char *const *names, int n, int *group, int *disc);
+int  add_disc_m3u(const char *const *names, const int *disc, int n, const int *group, int g,
+                  char *m3u, size_t cap, char *title, size_t tn);
+/* .m3u text: the next entry into out (1), 0 at the end.  A line is trimmed of blanks and CR; blank lines and
+ * lines starting with '#' are skipped; *p advances. */
+int  add_m3u_next(const char **p, char *out, size_t n);
+/* 1 when a path read from an .m3u stays inside the folder: relative, no ".." component, not empty. */
+int  add_rel_safe(const char *rel);
+/* 1 when the system lists the extension (no dot, case-insensitive). */
+int  add_sys_has_ext(const AddSys *s, const char *ext);
+/* The per-game options file: the frontend reads "<content path>.opt".  Sources beside the item to add:
+ * a = "<name>.opt", b = "<name without extension>.opt"; the target name of an added game is "<final name>.opt". */
+void add_opt_sources(const char *name, char *a, size_t na, char *b, size_t nb);
+void add_opt_target(const char *final_name, char *out, size_t n);
 #endif

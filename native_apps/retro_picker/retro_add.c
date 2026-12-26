@@ -65,6 +65,19 @@ static int ask(Ctx *c, const char *title, const char *text, int n, const char *c
 static void note(Ctx *c, const char *title, const char *text) { const char *l[1] = { "OK" }; ask(c, title, text, 1, l, 0); }
 
 /* ---- the browser ---- */
+/* Marked items (full paths, kept while browsing folders): SELECT adds them all; with none marked it adds the row. */
+enum { MK_MAX = 32 };
+static char g_mk[MK_MAX][FM_PATH_MAX];
+static int g_nmk;
+static int mk_find(const char *p) { for (int i = 0; i < g_nmk; i++) if (!strcmp(g_mk[i], p)) return i; return -1; }
+static bool mk_toggle(const char *p)       /* false when the list is full */
+{
+    int i = mk_find(p);
+    if (i >= 0) { memmove(g_mk[i], g_mk[i + 1], (size_t)(g_nmk - i - 1) * sizeof g_mk[0]); g_nmk--; return true; }
+    if (g_nmk >= MK_MAX) return false;
+    copy_str(g_mk[g_nmk++], sizeof g_mk[0], p);
+    return true;
+}
 typedef struct { FmDir d; char path[FM_PATH_MAX]; int roots; char rootn[16][64]; int nroot; } Br;
 static int br_count(void *x) { Br *b = x; return (b->path[0] ? 1 : 0) + (b->roots ? b->nroot : b->d.n); }
 static void br_row(void *x, int i, LvRow *o)
@@ -76,6 +89,10 @@ static void br_row(void *x, int i, LvRow *o)
     const FmEntry *e = &b->d.e[i];
     o->title = e->name;
     o->glyph = e->type == FM_T_DIR ? LV_GLYPH_FOLDER : LV_GLYPH_FILE;
+    {
+        char fp[FM_PATH_MAX];
+        if (g_nmk && fm_path_join(b->path, e->name, fp, sizeof fp) && mk_find(fp) >= 0) o->glyph = LV_GLYPH_CHECKED;   /* marked */
+    }
     fm_entry_detail(e, det, sizeof det);
     o->detail = det;
 }
@@ -207,8 +224,14 @@ static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *it
 /* Copy src (file or folder) into dstdir by a FmJob, with a progress dialog.  0 ok, -1 failed or cancelled. */
 static void remove_tree(const char *path);
 
+static int g_bi, g_bn;                           /* one progress across a batch: this file of that many */
+static void progress_title(char *t, size_t n, const char *base) { if (g_bn > 1) snprintf(t, n, "%s %d OF %d", base, g_bi <= g_bn ? g_bi : g_bn, g_bn); else snprintf(t, n, "%s", base); }
+
 static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, size_t en)
 {
+    char ttl[48];
+    g_bi++;
+    progress_title(ttl, sizeof ttl, "ADDING");
     char sdir[FM_PATH_MAX];
     fm_path_parent(src, sdir, sizeof sdir);
     const char *name = fm_base(src);
@@ -219,7 +242,7 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
     bool fresh = fm_path_join(dstdir, name, made, sizeof made) && lstat(made, &mst) != 0;   /* only what this copy creates is removed again */
     if (fm_job_init(&j, FM_OP_COPY, sdir, dstdir, names, 1, err, en) != 0) return -1;
     ModalDialog d;
-    modal_dialog_init(&d, "ADDING", "", 1);
+    modal_dialog_init(&d, ttl, "", 1);
     modal_dialog_set_button(&d, 0, "CANCEL", BTN_COLOR_INFO, COLOR_WHITE);
     modal_dialog_set_focus(&d, 0);
     modal_dialog_show(&d);
@@ -264,10 +287,13 @@ static int unpack_item(Ctx *c, const char *src, const char *roms, char *err, siz
     char dest[FM_PATH_MAX], dn[FM_NAME_MAX], sdir[FM_PATH_MAX];
     if (!fm_archive_dest_name(roms, fm_base(src), dn, sizeof dn) || !fm_path_join(roms, dn, dest, sizeof dest)) { snprintf(err, en, "BAD NAME"); return -1; }
     fm_path_parent(src, sdir, sizeof sdir);
+    char ttl[48];
+    g_bi++;
+    progress_title(ttl, sizeof ttl, "UNPACKING");
     FmUnpack u;
     if (fmu_start(&u, src, fm_base(src), dest, sdir, fm_base(src)) != 0) { snprintf(err, en, "%.60s", u.err); return -1; }
     ModalDialog d;
-    modal_dialog_init(&d, "UNPACKING", "", 1);
+    modal_dialog_init(&d, ttl, "", 1);
     modal_dialog_set_button(&d, 0, "CANCEL", BTN_COLOR_INFO, COLOR_WHITE);
     modal_dialog_set_focus(&d, 0);
     modal_dialog_show(&d);
@@ -316,9 +342,90 @@ static int copy_as(Ctx *c, const char *src, const char *roms, const char *uniq, 
     return rc;
 }
 
-/* One chosen item: duplicates, then copy or unpack.  1 added, 0 not added (message set). */
-static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *msg, size_t mn)
+/* Files that travel with a game.  g_missing counts .m3u entries that could not be brought along. */
+static int g_missing;
+
+static bool is_file(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISREG(st.st_mode); }
+
+/* Read a small text file whole (an .m3u: 64 KB at most).  NULL when unreadable. */
+static char *slurp(const char *p)
 {
+    FILE *f = fopen(p, "rb");
+    if (!f) return NULL;
+    char *b = malloc(65537);
+    if (!b) { fclose(f); return NULL; }
+    size_t r = fread(b, 1, 65536, f);
+    b[r] = 0;
+    fclose(f);
+    return b;
+}
+
+/* How many files an .m3u will bring along (the entries that exist beside it and are safe). */
+static int m3u_extra(const char *src)
+{
+    char *t = slurp(src), sdir[FM_PATH_MAX], ln[FM_PATH_MAX], p[FM_PATH_MAX];
+    int n = 0;
+    if (!t) return 0;
+    fm_path_parent(src, sdir, sizeof sdir);
+    const char *q = t;
+    while (add_m3u_next(&q, ln, sizeof ln))
+        if (add_rel_safe(ln) && fm_path_join(sdir, ln, p, sizeof p) && is_file(p)) n++;
+    free(t);
+    return n;
+}
+
+/* .m3u: copy every entry that exists beside it, keeping the relative layout so the list still resolves; an entry
+ * that is missing, unsafe (absolute, "..") or fails to copy is counted in g_missing, never fatal.  An entry
+ * already in the library is left alone. */
+static void bring_m3u_files(Ctx *c, const char *src, const char *roms)
+{
+    char *t = slurp(src), sdir[FM_PATH_MAX], ln[FM_PATH_MAX], from[FM_PATH_MAX], to[FM_PATH_MAX], err[80];
+    if (!t) return;
+    fm_path_parent(src, sdir, sizeof sdir);
+    const char *q = t;
+    while (add_m3u_next(&q, ln, sizeof ln)) {
+        if (!add_rel_safe(ln) || !fm_path_join(sdir, ln, from, sizeof from) || !is_file(from)) { g_missing++; continue; }
+        if (!fm_path_join(roms, ln, to, sizeof to)) { g_missing++; continue; }
+        if (access(to, F_OK) == 0) continue;
+        char td[FM_PATH_MAX];
+        fm_path_parent(to, td, sizeof td);
+        if (arca_mkdirs(td) != 0 && access(td, F_OK) != 0) { g_missing++; continue; }
+        err[0] = 0;
+        if (copy_item(c, from, td, err, sizeof err) != 0) g_missing++;
+    }
+    free(t);
+}
+
+/* A per-game options file beside the source ("<name>.opt", else "<name without extension>.opt") goes to
+ * "<final name>.opt" in the library, where the frontend reads it. */
+static void bring_opt(const char *src, const char *roms, const char *fin)
+{
+    char a[FM_NAME_MAX + 8], b[FM_NAME_MAX + 8], sdir[FM_PATH_MAX], sp[FM_PATH_MAX], tn[FM_NAME_MAX + 8], tp[FM_PATH_MAX];
+    add_opt_sources(fm_base(src), a, sizeof a, b, sizeof b);
+    fm_path_parent(src, sdir, sizeof sdir);
+    const char *cand[2] = { a, b };
+    add_opt_target(fin, tn, sizeof tn);
+    if (!fm_path_join(roms, tn, tp, sizeof tp)) return;
+    for (int i = 0; i < 2; i++) {
+        if (!fm_path_join(sdir, cand[i], sp, sizeof sp) || !is_file(sp)) continue;
+        FILE *in = fopen(sp, "rb"), *out = in ? fopen(tp, "wb") : NULL;
+        if (out) {
+            char buf[4096];
+            size_t r;
+            while ((r = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, r, out);
+            fclose(out);
+            chmod(tp, 0644);
+        }
+        if (in) fclose(in);
+        return;
+    }
+}
+
+/* One chosen item: duplicates, then copy or unpack; an .m3u brings its disc files, an .opt beside the item comes along.
+ * 1 added, 2 already in the library (identical), 0 not added (message set).  fin = the name it has in the library. */
+static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *msg, size_t mn, char *fin, size_t fn)
+{
+    if (fn) fin[0] = 0;
     const char *name = fm_base(src);
     char err[120] = "", uniq[FM_NAME_MAX] = "", clashp[FM_PATH_MAX] = "", sp[FM_PATH_MAX], key[300];
     (void)arca_mkdirs(sys->roms);
@@ -344,7 +451,10 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
     }
     int clash = -1;
     AddDecision dec = n ? add_decide(key, nm, ident, n, &clash) : ADD_GO;
-    if (dec == ADD_SKIP_IDENTICAL) { snprintf(msg, mn, "ALREADY IN THE LIBRARY"); goto out; }
+    if (dec == ADD_SKIP_IDENTICAL) {
+        for (int i = 0; i < n; i++) if (ident[i]) { copy_str(fin, fn, nm[i]); break; }
+        snprintf(msg, mn, "ALREADY IN THE LIBRARY"); ret = 2; goto out;
+    }
     bool replace = false;
     if (dec == ADD_ASK_SAME_TITLE) {
         char t[160];
@@ -372,11 +482,131 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
            : uniq[0] ? copy_as(c, src, sys->roms, uniq, err, sizeof err)
                      : copy_item(c, src, sys->roms, err, sizeof err);
     if (rc != 0) { snprintf(msg, mn, "NOT ADDED: %.60s", err); goto out; }
+    const char *finname = uniq[0] ? uniq : name;
+    if (!unpack) {
+        if (!dir) {
+            char ex3[8];
+            const char *dt = strrchr(name, '.');
+            snprintf(ex3, sizeof ex3, "%s", dt ? dt + 1 : "");
+            if (!strcasecmp(ex3, "m3u")) bring_m3u_files(c, src, sys->roms);
+            bring_opt(src, sys->roms, finname);
+        }
+        copy_str(fin, fn, finname);
+    } else copy_str(fin, fn, name);
     snprintf(msg, mn, "ADDED %.50s", uniq[0] ? uniq : name);
     ret = 1;
 out:
     fm_dir_free(&ex);
     return ret;
+}
+
+/* A batch: n chosen items (full paths).  One system chooser per group of items with the same guess (all items
+ * when a system was preselected), the password once, then every item in turn: the duplicate dialog for each
+ * conflicting one, one progress counter across the whole batch.  Items of a multi-disc game (names that differ
+ * only by a disc marker) on a system that lists m3u get one question, ONE ENTRY FOR ALL DISCS?, default YES:
+ * YES writes "<title>.m3u" listing the added discs in order, NO adds them as separate games.
+ * Returns the number added; -1 when the password was refused or cancelled (msg set). */
+typedef struct { char path[FM_PATH_MAX]; bool dir; int pick, grp, disc; bool done; } BItem;
+
+static int add_batch(Ctx *c, Framebuffer *fb, TouchInput *touch, GamepadManager *gm, const AddSys *sys, int nsys,
+                     int pre, BItem *it, int n, bool *authed, char *msg, size_t mn)
+{
+    int added = 0, same = 0, failed = 0;
+    char last[120] = "";
+    for (int i = 0; i < n; i++) it[i].pick = -2, it[i].grp = -1, it[i].done = false;
+    for (int i = 0; i < n; i++) {                       /* system: asked once per group of equal guesses */
+        if (it[i].pick != -2) continue;
+        int g = pre >= 0 && pre < nsys ? pre : guess_for(sys, nsys, it[i].path, it[i].dir);
+        char label[64];
+        int cnt = 0;
+        for (int j = i; j < n; j++) if (it[j].pick == -2 && (pre >= 0 || guess_for(sys, nsys, it[j].path, it[j].dir) == g)) cnt++;
+        if (cnt > 1) snprintf(label, sizeof label, "%d ITEMS", cnt); else snprintf(label, sizeof label, "%.40s", fm_base(it[i].path));
+        int si = choose_system(c, sys, nsys, g, label);
+        for (int j = i; j < n; j++)
+            if (it[j].pick == -2 && (pre >= 0 || guess_for(sys, nsys, it[j].path, it[j].dir) == g)) it[j].pick = si;   /* -1 = cancelled */
+    }
+    int todo = 0;
+    for (int i = 0; i < n; i++) todo += it[i].pick >= 0;
+    if (!todo) return 0;
+    if (!*authed) {
+        char out[64];
+        PrivState ps = priv_call(fb, touch, gm, (const char *const[]){ "auth-check", "either", NULL }, NULL, 0, out, sizeof out);
+        if (ps != PRIV_OK) { snprintf(msg, mn, ps == PRIV_CANCEL ? "CANCELLED" : "%s", priv_state_text(ps)); return -1; }
+        *authed = true;
+    }
+    for (int s = 0; s < nsys; s++) {                    /* multi-disc games, per system that can hold an .m3u */
+        if (!add_sys_has_ext(&sys[s], "m3u")) continue;
+        const char *nm[MK_MAX];
+        int idx[MK_MAX], k = 0, grp[MK_MAX], disc[MK_MAX];
+        for (int i = 0; i < n && k < MK_MAX; i++) {
+            const char *b = fm_base(it[i].path), *dt = strrchr(b, '.');
+            if (it[i].pick != s || it[i].dir || (dt && !strcasecmp(dt, ".m3u"))) continue;
+            nm[k] = b; idx[k++] = i;
+        }
+        if (k < 2 || add_disc_groups(nm, k, grp, disc) == 0) continue;
+        for (int a = 0; a < k; a++) {
+            it[idx[a]].disc = disc[a];
+            if (grp[a] < 0 || it[idx[a]].grp != -1) continue;
+            char title[64], q[160];
+            int members = 0;
+            add_disc_key(nm[a], title, sizeof title);
+            for (int b2 = 0; b2 < k; b2++) members += grp[b2] == grp[a];
+            snprintf(q, sizeof q, "%.50s\n%d DISCS FOUND", title, members);
+            const char *lab[3] = { "YES", "NO", "CANCEL" };
+            int ans = ask(c, "ONE ENTRY FOR ALL DISCS?", q, 3, lab, 2);
+            for (int b2 = 0; b2 < k; b2++) {
+                if (grp[b2] != grp[a]) continue;
+                if (ans == 0) it[idx[b2]].grp = idx[a];
+                else if (ans == 2) it[idx[b2]].done = true, failed++;
+                else it[idx[b2]].grp = -3;              /* NO: added separately */
+            }
+        }
+    }
+    g_bi = 0; g_bn = 0; g_missing = 0;
+    for (int i = 0; i < n; i++) {
+        if (it[i].pick < 0 || it[i].done) continue;
+        const char *dt = strrchr(fm_base(it[i].path), '.');
+        g_bn += 1 + (!it[i].dir && dt && !strcasecmp(dt, ".m3u") ? m3u_extra(it[i].path) : 0);
+    }
+    for (int i = 0; i < n; i++) {
+        if (it[i].pick < 0 || it[i].done) continue;
+        if (it[i].grp < 0) {                              /* a single item */
+            char fin[FM_NAME_MAX];
+            int r = add_one(c, &sys[it[i].pick], it[i].path, it[i].dir, msg, mn, fin, sizeof fin);
+            if (r == 1) added++; else if (r == 2) same++; else failed++;
+            copy_str(last, sizeof last, msg);
+            it[i].done = true;
+            continue;
+        }
+        int g = it[i].grp;                                /* a disc group: members in item order, then the list */
+        char fins[MK_MAX][FM_NAME_MAX];
+        const char *fp[MK_MAX];
+        int md[MK_MAX], mg[MK_MAX], k = 0;
+        for (int j = i; j < n && k < MK_MAX; j++) {
+            if (it[j].grp != g || it[j].done) continue;
+            it[j].done = true;
+            int r = add_one(c, &sys[it[j].pick], it[j].path, false, msg, mn, fins[k], sizeof fins[k]);
+            if (r == 1) added++; else if (r == 2) same++; else failed++;
+            copy_str(last, sizeof last, msg);
+            if (r) { fp[k] = fins[k]; md[k] = it[j].disc; mg[k] = 0; k++; }
+        }
+        if (k >= 2) {
+            char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
+            add_disc_key(fm_base(it[g].path), tt, sizeof tt);
+            snprintf(tn, sizeof tn, "%.200s.m3u", tt);
+            if (add_disc_m3u(fp, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys[it[g].pick].roms, tn, mp, sizeof mp)) {
+                FILE *f = fopen(mp, "wb");
+                if (f) { fputs(m3u, f); fclose(f); chmod(mp, 0644); }
+                else { failed++; snprintf(last, sizeof last, "COULD NOT WRITE %.40s", tn); }
+            }
+        }
+    }
+    if (n == 1) { if (g_missing) snprintf(msg + strlen(msg), mn - strlen(msg), "\n%d DISC FILE%s MISSING", g_missing, g_missing == 1 ? "" : "S"); return added; }
+    snprintf(msg, mn, "ADDED %d OF %d", added, n);
+    if (same) snprintf(msg + strlen(msg), mn - strlen(msg), "\n%d ALREADY THERE", same);
+    if (failed) snprintf(msg + strlen(msg), mn - strlen(msg), "\n%d NOT ADDED: %.50s", failed, last);
+    if (g_missing) snprintf(msg + strlen(msg), mn - strlen(msg), "\n%d DISC FILE%s MISSING", g_missing, g_missing == 1 ? "" : "S");
+    return added;
 }
 
 int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointer *ptr,
@@ -397,6 +627,7 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
     lv.jump_activates = true;
     br_load(&br, &lv, "");
     int added = 0, press = 0, focus = 0;
+    g_nmk = 0;
     bool authed = false, done = false;
     while (!done) {
         tick(&c);
@@ -404,15 +635,17 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         top_bar_layout(&bar);
         int top = bar.L.bottom + 6, bot = SCREEN_SAFE_BOTTOM - fb_ui_pc(66);
         lv.rect = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, bot - top };
-        UiRect sel = { SCREEN_SAFE_LEFT + 8, bot + fb_ui_pc(20), SCREEN_SAFE_WIDTH - 16, fb_ui_pc(40) };
+        UiRect mark = { SCREEN_SAFE_LEFT + 8, bot + fb_ui_pc(20), (SCREEN_SAFE_WIDTH - 16) * 2 / 5 - 4, fb_ui_pc(40) };
+        UiRect sel = { mark.x + mark.w + 8, mark.y, SCREEN_SAFE_WIDTH - 16 - mark.w - 8, mark.h };
         bool inside_sel = c.ts.x >= sel.x && c.ts.x < sel.x + sel.w && c.ts.y >= sel.y && c.ts.y < sel.y + sel.h;
+        bool inside_mark = c.ts.x >= mark.x && c.ts.x < mark.x + mark.w && c.ts.y >= mark.y && c.ts.y < mark.y + mark.h;
         const ButtonState *bt = c.in.buttons;
         lv.active = focus == 0;
-        if (c.ts.pressed) press = inside_sel;
+        if (c.ts.pressed) press = inside_sel ? 1 : inside_mark ? 2 : 0;
         TbHit bh = top_bar_touch(&bar, &c.ts);
         LvEvent ev = lv_input(&lv, &c.ts, &c.in, c.now);
-        bool do_sel = false, do_open = ev == LV_EV_ACTIVATE;
-        if (c.ts.released) { if (press && inside_sel) do_sel = true; press = 0; }
+        bool do_mk = false, do_sel = false, do_open = ev == LV_EV_ACTIVATE;
+        if (c.ts.released) { if (press == 1 && inside_sel) do_sel = true; if (press == 2 && inside_mark) do_mk = true; press = 0; }
         if (focus == 0 && bt[BTN_ID_DOWN].pressed && lv.cursor == lv.count - 1) focus = 1;
         else if (focus == 1 && bt[BTN_ID_UP].pressed) focus = 0;
         if (bt[BTN_ID_RIGHT].pressed) do_sel = true;       /* Right = SELECT the highlighted item */
@@ -432,27 +665,32 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         }
         /* a mount root (or the roots view) is a whole stick, never one game: opening it stays allowed */
         bool is_root = have && (br.roots || (dir && !strncmp(cur, "/media/usb", 10) && !strchr(cur + 10, '/')));
+        if ((do_mk || bt[BTN_ID_LEFT].pressed) && have && !is_root && !done) {     /* Left or the MARK button: (un)mark the row */
+            if (!mk_toggle(cur)) note(&c, "TOO MANY", "MARK AT MOST 32 ITEMS, THEN SELECT");
+            memset(&c.in, 0, sizeof c.in);
+        }
         if (do_sel && is_root && !done) {
             note(&c, "NOT A GAME", "OPEN THE STICK AND PICK A GAME");
             memset(&c.in, 0, sizeof c.in);
             do_sel = false;
         }
-        if (do_sel && have && !done) {
-            const AddSys *pick = NULL;
-            int g = preselect_sys >= 0 && preselect_sys < nsys ? preselect_sys : guess_for(sys, nsys, cur, dir);
-            int si = choose_system(&c, sys, nsys, g, fm_base(cur));
-            if (si >= 0) pick = &sys[si];
-            if (pick) {
-                if (!authed) {
-                    char out[64];
-                    PrivState ps = priv_call(fb, touch, gm, (const char *const[]){ "auth-check", "either", NULL }, NULL, 0, out, sizeof out);
-                    if (ps == PRIV_OK) authed = true;
-                    else { snprintf(msg, msgn, ps == PRIV_CANCEL ? "CANCELLED" : "%s", priv_state_text(ps)); done = true; added = added ? added : -1; }
-                }
-                if (authed) {
-                    int r = add_one(&c, pick, cur, dir, msg, msgn);
+        if (do_sel && !done && (g_nmk || have)) {
+            BItem *it = calloc(MK_MAX, sizeof *it);
+            int n = 0;
+            if (it) {
+                if (g_nmk) for (; n < g_nmk; n++) {
+                    struct stat st;
+                    copy_str(it[n].path, sizeof it[n].path, g_mk[n]);
+                    it[n].dir = stat(g_mk[n], &st) == 0 && S_ISDIR(st.st_mode);
+                } else { copy_str(it[0].path, sizeof it[0].path, cur); it[0].dir = dir; n = 1; }
+                msg[0] = 0;
+                int r = add_batch(&c, fb, touch, gm, sys, nsys, preselect_sys, it, n, &authed, msg, msgn);
+                free(it);
+                if (r < 0) { done = true; added = added ? added : -1; }
+                else {
                     added += r;
                     if (msg[0]) note(&c, r ? "DONE" : "NOT ADDED", msg);
+                    g_nmk = 0;
                     int keep = lv.cursor;
                     br_load(&br, &lv, br.roots ? "" : br.path);   /* stay in the folder, on the same row */
                     if (lv.count > 0) lv_move_to(&lv, keep < lv.count ? keep : lv.count - 1);
@@ -463,9 +701,13 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         fb_clear(fb, COLOR_BG);
         top_bar_draw(fb, &bar);
         lv_draw(fb, &lv, "EMPTY");
-        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), "UP/DOWN MOVE   ENTER OPEN   RIGHT SELECT   ESC BACK", RGB(160, 160, 170), fb_ui_text(1));
+        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), "UP/DOWN MOVE   ENTER OPEN   LEFT MARK   RIGHT SELECT   ESC BACK", RGB(160, 160, 170), fb_ui_text(1));
+        fb_fill_rect(fb, mark.x, mark.y, mark.w, mark.h, RGB(60, 70, 110));
+        text_draw_centered(fb, mark.x + mark.w / 2, mark.y + mark.h / 2, "MARK", COLOR_WHITE, fb_ui_text(2));
         fb_fill_rect(fb, sel.x, sel.y, sel.w, sel.h, RGB(40, 110, 60));
-        text_draw_centered(fb, sel.x + sel.w / 2, sel.y + sel.h / 2, have ? "SELECT" : "SELECT (CHOOSE A GAME OR FOLDER)", COLOR_WHITE, fb_ui_text(2));
+        char slabel[48];
+        if (g_nmk) snprintf(slabel, sizeof slabel, "ADD %d MARKED", g_nmk); else snprintf(slabel, sizeof slabel, "%s", have ? "SELECT" : "SELECT (CHOOSE A GAME)");
+        text_draw_centered(fb, sel.x + sel.w / 2, sel.y + sel.h / 2, slabel, COLOR_WHITE, fb_ui_text(2));
         if (focus == 1) ui_focus_ring(fb, sel.x, sel.y, sel.w, sel.h, 0, false);
         present(&c);
         usleep(16000);
