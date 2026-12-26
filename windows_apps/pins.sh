@@ -73,6 +73,10 @@ WINE_PATCHES=(
     # ws2_32's host entry for the local name leaves out adapters without an IPv4 address instead of listing
     # 0.0.0.0 for them, so a reverse lookup of each listed address can succeed.
     "$SRC/wine-ws2_32-local-ips.patch"
+    # dsound gets the registry option Resampler (HKCU\Software\Wine\DirectSound, or the program's AppDefaults
+    # key): "linear" resamples a buffer whose frequency differs from the device's by interpolating two frames
+    # instead of the FIR filter, which costs a core of emulated code per pitch-shifted buffer; unset keeps the FIR.
+    "$SRC/wine-dsound-resampler-option.patch"
 )
 # otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
 # that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for
@@ -87,7 +91,7 @@ OTVDM_PATCHES=(
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
 # a program can copy the start of their functions (see there).
-PE_DLLS=(ddraw d2d1 kernel32 kernelbase mcicda ntdll user32 wined3d ws2_32)
+PE_DLLS=(ddraw d2d1 dsound kernel32 kernelbase mcicda ntdll user32 wined3d ws2_32)
 # win32u's Unix part (win32u.so), rebuilt for i386 from the same Wine source and configured like WineHQ's build.
 # A separate list: chroot-setup.sh applies WINE_PATCHES on the unit, where the lab keeps WineHQ's win32u.so.
 WIN32U_PATCHES=(

@@ -1,0 +1,119 @@
+diff --git a/dlls/dsound/dsound_main.c b/dlls/dsound/dsound_main.c
+--- a/dlls/dsound/dsound_main.c
++++ b/dlls/dsound/dsound_main.c
+@@ -83,6 +83,8 @@
+ 
+ /* All default settings, you most likely don't want to touch these, see wiki on UsefulRegistryKeys */
+ int ds_hel_buflen = 32768 * 2;
++/* Resampler = "linear" selects 2-tap linear interpolation instead of the FIR resampler */
++BOOL ds_resampler_linear = FALSE;
+ 
+ /*
+  * Get a config key from either the app-specific or the default config
+@@ -134,10 +136,14 @@
+     if (!get_config_key( hkey, appkey, "HelBuflen", buffer, MAX_PATH ))
+         ds_hel_buflen = atoi(buffer);
+ 
++    if (!get_config_key( hkey, appkey, "Resampler", buffer, MAX_PATH ))
++        ds_resampler_linear = !strcmp(buffer, "linear");
++
+     if (appkey) RegCloseKey( appkey );
+     if (hkey) RegCloseKey( hkey );
+ 
+     TRACE("ds_hel_buflen = %d\n", ds_hel_buflen);
++    TRACE("ds_resampler_linear = %d\n", ds_resampler_linear);
+ }
+ 
+ static const char * get_device_id(LPCGUID pGuid)
+diff --git a/dlls/dsound/dsound_private.h b/dlls/dsound/dsound_private.h
+--- a/dlls/dsound/dsound_private.h
++++ b/dlls/dsound/dsound_private.h
+@@ -35,6 +35,7 @@
+ #define DS_MAX_CHANNELS 6
+ 
+ extern int ds_hel_buflen;
++extern BOOL ds_resampler_linear;
+ 
+ /*****************************************************************************
+  * Predeclare the interface implementation structures
+diff --git a/dlls/dsound/mixer.c b/dlls/dsound/mixer.c
+--- a/dlls/dsound/mixer.c
++++ b/dlls/dsound/mixer.c
+@@ -314,6 +314,68 @@
+     return count;
+ }
+ 
++/* Input frame pos of the buffer; the first committed_samples frames come from the committed data. */
++static inline float get_resample_sample(const IDirectSoundBufferImpl *dsb, UINT committed_samples,
++        UINT pos, DWORD channel)
++{
++    UINT istride = dsb->pwfx->nBlockAlign;
++
++    if (pos < committed_samples)
++        return get_current_sample(dsb, dsb->committedbuff, dsb->writelead,
++                dsb->committed_mixpos + pos * istride, channel);
++    return get_current_sample(dsb, dsb->buffer->memory, dsb->buflen, dsb->sec_mixpos + pos * istride, channel);
++}
++
++/* Resampler = "linear": interpolates between two adjacent input frames, and steps the position with
++ * integer arithmetic, where cp_fields_resample() builds a FIR kernel for every output frame. It consumes
++ * the same number of input frames and leaves the same freqAccNum. */
++static UINT cp_fields_resample_linear(IDirectSoundBufferImpl *dsb, UINT count, LONG64 *freqAccNum)
++{
++    UINT i, channel;
++    UINT ostride = dsb->device->pwfx->nChannels * sizeof(float);
++    UINT committed_samples = 0;
++
++    LONG64 freqAcc_start = *freqAccNum;
++    LONG64 freqAcc_end = freqAcc_start + count * dsb->freqAdjustNum;
++    LONG64 den = dsb->freqAdjustDen;
++    UINT max_ipos = freqAcc_end / den;
++    UINT required_input = max_ipos + 1;
++    UINT ipos = freqAcc_start / den;
++    UINT step_int = dsb->freqAdjustNum / den;
++    LONG64 step_frac = dsb->freqAdjustNum % den;
++    LONG64 frac = freqAcc_start % den;
++    float inv_den = 1.0f / den;
++
++    *freqAccNum = freqAcc_end % den;
++
++    if (!secondarybuffer_is_audible(dsb))
++        return max_ipos;
++
++    if (dsb->use_committed) {
++        committed_samples = (dsb->writelead - dsb->committed_mixpos) / dsb->pwfx->nBlockAlign;
++        committed_samples = committed_samples <= required_input ? committed_samples : required_input;
++    }
++
++    for (i = 0; i < count; i++) {
++        float t = frac * inv_den;
++
++        for (channel = 0; channel < dsb->mix_channels; channel++) {
++            float s0 = get_resample_sample(dsb, committed_samples, ipos, channel);
++            float s1 = get_resample_sample(dsb, committed_samples, ipos + 1, channel);
++            dsb->put(dsb, i * ostride, channel, s0 + (s1 - s0) * t);
++        }
++
++        ipos += step_int;
++        frac += step_frac;
++        if (frac >= den) {
++            frac -= den;
++            ipos++;
++        }
++    }
++
++    return max_ipos;
++}
++
+ static UINT cp_fields_resample(IDirectSoundBufferImpl *dsb, UINT count, LONG64 *freqAccNum)
+ {
+     UINT i, channel;
+@@ -406,6 +468,8 @@
+ 
+     if (dsb->freqAdjustNum == dsb->freqAdjustDen)
+         adv = cp_fields_noresample(dsb, count); /* *freqAccNum is unmodified */
++    else if (ds_resampler_linear)
++        adv = cp_fields_resample_linear(dsb, count, freqAccNum);
+     else
+         adv = cp_fields_resample(dsb, count, freqAccNum);
+ 
