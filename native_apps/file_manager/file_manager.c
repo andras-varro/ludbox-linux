@@ -4,8 +4,8 @@
  * Two ListViews (common/list_view.c) side by side, each in a header-labelled
  * frame; an action bar underneath works on the marked rows of the active pane
  * (or the cursor row) into the other pane's folder.  Browsing is confined to
- * a few ROOTS: the data folder, the ScummVM games folder, the audio folder and
- * every mounted USB stick (mounted by /usr/sbin/arca-storage).  The logic that
+ * a few ROOTS: MY FILES (the profile's own data folder; Simple mode shows only this) and
+ * every mounted USB stick (mounted by /usr/sbin/arca-storage); Expert adds SHARED, GAMES, AUDIO and SYSTEM.  The logic that
  * has no screen in it lives in fm_core.c, under a host test.
  *
  * Copy, move and delete are an FmJob advanced from the main loop in small
@@ -66,7 +66,8 @@
 #define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
 #define CD_MP           "/media/cd0"                /* the one mounted CD image */
 #define CD_CACHE        arca_data_path("winecellar/cdcache")   /* a call (common/arca_user.h); windows_apps/wincd.sh cooks into the same directory */
-#define DATA_DIR        arca_data_path("")   /* the user's data directory */
+#define DATA_DIR        arca_data_path("")   /* the account's shared data directory (Expert: SHARED) */
+#define MYFILES_DIR     arca_pdata_path("")  /* the profile's own data directory (MY FILES) */
 #define GAMES_DIR       arca_data_path("games")     /* where scummvm-arca/README.md tells users to put game folders */
 #define AUDIO_DIR       "/opt/sound"                /* the effect clips and music beds (native_apps/build-and-deploy.sh) */
 #define SYSTEM_DIR      "/"                         /* the expert-mode root: the whole filesystem */
@@ -164,11 +165,29 @@ static int run_storage(const char *verb, const char *arg, FmStLine *out, int max
 static int refresh_roots(void) {
     usb_sig = usb_disk_sig();          /* before the mount: a node arriving during it is seen next */
     n_roots = 0;
-    if (is_dir_path(DATA_DIR)) root_add("DATA", DATA_DIR, false, false, NULL);
-    if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
-    if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
-    if (expert && is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
-    if (expert) root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
+    FmRootKind fixed[8];
+    int nf = fm_fixed_roots(expert, fixed, 8);       /* Simple: MY FILES only; Expert adds the shared folders and "/" */
+    for (int i = 0; i < nf; i++) {
+        switch (fixed[i]) {
+        case FM_ROOT_MYFILES:
+            if (!is_dir_path(MYFILES_DIR)) (void)arca_mkdirs(MYFILES_DIR);
+            if (is_dir_path(MYFILES_DIR)) root_add("MY FILES", MYFILES_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_SHARED:
+            if (is_dir_path(DATA_DIR)) root_add("SHARED", DATA_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_GAMES:
+            if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
+            if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_AUDIO:
+            if (is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_SYSTEM:
+            root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
+            break;
+        }
+    }
 
     FmStLine lines[16];
     int n = run_storage("mount", NULL, lines, 16);
@@ -334,7 +353,7 @@ static void pane_open_roots(Pane *p) {
         if (cur[0] && !strcmp(roots[i].path, cur)) { lv_move_to(&p->lv, i); break; }
 }
 
-/* Simple mode drops DATA's ssh/ (the unit's SSH keys, not the user's files); expert shows it.
+/* Simple mode drops ssh/ from the account data folder (reached only if MY FILES falls back to it) (the unit's SSH keys, not the user's files); expert shows it.
  * A mode toggle reloads every pane, so it reappears without a rescan. */
 static void hide_simple(Pane *p) {
     if (expert || strcmp(p->path, DATA_DIR)) return;

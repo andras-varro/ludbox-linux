@@ -292,6 +292,10 @@ bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t
 
 /* Files always starts in Simple mode: Expert is never read from a config key and never saved. */
 bool fm_expert_at_start(void);
+/* The fixed (non-removable) roots of the root list, in order.  Simple mode: MY FILES only (the profile's own data; no shared
+ * folder, no system).  Expert mode adds SHARED (the account data folder), GAMES, AUDIO and SYSTEM.  USB sticks and the CD come after. */
+typedef enum { FM_ROOT_MYFILES, FM_ROOT_SHARED, FM_ROOT_GAMES, FM_ROOT_AUDIO, FM_ROOT_SYSTEM } FmRootKind;
+int fm_fixed_roots(bool expert, FmRootKind *out, int max);
 /* Is `path` inside `root` once both are resolved through symlinks?  A link inside a root that points out of it
  * is refused.  False when either does not exist. */
 bool fm_root_contains_real(const char *root, const char *path);

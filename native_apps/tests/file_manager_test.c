@@ -948,6 +948,16 @@ static void group_t(void) {
 static void group_u(void) {
     char root[FM_PATH_MAX], in[FM_PATH_MAX], out[FM_PATH_MAX], lnk[FM_PATH_MAX], f[FM_PATH_MAX];
     CHECK(!fm_expert_at_start(), "U expert is off at start");
+    {
+        FmRootKind k[8];
+        int n = fm_fixed_roots(false, k, 8);
+        CHECK(n == 1 && k[0] == FM_ROOT_MYFILES, "U Simple has MY FILES and nothing else fixed (%d)", n);
+        n = fm_fixed_roots(true, k, 8);
+        bool sh = false, sy = false, my = false;
+        for (int i = 0; i < n; i++) { sh |= k[i] == FM_ROOT_SHARED; sy |= k[i] == FM_ROOT_SYSTEM; my |= k[i] == FM_ROOT_MYFILES; }
+        CHECK(n == 5 && sh && sy && my, "U Expert has MY FILES, SHARED and SYSTEM (%d)", n);
+        CHECK(fm_fixed_roots(true, k, 2) == 2, "U the root list is capped at max");
+    }
     P(root, TMP, "uroot"); P(out, TMP, "uoutside"); mk(root); mk(out);
     P(in, root, "sub"); mk(in);
     P(lnk, root, "escape"); (void)symlink(out, lnk);

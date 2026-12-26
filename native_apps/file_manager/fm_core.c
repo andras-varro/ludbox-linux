@@ -974,6 +974,16 @@ bool fm_back_exits(bool esc_or_b, bool at_folder) {
 
 bool fm_expert_at_start(void) { return false; }
 
+int fm_fixed_roots(bool expert, FmRootKind *out, int max) {
+    static const FmRootKind simple[] = { FM_ROOT_MYFILES };
+    static const FmRootKind deep[] = { FM_ROOT_MYFILES, FM_ROOT_SHARED, FM_ROOT_GAMES, FM_ROOT_AUDIO, FM_ROOT_SYSTEM };
+    const FmRootKind *src = expert ? deep : simple;
+    int n = expert ? (int)(sizeof deep / sizeof deep[0]) : (int)(sizeof simple / sizeof simple[0]);
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) out[i] = src[i];
+    return n;
+}
+
 bool fm_root_contains_real(const char *root, const char *path) {
     char rr[PATH_MAX], pr[PATH_MAX];
     if (!root || !path || !realpath(root, rr) || !realpath(path, pr)) return false;
