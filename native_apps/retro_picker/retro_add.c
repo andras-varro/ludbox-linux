@@ -139,15 +139,15 @@ static int guess_for(const AddSys *s, int n, const char *path, bool dir)
 }
 
 /* The system chooser: a list of installed systems, prefilled; Enter/tap twice or OK picks.  Returns an index or -1. */
-static const AddSys *g_ss; static int g_nss, g_pre = -1;
+static const AddSys *g_ss; static int g_nss, g_pre = -1, g_cur = 0;
 static int ss_n(void *x) { (void)x; return g_nss; }
 static void ss_row(void *x, int i, LvRow *o)
 {
     static char ex[48], ti[64];
     (void)x;
     o->title = g_ss[i].name;
-    if (g_pre >= 0) {                                 /* a guess was made: its row carries a check mark and the word */
-        o->glyph = i == g_pre ? LV_GLYPH_CHECKED : LV_GLYPH_BLANK;
+    {                                                 /* the X marks the row under the cursor; "(SUGGESTED)" stays on the guessed row */
+        o->glyph = add_chooser_marked(i, g_cur) ? LV_GLYPH_CHECKED : LV_GLYPH_BLANK;   /* the X is the cursor row; the guess only started it there */
         if (i == g_pre) { snprintf(ti, sizeof ti, "%.40s  (SUGGESTED)", g_ss[i].name); o->title = ti; }
     }
     snprintf(ex, sizeof ex, "%.40s%s", g_ss[i].exts, strlen(g_ss[i].exts) > 40 ? ".." : "");   /* a long list must not run over the name */
@@ -161,7 +161,8 @@ static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *it
     lv_init(&lv, (LvSource){ ss_n, ss_row, NULL }, (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16, bot - top }, fb_ui_pc(34));
     lv.active = true; lv.jump_activates = true;
     lv_sync(&lv);
-    if (pre >= 0) lv_move_to(&lv, pre);
+    g_cur = add_chooser_start(pre, n);
+    if (pre >= 0) lv_move_to(&lv, g_cur);
     UiRect ok = { SCREEN_SAFE_LEFT + 8, bot + fb_ui_pc(8), SCREEN_SAFE_WIDTH / 2 - 12, fb_ui_pc(40) };
     UiRect cn = { SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2 + 4, ok.y, ok.w, ok.h };
     int res = -2, focus = 0;                          /* focus 0 list, 1 OK, 2 CANCEL */
@@ -171,6 +172,7 @@ static int choose_system(Ctx *c, const AddSys *s, int n, int pre, const char *it
         lv.active = focus == 0;
         LvEvent ev = lv_input(&lv, &c->ts, &c->in, c->now);
         const ButtonState *bt = c->in.buttons;
+        g_cur = lv.cursor;                                /* the X follows the cursor */
         if (ev == LV_EV_ACTIVATE) res = lv.cursor;
         if (c->ts.pressed) press = (c->ts.x >= ok.x && c->ts.x < ok.x + ok.w && c->ts.y >= ok.y && c->ts.y < ok.y + ok.h) ? 1 :
                                    (c->ts.x >= cn.x && c->ts.x < cn.x + cn.w && c->ts.y >= cn.y && c->ts.y < cn.y + cn.h) ? 2 : 0;

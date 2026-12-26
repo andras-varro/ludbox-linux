@@ -79,6 +79,10 @@ int main(void)
         const char *t4[1] = { "x.y" };
         add_unique_name("x.y", 1, t4, 1, u, sizeof u);         CHECK(!strcmp(u, "x.y (2)"));   /* a folder name has no extension */
     }
+    /* system chooser: the X is the cursor row; a guess only sets the start row */
+    CHECK(add_chooser_start(3, 5) == 3 && add_chooser_start(-1, 5) == 0 && add_chooser_start(7, 5) == 0);
+    CHECK(add_chooser_marked(2, 2) == 1 && add_chooser_marked(3, 2) == 0);   /* guess row 3, cursor moved to 2: the X is on 2 */
+    { int cur = add_chooser_start(3, 5), marks = 0; cur = 1; for (int i = 0; i < 5; i++) marks += add_chooser_marked(i, cur); CHECK(marks == 1 && add_chooser_marked(1, cur) && !add_chooser_marked(3, cur)); }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);
     return fails ? 1 : 0;

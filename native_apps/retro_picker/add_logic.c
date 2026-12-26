@@ -131,3 +131,13 @@ void add_unique_name(const char *name, int is_dir, const char *const *taken, int
         if (!used) return;
     }
 }
+
+int add_chooser_start(int pre, int n)
+{
+    return pre >= 0 && pre < n ? pre : 0;
+}
+
+int add_chooser_marked(int i, int cursor)
+{
+    return i == cursor;
+}

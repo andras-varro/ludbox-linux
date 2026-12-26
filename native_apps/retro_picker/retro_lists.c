@@ -123,3 +123,8 @@ int rl_title_match(const char *title, const char *query)
     }
     return 0;
 }
+
+int rl_visible(const RlList *hidden, const char *sys, const char *file, int hidden_view)
+{
+    return (rl_find(hidden, sys, file) >= 0) == (hidden_view != 0);
+}

@@ -108,6 +108,18 @@ int main(void)
     rl_clear(&q);
     rl_free(&q);
 
+    /* H hidden list: a game is visible in normal views unless listed, and only then in the Hidden view */
+    {
+        RlList h = {0}, h2 = {0};
+        check(rl_visible(&h, "gb", "a", 0) == 1 && rl_visible(&h, "gb", "a", 1) == 0, "H nothing hidden: normal views show it, Hidden view does not");
+        check(rl_toggle(&h, "gb", "a") == 1 && rl_toggle(&h, "nes", "b") == 1, "H hide two games");
+        check(rl_visible(&h, "gb", "a", 0) == 0 && rl_visible(&h, "gb", "a", 1) == 1, "H a hidden game leaves the normal views and fills the Hidden view");
+        check(rl_visible(&h, "gb", "b", 0) == 1 && rl_visible(&h, "nes", "a", 0) == 1, "H same file under another system, or another file, stays visible");
+        char hp[300]; snprintf(hp, sizeof hp, "%s/hidden", dir);
+        check(rl_save(&h, hp) == 0 && rl_load(&h2, hp) == 2 && rl_visible(&h2, "nes", "b", 0) == 0, "H the hidden set survives save and load");
+        check(rl_toggle(&h2, "gb", "a") == 0 && rl_visible(&h2, "gb", "a", 0) == 1 && rl_visible(&h2, "gb", "a", 1) == 0, "H unhide brings it back");
+        unlink(hp); rl_free(&h); rl_free(&h2);
+    }
     rl_free(&f); rl_free(&r); rl_free(&g);
     rmdir(dir);
     printf("retro_lists_test: %d/%d checks passed\n", checks - fails, checks);

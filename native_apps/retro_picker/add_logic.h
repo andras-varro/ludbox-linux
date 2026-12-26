@@ -26,4 +26,9 @@ int  add_path_same(const char *a, const char *b);
 /* A name for KEEP BOTH when `name` is already in `taken`: "game (2).dsk", then (3)...; a folder keeps its whole
  * name ("dir (2)"); unchanged when free.  Pure: the caller supplies the existing names. */
 void add_unique_name(const char *name, int is_dir, const char *const *taken, int n, char *out, size_t cap);
+/* The system chooser (retro_add.c): the X sits on the row under the cursor and nowhere else.  A guess only sets
+ * where the cursor starts: add_chooser_start gives that row (0 when there is no guess), add_chooser_marked says
+ * whether row i carries the X for the current cursor. */
+int add_chooser_start(int pre, int n);
+int add_chooser_marked(int i, int cursor);
 #endif

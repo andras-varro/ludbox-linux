@@ -46,9 +46,10 @@
  * (finger or mouse button still on it, or Enter/Space/A/X held) opens a menu and launches
  * nothing: FAVOURITE (UNFAVOURITE on a favourite), ADD TO HOME (a home-grid shortcut tile that
  * starts the game, `--play`), CANCEL, and in the Recent view also REMOVE and CLEAR ALL (after a
- * confirm); driven by touch, mouse, keyboard and pad alike.
+ * confirm); HIDE (UNHIDE in the Hidden view) takes the game out of every normal view of this profile, no password, no file
+ * deleted; the list is <data>/hidden beside favourites, and the Hidden view shows only while it holds a game; driven by touch, mouse, keyboard and pad alike.
  *
- * ADD (a button right of the search field; Right from the search field focuses it, Left returns, Down goes to the
+ * ADD (in All games and the system views, not in Favourites, Recent or Hidden: a button right of the search field; Right from the search field focuses it, Left returns, Down goes to the
  * list, Enter/Space/A/X act; disabled when no system is installed) opens retro_add.h: browse any folder or file
  * (Right = SELECT the highlighted item), choose the system (prefilled from the view or the extension), confirm the
  * admin or user password once, then copy or unpack into the system's roms folder; duplicates are checked by
@@ -121,12 +122,12 @@ static int     g_nfull;
 #define SEARCH_MAX 40
 static char    g_query[SEARCH_MAX + 1];   /* the search text; kept across views, not saved */
 static int     g_sfocus;               /* pad/keyboard focus: 0 the list, 1 the search field, 2 its clear box, 3 the ADD button */
-enum { VK_FAV, VK_RECENT, VK_ALL, VK_SYS };
+enum { VK_FAV, VK_RECENT, VK_HIDDEN, VK_ALL, VK_SYS };
 typedef struct { int kind, sys; } View;  /* sys: index into g_sys for VK_SYS */
 static View    g_views[MAX_SYSTEMS + 3];
 static int     g_nviews;
 static int     g_view;                 /* index into g_views */
-static RlList  g_fav, g_recent;
+static RlList  g_fav, g_recent, g_hidden;   /* g_hidden: games this profile hid; kept like favourites */
 static char    g_data[200];   /* set in main: ~/data/retro unless RETRO_DATA: the shared user games, cores, systems and the log */
 static char    g_pdata[200];  /* this profile's lists (favourites, recent, last-view): ~/data/retro, or under profiles/<id>; RETRO_DATA overrides both */
 static char    g_shared[200] = DEFAULT_SHARED;   /* the folder every user shares (cores, systems, BIOS, games); RETRO_SHARED overrides */
@@ -593,7 +594,8 @@ static int games_from_list(const RlList *l, Game **out)
 {
     Game *arr = l->n ? malloc((size_t)l->n * sizeof *arr) : NULL;
     int n = 0;
-    for (int i = 0; arr && i < l->n; i++) if (entry_game(&l->e[i], &arr[n])) n++;
+    for (int i = 0; arr && i < l->n; i++)
+        if (rl_visible(&g_hidden, l->e[i].sys, l->e[i].file, l == &g_hidden) && entry_game(&l->e[i], &arr[n])) n++;
     if (out) *out = arr; else free(arr);
     return n;
 }
@@ -603,6 +605,7 @@ static void build_views(void)
     g_nviews = 0;
     if (games_from_list(&g_fav, NULL) > 0)    g_views[g_nviews++] = (View){ VK_FAV, -1 };
     if (games_from_list(&g_recent, NULL) > 0) g_views[g_nviews++] = (View){ VK_RECENT, -1 };
+    if (games_from_list(&g_hidden, NULL) > 0) g_views[g_nviews++] = (View){ VK_HIDDEN, -1 };   /* only while it holds a game, like the other two */
     g_views[g_nviews++] = (View){ VK_ALL, -1 };
     for (int i = 0; i < g_nsys; i++) g_views[g_nviews++] = (View){ VK_SYS, i };
 }
@@ -612,6 +615,7 @@ static const char *view_key(int v)
     switch (g_views[v].kind) {
     case VK_FAV:    return "fav";
     case VK_RECENT: return "recent";
+    case VK_HIDDEN: return "hidden";
     case VK_ALL:    return "all";
     default:        return g_sys[g_views[v].sys].id;
     }
@@ -634,8 +638,8 @@ static void build_view(int v)
 {
     free_games();
     int kind = g_views[v].kind;
-    if (kind == VK_FAV || kind == VK_RECENT) {
-        g_ngames = games_from_list(kind == VK_FAV ? &g_fav : &g_recent, &g_games);
+    if (kind == VK_FAV || kind == VK_RECENT || kind == VK_HIDDEN) {
+        g_ngames = games_from_list(kind == VK_FAV ? &g_fav : kind == VK_HIDDEN ? &g_hidden : &g_recent, &g_games);
         if (kind == VK_FAV && g_ngames > 1) qsort(g_games, (size_t)g_ngames, sizeof *g_games, cmp_game_all);
     } else if (kind == VK_ALL) {
         for (int i = 0; i < g_nsys; i++) {
@@ -655,6 +659,12 @@ static void build_view(int v)
         int s = g_views[v].sys;
         g_ngames = scan_games(&g_sys[s], s, &g_games);
         add_nogame(&g_sys[s], s);
+    }
+    if (kind == VK_ALL || kind == VK_SYS) {          /* a hidden game is in no normal view; the lists were filtered as they were read */
+        int k = 0;
+        for (int i = 0; i < g_ngames; i++)
+            if (rl_visible(&g_hidden, g_sys[g_games[i].sys].id, list_file(&g_games[i]), 0)) g_games[k++] = g_games[i];
+        g_ngames = k;
     }
     filter_built();
 }
@@ -686,6 +696,7 @@ static const char *view_name(int v)
     switch (g_views[v].kind) {
     case VK_FAV:    return "Favourites";
     case VK_RECENT: return "Recent";
+    case VK_HIDDEN: return "Hidden";
     case VK_ALL:    return "All games";
     default:        return g_sys[g_views[v].sys].name;
     }
@@ -874,6 +885,9 @@ static TpExt pick_ext(void)
 static UiRect   g_sr;           /* the search field, clear box included */
 static UiRect   g_ar;           /* the ADD button right of it */
 
+/* ADD is offered in All games and the system views only: in Favourites, Recent and Hidden it would not add to that list. */
+static bool add_shown(void) { int k = g_views[g_view].kind; return k == VK_ALL || k == VK_SYS; }
+
 /* Bar, search field and list against the live screen: call after fb_init() + touch_init() and after every dev_open(). */
 static void layout(void)
 {
@@ -882,7 +896,8 @@ static void layout(void)
     top_bar_layout(&g_bar);
     int top = g_bar.L.bottom + 7, bot = SCREEN_SAFE_BOTTOM - MSG_H;
     int sh = fb_ui_pc(36);
-    int aw = fb_ui_pc(80), gap = fb_ui_pc(6);
+    if (g_sfocus == 3 && !add_shown()) g_sfocus = 1;
+    int aw = add_shown() ? fb_ui_pc(80) : 0, gap = add_shown() ? fb_ui_pc(6) : 0;
     g_sr = (UiRect){ SCREEN_SAFE_LEFT + 8, top, SCREEN_SAFE_WIDTH - 16 - aw - gap, sh };
     g_ar = (UiRect){ g_sr.x + g_sr.w + gap, top, aw, sh };
     top += sh + fb_ui_pc(6);
@@ -914,9 +929,11 @@ static void draw_search(Framebuffer *fb)
     }
     if (g_sfocus == 1) ui_focus_ring(fb, r->x, r->y, g_query[0] ? r->w - sh : r->w, sh, 0, false);
     if (g_sfocus == 2) ui_focus_ring(fb, r->x + r->w - sh, r->y, sh, sh, 0, false);
-    fb_fill_rect(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, g_nsys ? RGB(40, 110, 60) : RGB(50, 52, 62));
-    text_draw_centered(fb, g_ar.x + g_ar.w / 2, g_ar.y + g_ar.h / 2, "ADD", g_nsys ? COLOR_WHITE : RGB(130, 134, 160), sc);
-    if (g_sfocus == 3) ui_focus_ring(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, 0, false);
+    if (add_shown()) {
+        fb_fill_rect(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, g_nsys ? RGB(40, 110, 60) : RGB(50, 52, 62));
+        text_draw_centered(fb, g_ar.x + g_ar.w / 2, g_ar.y + g_ar.h / 2, "ADD", g_nsys ? COLOR_WHITE : RGB(130, 134, 160), sc);
+        if (g_sfocus == 3) ui_focus_ring(fb, g_ar.x, g_ar.y, g_ar.w, g_ar.h, 0, false);
+    }
 }
 
 /* The query changed: refilter the current view and put the list back on its first row. */
@@ -989,7 +1006,7 @@ static void lists_changed(Dev *d, int at)
     int kind = g_views[g_view].kind;
     build_views();
     g_view = find_view(key);
-    if (g_force_rebuild || kind == VK_FAV || kind == VK_RECENT || strcmp(view_key(g_view), key) != 0) {
+    if (g_force_rebuild || kind == VK_FAV || kind == VK_RECENT || kind == VK_HIDDEN || strcmp(view_key(g_view), key) != 0) {
         g_force_rebuild = false;
         loading_frame(d);
         build_view(g_view);
@@ -1008,7 +1025,7 @@ static void lists_changed(Dev *d, int at)
  * then CANCEL.  A ModalDialog every input kind drives -- touch and mouse tap a button, the
  * D-pad / arrows move the focus, A / Enter / Space press it, Back closes. */
 enum { DLG_NONE, DLG_ROW, DLG_CLEAR, DLG_UNZIP };
-enum { RA_FAV, RA_HOME, RA_REMOVE, RA_CLEAR, RA_CANCEL };
+enum { RA_FAV, RA_HOME, RA_HIDE, RA_REMOVE, RA_CLEAR, RA_CANCEL };
 static ModalDialog g_dlg;
 static int  g_dlg_kind;
 static int  g_dlg_act[MODAL_MAX_BUTTONS];                      /* the action of each button of the row menu */
@@ -1026,12 +1043,14 @@ static void open_row_menu(int i)
 {
     const Game *g = &g_games[i];
     bool recent = g_views[g_view].kind == VK_RECENT;
+    bool hview = g_views[g_view].kind == VK_HIDDEN;
     copy_str(g_dlg_sys, sizeof g_dlg_sys, g_sys[g->sys].id);
     copy_str(g_dlg_file, sizeof g_dlg_file, list_file(g));
     copy_str(g_dlg_title, sizeof g_dlg_title, g->title);
     int n = 0;
     g_dlg_act[n++] = RA_FAV;
     g_dlg_act[n++] = RA_HOME;
+    g_dlg_act[n++] = RA_HIDE;                    /* HIDE, or UNHIDE in the Hidden view: no password, this profile only */
     if (recent) { g_dlg_act[n++] = RA_REMOVE; g_dlg_act[n++] = RA_CLEAR; }
     g_dlg_act[n++] = RA_CANCEL;
     char dlg_title[64];                        /* the dialog's title row fits about 20 characters; g_dlg_title keeps the full name */
@@ -1041,6 +1060,7 @@ static void open_row_menu(int i)
         switch (g_dlg_act[b]) {
         case RA_FAV:    modal_dialog_set_button(&g_dlg, b, is_fav(g) ? "UNFAVOURITE" : "FAVOURITE", BTN_COLOR_INFO, COLOR_WHITE); break;
         case RA_HOME:   modal_dialog_set_button(&g_dlg, b, "ADD TO HOME", BTN_COLOR_INFO, COLOR_WHITE); break;
+        case RA_HIDE:   modal_dialog_set_button(&g_dlg, b, hview ? "UNHIDE" : "HIDE", BTN_COLOR_INFO, COLOR_WHITE); break;
         case RA_REMOVE: modal_dialog_set_button(&g_dlg, b, "REMOVE", BTN_COLOR_WARNING, COLOR_BLACK); break;
         case RA_CLEAR:  modal_dialog_set_button(&g_dlg, b, "CLEAR ALL", BTN_COLOR_DANGER, COLOR_WHITE); break;
         default:        modal_dialog_set_button(&g_dlg, b, "CANCEL", BTN_COLOR_SECONDARY, COLOR_WHITE); break;
@@ -1120,6 +1140,15 @@ static void dialog_answered(Dev *d, int a)
             if (r < 0 || rl_save(&g_fav, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE FAVOURITES");
             else snprintf(g_msg, sizeof g_msg, r ? "ADDED TO FAVOURITES" : "REMOVED FROM FAVOURITES");
             g_msg_ms = get_time_ms();
+            lists_changed(d, g_lv.cursor);
+        } else if (act == RA_HIDE) {
+            int r = rl_toggle(&g_hidden, g_dlg_sys, g_dlg_file);
+            char p[260];
+            list_path(p, sizeof p, "hidden");
+            if (r < 0 || rl_save(&g_hidden, p) != 0) snprintf(g_msg, sizeof g_msg, "COULD NOT SAVE HIDDEN GAMES");
+            else snprintf(g_msg, sizeof g_msg, r ? "HIDDEN" : "UNHIDDEN");
+            g_msg_ms = get_time_ms();
+            g_force_rebuild = true;
             lists_changed(d, g_lv.cursor);
         } else if (act == RA_HOME) {
             add_to_home();
@@ -1212,6 +1241,8 @@ int main(int argc, char **argv)
     rl_load(&g_fav, lp);
     list_path(lp, sizeof lp, "recent");
     rl_load(&g_recent, lp);
+    list_path(lp, sizeof lp, "hidden");
+    rl_load(&g_hidden, lp);
     /* A home-grid shortcut (common/shortcut.h): `retro_picker <fb> <touch> --play <system id> <content>` starts that
      * system's configured core on that file, then exits, which returns to the launcher's grid. */
     if (argc > 5 && !strcmp(argv[3], "--play")) {
@@ -1339,7 +1370,7 @@ int main(int argc, char **argv)
                 static int s_press;                 /* search_hit() at the press, acted on at the release */
                 if (ts.pressed) { s_press = search_hit(ts.x, ts.y); if (s_press) g_sfocus = 0; }
                 static bool s_add;
-                bool on_add = ts.x >= g_ar.x && ts.x < g_ar.x + g_ar.w && ts.y >= g_ar.y && ts.y < g_ar.y + g_ar.h;
+                bool on_add = add_shown() && ts.x >= g_ar.x && ts.x < g_ar.x + g_ar.w && ts.y >= g_ar.y && ts.y < g_ar.y + g_ar.h;
                 if (ts.pressed) s_add = on_add;
                 if (ts.released) { if (s_add && on_add && g_nsys) add_now = true; s_add = false; }
                 if (ts.released) {
@@ -1380,7 +1411,7 @@ int main(int argc, char **argv)
                     if (bt[BTN_ID_DOWN].pressed) { g_sfocus = 0; redraw = true; }
                     if (bt[BTN_ID_LEFT].pressed && g_sfocus == 2) { g_sfocus = 1; redraw = true; }
                     if (bt[BTN_ID_LEFT].pressed && g_sfocus == 3) { g_sfocus = 1; redraw = true; }
-                    if (bt[BTN_ID_RIGHT].pressed && ((g_sfocus == 1 && !g_query[0]) || g_sfocus == 2) && g_nsys) { g_sfocus = 3; redraw = true; }
+                    if (bt[BTN_ID_RIGHT].pressed && ((g_sfocus == 1 && !g_query[0]) || g_sfocus == 2) && g_nsys && add_shown()) { g_sfocus = 3; redraw = true; }
                     if (bt[BTN_ID_RIGHT].pressed && g_sfocus == 1 && g_query[0]) { g_sfocus = 2; redraw = true; }
                     if (bt[BTN_ID_JUMP].pressed || bt[BTN_ID_ACTION].pressed) {
                         if (g_sfocus == 3) { if (g_nsys) add_now = true; }
