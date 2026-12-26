@@ -181,6 +181,11 @@ typedef struct {
     int      mark_skip;  /* rows below this index are never marked by those keys (a ".." row) */
     int      anchor;     /* range start for Shift keys and clicks, -1 = none (lv_init sets it) */
     bool     mod_shift, mod_ctrl;  /* modifiers for a click: lv_input refreshes them from `in`, a caller whose list gets in == NULL sets them */
+    /* optional: a list that keeps its marks itself (by path, across folders) sets both and the widget reads and writes them
+     * through these instead of its bitmap, so every multi-select key and click works unchanged; ctx is passed back. */
+    bool   (*ext_is_marked)(void *ctx, int row);
+    void   (*ext_set_mark)(void *ctx, int row, bool on);
+    void    *ext_ctx;
 } ListView;
 
 /* scale 2 (14 px text) from 28 px rows up, else 1.  rows are whole; a rect

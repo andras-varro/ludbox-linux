@@ -276,6 +276,7 @@ void lv_move_to(ListView *lv, int index) {
 }
 
 bool lv_is_marked(const ListView *lv, int index) {
+    if (lv->ext_is_marked) return index >= 0 && index < lv->count && lv->ext_is_marked(lv->ext_ctx, index);
     if (!lv->marks || index < 0 || index >= lv->count || index >= lv->marks_cap) return false;
     return (lv->marks[index >> 3] >> (index & 7)) & 1;
 }
@@ -299,6 +300,7 @@ static void mark_toggle(ListView *lv, int i) {
 }
 
 void lv_mark_set(ListView *lv, int index, bool on) {
+    if (lv->ext_set_mark) { if (index >= 0 && index < lv->count && lv_is_marked(lv, index) != on) lv->ext_set_mark(lv->ext_ctx, index, on); return; }
     if (lv_is_marked(lv, index) != on) mark_toggle(lv, index);
 }
 
@@ -310,8 +312,8 @@ LvEvent lv_key(ListView *lv, LvKey key) {
     switch (key) {
     case LV_KEY_MARK:
     case LV_KEY_MARK_NEXT:
-        if (lv->cursor >= 0 && lv->marks) {
-            if (lv->cursor >= lv->mark_skip) { mark_toggle(lv, lv->cursor); marks_changed = true; lv->anchor = lv->cursor; }
+        if (lv->cursor >= 0 && (lv->marks || lv->ext_set_mark)) {
+            if (lv->cursor >= lv->mark_skip) { lv_mark_set(lv, lv->cursor, !lv_is_marked(lv, lv->cursor)); marks_changed = true; lv->anchor = lv->cursor; }
             if (key == LV_KEY_MARK_NEXT)
                 lv_move_to(lv, lv_cursor_after(lv->cursor, lv->count,
                                                lv_visible_rows(lv), LV_KEY_DOWN));
@@ -499,7 +501,7 @@ LvEvent lv_input(ListView *lv, const TouchState *ts, const InputState *in,
         return ev;
     }
 
-    if ((in->buttons[BTN_ID_ACTION].pressed || (lv->jump_activates && in->buttons[BTN_ID_JUMP].pressed)) && lv->cursor >= 0)
+    if ((in->buttons[BTN_ID_ACTION].pressed || (lv->jump_activates && in->buttons[BTN_ID_JUMP].pressed && !(lv->multi_keys && in->kb_mark_pressed))) && lv->cursor >= 0)   /* keyboard Space latches JUMP too: with multi_keys it marks */
         return LV_EV_ACTIVATE;
 
     /* Left / Right are the last two entries: they page only when the list opts in (lr_page), so a list that uses

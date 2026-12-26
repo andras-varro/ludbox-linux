@@ -64,6 +64,8 @@ static void make(ListView *lv, int count, int rect_h, int row_h) {
     UiRect r = { 10, 20, 395, rect_h };
     lv_init(lv, s, r, row_h);
 }
+static bool ext_is(void *c, int r) { return ((bool *)c)[r]; }
+static void ext_set(void *c, int r, bool on) { ((bool *)c)[r] = on; }
 
 /* A TouchState for one frame. */
 static TouchState T(int x, int y, bool pressed, bool held, bool released) {
@@ -732,6 +734,31 @@ int main(void) {
         t = T(100, 21 + 40 * 2 + 5, true, true, false); lv_input(&m, &t, &in, 40);
         t = T(100, 21 + 40 * 2 + 5, false, false, true);
         CHECK(lv_input(&m, &t, &in, 50) == LV_EV_TAP && lv_mark_count(&m) == 4);    /* a plain tap marks nothing */
+        lv_free(&m);
+    }
+
+    /* 12. a list that keeps its marks itself (ext_* callbacks): the same keys and clicks, the widget's bitmap unused */
+    {
+        static bool store[12];
+        ListView m; make(&m, 12, 402, 40);
+        memset(store, 0, sizeof store);
+        m.multi_keys = true; m.active = true;
+        m.ext_is_marked = ext_is; m.ext_set_mark = ext_set; m.ext_ctx = store;
+        InputState in; memset(&in, 0, sizeof in);
+        in.kb_mark_pressed = true;
+        CHECK(lv_input(&m, NULL, &in, 0) == LV_EV_CHANGED && store[0] && m.cursor == 1);       /* Space marks through the callback */
+        in.kb_mark_pressed = false;
+        in.kb_shift = true; in.buttons[BTN_ID_DOWN].pressed = true;
+        lv_input(&m, NULL, &in, 0); lv_input(&m, NULL, &in, 0);
+        CHECK(m.cursor == 3 && store[1] && store[2] && store[3] && lv_mark_count(&m) == 4);    /* Shift+Down extends from the anchor */
+        in.buttons[BTN_ID_DOWN].pressed = false; in.buttons[BTN_ID_UP].pressed = true;
+        lv_input(&m, NULL, &in, 0);
+        CHECK(!store[3] && lv_mark_count(&m) == 3);                                           /* and unmarks going back */
+        in.kb_shift = false; in.buttons[BTN_ID_UP].pressed = false; in.kb_ctrl = true;
+        TouchState t = T(100, 21 + 40 * 8 + 5, true, true, false); lv_input(&m, &t, &in, 20);
+        t = T(100, 21 + 40 * 8 + 5, false, false, true);
+        CHECK(lv_input(&m, &t, &in, 30) == LV_EV_CHANGED && store[8] && lv_mark_count(&m) == 4);   /* Ctrl+click toggles */
+        CHECK(m.marks[0] == 0 && m.marks[1] == 0);                                           /* the built-in bitmap stayed clear */
         lv_free(&m);
     }
 

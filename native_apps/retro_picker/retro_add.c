@@ -128,6 +128,23 @@ static bool br_cur(Br *b, int cur, char *out, size_t n, bool *dir)
     return fm_path_join(b->path, b->d.e[cur].name, out, n);
 }
 
+/* A mount root (or the roots view) is a whole stick, never one game: opening it stays allowed, marking it does not. */
+static bool br_is_root(const Br *b, const char *p, bool dir) { return b->roots || (dir && !strncmp(p, "/media/usb", 10) && !strchr(p + 10, '/')); }
+/* The list widget keeps no marks here: they are the path-keyed g_mk above, so they survive a change of folder.
+ * list_view calls these for Space / Insert, Shift+arrows, Ctrl and Shift clicks (multi_keys); g_full says the 32 are used up. */
+static bool g_full;
+static bool br_is_marked(void *x, int row)
+{
+    char p[FM_PATH_MAX]; bool dir;
+    return g_nmk && br_cur(x, row, p, sizeof p, &dir) && mk_find(p) >= 0;
+}
+static void br_set_mark(void *x, int row, bool on)
+{
+    char p[FM_PATH_MAX]; bool dir;
+    if (!br_cur(x, row, p, sizeof p, &dir) || br_is_root(x, p, dir) || (mk_find(p) >= 0) == on) return;
+    if (!mk_toggle(p)) g_full = true;
+}
+
 /* The top-bar title: the roots say what this is, a folder shows its path cut from the left (its end matters). */
 static void bar_title(TopBar *bar, const Br *b)
 {
@@ -677,6 +694,7 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
     ListView lv;
     lv_init(&lv, (LvSource){ br_count, br_row, &br }, (UiRect){ 0, 0, 10, 10 }, fb_ui_pc(34));
     lv.jump_activates = true;
+    lv.multi_keys = true; lv.ext_is_marked = br_is_marked; lv.ext_set_mark = br_set_mark; lv.ext_ctx = &br;
     br_load(&br, &lv, "");
     int added = 0, press = 0, focus = 0;
     g_nmk = 0;
@@ -695,6 +713,7 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         lv.active = focus == 0;
         if (c.ts.pressed) press = inside_sel ? 1 : inside_mark ? 2 : 0;
         TbHit bh = top_bar_touch(&bar, &c.ts);
+        lv.mark_skip = br.path[0] ? 1 : 0;                 /* ".." */
         LvEvent ev = lv_input(&lv, &c.ts, &c.in, c.now);
         bool do_mk = false, do_sel = false, do_open = ev == LV_EV_ACTIVATE;
         if (c.ts.released) { if (press == 1 && inside_sel) do_sel = true; if (press == 2 && inside_mark) do_mk = true; press = 0; }
@@ -716,9 +735,14 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
             else if (have) do_sel = true;
         }
         /* a mount root (or the roots view) is a whole stick, never one game: opening it stays allowed */
-        bool is_root = have && (br.roots || (dir && !strncmp(cur, "/media/usb", 10) && !strchr(cur + 10, '/')));
+        bool is_root = have && br_is_root(&br, cur, dir);
         if ((do_mk || bt[BTN_ID_LEFT].pressed) && have && !is_root && !done) {     /* Left or the MARK button: (un)mark the row */
-            if (!mk_toggle(cur)) note(&c, "TOO MANY", "MARK AT MOST 32 ITEMS, THEN SELECT");
+            lv_mark_set(&lv, lv.cursor, !lv_is_marked(&lv, lv.cursor));
+            memset(&c.in, 0, sizeof c.in);
+        }
+        if (g_full) {
+            g_full = false;
+            note(&c, "TOO MANY", "MARK AT MOST 32 ITEMS, THEN SELECT");
             memset(&c.in, 0, sizeof c.in);
         }
         if (do_sel && is_root && !done) {
@@ -753,7 +777,7 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         fb_clear(fb, COLOR_BG);
         top_bar_draw(fb, &bar);
         lv_draw(fb, &lv, "EMPTY");
-        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), g_nmk ? "MARKED: PICK MORE (LEFT OR MARK), THEN ADD MARKED (RIGHT)" : "SEVERAL GAMES: MARK EACH (LEFT OR MARK), THEN ADD MARKED   ENTER OPEN   RIGHT SELECT", RGB(160, 160, 170), fb_ui_text(1));
+        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), g_nmk ? "MARKED: PICK MORE (SPACE, LEFT OR MARK), THEN ADD MARKED (RIGHT)" : "SEVERAL GAMES: SPACE OR LEFT MARKS, SHIFT+ARROW A RANGE, THEN ADD MARKED   ENTER OPEN   RIGHT SELECT", RGB(160, 160, 170), fb_ui_text(1));
         fb_fill_rect(fb, mark.x, mark.y, mark.w, mark.h, RGB(60, 70, 110));
         text_draw_centered(fb, mark.x + mark.w / 2, mark.y + mark.h / 2, g_nmk ? "MARK / UNMARK" : "MARK (SEVERAL)", COLOR_WHITE, fb_ui_text(2));
         fb_fill_rect(fb, sel.x, sel.y, sel.w, sel.h, RGB(40, 110, 60));
