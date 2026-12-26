@@ -79,7 +79,7 @@ Future scope, operator-agreed, not scheduled: mouse-only operation of the games,
 
 ### B112. Wine Cellar: a 16-bit setup program stops on a missing BMP — open, operator report 2026-12-17 (Pi 400)
 
-The operator's test: a mid-1990s CD's 16-bit `SETUP.EXE`, run through otvdm (`windows_apps/winevdm-shim.c`), stopped with an error
+The operator's test, the Windows strategy game's installer (no title here): a mid-1990s CD's 16-bit `SETUP.EXE`, run through otvdm (`windows_apps/winevdm-shim.c`), stopped with an error
 naming a BMP file it could not find. Add program on the game's own `.exe` worked instead. Not yet known: the exact path in the error,
 and whether the file is on the disc under another case or short name, behind a CD drive letter the installer assumes, or inside a
 compressed archive the setup unpacks first. **Next:** rerun with `WINEDEBUG=+file` and read which path it opened.
@@ -90,19 +90,25 @@ The operator saw a 16-bit Wine game freeze more than once: the picture stopped a
 
 **2026-12-25:** two reruns on the Pi 400 did not freeze. One was a 25-minute run with a Bluetooth speaker as the audio output; its second thread was polling (`usleep`/`writev`), not blocked. **Lead:** the operator's Bluetooth speaker switches itself off. When it dropped DURING game start, the game showed "No Capable Sound Device" and then an otvdm #GP; with the speaker already disconnected, the audio resolver falls back to HDMI and the game starts. **Next:** disconnect the speaker on purpose mid-game (`bluetoothctl disconnect`) and watch. **Candidate fixes:** `win.sh` also checks a bluealsa sink before choosing it, or Wine survives losing the device.
 
+**Slow map clicks (same game, measured on the Pi 400):** a map click takes about 10 to 12 s and a zoom about 15 s, with the UI blocked. The cost is CPU-bound in the 16-bit game thread (about 98 % of a core during a click, about 60 % at idle), not in Xorg. A desktop-size A/B was invalid because the game sets the mode itself. **Next:** test a per-game desktop cap (the `centre_desktops` path in the Windows session code) as the hypothesis, then profile the 16-bit thread.
+
 **Done when** the operator's freeze is reproduced and fixed, or the drop test shows the game survives.
-
-### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
-
-The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
 
 ### F207. Retro: add games from within Retro — implemented, some paths await a device test (2026-12-25)
 
 An ADD button in Retro (`native_apps/retro_picker/retro_add.c`, `add_logic.c`; unpacking shared with Files in `native_apps/file_manager/fm_unpack.c`) copies games into `<data>/roms/<system id>`; HIDE and UNHIDE are per profile.
 
-**Still needs a device test:** a real multi-disc game (the one-entry question and its `.m3u`) and an `.m3u` ADD; REPLACE OLD; the wrong-password and `arca`-password paths; Esc during the copy progress; and a silent replace of an existing game with no dialog, seen once in a scripted run and not reproduced (a code reading found no path that overwrites a different file without asking). **Done when** these are run on a unit.
+**Still needs a device test:** an `.m3u` ADD; REPLACE OLD; the wrong-password and `arca`-password paths; Esc during the copy progress; and a silent replace of an existing game with no dialog, seen once in a scripted run and not reproduced (a code reading found no path that overwrites a different file without asking). **Done when** these are run on a unit.
 
 **Limitations:** `.7z`, `.rar`, `.tar.xz` and `.tar.bz2` unpack through `bsdtar -x -k -o` (`fm_archive_kind`), which only a card image installs (a provisioned unit lacks it); the identical-content check covers entries with the same name or title only, not the whole library, and is skipped for archives that are unpacked; the browser does not refresh when a stick is plugged in while it is open; no similarity search beyond the title key; a `.opt` copy overwrites `<final>.opt` without asking.
+
+### F213. Retro: Amiga multi-disc games need a generated `.uae` — open
+
+PUAE's `.m3u` stops at "Waiting for bootable media" (`retro/README.md`), so ADD cannot offer a multi-disc Amiga bundle as a playlist. **Next:** generate a `.uae` with `floppy0` to `floppy3` entries (and `nr_floppies`) for the bundle's discs, as `retro/README.md` describes. **Done when** a multi-disc Amiga game added through ADD boots on a unit.
+
+### F214. Wine Cellar: a DirectX 7 racing game drops to 0.5 fps with several cars on screen — open, operator report 2026-12-26
+
+With several cars on screen the frame rate falls to 0.5 fps or less, which is unplayable; the demo ran at about 35 fps. The dxwrapper path was slower, or crashed on the Nine backend. **Next:** reproduce in a race with the operator and look for a readback or software-fallback path. **Done when** a race with several cars holds a playable frame rate.
 
 ### Potential ideas (not planned)
 
