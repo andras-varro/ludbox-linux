@@ -216,6 +216,23 @@ static void wine_tests(void) {
     refused("wine-bottle copy a", "wine-bottle copy one name"); refused("wine-bottle new ../x", "wine-bottle new dotdot"); refused("wine-bottle new -x", "wine-bottle new dash");
     refused("wine-bottle new a;b", "wine-bottle new metachar"); refused("wine-bottle import /etc/x nb", "wine-bottle import outside /media");
     refused("wine-bottle import /media/usb0/../../etc nb", "wine-bottle import dotdot"); refused("wine-bottle frob a", "wine-bottle unknown op"); refused("wine-bottle delete a b", "wine-bottle delete extra");
+    {   /* a bottle name may hold spaces (the page and arca-winlab both allow them); the word-split plan() cannot carry one */
+        PrivPlan q;
+        char *cp_ok[] = { "arca_priv", "wine-bottle", "copy", "Default", "Default 3", NULL };
+        CHECK(priv_plan(5, cp_ok, &q) == 0 && q.kind == PRIV_WINE_BOTTLE && strcmp(q.argv[4], "Default 3") == 0, "wine-bottle copy: a name with a space");
+        char *new_ok[] = { "arca_priv", "wine-bottle", "new", "My Bottle", NULL };
+        CHECK(priv_plan(4, new_ok, &q) == 0 && q.kind == PRIV_WINE_BOTTLE, "wine-bottle new: a name with a space");
+        char *imp_ok[] = { "arca_priv", "wine-bottle", "import", "/media/usb0/x", "Restored 2", NULL };
+        CHECK(priv_plan(5, imp_ok, &q) == 0 && q.kind == PRIV_WINE_BOTTLE, "wine-bottle import: a name with a space");
+        char *lead[] = { "arca_priv", "wine-bottle", "copy", "Default", " x", NULL };
+        CHECK(priv_plan(5, lead, &q) == -1, "wine-bottle copy: leading space refused");
+        char *trail[] = { "arca_priv", "wine-bottle", "copy", "Default", "x ", NULL };
+        CHECK(priv_plan(5, trail, &q) == -1, "wine-bottle copy: trailing space refused");
+        char *meta[] = { "arca_priv", "wine-bottle", "copy", "Default", "a b;c", NULL };
+        CHECK(priv_plan(5, meta, &q) == -1, "wine-bottle copy: metachar with a space refused");
+        char *longn[] = { "arca_priv", "wine-bottle", "copy", "Default", "123456789012345678901234567890123", NULL };
+        CHECK(priv_plan(5, longn, &q) == -1, "wine-bottle copy: 33 characters refused");
+    }
     cls("wine-add size /media/usb0/a.exe", PRIV_OPEN, "wine-add size"); cls("wine-add add /media/usb0/a.exe MyGame", PRIV_OPEN, "wine-add add with a name");
     CHECK(plan(&p_, "wine-add add --file-only /media/usb0/a.exe nm") == 0 && p_.kind == PRIV_WINE_ADD && strcmp(p_.a[0], "/media/usb0/a.exe") == 0 && strcmp(p_.argv[1], "add") == 0 && strcmp(p_.argv[2], "--file-only") == 0 && strcmp(p_.argv[3], "/media/usb0/a.exe") == 0 && strcmp(p_.argv[4], "nm") == 0, "wine-add --file-only: argv shape, a[0] is the program");
     refused("wine-add", "wine-add bare"); refused("wine-add size", "wine-add size without a program"); refused("wine-add frob /media/usb0/a.exe", "wine-add unknown op");

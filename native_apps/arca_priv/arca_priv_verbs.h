@@ -88,6 +88,8 @@ int priv_setting_ok(const char *key, const char *value);
 int priv_wine_exe_ok(const char *s);
 /* wine-add: a program name, 1..64 printable characters, no "/", not starting with "-" or ".". */
 int priv_wine_name_ok(const char *s);
+/* wine-bottle: a bottle name, 1..32 of [A-Za-z0-9 _-], not starting with "-" or a space, not ending in a space (arca-winlab valid_name). */
+int priv_bottle_name_ok(const char *s);
 /* cd-mount: an absolute path, no control character, no "." or ".." component, a stem before an .iso, .udf or .bin extension. */
 int priv_cd_image_ok(const char *s);
 /* wine-add ls: an absolute directory path, no "." or ".." component, no control character; the helper realpath-checks it. */

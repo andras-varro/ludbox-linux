@@ -65,6 +65,14 @@ int priv_wine_dir_ok(const char *s) {
     return 1;
 }
 
+/* A bottle name, the same rule arca-winlab applies: 1..32 of letters, digits, space, _ and -, no leading dash or space, no trailing space. */
+int priv_bottle_name_ok(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    if (n < 1 || n > 32 || s[0] == '-' || s[0] == ' ' || s[n - 1] == ' ') return 0;
+    for (size_t i = 0; i < n; i++) if (!(IS_ALNUM(s[i]) || s[i] == ' ' || s[i] == '_' || s[i] == '-')) return 0;
+    return 1;
+}
+
 int priv_wine_name_ok(const char *s) {
     size_t n = s ? strlen(s) : 0;
     if (n < 1 || n > 64 || s[0] == '-' || s[0] == '.') return 0;
@@ -274,9 +282,9 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     if (strcmp(verb, "wine-bottle") == 0) {   /* list | switch|new|delete <name> | copy <from> <name> | import </media/usbN/..> <name> */
         const char *op = argc >= 3 ? argv[2] : "";
         int ok = (strcmp(op, "list") == 0 && argc == 3)
-              || ((strcmp(op, "switch") == 0 || strcmp(op, "new") == 0 || strcmp(op, "delete") == 0) && argc == 4 && priv_stem_ok(argv[3]))
-              || (strcmp(op, "copy") == 0 && argc == 5 && priv_stem_ok(argv[3]) && priv_stem_ok(argv[4]))
-              || (strcmp(op, "import") == 0 && argc == 5 && priv_from_ok(argv[3]) && priv_stem_ok(argv[4]));
+              || ((strcmp(op, "switch") == 0 || strcmp(op, "new") == 0 || strcmp(op, "delete") == 0) && argc == 4 && priv_bottle_name_ok(argv[3]))
+              || (strcmp(op, "copy") == 0 && argc == 5 && priv_bottle_name_ok(argv[3]) && priv_bottle_name_ok(argv[4]))
+              || (strcmp(op, "import") == 0 && argc == 5 && priv_from_ok(argv[3]) && priv_bottle_name_ok(argv[4]));
         if (!ok || set_exec(out, strcmp(op, "delete") == 0 ? PRIV_ADMIN : PRIV_OPEN, "/usr/sbin/arca-winlab", "bottle", op) != 0) return refuse(out);
         out->kind = PRIV_WINE_BOTTLE;
         for (int i = 3; i < argc; i++) out->argv[i] = argv[i];
