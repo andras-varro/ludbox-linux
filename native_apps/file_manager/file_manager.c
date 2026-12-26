@@ -46,6 +46,8 @@
 #include "fm_unpack.h"
 
 #include <errno.h>
+#include <dirent.h>
+#include <time.h>
 #include <fcntl.h>
 #include <linux/loop.h>
 #include <linux/input.h>
@@ -55,6 +57,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -466,7 +470,10 @@ static ssize_t edit_orig_n;
 static void wipe_buf(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
 
 /* Copies `path` to a fresh 0600 file.  False (status set) when it cannot be read. */
-static bool root_edit_prepare(const char *path) {
+static bool root_edit_prepare(const char *path_in) {
+    char resolved[FM_PATH_MAX];
+    if (!realpath(path_in, resolved)) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path_in), strerror(errno)); return false; }
+    const char *path = resolved;
     int in = open(path, O_RDONLY | O_NOFOLLOW);
     if (in < 0) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path), strerror(errno)); return false; }
     ssize_t n = 0, r;
@@ -488,21 +495,22 @@ static bool root_edit_prepare(const char *path) {
 /* After nano returns: if the copy changed, hand it to `file-write` with the kept password; then delete it. */
 static void root_edit_finish(void) {
     if (!edit_tmp[0]) return;
+    bool keep_copy = false;
     int fd = open(edit_tmp, O_RDONLY | O_NOFOLLOW);
     ssize_t n = 0, r;
     if (fd >= 0) while (n < (ssize_t)sizeof edit_cur && (r = read(fd, edit_cur + n, sizeof edit_cur - (size_t)n)) > 0) n += r;
     if (fd < 0) set_status(ST_WARN, "CANNOT READ THE EDITED COPY");
-    else if (n > FM_ROOT_EDIT_MAX) set_status(ST_WARN, "OVER 64 KB - NOT SAVED");
+    else if (n > FM_ROOT_EDIT_MAX) { keep_copy = true; set_status(ST_WARN, "NOT SAVED - copy kept in %.40s", edit_tmp); }
     else if (n == edit_orig_n && !memcmp(edit_cur, edit_orig, (size_t)n)) set_status(COLOR_WHITE, "NO CHANGES");
     else {
         lseek(fd, 0, SEEK_SET);
         const char *av[] = { "file-write", edit_target, NULL };
         PrivState s = priv_call_fds_pw(g_fb, g_touch, g_gp, av, fd, -1, expert_pw);
         if (s == PRIV_OK) set_status(ST_OK, "SAVED %.60s", fm_base(edit_target));
-        else set_status(ST_WARN, "NOT SAVED: %s", priv_state_text(s));
+        else { keep_copy = true; set_status(ST_WARN, "NOT SAVED - copy kept in %.40s", edit_tmp); }
     }
     if (fd >= 0) close(fd);
-    unlink(edit_tmp);
+    if (!keep_copy) unlink(edit_tmp);
     edit_tmp[0] = '\0';
     wipe_buf(edit_orig, sizeof edit_orig);
     wipe_buf(edit_cur, sizeof edit_cur);
@@ -1565,6 +1573,8 @@ static void toggle_expert(void) {
             return;
         }
         expert = true;
+        prctl(PR_SET_DUMPABLE, 0);                       /* no core dump or ptrace of the kept password */
+        (void)mlock(expert_pw, sizeof expert_pw);       /* keep it out of swap; failure is harmless */
     } else {
         expert = false;
         wipe_pw();
@@ -1630,6 +1640,17 @@ int main(int argc, char *argv[]) {
     config_init(&cfg);
     config_load(&cfg);                      /* a missing file just leaves the defaults */
     expert = fm_expert_at_start();          /* always Simple: Expert is never read from the config or saved */
+    {   /* leftover private copies of earlier root edits: ours, older than a day */
+        DIR *td = opendir("/tmp");
+        struct dirent *de;
+        while (td && (de = readdir(td))) {
+            char tp[300]; struct stat ts;
+            if (strncmp(de->d_name, "files-edit-", 11) != 0) continue;
+            snprintf(tp, sizeof tp, "/tmp/%s", de->d_name);
+            if (lstat(tp, &ts) == 0 && S_ISREG(ts.st_mode) && ts.st_uid == getuid() && time(NULL) - ts.st_mtime > 86400) unlink(tp);
+        }
+        if (td) closedir(td);
+    }
 
     fb_set_bpp(fb_device, 32);
     Framebuffer fb;
