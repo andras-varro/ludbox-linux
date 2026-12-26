@@ -501,10 +501,11 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, bool de
         snprintf(msg, mn, "ALREADY IN THE LIBRARY"); ret = 2; goto out;
     }
     bool replace = false, bundle = false;
-    if (dec == ADD_ASK_SAME_TITLE && decided && add_sys_has_ext(sys, "m3u") && !dir && add_disc_sibling(name, nm[clash])) dec = ADD_GO;   /* the batch already asked about these discs */
-    if (dec == ADD_ASK_SAME_TITLE && !decided && add_sys_has_ext(sys, "m3u") && !dir && add_disc_sibling(name, nm[clash])) {
+    int sib = (n && dec == ADD_ASK_SAME_TITLE && !dir) ? add_disc_find_sibling(name, nm, n) : -1;   /* a sibling disc has the same extension: never the .bin of another disc's .cue */
+    if (dec == ADD_ASK_SAME_TITLE && decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) dec = ADD_GO;   /* the batch already asked about these discs */
+    if (dec == ADD_ASK_SAME_TITLE && !decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) {
         char t[160];
-        snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[clash]);
+        snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[sib]);
         const char *lab[3] = { "ONE ENTRY", "KEEP SEPARATE", "CANCEL" };
         int a = ask(c, "ONE ENTRY FOR ALL DISCS?", t, 3, lab, 2);
         if (a == 2) { snprintf(msg, mn, "CANCELLED"); goto out; }
@@ -552,11 +553,7 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, bool de
     if (bundle && !uniq[0]) {                             /* one .m3u over every disc of the game now in the library */
         const char *mem[MK_MAX];
         int md[MK_MAX], mg[MK_MAX], k = 0;
-        mem[k++] = finname;
-        for (int i = 0; i < n && k < MK_MAX; i++) {
-            const char *dt = strrchr(nm[i], '.');
-            if (strcmp(nm[i], finname) && !(dt && !strcasecmp(dt, ".m3u")) && add_disc_sibling(finname, nm[i])) mem[k++] = nm[i];
-        }
+        k = add_disc_members(finname, nm, n, mem, MK_MAX);   /* same extension only: a .cue is not a sibling of another disc's .bin */
         char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
         if (k >= 2 && add_disc_groups(mem, k, mg, md) > 0) {
             for (int i = 0; i < k; i++) mg[i] = mg[i] == 0 ? 0 : -1;

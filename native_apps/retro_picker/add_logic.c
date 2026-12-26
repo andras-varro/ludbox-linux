@@ -442,3 +442,29 @@ int add_ref_safe(const char *name)
     if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..")) return 0;
     return !strchr(name, '/') && !strchr(name, '\\');
 }
+
+/* ---- sibling discs must share the extension: a .cue next to another disc's .bin is no sibling ---- */
+static int same_ext(const char *a, const char *b)
+{
+    const char *ea = strrchr(a, '.'), *eb = strrchr(b, '.');
+    if (!ea || !eb) return !ea && !eb;
+    return !strcasecmp(ea, eb);
+}
+
+int add_disc_find_sibling(const char *name, const char *const *lib, int n)
+{
+    for (int i = 0; i < n; i++) if (same_ext(name, lib[i]) && add_disc_sibling(name, lib[i])) return i;
+    return -1;
+}
+
+int add_disc_members(const char *name, const char *const *lib, int n, const char **mem, int max)
+{
+    int k = 0;
+    if (max < 1) return 0;
+    mem[k++] = name;
+    for (int i = 0; i < n && k < max; i++) {
+        const char *dt = strrchr(lib[i], '.');
+        if (strcmp(lib[i], name) && !(dt && !strcasecmp(dt, ".m3u")) && same_ext(name, lib[i]) && add_disc_sibling(name, lib[i])) mem[k++] = lib[i];
+    }
+    return k;
+}

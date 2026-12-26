@@ -200,6 +200,14 @@ int main(void)
         const char *mn[3] = { "G (Disc 1).cue", "G.m3u", "G (Disc 2).cue" };
         int md[3] = { 1, 2, 2 }, mg[3] = { 0, 0, 0 }; char m3[300], tt[64];
         CHECK(add_disc_m3u(mn, md, 3, mg, 0, m3, sizeof m3, tt, 0) == 2 && !strstr(m3, ".m3u") && strstr(m3, "G (Disc 1).cue") && strstr(m3, "G (Disc 2).cue"));
+        /* a .cue added next to disc 1 (.cue + .bin): the bundle is the two .cue files, not the .bin */
+        const char *lib[2] = { "Game X (Disc 1).cue", "Game X (Disc 1).bin" }, *mm[8];
+        CHECK(add_disc_find_sibling("Game X (Disc 2).cue", lib, 2) == 0);
+        CHECK(add_disc_find_sibling("Game X (Disc 2).CUE", lib, 2) == 0);
+        CHECK(add_disc_find_sibling("Game X (Disc 2).cue", lib + 1, 1) == -1);
+        CHECK(add_disc_members("Game X (Disc 2).cue", lib, 2, mm, 8) == 2 && !strcmp(mm[0], "Game X (Disc 2).cue") && !strcmp(mm[1], "Game X (Disc 1).cue"));
+        int g2[2], d2[2];
+        CHECK(add_disc_groups(mm, 2, g2, d2) > 0);
     }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);

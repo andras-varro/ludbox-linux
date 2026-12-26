@@ -61,6 +61,10 @@ void add_opt_target(const char *final_name, char *out, size_t n);
 int  add_settle_unpacked(const char *stg, const char *dname, const AddSys *s, char *out, size_t n);
 /* 1 when both names carry a disc marker, differ in disc number and share the key (two discs of one game). */
 int  add_disc_sibling(const char *name, const char *other);
+/* Index in lib[0..n) of the first sibling disc of name with the same extension (case-insensitive), else -1. */
+int  add_disc_find_sibling(const char *name, const char *const *lib, int n);
+/* mem[0] = name, then every same-extension sibling disc in lib (never an .m3u), up to max.  Returns the count. */
+int  add_disc_members(const char *name, const char *const *lib, int n, const char **mem, int max);
 /* The next track file a .cue (gdi = 0: FILE "x" TYPE) or a .gdi (gdi = 1: the fifth field) names, quoted or not,
  * into out (1), 0 at the end.  add_ref_safe: 1 for a plain file name (no '/', '\\', not "." or ".."). */
 int  add_ref_next(const char **p, int gdi, char *out, size_t n);
