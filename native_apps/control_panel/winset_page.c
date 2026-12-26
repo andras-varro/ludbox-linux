@@ -4,7 +4,7 @@
  * exits the process so the launcher resumes.
  *
  * One list: the screen size of that game (Auto or a fixed size, <stem>.size) and whether
- * the pad drives the mouse (<stem>.pad, `pad_mouse=`), and its Windows version (<stem>.winver; a tap cycles
+ * the pad drives the mouse (<stem>.pad, `pad_mouse=`), fast sound mixing (<stem>.audio, ON/OFF), and its Windows version (<stem>.winver; a tap cycles
  * "Same as common (<the prefix's version>)", 95 ... 10).  Activating a row writes at once.
  * The files and their rules are winset_logic.c, host-tested.
  *
@@ -22,12 +22,12 @@
 
 #define ROW_H 30
 
-enum { ROW_PAD = WS_SCREEN_COUNT, ROW_VER, ROW_COUNT };
+enum { ROW_PAD = WS_SCREEN_COUNT, ROW_VER, ROW_AUDIO, ROW_COUNT };
 
 static char dir[400], stem[64];
 static bool args_ok;
 static int  screen_sel;
-static bool pad_on;
+static bool pad_on, audio_on;
 static int  ver_sel;
 static char common[24];
 
@@ -46,6 +46,7 @@ static void reread(void) {
     screen_sel = args_ok ? ws_read_screen(dir, stem) : 0;
     pad_on = args_ok ? ws_read_pad(dir, stem) : true;
     ver_sel = args_ok ? ws_read_ver(dir, stem) : 0;
+    audio_on = args_ok ? ws_read_audio(dir, stem) : false;
     snprintf(common, sizeof common, "10");
     char home[300], reg[400];
     if (wine_paths_home(home, sizeof home) && snprintf(reg, sizeof reg, "%s/.wine/user.reg", home) < (int)sizeof reg)
@@ -63,6 +64,11 @@ static void src_row(void *ctx, int i, LvRow *out) {
         if (ver_sel) snprintf(det, sizeof det, "%s", ws_ver_label(ver_sel));
         else snprintf(det, sizeof det, "SAME AS COMMON (%s)", common);
         out->detail = det;
+        return;
+    }
+    if (i == ROW_AUDIO) {
+        out->title = "FAST SOUND MIXING";
+        out->detail = audio_on ? "ON" : "OFF";
         return;
     }
     if (i == ROW_PAD) {
@@ -100,7 +106,7 @@ static void winset_enter(void) {
 static void winset_draw(Framebuffer *fb) {
     char fit[160];
     draw_section_header(fb, hdr_y, "GAME SETTINGS");
-    fit_value(args_ok ? "SCREEN, PAD AND WINDOWS VERSION, FOR THIS GAME" : "NO GAME GIVEN", CONTENT_LEFT, 1, fit, sizeof fit);
+    fit_value(args_ok ? "SCREEN, PAD, WINDOWS VERSION AND SOUND, FOR THIS GAME" : "NO GAME GIVEN", CONTENT_LEFT, 1, fit, sizeof fit);
     fb_draw_text(fb, CONTENT_LEFT, text_y - 8, fit, COLOR_LABEL, 1);
     lv_sync(&lv);
     lv_draw(fb, &lv, "NOTHING HERE");
@@ -111,6 +117,7 @@ static void activate(int row) {
     bool ok;
     if (row == ROW_PAD) ok = ws_write_pad(dir, stem, !pad_on);
     else if (row == ROW_VER) ok = ws_write_ver(dir, stem, (ver_sel + 1) % WS_VER_COUNT);
+    else if (row == ROW_AUDIO) ok = ws_write_audio(dir, stem, !audio_on);
     else if (row >= 0 && row < WS_SCREEN_COUNT) ok = ws_write_screen(dir, stem, row);
     else return;
     reread();

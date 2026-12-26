@@ -120,6 +120,17 @@ int main(void) {
     { FILE *sf = fopen(p, "w"); fputs("garbage\n", sf); fclose(sf); }
     CHECK(ws_read_ver(dir, "g1") == 0);
     ws_write_ver(dir, "g1", 0);
+    /* <stem>.audio: FAST SOUND MIXING; absent = off, on = one `resampler=linear` line */
+    CHECK(!ws_read_audio(dir, "g1"));
+    CHECK(ws_write_audio(dir, "g1", true) && ws_read_audio(dir, "g1") && !ws_read_audio(dir, "g2"));
+    ws_path(dir, "g1", "audio", p, sizeof p);
+    CHECK(slurp(p, o, sizeof o) && !strcmp(o, "resampler=linear\n"));
+    CHECK(ws_write_audio(dir, "g1", false) && access(p, F_OK) != 0 && !ws_read_audio(dir, "g1"));
+    CHECK(ws_write_audio(dir, "g1", false));                   /* off with no file is fine */
+    CHECK(!ws_write_audio(dir, "BAD", true));
+    { FILE *sf = fopen(p, "w"); fputs("garbage\n", sf); fclose(sf); }
+    CHECK(!ws_read_audio(dir, "g1"));                          /* only the linear line counts */
+    ws_write_audio(dir, "g1", false);
     snprintf(o, sizeof o, "rm -rf %s", dir);
     if (system(o)) puts("cleanup failed");
 

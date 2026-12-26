@@ -6,6 +6,7 @@
  *   <stem>.pad     `key=value` lines read by winwatch (winwatch_core.c ww_cfg_parse); this
  *                  page owns only `pad_mouse=0|1` (default 1) and keeps every other line.
  *   <stem>.winver  "win98\n": this tile's Windows version; absent = the common one (WS_VER_COUNT below).
+ *   <stem>.audio   "resampler=linear\n": FAST SOUND MIXING on; absent = off (ws_read_audio below).
  * The text builders touch no file; the read/write helpers take a directory, so
  * tests/winset_logic_test.c drives all of it. */
 #ifndef WINSET_LOGIC_H
@@ -54,4 +55,11 @@ void        ws_common_label(const char *userreg, char *out, size_t n);
 bool        ws_common_label_file(const char *path, char *out, size_t n);   /* false: file unreadable */
 int         ws_read_ver(const char *dir, const char *stem);                /* choice, 0 = same as common */
 bool        ws_write_ver(const char *dir, const char *stem, int choice);   /* 0 removes the file */
+
+
+/* FAST SOUND MIXING of one tile: <stem>.audio holds "resampler=linear\n" when on, absent = off.
+ * windows_apps/winsession.sh reads it at each start and sets or removes Wine's DirectSound
+ * Resampler value for that session. */
+bool        ws_read_audio(const char *dir, const char *stem);
+bool        ws_write_audio(const char *dir, const char *stem, bool on);   /* off removes the file */
 #endif

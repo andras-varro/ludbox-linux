@@ -9,6 +9,7 @@
 #                                    (<id>.cd) in the CD drives, the Desktop shortcuts held (winentries
 #                                    hide) and its program's OpenGL extension year (<id>.gl, wingl), then
 #                                    set or remove its own Windows version (<id>.winver, version_apply), then
+#                                    set DirectSound's cheaper resampler for the session when <id>.audio says so (audio_apply), then
 #                                    record the tile's screen size (screen_record)
 #   winsession install               Wine's file browser on D:, reporting Windows ME (Windows 10 to Inno
 #                                    Setup 5.5 and later installers and the programs they carry), with an
@@ -25,6 +26,7 @@ LOG=$HOME/session.log
 VERSION_OLD=/tmp/winsession-version
 INNO_KEYS=$HOME/winsession-inno
 VERKEYS=$HOME/winver-keys
+AUDIOMARK=$HOME/winver-keys.audio
 INSTALL_MARK=/tmp/winsession-install
 DESKTOP_MAX=/tmp/xstart-desktop
 
@@ -251,6 +253,30 @@ version_apply() {
     fi
 }
 
+# audio_apply <id>: FAST SOUND MIXING. With <id>.audio holding resampler=linear (written by the Control Panel's Game
+# settings page) the bottle's DirectSound Resampler is linear for this session: a shortcut tile runs one program that
+# starts another, and AppDefaults is keyed by file name, so only the bottle-wide key reaches the one that plays sound.
+# AUDIOMARK records that the value is set, so a session killed before audio_clear is cleaned at the next start, and a
+# tile that never used it makes no registry call. The file is the wine account's own and read as data only.
+audio_apply() {
+    if [ "$(head -c 32 "$APPS/$1.audio" 2>/dev/null | tr -d '\r\n')" = resampler=linear ]; then
+        WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\DirectSound' /v Resampler /d linear /f >> "$LOG" 2>&1 < /dev/null
+        wineserver -w
+        : > "$AUDIOMARK"
+    else
+        audio_clear
+    fi
+}
+
+# audio_clear: remove the Resampler value if this script set it (also the end of a session).
+audio_clear() {
+    if [ -f "$AUDIOMARK" ]; then
+        WINEDEBUG=-all wine reg delete 'HKCU\Software\Wine\DirectSound' /v Resampler /f >> "$LOG" 2>&1 < /dev/null
+        wineserver -w
+        rm -f "$AUDIOMARK"
+    fi
+}
+
 # version_restore: the prefix's Windows version from before the install session, as `reg query` printed it to
 # VERSION_OLD; none there means the prefix had no version of its own.
 version_restore() {
@@ -418,12 +444,14 @@ play)
         } > "$gl"
     fi
     version_apply "$2" "$prog"
+    audio_apply "$2"
     gl_year "$(cat "$gl")"
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"
     else
         cd "$(dirname "$path")" && session wine "$(basename "$path")"
     fi
+    audio_clear
     winentries show
     screen_record "$2"
     ;;

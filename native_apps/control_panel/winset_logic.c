@@ -202,3 +202,17 @@ bool ws_write_ver(const char *dir, const char *stem, int choice) {
     snprintf(t, sizeof t, "%s\n", ver_tok[choice]);
     return write_file(p, t);
 }
+
+/* <stem>.audio: FAST SOUND MIXING.  On = the one line winsession.sh looks for; anything else is off. */
+bool ws_read_audio(const char *dir, const char *stem) {
+    char p[512], b[64];
+    if (!ws_path(dir, stem, "audio", p, sizeof p) || !slurp(p, b, sizeof b)) return false;
+    return !strcmp(b, "resampler=linear\n");
+}
+
+bool ws_write_audio(const char *dir, const char *stem, bool on) {
+    char p[512];
+    if (!ws_path(dir, stem, "audio", p, sizeof p)) return false;
+    if (!on) return unlink(p) == 0 || access(p, F_OK) != 0;
+    return write_file(p, "resampler=linear\n");
+}
