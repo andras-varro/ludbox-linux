@@ -27,7 +27,6 @@ INNO_KEYS=$HOME/winsession-inno
 VERKEYS=$HOME/winver-keys
 INSTALL_MARK=/tmp/winsession-install
 DESKTOP_MAX=/tmp/xstart-desktop
-DESKTOP_FIT=$HOME/winsession-fit
 
 # stop_wine: the start-of-session cleanup (no disc is touched: run.sh --cd drives made the drives just before).
 stop_wine() {
@@ -100,32 +99,25 @@ centre_desktops() {
     done
 }
 
-# fit_desktop: the Wine desktop's size (Explorer\Desktops Default, 800x480 from prefix.reg) matches the X screen when
-# win.sh could not give the session the tile's size (WIN_FIT_DESKTOP=1: no size chosen, or xrandr refused it), so a
-# larger display is not left with a small box in its middle. A session with its size chosen keeps the shipped default,
-# put back (once, by the marker) after a fitted one. The root window gets an arrow pointer where xsetroot is installed.
+# fit_desktop: the Wine desktop (Explorer\Desktops Default, 800x480 from prefix.reg) is the size of the X screen at
+# every start, whether win.sh set the tile's size with xrandr, xrandr refused it, or no size was chosen: a bottle
+# keeps the size of an earlier session otherwise, and a desktop larger than the screen hangs off it. The size is
+# compared with the bottle's own user.reg (written when the wineserver that stop_wine ended exited), so each bottle is
+# written once and a changed screen size is written again. The root window gets an arrow pointer where xsetroot is installed.
 fit_desktop() {
     if command -v xsetroot >/dev/null 2>&1; then
         DISPLAY=:0 xsetroot -cursor_name left_ptr 2>/dev/null
     fi
-    want=
-    if [ "${WIN_FIT_DESKTOP:-}" = 1 ]; then
-        geo=$(DISPLAY=:0 xdotool getdisplaygeometry 2>/dev/null) || geo=
-        case $geo in
-        [0-9]*" "[0-9]*) want=${geo% *}x${geo#* } ;;
-        esac
-    elif [ -f "$DESKTOP_FIT" ]; then
-        want=800x480
-    fi
-    if [ -z "$want" ] || [ "$want" = "$(cat "$DESKTOP_FIT" 2>/dev/null)" ]; then
+    geo=$(DISPLAY=:0 xdotool getdisplaygeometry 2>/dev/null) || geo=
+    case $geo in
+    [0-9]*" "[0-9]*) want=${geo% *}x${geo#* } ;;
+    *) return 0 ;;
+    esac
+    if sed -n '/^\[Software\\\\Wine\\\\Explorer\\\\Desktops\]/,/^$/p' "$HOME/.wine/user.reg" 2>/dev/null \
+        | grep -qx "\"Default\"=\"$want\""; then
         return 0
     fi
     WINEDEBUG=-all wine reg add 'HKCU\Software\Wine\Explorer\Desktops' /v Default /d "$want" /f >> "$LOG" 2>&1 < /dev/null
-    if [ "${WIN_FIT_DESKTOP:-}" = 1 ]; then
-        echo "$want" > "$DESKTOP_FIT"
-    else
-        rm -f "$DESKTOP_FIT"
-    fi
 }
 
 # x_wait: the X server run.sh --x started answers this account (up to 30 s).

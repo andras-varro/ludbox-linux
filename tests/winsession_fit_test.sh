@@ -1,10 +1,10 @@
 #!/bin/bash
 #
-# winsession_fit_test.sh - the Wine desktop of a session fills the X screen when win.sh set WIN_FIT_DESKTOP=1 (no size
-# chosen, or xrandr refused it): `winsession play` writes Explorer\Desktops Default as the X screen's size, once
-# (a marker holds it); a session without the flag puts the shipped 800x480 back once after a fitted one and otherwise
-# makes no registry call (the RW20 path). With xsetroot installed the root pointer is set to an arrow. Runs whole against
-# fake wine/xdotool/xsetroot. Host-only. Run from the repo root in WSL: ./tests/winsession_fit_test.sh
+# winsession_fit_test.sh - the Wine desktop of a session is the X screen's size at every start: `winsession play` writes
+# Explorer\Desktops Default as the X screen's size (whatever size win.sh chose, or the unit's when none) unless the
+# bottle's own user.reg already holds it, so a size chosen later, a changed screen and a second bottle are all applied.
+# With xsetroot installed the root pointer is set to an arrow. Runs whole against fake wine/xdotool/xsetroot.
+# Host-only. Run from the repo root in WSL: ./tests/winsession_fit_test.sh
 # shellcheck disable=SC2016,SC2034
 set -u
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,15 +18,16 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 BIN=$T/bin; H=$T/home; mkdir -p "$BIN" "$H/.wine/dosdevices" "$H/.wine/drive_c/Games" "$T/apps" "$T/vgl" "$T/stick"
 sed -e "s#/tmp/#$T/#g" -e "s#/mnt/d#$T/stick#g" -e "s#/opt/VirtualGL/bin/vglrun#$T/vgl/vglrun#" -e "s#^APPS=.*#APPS=$T/apps#" "$WS" > "$T/ws.sh"
-# wine reg add ... /v Default /d <size>: the call log gets the size.
+# wine reg add ... /v Default /d <size>: the call log gets the size, the bottle's user.reg the key (as the wineserver saves it).
 cat > "$BIN/wine" <<'FAKE'
 #!/bin/sh
 [ "$1" = reg ] || exit 0
 v=; while [ $# -gt 0 ]; do [ "$1" = /d ] && v=$2; shift; done
 echo "$v" >> "$CALLS"
+printf '[Software\\\\Wine\\\\Explorer\\\\Desktops] 1798174353\n#time=1\n"Default"="%s"\n\n' "$v" > "$HOME/.wine/user.reg"
 exit 0
 FAKE
-printf '#!/bin/sh\n[ "$1" = getdisplaygeometry ] && echo "1920 1200"\nexit 0\n' > "$BIN/xdotool"
+printf '#!/bin/sh\n[ "$1" = getdisplaygeometry ] && echo "$GEO"\nexit 0\n' > "$BIN/xdotool"
 printf '#!/bin/sh\necho "$*" >> "$ROOTLOG"\nexit 0\n' > "$BIN/xsetroot"
 printf '#!/bin/sh\nshift 2\nexec "$@"\n' > "$T/vgl/vglrun"
 printf '#!/bin/sh\nexit 0\n' > "$BIN/xset"
@@ -38,17 +39,17 @@ D=$H/.wine/drive_c/Games
 : > "$D/a.exe"
 printf 'exe\n%s\n' "$D/a.exe" > "$T/apps/ta.run"
 
-play() { WIN_FIT_DESKTOP=$1 CALLS="$T/calls" ROOTLOG="$T/root" HOME="$H" PATH="$BIN:$PATH" timeout 60 sh "$T/ws.sh" play ta > "$T/out" 2>&1; }
-nofit() { env -u WIN_FIT_DESKTOP CALLS="$T/calls" ROOTLOG="$T/root" HOME="$H" PATH="$BIN:$PATH" timeout 60 sh "$T/ws.sh" play ta > "$T/out" 2>&1; }
+play() { GEO=${1:-1920 1200} CALLS="$T/calls" ROOTLOG="$T/root" HOME="$H" PATH="$BIN:$PATH" timeout 60 sh "$T/ws.sh" play ta > "$T/out" 2>&1; }
 : > "$T/calls"; : > "$T/root"
-check "no flag, never fitted: no registry call (RW20 path)" 'nofit; [ ! -s "$T/calls" ]'
+check "a bottle with no size recorded gets the screen's size" 'play; [ "$(cat "$T/calls")" = 1920x1200 ]'
 check "the root pointer is set to an arrow" 'grep -q "left_ptr" "$T/root"'
-check "the flag writes the X screen's size" 'play 1; [ "$(cat "$T/calls")" = 1920x1200 ]'
-check "a second fitted session makes no call" ': > "$T/calls"; play 1; [ ! -s "$T/calls" ]'
-check "a session with a chosen size puts 800x480 back" 'nofit; [ "$(cat "$T/calls")" = 800x480 ]'
-check "and the next one makes no call" ': > "$T/calls"; nofit; [ ! -s "$T/calls" ]'
+check "the same screen again makes no call" ': > "$T/calls"; play; [ ! -s "$T/calls" ]'
+check "a chosen smaller screen is applied to the desktop" 'play "1024 768"; [ "$(cat "$T/calls")" = 1024x768 ]'
+check "and so is going back to the larger one" ': > "$T/calls"; play; [ "$(cat "$T/calls")" = 1920x1200 ]'
+check "another bottle with a stale size is written too" ': > "$T/calls"; printf "[Software\\\\\\\\Wine\\\\\\\\Explorer\\\\\\\\Desktops] 1\n\"Default\"=\"800x480\"\n\n" > "$H/.wine/user.reg"; play; [ "$(cat "$T/calls")" = 1920x1200 ]'
+check "no readable geometry leaves the registry alone" ': > "$T/calls"; play " "; [ ! -s "$T/calls" ]'
 rm -f "$BIN/xsetroot"
-check "without xsetroot the session still runs" ': > "$T/calls"; play 1; [ "$(cat "$T/calls")" = 1920x1200 ]'
+check "without xsetroot the session still runs" ': > "$T/calls"; play "1280 800"; [ "$(cat "$T/calls")" = 1280x800 ]'
 
 echo "winsession_fit_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
