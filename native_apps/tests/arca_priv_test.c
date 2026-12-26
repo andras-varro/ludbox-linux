@@ -741,6 +741,53 @@ int main(void) {
       CHECK(call(NULL, NULL, 0, "update notice-ack") == 0, "notice-ack with no notice is success");
       symlink(P("/canary"), P("/opt/arca/update-trial/revert-notice")); call(NULL, NULL, 0, "update notice-ack");
       CHECK(strcmp(get("/canary"), "canary\n") == 0 && access(P("/opt/arca/update-trial/revert-notice"), F_OK) != 0 && lstat(P("/opt/arca/update-trial/revert-notice"), &cs) != 0, "notice-ack unlinks a planted link, never follows it"); }
+    /* --- file-write: the write-back half of sudoedit-style editing in Files; admin class, regular files only, no link followed --- */
+    int had_admin_mode = access(P("/etc/arca/admin-mode"), F_OK) == 0; char admin_mode_body[64]; strcpy(admin_mode_body, get("/etc/arca/admin-mode"));
+    unlink(P("/etc/arca/admin-mode")); unlink(P("/run/arca-priv/fail"));
+    { PrivPlan fp;
+      CHECK(plan(&fp, "file-write /etc/ssh/sshd_config") == 0 && fp.kind == PRIV_FILE_WRITE && fp.cls == PRIV_ADMIN && fp.needs_stdin && strcmp(fp.a[0], "/etc/ssh/sshd_config") == 0, "file-write: admin class, reads stdin, path in a[0]");
+      refused("file-write", "file-write: no path"); refused("file-write a/b", "file-write: relative path");
+      refused("file-write /etc/../etc/passwd", "file-write: .. refused"); refused("file-write /etc/./x", "file-write: . component refused");
+      refused("file-write /etc/x /etc/y", "file-write: two paths"); refused("file-write /", "file-write: root dir");
+      refused("file-write /etc/", "file-write: trailing slash"); refused("file-write /proc/sys/kernel/x", "file-write: /proc refused");
+      refused("file-write /sys/class/x", "file-write: /sys refused"); refused("file-write /dev/null", "file-write: /dev refused");
+      refused("file-write -x", "file-write: option-like word");
+      mkdir(P("/etc/ssh"), 0755);
+      put("/etc/ssh/sshd_config", "Port 22\n", 0640);
+      struct stat s0, s1;
+      CHECK(stat(P("/etc/ssh/sshd_config"), &s0) == 0, "file-write fixture");
+      CHECK(call(NULL, "Port 2222\n", 0, "file-write /etc/ssh/sshd_config") == 2, "file-write without a password is refused (exit 2)");
+      CHECK(call("wrong\n", "Port 2222\n", 0, "file-write /etc/ssh/sshd_config") == 2, "file-write with a wrong password is refused");
+      CHECK(strcmp(get("/etc/ssh/sshd_config"), "Port 22\n") == 0, "file-write: refusals left the file untouched");
+      CHECK(call("newpw\n", "Port 2222\n", 0, "file-write /etc/ssh/sshd_config") == 0 && strcmp(get("/etc/ssh/sshd_config"), "Port 2222\n") == 0, "file-write with the admin password replaces the content");
+      CHECK(stat(P("/etc/ssh/sshd_config"), &s1) == 0 && (s1.st_mode & 07777) == 0640 && s1.st_uid == s0.st_uid && s1.st_gid == s0.st_gid, "file-write keeps mode and owner");
+      CHECK(s1.st_ino != s0.st_ino, "file-write replaces by rename (a new inode), not in place");
+      { int n = 0; DIR *d = opendir(P("/etc/ssh")); struct dirent *e; while (d && (e = readdir(d))) if (e->d_name[0] != '.' || (e->d_name[1] && strcmp(e->d_name, ".."))) n++; if (d) closedir(d);
+        CHECK(n == 1, "file-write leaves no temporary file behind"); }
+      CHECK(call("newpw\n", "", 0, "file-write /etc/ssh/sshd_config") == 0 && strcmp(get("/etc/ssh/sshd_config"), "") == 0, "file-write: an empty body is a valid empty file");
+      put("/etc/ssh/sshd_config", "Port 22\n", 0600);
+      CHECK(call("newpw\n", "x\n", 0, "file-write /etc/ssh/nosuch") == 1, "file-write: a path that does not exist is refused (never creates)");
+      CHECK(access(P("/etc/ssh/nosuch"), F_OK) != 0, "file-write created nothing");
+      put("/canary", "canary\n", 0644);
+      symlink(P("/canary"), P("/etc/ssh/link"));
+      CHECK(call("newpw\n", "evil\n", 0, "file-write /etc/ssh/link") == 1 && strcmp(get("/canary"), "canary\n") == 0, "file-write: a final symlink is refused, target untouched");
+      CHECK(lstat(P("/etc/ssh/link"), &s1) == 0 && S_ISLNK(s1.st_mode), "file-write: the link itself is untouched");
+      mkdir(P("/real"), 0755); put("/real/f", "orig\n", 0644); symlink(P("/real"), P("/linkdir"));
+      CHECK(call("newpw\n", "evil\n", 0, "file-write /linkdir/f") == 1 && strcmp(get("/real/f"), "orig\n") == 0, "file-write: a symlink as a parent directory is refused");
+      mkdir(P("/etc/adir"), 0755);
+      CHECK(call("newpw\n", "x\n", 0, "file-write /etc/adir") == 1, "file-write: a directory is refused");
+      mkfifo(P("/etc/fifo"), 0644);
+      CHECK(call("newpw\n", "x\n", 0, "file-write /etc/fifo") == 1, "file-write: a fifo is refused (and does not hang)");
+      put("/etc/suid", "x\n", 04755);
+      CHECK(call("newpw\n", "evil\n", 0, "file-write /etc/suid") == 1 && strcmp(get("/etc/suid"), "x\n") == 0, "file-write: a setuid file is refused");
+      { static char big[PRIV_STDIN_CAP + 10]; memset(big, 'a', sizeof big - 1); big[sizeof big - 1] = 0;
+        put("/etc/big", big, 0644);
+        CHECK(call("newpw\n", "x\n", 0, "file-write /etc/big") == 1, "file-write: an original over the size cap is refused");
+        CHECK(call("newpw\n", big, 0, "file-write /etc/ssh/sshd_config") == 1 && strcmp(get("/etc/ssh/sshd_config"), "Port 22\n") == 0, "file-write: a body over the cap is refused"); }
+      put("/etc/arca/admin-mode", "on\n", 0644);   /* admin mode waives the password for every admin verb, this one too: it is the operator's own choice of "the user is admin" */
+      CHECK(call(NULL, "Port 7\n", 0, "file-write /etc/ssh/sshd_config") == 0 && strcmp(get("/etc/ssh/sshd_config"), "Port 7\n") == 0, "file-write: admin mode waives the password like every admin verb");
+      unlink(P("/etc/arca/admin-mode")); if (had_admin_mode) put("/etc/arca/admin-mode", admin_mode_body, 0644);
+    }
     /* --- backup streaming verbs: admin class, stdin relayed unbuffered past the 64 KB frame cap, stdout is the tar only --- */
     unlink(P("/etc/arca/admin-mode"));
     CHECK(call(NULL, "x", 0, "restore-system settings") == 2 && access(P("/stream_sum"), F_OK) != 0, "restore-system refused without auth (exit 2), nothing run");

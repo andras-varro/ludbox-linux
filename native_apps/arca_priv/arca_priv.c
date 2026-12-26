@@ -889,6 +889,62 @@ static int calib_save(const char *body, size_t len) {
     return safe_write_file(path, body, len, 0644, SAFE_WRITE_NOFOLLOW_DIR) == 0 ? 0 : 3;
 }
 
+/* file-write: replaces one EXISTING regular file with the stdin frame, by temp file in the same directory + rename,
+ * keeping owner and mode.  The path is walked from the root one component at a time with O_NOFOLLOW|O_DIRECTORY,
+ * so no link anywhere in it is followed and a swap during the walk is harmless.  Refused: a final component that is
+ * not a regular file (link, directory, fifo, device), a setuid/setgid file, a file over PRIV_STDIN_CAP, a missing file
+ * (never creates).  Exit 1 refused, 3 failed. */
+static int file_write(const char *path, const char *body, size_t len) {
+    char copy[PRIV_PATH_LEN];
+    snprintf(copy, sizeof copy, "%s", path);
+    int dfd = open(rp("/"), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0) return 3;
+    char *save = NULL, *base = NULL;
+    for (char *c = strtok_r(copy + 1, "/", &save); c; ) {
+        char *next = strtok_r(NULL, "/", &save);
+        if (!next) { base = c; break; }
+        int nfd = openat(dfd, c, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(dfd);
+        if (nfd < 0) { fprintf(stderr, "arca_priv: path refused\n"); return 1; }
+        dfd = nfd;
+        c = next;
+    }
+    if (!base || strlen(base) > 200) { close(dfd); return 1; }
+    struct stat st;
+    int ofd = openat(dfd, base, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);   /* O_NOFOLLOW: a link fails; O_NONBLOCK: a fifo cannot hang */
+    if (ofd < 0 || fstat(ofd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_ISUID | S_ISGID)) || st.st_size > (off_t)PRIV_STDIN_CAP) {
+        if (ofd >= 0) close(ofd);
+        close(dfd);
+        fprintf(stderr, "arca_priv: not an editable regular file\n");
+        return 1;
+    }
+    close(ofd);
+    char tmp[256];
+    int fd = -1;
+    for (int k = 0; k < 100 && fd < 0; k++) {
+        snprintf(tmp, sizeof tmp, ".%s.arca-edit.%d.%d", base, (int)getpid(), k);
+        fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    if (fd < 0) { close(dfd); return 3; }
+    int ok = 0;
+    size_t done_ = 0;
+    while (done_ < len) {
+        ssize_t w = write(fd, body + done_, len - done_);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) goto out;
+        done_ += (size_t)w;
+    }
+    if ((geteuid() == 0 && fchown(fd, st.st_uid, st.st_gid) != 0) || fchmod(fd, st.st_mode & 0777) != 0 || fsync(fd) != 0) goto out;
+    if (renameat(dfd, tmp, dfd, base) != 0) goto out;
+    ok = 1;
+out:
+    close(fd);
+    if (!ok) unlinkat(dfd, tmp, 0);
+    close(dfd);
+    return ok ? 0 : 3;
+}
+
 static int update_notice_ack(void) {   /* unlink never follows a link; an absent notice is already acknowledged */
     return unlink(rp("/opt/arca/update-trial/revert-notice")) == 0 || errno == ENOENT ? 0 : 3;
 }
@@ -1127,6 +1183,7 @@ int main(int argc, char *argv[]) {
     case PRIV_RESTORE_SYSTEM: rc = restore_system(plan.argv); return done(rc, rc ? "failed" : "ok");
     case PRIV_MIRROR_PASSWORD: rc = mirror_password(frame, flen); return done(rc, rc ? "failed" : "ok");
     case PRIV_CALIB_SAVE: rc = calib_save(frame, flen); return done(rc, rc ? "failed" : "ok");
+    case PRIV_FILE_WRITE: rc = file_write(plan.a[0], frame, flen); return done(rc, rc ? (rc == 1 ? "refused" : "failed") : "ok");
     case PRIV_UPDATE_NOTICE_ACK: rc = update_notice_ack(); return done(rc, rc ? "failed" : "ok");
     case PRIV_UPDATE_KEEP: {
         const char *bl = read_bootloader_record();

@@ -59,6 +59,7 @@ typedef enum {
     PRIV_UPDATE_NOTICE_ACK, /* unlinks the one-shot revert notice under the update-trial directory (absent is fine) */
     PRIV_CD_MOUNT,         /* a[0]=a disc image (.iso/.udf/.bin, absolute): loop-mounted read-only, nosuid nodev, on /media/cd0 */
     PRIV_CD_UMOUNT,        /* no arguments: unmounts /media/cd0 */
+    PRIV_FILE_WRITE,       /* a[0]=an absolute path of an existing regular file; stdin = its new content (at most PRIV_STDIN_CAP); atomic replace keeping owner and mode; admin class */
     PRIV_AUTH_CHECK        /* no action: succeeds only when the root password on fd 3 is right (a[1]="either": or the default user's own, never the image default); admin-mode and the first-boot state never stand in for it */
 } PrivKind;
 
@@ -94,5 +95,7 @@ int priv_bottle_name_ok(const char *s);
 int priv_cd_image_ok(const char *s);
 /* wine-add ls: an absolute directory path, no "." or ".." component, no control character; the helper realpath-checks it. */
 int priv_wine_dir_ok(const char *s);
+/* file-write: an absolute path, 2..PRIV_PATH_LEN-1 characters, no "." or ".." or empty component, no control character, no trailing slash, not under /proc, /sys or /dev. */
+int priv_file_write_path_ok(const char *s);
 
 #endif
