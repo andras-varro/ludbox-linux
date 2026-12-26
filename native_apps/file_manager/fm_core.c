@@ -285,6 +285,20 @@ int fm_link_dir_target(const char *path, char *out, size_t n) {
     return rc;
 }
 
+int fm_resolve_file(const char *path, char *out, size_t n) {
+    if (!path || !out || n == 0) return -EINVAL;
+    char *r = realpath(path, NULL);          /* never realpath() into a caller buffer: it must be PATH_MAX */
+    if (!r) return -errno;
+    struct stat st;
+    int rc;
+    if (stat(r, &st) < 0) rc = -errno;
+    else if (S_ISDIR(st.st_mode)) rc = -EISDIR;
+    else if (strlen(r) + 1 > n) rc = -ENAMETOOLONG;
+    else { strcpy(out, r); rc = 0; }
+    free(r);
+    return rc;
+}
+
 /* ── The USB helper's output ─────────────────────────────────────────────── */
 
 /* Next space-separated word of *p into out; false when there is none or it

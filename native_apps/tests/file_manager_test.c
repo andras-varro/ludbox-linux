@@ -689,6 +689,20 @@ static void group_o(void) {
     rc = fm_link_dir_target(l, canon, 3);
     CHECK(rc == -ENAMETOOLONG, "O target that does not fit -> -ENAMETOOLONG (got %d)", rc);
 
+    /* fm_resolve_file: a canonical regular file in a buffer smaller than PATH_MAX must not trip the
+     * fortify check (the root edit once aborted with "buffer overflow detected") */
+    char rf[FM_PATH_MAX];
+    rc = fm_resolve_file(lf, rf, sizeof rf);
+    cr = realpath(f, NULL);
+    CHECK(rc == 0 && cr && !strcmp(rf, cr), "O resolve_file follows a link to a file (rc %d, '%s')", rc, rf);
+    if (cr) free(cr);
+    rc = fm_resolve_file(l, rf, sizeof rf);
+    CHECK(rc == -EISDIR, "O resolve_file of a folder -> -EISDIR (got %d)", rc);
+    rc = fm_resolve_file(lf, rf, 3);
+    CHECK(rc == -ENAMETOOLONG, "O resolve_file too small -> -ENAMETOOLONG (got %d)", rc);
+    rc = fm_resolve_file(dead, rf, sizeof rf);
+    CHECK(rc < 0, "O resolve_file of nothing -> negative (got %d)", rc);
+
     /* fm_dir_read fills mode and link_dir */
     char dir[FM_PATH_MAX];
     P(dir, TMP, "expdir"); mk(dir);

@@ -101,6 +101,9 @@ bool fm_space(const char *path, long long *free_bytes, long long *total_bytes);
  * otherwise -errno (-ENOTDIR when it is not a directory, -ENAMETOOLONG when
  * it does not fit in n). */
 int fm_link_dir_target(const char *path, char *out, size_t n);
+/* realpath(path) of a non-folder: 0 and the canonical path in out; otherwise -errno
+ * (-EISDIR for a folder, -ENAMETOOLONG when it does not fit in n). */
+int fm_resolve_file(const char *path, char *out, size_t n);
 
 /* ── The USB helper's output (pure) ──────────────────────────────────────── */
 

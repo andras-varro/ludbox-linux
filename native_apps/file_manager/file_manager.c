@@ -472,7 +472,8 @@ static void wipe_buf(void *p, size_t n) { volatile char *v = p; for (size_t i = 
 /* Copies `path` to a fresh 0600 file.  False (status set) when it cannot be read. */
 static bool root_edit_prepare(const char *path_in) {
     char resolved[FM_PATH_MAX];
-    if (!realpath(path_in, resolved)) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path_in), strerror(errno)); return false; }
+    int rr = fm_resolve_file(path_in, resolved, sizeof resolved);
+    if (rr < 0) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path_in), strerror(-rr)); return false; }
     const char *path = resolved;
     int in = open(path, O_RDONLY | O_NOFOLLOW);
     if (in < 0) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path), strerror(errno)); return false; }
