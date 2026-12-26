@@ -61,4 +61,8 @@ void add_opt_target(const char *final_name, char *out, size_t n);
 int  add_settle_unpacked(const char *stg, const char *dname, const AddSys *s, char *out, size_t n);
 /* 1 when both names carry a disc marker, differ in disc number and share the key (two discs of one game). */
 int  add_disc_sibling(const char *name, const char *other);
+/* The next track file a .cue (gdi = 0: FILE "x" TYPE) or a .gdi (gdi = 1: the fifth field) names, quoted or not,
+ * into out (1), 0 at the end.  add_ref_safe: 1 for a plain file name (no '/', '\\', not "." or ".."). */
+int  add_ref_next(const char **p, int gdi, char *out, size_t n);
+int  add_ref_safe(const char *name);
 #endif

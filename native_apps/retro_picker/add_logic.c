@@ -237,6 +237,12 @@ int add_disc_groups(const char *const *names, int n, int *group, int *disc)
     return groups;
 }
 
+static int name_is_m3u(const char *nm)
+{
+    const char *d = strrchr(nm, '.');
+    return d && !strcasecmp(d, ".m3u");
+}
+
 int add_disc_m3u(const char *const *names, const int *disc, int n, const int *group, int g,
                  char *m3u, size_t cap, char *title, size_t tn)
 {
@@ -247,7 +253,7 @@ int add_disc_m3u(const char *const *names, const int *disc, int n, const int *gr
     for (;;) {
         int best = -1;
         for (int i = 0; i < n; i++)
-            if (group[i] == g && disc[i] > last && (best < 0 || disc[i] < disc[best])) best = i;
+            if (group[i] == g && !name_is_m3u(names[i]) && disc[i] > last && (best < 0 || disc[i] < disc[best])) best = i;
         if (best < 0) break;
         size_t l = strlen(names[best]);
         if (o + l + 2 > cap) { m3u[0] = 0; return -1; }
@@ -388,4 +394,51 @@ int add_disc_sibling(const char *name, const char *other)
     char a[300], b[300];
     int da = add_disc_key(name, a, sizeof a), db = add_disc_key(other, b, sizeof b);
     return da > 0 && db > 0 && da != db && !strcasecmp(a, b);
+}
+
+/* ---- track files named by a .cue (FILE "x" TYPE) or a .gdi (track lba type size file offset) ---- */
+static const char *ref_tok(const char *s, const char *e, char *out, size_t n, const char **end)
+{
+    while (s < e && (*s == ' ' || *s == '\t')) s++;
+    if (s >= e) return NULL;
+    const char *a, *b;
+    if (*s == '"') { a = s + 1; b = a; while (b < e && *b != '"') b++; s = b < e ? b + 1 : b; }
+    else { a = s; b = a; while (b < e && *b != ' ' && *b != '\t') b++; s = b; }
+    snprintf(out, n, "%.*s", (int)(b - a), a);
+    *end = s;
+    return a;
+}
+
+int add_ref_next(const char **p, int gdi, char *out, size_t n)
+{
+    const char *s = *p;
+    while (*s) {
+        const char *e = s;
+        while (*e && *e != '\n') e++;
+        const char *ln = s, *en = e;
+        s = *e ? e + 1 : e;
+        while (en > ln && en[-1] == '\r') en--;
+        char t[300];
+        const char *c = ln;
+        if (!gdi) {
+            while (c < en && (*c == ' ' || *c == '\t')) c++;
+            if (en - c < 5 || strncasecmp(c, "FILE", 4) != 0 || (c[4] != ' ' && c[4] != '\t')) continue;
+            c += 4;
+            if (!ref_tok(c, en, out, n, &c) || !out[0]) continue;
+        } else {
+            int i;
+            for (i = 0; i < 4; i++) if (!ref_tok(c, en, t, sizeof t, &c)) break;
+            if (i < 4 || !ref_tok(c, en, out, n, &c) || !out[0]) continue;
+        }
+        *p = s;
+        return 1;
+    }
+    *p = s;
+    return 0;
+}
+
+int add_ref_safe(const char *name)
+{
+    if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..")) return 0;
+    return !strchr(name, '/') && !strchr(name, '\\');
 }

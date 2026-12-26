@@ -183,6 +183,24 @@ int main(void)
         CHECK(add_disc_sibling("Game X v1 Disk 2 of 4.adf", "Other Disk 1 of 4.adf") == 0);
         CHECK(add_disc_sibling("Game X.adf", "Game X Disk 1.adf") == 0);
     }
+    {   /* files a .cue / .gdi names travel with it; the m3u writer never lists an .m3u */
+        const char *cue = "REM x\r\nFILE \"Game X (Disc 1) (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE plain.bin BINARY\nFILE \"../evil.bin\" BINARY\n";
+        const char *q = cue; char o[200];
+        CHECK(add_ref_next(&q, 0, o, sizeof o) == 1 && !strcmp(o, "Game X (Disc 1) (Track 1).bin"));
+        CHECK(add_ref_next(&q, 0, o, sizeof o) == 1 && !strcmp(o, "plain.bin"));
+        CHECK(add_ref_next(&q, 0, o, sizeof o) == 1 && !strcmp(o, "../evil.bin") && !add_ref_safe(o));
+        CHECK(add_ref_next(&q, 0, o, sizeof o) == 0);
+        const char *gdi = "3\n1 0 4 2352 track01.bin 0\n2 450 0 2352 \"track 02.raw\" 0\n3 45000 4 2352 track03.bin 0\n";
+        q = gdi;
+        CHECK(add_ref_next(&q, 1, o, sizeof o) == 1 && !strcmp(o, "track01.bin"));
+        CHECK(add_ref_next(&q, 1, o, sizeof o) == 1 && !strcmp(o, "track 02.raw"));
+        CHECK(add_ref_next(&q, 1, o, sizeof o) == 1 && !strcmp(o, "track03.bin"));
+        CHECK(add_ref_next(&q, 1, o, sizeof o) == 0);
+        CHECK(add_ref_safe("a b.bin") && !add_ref_safe("") && !add_ref_safe("..") && !add_ref_safe("a/b.bin") && !add_ref_safe("/etc/x") && !add_ref_safe("a\\b.bin"));
+        const char *mn[3] = { "G (Disc 1).cue", "G.m3u", "G (Disc 2).cue" };
+        int md[3] = { 1, 2, 2 }, mg[3] = { 0, 0, 0 }; char m3[300], tt[64];
+        CHECK(add_disc_m3u(mn, md, 3, mg, 0, m3, sizeof m3, tt, 0) == 2 && !strstr(m3, ".m3u") && strstr(m3, "G (Disc 1).cue") && strstr(m3, "G (Disc 2).cue"));
+    }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);
     return fails ? 1 : 0;
