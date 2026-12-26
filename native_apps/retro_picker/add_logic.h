@@ -55,4 +55,10 @@ int  add_sys_has_ext(const AddSys *s, const char *ext);
  * a = "<name>.opt", b = "<name without extension>.opt"; the target name of an added game is "<final name>.opt". */
 void add_opt_sources(const char *name, char *a, size_t na, char *b, size_t nb);
 void add_opt_target(const char *final_name, char *out, size_t n);
+/* An archive unpacked into stg/dname: one wrapping folder level (an archive whose entries all sit in one top folder)
+ * is removed, repeatedly.  When what is left is one file whose extension the system lists, it moves up to stg/ and
+ * the folder goes (a zipped cartridge = the cartridge).  out = the path of the result.  Returns 1 file, 0 folder. */
+int  add_settle_unpacked(const char *stg, const char *dname, const AddSys *s, char *out, size_t n);
+/* 1 when both names carry a disc marker, differ in disc number and share the key (two discs of one game). */
+int  add_disc_sibling(const char *name, const char *other);
 #endif

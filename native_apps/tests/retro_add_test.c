@@ -136,6 +136,53 @@ int main(void)
         add_opt_target("Game (2).cue", o1, sizeof o1);                  /* the frontend reads <content path>.opt: follows a rename */
         CHECK(!strcmp(o1, "Game (2).cue.opt"));
     }
+    /* an unpacked archive settles to what adding the content itself gives */
+    {
+        AddSys cart;
+        memset(&cart, 0, sizeof cart);
+        strcpy(cart.exts, "gba,gb");
+        char stg[300], dst[400], out[400], f[500];
+        snprintf(stg, sizeof stg, "%s/stg1", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/Game", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/Game/Game.gba", stg); put(f, "rom");
+        CHECK(add_settle_unpacked(stg, "Game", &cart, out, sizeof out) == 1);      /* one ROM: the file itself */
+        snprintf(f, sizeof f, "%s/Game.gba", stg);
+        CHECK(!strcmp(out, f) && access(f, F_OK) == 0 && access(dst, F_OK) != 0);
+        /* one wrapping folder around a ROM and a readme: the folder level goes, the files stay in "Game" */
+        snprintf(stg, sizeof stg, "%s/stg2", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/Disc", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/Disc/Inner", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/Disc/Inner/a.cue", stg); put(f, "c");
+        snprintf(f, sizeof f, "%s/Disc/Inner/a.bin", stg); put(f, "b");
+        CHECK(add_settle_unpacked(stg, "Disc", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/Disc/a.cue", stg);
+        CHECK(!strcmp(out, dst) && access(f, F_OK) == 0);
+        snprintf(f, sizeof f, "%s/Disc/Inner", stg);
+        CHECK(access(f, F_OK) != 0);
+        /* a wrapper folder with the same name as its only child folder */
+        snprintf(stg, sizeof stg, "%s/stg3", d); mkdir(stg, 0755);
+        snprintf(f, sizeof f, "%s/Same", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/Same/Same", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/Same/Same/x.bin", stg); put(f, "x");
+        snprintf(f, sizeof f, "%s/Same/Same/y.bin", stg); put(f, "y");
+        CHECK(add_settle_unpacked(stg, "Same", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/Same/x.bin", stg); CHECK(access(f, F_OK) == 0);
+        /* a single file that the system does not list stays in its folder */
+        snprintf(stg, sizeof stg, "%s/stg4", d); mkdir(stg, 0755);
+        snprintf(f, sizeof f, "%s/Z", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/Z/readme.txt", stg); put(f, "t");
+        CHECK(add_settle_unpacked(stg, "Z", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/Z/readme.txt", stg); CHECK(access(f, F_OK) == 0);
+        /* the disc spellings of the Amiga sets group */
+        const char *dn[4] = { "Game X v1 Disk 1 of 4.adf", "Game X v1 Disk 2 of 4.adf", "Game X v1 Disk 3 of 4.adf", "Game X v1 Disk 4 of 4.adf" };
+        int gr[4], di[4];
+        CHECK(add_disc_groups(dn, 4, gr, di) == 1 && gr[3] == 0 && di[3] == 4);
+        /* a plain add of disc 2 next to disc 1 is recognised as a sibling disc */
+        CHECK(add_disc_sibling("Game X v1 Disk 2 of 4.adf", "Game X v1 Disk 1 of 4.adf") == 1);
+        CHECK(add_disc_sibling("Game X v1 Disk 2 of 4.adf", "Game X v1 Disk 2 of 4.adf") == 0);
+        CHECK(add_disc_sibling("Game X v1 Disk 2 of 4.adf", "Other Disk 1 of 4.adf") == 0);
+        CHECK(add_disc_sibling("Game X.adf", "Game X Disk 1.adf") == 0);
+    }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);
     return fails ? 1 : 0;

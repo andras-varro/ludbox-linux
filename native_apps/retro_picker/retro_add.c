@@ -342,6 +342,14 @@ static int copy_as(Ctx *c, const char *src, const char *roms, const char *uniq, 
     return rc;
 }
 
+/* The unpacked result sits in a staging folder inside the library: rename it into place (same file system). */
+static int move_staged(const char *from, const char *roms, const char *name, char *err, size_t en)
+{
+    char to[FM_PATH_MAX];
+    if (!fm_path_join(roms, name, to, sizeof to) || access(to, F_OK) == 0 || rename(from, to) != 0) { snprintf(err, en, "COULD NOT MOVE"); return -1; }
+    return 0;
+}
+
 /* Files that travel with a game.  g_missing counts .m3u entries that could not be brought along. */
 static int g_missing;
 
@@ -432,6 +440,21 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
     bool arc = !dir && fm_archive_kind(name) != FM_ARC_NONE;
     bool unpack = arc && unpack_hint(sys->exts, name);
     if (!dir && !arc && unpack_hint(sys->exts, name)) { snprintf(msg, mn, "CANNOT UNPACK THAT HERE - UNZIP IT FIRST"); return 0; }
+    bool moved = false;
+    char stg[FM_PATH_MAX] = "";
+    if (unpack) {          /* unpack aside, settle to what adding the content itself gives, then go through the checks below */
+        char dn[FM_NAME_MAX], staged[FM_PATH_MAX];
+        if (!fm_path_join(sys->roms, ".add-XXXXXX", stg, sizeof stg) || !mkdtemp(stg)) { stg[0] = 0; snprintf(msg, mn, "NO STAGING FOLDER"); return 0; }
+        if (!fm_archive_dest_name(stg, name, dn, sizeof dn) || unpack_item(c, src, stg, err, sizeof err) != 0) {
+            snprintf(msg, mn, "NOT ADDED: %.60s", err[0] ? err : "BAD NAME");
+            remove_tree(stg);
+            return 0;
+        }
+        static char sbuf[FM_PATH_MAX];
+        dir = add_settle_unpacked(stg, dn, sys, staged, sizeof staged) == 0;
+        snprintf(sbuf, sizeof sbuf, "%s", staged);
+        src = sbuf; name = fm_base(sbuf); unpack = false; moved = true;
+    }
     add_title_key(name, key, sizeof key);
     FmDir ex;
     memset(&ex, 0, sizeof ex);
@@ -455,7 +478,16 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
         for (int i = 0; i < n; i++) if (ident[i]) { copy_str(fin, fn, nm[i]); break; }
         snprintf(msg, mn, "ALREADY IN THE LIBRARY"); ret = 2; goto out;
     }
-    bool replace = false;
+    bool replace = false, bundle = false;
+    if (dec == ADD_ASK_SAME_TITLE && add_sys_has_ext(sys, "m3u") && !dir && add_disc_sibling(name, nm[clash])) {
+        char t[160];
+        snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[clash]);
+        const char *lab[3] = { "ONE ENTRY", "KEEP SEPARATE", "CANCEL" };
+        int a = ask(c, "ONE ENTRY FOR ALL DISCS?", t, 3, lab, 2);
+        if (a == 2) { snprintf(msg, mn, "CANCELLED"); goto out; }
+        bundle = a == 0;
+        dec = ADD_GO;                                     /* a sibling disc is no duplicate: add it as it is */
+    }
     if (dec == ADD_ASK_SAME_TITLE) {
         char t[160];
         snprintf(t, sizeof t, "%.50s\nLOOKS LIKE THE SAME GAME AS\n%.50s", name, nm[clash]);
@@ -478,13 +510,13 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
         }
     }
     if (clashp[0]) remove_tree(clashp);
-    int rc = unpack ? unpack_item(c, src, sys->roms, err, sizeof err)
+    int rc = moved ? move_staged(src, sys->roms, uniq[0] ? uniq : name, err, sizeof err)
            : uniq[0] ? copy_as(c, src, sys->roms, uniq, err, sizeof err)
                      : copy_item(c, src, sys->roms, err, sizeof err);
     if (rc != 0) { snprintf(msg, mn, "NOT ADDED: %.60s", err); goto out; }
     const char *finname = uniq[0] ? uniq : name;
     if (!unpack) {
-        if (!dir) {
+        if (!dir && !moved) {
             char ex3[8];
             const char *dt = strrchr(name, '.');
             snprintf(ex3, sizeof ex3, "%s", dt ? dt + 1 : "");
@@ -493,9 +525,29 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
         }
         copy_str(fin, fn, finname);
     } else copy_str(fin, fn, name);
+    if (bundle && !uniq[0]) {                             /* one .m3u over every disc of the game now in the library */
+        const char *mem[MK_MAX];
+        int md[MK_MAX], mg[MK_MAX], k = 0;
+        mem[k++] = finname;
+        for (int i = 0; i < n && k < MK_MAX; i++) {
+            const char *dt = strrchr(nm[i], '.');
+            if (strcmp(nm[i], finname) && !(dt && !strcasecmp(dt, ".m3u")) && add_disc_sibling(finname, nm[i])) mem[k++] = nm[i];
+        }
+        char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
+        if (k >= 2 && add_disc_groups(mem, k, mg, md) > 0) {
+            for (int i = 0; i < k; i++) mg[i] = mg[i] == 0 ? 0 : -1;
+            add_disc_key(finname, tt, sizeof tt);
+            snprintf(tn, sizeof tn, "%.200s.m3u", tt);
+            if (add_disc_m3u(mem, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys->roms, tn, mp, sizeof mp)) {
+                FILE *f = fopen(mp, "wb");
+                if (f) { fputs(m3u, f); fclose(f); chmod(mp, 0644); copy_str(fin, fn, tn); }
+            }
+        }
+    }
     snprintf(msg, mn, "ADDED %.50s", uniq[0] ? uniq : name);
     ret = 1;
 out:
+    if (stg[0]) remove_tree(stg);
     fm_dir_free(&ex);
     return ret;
 }
@@ -701,9 +753,9 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         fb_clear(fb, COLOR_BG);
         top_bar_draw(fb, &bar);
         lv_draw(fb, &lv, "EMPTY");
-        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), "UP/DOWN MOVE   ENTER OPEN   LEFT MARK   RIGHT SELECT   ESC BACK", RGB(160, 160, 170), fb_ui_text(1));
+        text_draw_centered(fb, SCREEN_SAFE_LEFT + SCREEN_SAFE_WIDTH / 2, bot + fb_ui_pc(10), g_nmk ? "MARKED: PICK MORE (LEFT OR MARK), THEN ADD MARKED (RIGHT)" : "SEVERAL GAMES: MARK EACH (LEFT OR MARK), THEN ADD MARKED   ENTER OPEN   RIGHT SELECT", RGB(160, 160, 170), fb_ui_text(1));
         fb_fill_rect(fb, mark.x, mark.y, mark.w, mark.h, RGB(60, 70, 110));
-        text_draw_centered(fb, mark.x + mark.w / 2, mark.y + mark.h / 2, "MARK", COLOR_WHITE, fb_ui_text(2));
+        text_draw_centered(fb, mark.x + mark.w / 2, mark.y + mark.h / 2, g_nmk ? "MARK / UNMARK" : "MARK (SEVERAL)", COLOR_WHITE, fb_ui_text(2));
         fb_fill_rect(fb, sel.x, sel.y, sel.w, sel.h, RGB(40, 110, 60));
         char slabel[48];
         if (g_nmk) snprintf(slabel, sizeof slabel, "ADD %d MARKED", g_nmk); else snprintf(slabel, sizeof slabel, "%s", have ? "SELECT" : "SELECT (CHOOSE A GAME)");

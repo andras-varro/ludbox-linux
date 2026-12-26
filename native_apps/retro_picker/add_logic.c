@@ -318,3 +318,74 @@ void add_opt_target(const char *final_name, char *out, size_t n)
 {
     snprintf(out, n, "%s.opt", final_name);
 }
+
+/* ---- an unpacked archive settles to what adding its content would give ---- */
+static int sole_child(const char *dir, char *name, size_t nn, int *is_dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    struct dirent *e;
+    int cnt = 0;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (++cnt == 1) {
+            char p[1024]; struct stat st;
+            snprintf(name, nn, "%s", e->d_name);
+            snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+            *is_dir = lstat(p, &st) == 0 && S_ISDIR(st.st_mode);
+        }
+    }
+    closedir(d);
+    return cnt;
+}
+
+static int flatten_one(const char *dest)           /* 1 when a single wrapping folder was removed */
+{
+    char nm[256], a[1024], t[1024];
+    int isd = 0;
+    if (sole_child(dest, nm, sizeof nm, &isd) != 1 || !isd) return 0;
+    snprintf(a, sizeof a, "%s/%s", dest, nm);
+    snprintf(t, sizeof t, "%s/.flat-wrap", dest);
+    if (rename(a, t) != 0) return 0;
+    DIR *d = opendir(t);
+    struct dirent *e;
+    if (!d) { rename(t, a); return 0; }
+    while ((e = readdir(d))) {
+        char from[1400], to[1400];
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(from, sizeof from, "%s/%s", t, e->d_name);
+        snprintf(to, sizeof to, "%s/%s", dest, e->d_name);
+        if (rename(from, to) != 0) { /* leave the rest where it is */ }
+    }
+    closedir(d);
+    return rmdir(t) == 0;
+}
+
+int add_settle_unpacked(const char *stg, const char *dname, const AddSys *s, char *out, size_t n)
+{
+    char dest[1024], nm[256];
+    int isd = 0;
+    snprintf(dest, sizeof dest, "%s/%s", stg, dname);
+    for (int i = 0; i < 8 && flatten_one(dest); i++) { }
+    snprintf(out, n, "%s", dest);
+    if (sole_child(dest, nm, sizeof nm, &isd) == 1 && !isd) {
+        const char *dot = strrchr(nm, '.');
+        if (dot && dot[1] && add_sys_has_ext(s, dot + 1)) {
+            char from[1400], to[1400];
+            snprintf(from, sizeof from, "%s/%s", dest, nm);
+            snprintf(to, sizeof to, "%s/%s", stg, nm);
+            if (access(to, F_OK) == 0 || rename(from, to) != 0) return 0;
+            rmdir(dest);
+            snprintf(out, n, "%s", to);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int add_disc_sibling(const char *name, const char *other)
+{
+    char a[300], b[300];
+    int da = add_disc_key(name, a, sizeof a), db = add_disc_key(other, b, sizeof b);
+    return da > 0 && db > 0 && da != db && !strcasecmp(a, b);
+}
