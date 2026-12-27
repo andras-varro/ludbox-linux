@@ -93,6 +93,9 @@ OTVDM_PATCHES=(
     # A 16-bit program that reads USER's data segment through GetWindowWord(desktop, GWW_HINSTANCE)
     # gets a private zeroed 64 KB segment instead of 0, which faults it.
     "$SRC/otvdm-desktop-hinstance.patch"
+    # Win16 modal rule: a disabled window is never activated while it has a visible, enabled owned popup (the CBT hook
+    # vetoes HCBT_ACTIVATE), so a modal dialog is not left behind its disabled owner.
+    "$SRC/otvdm-modal-activation.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
