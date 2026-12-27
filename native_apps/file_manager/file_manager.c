@@ -4,8 +4,8 @@
  * Two ListViews (common/list_view.c) side by side, each in a header-labelled
  * frame; an action bar underneath works on the marked rows of the active pane
  * (or the cursor row) into the other pane's folder.  Browsing is confined to
- * a few ROOTS: the data folder, the ScummVM games folder, the audio folder and
- * every mounted USB stick (mounted by /usr/sbin/arca-storage).  The logic that
+ * a few ROOTS: MY FILES (the profile's own data folder; Simple mode shows only this) and
+ * every mounted USB stick (mounted by /usr/sbin/arca-storage); Expert adds SHARED, GAMES, AUDIO and SYSTEM.  The logic that
  * has no screen in it lives in fm_core.c, under a host test.
  *
  * Copy, move and delete are an FmJob advanced from the main loop in small
@@ -17,7 +17,7 @@
  * paths, folder links you can enter, permissions in the rows; system folders stay protected.
  *
  * Input: touch (tap a row, tap the cursor row again to open it, drag to
- * scroll, tap a header to switch pane or open the root list), keyboard (Tab,
+ * scroll, tap a header to switch pane or open the root list), keyboard (Space or Insert mark, Shift+arrows mark a range, Ctrl+click toggles, Shift+click marks to the click; Tab,
  * arrows, Enter, Backspace, F2-F10, Insert, Delete, PgUp/PgDn/Home/End,
  * keypad + and -), pad (D-pad, A activate, X or Space-key mark the cursor row and step down,
  * Esc / B / Start leave at once, Backspace / Select go up a folder (or leave at a non-folder pane; the back arrow always exits), LB/RB switch pane, no Y
@@ -40,6 +40,8 @@
 #include "../common/ui_flow.h"
 #include "../common/usb_watch.h"
 #include "../common/priv_client.h"
+#include "../common/priv_ui.h"
+#include "../common/pin_gate.h"
 #include "fm_core.h"
 #include "fm_unpack.h"
 
@@ -64,11 +66,11 @@
 #define WINCUE          "/opt/games/wincue"         /* native_apps/build-and-deploy.sh builds it from windows_apps/wincue.c */
 #define CD_MP           "/media/cd0"                /* the one mounted CD image */
 #define CD_CACHE        arca_data_path("winecellar/cdcache")   /* a call (common/arca_user.h); windows_apps/wincd.sh cooks into the same directory */
-#define DATA_DIR        arca_data_path("")   /* the user's data directory */
+#define DATA_DIR        arca_data_path("")   /* the account's shared data directory (Expert: SHARED) */
+#define MYFILES_DIR     arca_pdata_path("")  /* the profile's own data directory (MY FILES) */
 #define GAMES_DIR       arca_data_path("games")     /* where scummvm-arca/README.md tells users to put game folders */
 #define AUDIO_DIR       "/opt/sound"                /* the effect clips and music beds (native_apps/build-and-deploy.sh) */
 #define SYSTEM_DIR      "/"                         /* the expert-mode root: the whole filesystem */
-#define KEY_EXPERT_CFG  "file_manager_expert"
 
 #define ROW_H      40
 #define HDR_H      26
@@ -107,9 +109,10 @@ static bool     cd_ours;       /* this run mounted it: unmount on leaving */
 static bool cd_is_mounted(void);
 
 /* Expert mode: the deeper, ordinary file manager (a SYSTEM root over "/",
- * absolute paths, enterable folder links, permissions in the rows).  Off by
- * default; kept in the shared config file so it survives a restart. */
+ * absolute paths, enterable folder links, permissions in the rows).  Always off at start
+ * (never saved); turning it on asks the admin password, kept in memory until Expert ends. */
 static bool   expert;
+static char   expert_pw[80];   /* the verified admin password as a helper frame ("<pw>\n"); empty in Simple mode */
 static Config cfg;
 
 static Root *root_add(const char *label, const char *path, bool usb, bool dim, const char *note) {
@@ -162,11 +165,29 @@ static int run_storage(const char *verb, const char *arg, FmStLine *out, int max
 static int refresh_roots(void) {
     usb_sig = usb_disk_sig();          /* before the mount: a node arriving during it is seen next */
     n_roots = 0;
-    if (is_dir_path(DATA_DIR)) root_add("DATA", DATA_DIR, false, false, NULL);
-    if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
-    if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
-    if (is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
-    if (expert) root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
+    FmRootKind fixed[8];
+    int nf = fm_fixed_roots(expert, fixed, 8);       /* Simple: MY FILES only; Expert adds the shared folders and "/" */
+    for (int i = 0; i < nf; i++) {
+        switch (fixed[i]) {
+        case FM_ROOT_MYFILES:
+            if (!is_dir_path(MYFILES_DIR)) (void)arca_mkdirs(MYFILES_DIR);
+            if (is_dir_path(MYFILES_DIR)) root_add("MY FILES", MYFILES_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_SHARED:
+            if (is_dir_path(DATA_DIR)) root_add("SHARED", DATA_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_GAMES:
+            if (!is_dir_path(GAMES_DIR)) (void)arca_mkdirs(GAMES_DIR);
+            if (is_dir_path(GAMES_DIR)) root_add("GAMES", GAMES_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_AUDIO:
+            if (is_dir_path(AUDIO_DIR)) root_add("AUDIO", AUDIO_DIR, false, false, NULL);
+            break;
+        case FM_ROOT_SYSTEM:
+            root_add("SYSTEM", SYSTEM_DIR, false, false, NULL);
+            break;
+        }
+    }
 
     FmStLine lines[16];
     int n = run_storage("mount", NULL, lines, 16);
@@ -332,7 +353,7 @@ static void pane_open_roots(Pane *p) {
         if (cur[0] && !strcmp(roots[i].path, cur)) { lv_move_to(&p->lv, i); break; }
 }
 
-/* Simple mode drops DATA's ssh/ (the unit's SSH keys, not the user's files); expert shows it.
+/* Simple mode drops ssh/ from the account data folder (reached only if MY FILES falls back to it) (the unit's SSH keys, not the user's files); expert shows it.
  * A mode toggle reloads every pane, so it reappears without a rescan. */
 static void hide_simple(Pane *p) {
     if (expert || strcmp(p->path, DATA_DIR)) return;
@@ -417,7 +438,8 @@ static void pane_up(Pane *p) {
 
 static void pane_descend(Pane *p, const char *name) {
     char child[FM_PATH_MAX];
-    if (!fm_path_join(p->path, name, child, sizeof child) || !fm_path_within(p->root, child)) {
+    if (!fm_path_join(p->path, name, child, sizeof child) || !fm_path_within(p->root, child) ||
+        (!expert && !fm_root_contains_real(p->root, child))) {     /* Simple mode: a link cannot lead out of the root */
         set_status(ST_WARN, "CANNOT OPEN THAT");
         return;
     }
@@ -448,6 +470,63 @@ static void pane_follow_link(Pane *p, const char *name) {
 
 /* ── OPEN: a text file in nano (in the terminal), a picture in frame ─────── */
 
+/* ── Root edit: nano on a private copy, written back by the privileged helper (the sudoedit way) ───────── */
+
+static Framebuffer    *g_fb;       /* tentative definitions: the owners are further down */
+static TouchInput     *g_touch;
+static GamepadManager *g_gp;
+
+static char  edit_tmp[64];                       /* the private copy; empty when no root edit is pending */
+static char  edit_target[FM_PATH_MAX];           /* the real file the copy goes back to */
+static char  edit_orig[FM_ROOT_EDIT_MAX];
+static char  edit_cur[FM_ROOT_EDIT_MAX + 1];
+static ssize_t edit_orig_n;
+
+static void wipe_buf(void *p, size_t n) { volatile char *v = p; for (size_t i = 0; i < n; i++) v[i] = 0; }
+
+/* Copies `path` to a fresh 0600 file.  False (status set) when it cannot be read. */
+static bool root_edit_prepare(const char *path) {
+    int in = open(path, O_RDONLY | O_NOFOLLOW);
+    if (in < 0) { set_status(ST_WARN, "CANNOT READ %.50s: %s", fm_base(path), strerror(errno)); return false; }
+    ssize_t n = 0, r;
+    while (n < (ssize_t)sizeof edit_orig && (r = read(in, edit_orig + n, sizeof edit_orig - (size_t)n)) > 0) n += r;
+    close(in);
+    snprintf(edit_tmp, sizeof edit_tmp, "/tmp/files-edit-XXXXXX");
+    int out = mkstemp(edit_tmp);
+    if (out < 0) { edit_tmp[0] = '\0'; set_status(ST_WARN, "CANNOT MAKE A PRIVATE COPY"); return false; }
+    fchmod(out, 0600);
+    ssize_t w = 0;
+    while (w < n) { ssize_t k = write(out, edit_orig + w, (size_t)(n - w)); if (k <= 0) break; w += k; }
+    close(out);
+    if (w != n) { unlink(edit_tmp); edit_tmp[0] = '\0'; set_status(ST_WARN, "CANNOT MAKE A PRIVATE COPY"); return false; }
+    edit_orig_n = n;
+    snprintf(edit_target, sizeof edit_target, "%s", path);
+    return true;
+}
+
+/* After nano returns: if the copy changed, hand it to `file-write` with the kept password; then delete it. */
+static void root_edit_finish(void) {
+    if (!edit_tmp[0]) return;
+    int fd = open(edit_tmp, O_RDONLY | O_NOFOLLOW);
+    ssize_t n = 0, r;
+    if (fd >= 0) while (n < (ssize_t)sizeof edit_cur && (r = read(fd, edit_cur + n, sizeof edit_cur - (size_t)n)) > 0) n += r;
+    if (fd < 0) set_status(ST_WARN, "CANNOT READ THE EDITED COPY");
+    else if (n > FM_ROOT_EDIT_MAX) set_status(ST_WARN, "OVER 64 KB - NOT SAVED");
+    else if (n == edit_orig_n && !memcmp(edit_cur, edit_orig, (size_t)n)) set_status(COLOR_WHITE, "NO CHANGES");
+    else {
+        lseek(fd, 0, SEEK_SET);
+        const char *av[] = { "file-write", edit_target, NULL };
+        PrivState s = priv_call_fds_pw(g_fb, g_touch, g_gp, av, fd, -1, expert_pw);
+        if (s == PRIV_OK) set_status(ST_OK, "SAVED %.60s", fm_base(edit_target));
+        else set_status(ST_WARN, "NOT SAVED: %s", priv_state_text(s));
+    }
+    if (fd >= 0) close(fd);
+    unlink(edit_tmp);
+    edit_tmp[0] = '\0';
+    wipe_buf(edit_orig, sizeof edit_orig);
+    wipe_buf(edit_cur, sizeof edit_cur);
+}
+
 static FmOpenCmd open_cmd;
 static bool      open_pending;
 
@@ -475,7 +554,22 @@ static bool open_file(Pane *p, const FmEntry *e, bool force_edit) {
     int nm = 0;
     for (int i = 0; i < n_roots; i++) if (roots[i].usb) media[nm++] = roots[i].path;
     bool edit = force_edit || fm_open_editable(path, media, nm);
-    if (!fm_open_cmd(&open_cmd, image, edit, g_fb_path, g_touch_path, path)) return false;
+    if (!expert && !fm_root_contains_real(p->root, path)) return false;   /* Simple mode: a link cannot lead out of the root */
+    const char *run_path = path;
+    bool root_copy = false;
+    if (edit && !image) {
+        FmEditPlan pl = fm_edit_plan(path, expert, NULL);
+        if (pl == FM_EDIT_TOO_BIG) { set_status(ST_WARN, "OVER 64 KB - CANNOT BE EDITED AS ADMIN"); return true; }
+        if (pl == FM_EDIT_ROOT_COPY) {
+            if (!root_edit_prepare(path)) return true;
+            run_path = edit_tmp;
+            root_copy = true;
+        }
+    }
+    if (!fm_open_cmd(&open_cmd, image, edit, g_fb_path, g_touch_path, run_path)) {
+        if (root_copy) { unlink(edit_tmp); edit_tmp[0] = '\0'; }
+        return false;
+    }
     open_pending = true;
     return true;
 }
@@ -1244,7 +1338,7 @@ static void draw_all(Framebuffer *fb, const InputState *in) {
         fb_draw_text(fb, SCREEN_SAFE_LEFT + 4, status_y, cut, status_color, 2);
     } else {
         const char *hint = in && in->keyboard_connected
-            ? "TAB PANE  ENTER OPEN  BKSP UP  INS MARK  F2 REN  F3 SORT  F4 MODE  F5 COPY  F6 MOVE  F7 MKDIR  F8 DEL  F9 RESCAN  F10 EXIT"
+            ? "TAB PANE ENTER OPEN BKSP UP SPACE MARK SHIFT+ARROW RANGE F2 REN F3 SORT F4 MODE F5 COPY F6 MOVE F7 MKDIR F8 DEL F9 SCAN F10 EXIT"
             : in && in->gamepad_connected
             ? "PAD: DPAD MOVE   A OR X OPEN   LB RB PANE   B OR SELECT UP   MARK IS A BUTTON"
             : "TAP A ROW, TAP AGAIN TO OPEN   TAP A HEADER FOR THE FOLDER LIST   DRAG TO SCROLL";
@@ -1392,8 +1486,7 @@ static void do_mkdir(void) {
 static void mark_next(void) {
     Pane *p = AP();
     if (p->mode != PM_DIR) return;
-    if (p->has_up && p->lv.cursor == 0) { lv_key(&p->lv, LV_KEY_DOWN); return; }   /* ".." is never marked */
-    lv_key(&p->lv, LV_KEY_MARK_NEXT);
+    lv_key(&p->lv, LV_KEY_MARK_NEXT);   /* mark_skip keeps ".." unmarked and still steps down */
 }
 
 static void mark_all_toggle(void) {
@@ -1473,51 +1566,31 @@ static void do_eject(void) {
     }
 }
 
-/* Same set-then-reload-then-save idiom as control_panel/led_page.c: the file is
- * re-read and only this key written, so another program's unsaved key in our
- * in-memory copy is never persisted by a tap here.  The write is read back,
- * because config_set drops a key past the file's key ceiling in silence. */
-static bool expert_persist(void) {
-    config_set_bool(&cfg, KEY_EXPERT_CFG, expert);
-    Config disk;
-    config_init(&disk);
-    config_load(&disk);                 /* a missing file just starts empty */
-    config_set_bool(&disk, KEY_EXPERT_CFG, expert);
-    int rc = config_save(&disk);
-    hw_reload_config();
-    return rc == 0 && config_get_bool(&disk, KEY_EXPERT_CFG, !expert) == expert;
+static void wipe_pw(void) {
+    volatile char *v = expert_pw;
+    for (size_t i = 0; i < sizeof expert_pw; i++) v[i] = 0;
 }
 
-/* Switch modes.  The SYSTEM root comes and goes; a pane that was inside it (or
- * in anything the simple mode could not reach) falls back to the folder list
- * through panes_revalidate, which is the same path a vanished stick takes. */
+/* Switch modes.  Turning Expert on asks the admin password (a wrong one leaves Simple mode on); the password is
+ * kept in memory for the privileged write-back of system files and wiped when Expert ends or Files closes.  The
+ * root list is rebuilt (SYSTEM and AUDIO come and go); a pane that was inside what Simple mode cannot reach falls
+ * back to the folder list through panes_revalidate, the same path a vanished stick takes. */
 static void toggle_expert(void) {
-    expert = !expert;
-    if (expert) {
-        int at = n_roots;                    /* before the sticks, after the fixed roots */
-        for (int i = 0; i < n_roots; i++) if (roots[i].usb) { at = i; break; }
-        if (n_roots < MAX_ROOTS) {
-            memmove(&roots[at + 1], &roots[at], (size_t)(n_roots - at) * sizeof roots[0]);
-            n_roots++;
-            Root *r = &roots[at];
-            memset(r, 0, sizeof *r);
-            snprintf(r->label, sizeof r->label, "SYSTEM");
-            snprintf(r->path, sizeof r->path, "%s", SYSTEM_DIR);
-            long long fr;
-            if (fm_space(SYSTEM_DIR, &fr, NULL)) {
-                char sz[16];
-                fm_format_size(fr, sz, sizeof sz);
-                snprintf(r->detail, sizeof r->detail, "%s FREE", sz);
-            }
+    if (!expert) {
+        if (!pin_gate_admin_check_keep(g_fb, g_touch, g_gp, expert_pw, sizeof expert_pw)) {
+            wipe_pw();
+            set_status(ST_WARN, "STAYING IN SIMPLE MODE");
+            return;
         }
+        expert = true;
     } else {
-        roots_remove(SYSTEM_DIR);
+        expert = false;
+        wipe_pw();
     }
+    refresh_roots();
     panes_revalidate();
     button_set_text(&btn[B_MODE], mode_label());
-    bool saved = expert_persist();
-    if (saved) set_status(ST_OK, expert ? "EXPERT MODE" : "SIMPLE MODE");
-    else       set_status(ST_WARN, "%s - NOT SAVED", expert ? "EXPERT MODE" : "SIMPLE MODE");
+    set_status(ST_OK, expert ? "EXPERT MODE (ENDS WHEN FILES CLOSES)" : "SIMPLE MODE");
 }
 
 static void do_edit(void) {
@@ -1574,7 +1647,7 @@ int main(int argc, char *argv[]) {
 
     config_init(&cfg);
     config_load(&cfg);                      /* a missing file just leaves the defaults */
-    expert = config_get_bool(&cfg, KEY_EXPERT_CFG, false);
+    expert = fm_expert_at_start();          /* always Simple: Expert is never read from the config or saved */
 
     fb_set_bpp(fb_device, 32);
     Framebuffer fb;
@@ -1718,11 +1791,16 @@ int main(int argc, char *argv[]) {
             }
             /* the lists: touch on both, keys on the active one.  Paging keys (and their repeat) come
              * from gamepad.c through list_view; a paging key also reveals the focus ring. */
+            for (int k = 0; k < 2; k++) {       /* the list widget does the multi-select keys and clicks (list_view.h multi_keys) */
+                P[k].lv.multi_keys = P[k].mode == PM_DIR;
+                P[k].lv.mark_skip = (P[k].mode == PM_DIR && P[k].has_up) ? 1 : 0;      /* ".." is never marked */
+                P[k].lv.mod_shift = in.kb_shift; P[k].lv.mod_ctrl = in.kb_ctrl;
+            }
             InputState lin = in;
             for (int pb = BTN_ID_PGUP; pb <= BTN_ID_END; pb++)
                 if (btn_step(&in.buttons[pb])) zf.shown = true;
 
-            /* Pad X and keyboard Space mark the cursor row and step down (A_MARK) and never open.  gamepad.c
+            /* Pad X marks the cursor row and steps down (A_MARK) and never opens; keyboard Space and Insert are marked inside list_view.  gamepad.c
              * latches X as ACTION (Keyboard Enter does too) and Space as JUMP (pad A does too), so the raw
              * keyboard reader says which key this frame was: Enter keeps ACTION, Space takes JUMP.  The
              * stripped copy is cleared before uz_input, so the zone code cannot also activate on it. */
@@ -1734,7 +1812,8 @@ int main(int argc, char *argv[]) {
             bool enter_now = kb_enter || enter_owed, space_now = space_owed;
             enter_owed = kb_enter && !lin.buttons[BTN_ID_ACTION].pressed;
             space_owed = kb_space && !lin.buttons[BTN_ID_JUMP].pressed;
-            bool mark_key = kb_space;
+            bool mark_key = false;      /* pad X only: Space and Insert mark inside list_view (multi_keys) */
+            if (in.kb_mark_pressed) zf.shown = true;
             if (kb_space || space_now) lin.buttons[BTN_ID_JUMP].pressed = false;
             if (lin.buttons[BTN_ID_ACTION].pressed && !enter_now) { mark_key = true; lin.buttons[BTN_ID_ACTION].pressed = false; }
             if (mark_key) zf.shown = true;
@@ -1779,7 +1858,6 @@ int main(int argc, char *argv[]) {
             if (rk_take(KEY_F9))       action = A_SCAN;
             if (rk_take(KEY_F11))      action = A_UNPACK;
             if (rk_take(KEY_F10))      action = A_EXIT;
-            if (rk_take(KEY_INSERT))   action = A_MARK;
             if (rk_take(KEY_KPPLUS))   action = A_ALL;
             if (rk_take(KEY_KPMINUS))  action = A_CLEAR;
             rk_qn = 0;
@@ -1817,6 +1895,7 @@ int main(int argc, char *argv[]) {
             pointer_drain(&ptr);
             top_bar_layout(&bar);
             layout(&fb);
+            root_edit_finish();                         /* a root edit: write the private copy back, then delete it */
             for (int k = 0; k < 2; k++) pane_reload(&P[k]);     /* the file may have changed; the cursor stays on it */
             if (pid < 0 || (WIFEXITED(cst) && WEXITSTATUS(cst) == 127)) set_status(ST_WARN, "CANNOT START THE VIEWER");
             hdr_press = -1; bar.press = TB_NONE;
@@ -1836,6 +1915,7 @@ int main(int argc, char *argv[]) {
     if (job_active) { fm_job_cancel(&job); fm_job_free(&job); }
     if (cook_active) cook_cancel();
     if (up.active) unpack_cancel();
+    wipe_pw();
     if (cd_ours) cd_unmount();
     for (int k = 0; k < 2; k++) { fm_dir_free(&P[k].dir); lv_free(&P[k].lv); }
     hw_leds_off();

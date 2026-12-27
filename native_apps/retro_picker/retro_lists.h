@@ -33,6 +33,10 @@ int  rl_toggle(RlList *l, const char *sys, const char *file);
 /* Recent: moves (or inserts) the game to the front and drops entries past max.  0, or -1 on no memory. */
 int  rl_push_front(RlList *l, const char *sys, const char *file, int max);
 
+/* Hidden games (a list per profile, same file format as Favourites): a game shows in a normal view when it is
+ * not on the hidden list, and in the Hidden view (hidden_view != 0) when it is.  Returns 1 to show it. */
+int  rl_visible(const RlList *hidden, const char *sys, const char *file, int hidden_view);
+
 /* The picker's search: 1 when the title contains the query as a substring,
  * ignoring ASCII case; an empty (or NULL) query matches every title. */
 int  rl_title_match(const char *title, const char *query);

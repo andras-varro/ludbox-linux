@@ -288,5 +288,23 @@ bool fm_archive_member_safe(const char *path);
  * every member name, every link target, and no device or fifo member.  True when all are safe;
  * else false with the offending text in bad. */
 bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn);
+/* ── Simple / Expert mode rules ──────────────────────────────────────────── */
+
+/* Files always starts in Simple mode: Expert is never read from a config key and never saved. */
+bool fm_expert_at_start(void);
+/* The fixed (non-removable) roots of the root list, in order.  Simple mode: MY FILES only (the profile's own data; no shared
+ * folder, no system).  Expert mode adds SHARED (the account data folder), GAMES, AUDIO and SYSTEM.  USB sticks and the CD come after. */
+typedef enum { FM_ROOT_MYFILES, FM_ROOT_SHARED, FM_ROOT_GAMES, FM_ROOT_AUDIO, FM_ROOT_SYSTEM } FmRootKind;
+int fm_fixed_roots(bool expert, FmRootKind *out, int max);
+/* Is `path` inside `root` once both are resolved through symlinks?  A link inside a root that points out of it
+ * is refused.  False when either does not exist. */
+bool fm_root_contains_real(const char *root, const char *path);
+
+#define FM_ROOT_EDIT_MAX 65536      /* the privileged write-back takes at most this many bytes */
+typedef enum { FM_EDIT_DIRECT, FM_EDIT_ROOT_COPY, FM_EDIT_TOO_BIG, FM_EDIT_REFUSED } FmEditPlan;
+/* How to edit `path`: DIRECT (nano on the file itself: writable, or Simple mode), ROOT_COPY (Expert mode, not
+ * writable by this user: nano on a private copy, written back by the privileged helper), TOO_BIG (that, but over
+ * FM_ROOT_EDIT_MAX), REFUSED (not a regular file).  size_out may be NULL. */
+FmEditPlan fm_edit_plan(const char *path, bool expert, long long *size_out);
 
 #endif /* FM_CORE_H */

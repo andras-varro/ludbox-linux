@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -967,4 +968,33 @@ int fm_progress_index(int done, int total, bool in_progress) {
 
 bool fm_back_exits(bool esc_or_b, bool at_folder) {
     return esc_or_b || !at_folder;
+}
+
+/* ── Simple / Expert mode rules ──────────────────────────────────────────── */
+
+bool fm_expert_at_start(void) { return false; }
+
+int fm_fixed_roots(bool expert, FmRootKind *out, int max) {
+    static const FmRootKind simple[] = { FM_ROOT_MYFILES };
+    static const FmRootKind deep[] = { FM_ROOT_MYFILES, FM_ROOT_SHARED, FM_ROOT_GAMES, FM_ROOT_AUDIO, FM_ROOT_SYSTEM };
+    const FmRootKind *src = expert ? deep : simple;
+    int n = expert ? (int)(sizeof deep / sizeof deep[0]) : (int)(sizeof simple / sizeof simple[0]);
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) out[i] = src[i];
+    return n;
+}
+
+bool fm_root_contains_real(const char *root, const char *path) {
+    char rr[PATH_MAX], pr[PATH_MAX];
+    if (!root || !path || !realpath(root, rr) || !realpath(path, pr)) return false;
+    return fm_path_within(rr, pr);
+}
+
+FmEditPlan fm_edit_plan(const char *path, bool expert, long long *size_out) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return FM_EDIT_REFUSED;
+    if (size_out) *size_out = st.st_size;
+    if (access(path, W_OK) == 0 || !expert) return FM_EDIT_DIRECT;
+    if (st.st_size > FM_ROOT_EDIT_MAX) return FM_EDIT_TOO_BIG;
+    return FM_EDIT_ROOT_COPY;
 }

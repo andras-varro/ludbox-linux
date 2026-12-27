@@ -1165,6 +1165,12 @@ static void note_typed_key(GamepadManager *gm, int code, int value) {
         else if (value == 0 && gm->shift_held > 0) gm->shift_held--;
         return;
     }
+    if (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL) {
+        if (value == 1) gm->ctrl_held++;
+        else if (value == 0 && gm->ctrl_held > 0) gm->ctrl_held--;
+        return;
+    }
+    if (value == 1 && (code == KEY_SPACE || code == KEY_INSERT)) gm->mark_ev = true;
     if (code == KEY_CAPSLOCK && value == 1) { gm->caps_on = !gm->caps_on; return; }
     if (!gm->text_entry || value == 0 || text_queue_skips(code)) return;
     if (gm->key_q_n >= GAMEPAD_KEYQ_MAX) return;
@@ -1618,6 +1624,10 @@ void gamepad_poll(GamepadManager *gm, InputState *state,
     lost |= poll_keyboard(gm);        /* latches keys */
     poll_media(gm);                   /* queues media actions */
     lost |= poll_mouse(gm, state);
+    state->kb_shift = gm->shift_held > 0;
+    state->kb_ctrl = gm->ctrl_held > 0;
+    state->kb_mark_pressed = gm->mark_ev;
+    gm->mark_ev = false;
     if (lost)                         /* SYN_DROPPED: events were discarded */
         resync_levels(gm);
 

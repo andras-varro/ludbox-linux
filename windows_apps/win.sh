@@ -129,12 +129,27 @@ audio_setup() {
             break
         fi
     done
+    # The chroot lacks the unit's card definitions (/usr/share/alsa/cards), so a "default:CARD=x" name is unknown to
+    # Wine there: the plain hardware plug on the same card is what it can open.
+    case $AUDIO_PCM in
+    default:CARD=*,*) ;;
+    default:CARD=*) AUDIO_PCM=plughw:CARD=${AUDIO_PCM#default:CARD=},DEV=0 ;;
+    esac
+    # A card that cannot be opened (an HDMI display that carries no audio, say) leaves a 16-bit program with no sound
+    # driver, and it ends with a fault at start. A PCM that discards the sound lets it start silent. Bluetooth is not
+    # tried: opening it here would only start the connection early. An older tool without --check ignores the
+    # arguments and passes.
+    case $AUDIO_PCM in
+    "" | plug:bluealsa | bluealsa) ;;
+    *) "$t" --check "$AUDIO_PCM" >/dev/null 2>&1 || AUDIO_PCM=null ;;
+    esac
     case $AUDIO_PCM in
     # pcm.bluealsa is a plug already; Wine's process crashes opening a plug over it (measured), so the name goes without.
     plug:bluealsa) AUDIO_PCM=bluealsa ;;
     esac
     case $AUDIO_PCM in
     "" | *[!A-Za-z0-9:,=._-]*) ;;
+    null) printf 'pcm.!default {\n    type null\n}\n' > "$R/etc/asound.conf" ;;
     *) printf 'pcm.!default {\n    type plug\n    slave.pcm "%s"\n}\n' "$AUDIO_PCM" > "$R/etc/asound.conf" ;;
     esac
     [ -f "$R/etc/asound.conf" ] && chmod 0644 "$R/etc/asound.conf"
