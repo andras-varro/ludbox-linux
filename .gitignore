@@ -573,3 +573,4 @@ distro/preview/
 roomwizard.new.2/
 # Operator-supplied emulator content (games, ROMs, BIOS): never committed
 retro/input/
+test.lst
