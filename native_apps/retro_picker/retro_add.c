@@ -399,6 +399,27 @@ static int m3u_extra(const char *src)
     return n;
 }
 
+/* .cue / .gdi: copy the track files it names (resolved beside the source) into destdir.  A name with a path part,
+ * a missing file or a failed copy is counted in g_missing, never fatal; a file already there is left alone. */
+static void bring_refs(Ctx *c, const char *src, const char *destdir)
+{
+    const char *dt = strrchr(fm_base(src), '.');
+    if (!dt || (strcasecmp(dt, ".cue") && strcasecmp(dt, ".gdi"))) return;
+    int gdi = !strcasecmp(dt, ".gdi");
+    char *t = slurp(src), sdir[FM_PATH_MAX], ref[FM_NAME_MAX], from[FM_PATH_MAX], to[FM_PATH_MAX], err[80];
+    if (!t) return;
+    fm_path_parent(src, sdir, sizeof sdir);
+    const char *q = t;
+    while (add_ref_next(&q, gdi, ref, sizeof ref)) {
+        if (!add_ref_safe(ref) || !fm_path_join(sdir, ref, from, sizeof from) || !is_file(from)) { g_missing++; continue; }
+        if (!fm_path_join(destdir, ref, to, sizeof to)) { g_missing++; continue; }
+        if (access(to, F_OK) == 0) continue;
+        err[0] = 0;
+        if (copy_item(c, from, destdir, err, sizeof err) != 0) g_missing++;
+    }
+    free(t);
+}
+
 /* .m3u: copy every entry that exists beside it, keeping the relative layout so the list still resolves; an entry
  * that is missing, unsafe (absolute, "..") or fails to copy is counted in g_missing, never fatal.  An entry
  * already in the library is left alone. */
@@ -417,6 +438,7 @@ static void bring_m3u_files(Ctx *c, const char *src, const char *roms)
         if (arca_mkdirs(td) != 0 && access(td, F_OK) != 0) { g_missing++; continue; }
         err[0] = 0;
         if (copy_item(c, from, td, err, sizeof err) != 0) g_missing++;
+        else bring_refs(c, from, td);
     }
     free(t);
 }
@@ -448,7 +470,7 @@ static void bring_opt(const char *src, const char *roms, const char *fin)
 
 /* One chosen item: duplicates, then copy or unpack; an .m3u brings its disc files, an .opt beside the item comes along.
  * 1 added, 2 already in the library (identical), 0 not added (message set).  fin = the name it has in the library. */
-static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *msg, size_t mn, char *fin, size_t fn)
+static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, bool decided, char *msg, size_t mn, char *fin, size_t fn)
 {
     if (fn) fin[0] = 0;
     const char *name = fm_base(src);
@@ -496,9 +518,11 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
         snprintf(msg, mn, "ALREADY IN THE LIBRARY"); ret = 2; goto out;
     }
     bool replace = false, bundle = false;
-    if (dec == ADD_ASK_SAME_TITLE && add_sys_has_ext(sys, "m3u") && !dir && add_disc_sibling(name, nm[clash])) {
+    int sib = (n && dec == ADD_ASK_SAME_TITLE && !dir) ? add_disc_find_sibling(name, nm, n) : -1;   /* a sibling disc has the same extension: never the .bin of another disc's .cue */
+    if (dec == ADD_ASK_SAME_TITLE && decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) dec = ADD_GO;   /* the batch already asked about these discs */
+    if (dec == ADD_ASK_SAME_TITLE && !decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) {
         char t[160];
-        snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[clash]);
+        snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[sib]);
         const char *lab[3] = { "ONE ENTRY", "KEEP SEPARATE", "CANCEL" };
         int a = ask(c, "ONE ENTRY FOR ALL DISCS?", t, 3, lab, 2);
         if (a == 2) { snprintf(msg, mn, "CANCELLED"); goto out; }
@@ -538,6 +562,7 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
             const char *dt = strrchr(name, '.');
             snprintf(ex3, sizeof ex3, "%s", dt ? dt + 1 : "");
             if (!strcasecmp(ex3, "m3u")) bring_m3u_files(c, src, sys->roms);
+            bring_refs(c, src, sys->roms);
             bring_opt(src, sys->roms, finname);
         }
         copy_str(fin, fn, finname);
@@ -545,11 +570,7 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, char *m
     if (bundle && !uniq[0]) {                             /* one .m3u over every disc of the game now in the library */
         const char *mem[MK_MAX];
         int md[MK_MAX], mg[MK_MAX], k = 0;
-        mem[k++] = finname;
-        for (int i = 0; i < n && k < MK_MAX; i++) {
-            const char *dt = strrchr(nm[i], '.');
-            if (strcmp(nm[i], finname) && !(dt && !strcasecmp(dt, ".m3u")) && add_disc_sibling(finname, nm[i])) mem[k++] = nm[i];
-        }
+        k = add_disc_members(finname, nm, n, mem, MK_MAX);   /* same extension only: a .cue is not a sibling of another disc's .bin */
         char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
         if (k >= 2 && add_disc_groups(mem, k, mg, md) > 0) {
             for (int i = 0; i < k; i++) mg[i] = mg[i] == 0 ? 0 : -1;
@@ -641,7 +662,7 @@ static int add_batch(Ctx *c, Framebuffer *fb, TouchInput *touch, GamepadManager 
         if (it[i].pick < 0 || it[i].done) continue;
         if (it[i].grp < 0) {                              /* a single item */
             char fin[FM_NAME_MAX];
-            int r = add_one(c, &sys[it[i].pick], it[i].path, it[i].dir, msg, mn, fin, sizeof fin);
+            int r = add_one(c, &sys[it[i].pick], it[i].path, it[i].dir, it[i].grp == -3, msg, mn, fin, sizeof fin);
             if (r == 1) added++; else if (r == 2) same++; else failed++;
             copy_str(last, sizeof last, msg);
             it[i].done = true;
@@ -654,7 +675,7 @@ static int add_batch(Ctx *c, Framebuffer *fb, TouchInput *touch, GamepadManager 
         for (int j = i; j < n && k < MK_MAX; j++) {
             if (it[j].grp != g || it[j].done) continue;
             it[j].done = true;
-            int r = add_one(c, &sys[it[j].pick], it[j].path, false, msg, mn, fins[k], sizeof fins[k]);
+            int r = add_one(c, &sys[it[j].pick], it[j].path, false, true, msg, mn, fins[k], sizeof fins[k]);
             if (r == 1) added++; else if (r == 2) same++; else failed++;
             copy_str(last, sizeof last, msg);
             if (r) { fp[k] = fins[k]; md[k] = it[j].disc; mg[k] = 0; k++; }

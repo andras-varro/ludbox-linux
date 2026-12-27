@@ -88,21 +88,27 @@ The operator saw a 16-bit Wine game freeze more than once: the picture stopped a
 
 **2026-12-25:** two reruns on the Pi 400 did not freeze. One was a 25-minute run with a Bluetooth speaker as the audio output; its second thread was polling (`usleep`/`writev`), not blocked. **Lead:** the operator's Bluetooth speaker switches itself off. When it dropped DURING game start, the game showed "No Capable Sound Device" and then an otvdm #GP; with the speaker already disconnected, the audio resolver falls back to HDMI and the game starts. **Next:** disconnect the speaker on purpose mid-game (`bluetoothctl disconnect`) and watch. **Candidate fixes:** `win.sh` also checks a bluealsa sink before choosing it, or Wine survives losing the device.
 
-**2026-12-26, in-game faults (second game, save "FR_3820"):** with no Bluetooth speaker the game shows "no capable sound device" and then throws an exception where audio would play; and `Interrupt 0D #GP (385F:1719)` after move unit, OK, then the discovery window (Continue keeps it running); reloading that save raises no exception but the tech-choice window sits behind and cannot be operated (UI deadlock). All drawing is also very slow (throne room), and a map click takes about 12 s: pure compute in the 16-bit thread, emulated twice (otvdm interpreter under box86; box86 tuning did not help). **Next:** perf profile, then an optimised otvdm build.
+**2026-12-26, in-game faults (second game, save "FR_3820"):** with no Bluetooth speaker the game shows "no capable sound device" and then throws an exception where audio would play; and `Interrupt 0D #GP (385F:1719)` after move unit, OK, then the discovery window (Continue keeps it running); reloading that save raises no exception but the tech-choice window sits behind and cannot be operated (UI deadlock). All drawing is also very slow (throne room), the same compute cost as below.
+
+**Slow map clicks (same game, measured on the Pi 400):** a map click takes about 10 to 12 s and a zoom about 15 s, with the UI blocked. The cost is CPU-bound in the 16-bit game thread (about 98 % of a core during a click, about 60 % at idle), not in Xorg. The 16-bit code is emulated twice: otvdm's own CPU interpreter, itself an x86 binary running under box86 (measured: `/proc/<pid>/exe` is box86). A `+gdi,+dib,+bitblt` trace around one click shows about 1000 GDI calls in the first second, then about 11 s with almost none while the thread stays at 98 %, so the block is compute, not drawing (measured); that it sits in otvdm's interpreter loop is inferred (no perf on the device). Box86 dynarec tuning (`SAFEFLAGS=0`, `BIGBLOCK=2`, `FORWARD=512`, `CALLRET=1`) changed nothing material (n=1). **Next:** profile with `BOX86_PERFMAP=1` and a `perf` binary, then try an otvdm build with an optimised CPU core.
 
 **Done when** the operator's freeze is reproduced and fixed, or the drop test shows the game survives.
-
-### F204. Files: what may it reach in an unrestricted profile, and should it ask for the admin password? — open, operator request 2026-12-22, low priority
-
-The operator believes the Files app needs admin rights, or at least a design pass now that profiles exist. **Measured:** a restricted profile already cannot start it (`profile_access_denied_names`, `native_apps/common/profile_access.h`, with the Control Panel and the terminal). Open: in an unrestricted, non-admin profile, may Files browse other accounts' homes, system files and every stick, and does it ask for the admin password first (or only for writes)? **Done when** the operator has ruled on the design and it is implemented.
 
 ### F207. Retro: add games from within Retro — implemented, some paths await a device test (2026-12-25)
 
 An ADD button in Retro (`native_apps/retro_picker/retro_add.c`, `add_logic.c`; unpacking shared with Files in `native_apps/file_manager/fm_unpack.c`) copies games into `<data>/roms/<system id>`; HIDE and UNHIDE are per profile.
 
-**Still needs a device test:** Files in Simple mode (MY FILES, sticks, CD) and Expert (adds SHARED, GAMES, AUDIO, SYSTEM), and the multi-select keys (Space and Insert, Shift+arrows, Ctrl+click, Shift+click) in Files and in Retro ADD (`common/list_view.c`); a real multi-disc game (the one-entry question and its `.m3u`) and an `.m3u` ADD; REPLACE OLD; the wrong-password and `arca`-password paths; Esc during the copy progress; and a silent replace of an existing game with no dialog, seen once in a scripted run and not reproduced (a code reading found no path that overwrites a different file without asking). **Done when** these are run on a unit.
+**Still needs a device test:** Files in Simple mode (MY FILES, sticks, CD) and Expert (adds SHARED, GAMES, AUDIO, SYSTEM), and the multi-select keys (Space and Insert, Shift+arrows, Ctrl+click, Shift+click) in Files and in Retro ADD (`common/list_view.c`); an `.m3u` ADD; REPLACE OLD; the wrong-password and `arca`-password paths; Esc during the copy progress; and a silent replace of an existing game with no dialog, seen once in a scripted run and not reproduced (a code reading found no path that overwrites a different file without asking). **Done when** these are run on a unit.
 
 **Limitations:** `.7z`, `.rar`, `.tar.xz` and `.tar.bz2` unpack through `bsdtar -x -k -o` (`fm_archive_kind`), which only a card image installs (a provisioned unit lacks it); the identical-content check covers entries with the same name or title only, not the whole library, and is skipped for archives that are unpacked; the browser does not refresh when a stick is plugged in while it is open; no similarity search beyond the title key; a `.opt` copy overwrites `<final>.opt` without asking.
+
+### F213. Retro: Amiga multi-disc games need a generated `.uae` — open
+
+PUAE's `.m3u` stops at "Waiting for bootable media" (`retro/README.md`), so ADD cannot offer a multi-disc Amiga bundle as a playlist. **Next:** generate a `.uae` with `floppy0` to `floppy3` entries (and `nr_floppies`) for the bundle's discs, as `retro/README.md` describes. **Done when** a multi-disc Amiga game added through ADD boots on a unit.
+
+### F214. Wine Cellar: a DirectX 7 racing game drops to 0.5 fps with several cars on screen — open, operator report 2026-12-26
+
+With several cars on screen the frame rate falls to 0.5 fps or less, which is unplayable; the demo ran at about 35 fps. The dxwrapper path was slower, or crashed on the Nine backend. **Next:** reproduce in a race with the operator and look for a readback or software-fallback path. **Done when** a race with several cars holds a playable frame rate.
 
 ### Potential ideas (not planned)
 

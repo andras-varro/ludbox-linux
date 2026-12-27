@@ -77,6 +77,7 @@ static const char *rp(const char *path) {
 #define IS_VERB_CHAR(c) (((c) >= 'a' && (c) <= 'z') || ((c) >= 'A' && (c) <= 'Z') || ((c) >= '0' && (c) <= '9') || (c) == '-' || (c) == '_')
 static uid_t caller_uid;
 static char verb_log[40] = "?";
+static char path_log[100];   /* file-write target, sanitised; empty for other verbs */
 
 /* One audit line: never the stdin frame or a password; the verb word is sanitised. */
 static void audit(const char *result) {
@@ -91,12 +92,12 @@ static void audit(const char *result) {
         fd = open(file, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd < 0) return;
     }
-    char line[200];
+    char line[400];
     time_t t = time(NULL);
     struct tm tm;
     gmtime_r(&t, &tm);
-    int n = snprintf(line, sizeof line, "%04d-%02d-%02dT%02d:%02d:%02dZ verb=%s pid=%d uid=%u result=%s\n", tm.tm_year + 1900,
-                     tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, verb_log, (int)getpid(), (unsigned)caller_uid, result);
+    int n = snprintf(line, sizeof line, "%04d-%02d-%02dT%02d:%02d:%02dZ verb=%s pid=%d uid=%u%s%s result=%s\n", tm.tm_year + 1900,
+                     tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, verb_log, (int)getpid(), (unsigned)caller_uid, path_log[0] ? " path=" : "", path_log, result);
     if (n > 0 && write(fd, line, (size_t)n) < 0) { /* nothing to do about it */ }
     close(fd);
 }
@@ -249,7 +250,14 @@ static int authenticate(const char *password, int accept_user) {
 static int read_stdin(char *buf, size_t cap, size_t *len) {
     size_t n = 0;
     ssize_t r;
-    while (n < cap && (r = read(0, buf + n, cap - n)) > 0) n += (size_t)r;
+    for (;;) {
+        if (n >= cap) break;
+        r = read(0, buf + n, cap - n);
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return -1;   /* a read error is not end of input: refuse, never write a partial frame */
+        if (r == 0) break;
+        n += (size_t)r;
+    }
     if (n == cap && read(0, buf, 0) == 0) { char c; if (read(0, &c, 1) > 0) return -1; }   /* one byte over the cap */
     *len = n;
     return 0;
@@ -897,6 +905,7 @@ static int calib_save(const char *body, size_t len) {
 static int file_write(const char *path, const char *body, size_t len) {
     char copy[PRIV_PATH_LEN];
     snprintf(copy, sizeof copy, "%s", path);
+    for (size_t i = 0; i + 1 < sizeof path_log && path[i]; i++) path_log[i] = (path[i] >= 0x20 && path[i] < 0x7f) ? path[i] : (char)63;
     int dfd = open(rp("/"), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dfd < 0) return 3;
     char *save = NULL, *base = NULL;
@@ -911,8 +920,8 @@ static int file_write(const char *path, const char *body, size_t len) {
     }
     if (!base || strlen(base) > 200) { close(dfd); return 1; }
     struct stat st;
-    int ofd = openat(dfd, base, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);   /* O_NOFOLLOW: a link fails; O_NONBLOCK: a fifo cannot hang */
-    if (ofd < 0 || fstat(ofd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_ISUID | S_ISGID)) || st.st_size > (off_t)PRIV_STDIN_CAP) {
+    int ofd = openat(dfd, base, O_RDONLY | O_NOCTTY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);   /* O_NOFOLLOW: a link fails; O_NONBLOCK: a fifo cannot hang */
+    if (ofd < 0 || fstat(ofd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & (S_ISUID | S_ISGID)) || st.st_nlink != 1 || st.st_size > (off_t)PRIV_STDIN_CAP) {
         if (ofd >= 0) close(ofd);
         close(dfd);
         fprintf(stderr, "arca_priv: not an editable regular file\n");
@@ -937,6 +946,7 @@ static int file_write(const char *path, const char *body, size_t len) {
     }
     if ((geteuid() == 0 && fchown(fd, st.st_uid, st.st_gid) != 0) || fchmod(fd, st.st_mode & 0777) != 0 || fsync(fd) != 0) goto out;
     if (renameat(dfd, tmp, dfd, base) != 0) goto out;
+    (void)fsync(dfd);
     ok = 1;
 out:
     close(fd);

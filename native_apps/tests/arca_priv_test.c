@@ -40,6 +40,7 @@ static char *get(const char *rel) { static char b[8][70000]; static int i; char 
 /* Runs the helper's real main in a child.  hook: 1 closes fd 2 and sets RLIMIT_FSIZE 0 first. */
 static size_t in_len_override;   /* nonzero: feed this many bytes of `in` (it may hold no NUL) */
 static uid_t call_uid;           /* nonzero: the child drops to this uid and gid before the helper runs */
+static int stdin_is_dir;   /* test hook: the child's stdin is a directory fd, so read() fails with EISDIR */
 static int call(const char *pw, const char *in, int hook, const char *args) {
     int ip[2], pp[2];
     char *av[16];
@@ -56,6 +57,7 @@ static int call(const char *pw, const char *in, int hook, const char *args) {
         int o = open(P("/stdout"), O_WRONLY | O_CREAT | O_TRUNC, 0600);
         dup2(o, 1);
         dup2(ip[0], 0);
+        if (stdin_is_dir) { int dd = open("/", O_RDONLY); if (dd >= 0) dup2(dd, 0); }
         dup2(pp[0], 3);
         if (!hook) { int e = open(P("/stderr"), O_WRONLY | O_CREAT | O_TRUNC, 0600); if (e >= 0) dup2(e, 2); }
         if (hook) { close(2); struct rlimit rl = { 0, RLIM_INFINITY }; setrlimit(RLIMIT_FSIZE, &rl); }
@@ -768,6 +770,12 @@ int main(void) {
       put("/etc/ssh/sshd_config", "Port 22\n", 0600);
       CHECK(call("newpw\n", "x\n", 0, "file-write /etc/ssh/nosuch") == 1, "file-write: a path that does not exist is refused (never creates)");
       CHECK(access(P("/etc/ssh/nosuch"), F_OK) != 0, "file-write created nothing");
+      put("/etc/ssh/hl", "hard\n", 0644); link(P("/etc/ssh/hl"), P("/etc/ssh/hl2"));
+      CHECK(call("newpw\n", "evil\n", 0, "file-write /etc/ssh/hl") == 1 && strcmp(get("/etc/ssh/hl"), "hard\n") == 0 && strcmp(get("/etc/ssh/hl2"), "hard\n") == 0, "file-write: a hard-linked file (nlink > 1) is refused, both names untouched");
+      unlink(P("/etc/ssh/hl")); unlink(P("/etc/ssh/hl2"));
+      stdin_is_dir = 1;
+      CHECK(call("newpw\n", NULL, 0, "file-write /etc/ssh/sshd_config") == 1 && strcmp(get("/etc/ssh/sshd_config"), "Port 22\n") == 0, "file-write: a stdin read error refuses and leaves the target untouched");
+      stdin_is_dir = 0;
       put("/canary", "canary\n", 0644);
       symlink(P("/canary"), P("/etc/ssh/link"));
       CHECK(call("newpw\n", "evil\n", 0, "file-write /etc/ssh/link") == 1 && strcmp(get("/canary"), "canary\n") == 0, "file-write: a final symlink is refused, target untouched");

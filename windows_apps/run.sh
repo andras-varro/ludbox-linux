@@ -549,7 +549,9 @@ if [ -d "$P/drive_c" ]; then
             [ -e "$S32/winevdm.exe.wine" ] || [ ! -e "$S32/winevdm.exe" ] || as_w cp -p "$S32/winevdm.exe" "$S32/winevdm.exe.wine"
             as_w cp "$OT/winevdm.exe" "$S32/winevdm.exe"
         fi
-        if [ -d "$OT/otvdm-tree" ] && [ "$(cat "$OT/otvdm.id" 2>/dev/null)" != "$(wine_read "$P/.arca-otvdm.id" 64 2>/dev/null)" ]; then
+        # The id is ~172 bytes, so the read must hold it whole (64 never matched and re-copied the tree on every entry).
+        # Root debug mode (--root) skips this copy: as_w would leave root-owned files in the bottle.
+        if [ -z "$ROOTMODE" ] && [ -d "$OT/otvdm-tree" ] && [ "$(cat "$OT/otvdm.id" 2>/dev/null)" != "$(wine_read "$P/.arca-otvdm.id" 4096 2>/dev/null)" ]; then
             as_w rm -rf "$P/drive_c/otvdm"
             as_w cp -R "$OT/otvdm-tree" "$P/drive_c/otvdm" && as_w cp "$OT/otvdm.id" "$P/.arca-otvdm.id"
         fi
