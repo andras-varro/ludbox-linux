@@ -1,0 +1,17 @@
+diff --git a/krnl386/task.c b/krnl386/task.c
+--- a/krnl386/task.c
++++ b/krnl386/task.c
+@@ -2158,6 +2158,13 @@
+             task_old_data = NULL;
+             return;
+         }
++        /* Wine keeps a current directory per 16-bit task thread (the Win16 subsystem TIB), so there is no shared one to save and restore */
++        if (NtCurrentTeb()->Tib.SubSystemTib)
++        {
++            task_old = thread_data->htask16;
++            task_old_data = thread_data;
++            return;
++        }
+         if (!task_old || !task_old_data || !task_old_data->curdir_buf)
+         {
+             task_old = NULL;

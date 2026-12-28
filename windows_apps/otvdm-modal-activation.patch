@@ -1,0 +1,25 @@
+diff --git a/user/message.c b/user/message.c
+index f19bd1d..9425822 100644
+--- a/user/message.c
++++ b/user/message.c
+@@ -5073,6 +5073,20 @@ LRESULT CALLBACK CBTHook(int nCode, WPARAM wParam, LPARAM lParam)
+     }
+     else if((nCode == HCBT_MINMAX) && (lParam == SW_MAXIMIZE) && (GetWindowLongA(wParam, GWL_STYLE) & WS_MAXIMIZE))
+         SetPropA(wParam, "WindowMaximized", 1);
++    else if (nCode == HCBT_ACTIVATE)
++    {
++        /* Win16 modal rule (Windows 3.1 USER): a disabled window is never activated while it has a visible,
++           enabled owned popup; activation stays with, or goes to, that popup. Win32 lets a disabled window be
++           activated here (a cross-thread SetFocus or BringWindowToTop from another task is enough), which leaves
++           a modal dialog behind its disabled owner and the program stuck. Refuse it; the popup keeps the focus. */
++        HWND hwnd = (HWND)wParam;
++        if (IsWindow(hwnd) && !IsWindowEnabled(hwnd))
++        {
++            HWND popup = GetLastActivePopup(hwnd);
++            if (popup && popup != hwnd && IsWindowVisible(popup) && IsWindowEnabled(popup))
++                return TRUE;
++        }
++    }
+     return FALSE;
+ }
+ LRESULT CALLBACK WndProcRetHook(int code, WPARAM wParam, LPARAM lParam)

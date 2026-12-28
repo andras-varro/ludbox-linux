@@ -87,6 +87,15 @@ OTVDM_PATCHES=(
     # Lets the MinGW headers and import libraries build it: header names, union member names, two
     # Windows-SDK-only calls, and one file without NONAMELESSUNION.
     "$SRC/otvdm-mingw.patch"
+    # Wine keeps the current directory of a 16-bit task per task thread, so switch_directory() has no shared
+    # directory to save and restore at a task switch; it leaves the thread alone (a task keeps its own directory).
+    "$SRC/otvdm-task-curdir.patch"
+    # A 16-bit program that reads USER's data segment through GetWindowWord(desktop, GWW_HINSTANCE)
+    # gets a private zeroed 64 KB segment instead of 0, which faults it.
+    "$SRC/otvdm-desktop-hinstance.patch"
+    # Win16 modal rule: a disabled window is never activated while it has a visible, enabled owned popup (the CBT hook
+    # vetoes HCBT_ACTIVATE), so a modal dialog is not left behind its disabled owner.
+    "$SRC/otvdm-modal-activation.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
