@@ -1,7 +1,10 @@
 /* Host regression for the file manager's logic (file_manager/fm_core.c).
  *
- *   cd native_apps && gcc -Wall -Wextra -Wno-unused-parameter -I. -o build/file_manager_test \
- *       tests/file_manager_test.c file_manager/fm_core.c -lm && ./build/file_manager_test
+ *   cd native_apps && gcc -Wall -Wextra -Wno-unused-parameter -O2 -D_FORTIFY_SOURCE=2 -I. -DARCA_HOME_TEST_OVERRIDE \
+ *       -o build/file_manager_test tests/file_manager_test.c file_manager/fm_core.c -lm && ./build/file_manager_test
+ *
+ * Without -DARCA_HOME_TEST_OVERRIDE arca_home() ignores ARCA_TEST_HOME and the "edit under the data folder" cases
+ * fail on any account whose home is not /home/root, so the build refuses instead (#error below).
  *
  * What it asserts:
  *   A  path normalise / join / parent / within (whole components: "/a/bc" is
@@ -32,6 +35,9 @@
  * "Failing before" = compile against a sabotaged COPY of fm_core.c (see the
  * sabotage notes in the commit that added this file): each group has a case
  * that a broken fm_core.c turns red. */
+#ifndef ARCA_HOME_TEST_OVERRIDE
+#error "build with -DARCA_HOME_TEST_OVERRIDE: the data-folder cases need arca_home() to read ARCA_TEST_HOME"
+#endif
 #include "file_manager/fm_core.h"
 
 #include <errno.h>
