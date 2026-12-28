@@ -59,7 +59,7 @@ find "$H/.wine/drive_c" -iname '*.lnk' | sort > "$T/before"
 printf 'MZ new.exe' > "$PM/Fresh Game.lnk"
 printf 'win98\n' > "$A/install.winver"; printf '800x600\n' > "$A/install.size"
 HOME=$H LUDBOX=$LB WINUSER=wine PATH="$BIN:$PATH" sh "$WE" new "$T/before" > "$T/out2" 2>&1
-F=$(ls "$A"/w-fresh-game-*.app 2>/dev/null | head -n 1); F=${F%.app}
+F=$(find "$A" -maxdepth 1 -name 'w-fresh-game-*.app' 2>/dev/null | head -n 1); F=${F%.app}
 check "the new program has the chosen version" '[ -n "$F" ] && [ "$(cat "$F.winver")" = win98 ]'
 check "the new program has the chosen screen size" '[ -n "$F" ] && [ "$(cat "$F.size")" = 800x600 ]'
 check "no pad file chosen, none copied" '[ ! -e "$F.pad" ]'

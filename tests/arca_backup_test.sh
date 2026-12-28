@@ -615,10 +615,10 @@ echo old > "$W/u6/etc/hostname"
 echo notadir > "$W/tmp-is-a-file"; mkdir -p "$W/u6/home/.arca-restore.999999/x"; echo junk > "$W/u6/home/.arca-restore.999999/x/f"
 sg1=$(PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$W/u6" TMPDIR="$W/tmp-is-a-file" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream hostname < "$(sysstream "$W/st" etc/hostname)" 2>&1 | head -n 1)
 check "stream: staged beside the destination, not under TMPDIR" "system-done ok" "$sg1 $(cat "$W/u6/etc/hostname")"
-check "stream: no staging folder left after a restore, a dead run's folder swept" "0" "$(ls -d "$W"/u6/home/.arca-restore.* 2> /dev/null | grep -c .)"
+check "stream: no staging folder left after a restore, a dead run's folder swept" "0" "$(find "$W/u6/home" -maxdepth 1 -name '.arca-restore.*' 2> /dev/null | grep -c .)"
 rm -rf "$W/st2"; mkdir -p "$W/st2/etc"; echo evil > "$W/st2/etc/shadow"
 PATH="${SHIM:+$SHIM:}$PATH" ARCA_ROOT="$W/u6" TMPDIR="$W/tmp-is-a-file" ARCA_BACKUP_DIRECT=1 dash "$ENGINE" restore-system-stream hostname < "$(sysstream "$W/st2" etc/shadow)" > /dev/null 2>&1
-check "stream: no staging folder left after a refusal" "0" "$(ls -d "$W"/u6/home/.arca-restore.* 2> /dev/null | grep -c .)"
+check "stream: no staging folder left after a refusal" "0" "$(find "$W/u6/home" -maxdepth 1 -name '.arca-restore.*' 2> /dev/null | grep -c .)"
 # the time zone: the zone NAME travels (etc/timezone); the localtime link is never archived and is recreated on restore
 tzunit() { # tzunit <dir> <zone> [<link zone>]: a unit whose zone is <zone>, its link pointing at <link zone> (default the same)
   mkunit "$1" /home/arca

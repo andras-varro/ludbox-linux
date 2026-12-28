@@ -18,6 +18,8 @@
 # The build runs in a Debian 12 container with the armhf cross compiler and the armhf -dev packages; the image
 # arca-perf-build:bookworm is kept as the layer cache (remove it with `docker rmi arca-perf-build:bookworm`).
 # Result: <out>/perf (stripped, static). `file` of it is printed at the end.
+
+# shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,11 +29,12 @@ IMAGE=arca-perf-build:bookworm
 # Everything perf is configured with. libdw gives DWARF call-graph unwinding, libtraceevent formats tracepoint events.
 # The rest is off so the static link has no optional dependency.
 PERF_MAKE_ARGS=(
-    ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
-    LDFLAGS=-static WERROR=0 DEBUG=
-    NO_LIBPERL=1 NO_LIBPYTHON=1 NO_LIBBPF=1 NO_LIBCRYPTO=1 NO_LIBUNWIND=1 NO_SLANG=1 NO_GTK2=1 NO_LIBNUMA=1
-    NO_LIBAUDIT=1 NO_JVMTI=1 NO_SDT=1 NO_LIBPFM4=1 NO_LIBCAPSTONE=1 NO_LIBBABELTRACE=1 NO_LIBOPENCSD=1
-    NO_LIBLLVM=1 NO_BACKTRACE=1 NO_DEMANGLE=1 NO_LIBDEBUGINFOD=1 NO_AUXTRACE=1
+    'ARCH=arm' 'CROSS_COMPILE=arm-linux-gnueabihf-'
+    'LDFLAGS=-static' 'WERROR=0' 'DEBUG='
+    'NO_LIBPERL=1' 'NO_LIBPYTHON=1' 'NO_LIBBPF=1' 'NO_LIBCRYPTO=1' 'NO_LIBUNWIND=1' 'NO_SLANG=1' 'NO_GTK2=1'
+    'NO_LIBNUMA=1' 'NO_LIBAUDIT=1' 'NO_JVMTI=1' 'NO_SDT=1' 'NO_LIBPFM4=1' 'NO_LIBCAPSTONE=1'
+    'NO_LIBBABELTRACE=1' 'NO_LIBOPENCSD=1' 'NO_LIBLLVM=1' 'NO_BACKTRACE=1' 'NO_DEMANGLE=1'
+    'NO_LIBDEBUGINFOD=1' 'NO_AUXTRACE=1'
 )
 
 inside_container() {
