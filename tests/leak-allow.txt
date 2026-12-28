@@ -1,8 +1,9 @@
 # Known false positives for tests/leak_gate.sh: <artifact-basename-glob> <NAME or LABEL> <max count>
 # Names and numbers only; the token text lives in the local deny file. Ceilings are set from the
 # measured baseline (see the scan of the staged bundle); a count over a ceiling fails.
-*apps-*.tar.gz COMPANY 10
-*.img* COMPANY 120
+*apps-*.tar.gz COMPANY 6
+*-rw20.img* COMPANY 95
+*-pi.img* COMPANY 94
 # Card images: plaintext upstream strings, not random bytes: libarchive.so (17, 7-Zip/RAR decoder messages and its codec table),
 # ScummVM (2, the same decoder strings and a detection filename table), Pi start*.elf firmware (1 each, Pi image only);
 # classified file by file 2026-12-27, none from the build host. One exact row per image, no headroom (operator ruling
@@ -14,14 +15,13 @@
 # one new match of our own fails the gate (operator ruling 2026-12-28); a dependency bump that moves it is re-measured.
 *apps-*.tar.gz SUBSTR 19
 *update-rpi4*.tar.gz COMPANY 20
-*update-rpi4*.tar.gz USERS_PATH 6
 # rw20 update with a kernel part: upstream kernel module names (a remote-control keymap, usb-serial-simple, modules.order) carry the company substring, 15 measured 2026-12-13.
-*update-rw20*.tar.gz COMPANY 20
+*update-rw20*.tar.gz COMPANY 6
 # Wine Cellar component (Debian armhf runtime): Debian copyright and data tables, udev hwdb and xkb vendor names, p7zip/unzip, ICU and Unicode name tables; checked file by file 2026-12-09, none from the build host.
-*update-winlab-*.tar.gz HOME_PATH 760
-*update-winlab-*.tar.gz USERS_PATH 6
-*update-winlab-*.tar.gz COMPANY 260
-*update-winlab-*.tar.gz SUBSTR 205
+*update-winlab-*.tar.gz HOME_PATH 739
+*update-winlab-*.tar.gz USERS_PATH 4
+*update-winlab-*.tar.gz COMPANY 251
+*update-winlab-*.tar.gz SUBSTR 201
 *update-winlab-*.tar.gz DENY4 5
 # ScummVM v2026.4 engine data: upstream fonts.dat (a binary font bundle, shipped when FreeType is enabled) holds one match for a short deny token, 1 measured 2026-12-16; not from the build host.
 *apps-*.tar.gz DENY4 1
@@ -29,18 +29,18 @@
 # The same upstream fonts.dat installed as /opt/games/fonts.dat in a card image: one match, 1 measured 2026-12-16; not from the build host.
 *.img* DENY4 1
 *update-rpi4*.tar.gz DENY4 1
-*update-*.tar.gz COMPANY 10
 *update-*.tar.gz SUBSTR 19
 # Source offers: Buildroot's legal-info carries upstream patches whose text quotes the patch author's
 # own build paths under /home and an author's mail domain, and compressed upstream tarballs hold byte
 # runs that match a short token; the Pi offer's image-md5.txt names its image file, ludbox-pi.img.
 # v3.4.0-rc2 offers (ScummVM v2026.4, Pi kernel patches): 26 / 6 / 7-8, all upstream, classified 2026-12-16.
 # SUBSTR is noise: every hit sits in an .xz/.gz member body (v3.4.0: 8 and 9, the new one in the repo archive,
-# which decompressed holds none), about 6 expected at random per 1.7 GB, so the ceiling carries headroom.
-*source-v*-rpi.tar SUBSTR 14
+# which decompressed holds none), about 6 expected at random per 1.7 GB. Exact per offer, no headroom (operator
+# ruling 2026-12-28; v3.6.1: 7 RW20, 8 Pi): a new count is re-measured and its hits located before the row moves.
+*source-v*-rpi.tar SUBSTR 8
 *source-v*.tar HOME_PATH 26
 *source-v*.tar COMPANY 6
-*source-v*.tar SUBSTR 14
+*source-v*.tar SUBSTR 7
 *source-v*-rpi.tar BUILD_TREE 1
 # Wine Cellar sources tar (Debian source packages, packed 0/0): two upstream byte-run matches each.
 *update-winlab-*-sources.tar DENY4 2
