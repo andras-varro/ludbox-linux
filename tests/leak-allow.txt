@@ -3,7 +3,10 @@
 # measured baseline (see the scan of the staged bundle); a count over a ceiling fails.
 *apps-*.tar.gz COMPANY 10
 *.img* COMPANY 120
-*.img* SUBSTR 5
+# Card images: plaintext upstream strings, not random bytes: libarchive.so (17, 7-Zip/RAR decoder messages and its codec table),
+# ScummVM (2, the same decoder strings and a detection filename table), Pi start*.elf firmware (1 each, Pi image only);
+# classified file by file 2026-12-27 (rw20 19, pi 21), none from the build host.
+*.img* SUBSTR 23
 *apps-*.tar.gz SUBSTR 5
 *update-rpi4*.tar.gz COMPANY 20
 *update-rpi4*.tar.gz USERS_PATH 6
