@@ -771,6 +771,30 @@ elif [ -n "$BOARD_PLAN" ]; then
     for r in root log; do umount "$MNT/base/$r" || die "umount base/$r"; done
 fi
 
+# Free ext4 blocks keep whatever was last written to them. The fill above can write a file twice (a
+# library the rootfs tar and a payload or bundle both carry), and the first copy's blocks are freed
+# without being zeroed, so the raw image would hold bytes that belong to no file. The release leak
+# scan reads the raw image, and a published image must carry no leftovers of any kind, so after the
+# last write to each ext4 partition the free space is overwritten with zeros: fill a file with zeros
+# until the filesystem is full (dd stops with ENOSPC, the only failure tolerated), sync, remove it.
+zero_free() {   # zero_free <partnum>
+    local n="$1" zlog="$MNT/zero.$1.log"
+    mount "$(arca_part_dev "$LOOP" "$n")" "$MNT/p" || die "mount p$n to zero its free space"
+    LC_ALL=C dd if=/dev/zero of="$MNT/p/.zero-fill" bs=1M > /dev/null 2> "$zlog"
+    if ! grep -q 'No space left on device' "$zlog"; then
+        cat "$zlog" >&2
+        rm -f "$MNT/p/.zero-fill"; umount "$MNT/p"
+        die "zeroing the free space of p$n failed other than by running out of space"
+    fi
+    sync
+    rm -f "$MNT/p/.zero-fill" || die "remove the zero file on p$n"
+    sync
+    umount "$MNT/p" || die "umount p$n after zeroing"
+    echo "p$n: free space zeroed"
+}
+echo "== zeroing free space"
+for n in 2 3; do zero_free "$n"; done
+
 echo "== fsck"
 FSCK_BAD=0
 for n in 2 3; do
