@@ -143,9 +143,11 @@ TC
                    --include=*.h . | sed -E 's/.*[<"]//; s/[">]$//' | sort -u)
     mkdir /build/b && cd /build/b
     local STATIC="-static-libgcc -static-libstdc++"
-    # MinGW -O3 miscompiles otvdm (a resource lookup in krnl386 never ends); -O2 with these flags runs (measured on a Pi 400: a 16-bit
-    # map click about 15% faster than -O1, no faults; the interpreter in vm86.dll is most of a 16-bit program's CPU time)
-    local OPT="-O2 -DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks"
+    # MinGW -O3 miscompiles otvdm (a resource lookup in krnl386 never ends). -O2 is used for vm86.dll only (the i386
+    # interpreter, most of a 16-bit program's CPU time; a map click about 15% faster, measured on a Pi 400). user.exe16
+    # built at -O2 hangs a 16-bit program at startup (measured 2026-12-28), so every other module stays at -O1.
+    local OPT_FLAGS="-DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks"
+    local OPT="-O1 $OPT_FLAGS"
     local LIBS="-lwinspool -lgdi32 -lole32 -loleaut32 -luuid -lversion"
     cmake ../otvdm -DCMAKE_TOOLCHAIN_FILE=/build/toolchain.cmake -DCMAKE_BUILD_TYPE=None \
         -DCMAKE_C_STANDARD_LIBRARIES="$LIBS" -DCMAKE_CXX_STANDARD_LIBRARIES="$LIBS" \
@@ -168,6 +170,18 @@ TC
     cmake . -DCMAKE_C_STANDARD_LIBRARIES="$LIBS /build/wow32-imp.dll" >/dev/null
     wrap_widl
     make -k -j"$(nproc)" > /x86/otvdm-make2.log 2>&1 || true
+    # vm86.dll again, from a second build directory at -O2
+    local OPT2="-O2 $OPT_FLAGS"
+    mkdir /build/b2 && cd /build/b2
+    cmake ../otvdm -DCMAKE_TOOLCHAIN_FILE=/build/toolchain.cmake -DCMAKE_BUILD_TYPE=None \
+        -DCMAKE_C_STANDARD_LIBRARIES="$LIBS" -DCMAKE_CXX_STANDARD_LIBRARIES="$LIBS" \
+        -DCMAKE_EXE_LINKER_FLAGS="$STATIC" -DCMAKE_SHARED_LINKER_FLAGS="$STATIC" -DCMAKE_MODULE_LINKER_FLAGS="$STATIC" \
+        -DCMAKE_C_FLAGS="$OPT2 -DNONAMELESSUNION -I/inc -I/inc2" -DCMAKE_CXX_FLAGS="$OPT2 -DNONAMELESSUNION -I/inc -I/inc2" >/dev/null
+    wrap_widl
+    make -j"$(nproc)" vm86 > /x86/otvdm-make-vm86.log 2>&1 \
+        || { echo "build-component.sh: the -O2 vm86.dll did not build" >&2; exit 1; }
+    cp -f /build/b2/vm86.dll /build/b/vm86.dll
+    cd /build/b
 
     # The release layout. The hypervisor modules (gvm, haxmvm, whpxvm) are Windows-only and are left out.
     local OT=/x86/otvdm f n
