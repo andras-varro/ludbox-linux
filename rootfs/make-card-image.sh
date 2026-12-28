@@ -777,9 +777,23 @@ fi
 # scan reads the raw image, and a published image must carry no leftovers of any kind, so after the
 # last write to each ext4 partition the free space is overwritten with zeros: fill a file with zeros
 # until the filesystem is full (dd stops with ENOSPC, the only failure tolerated), sync, remove it.
+# Two things keep a plain fill from reaching every free block (measured on a Pi image's p3: 472 of
+# 43099 free blocks stayed nonzero). ext4 holds back a reserved cluster pool (min(2% of the
+# filesystem, 4096 clusters), `reserved_clusters` in /sys/fs/ext4/<dev>/) that not even root can fill,
+# so it is set to 0 for the fill (it is a runtime value, the next mount restores it). And the fill file
+# of a fragmented filesystem needs extent-tree index blocks, which are freed holding extent entries
+# when the file is removed. So the fill file's index blocks are listed before it is removed
+# (`debugfs ex`) and zeroed with `debugfs zap_block` once the partition is unmounted. (fstrim is no
+# way out: a loop device over a file on a host filesystem without hole punching refuses discards.)
 zero_free() {   # zero_free <partnum>
-    local n="$1" zlog="$MNT/zero.$1.log"
-    mount "$(arca_part_dev "$LOOP" "$n")" "$MNT/p" || die "mount p$n to zero its free space"
+    local n="$1" dev resv zlog="$MNT/zero.$1.log" idx="$MNT/zero.$1.idx" b
+    dev="$(arca_part_dev "$LOOP" "$n")"
+    mount "$dev" "$MNT/p" || die "mount p$n to zero its free space"
+    resv="/sys/fs/ext4/$(basename "$dev")/reserved_clusters"
+    if ! echo 0 > "$resv"; then
+        umount "$MNT/p"
+        die "cannot release the reserved clusters of p$n ($resv): its free space would stay partly unzeroed"
+    fi
     LC_ALL=C dd if=/dev/zero of="$MNT/p/.zero-fill" bs=1M > /dev/null 2> "$zlog"
     if ! grep -q 'No space left on device' "$zlog"; then
         cat "$zlog" >&2
@@ -787,10 +801,20 @@ zero_free() {   # zero_free <partnum>
         die "zeroing the free space of p$n failed other than by running out of space"
     fi
     sync
+    # extent-tree index (non-leaf) lines read "level/depth ... logical-range  physical-block  length"
+    if ! debugfs -R "ex /.zero-fill" "$dev" > "$idx.ex" 2> /dev/null || ! grep -q '^ *[0-9]*/ *[0-9]' "$idx.ex"; then
+        rm -f "$MNT/p/.zero-fill"; umount "$MNT/p"
+        die "cannot list the extent index blocks of the zero file on p$n"
+    fi
+    sed 's|/ *|/|g' "$idx.ex" |
+        awk '$1 ~ /^[0-9]+\/[0-9]+$/ { split($1, a, "/"); if (a[1] + 0 < a[2] + 0) print $6 }' > "$idx"
     rm -f "$MNT/p/.zero-fill" || die "remove the zero file on p$n"
     sync
     umount "$MNT/p" || die "umount p$n after zeroing"
-    echo "p$n: free space zeroed"
+    while read -r b; do
+        debugfs -w -R "zap_block $b" "$dev" > /dev/null 2>&1 || die "zero index block $b of p$n"
+    done < "$idx"
+    echo "p$n: free space zeroed ($(wc -l < "$idx") extent index blocks zapped)"
 }
 echo "== zeroing free space"
 for n in 2 3; do zero_free "$n"; done
