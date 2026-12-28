@@ -79,7 +79,7 @@ int main(void) {
     /* H: C: is the wine account's private tree; its listing comes from `winadd.sh ls`, "d name" / "f name" */
     {
         bool dd;
-        CHECK(wa_parse_ls_line("d Civ2\n", o, sizeof o, &dd) && !strcmp(o, "Civ2") && dd);
+        CHECK(wa_parse_ls_line("d Game2\n", o, sizeof o, &dd) && !strcmp(o, "Game2") && dd);
         CHECK(wa_parse_ls_line("f setup.exe", o, sizeof o, &dd) && !strcmp(o, "setup.exe") && !dd);
         CHECK(wa_parse_ls_line("d My Games\r\n", o, sizeof o, &dd) && !strcmp(o, "My Games"));
         CHECK(!wa_parse_ls_line("x foo", o, sizeof o, &dd) && !wa_parse_ls_line("d", o, sizeof o, &dd) && !wa_parse_ls_line("d ", o, sizeof o, &dd));
