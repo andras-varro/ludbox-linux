@@ -397,21 +397,27 @@ static inline bool tile_set_icon_owned(const char *icon, const char *user_dir) {
     return strstr(icon, "/../") == NULL && icon[n + 1] != '\0';
 }
 
-/* THE REMOVABLE RULE (the one home): only a shortcut (manifest shortcut=yes) with a stem can be removed;
- * a built-in tile can only be hidden. */
+/* THE REMOVABLE RULE (the one home): only a shortcut (manifest shortcut=yes) or a tile that names a removal verb
+ * (removeverb=: a helper deletes what the tile is made from) with a stem can be removed; a built-in tile can only be hidden. */
 static inline bool tile_set_can_remove(const TileSet *s, int i) {
-    return i >= 0 && i < s->n && s->t[i].m.shortcut && s->t[i].stem[0] && s->dir[0];
+    return i >= 0 && i < s->n && (s->t[i].m.shortcut || s->t[i].m.remove_verb[0]) && s->t[i].stem[0] && s->dir[0];
 }
 
 /* Removes shortcut i: its <stem>.app, and the <stem>.sh (wrapper) and <stem>.ppm (icon) it may own, from
  * the scanned directory; the stem leaves the hidden list and the set.  0 on success, -1 when the tile
  * is not removable or its manifest could not be deleted. */
-static inline int tile_set__drop(TileSet *s, int i) {
+typedef int (*TileRemoveRun)(const char *verb, const char *stem);   /* runs the helper verb; 0 = done (tile_remove.h) */
+static inline int tile_set__drop(TileSet *s, int i, TileRemoveRun run) {
     char p[640];
     const char *dir = s->t[i].user ? s->user_dir : s->dir;
     snprintf(p, sizeof p, "%s/%s.app", dir, s->t[i].stem);
-    if (unlink(p) != 0) return -1;
-    if (s->t[i].user && tile_set_icon_owned(s->t[i].m.icon_path, s->user_dir)) unlink(s->t[i].m.icon_path);   /* the icon the pin carried in its own directory */
+    bool via = s->t[i].m.remove_verb[0] && !s->t[i].user;   /* the helper owns the files: it deletes the source and rebuilds the folder */
+    if (via) {
+        if (!run || run(s->t[i].m.remove_verb, s->t[i].stem) != 0) return -1;
+    } else {
+        if (unlink(p) != 0) return -1;
+        if (s->t[i].user && tile_set_icon_owned(s->t[i].m.icon_path, s->user_dir)) unlink(s->t[i].m.icon_path);   /* the icon the pin carried in its own directory */
+    }
     snprintf(p, sizeof p, "%s/%s.sh", dir, s->t[i].stem);
     unlink(p);
     snprintf(p, sizeof p, "%s/%s.ppm", dir, s->t[i].stem);
@@ -435,15 +441,24 @@ static inline int tile_set__drop(TileSet *s, int i) {
     return 0;
 }
 
-static inline int tile_set_remove(TileSet *s, int i) {
-    return tile_set_can_remove(s, i) ? tile_set__drop(s, i) : -1;
+/* What the tile menu says where REMOVE is missing: the manifest's removehint= (a tile made in Windows is removed there), else nothing. */
+static inline const char *tile_set_remove_hint(const TileSet *s, int i) {
+    if (i < 0 || i >= s->n || tile_set_can_remove(s, i)) return "";
+    return s->t[i].m.remove_hint;
 }
+
+static inline int tile_set_remove_with(TileSet *s, int i, TileRemoveRun run) {
+    return tile_set_can_remove(s, i) ? tile_set__drop(s, i, run) : -1;
+}
+
+/* Without a helper runner: a shortcut is deleted here, a removeverb tile is refused (tile_remove.h supplies the runner). */
+static inline int tile_set_remove(TileSet *s, int i) { return tile_set_remove_with(s, i, NULL); }
 
 /* Removes tile i when it is one of the user's own pins (read from the user directory), shortcut=yes or not: the
  * launcher's answer to a pin whose program cannot start.  A tile of the system directory is never removed here. */
 static inline int tile_set_remove_user(TileSet *s, int i) {
     if (i < 0 || i >= s->n || !s->t[i].user || !s->t[i].stem[0] || !s->user_dir[0]) return -1;
-    return tile_set__drop(s, i);
+    return tile_set__drop(s, i, NULL);
 }
 
 /* ── The tile menu ──────────────────────────────────────────────────────────── */

@@ -20,6 +20,7 @@
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/tile_set.h"
+#include "../common/tile_remove.h"
 #include "../common/grid_view.h"
 #include "../common/shortcut.h"
 #include "../common/keyboard.h"
@@ -324,7 +325,7 @@ static CpPageResult remove_row(void) {
     row_armed = true;
     int c = lv.cursor;
     if (c < 0 || c >= n_vis || !tile_set_can_remove(&ts_set, vis[c])) return CP_PAGE_IDLE;
-    if (tile_set_remove(&ts_set, vis[c]) != 0) {
+    if (tile_set_remove_priv(&ts_set, vis[c]) != 0) {
         cp_status("REMOVE FAILED", false);
         return CP_PAGE_REDRAW;
     }

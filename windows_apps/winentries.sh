@@ -19,6 +19,7 @@
 #                                       <path> is meanwhile
 #   winentries target <.lnk>            print the Unix path of the program a shortcut starts
 #   winentries show                     put the held Desktop shortcuts back
+#   winentries remove <tile id>         delete the added program a tile (w-...) was made from and make the folder again
 #   winentries folder-icon <file>       draw the Wine Cellar tile icon (the component build runs it as root)
 set -u
 # LUDBOX is /ludbox in the chroot; the tests point it at a fixture. HOME is the wine account's home (run.sh
@@ -118,7 +119,9 @@ icon_exe() {
     [ -s "$2" ]
 }
 
-# tile <kind> <path> <name> <.desktop file or empty>
+# tile <kind> <path> <name> <.desktop file or empty> <source: lnk or added>
+# The source decides what the tile menu offers: an added program is removed by `arca_priv wine-remove` (removeverb=), a program
+# an installer put a shortcut for is removed in Windows, so its manifest only says so (removehint=).
 tile() {
     id=w-$(slug "$3")-$(printf '%s' "$2" | cksum | awk '{printf "%08x", $1}')
     if grep -qxF "$id" "$SEEN" || grep -qxiF "$3" "$NAMES"; then
@@ -144,6 +147,10 @@ tile() {
         fi
         echo "privileged=yes"   # the launcher starts it as `arca_priv wine-launch <stem>`; exec= only names the helper
         echo "settings=/opt/games/control_panel --game-settings"   # GAME SETTINGS... in the tile menu: screen size, pad
+        case ${5:-} in
+        added) echo "removeverb=wine-remove" ;;
+        lnk) printf "removehint=%s\n" "UNINSTALL IN WINDOWS TO REMOVE" ;;
+        esac
     } > "$APPS/$id.app"
 }
 
@@ -169,7 +176,7 @@ shortcuts() {
         if [ -n "$2" ]; then
             df=$2/$rel.desktop
         fi
-        tile lnk "$lnk" "$name" "$df"
+        tile lnk "$lnk" "$name" "$df" lnk
     done
 }
 
@@ -245,7 +252,7 @@ make_folder() {
         if [ -f "$a" ]; then
             { IFS= read -r kind; IFS= read -r path; IFS= read -r name; } < "$a"
             if [ -f "$path" ] && ! in_temp "$path"; then
-                tile "$kind" "$path" "$name" ""
+                tile "$kind" "$path" "$name" "" added
             fi
         fi
     done
@@ -314,6 +321,33 @@ add() {
     name=${2:-$(basename "$1" | sed 's/\.[eE][xX][eE]$//')}
     mkdir -p "$ADDED"
     printf 'exe\n%s\n%s\n' "$1" "$name" > "$ADDED/$(slug "$name")-$(printf '%s' "$1" | cksum | awk '{printf "%08x", $1}').run"
+}
+
+# remove <tile id>: delete the added program that tile was made from (one $ADDED/*.run) and make the folder again, so the tile
+# stays gone after the next install.  The id is only compared with the ids of the run files, never used as a path.
+remove() {
+    case $1 in
+    w-*) ;;
+    *) echo "winentries: '$1' is not a tile id" >&2; return 2 ;;
+    esac
+    case $1 in
+    *[!a-z0-9-]*) echo "winentries: '$1' is not a tile id" >&2; return 2 ;;
+    esac
+    found=
+    for a in "$ADDED"/*.run; do
+        [ -f "$a" ] || continue
+        { IFS= read -r _; IFS= read -r path; IFS= read -r name; } < "$a"
+        rid=w-$(slug "$name")-$(printf '%s' "$path" | cksum | awk '{printf "%08x", $1}')
+        if [ "$rid" = "$1" ]; then
+            rm -f "$a"
+            found=1
+        fi
+    done
+    if [ -z "$found" ]; then
+        echo "winentries: no added program behind $1" >&2
+        return 1
+    fi
+    make_folder
 }
 
 # lnk_target <.lnk>: the Unix path of the program a shortcut starts, from the link information's base path (an
@@ -418,11 +452,18 @@ folder-icon)
     fi
     folder_icon "$2"
     ;;
+remove)
+    if [ $# -ne 2 ]; then
+        echo "usage: winentries remove <tile id>" >&2
+        exit 2
+    fi
+    remove "$2"
+    ;;
 show)
     desk_show
     ;;
 *)
-    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | hide <path> | target <.lnk> | show | folder-icon <file>]" >&2
+    echo "usage: winentries [add <program> [<name>] | new <list> [<discs>] | remove <tile id> | hide <path> | target <.lnk> | show | folder-icon <file>]" >&2
     exit 2
     ;;
 esac

@@ -292,6 +292,13 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
         out->kind = PRIV_LAUNCH;
         return 0;
     }
+    if (strcmp(verb, "wine-remove") == 0) {   /* <w-stem>: delete the added program behind a Wine Cellar tile (launch.sh remove, which checks the stem again) */
+        char p[PRIV_PATH_LEN];
+        if (argc != 3 || !priv_stem_ok(argv[2]) || strncmp(argv[2], "w-", 2) != 0 || argv[2][2] == '\0' || snprintf(p, sizeof p, "%s/launch.sh", ARCA_WINE_LAB) >= (int)sizeof p) return refuse(out);
+        if (set_exec(out, PRIV_LAUNCH_CLASS, p, "remove", argv[2]) != 0) return -1;
+        out->kind = PRIV_LAUNCH;
+        return 0;
+    }
     if (strcmp(verb, "wine-exec") == 0) {   /* <rootdir> <command>: the helper checks the caller is root and the dir */
         if (argc != 4 || argv[2][0] != '/' || strstr(argv[2], "/..") || !argv[3][0]) return refuse(out);
         out->kind = PRIV_WINE_EXEC; out->cls = PRIV_ROOT_ONLY; out->a[0] = argv[2]; out->a[1] = argv[3];

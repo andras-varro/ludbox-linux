@@ -35,6 +35,8 @@ typedef struct {
     bool    privileged;    /* privileged=yes: needs root, started through the arca_priv helper when the launcher is not root */
     char    settings[160]; /* settings=: "<command> [args]" of the tile's settings screen; "" = none */
     bool    shortcut;      /* shortcut=yes: a tile the user added (removable), see shortcut.h */
+    char    remove_verb[32]; /* removeverb=<verb>: REMOVE runs `arca_priv <verb> <stem>` (the helper owns the tile's files); "" = none */
+    char    remove_hint[96]; /* removehint=<text>: shown in the tile menu in place of REMOVE when the tile cannot be removed here */
     char    target[256];   /* target=<path>: a shortcut is no tile while this file is missing */
     bool    unstartable;   /* set only by app_manifest_load_lenient: the exec is not runnable or the target is gone (see app_manifest_startable) */
 } AppManifest;
@@ -99,6 +101,8 @@ static inline int app_manifest__load(const char *path, AppManifest *m, bool leni
         else if (strcmp(key, "privileged") == 0) m->privileged = strcmp(val, "yes") == 0;
         else if (strcmp(key, "settings") == 0) strncpy(m->settings, val, sizeof m->settings - 1);
         else if (strcmp(key, "shortcut") == 0) m->shortcut = strcmp(val, "yes") == 0;
+        else if (strcmp(key, "removeverb") == 0) strncpy(m->remove_verb, val, sizeof m->remove_verb - 1);
+        else if (strcmp(key, "removehint") == 0) strncpy(m->remove_hint, val, sizeof m->remove_hint - 1);
         else if (strcmp(key, "target") == 0)   strncpy(m->target, val, sizeof m->target - 1);
     }
     fclose(f);

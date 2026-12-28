@@ -37,6 +37,7 @@
 #include "common/status_line.h"
 #include "common/update_trial.h"
 #include "common/priv_client.h"
+#include "common/tile_remove.h"
 #include "common/top_bar.h"
 #include "common/top_marks.h"
 #include "common/product.h"
@@ -598,7 +599,7 @@ static bool open_hide_dialog(Launcher *l, int idx) {
     snprintf(title, sizeof title, "%.20s", l->apps[idx].m.name);
     TileAct acts[6];
     int n = tile_set_menu(&tiles, tile_set_visible_at(&tiles, idx), acts);
-    modal_dialog_init(&hide_dialog, title, "", n);
+    modal_dialog_init(&hide_dialog, title, tile_set_remove_hint(&tiles, tile_set_visible_at(&tiles, idx)), n);
     int b = 0;
     for (int k = 0; k < n; k++, b++) {
         switch (acts[k]) {
@@ -1389,7 +1390,7 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
             LOG_INFO(&l->logger, "Added to home: %s (%s)", l->apps[hide_tile].m.name, sstem);
     } else if (act == HD_REMOVE) {
         int si = tile_set_visible_at(&tiles, hide_tile);
-        if (tile_set_remove(&tiles, si) != 0) LOG_ERROR(&l->logger, "could not remove shortcut %s", l->apps[hide_tile].stem);
+        if (tile_set_remove_priv(&tiles, si) != 0) LOG_ERROR(&l->logger, "could not remove shortcut %s", l->apps[hide_tile].stem);
         else LOG_INFO(&l->logger, "Removed shortcut: %s", l->apps[hide_tile].stem);
         scan_apps(l);
     } else if (act == HD_APPS) {

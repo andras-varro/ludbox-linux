@@ -35,6 +35,8 @@ static void put(const char *path, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 static bool exists(const char *p) { return access(p, F_OK) == 0; }
+static char run_verb[32], run_stem[64];
+static int fake_run(const char *verb, const char *stem) { snprintf(run_verb, sizeof run_verb, "%s", verb); snprintf(run_stem, sizeof run_stem, "%s", stem); return 0; }
 static long size_of(const char *p) { struct stat st; return stat(p, &st) == 0 ? (long)st.st_size : -1; }
 static char *slurp(const char *p) { return hidden_apps_load(p); }
 
@@ -203,6 +205,22 @@ int main(void) {
     CHECK(!s.t[0].m.shortcut && !tile_set_can_remove(&s, 0));
     CHECK(tile_set_remove(&s, 0) != 0 && exists(p) && s.n == 1);
     CHECK(!tile_set_can_remove(&s, 5) && !tile_set_can_remove(&s, -1));
+    tile_set_free(&s);
+
+    /* N2: a tile that names removeverb= is removable only through the helper runner, which gets the verb and stem; the files stay;
+     * a hint shows only where REMOVE is missing */
+    fresh();
+    snprintf(p, sizeof p, "%s/w-rm.app", home);
+    put(p, "name=Added\nexec=/bin/sh\nremoveverb=wine-remove\n");
+    snprintf(p, sizeof p, "%s/w-lnk.app", home);
+    put(p, "name=Linked\nexec=/bin/sh\nremovehint=UNINSTALL IN WINDOWS TO REMOVE\n");
+    CHECK(load_tiles(&s, home) == 2);
+    int ri = !strcmp(s.t[0].stem, "w-rm") ? 0 : 1, li = 1 - ri;
+    CHECK(tile_set_can_remove(&s, ri) && !tile_set_can_remove(&s, li));
+    CHECK(tile_set_remove_hint(&s, ri)[0] == 0 && strstr(tile_set_remove_hint(&s, li), "WINDOWS"));
+    CHECK(tile_set_remove(&s, li) != 0 && tile_set_remove(&s, ri) != 0 && s.n == 2);   /* no runner: refused */
+    snprintf(p, sizeof p, "%s/w-rm.app", home);
+    CHECK(tile_set_remove_with(&s, ri, fake_run) == 0 && s.n == 1 && exists(p) && !strcmp(run_verb, "wine-remove") && !strcmp(run_stem, "w-rm"));
     tile_set_free(&s);
 
     /* F: dead target */

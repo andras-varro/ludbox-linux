@@ -248,6 +248,8 @@ static void wine_tests(void) {
     refused("wine-add ls /a b", "wine-add ls extra word"); refused("wine-add ls --file-only /a", "wine-add ls with a flag");
     cls("wine-launch refresh", PRIV_LAUNCH_CLASS, "wine-launch refresh"); refused("wine-launch folder", "wine-launch folder: the folder UI no longer runs as root"); cls("wine-launch add", PRIV_LAUNCH_CLASS, "wine-launch add"); cls("wine-launch install", PRIV_LAUNCH_CLASS, "wine-launch install");
     refused("wine-launch folder fb touch", "wine-launch with extra words (the old folder tile shape)"); refused("wine-launch bogus", "wine-launch unknown fixed stem");
+    cls("wine-remove w-ab12", PRIV_LAUNCH_CLASS, "wine-remove w-stem"); CHECK(plan(&p_, "wine-remove w-ab12") == 0 && p_.kind == PRIV_LAUNCH && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "remove") == 0 && strcmp(p_.argv[2], "w-ab12") == 0, "wine-remove execs launch.sh remove <stem>");
+    refused("wine-remove install", "wine-remove: a fixed stem is no tile"); refused("wine-remove w-", "wine-remove: empty id"); refused("wine-remove ../w-a", "wine-remove: path in the stem"); refused("wine-remove w-a/../b", "wine-remove: slash in the stem"); refused("wine-remove", "wine-remove without a stem"); refused("wine-remove w-a w-b", "wine-remove: two stems");
     CHECK(plan(&p_, "wine-launch w-ab12") == 0 && strcmp(p_.path, "/home/root/winlab/launch.sh") == 0 && strcmp(p_.argv[1], "w-ab12") == 0, "wine-launch execs the one lab entry script with the stem");
 
     /* wine-launch untrusted target: only a plain regular file that others cannot write */
