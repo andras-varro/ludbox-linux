@@ -120,6 +120,18 @@ On a Pi whose HDMI output opens as an ALSA device but has no audio sink (a monit
 
 16-bit programs redraw their windows slowly at 1920x1200. Not measured: no profile exists. **Next:** profile a redraw (the box86 perf map and `perf`, as in the slow map clicks above) and separate the 16-bit interpreter cost from the blit of the larger area. **Done when** the cost is attributed and a fix or a documented limit exists.
 
+### B142. The update asset's SOURCE-OFFER.txt is the "made without a release tag" text — open, measured 2026-12-27 (v3.6.0 `ludbox-update-rpi4.tar.gz`)
+
+`root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt` inside the v3.6.0 Pi update asset says "This image was made without a release tag, so no source file is named"; the offer on the v3.6.0 card image differs (hash prefixes differ, the image's text was not diffed). The text is the untagged branch of `lib/arca-payload.sh` (the `else` after the tag test, near the `SOURCE-OFFER.txt` writer), so the update was staged without the tag and source-asset name the image got. **Next:** find which `release.sh` call writes the update's offer and why it gets no tag; a gate that greps the staged update for the tagged wording. **Done when** the update's offer names the release's source file like the image's. Not measured: whether provisioned units show this text on the device after update.
+
+### B143. A Pi update leaves the unit's `hid-xpadneo.ko` different from the one in the asset — open, observed 2026-12-27, cause unproven
+
+The v3.6.0 Pi update asset carries `root/lib/modules/6.12.61-v7/extra/hid-xpadneo.ko` (md5 prefix 03dbb6d8, the same as the v3.6.0 card image's); a Pi 400 updated from v3.5.0 held a file with prefix 91ef3603 there, while the `6.12.61-v7l` copy matched. **Measured:** the asset's contents and the two prefixes. **Not measured:** why the unit's copy was not replaced (the kernel part installs as a trial kernel "at keep", `release.sh` update-kernel notes; the unit may have been read before keep or the extra module may be skipped when its release directory exists). **Next:** repeat an update from v3.5.0, read the module before and after keep, and read the executor's module copy. **Done when** the cause is named and a post-update check compares the unit's modules to the asset's.
+
+### B144. A Pi update carries only the payload files, not root-filesystem package changes — open, measured 2026-12-27
+
+A Pi 400 updated v3.5.0 to v3.6.0 kept BusyBox's xz applets, while the v3.6.0 card image has xz 5.6.4, bzip2, lzma, bsdtar with libarchive, liblzma and libbz2. **Measured:** the update asset's file list holds none of `bin/xz`, `bsdtar`, `bzip2`, `liblzma` or `libarchive`, but does hold `libnl-3` and `libnl-genl-3` (so the asset carries some libraries by payload, not by package); the device compare was by the operator. The effect already seen: Files and Retro ADD unpack `.7z`, `.rar`, `.tar.xz`, `.tar.bz2` through `bsdtar`, which a provisioned or updated unit lacks. **Next:** decide whether the update stages the image's added root-filesystem packages (per-package list from the build's `manifest.csv`) or the limitation stays and is shown to the operator; `libnl` suggests the payload route exists. **Done when** an updated unit has the same archive tools as the image, or the Files/Retro ADD limitation is the documented, tested answer.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.
