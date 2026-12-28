@@ -143,8 +143,9 @@ TC
                    --include=*.h . | sed -E 's/.*[<"]//; s/[">]$//' | sort -u)
     mkdir /build/b && cd /build/b
     local STATIC="-static-libgcc -static-libstdc++"
-    # MinGW -O3 miscompiles otvdm (a resource lookup in krnl386 never ends); these flags (measured) do not
-    local OPT="-O1 -DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks"
+    # MinGW -O3 miscompiles otvdm (a resource lookup in krnl386 never ends); -O2 with these flags runs (measured on a Pi 400: a 16-bit
+    # map click about 15% faster than -O1, no faults; the interpreter in vm86.dll is most of a 16-bit program's CPU time)
+    local OPT="-O2 -DNDEBUG -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks"
     local LIBS="-lwinspool -lgdi32 -lole32 -loleaut32 -luuid -lversion"
     cmake ../otvdm -DCMAKE_TOOLCHAIN_FILE=/build/toolchain.cmake -DCMAKE_BUILD_TYPE=None \
         -DCMAKE_C_STANDARD_LIBRARIES="$LIBS" -DCMAKE_CXX_STANDARD_LIBRARIES="$LIBS" \
