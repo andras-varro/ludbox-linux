@@ -662,8 +662,10 @@ docker run --rm --privileged --platform linux/arm/v7 -v "$(hostpath "$HERE"):/sr
 rm -rf "${X86:?}"
 # The source commit, for the release check (build-env/winlab-fresh.sh); no repository (a copied folder) leaves none, and the release refuses that.
 rm -f "$OUT/winlab.commit"
-if sha=$(git -C "$HERE" rev-parse --verify -q HEAD 2>/dev/null); then
-    if [ -n "$(git -C "$HERE" status --porcelain -- "$HERE" 2>/dev/null)" ]; then sha="$sha-dirty"; fi
+# cd, not git -C: MSYS_NO_PATHCONV (exported above for docker -v) leaves a /c/... argument unconverted for
+# Git Bash's git.exe, which then fails silently ("cannot change to") and no commit file was ever written there.
+if sha=$(cd "$HERE" && git rev-parse --verify -q HEAD 2>/dev/null); then
+    if [ -n "$(cd "$HERE" && git status --porcelain -- . 2>/dev/null)" ]; then sha="$sha-dirty"; fi
     echo "$sha" > "$OUT/winlab.commit"
 fi
 echo "build-component.sh: wrote $OUT/winlab-rpi4.tar, winlab.id, winlab.commit, packages.list"
