@@ -8,6 +8,7 @@
 #   A  under umask 077 the written asound.conf is 0644 (and is absent when no resolver answers)
 #   C  a "default:CARD=x" answer becomes the plughw plug on that card; when the PCM cannot be opened (--check) the
 #      default is a null PCM so a 16-bit program starts silent; Bluetooth is never tried
+#   D  an HDMI card whose ELD (amixer) lists no audio descriptor is no sink: null default; other PCMs are not judged
 #   B  the unit's 20-bluealsa.conf is copied (0644, directory 0755) when it exists, removed when it does not,
 #      and not copied through a link in the chroot
 # Host-only: the function is cut out of win.sh and its absolute paths are pointed into a temp directory.
@@ -25,7 +26,15 @@ check() { local d="$1"; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
-mkdir -p "$TMP/bin" "$TMP/host"
+mkdir -p "$TMP/bin" "$TMP/host" "$TMP/ab"
+# amixer stub: the ELD control with the bytes in $ELD (byte 5 high nibble = audio descriptor count); ELD_FAIL makes it fail
+cat > "$TMP/ab/amixer" <<'STUB'
+#!/bin/sh
+[ -n "$ELD_FAIL" ] && exit 1
+echo "$*" > "$AMIXER_LOG"
+printf "numid=5,iface=PCM,name=\"ELD\"\n  ; type=BYTES,access=r--v----,values=128\n  : values=%s\n" "$ELD"
+STUB
+chmod +x "$TMP/ab/amixer"
 printf '#!/bin/sh\n[ "$1" = --check ] && exit "${CHECK_RC:-0}"\necho "$ANSWER"\n' > "$TMP/bin/arca-audio-pcm"; chmod +x "$TMP/bin/arca-audio-pcm"
 printf 'pcm.bluealsa {\n    type plug\n}\n' > "$TMP/host/20-bluealsa.conf"
 awk '/^audio_setup\(\) \{/,/^}/' "$WS" \
@@ -33,7 +42,9 @@ awk '/^audio_setup\(\) \{/,/^}/' "$WS" \
           -e "s#ba_host=.*#ba_host=\$HOST_CONF#" > "$TMP/fn.sh"
 check "the function exists in win.sh" test -s "$TMP/fn.sh"
 # run <answer> <hostconf> : fresh chroot tree, umask 077 as the privilege helper has it
-run() { R="$TMP/r"; rm -rf "$R"; mkdir -p "$R/etc"; ( umask 077; . "$TMP/fn.sh"; ANSWER="$1" HOST_CONF="$2" R="$R" CHECK_RC="${3:-0}"; export ANSWER CHECK_RC; audio_setup ); }
+run() { R="$TMP/r"; rm -rf "$R"; mkdir -p "$R/etc"; ( umask 077; . "$TMP/fn.sh"; ANSWER="$1" HOST_CONF="$2" R="$R" CHECK_RC="${3:-0}"; export ANSWER CHECK_RC ELD AMIXER_LOG ELD_FAIL; PATH="$TMP/ab:$PATH"; audio_setup ); }
+ELD_SOUND=0x10,0x00,0x06,0x00,0x67,0x10,0x00,0x00,0x00; ELD_NONE=0x10,0x00,0x06,0x00,0x67,0x00,0x00,0x00,0x00; ELD_ZERO=0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+ELD=$ELD_SOUND; AMIXER_LOG="$TMP/amixer.log"; ELD_FAIL=
 mode() { stat -c %a "$1" 2>/dev/null; }
 
 run bluealsa "$TMP/host/none.conf"
@@ -64,5 +75,20 @@ check "C bluealsa is not tried" grep -q 'slave.pcm "bluealsa"' "$TMP/r/etc/asoun
 run plughw:CARD=Device,DEV=0 "$TMP/host/none.conf" 0
 check "C an openable PCM is kept" grep -q 'slave.pcm "plughw:CARD=Device,DEV=0"' "$TMP/r/etc/asound.conf"
 
+# D an HDMI card whose ELD lists no audio format is no sink: the default is the null PCM
+ELD=$ELD_NONE; run default:CARD=vc4hdmi0 "$TMP/host/none.conf" 0
+check "D an HDMI card with no audio descriptor gives a null default" grep -q "type null" "$TMP/r/etc/asound.conf"
+check "D the ELD of that card is the one asked" grep -q -- "-c vc4hdmi0 cget iface=PCM,name=ELD" "$TMP/amixer.log"
+ELD=$ELD_ZERO; run default:CARD=vc4hdmi1 "$TMP/host/none.conf" 0
+check "D an all-zero ELD (no monitor) gives a null default" grep -q "type null" "$TMP/r/etc/asound.conf"
+ELD=$ELD_SOUND; run default:CARD=vc4hdmi0 "$TMP/host/none.conf" 0
+check "D an HDMI card with an audio descriptor is kept" grep -q 'slave.pcm "plughw:CARD=vc4hdmi0,DEV=0"' "$TMP/r/etc/asound.conf"
+ELD=$ELD_NONE; run bluealsa "$TMP/host/none.conf" 0
+check "D bluealsa is not judged by an ELD" grep -q 'slave.pcm "bluealsa"' "$TMP/r/etc/asound.conf"
+run plughw:CARD=Device,DEV=0 "$TMP/host/none.conf" 0
+check "D a USB card is not judged by an ELD" grep -q 'slave.pcm "plughw:CARD=Device,DEV=0"' "$TMP/r/etc/asound.conf"
+ELD_FAIL=1; run default:CARD=vc4hdmi0 "$TMP/host/none.conf" 0
+check "D an amixer that fails leaves the HDMI card alone" grep -q 'slave.pcm "plughw:CARD=vc4hdmi0,DEV=0"' "$TMP/r/etc/asound.conf"
+ELD_FAIL=
 echo "win_audio_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

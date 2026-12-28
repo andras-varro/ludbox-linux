@@ -143,6 +143,20 @@ audio_setup() {
     "" | plug:bluealsa | bluealsa) ;;
     *) "$t" --check "$AUDIO_PCM" >/dev/null 2>&1 || AUDIO_PCM=null ;;
     esac
+    # An HDMI output that opens fine but whose monitor has no speakers (its ELD, the EDID-like block the card exports,
+    # lists no audio format) is no sink: a 16-bit program finds a device, then faults at start. Treated like an
+    # unopenable PCM. Only an HDMI card is judged; anything else (USB, analog, Bluetooth) and a missing amixer are
+    # left alone.
+    case $AUDIO_PCM in
+    plughw:CARD=vc4hdmi* | plughw:CARD=*HDMI*)
+        hd_card=${AUDIO_PCM#plughw:CARD=}
+        hd_card=${hd_card%%,*}
+        # ELD byte 5, high nibble: the count of short audio descriptors (an all-zero ELD, no monitor, is zero too)
+        hd_sad=$(amixer -c "$hd_card" cget iface=PCM,name=ELD 2>/dev/null |
+            awk -F'[=,]' '/: values=0x/ { print (substr($7, 3, 1) == "0") ? 0 : 1; exit }')
+        [ "$hd_sad" = 0 ] && AUDIO_PCM=null
+        ;;
+    esac
     case $AUDIO_PCM in
     # pcm.bluealsa is a plug already; Wine's process crashes opening a plug over it (measured), so the name goes without.
     plug:bluealsa) AUDIO_PCM=bluealsa ;;
