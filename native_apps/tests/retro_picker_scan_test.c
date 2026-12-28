@@ -90,6 +90,14 @@ int main(void)
     snprintf(root, sizeof root, "/tmp/retro_picker_scan_XXXXXX");
     if (!mkdtemp(root)) { perror("mkdtemp"); return 2; }
 
+    /* Amiga: a .uae lists its floppies with floppyN=<path>; the images are hidden when uae is in exts */
+    reset();
+    put("", "g1.adf", "x");
+    put("", "g2.adf", "x");
+    put("", "solo.adf", "x");
+    put("", "Game.uae", "nr_floppies=2\nfloppy0=/media/x/g1.adf\nfloppy1=g2.adf\n");
+    expect("adf,uae", "Game|solo", "a .uae hides the floppies it names, by file name");
+    expect("adf", "g1|g2|solo", "uae not in exts: nothing hidden");
     /* A */
     reset();
     put("", "disk1.d64", "x");

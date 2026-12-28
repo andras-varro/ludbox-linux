@@ -519,8 +519,8 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, bool de
     }
     bool replace = false, bundle = false;
     int sib = (n && dec == ADD_ASK_SAME_TITLE && !dir) ? add_disc_find_sibling(name, nm, n) : -1;   /* a sibling disc has the same extension: never the .bin of another disc's .cue */
-    if (dec == ADD_ASK_SAME_TITLE && decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) dec = ADD_GO;   /* the batch already asked about these discs */
-    if (dec == ADD_ASK_SAME_TITLE && !decided && add_sys_has_ext(sys, "m3u") && !dir && sib >= 0) {
+    if (dec == ADD_ASK_SAME_TITLE && decided && add_bundle_fmt(sys, name) && !dir && sib >= 0) dec = ADD_GO;   /* the batch already asked about these discs */
+    if (dec == ADD_ASK_SAME_TITLE && !decided && add_bundle_fmt(sys, name) && !dir && sib >= 0) {
         char t[160];
         snprintf(t, sizeof t, "%.50s\nLOOKS LIKE ANOTHER DISC OF\n%.50s", name, nm[sib]);
         const char *lab[3] = { "ONE ENTRY", "KEEP SEPARATE", "CANCEL" };
@@ -567,16 +567,17 @@ static int add_one(Ctx *c, const AddSys *sys, const char *src, bool dir, bool de
         }
         copy_str(fin, fn, finname);
     } else copy_str(fin, fn, name);
-    if (bundle && !uniq[0]) {                             /* one .m3u over every disc of the game now in the library */
+    const AddBundleFmt *bf = bundle ? add_bundle_fmt(sys, finname) : NULL;
+    if (bf && !uniq[0]) {                                 /* one bundle entry (.m3u, or .uae on Amiga) over every disc of the game now in the library */
         const char *mem[MK_MAX];
         int md[MK_MAX], mg[MK_MAX], k = 0;
         k = add_disc_members(finname, nm, n, mem, MK_MAX);   /* same extension only: a .cue is not a sibling of another disc's .bin */
-        char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
+        char m3u[MK_MAX * (FM_NAME_MAX + 1) + 8192], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
         if (k >= 2 && add_disc_groups(mem, k, mg, md) > 0) {
             for (int i = 0; i < k; i++) mg[i] = mg[i] == 0 ? 0 : -1;
             add_disc_key(finname, tt, sizeof tt);
-            snprintf(tn, sizeof tn, "%.200s.m3u", tt);
-            if (add_disc_m3u(mem, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys->roms, tn, mp, sizeof mp)) {
+            snprintf(tn, sizeof tn, "%.200s.%s", tt, bf->ext);
+            if (add_bundle_write(bf, sys->roms, mem, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys->roms, tn, mp, sizeof mp)) {
                 FILE *f = fopen(mp, "wb");
                 if (f) { fputs(m3u, f); fclose(f); chmod(mp, 0644); copy_str(fin, fn, tn); }
             }
@@ -624,13 +625,12 @@ static int add_batch(Ctx *c, Framebuffer *fb, TouchInput *touch, GamepadManager 
         if (ps != PRIV_OK) { snprintf(msg, mn, ps == PRIV_CANCEL ? "CANCELLED" : "%s", priv_state_text(ps)); return -1; }
         *authed = true;
     }
-    for (int s = 0; s < nsys; s++) {                    /* multi-disc games, per system that can hold an .m3u */
-        if (!add_sys_has_ext(&sys[s], "m3u")) continue;
+    for (int s = 0; s < nsys; s++) {                    /* multi-disc games, per system that can hold a bundle (.m3u, .uae) */
         const char *nm[MK_MAX];
         int idx[MK_MAX], k = 0, grp[MK_MAX], disc[MK_MAX];
         for (int i = 0; i < n && k < MK_MAX; i++) {
             const char *b = fm_base(it[i].path), *dt = strrchr(b, '.');
-            if (it[i].pick != s || it[i].dir || (dt && !strcasecmp(dt, ".m3u"))) continue;
+            if (it[i].pick != s || it[i].dir || (dt && !strcasecmp(dt, ".m3u")) || !add_bundle_fmt(&sys[s], b)) continue;
             nm[k] = b; idx[k++] = i;
         }
         if (k < 2 || add_disc_groups(nm, k, grp, disc) == 0) continue;
@@ -681,10 +681,11 @@ static int add_batch(Ctx *c, Framebuffer *fb, TouchInput *touch, GamepadManager 
             if (r) { fp[k] = fins[k]; md[k] = it[j].disc; mg[k] = 0; k++; }
         }
         if (k >= 2) {
-            char m3u[MK_MAX * (FM_NAME_MAX + 1)], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
+            char m3u[MK_MAX * (FM_NAME_MAX + 1) + 8192], tt[64], tn[FM_NAME_MAX], mp[FM_PATH_MAX];
+            const AddBundleFmt *bf = add_bundle_fmt(&sys[it[g].pick], fp[0]);
             add_disc_key(fm_base(it[g].path), tt, sizeof tt);
-            snprintf(tn, sizeof tn, "%.200s.m3u", tt);
-            if (add_disc_m3u(fp, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys[it[g].pick].roms, tn, mp, sizeof mp)) {
+            snprintf(tn, sizeof tn, "%.200s.%s", tt, bf ? bf->ext : "m3u");
+            if (bf && add_bundle_write(bf, sys[it[g].pick].roms, fp, md, k, mg, 0, m3u, sizeof m3u, tt, 0) > 0 && fm_path_join(sys[it[g].pick].roms, tn, mp, sizeof mp)) {
                 FILE *f = fopen(mp, "wb");
                 if (f) { fputs(m3u, f); fclose(f); chmod(mp, 0644); }
                 else { failed++; snprintf(last, sizeof last, "COULD NOT WRITE %.40s", tn); }

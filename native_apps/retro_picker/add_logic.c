@@ -268,6 +268,84 @@ int add_disc_m3u(const char *const *names, const int *disc, int n, const int *gr
     return cnt;
 }
 
+/* Bundle formats: how the discs of one game become one library entry, per system.  The table is the extension
+ * point (a system whose core wants another container adds a row); a system that lists m3u and has no row gets
+ * a plain playlist.  Amiga: the uae4arm core reads no playlist (it mounts the .m3u as floppy0), so ADD writes a
+ * .uae config with one floppyN line per drive, absolute paths (retro/README.md, Amiga: 4 drives, no swapping). */
+static int render_m3u(const char *dir, const char *ordered, char *out, size_t cap)
+{
+    (void)dir;
+    if (strlen(ordered) + 1 > cap) return -1;
+    strcpy(out, ordered);
+    return 0;
+}
+
+static int render_uae(const char *dir, const char *ordered, char *out, size_t cap)
+{
+    const char *p = ordered;
+    char ln[512], body[8192];
+    int n = 0;
+    size_t o = 0;
+    body[0] = 0;
+    while (n < 4 && add_m3u_next(&p, ln, sizeof ln)) {
+        int w = snprintf(body + o, sizeof body - o, "floppy%d=%s/%s\n", n, dir, ln);
+        if (w < 0 || (size_t)w >= sizeof body - o) return -1;
+        o += (size_t)w;
+        n++;
+    }
+    int w = snprintf(out, cap, "nr_floppies=%d\n%s", n, body);
+    return (w < 0 || (size_t)w >= cap) ? -1 : 0;
+}
+
+static const AddBundleFmt bundle_fmts[] = {
+    { "amiga", "adf,dms", "uae", render_uae },
+};
+static const AddBundleFmt bundle_m3u = { NULL, NULL, "m3u", render_m3u };
+
+const AddBundleFmt *add_bundle_fmt(const AddSys *s, const char *disc_name)
+{
+    const char *dot = strrchr(disc_name, '.');
+    for (size_t i = 0; i < sizeof bundle_fmts / sizeof *bundle_fmts; i++) {
+        const AddBundleFmt *f = &bundle_fmts[i];
+        if (strcmp(f->sys, s->id)) continue;
+        if (!add_sys_has_ext(s, f->ext)) return NULL;      /* the system cannot list what we would write */
+        AddSys d = { "", "", "", "" };
+        snprintf(d.exts, sizeof d.exts, "%s", f->disc_exts);
+        return dot && dot[1] && add_sys_has_ext(&d, dot + 1) ? f : NULL;
+    }
+    return add_sys_has_ext(s, "m3u") ? &bundle_m3u : NULL;
+}
+
+int add_bundle_write(const AddBundleFmt *f, const char *dir, const char *const *names, const int *disc, int n,
+                     const int *group, int g, char *out, size_t cap, char *title, size_t tn)
+{
+    char ord[8192];
+    int cnt = add_disc_m3u(names, disc, n, group, g, ord, sizeof ord, title, tn);
+    if (cnt <= 0) { if (cap) out[0] = 0; return cnt; }
+    if (!cap || f->render(dir, ord, out, cap) != 0) { if (cap) out[0] = 0; return -1; }
+    return cnt;
+}
+
+int add_uae_image_next(const char **p, char *out, size_t n)
+{
+    const char *s = *p;
+    while (*s) {
+        const char *e = s;
+        while (*e && *e != '\n') e++;
+        const char *a = s, *b = e;
+        s = *e ? e + 1 : e;
+        while (a < b && (*a == ' ' || *a == '\t')) a++;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) b--;
+        if (b - a < 8 || strncasecmp(a, "floppy", 6) || !isdigit((unsigned char)a[6]) || a[7] != '=') continue;
+        if (b - a == 8) continue;
+        snprintf(out, n, "%.*s", (int)(b - a - 8), a + 8);
+        *p = s;
+        return 1;
+    }
+    *p = s;
+    return 0;
+}
+
 int add_m3u_next(const char **p, char *out, size_t n)
 {
     const char *s = *p;
@@ -345,11 +423,52 @@ static int sole_child(const char *dir, char *name, size_t nn, int *is_dir)
     return cnt;
 }
 
+/* A top-level file that is a note from the download site, not game data: it is left out of the game. */
+static int is_side_file(const char *nm)
+{
+    static const char *const ex[] = { "txt", "nfo", "url", "htm", "html", "diz", "jpg", "jpeg", "png", "gif", "pdf" };
+    if (!strncasecmp(nm, "readme", 6)) return 1;
+    const char *dot = strrchr(nm, '.');
+    if (!dot || !dot[1]) return 0;
+    for (size_t i = 0; i < sizeof ex / sizeof ex[0]; i++)
+        if (!strcasecmp(dot + 1, ex[i])) return 1;
+    return 0;
+}
+
+/* The top level of dir holds exactly one directory (name) and nothing but side files: 1, else 0.
+ * With rm set the side files are deleted. */
+static int lone_dir_with_notes(const char *dir, char *name, size_t nn, int rm)
+{
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    int dirs = 0, notes = 0, other = 0;
+    char side[64][256];
+    while ((e = readdir(d))) {
+        char p[1024]; struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (lstat(p, &st) != 0) { other++; continue; }
+        if (S_ISDIR(st.st_mode)) { if (++dirs == 1) snprintf(name, nn, "%s", e->d_name); }
+        else if (S_ISREG(st.st_mode) && is_side_file(e->d_name) && notes < 64) snprintf(side[notes++], 256, "%s", e->d_name);
+        else other++;
+    }
+    closedir(d);
+    if (dirs != 1 || other || !notes) return 0;
+    if (rm)
+        for (int i = 0; i < notes; i++) {
+            char p[1024];
+            snprintf(p, sizeof p, "%s/%s", dir, side[i]);
+            unlink(p);
+        }
+    return 1;
+}
+
 static int flatten_one(const char *dest)           /* 1 when a single wrapping folder was removed */
 {
     char nm[256], a[1024], t[1024];
     int isd = 0;
-    if (sole_child(dest, nm, sizeof nm, &isd) != 1 || !isd) return 0;
+    if (!(sole_child(dest, nm, sizeof nm, &isd) == 1 && isd) && !lone_dir_with_notes(dest, nm, sizeof nm, 1)) return 0;
     snprintf(a, sizeof a, "%s/%s", dest, nm);
     snprintf(t, sizeof t, "%s/.flat-wrap", dest);
     if (rename(a, t) != 0) return 0;

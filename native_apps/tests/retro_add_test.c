@@ -173,6 +173,50 @@ int main(void)
         snprintf(f, sizeof f, "%s/Z/readme.txt", stg); put(f, "t");
         CHECK(add_settle_unpacked(stg, "Z", &cart, out, sizeof out) == 0);
         snprintf(f, sizeof f, "%s/Z/readme.txt", stg); CHECK(access(f, F_OK) == 0);
+        /* a lone folder next to download-site notes: the notes stay out, the folder level goes */
+        snprintf(stg, sizeof stg, "%s/stg5", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/Site", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/Site/Quest", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/Site/Quest/q.adf", stg); put(f, "a");
+        snprintf(f, sizeof f, "%s/Site/Quest/q2.adf", stg); put(f, "a");
+        snprintf(f, sizeof f, "%s/Site/About THE SITE.TXT", stg); put(f, "n");
+        snprintf(f, sizeof f, "%s/Site/Get more.url", stg); put(f, "n");
+        snprintf(f, sizeof f, "%s/Site/README", stg); put(f, "n");
+        snprintf(f, sizeof f, "%s/Site/cover.JPG", stg); put(f, "n");
+        CHECK(add_settle_unpacked(stg, "Site", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/Site/q.adf", stg); CHECK(access(f, F_OK) == 0);
+        snprintf(f, sizeof f, "%s/Site/Quest", stg); CHECK(access(f, F_OK) != 0);
+        snprintf(f, sizeof f, "%s/Site/About THE SITE.TXT", stg); CHECK(access(f, F_OK) != 0);
+        snprintf(f, sizeof f, "%s/Site/Get more.url", stg); CHECK(access(f, F_OK) != 0);
+        snprintf(f, sizeof f, "%s/Site/README", stg); CHECK(access(f, F_OK) != 0);
+        snprintf(f, sizeof f, "%s/Site/cover.JPG", stg); CHECK(access(f, F_OK) != 0);
+        /* a lone folder next to a single ROM the system lists: the notes go, then the ROM moves up */
+        snprintf(stg, sizeof stg, "%s/stg6", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/R", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/R/G", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/R/G/g.gba", stg); put(f, "r");
+        snprintf(f, sizeof f, "%s/R/info.nfo", stg); put(f, "n");
+        CHECK(add_settle_unpacked(stg, "R", &cart, out, sizeof out) == 1);
+        snprintf(f, sizeof f, "%s/g.gba", stg); CHECK(access(f, F_OK) == 0);
+        /* a lone folder next to a file that is not a note: today's behaviour, nothing moves or goes */
+        snprintf(stg, sizeof stg, "%s/stg7", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/K", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/K/G", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/K/G/g.bin", stg); put(f, "r");
+        snprintf(f, sizeof f, "%s/K/info.txt", stg); put(f, "n");
+        snprintf(f, sizeof f, "%s/K/setup.exe", stg); put(f, "x");
+        CHECK(add_settle_unpacked(stg, "K", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/K/G/g.bin", stg); CHECK(access(f, F_OK) == 0);
+        snprintf(f, sizeof f, "%s/K/info.txt", stg); CHECK(access(f, F_OK) == 0);
+        /* two folders next to a note: no lone folder */
+        snprintf(stg, sizeof stg, "%s/stg8", d); mkdir(stg, 0755);
+        snprintf(dst, sizeof dst, "%s/T", stg); mkdir(dst, 0755);
+        snprintf(f, sizeof f, "%s/T/A", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/T/B", stg); mkdir(f, 0755);
+        snprintf(f, sizeof f, "%s/T/info.txt", stg); put(f, "n");
+        CHECK(add_settle_unpacked(stg, "T", &cart, out, sizeof out) == 0);
+        snprintf(f, sizeof f, "%s/T/A", stg); CHECK(access(f, F_OK) == 0);
+        snprintf(f, sizeof f, "%s/T/info.txt", stg); CHECK(access(f, F_OK) == 0);
         /* the disc spellings of the Amiga sets group */
         const char *dn[4] = { "Game X v1 Disk 1 of 4.adf", "Game X v1 Disk 2 of 4.adf", "Game X v1 Disk 3 of 4.adf", "Game X v1 Disk 4 of 4.adf" };
         int gr[4], di[4];
@@ -208,6 +252,38 @@ int main(void)
         CHECK(add_disc_members("Game X (Disc 2).cue", lib, 2, mm, 8) == 2 && !strcmp(mm[0], "Game X (Disc 2).cue") && !strcmp(mm[1], "Game X (Disc 1).cue"));
         int g2[2], d2[2];
         CHECK(add_disc_groups(mm, 2, g2, d2) > 0);
+    }
+    {   /* The per-system bundle format.  Amiga: a .uae (the core reads no .m3u); elsewhere an .m3u */
+        AddSys am = { "amiga", "Amiga", "adf,dms,zip,hdf,lha,uae", "/media/lib/amiga" };
+        AddSys ps = { "psx", "PlayStation", "m3u,cue,chd", "/media/lib/psx" };
+        AddSys nb = { "nes", "NES", "nes,zip", "/media/lib/nes" };
+        const AddBundleFmt *fa = add_bundle_fmt(&am, "Game (Disk 1 of 3).adf"), *fp = add_bundle_fmt(&ps, "G (Disc 1).cue");
+        CHECK(fa && !strcmp(fa->ext, "uae") && fp && !strcmp(fp->ext, "m3u") && !add_bundle_fmt(&nb, "a.nes"));
+        CHECK(!add_bundle_fmt(&am, "Game.zip") && !add_bundle_fmt(&am, "Game.hdf"));          /* not a floppy: no bundle */
+        CHECK(add_bundle_fmt(&am, "Game (Disk 1 of 3).ADF") && add_bundle_fmt(&am, "Game.dms"));
+        const char *n3[3] = { "Game (Disk 3 of 3).adf", "Game (Disk 1 of 3).adf", "Game (Disk 2 of 3).adf" };
+        int g3[3], d3[3];
+        CHECK(add_disc_groups(n3, 3, g3, d3) == 1);
+        char o[1024], t[64];
+        CHECK(add_bundle_write(fa, "/media/lib/amiga", n3, d3, 3, g3, 0, o, sizeof o, t, sizeof t) == 3);
+        CHECK(!strcmp(o, "nr_floppies=3\nfloppy0=/media/lib/amiga/Game (Disk 1 of 3).adf\nfloppy1=/media/lib/amiga/Game (Disk 2 of 3).adf\n"
+                         "floppy2=/media/lib/amiga/Game (Disk 3 of 3).adf\n") && !strcmp(t, "Game"));
+        const char *n6[6] = { "G (Disk 6 of 6).adf", "G (Disk 2 of 6).adf", "G (Disk 1 of 6).adf", "G (Disk 5 of 6).adf", "G (Disk 4 of 6).adf", "G (Disk 3 of 6).adf" };
+        int g6[6], d6[6];
+        CHECK(add_disc_groups(n6, 6, g6, d6) == 1);
+        CHECK(add_bundle_write(fa, "/r", n6, d6, 6, g6, 0, o, sizeof o, t, sizeof t) == 6);
+        CHECK(!strcmp(o, "nr_floppies=4\nfloppy0=/r/G (Disk 1 of 6).adf\nfloppy1=/r/G (Disk 2 of 6).adf\nfloppy2=/r/G (Disk 3 of 6).adf\nfloppy3=/r/G (Disk 4 of 6).adf\n"));
+        const char *nc[2] = { "G (Disc 2).cue", "G (Disc 1).cue" };
+        int gc[2], dc[2];
+        CHECK(add_disc_groups(nc, 2, gc, dc) == 1);
+        CHECK(add_bundle_write(fp, "/media/lib/psx", nc, dc, 2, gc, 0, o, sizeof o, t, sizeof t) == 2 && !strcmp(o, "G (Disc 1).cue\nG (Disc 2).cue\n"));
+        CHECK(add_bundle_write(fa, "/r", n3, d3, 3, g3, 0, o, 20, t, sizeof t) == -1);       /* too small: refused */
+        /* the lines a .uae lists (the picker hides those images) */
+        const char *u = "nr_floppies=2\r\nfloppy0=/a/b/Disk 1.adf\nfloppy1=Disk 2.adf\nchipmem_size=4\n";
+        const char *q = u; char l[200];
+        CHECK(add_uae_image_next(&q, l, sizeof l) == 1 && !strcmp(l, "/a/b/Disk 1.adf"));
+        CHECK(add_uae_image_next(&q, l, sizeof l) == 1 && !strcmp(l, "Disk 2.adf"));
+        CHECK(add_uae_image_next(&q, l, sizeof l) == 0);
     }
     char cmd[400]; snprintf(cmd, sizeof cmd, "rm -rf %s", d); if (system(cmd)) {}
     printf(fails ? "FAILED %d\n" : "retro_add_test: all ok\n", fails);

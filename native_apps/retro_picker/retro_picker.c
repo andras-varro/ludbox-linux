@@ -80,6 +80,7 @@
 #include "retro_lists.h"
 #include "unpack_hint.h"
 #include "retro_add.h"
+#include "add_logic.h"
 #include "log_rotate.h"
 
 #include <dirent.h>
@@ -311,7 +312,7 @@ static void m3u_free(M3uIndex *x)
     memset(x, 0, sizeof *x);
 }
 
-static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname)
+static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname, int uae)
 {
     char p[600], line[600];
     snprintf(p, sizeof p, "%s/%s", dir, plname);
@@ -333,6 +334,14 @@ static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname)
     int pl = x->npl++;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = 0;
+        if (uae) {                                       /* .uae: the floppyN=<path> values are the listed images */
+            const char *lp = line;
+            char val[600];
+            if (!add_uae_image_next(&lp, val, sizeof val)) {
+                continue;
+            }
+            memmove(line, val, strlen(val) + 1);
+        }
         if (!line[0] || line[0] == '#') {
             continue;
         }
@@ -360,7 +369,7 @@ static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname)
     fclose(f);
 }
 
-static void m3u_load(M3uIndex *x, const char *dir)
+static void m3u_load(M3uIndex *x, const char *dir, int m3u, int uae)
 {
     memset(x, 0, sizeof *x);
     DIR *d = opendir(dir);
@@ -369,8 +378,13 @@ static void m3u_load(M3uIndex *x, const char *dir)
     }
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (e->d_name[0] != '.' && ext_rank("m3u", e->d_name)) {
-            m3u_add_playlist(x, dir, e->d_name);
+        if (e->d_name[0] == '.') {
+            continue;
+        }
+        if (m3u && ext_rank("m3u", e->d_name)) {
+            m3u_add_playlist(x, dir, e->d_name, 0);
+        } else if (uae && ext_rank("uae", e->d_name)) {
+            m3u_add_playlist(x, dir, e->d_name, 1);
         }
     }
     closedir(d);
@@ -406,9 +420,9 @@ static void scan_dir(const System *s, const char *root, int sidx, Game **parr, i
     DIR *d = root[0] ? opendir(root) : NULL;
     if (!d) return;
     M3uIndex m3u = {0};
-    int use_m3u = ext_rank(s->exts, "x.m3u");
-    if (use_m3u) {
-        m3u_load(&m3u, root);
+    int use_m3u = ext_rank(s->exts, "x.m3u"), use_uae = ext_rank(s->exts, "x.uae");
+    if (use_m3u || use_uae) {
+        m3u_load(&m3u, root, use_m3u, use_uae);
     }
     struct dirent *e;
     while ((e = readdir(d))) {
@@ -428,7 +442,7 @@ static void scan_dir(const System *s, const char *root, int sidx, Game **parr, i
         } else if (!ext_rank(s->exts, e->d_name)) {
             unpack = unpack_hint(s->exts, e->d_name);       /* an archive the system cannot read: listed greyed */
             if (!unpack) continue;
-        } else if (use_m3u && m3u_listed(&m3u, e->d_name)) {
+        } else if ((use_m3u || use_uae) && m3u_listed(&m3u, e->d_name)) {
             continue;
         }
         if (*pn == *pcap) {

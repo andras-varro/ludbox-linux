@@ -44,6 +44,18 @@ int  add_disc_key(const char *name, char *out, size_t n);
 int  add_disc_groups(const char *const *names, int n, int *group, int *disc);
 int  add_disc_m3u(const char *const *names, const int *disc, int n, const int *group, int g,
                   char *m3u, size_t cap, char *title, size_t tn);
+/* Bundle format of a system's multi-disc game (the one library entry over its discs): sys = system id (NULL for the
+ * default), disc_exts = the disc extensions it applies to (NULL = any), ext = the entry's extension.
+ * add_bundle_fmt: the format for a disc named disc_name on system s, NULL when the system has none (an .m3u when it
+ * lists m3u and has no row; Amiga: .uae, floppies only, needs uae in exts).  add_bundle_write: the file text for group g
+ * in disc order, dir = the system's absolute ROM folder; returns the disc count, -1 when out is too small.
+ * Amiga: only the first four discs are named (four drives, no swapping).
+ * add_uae_image_next: the next floppyN=<path> value of .uae text into out (1), 0 at the end; the picker hides those images. */
+typedef struct { const char *sys, *disc_exts, *ext; int (*render)(const char *dir, const char *ordered, char *out, size_t cap); } AddBundleFmt;
+const AddBundleFmt *add_bundle_fmt(const AddSys *s, const char *disc_name);
+int  add_bundle_write(const AddBundleFmt *f, const char *dir, const char *const *names, const int *disc, int n,
+                      const int *group, int g, char *out, size_t cap, char *title, size_t tn);
+int  add_uae_image_next(const char **p, char *out, size_t n);
 /* .m3u text: the next entry into out (1), 0 at the end.  A line is trimmed of blanks and CR; blank lines and
  * lines starting with '#' are skipped; *p advances. */
 int  add_m3u_next(const char **p, char *out, size_t n);
@@ -57,7 +69,9 @@ void add_opt_sources(const char *name, char *a, size_t na, char *b, size_t nb);
 void add_opt_target(const char *final_name, char *out, size_t n);
 /* An archive unpacked into stg/dname: one wrapping folder level (an archive whose entries all sit in one top folder)
  * is removed, repeatedly.  When what is left is one file whose extension the system lists, it moves up to stg/ and
- * the folder goes (a zipped cartridge = the cartridge).  out = the path of the result.  Returns 1 file, 0 folder. */
+ * the folder goes (a zipped cartridge = the cartridge).  Top-level side files next to the one folder (.txt .nfo .url .htm
+ * .html .diz .jpg .jpeg .png .gif .pdf, readme*) do not stop that: they are deleted.  Any other file keeps the level.
+ * out = the path of the result.  Returns 1 file, 0 folder. */
 int  add_settle_unpacked(const char *stg, const char *dname, const AddSys *s, char *out, size_t n);
 /* 1 when both names carry a disc marker, differ in disc number and share the key (two discs of one game). */
 int  add_disc_sibling(const char *name, const char *other);
