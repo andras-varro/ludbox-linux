@@ -110,6 +110,10 @@ PUAE's `.m3u` stops at "Waiting for bootable media" (`retro/README.md`), so ADD 
 
 With several cars on screen the frame rate falls to 0.5 fps or less, which is unplayable; the demo ran at about 35 fps. The dxwrapper path was slower, or crashed on the Nine backend. **Next:** reproduce in a race with the operator and look for a readback or software-fallback path. **Done when** a race with several cars holds a playable frame rate.
 
+### F215. Gamepad gyro moves the mouse pointer while ZL is held — in work on branch `gyro-pointer`, not merged, operator test 2026-12-27
+
+On a pad in Switch mode (hid-nintendo, "Pro Controller" 057e:2009) the gyro moves the shared pointer in `common/pointer.c` while ZL is held; tried on a unit with an 8BitDo Pro 2 and it works (the operator found it fun). The branch also carries a Bluetooth page fix (`bt_ctl.c` evicts the oldest unpaired entry when the table is full). The IMU is a second evdev node with `INPUT_PROP_ACCELEROMETER`, gyro 14247 counts per deg/s, about 300 samples/s, bias up to 0.85 deg/s (measured). **Before merge, in order:** (1) flip `POINTER_GYRO_SIGN_ROLL` so rolling the pad left moves the pointer left (the steering-wheel direction felt unnatural), and change the `pointer_test` assertion `SIGN_ROLL == SIGN_YAW` with it; (2) hid-nintendo's probe on a pad-initiated reconnect intermittently fails ("Failed to get joycon info; ret=-110", no input nodes; 3 failures, then success; a fresh pair probes fine), cause unknown; (3) write the docs (`SYSTEM_ANALYSIS.md`, `native_apps/CLAUDE.md`, `README.md` pad section); (4) verify the `bt_ctl.c` eviction on a unit (a full table is probable, not measured); (5) `CONFIG_HID_NINTENDO=m` is in the branch's `kernel/config-7.3.4` and units have no depmod, so the module must ship in an image. **Later scope (operator: all of it):** the ScummVM pointer, tilt in our own games, a libretro sensor interface for the retro cores. **Done when** a Switch-mode pad moves the pointer by rolling and tilting on a unit after a pad-initiated reconnect, and the docs describe it.
+
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.
