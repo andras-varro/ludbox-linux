@@ -1376,6 +1376,25 @@ exists "$JW/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt" "J6b and SOURCE-O
 if [ ! -e "$JW/root/usr/lib/dri" ] && [ ! -e "$JW/root/opt/arca/retro" ] && [ ! -e "$JW/root/usr/share/doc/arca-licenses/gpu" ]; then ok "J6c (control) the rw20 asset has no payload file"; else bad "J6c the rw20 asset carries payload files"; fi
 if ! grep -q 'gpu/' "$JW/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt"; then ok "J6d (control) and its offer does not list gpu"; else bad "J6d the rw20 offer lists gpu"; fi
 
+# J11: the Docker release build names its tag only through ARCA_RELEASE_TAG (TAG, the --tag value, is empty): the update's offer must
+# name the source file then, as the card image's does. J11c is the control: no tag at all keeps the untagged text.
+gclean; ARCA_RELEASE_TAG=v9.9.9 run_g j9
+assert_eq "0" "$ST" "J11 a stage-only release under ARCA_RELEASE_TAG stages"
+for b in rpi4 rw20; do
+    JT="$TMP/jt-$b"; rm -rf "$JT"; mkdir -p "$JT"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-$b.tar.gz" -C "$JT" 2>/dev/null
+    if grep -qF -e "-source-v9.9.9" "$JT/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt" && ! grep -qF "without a release tag" "$JT/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt"; then ok "J11a the $b update's offer names the source file of ARCA_RELEASE_TAG"; else bad "J11a the $b update's offer is the untagged text"; fi
+done
+gclean; ( unset ARCA_RELEASE_TAG; run_g j9c; echo "$ST" > "$TMP/j9c.st" ); assert_eq "0" "$(cat "$TMP/j9c.st")" "J11b (control) an untagged stage-only release stages"
+JT="$TMP/jt-c"; rm -rf "$JT"; mkdir -p "$JT"; tar -xzf "$GTREE/build/${PRODUCT_STEM}-update-rw20.tar.gz" -C "$JT" 2>/dev/null
+if grep -qF "without a release tag" "$JT/root/usr/share/doc/arca-licenses/SOURCE-OFFER.txt"; then ok "J11c (control) with no tag the offer stays the untagged text"; else bad "J11c an untagged release names a source file"; fi
+
+# J12: the update carries the archive tools. The files come from the wifi component's bundle artifacts (the precedent libnl follows),
+# so the declaration there is what is checked; no xz/bzip2 (an older unit has them as BusyBox symlinks the update must not overwrite).
+for t in /usr/bin/bsdtar /usr/lib/libarchive.so.13 /usr/lib/liblzma.so.5 /usr/lib/libbz2.so.1.0; do
+    if grep -qF "|$t\"" "$REPO_DIR/wifi/build-and-deploy.sh"; then ok "J12 the bundle declares $t"; else bad "J12 the bundle does not declare $t"; fi
+done
+if ! grep -Eq '\|/(usr/)?s?bin/(xz|bzip2|unxz|xzcat|bunzip2)"' "$REPO_DIR/wifi/build-and-deploy.sh"; then ok "J12b (control) no BusyBox-applet name is declared"; else bad "J12b an applet name is declared"; fi
+
 # no payload tar: refused before anything is built; --no-payload is the control
 EMPTYH="$TMP/emptyhome"; mkdir -p "$EMPTYH"
 gclean; ARCA_PAYLOAD_HOME="$EMPTYH" run_g j7

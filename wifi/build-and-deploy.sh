@@ -6,14 +6,16 @@
 #   ./build-and-deploy.sh <ip>               # stage + deploy + start it now (no reboot)
 #   ./build-and-deploy.sh --bundle <dir>     # stage into an offline bundle
 #
-# Nothing is compiled here. wpa_supplicant and libnl come from the root filesystem's own
+# Nothing is compiled here. wpa_supplicant, libnl and the archive tools (bsdtar and its libraries) come from the root filesystem's own
 # Buildroot target tree (WSL ~/br-rw/target, built by rootfs/build-rootfs.sh from
 # rootfs/configs/arca_defconfig), so the glibc and OpenSSL ABI is identical to the unit's.
 # Override the tree with BR_TARGET=<dir>. Run in WSL.
 #
 # ── What goes where ─────────────────────────────────────────────────────────
 #   built artifacts (this script, and the bundle):
-#     /usr/sbin/wpa_supplicant, /usr/lib/libnl-3.so.200, /usr/lib/libnl-genl-3.so.200
+#     /usr/sbin/wpa_supplicant, /usr/lib/libnl-3.so.200, /usr/lib/libnl-genl-3.so.200, and for an updated unit
+#     /usr/bin/bsdtar, /usr/lib/libarchive.so.13, /usr/lib/liblzma.so.5, /usr/lib/libbz2.so.1.0 (the card image has them; the
+#     update asset takes its files from this bundle. Not xz or bzip2: on an older unit /usr/bin/xz is a BusyBox symlink, never overwritten)
 #   verbatim device files (device-files/provision-rules.conf, group `wifi`):
 #     /etc/init.d/wifi, its S92 rc5.d link, /usr/lib/arca/wifi-dhcp.script and the backup
 #     item /opt/arca/backup.d/wifi.item
@@ -115,7 +117,11 @@ ts "[1/4] Artifacts from $BR_TARGET"
 rm -rf "$STAGING"; mkdir -p "$STAGING"
 for pair in "wpa_supplicant|usr/sbin/wpa_supplicant" \
             "libnl-3.so.200|usr/lib/libnl-3.so.200" \
-            "libnl-genl-3.so.200|usr/lib/libnl-genl-3.so.200"; do
+            "libnl-genl-3.so.200|usr/lib/libnl-genl-3.so.200" \
+            "bsdtar|usr/bin/bsdtar" \
+            "libarchive.so.13|usr/lib/libarchive.so.13" \
+            "liblzma.so.5|usr/lib/liblzma.so.5" \
+            "libbz2.so.1.0|usr/lib/libbz2.so.1.0"; do
     n="${pair%%|*}"; src="$BR_TARGET/${pair#*|}"
     [[ -e "$src" ]] || err "missing $src — is BR2_PACKAGE_WPA_SUPPLICANT=y in the defconfig and the rootfs rebuilt?"
     cp -L "$src" "$STAGING/$n" || err "could not stage $n"
@@ -130,12 +136,20 @@ WIFI_ARTIFACTS=(
     "0755|$STAGING/wpa_supplicant|/usr/sbin/wpa_supplicant"
     "0755|$STAGING/libnl-3.so.200|/usr/lib/libnl-3.so.200"
     "0755|$STAGING/libnl-genl-3.so.200|/usr/lib/libnl-genl-3.so.200"
+    "0755|$STAGING/bsdtar|/usr/bin/bsdtar"
+    "0755|$STAGING/libarchive.so.13|/usr/lib/libarchive.so.13"
+    "0755|$STAGING/liblzma.so.5|/usr/lib/liblzma.so.5"
+    "0755|$STAGING/libbz2.so.1.0|/usr/lib/libbz2.so.1.0"
 )
 # The gate reads the UNSTRIPPED originals, not the shipped copies: arca_defconfig sets
 # BR2_STRIP_strip, so target/ is stripped and the gate cannot judge it (exit 2). Buildroot
 # strips only target/; the sysroot libraries and the package build output keep symbols.
 BR_TOP="$(dirname "$BR_TARGET")"
 ARM_TARGETS=("$BR_TOP/staging/usr/lib/libnl-3.so.200" "$BR_TOP/staging/usr/lib/libnl-genl-3.so.200")
+for n in libarchive.so.13 liblzma.so.5 libbz2.so.1.0; do ARM_TARGETS+=("$BR_TOP/staging/usr/lib/$n"); done
+BSDTAR_CANDS=("$BR_TOP"/build/libarchive-*/bsdtar)   # the unstripped one, in the package build directory
+[[ -f "${BSDTAR_CANDS[0]}" ]] || err "no unstripped bsdtar under $BR_TOP/build — rebuild the rootfs"
+ARM_TARGETS+=("${BSDTAR_CANDS[0]}")
 WPA_CANDS=("$BR_TOP"/build/wpa_supplicant-*/wpa_supplicant/wpa_supplicant)   # unmatched: stays literal
 WPA_UNSTRIPPED="${WPA_CANDS[0]}"
 [[ -f "$WPA_UNSTRIPPED" ]] || err "no unstripped wpa_supplicant under $BR_TOP/build — rebuild the rootfs"

@@ -434,6 +434,11 @@ fi
 # clone that has no tags) and otherwise the date, as the tarball always was.
 RELEASE_TAG="${TAG:-${ARCA_RELEASE_TAG:-$(date -u '+%Y%m%d')}}"
 case "$RELEASE_TAG" in *[!A-Za-z0-9._-]*) err "the release tag may contain only letters, digits, . _ -" ;; esac
+# The tag the licence documents name (the source file the offer points at): the bundle.info rule below, so the card image
+# (--source-tag from bundle.info) and the update asset print the same text. NOT TAG alone: under ARCA_RELEASE_TAG (the
+# Docker release build) TAG is empty and the update said "made without a release tag". Untagged stays empty.
+OFFER_TAG="${TAG:-${ARCA_RELEASE_TAG:-$(git -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)}}"
+case "$OFFER_TAG" in *[!A-Za-z0-9._-]*) OFFER_TAG="" ;; esac
 # make-source-offer.sh appends -dev to a development build, which is what a dirty tree is.
 SOURCE_FILE="${PRODUCT_STEM}-source-${RELEASE_TAG}${GIT_DIRTY:+-dev}.tar"
 # ── publish preflight ───────────────────────────────────────────────────────
@@ -1126,7 +1131,7 @@ build_update_asset() {
     done
     [[ -n "$pl_rcpt" ]] || pl_rcpt="none (no payload for this board)"
     # the licence documents: the legal-info tree describes the Buildroot rootfs, which an update does not replace
-    arca_licence_docs_install "$uw/a/root" "$SCRIPT_DIR" unit "$TAG" "" "$ub" "$pl_names" \
+    arca_licence_docs_install "$uw/a/root" "$SCRIPT_DIR" unit "$OFFER_TAG" "" "$ub" "$pl_names" \
         || err "update asset ($ub): cannot write the licence documents"
     # everything under root/ must be a target arca-update accepts (not only the payloads': the device would refuse the whole asset)
     local pl_f
