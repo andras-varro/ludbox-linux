@@ -1,7 +1,7 @@
 diff --git a/user/window.c b/user/window.c
 --- a/user/window.c
 +++ b/user/window.c
-@@ -1536,6 +1536,16 @@
+@@ -1536,6 +1536,22 @@
          return (WORD)GetWindowLong16(hwnd, offset);
      case GWL_HINSTANCE:
      {
@@ -11,7 +11,13 @@ diff --git a/user/window.c b/user/window.c
 +        {
 +            static HGLOBAL16 desktop_seg;
 +            if (!desktop_seg)
++            {
++                extern void WINAPI FarSetOwner16(HGLOBAL16 handle, HANDLE16 hOwner);
++                /* Owned by USER, not by the calling task, so it outlives that task's exit. */
 +                desktop_seg = GlobalAlloc16(GMEM_FIXED | GMEM_ZEROINIT, 0x10000);
++                if (desktop_seg)
++                    FarSetOwner16(desktop_seg, GetModuleHandle16("USER"));
++            }
 +            if (desktop_seg)
 +                return desktop_seg;
 +        }
