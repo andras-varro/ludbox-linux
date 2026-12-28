@@ -1,0 +1,49 @@
+otvdm: PeekMessage32_16 no longer looks up the CoreMessaging module.
+
+The pinned source calls GetModuleHandleW(L"CoreMessaging") on every peeked message until it succeeds, to find
+the window class of Windows' "user adapter" windows (UserAdapterWindowClass / SystemUserAdapterWindowClass) and
+to dispatch their messages without handing them to the 16-bit program. Wine has no CoreMessaging, so the lookup
+never succeeds, and each failed lookup of a bare module name scans every DLL search directory (about 113
+directory scans a second on an idle 16-bit program, measured on a Raspberry Pi 400).
+
+This patch behaves as if the module is absent, which is Wine's actual state: the lookup and the class atom are
+gone, and the WM_DWMNCRENDERINGCHANGED dispatch (unconditional in the original) stays.
+
+Risk: a newer Wine that ships CoreMessaging, or a newer otvdm that changes this code, would need the lookup
+again for those windows' messages to be kept from 16-bit programs; without it a program could break and the
+cause would not be obvious. Re-check this patch whenever either pin moves.
+
+diff --git a/user/message.c b/user/message.c
+index 2194e49..3375058 100644
+--- a/user/message.c
++++ b/user/message.c
+@@ -3256,7 +3256,6 @@ void WINAPI ReplyMessage16( LRESULT result )
+ }
+ 
+ BOOL is_timer_thunk(TIMERPROC proc);
+-static ATOM atom_UserAdapterWindowClass;
+ /***********************************************************************
+  *		PeekMessage32 (USER.819)
+  */
+@@ -3278,20 +3277,7 @@ BOOL16 WINAPI PeekMessage32_16( MSG32_16 *msg16, HWND16 hwnd16,
+         return PeekMessage32_16(msg16, hwnd16, first, last, flags, wHaveParamHigh);
+     }
+ 
+-    if (atom_UserAdapterWindowClass == 0)
+-    {
+-        WNDCLASSA c;
+-        HMODULE hmod = GetModuleHandleW(L"CoreMessaging");
+-        if (hmod)
+-        {
+-            atom_UserAdapterWindowClass = GetClassInfoA(hmod, "UserAdapterWindowClass", &c);
+-            if (!atom_UserAdapterWindowClass)
+-            {
+-                atom_UserAdapterWindowClass = GetClassInfoA(hmod, "SystemUserAdapterWindowClass", &c);
+-            }
+-        }
+-    }
+-    if ((flags & PM_REMOVE) && ((atom_UserAdapterWindowClass != 0 && msg.hwnd != NULL && GetClassWord(msg.hwnd, GCW_ATOM) == atom_UserAdapterWindowClass) || msg.message == WM_DWMNCRENDERINGCHANGED))
++    if ((flags & PM_REMOVE) && msg.message == WM_DWMNCRENDERINGCHANGED)
+     {
+         DispatchMessageA(&msg);
+         return PeekMessage32_16(msg16, hwnd16, first, last, flags, wHaveParamHigh);

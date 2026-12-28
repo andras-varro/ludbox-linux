@@ -96,6 +96,12 @@ OTVDM_PATCHES=(
     # Win16 modal rule: a disabled window is never activated while it has a visible, enabled owned popup (the CBT hook
     # vetoes HCBT_ACTIVATE), so a modal dialog is not left behind its disabled owner.
     "$SRC/otvdm-modal-activation.patch"
+    # PeekMessage looked for the CoreMessaging module on every message until it loaded; Wine has none, so it never did,
+    # and each lookup of a bare module name scans every DLL search directory (about 113 directory scans a second at idle).
+    # The patch drops the lookup and behaves as if the module is absent, which is Wine's actual state. WHY IT MATTERS:
+    # a newer Wine that ships CoreMessaging, or a newer otvdm (a changed PeekMessage32_16), could make 16-bit programs
+    # misbehave without an obvious cause; re-check the patch whenever either pin moves.
+    "$SRC/otvdm-coremessaging-probe.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
