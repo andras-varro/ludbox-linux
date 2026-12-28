@@ -5,9 +5,14 @@
 *.img* COMPANY 120
 # Card images: plaintext upstream strings, not random bytes: libarchive.so (17, 7-Zip/RAR decoder messages and its codec table),
 # ScummVM (2, the same decoder strings and a detection filename table), Pi start*.elf firmware (1 each, Pi image only);
-# classified file by file 2026-12-27 (rw20 19, pi 21), none from the build host.
-*.img* SUBSTR 23
-*apps-*.tar.gz SUBSTR 5
+# classified file by file 2026-12-27, none from the build host. One exact row per image, no headroom (operator ruling
+# 2026-12-28): any other image name gets no allowance and fails.
+*-rw20.img* SUBSTR 19
+*-pi.img* SUBSTR 21
+# Apps and update tars: the same libarchive.so.13 since the archive tools ship in the update (17 matches in that
+# file alone, measured 2026-12-28; bsdtar, liblzma, libbz2 clean) plus the 2 they had before. Exact, no headroom:
+# one new match of our own fails the gate (operator ruling 2026-12-28); a dependency bump that moves it is re-measured.
+*apps-*.tar.gz SUBSTR 19
 *update-rpi4*.tar.gz COMPANY 20
 *update-rpi4*.tar.gz USERS_PATH 6
 # rw20 update with a kernel part: upstream kernel module names (a remote-control keymap, usb-serial-simple, modules.order) carry the company substring, 15 measured 2026-12-13.
@@ -25,7 +30,7 @@
 *.img* DENY4 1
 *update-rpi4*.tar.gz DENY4 1
 *update-*.tar.gz COMPANY 10
-*update-*.tar.gz SUBSTR 5
+*update-*.tar.gz SUBSTR 19
 # Source offers: Buildroot's legal-info carries upstream patches whose text quotes the patch author's
 # own build paths under /home and an author's mail domain, and compressed upstream tarballs hold byte
 # runs that match a short token; the Pi offer's image-md5.txt names its image file, ludbox-pi.img.
