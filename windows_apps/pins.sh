@@ -87,6 +87,10 @@ OTVDM_PATCHES=(
     # Lets the MinGW headers and import libraries build it: header names, union member names, two
     # Windows-SDK-only calls, and one file without NONAMELESSUNION.
     "$SRC/otvdm-mingw.patch"
+    # A 16-bit task's change of directory is credited to the task that owned the process directory when it
+    # was made, and lost when that task's saved directory is restored; the task takes the directory over
+    # first (TASK_ClaimDirectory), in SetCurrentDirectory, INT 21h 3Bh and the drive select.
+    "$SRC/otvdm-task-curdir.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because

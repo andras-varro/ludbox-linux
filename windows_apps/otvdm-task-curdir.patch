@@ -1,0 +1,80 @@
+diff --git a/krnl386/file.c b/krnl386/file.c
+index c84c343..48d8801 100644
+--- a/krnl386/file.c
++++ b/krnl386/file.c
+@@ -1901,6 +1901,8 @@ BOOL16 WINAPI SetCurrentDirectory16( LPCSTR dir )
+ {
+     char fulldir[MAX_PATH];
+ 
++    TASK_ClaimDirectory();
++
+     if (!GetFullPathNameA( dir, MAX_PATH, fulldir, NULL )) return FALSE;
+ 
+     if (!SetCurrentDirectoryA( dir )) return FALSE;
+diff --git a/krnl386/int21.c b/krnl386/int21.c
+index 638c064..6eedc4b 100644
+--- a/krnl386/int21.c
++++ b/krnl386/int21.c
+@@ -364,6 +364,7 @@ static void INT21_SetCurrentDrive( BYTE drive )
+     WCHAR drivespec[] = {'A', ':', 0};
+ 
+     drivespec[0] += drive;
++    TASK_ClaimDirectory();
+ 
+     if (!SetCurrentDirectoryW( drivespec ))
+         TRACE( "Failed to set current drive.\n" );
+@@ -861,6 +862,7 @@ static BOOL INT21_SetCurrentDirectory( CONTEXT *context )
+     BOOL  result;
+ 
+     TRACE( "SET CURRENT DIRECTORY %s\n", dirA );
++    TASK_ClaimDirectory();
+ 
+     MultiByteToWideChar(CP_OEMCP, 0, dirA, -1, dirW1, MAX_PATH);
+     if (!GetFullPathNameW( dirW1, MAX_PATH, dirW, NULL )) return FALSE;
+diff --git a/krnl386/kernel16_private.h b/krnl386/kernel16_private.h
+index 5b27375..d0c6d72 100644
+--- a/krnl386/kernel16_private.h
++++ b/krnl386/kernel16_private.h
+@@ -959,6 +959,7 @@ extern wine_call_to_16_regs_vm86_t func_wine_call_to_16_regs_vm86;
+ char *get_search_path(void);
+ 
+ void switch_directory(struct kernel_thread_data *thread_data);
++void TASK_ClaimDirectory(void);
+ 
+ BOOL16 WINAPI IsOldWindowsTask(HINSTANCE16);
+ 
+diff --git a/krnl386/task.c b/krnl386/task.c
+index 7f40005..5669834 100644
+--- a/krnl386/task.c
++++ b/krnl386/task.c
+@@ -2198,3 +2198,30 @@ void switch_directory(struct kernel_thread_data *thread_data)
+         task_old = thread_data->htask16;
+     }
+ }
++
++DWORD WINAPI _ConfirmWin16Lock(void);
++
++/*
++Called before this task changes the process current directory: make this task the owner of the process
++directory first, so that a change made while another task was the owner is not credited to that task
++(and lost when its saved directory is restored).
++*/
++void TASK_ClaimDirectory(void)
++{
++    static BOOL claiming;
++    struct kernel_thread_data *thread_data;
++
++    /* switch_directory() sets the directory itself when it first sets a task up */
++    if (claiming)
++        return;
++    thread_data = kernel_get_thread_data();
++    if (!thread_data || !thread_data->htask16 || !_ConfirmWin16Lock())
++        return;
++    TRACE("htask16 %04x task_old %04x %s\n", thread_data->htask16, task_old,
++          task_old != thread_data->htask16 ? "switch" : "same");
++    if (task_old == thread_data->htask16)
++        return;
++    claiming = TRUE;
++    switch_directory(thread_data);
++    claiming = FALSE;
++}
