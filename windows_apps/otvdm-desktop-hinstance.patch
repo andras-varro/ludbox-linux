@@ -1,0 +1,20 @@
+diff --git a/user/window.c b/user/window.c
+--- a/user/window.c
++++ b/user/window.c
+@@ -1536,6 +1536,16 @@
+         return (WORD)GetWindowLong16(hwnd, offset);
+     case GWL_HINSTANCE:
+     {
++        /* A 16-bit game's encyclopedia DLL reads USER's own data segment through the desktop window's instance
++           word; 0 faults it. USER16's real heap must not be handed out, so give it a private zeroed segment. */
++        if (WIN_Handle32(hwnd) == GetDesktopWindow())
++        {
++            static HGLOBAL16 desktop_seg;
++            if (!desktop_seg)
++                desktop_seg = GlobalAlloc16(GMEM_FIXED | GMEM_ZEROINIT, 0x10000);
++            if (desktop_seg)
++                return desktop_seg;
++        }
+         HINSTANCE16 h16 = GetWindowHInst16(hwnd);
+         if (h16)
+         {

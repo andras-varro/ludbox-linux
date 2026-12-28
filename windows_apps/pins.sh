@@ -90,6 +90,9 @@ OTVDM_PATCHES=(
     # Wine keeps the current directory of a 16-bit task per task thread, so switch_directory() has no shared
     # directory to save and restore at a task switch; it leaves the thread alone (a task keeps its own directory).
     "$SRC/otvdm-task-curdir.patch"
+    # A 16-bit program that reads USER's data segment through GetWindowWord(desktop, GWW_HINSTANCE)
+    # gets a private zeroed 64 KB segment instead of 0, which faults it.
+    "$SRC/otvdm-desktop-hinstance.patch"
 )
 # The PE DLLs rebuilt from the patched source; every other Wine DLL is WineHQ's, except the Unix part of win32u.
 # kernel32, kernelbase and user32 carry no source patch: they are rebuilt for mingw-as-load.sh alone, because
