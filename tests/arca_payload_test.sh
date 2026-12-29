@@ -19,7 +19,7 @@ bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
 . "$LIB" || { echo "cannot source $LIB"; exit 2; }
 
 echo "A. arca_update_target_ok on sample paths"
-for p in /usr/lib/x /opt/arca/retro/cores/x /opt/arca/retro/systems/x.sys /etc/os-release /opt/games/g; do
+for p in /usr/lib/x /opt/arca/retro/ppsspp/compat.ini /opt/arca/retro/ppsspp/flash0/font/f.pgf /opt/arca/retro/cores/x /opt/arca/retro/systems/x.sys /etc/os-release /opt/games/g; do
     if arca_update_target_ok "$p"; then ok "A1 accepts $p"; else bad "A1 refused $p"; fi
 done
 for p in usr/lib/x /a/../b /a/.. /../a /home/root/data /home/root/data/roms/x /home/root/data/retro/roms/x /home/root/data/retro/cores/x /home/root/data/retro/systems/x.sys /opt/arca/retro/system/x /opt/arca/retro/games/x/g.rom /home/root/log /home/root/log/x; do

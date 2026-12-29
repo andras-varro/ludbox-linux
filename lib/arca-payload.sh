@@ -23,8 +23,8 @@ _ARCA_PAYLOAD_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # the re
 arca_payload_table() {
     if [ -n "${ARCA_PAYLOAD_TABLE:-}" ]; then cat "$ARCA_PAYLOAD_TABLE"; return; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' gpu rpi4 rpi4-gpu/gpu-rpi4.tar rootfs/board/rpi4/build-gpu.sh \
-        'usr/lib,usr/lib/dri,usr/share/drirc.d,usr/share/doc/arca-licenses/gpu,opt/arca/retro/cores,opt/arca/retro/systems' \
-        'usr/lib/dri/v3d_dri\.so,usr/lib/libEGL\.so\.1,usr/lib/libGLESv2\.so\.2,usr/lib/libdrm\.so\.2,usr/share/doc/arca-licenses/gpu/mesa-license\.rst,usr/share/doc/arca-licenses/gpu/libdrm-license\.txt,opt/arca/retro/systems/[^/]*\.sys' \
+        'usr/lib,usr/lib/dri,usr/share/drirc.d,usr/share/doc/arca-licenses/gpu,opt/arca/retro/cores,opt/arca/retro/systems,opt/arca/retro/ppsspp,opt/arca/retro/ppsspp/flash0,opt/arca/retro/ppsspp/flash0/font,opt/arca/retro/ppsspp/vfpu' \
+        'usr/lib/dri/v3d_dri\.so,usr/lib/libEGL\.so\.1,usr/lib/libGLESv2\.so\.2,usr/lib/libdrm\.so\.2,usr/share/doc/arca-licenses/gpu/mesa-license\.rst,usr/share/doc/arca-licenses/gpu/libdrm-license\.txt,opt/arca/retro/systems/[^/]*\.sys,opt/arca/retro/ppsspp/compat\.ini' \
         'the licence texts of the GPU payload (Mesa, libdrm) and the N64 core'
 }
 

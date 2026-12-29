@@ -79,11 +79,12 @@ Shipped cores. Licences **read from each repository LICENSE/COPYING file** at th
 | Game Boy Advance | gpSP (`gpsp_libretro`, ARM dynarec) | GPL-2.0-or-later (`COPYING` is GPL v2; file headers such as `main.c:7-8` say "or any later version"; `arm/arm_codegen.h` is MIT). Read at `5819380` | embeds an open replacement BIOS (`bios/open_gba_bios.bin`, from Normmatt and the VBA-M team, "distributed under the GPL2 license", `bios/README.md`). Nintendo's BIOS and games are not shipped |
 | Nintendo 64 (Pi 4/400 only) | mupen64plus-next (`mupen64plus_next_libretro`, ARM dynarec, GLideN64 on OpenGL ES 3) | GPL-2.0 (`LICENSE`; `GLideN64/LICENSE`: "licensed under the GNU General Public License version 2"). Read at `8623e49` | bundles no ROM. `n64.sys` is `requires=gles3` (true only where `/dev/dri/renderD128` is the `v3d` driver, `native_apps/common/gpu_cap.h`): the core links the GPU stack and travels in its payload (`rootfs/board/rpi4/build-gpu.sh`), never in the bundle |
 | Sega Dreamcast (Pi 4/400 only) | flycast (`flycast_libretro`, ARM32 recompiler, OpenGL ES 3; built by `build-cores.sh` with the rootfs GCC 13 toolchain and `-marm`, CMake) | GPL-2.0 (`LICENSE`). Read at `3ca6089` | bundles no BIOS (HLE boot) and no game. `dreamcast.sys` is `requires=gles3` like `n64.sys` and the core travels in the GPU payload. Lists `cdi`, `gdi`, `chd`, `cue`, never `zip`/`7z` (Flycast reads those as Naomi/AtomisWave arcade sets): a zipped GDI set must be unpacked, or converted to CHD, first. Built-in options and the per-game options page: [Dreamcast (Flycast)](#dreamcast-flycast) |
+| Sony PSP (Pi 4/400 only) | PPSSPP (`ppsspp_libretro`, ARM32 JIT, OpenGL ES 3; built by `build-cores.sh` with the rootfs GCC 13 toolchain, CMake, FFmpeg built from the submodule as static LGPL) | GPL-2.0-or-later (PPSSPP `LICENSE.TXT`); the built `.so` is **effectively GPL-3.0-or-later**, because it links libkirk (GPL-3.0) and Apache-2.0 libraries. Read at `fa50bb1` (v1.20.4) | bundles no BIOS and no game. `psp.sys` is `requires=gles3` like `dreamcast.sys` and the core travels in the GPU payload with its asset directory (fonts, VFPU tables, ini data). The in-game dialog text image is regenerated from free fonts (Noto, OFL-1.1); upstream's atlas is rendered from proprietary fonts and is never shipped. Lists `iso`, `cso`, `chd`, `pbp`. Options: [PSP (PPSSPP)](#psp-ppsspp) |
 
 `snes9x2005` (Snes9x 1.43 base; Snes9x non-commercial licence, ndssfc parts GPL-2.0-or-later) is built but not shipped.
 
 Legal test content to **link, never ship**: `mamedev.org/roms` (free, non-commercial, distribution on that site only);
-MIT homebrew NES built from source: `zorchenhimer/nes-runner`, `xram64/falling-nes`. Out of reach for these CPUs: NDS, PSP; N64 and Dreamcast run only on the Raspberry Pi 4, through its GPU (rows above).
+MIT homebrew NES built from source: `zorchenhimer/nes-runner`, `xram64/falling-nes`. Out of reach for these CPUs: NDS; N64, Dreamcast and PSP run only on the Raspberry Pi 4, through its GPU (rows above), and PSP is out of reach on the RW20.
 
 ### Cores not in the image
 
@@ -260,6 +261,10 @@ Pi 4/400 only. Our frontend sets these Flycast options by default (`builtin_defa
 **Controls.** The left stick is the analog stick and the d-pad is separate. L2 and R2 are analog triggers.
 
 **Bluetooth audio.** A controller reconnecting makes a short audio stall.
+
+### PSP (PPSSPP)
+
+Pi 4/400 only; the core needs the GPU payload, like Flycast. **Use a pad with an analog stick**: the PSP has one, and many titles are unplayable without it. No BIOS is needed; `psp.sys` lists `iso`, `cso`, `chd` and `pbp`, and a game is not unpacked from `zip`/`7z`. The core reads its data (fonts, VFPU tables, ini files) from `PPSSPP/` under the system directory, which the frontend links to `/opt/arca/retro/ppsspp` where the payload installs it. In-game dialogs (save, load, message boxes) draw their text from an image the core ships; ours is rendered from free fonts (Noto Sans, Noto Sans Hebrew, Noto Sans Thai and Noto Sans CJK, OFL-1.1) over the same character ranges, because upstream's is rendered from proprietary ones, so the text can look different from the original. Our frontend sets these PPSSPP options by default (`builtin_defaults[]` in `native_apps/retro/retro_main.c`), and the pause menu's Game options page has rows for `ppsspp_internal_resolution`, `ppsspp_frameskip`, `ppsspp_auto_frameskip`, `ppsspp_cpu_core` and `ppsspp_fast_memory` (table in `native_apps/retro/retro_opts.h`; same page and `.opt` file as [Dreamcast (Flycast)](#dreamcast-flycast)). `ppsspp_retro_hold=cpu` holds the CPU at its top clock while the core runs. Speed on a Pi 400 is not yet measured.
 
 ### Settings for DOS programs (DOSBox Pure)
 
