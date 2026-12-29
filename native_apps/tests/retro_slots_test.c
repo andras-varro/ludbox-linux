@@ -25,7 +25,7 @@ static RetroDev dev(bool kbd, const char *phys, uint16_t pid)
 
 int main(void)
 {
-    int p[4];
+    int p[8];
     InputSlotTable t;
 
     /* 1: AUTO, keyboard scanned first, pad second -> pad 0, keyboard 1 */
@@ -71,6 +71,31 @@ int main(void)
     { RetroDev d[3] = { dev(true, "usb-1/input0", 1), dev(true, "usb-1/input1", 1), dev(false, "usb-2/input0", 2) };
       retro_assign_ports(&t, d, 3, false, p);
       CHECK(p[0] == 1 && p[1] == 1 && p[2] == 0, "kb nodes: %d %d pad %d", p[0], p[1], p[2]); }
+
+    /* 8: a pad that drops and returns keeps its port (P1), with a second pad beside it */
+    input_slots_clear(&t);
+    { RetroDev both[2] = { dev(false, "usb-2/input0", 2), dev(false, "usb-3/input0", 3) };
+      for (int r = 0; r < 3; r++) {
+          retro_assign_ports(&t, both, 2, false, p);
+          CHECK(p[0] == 0 && p[1] == 1, "two pads round %d: %d %d", r, p[0], p[1]);
+          retro_assign_ports(&t, &both[1], 1, false, p);          /* P1 vanished */
+          CHECK(p[0] == 1, "P2 while P1 gone, round %d: %d", r, p[0]);
+      } }
+
+    /* 9: a pad and three keyboards fill the four slots; a fourth keyboard is scanned while the
+     * pad is gone.  It must not evict the pad's reservation: the pad comes back as P1. */
+    input_slots_clear(&t);
+    { RetroDev k[4], with[5], without[4];
+      for (int i = 0; i < 4; i++) { char ph[32]; snprintf(ph, sizeof ph, "usb-%d/input0", i + 1); k[i] = dev(true, ph, (uint16_t)(20 + i)); }
+      with[0] = dev(false, "usb-9/input0", 9);
+      for (int i = 0; i < 4; i++) { with[i + 1] = k[i]; without[i] = k[i]; }
+      for (int r = 0; r < 3; r++) {
+          retro_assign_ports(&t, with, 4, false, p);              /* the pad and three keyboards */
+          CHECK(p[0] == 0, "pad + 3 kbd round %d: pad %d", r, p[0]);
+          retro_assign_ports(&t, without, 4, false, p);           /* pad gone, a 4th keyboard scanned */
+          retro_assign_ports(&t, with, 5, false, p);              /* pad back */
+          CHECK(p[0] == 0, "pad back round %d: port %d", r, p[0]);
+      } }
 
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
