@@ -1,0 +1,10 @@
+2048
+font UBUNTU24 /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc UWkhcJGRS 24
+font UBUNTU24 /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf UWEhkcRGVeS 24 0
+font UBUNTU24 /usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf H 24 0
+font UBUNTU24 /usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf T 24 0
+font UBUNTU24 /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc K 24 0
+image I_CROSS source_assets/image/cross.png copy
+image I_CIRCLE source_assets/image/circle.png copy
+image I_SQUARE source_assets/image/square.png copy
+image I_TRIANGLE source_assets/image/triangle.png copy
