@@ -294,7 +294,7 @@ static void filter_built(void)
  * game with several disks/sides; the disks it lists are not offered on their own (the playlist is).
  * Lines are matched by file name only, '#' lines and blanks are skipped.
  * Built only for a system whose exts lists m3u: elsewhere a playlist is not a game, so hides nothing. */
-typedef struct { char *base; int pl; } M3uLine;   /* pl: index into M3uIndex.pl */
+typedef struct { char *base; int pl; int isdir; } M3uLine;   /* pl: index into M3uIndex.pl; isdir: base is the first folder of a relative entry like CD1/x.mdf, not a file name */
 typedef struct { M3uLine *line; int nline, capline; char (*pl)[256]; int npl, cappl; } M3uIndex;
 
 static int cmp_m3u_line(const void *a, const void *b)
@@ -310,6 +310,29 @@ static void m3u_free(M3uIndex *x)
     free(x->line);
     free(x->pl);
     memset(x, 0, sizeof *x);
+}
+
+/* Append one listed name; 0 when out of memory. */
+static int m3u_add_line(M3uIndex *x, const char *base, int pl, int isdir)
+{
+    if (x->nline == x->capline) {
+        int nc = x->capline ? x->capline * 2 : 64;
+        void *nl = realloc(x->line, (size_t)nc * sizeof *x->line);
+        if (!nl) {
+            return 0;
+        }
+        x->line = nl;
+        x->capline = nc;
+    }
+    char *dup = strdup(base);
+    if (!dup) {
+        return 0;
+    }
+    x->line[x->nline].base = dup;
+    x->line[x->nline].pl = pl;
+    x->line[x->nline].isdir = isdir;
+    x->nline++;
+    return 1;
 }
 
 static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname, int uae)
@@ -349,22 +372,22 @@ static void m3u_add_playlist(M3uIndex *x, const char *dir, const char *plname, i
         while ((s = strpbrk(b, "/\\"))) {
             b = s + 1;
         }
-        if (x->nline == x->capline) {
-            int nc = x->capline ? x->capline * 2 : 64;
-            void *nl = realloc(x->line, (size_t)nc * sizeof *x->line);
-            if (!nl) {
-                break;
-            }
-            x->line = nl;
-            x->capline = nc;
+        /* a relative entry in a subfolder ("CD1/x.mdf", "./CD1/x.mdf") also lists that folder */
+        char dirn[256] = "";
+        const char *r = line;
+        while (r[0] == '.' && (r[1] == '/' || r[1] == '\\')) {
+            r += 2;
         }
-        char *dup = strdup(b);
-        if (!dup) {
+        if (b != line && r[0] != '/' && r[0] != '\\' && r[0] != '.' && !strchr(r, ':')) {
+            size_t dl = strcspn(r, "/\\");
+            if (r[dl] && dl < sizeof dirn) {
+                memcpy(dirn, r, dl);
+                dirn[dl] = 0;
+            }
+        }
+        if (!m3u_add_line(x, b, pl, 0) || (dirn[0] && !m3u_add_line(x, dirn, pl, 1))) {
             break;
         }
-        x->line[x->nline].base = dup;
-        x->line[x->nline].pl = pl;
-        x->nline++;
     }
     fclose(f);
 }
@@ -393,8 +416,8 @@ static void m3u_load(M3uIndex *x, const char *dir, int m3u, int uae)
     }
 }
 
-/* Is `name` listed by a playlist other than itself? */
-static int m3u_listed(const M3uIndex *x, const char *name)
+/* Is `name` listed by a playlist other than itself (isdir: is the folder `name` a first path part of a relative entry)? */
+static int m3u_listed(const M3uIndex *x, const char *name, int isdir)
 {
     int lo = 0, hi = x->nline;
     while (lo < hi) {
@@ -406,7 +429,7 @@ static int m3u_listed(const M3uIndex *x, const char *name)
         }
     }
     for (int i = lo; i < x->nline && !strcmp(x->line[i].base, name); i++) {
-        if (strcasecmp(x->pl[x->line[i].pl], name)) {
+        if (x->line[i].isdir == isdir && strcasecmp(x->pl[x->line[i].pl], name)) {
             return 1;
         }
     }
@@ -436,13 +459,14 @@ static void scan_dir(const System *s, const char *root, int sidx, Game **parr, i
         if (folder) {
             char dir[600];
             copy_str(dir, sizeof dir, full);
+            if ((use_m3u || use_uae) && m3u_listed(&m3u, e->d_name, 1)) continue;   /* a disc folder of a playlist here */
             if (!pick_in_folder(s->exts, dir, e->d_name, full, sizeof full)) continue;
         } else if (!S_ISREG(st.st_mode)) {
             continue;
         } else if (!ext_rank(s->exts, e->d_name)) {
             unpack = unpack_hint(s->exts, e->d_name);       /* an archive the system cannot read: listed greyed */
             if (!unpack) continue;
-        } else if ((use_m3u || use_uae) && m3u_listed(&m3u, e->d_name)) {
+        } else if ((use_m3u || use_uae) && m3u_listed(&m3u, e->d_name, 0)) {
             continue;
         }
         if (*pn == *pcap) {

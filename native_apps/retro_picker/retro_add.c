@@ -399,11 +399,24 @@ static int m3u_extra(const char *src)
     return n;
 }
 
+/* A data file whose reader needs a descriptor beside it (.mdf -> .mds): copy that descriptor into destdir. */
+static void bring_sidecar(Ctx *c, const char *src, const char *destdir)
+{
+    char sc[FM_NAME_MAX], sdir[FM_PATH_MAX], from[FM_PATH_MAX], to[FM_PATH_MAX], err[80];
+    if (!add_sidecar_name(fm_base(src), sc, sizeof sc)) return;
+    fm_path_parent(src, sdir, sizeof sdir);
+    if (!fm_path_join(sdir, sc, from, sizeof from) || !is_file(from) || !fm_path_join(destdir, sc, to, sizeof to)) { g_missing++; return; }
+    if (access(to, F_OK) == 0) return;
+    err[0] = 0;
+    if (copy_item(c, from, destdir, err, sizeof err) != 0) g_missing++;
+}
+
 /* .cue / .gdi: copy the track files it names (resolved beside the source) into destdir.  A name with a path part,
  * a missing file or a failed copy is counted in g_missing, never fatal; a file already there is left alone. */
 static void bring_refs(Ctx *c, const char *src, const char *destdir)
 {
     const char *dt = strrchr(fm_base(src), '.');
+    bring_sidecar(c, src, destdir);
     if (!dt || (strcasecmp(dt, ".cue") && strcasecmp(dt, ".gdi"))) return;
     int gdi = !strcasecmp(dt, ".gdi");
     char *t = slurp(src), sdir[FM_PATH_MAX], ref[FM_NAME_MAX], from[FM_PATH_MAX], to[FM_PATH_MAX], err[80];

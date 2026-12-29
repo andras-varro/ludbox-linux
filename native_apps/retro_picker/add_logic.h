@@ -83,4 +83,6 @@ int  add_disc_members(const char *name, const char *const *lib, int n, const cha
  * into out (1), 0 at the end.  add_ref_safe: 1 for a plain file name (no '/', '\\', not "." or ".."). */
 int  add_ref_next(const char **p, int gdi, char *out, size_t n);
 int  add_ref_safe(const char *name);
+/* The descriptor a data file needs beside it (an .mdf wants its .mds, same stem, extension case kept): into out (1), 0 when name has none. */
+int  add_sidecar_name(const char *name, char *out, size_t n);
 #endif

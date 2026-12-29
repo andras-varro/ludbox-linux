@@ -253,6 +253,12 @@ int main(void)
         int g2[2], d2[2];
         CHECK(add_disc_groups(mm, 2, g2, d2) > 0);
     }
+    {   /* an .mdf needs its .mds beside it (the core refuses the image without it) */
+        char o[64];
+        CHECK(add_sidecar_name("G [PAL].mdf", o, sizeof o) == 1 && !strcmp(o, "G [PAL].mds"));
+        CHECK(add_sidecar_name("G.MDF", o, sizeof o) == 1 && !strcmp(o, "G.MDS"));
+        CHECK(add_sidecar_name("G.bin", o, sizeof o) == 0 && add_sidecar_name("mdf", o, sizeof o) == 0 && add_sidecar_name("G.mdf", o, 5) == 0);
+    }
     {   /* The per-system bundle format.  Amiga: a .uae (the core reads no .m3u); elsewhere an .m3u */
         AddSys am = { "amiga", "Amiga", "adf,dms,zip,hdf,lha,uae", "/media/lib/amiga" };
         AddSys ps = { "psx", "PlayStation", "m3u,cue,chd", "/media/lib/psx" };

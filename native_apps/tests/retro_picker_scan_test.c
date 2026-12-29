@@ -146,6 +146,16 @@ int main(void)
     put("", "pl.m3u", "Game.d64\nfolder\nboot.d64\n");
     expect("d64,m3u", "folder|Game.d64|pl", "E a game folder is listed whatever a playlist says");
 
+    /* G */
+    reset();
+    mkd("CD1"); put("CD1", "x.mdf", "x");
+    mkd("CD2"); put("CD2", "x.mdf", "x");
+    mkd("CD3"); put("CD3", "x.mdf", "x");
+    mkd("Other"); put("Other", "y.mdf", "x");
+    put("", "set.m3u", "CD1/x.mdf\n./CD2/x.mdf\nCD3\\x.mdf\n");
+    expect("mdf,m3u", "Other|set", "G a subfolder an .m3u in the same folder lists a disc from is not offered on its own");
+    expect("mdf", "CD1|CD2|CD3|Other", "G m3u not in exts: the folders hide nothing");
+
     /* F */
     reset();
     for (int i = 0; i < 300; i++) {

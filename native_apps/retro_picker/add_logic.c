@@ -587,3 +587,15 @@ int add_disc_members(const char *name, const char *const *lib, int n, const char
     }
     return k;
 }
+
+int add_sidecar_name(const char *name, char *out, size_t n)
+{
+    const char *e = strrchr(name, '.');
+    if (!e || e == name || strcasecmp(e, ".mdf")) return 0;
+    size_t l = (size_t)(e - name);
+    if (l + 5 > n) return 0;
+    memcpy(out, name, l);
+    memcpy(out + l, ".mds", 5);
+    if (e[1] == 'M') memcpy(out + l + 1, "MDS", 3);
+    return 1;
+}
