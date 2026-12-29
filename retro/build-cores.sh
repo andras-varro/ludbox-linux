@@ -197,11 +197,11 @@ ppsspp_assets() {
         curl -fsSL --retry 3 -o "$fd/$name" "$url" || die "ppsspp: cannot fetch $url"
         [ "$(sha256sum "$fd/$name" | cut -d' ' -f1)" = "$sum" ] || die "ppsspp: sha256 mismatch for $name"
     done
-    # make-atlas.sh reads the system font paths of the distro package; point it at the pinned files instead.
+    # make-atlas.sh reads the system font paths of the distro package; point it at the pinned files instead. The atlas tool is a HOST build: a fixed PATH keeps the Buildroot pkg-config (build-gpu.sh) from answering for freetype.
     local scr="$WORK/ppsspp-atlas-script.txt"
     sed -e "s#/usr/share/fonts/opentype/noto/#$fd/#; s#/usr/share/fonts/truetype/noto/#$fd/#" \
         "$REPO/retro/ppsspp-atlas/ppge_atlasscript.txt" >"$scr"
-    ATLAS_SCRIPT="$scr" bash "$REPO/retro/ppsspp-atlas/make-atlas.sh" "$src" "$WORK/ppsspp-atlas-out" \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin ATLAS_SCRIPT="$scr" bash "$REPO/retro/ppsspp-atlas/make-atlas.sh" "$src" "$WORK/ppsspp-atlas-out" \
         "$WORK/ppsspp-atlas-work" >"$WORK/ppsspp-atlas.log" 2>&1 || die "ppsspp: atlas build failed, see $WORK/ppsspp-atlas.log"
     local w h
     read -r w h < <(sed -n 's/.*Writing .ZIM \([0-9]*\)x\([0-9]*\).*/\1 \2/p' "$WORK/ppsspp-atlas-out/atlastool.log")
