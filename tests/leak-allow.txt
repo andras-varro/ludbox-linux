@@ -26,9 +26,16 @@
 # ScummVM v2026.4 engine data: upstream fonts.dat (a binary font bundle, shipped when FreeType is enabled) holds one match for a short deny token, 1 measured 2026-12-16; not from the build host.
 *apps-*.tar.gz DENY4 1
 *update-rw20*.tar.gz DENY4 1
+# Pi GPU payload (PPSSPP), located 2026-12-29: upstream compat.ini (3) and compatvr.ini (8) list PSP disc IDs that contain
+# the short token, plus the fonts.dat match below = 12; the core's embedded FFmpeg configure line names the container's
+# Buildroot toolchain (--cc, --cross-prefix, --nm under the br-rw tree) = 3 BUILD_TREE; none from the build host.
+# The Pi image row must precede the generic *.img* row (first match wins).
+*update-rpi4*.tar.gz DENY4 12
+*update-rpi4*.tar.gz BUILD_TREE 3
+*-pi.img* DENY4 12
+*-pi.img* BUILD_TREE 3
 # The same upstream fonts.dat installed as /opt/games/fonts.dat in a card image: one match, 1 measured 2026-12-16; not from the build host.
 *.img* DENY4 1
-*update-rpi4*.tar.gz DENY4 1
 *update-*.tar.gz SUBSTR 19
 # Source offers: Buildroot's legal-info carries upstream patches whose text quotes the patch author's
 # own build paths under /home and an author's mail domain, and compressed upstream tarballs hold byte
