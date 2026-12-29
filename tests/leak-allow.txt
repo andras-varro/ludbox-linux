@@ -43,12 +43,15 @@
 # v3.4.0-rc2 offers (ScummVM v2026.4, Pi kernel patches): 26 / 6 / 7-8, all upstream, classified 2026-12-16.
 # SUBSTR is noise: every hit sits in an .xz/.gz member body (v3.4.0: 8 and 9, the new one in the repo archive,
 # which decompressed holds none), about 6 expected at random per 1.7 GB. Exact per offer, no headroom (operator
-# ruling 2026-12-28; v3.6.1: 7 RW20, 8 Pi): a new count is re-measured and its hits located before the row moves.
-*source-v*-rpi.tar SUBSTR 8
+# ruling 2026-12-28; v3.7.0: 9 RW20, 10 Pi, the located ones in gcc tarballs and the repo .tar.xz): a new count is re-measured
+# and its hits located before the row moves. DENY4 is a 4-byte token: about 1 chance match per 2 GB of compressed bytes
+# (v3.7.0: 1 each, in the repo .tar.xz).
+*source-v*-rpi.tar SUBSTR 10
 *source-v*.tar HOME_PATH 26
 *source-v*.tar COMPANY 6
-*source-v*.tar SUBSTR 7
+*source-v*.tar SUBSTR 9
 *source-v*-rpi.tar BUILD_TREE 1
+*source-v*.tar DENY4 1
 # Wine Cellar sources tar (Debian source packages, packed 0/0): two upstream byte-run matches each.
 *update-winlab-*-sources.tar DENY4 2
 *update-winlab-*-sources.tar SUBSTR 4
