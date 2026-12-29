@@ -208,3 +208,14 @@ bool input_ident_parse(const char *s, InputIdent *out) {
     if (!ok) memset(out, 0, sizeof(*out));
     return ok;
 }
+
+int input_slots_assign_open(InputSlotTable *t, const InputIdent *id) {
+    if (!id) return -1;
+    if (input_slots_find(t, id) < 0) {
+        int free_slot = -1;
+        for (int j = 0; j < INPUT_SLOTS && free_slot < 0; j++)
+            if (!t->slot[j].reserved) free_slot = j;
+        if (free_slot < 0) return -1;
+    }
+    return input_slots_assign(t, id);
+}

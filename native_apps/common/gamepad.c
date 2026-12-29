@@ -363,11 +363,11 @@ static void rebucket(GamepadManager *gm) {
                         ? input_slots_assign(&gm->slots, &gm->pad_ident[p]) : -1;
     for (int k = 0; k < gm->keyboard_count; k++)
         gm->keyboard_slot[k] = gm->keyboard_fds[k] >= 0
-                        ? input_slots_assign(&gm->slots, &gm->keyboard_ident[k]) : -1;
+                        ? input_slots_assign_open(&gm->slots, &gm->keyboard_ident[k]) : -1;
     for (int k = 0; k < gm->mouse_count; k++)
         if (gm->mouse_keys[k])
             gm->mouse_slot[k] = mouse_is_keyboard(gm, k)
-                              ? input_slots_assign(&gm->slots, &gm->mouse_ident[k]) : -1;
+                              ? input_slots_assign_open(&gm->slots, &gm->mouse_ident[k]) : -1;
     assign_mouse_slots(gm);
     memset(gm->held_latched, 0, sizeof(gm->held_latched));
     seed_latched_levels(gm);
@@ -402,7 +402,7 @@ static void fill_arrays(GamepadManager *gm) {
         } else if (nd->kind == INPUT_KIND_KEYBOARD) {
             int k = gm->keyboard_count++;
             gm->keyboard_fds[k] = nd->fd;
-            gm->keyboard_slot[k] = input_slots_assign(&gm->slots, &id);
+            gm->keyboard_slot[k] = input_slots_assign_open(&gm->slots, &id);
             gm->keyboard_ident[k] = id;
             memcpy(gm->keyboard_name[k], nd->name, sizeof(nd->name));   /* same INPUT_SCAN_*_LEN */
             memcpy(gm->keyboard_path[k], nd->path, sizeof(nd->path));   /* same INPUT_SCAN_*_LEN */
@@ -413,7 +413,7 @@ static void fill_arrays(GamepadManager *gm) {
             gm->mouse_fds[k] = nd->fd;
             gm->mouse_ident[k] = id;
             gm->mouse_keys[k] = nd->keys;
-            if (nd->keys) gm->mouse_slot[k] = input_slots_assign(&gm->slots, &id);
+            if (nd->keys) gm->mouse_slot[k] = input_slots_assign_open(&gm->slots, &id);
             memcpy(gm->mouse_name[k], nd->name, sizeof(nd->name));   /* same INPUT_SCAN_*_LEN */
             memcpy(gm->mouse_path[k], nd->path, sizeof(nd->path));   /* same INPUT_SCAN_*_LEN */
             seed_mouse_buttons(nd->fd, gm->mouse_btn[k]);

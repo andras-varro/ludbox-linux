@@ -404,6 +404,27 @@ int main(void) {
               "parse: NULL -> false");
     }
 
+    /* assign_open: a keyboard never evicts a disconnected pad's reservation */
+    {
+        InputSlotTable t; input_slots_clear(&t);
+        InputIdent pad = ident(BUS_BT, 0x045e, 0x02e0, "aa:bb:cc:dd:ee:01", "hci0");
+        InputIdent kb[4];
+        for (int i = 0; i < 4; i++) { char ph[64]; snprintf(ph, sizeof ph, "usb-%d/input0", i); kb[i] = ident(BUS_USB, 0x046d, 0xc31c, "", ph); }
+        input_slots_begin_scan(&t);
+        int s0 = input_slots_assign(&t, &pad);
+        for (int i = 0; i < 3; i++) input_slots_assign_open(&t, &kb[i]);
+        check(s0 == 0 && input_slots_assign_open(&t, &kb[3]) == -1, "assign_open: fourth keyboard gets no slot while four are present");
+        input_slots_begin_scan(&t);                          /* pad gone */
+        for (int i = 0; i < 4; i++) input_slots_assign_open(&t, &kb[i]);
+        check(input_slots_find(&t, &pad) == 0, "assign_open: absent pad keeps its reservation against a fourth keyboard");
+        input_slots_begin_scan(&t);                          /* pad back */
+        check(input_slots_assign(&t, &pad) == 0, "assign_open: pad returns on its own slot");
+        InputIdent fresh = ident(BUS_USB, 0x1234, 0x5678, "", "usb-new/input0");
+        InputSlotTable u; input_slots_clear(&u);
+        check(input_slots_assign_open(&u, &fresh) == 0 && input_slots_assign_open(&u, &fresh) == 0,
+              "assign_open: a free slot is taken, and the same device keeps it");
+    }
+
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

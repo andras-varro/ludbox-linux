@@ -109,6 +109,11 @@ void input_slots_begin_scan(InputSlotTable *t);
  * all slots hold present devices. */
 int input_slots_assign(InputSlotTable *t, const InputIdent *id);
 
+/* assign for a device that must not push anyone out (a keyboard or mouse): its own slot, or an
+ * unreserved one, else -1.  Without it a keyboard scanned while a pad is disconnected takes the
+ * pad's reservation as the oldest absent one, and the pad returns on another slot. */
+int input_slots_assign_open(InputSlotTable *t, const InputIdent *id);
+
 /* Put the device in `slot`: its old slot (if any) is freed, any other
  * reservation in `slot` is evicted, presence carries over from the old slot
  * (a device the table did not know is marked present).  `slot` is unpinned
