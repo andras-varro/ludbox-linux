@@ -1,0 +1,6 @@
+# Retro station system definition; keys: name core exts requires opts roms video (see native_apps/retro_picker/retro_picker.c)
+name=Sony PSP
+core=ppsspp_libretro.so
+exts=iso,cso,chd,pbp
+# PPSSPP (GPL-2.0-or-later) renders with OpenGL ES 3 through the frontend GPU context, which only a Pi 4/400 with the V3D render node has.
+requires=gles3

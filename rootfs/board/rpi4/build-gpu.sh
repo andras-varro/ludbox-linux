@@ -20,8 +20,8 @@ LIBDRM_SHA=ac36293f61ca4aafaf4b16a2a7afff312aa4f5c37c9fbd797de9e3c0863ca379
 MESA_VER=24.0.9
 MESA_SHA=51aa686ca4060e38711a9e8f60c8f1efaa516baf411946ed7f2c265cd582ca4c
 # The cores retro/build-cores.sh builds only by name (GPU_CORES there), and the systems that require them.
-GPU_CORES="mupen64plus-next flycast"
-GPU_SYSTEMS="n64.sys dreamcast.sys"
+GPU_CORES="mupen64plus-next flycast ppsspp"
+GPU_SYSTEMS="n64.sys dreamcast.sys psp.sys"
 
 BR_VERSION=$(sed -n 's/^BR_VERSION="\(.*\)"$/\1/p' "${REPO_DIR}/rootfs/build-rootfs.sh")
 BR_OUT="${HOME}/br-rw"

@@ -12,10 +12,10 @@
 #   retro/build-cores.sh [--out DIR] [--work DIR] [--pgo-gen|--no-pgo] [core ...]
 #     --out DIR   output directory for the stripped .so files (default ~/retro-build/out)
 #     --work DIR  clone/build area, one subdirectory per core (default ~/retro-build)
-#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast (default: all but the GPU cores)
+#     core ...    any of: ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast ppsspp (default: all but the GPU cores)
 #     --except ID leave this core out of the default (all) selection; repeatable
-#   The GPU cores (mupen64plus-next flycast) build only by name, against the Raspberry Pi 4 GPU stack in
-#   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds both. flycast is CMake and
+#   The GPU cores (mupen64plus-next flycast ppsspp) build only by name, against the Raspberry Pi 4 GPU stack in
+#   $GPU_STAGE (default ~/rpi4-gpu/stage); rootfs/board/rpi4/build-gpu.sh builds them. flycast and ppsspp are CMake and
 #   builds with the rootfs (Buildroot GCC 13) toolchain in $BR_HOST (default ~/br-rw/host), not the one above.
 #     --pgo-gen   vice only: instrumented build (-fprofile-generate), used by retro/pgo-vice.sh
 #     --no-pgo    vice: ignore the profile, build plain -O2
@@ -30,8 +30,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 # ── Table: core key, upstream URL, pinned commit, extra make args, output .so ──
-CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast)
-GPU_CORES=(mupen64plus-next flycast)
+CORES=(ep128emu-core fuse fceumm vice mame2003-plus snes9x2002 snes9x2002-noasm snes9x2005 pcsx_rearmed uae4arm dosbox-pure picodrive a5200 gpsp mupen64plus-next flycast ppsspp)
+GPU_CORES=(mupen64plus-next flycast ppsspp)
 
 declare -A CORE_URL=(
     [ep128emu-core]=https://github.com/libretro/ep128emu-core
@@ -50,6 +50,7 @@ declare -A CORE_URL=(
     [gpsp]=https://github.com/libretro/gpsp
     [mupen64plus-next]=https://github.com/libretro/mupen64plus-libretro-nx
     [flycast]=https://github.com/flyinghead/flycast
+    [ppsspp]=https://github.com/hrydgard/ppsspp
 )
 declare -A CORE_COMMIT=(
     [ep128emu-core]=6af5d03de220e6effcd0ffcd99e0fb8e8c77cc9e
@@ -68,6 +69,7 @@ declare -A CORE_COMMIT=(
     [gpsp]=5819380c2ffb0900219d700a382ee68c464ebb99
     [mupen64plus-next]=8623e490a8773fcb6c10f424cebbdb0ac44e88ea
     [flycast]=3ca60892cc2d852cec41a49f9398ec0cf22ed15b
+    [ppsspp]=fa50bb1976065c4f8b1b47af227d367fe9771555   # v1.20.4
 )
 # Extra make variables beyond platform=unix and the toolchain.
 declare -A CORE_MAKE_EXTRA=(
@@ -87,6 +89,7 @@ declare -A CORE_MAKE_EXTRA=(
     [gpsp]="platform=armv-softfloat"   # the Makefile's generic 32-bit ARM platform (ARM dynarec, -marm, no -mcpu); under platform=unix it picks the build host's x86 dynarec
     [mupen64plus-next]="ARCH=arm WITH_DYNAREC=arm HAVE_NEON=1 FORCE_GLES3=1 CPUFLAGS=-marm"   # GLideN64 on OpenGL ES 3, so Pi 4/400 only (n64.sys requires=gles3); the ARM dynarec runs in ARM state; its armv platforms add a -mcpu, so plain unix
     [flycast]=""   # CMake, not make: see the flycast branch of build_core
+    [ppsspp]=""   # CMake, not make: see the ppsspp branch of build_core
 )
 declare -A CORE_SO=(
     [ep128emu-core]=ep128emu_core_libretro.so
@@ -105,6 +108,7 @@ declare -A CORE_SO=(
     [gpsp]=gpsp_libretro.so
     [mupen64plus-next]=mupen64plus_next_libretro.so
     [flycast]=flycast_libretro.so
+    [ppsspp]=ppsspp_libretro.so
 )
 
 # ── Toolchain (same as ~/retro-src/env.sh, kept here so the script is self-contained)
@@ -290,6 +294,49 @@ EOF
                 -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
             && make -j"$JOBS") >"$blog" 2>&1 || die "$core: cmake build failed, see $blog"
         built="$src/build-arca/$so"
+        strip="$brcc-strip"
+    elif [ "$core" = ppsspp ]; then
+        # CMake with the rootfs toolchain, as flycast. FFmpeg (PSP video, ATRAC3 audio) is built here from the ppsspp-ffmpeg
+        # submodule in the unit's soft-float ABI: its prebuilt armv7 libraries are hard-float and do not link. Static, and
+        # libatomic static too, so the .so needs only the GPU libraries beyond libc and libm.
+        local brcc="$BR_HOST/bin/arm-buildroot-linux-gnueabi"
+        [ -x "$brcc-gcc" ] || die "$core: no $brcc-gcc (build the rootfs toolchain first, or set BR_HOST)"
+        [ -e "$GPU_STAGE/usr/lib/libGLESv2.so" ] || die "$core: no GPU stage at $GPU_STAGE"
+        git -C "$src" submodule update --init --recursive -q -- ffmpeg libretro/libretro-common ext/armips ext/glslang \
+            ext/SPIRV-Cross ext/rapidjson ext/miniupnp ext/zstd ext/cpu_features ext/rcheevos ext/naett ext/libchdr \
+            ext/lua ext/freetype ext/nanosvg ext/aemu_postoffice ext/OpenXR-SDK assets/debugger
+        local ffo="$WORK/$core-ffmpeg" ffb="$WORK/$core-ffmpeg-build" sdir="$WORK/$core-static"
+        rm -rf "$ffo" "$ffb" "$sdir"; mkdir -p "$ffo" "$ffb" "$sdir"
+        (cd "$ffb" && "$src/ffmpeg/configure" --target-os=linux --prefix="$ffo" --enable-cross-compile --arch=arm \
+            --cc="$brcc-gcc" --cross-prefix="$brcc-" --nm="$brcc-nm" --extra-libs=-lgcc \
+            --extra-cflags="-O3 -fasm -Wno-psabi -fno-short-enums -fno-strict-aliasing -finline-limit=300 -mfloat-abi=softfp -mfpu=neon -marm -march=armv7-a -fPIC" \
+            --disable-shared --enable-static --disable-zlib --disable-everything \
+            --disable-avdevice --disable-filters --disable-programs --disable-network --disable-avfilter --disable-postproc \
+            --disable-encoders --disable-protocols --disable-hwaccels --disable-doc \
+            --enable-decoder=h264 --enable-decoder=mpeg4 --enable-decoder=mpeg2video --enable-decoder=mjpeg --enable-decoder=mjpegb \
+            --enable-decoder=aac --enable-decoder=aac_latm --enable-decoder=atrac3 --enable-decoder=atrac3p --enable-decoder=mp3 \
+            --enable-decoder=pcm_s16le --enable-decoder=pcm_s8 \
+            --enable-demuxer=h264 --enable-demuxer=m4v --enable-demuxer=mpegvideo --enable-demuxer=mpegps --enable-demuxer=mp3 \
+            --enable-demuxer=avi --enable-demuxer=aac --enable-demuxer=pmp --enable-demuxer=oma --enable-demuxer=pcm_s16le \
+            --enable-demuxer=pcm_s8 --enable-demuxer=wav \
+            --enable-encoder=huffyuv --enable-encoder=ffv1 --enable-encoder=mjpeg --enable-encoder=pcm_s16le --enable-muxer=avi \
+            --enable-parser=h264 --enable-parser=mpeg4video --enable-parser=mpegaudio --enable-parser=mpegvideo \
+            --enable-parser=aac --enable-parser=aac_latm \
+            && make -j"$JOBS" && make install) >"$WORK/$core-ffmpeg.log" 2>&1 \
+            || die "$core: ffmpeg build failed, see $WORK/$core-ffmpeg.log"
+        cp "$BR_HOST/arm-buildroot-linux-gnueabi/lib/libatomic.a" "$sdir/"   # a directory holding only the .a, searched first
+        local armf="-march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp -marm -isystem $GPU_STAGE/usr/include"
+        local tcf="$WORK/$core.toolchain.cmake"
+        printf 'set(CMAKE_SYSTEM_NAME Linux)\nset(CMAKE_SYSTEM_PROCESSOR arm)\nset(CMAKE_C_COMPILER %s-gcc)\nset(CMAKE_CXX_COMPILER %s-g++)\nset(CMAKE_C_FLAGS_INIT "%s")\nset(CMAKE_CXX_FLAGS_INIT "%s")\nset(CMAKE_FIND_ROOT_PATH %s)\nset(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\nset(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)\nset(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)\n' \
+            "$brcc" "$brcc" "$armf" "$armf" "$GPU_STAGE" >"$tcf"
+        (cd "$src" && rm -rf build-arca && mkdir build-arca && cd build-arca \
+            && cmake .. -DCMAKE_TOOLCHAIN_FILE="$tcf" -DCMAKE_BUILD_TYPE=Release -DLIBRETRO=ON -DARMV7=ON \
+                -DUSING_GLES2=ON -DUSING_EGL=OFF -DUSING_X11_VULKAN=OFF -DUSE_VULKAN_DISPLAY_KHR=OFF \
+                -DUSE_FFMPEG=ON -DUSE_SYSTEM_FFMPEG=OFF -DFFMPEG_DIR="$ffo" -DUSE_SYSTEM_LIBPNG=OFF \
+                -DUSE_DISCORD=OFF -DUSE_MINIUPNPC=OFF -DUSE_CCACHE=OFF -DCMAKE_PREFIX_PATH="$GPU_STAGE/usr" \
+                -DCMAKE_SHARED_LINKER_FLAGS="-L$sdir -static-libstdc++ -static-libgcc -L$GPU_STAGE/usr/lib -Wl,-rpath-link,$GPU_STAGE/usr/lib -Wl,--unresolved-symbols=ignore-in-shared-libs" \
+            && make -j"$JOBS" ppsspp_libretro) >"$blog" 2>&1 || die "$core: cmake build failed, see $blog"
+        built="$src/build-arca/lib/$so"
         strip="$brcc-strip"
     else
         # shellcheck disable=SC2086  # $extra is a space-separated list of VAR=value words
