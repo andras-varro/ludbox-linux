@@ -273,7 +273,7 @@ inside_nine() {
     . "$SRC/pins.sh"
     # Debian keeps winegcc and the other Wine tools in /usr/lib/wine
     apt-get update -q
-    apt-get install -y -q --no-install-recommends ca-certificates curl git wine32-tools libwine-dev gcc g++ \
+    apt-get install -y -q --no-install-recommends ca-certificates curl git unzip wine32-tools libwine-dev gcc g++ \
         libc6-dev make xz-utils meson ninja-build pkg-config binutils libx11-dev libx11-xcb-dev libxcb1-dev \
         libxcb-dri3-dev libxcb-present-dev libxcb-xfixes0-dev libxcb-shm0-dev libdrm-dev
     echo "$MESA_SHA  /x86/mesa-$MESA_VER.tar.xz" | sha256sum -c --quiet
@@ -328,6 +328,25 @@ CROSS
     curl -fsSL -o /x86/d3d8to9-LICENSE.md "$D3D8TO9_LICENSE_URL"
     printf '%s  %s\n' "$D3D8TO9_SHA" /x86/d3d8to9.dll "$D3D8TO9_LICENSE_SHA" /x86/d3d8to9-LICENSE.md \
         | sha256sum -c --quiet
+    # LAV Filters: the author's release zip (checked against its sha256) and, for the source offer, the source
+    # of its tag and of the FFmpeg and libbluray commits the tag names.
+    curl -fsSL -o /x86/lav.zip "$LAV_URL"
+    echo "$LAV_SHA  /x86/lav.zip" | sha256sum -c --quiet
+    mkdir -p /x86/lav
+    unzip -q -o /x86/lav.zip -d /x86/lav
+    rm -rf /x86/lav/include /x86/lav/IntelQuickSyncDecoder.dll
+    for f in LAVSplitter.ax LAVVideo.ax LAVAudio.ax COPYING avcodec-lav-63.dll libbluray.dll; do
+        [ -f "/x86/lav/$f" ] || { echo "build-component.sh: LAV Filters zip lacks $f" >&2; exit 1; }
+    done
+    mkdir -p /build
+    git config --global --add safe.directory '*'
+    for s in "LAVFilters $LAV_SRC_URL $LAV_SRC_COMMIT" "FFmpeg-LAV $LAV_FFMPEG_URL $LAV_FFMPEG_COMMIT" \
+             "libbluray-LAV $LAV_BLURAY_URL $LAV_BLURAY_COMMIT"; do
+        # shellcheck disable=SC2086  # three words
+        set -- $s
+        git clone -q "$2" "/build/lav-$1"
+        git -C "/build/lav-$1" archive --format=tar --prefix="$1-$3/" "$3" | gzip -9 > "/x86/lav-$1-$3.tar.gz"
+    done
 }
 
 # ---------------------------------------------------------------------------------------------------------
@@ -480,6 +499,16 @@ LIST
     # The documentation trim below keeps a file named copyright: d3d8to9's licence asks for its text beside the binary.
     install -d "$RT/usr/share/doc/d3d8to9"
     install -m 644 /x86/d3d8to9-LICENSE.md "$RT/usr/share/doc/d3d8to9/copyright"
+    # LAV Filters: one shared, read-only copy that run.sh registers in each bottle (as Z:\usr\local\share\winlab\lav),
+    # so no bottle holds a copy. COPYING (GPL-2.0) goes beside it and as the documentation trim's kept copyright file.
+    install -d "$RT/usr/local/share/winlab/lav" "$RT/usr/share/doc/lav-filters"
+    for f in LAVSplitter.ax LAVVideo.ax LAVAudio.ax avcodec-lav-63.dll avfilter-lav-12.dll avformat-lav-63.dll \
+             avutil-lav-61.dll swresample-lav-7.dll swscale-lav-10.dll libbluray.dll; do
+        install -m 644 "/x86/lav/$f" "$RT/usr/local/share/winlab/lav/$f"
+    done
+    install -m 644 /x86/lav/COPYING "$RT/usr/local/share/winlab/lav/COPYING"
+    install -m 644 /x86/lav/COPYING "$RT/usr/share/doc/lav-filters/copyright"
+    echo "LAVFilters-$LAV_VER-x86 $LAV_SHA" > "$RT/usr/local/share/winlab/lav.id"
     # Mesa reads driver options from /etc/drirc
     install -m 644 "$SRC/drirc" "$RT/etc/drirc"
     # The prefix is made on the unit; this is the registry file it imports.
@@ -589,7 +618,7 @@ LIST
             apt-get source --download-only -q -o APT::Sandbox::User=root "$s"
         done)
         cp /build/offer/*.tar.gz "/x86/wine-$WINE_VER.tar.xz" /x86/otvdm-*.tar.gz "/x86/mesa-$MESA_VER.tar.xz" \
-            "/x86/wine-nine-standalone-$NINE_VER.tar.gz" /sources/
+            "/x86/wine-nine-standalone-$NINE_VER.tar.gz" /x86/lav-*.tar.gz /sources/
         cp "${BOX86_PATCHES[@]}" "${VGL_PATCHES[@]}" "${WINE_PATCHES[@]}" "${OTVDM_PATCHES[@]}" \
             "${MESA_PATCHES[@]}" "${NINE_PATCHES[@]}" "${WIN32U_PATCHES[@]}" /sources/
     fi

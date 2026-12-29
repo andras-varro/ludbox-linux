@@ -180,9 +180,23 @@ if [ -d "$WINE_HOME" ]; then
     bind_owned "$WINE_HOME" apps "$R/ludbox/apps" "$ARCA_WINE_USER"
 fi
 # The USB sticks: /media recursively, slave propagation, so a stick mounted later shows up inside while
-# nothing mounted inside reaches the unit.
-if [ -d /media ] && ! grep -q " $R/media " /proc/mounts; then
-    mkdir -p "$R/media" && mount --rbind /media "$R/media" && mount --make-rslave "$R/media"
+# nothing mounted inside reaches the unit. A slave copy receives mounts only from a SHARED source, and the
+# unit's mounts are all private (no shared: tag in /proc/self/mountinfo): so /media is first made a shared
+# mount point of its own, or a stick mounted after the first session since boot never appears inside. A copy
+# without a master: tag (made before this rule, or by an older component) is replaced.
+# mi_has <mount point> <tag>: the mount at exactly that point carries the propagation tag (field 5 is the point).
+mi_has() { awk -v p="$1" -v t="$2" '$5 == p { for (i = 7; $i != "-"; i++) if (index($i, t) == 1) f = 1 } END { exit !f }' /proc/self/mountinfo; }
+if [ -d /media ]; then
+    if ! mi_has /media shared:; then
+        mountpoint -q /media || mount --rbind /media /media
+        mount --make-rshared /media
+    fi
+    if grep -q " $R/media " /proc/mounts && ! mi_has "$R/media" master:; then
+        umount -l "$R/media"
+    fi
+    if ! grep -q " $R/media " /proc/mounts; then
+        mkdir -p "$R/media" && mount --rbind /media "$R/media" && mount --make-rslave "$R/media"
+    fi
 fi
 # The chroot knows the wine account by number only until its passwd has the entry: Wine and ls want a name.
 for f in passwd group; do
@@ -330,7 +344,12 @@ cd_mount() {
     [ -n "$cm_dev" ] || return 1
     # Recorded at once, so that a cd_mount killed from here on (cd_watch_stop) leaves a device that cd_eject frees.
     echo "$cm_dev" > "$CD_STATE/$1.loop"
-    if [ "$(cat "$LOOP_SYS/${cm_dev#/dev/}/loop/backing_file" 2>/dev/null)" != "$cm_want" ] ||
+    # vfat and exfat are case-insensitive and the kernel reports the CACHED name (whoever looked a folder up first sets
+    # its case, e.g. usb1/windows for usb1/Windows), so the recorded path is compared without case; the inode check
+    # below still refuses a swapped file.
+    cm_back=$(tr '[:upper:]' '[:lower:]' 2>/dev/null < "$LOOP_SYS/${cm_dev#/dev/}/loop/backing_file")
+    cm_wantl=$(printf '%s' "$cm_want" | tr '[:upper:]' '[:lower:]')
+    if [ "$cm_back" != "$cm_wantl" ] ||
         [ "$(stat -c %d:%i "$R$2" 2>/dev/null)" != "$cm_ino" ] || [ ! -f "$R$2" ] || [ -L "$R$2" ]; then
         losetup -d "$cm_dev" > /dev/null 2>&1
         rm -f "$CD_STATE/$1.loop"
@@ -537,6 +556,16 @@ if [ -d "$P/drive_c" ]; then
     if [ -f "$REG" ] && ! wine_same "$REG" "$P/.arca-prefix.reg"; then
         chroot_run "WINEDEBUG=-all wine reg import 'Z:\\usr\\local\\share\\winlab\\prefix.reg' $WAITARG" \
             && as_w cp "$REG" "$P/.arca-prefix.reg"
+    fi
+    # LAV Filters (the DirectShow splitter and decoders Wine's own cannot replace): one shared copy in the component,
+    # registered in each bottle once by regsvr32, with the files left where they are (Z:), so a bottle holds only
+    # registry keys. The copy beside the prefix records which release is registered; a bottle made earlier gets it
+    # here too. A failed registration is tried again at the next entry.
+    LAV=$R/usr/local/share/winlab
+    if [ -f "$LAV/lav.id" ] && ! wine_same "$LAV/lav.id" "$P/.arca-lav.id"; then
+        LAVZ='Z:\usr\local\share\winlab\lav'
+        chroot_run "WINEDEBUG=-all wine regsvr32 /s '$LAVZ\\LAVSplitter.ax' '$LAVZ\\LAVVideo.ax' '$LAVZ\\LAVAudio.ax' $WAITARG" \
+            && as_w cp "$LAV/lav.id" "$P/.arca-lav.id"
     fi
     # 16-bit programs: otvdm in C:\otvdm and its winevdm.exe stand-in over Wine's in system32. Wine starts
     # every 16-bit program through system32\winevdm.exe, and wineboot --update can put Wine's own back, so
