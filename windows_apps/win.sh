@@ -3,8 +3,9 @@
 # started from a tile of the folder (folder.sh). The launcher waits for it and has released the
 # framebuffer and the input devices. USB sticks are mounted (arca-storage) and bound into the chroot,
 # the session runs there (winsession), and on exit Wine, Xorg and the binds are stopped. A tile's session
-# runs on a framebuffer of the size in its <id>.size (the user's choice, the Game settings page), else in its
-# <id>.screen (winsession records it), and on PROBE_SCREEN when there is neither; the launcher puts the unit's size back when it takes the framebuffer again. An install
+# runs on a framebuffer of the size in its <id>.size (the user's choice, the Game settings page), else 1024x768 for a
+# 16-bit program (<id>.w16, written by winsession), else in its
+# <id>.screen (winsession records it; "full" in <id>.size means the unit's own size, no change), and on PROBE_SCREEN when there is neither; the launcher puts the unit's size back when it takes the framebuffer again. An install
 # session runs on install.size and install.pad when the Install tile's settings page wrote them; an
 # uninstall or files session keeps the unit's size. setup.sh installs it as <lab>/win.sh. WINLAB names the lab directory
 # (default /home/root/winlab).
@@ -19,6 +20,7 @@ WINE_HOME=${WINE_HOME:-$ARCA_WINE_HOME}
 # (a size that matches NxN), never sourced or run.
 APPS=$WINE_HOME/apps
 PROBE_SCREEN=1280x768
+WIN16_SCREEN=1024x768
 # The tile's screen size reaches fbset as root (or xrandr in the session), and the wine account writes it: exactly "<w>x<h>", digits only,
 # one line (a second line or a trailing word fails), each side 1 to 4 digits and 1 to 4096.
 screen_ok() {
@@ -58,11 +60,25 @@ play)
     fi
     discs=$(wine_read "$APPS/$2.cd" 8192 2>/dev/null) || discs=
     screen=$(wine_read "$APPS/$2.size" 32 2>/dev/null) || screen=
-    if ! screen_ok "$screen"; then
-        screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
-    fi
-    if ! screen_ok "$screen"; then
-        screen=$PROBE_SCREEN
+    # A 16-bit program (winsession writes <id>.w16 once it has seen the program) gets WIN16_SCREEN instead of the
+    # recorded size, which grows to the unit's: redraw and idle cost scale with the window's area. <id>.size still wins.
+    # <id>.size holding "full" (FULL SCREEN on the Game settings page) is the unit's own size: no size is set, as in the
+    # install session, and neither <id>.w16 nor <id>.screen applies.
+    case $screen in
+    full) screen=full ;;
+    esac
+    if [ "$screen" != full ]; then
+        if ! screen_ok "$screen" && [ "$(wine_read "$APPS/$2.w16" 8 2>/dev/null)" = "16" ]; then
+            screen=$WIN16_SCREEN
+        fi
+        if ! screen_ok "$screen"; then
+            screen=$(wine_read "$APPS/$2.screen" 32 2>/dev/null) || screen=
+        fi
+        if ! screen_ok "$screen"; then
+            screen=$PROBE_SCREEN
+        fi
+    else
+        screen=
     fi
     ;;
 install)

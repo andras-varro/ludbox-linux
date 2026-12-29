@@ -142,6 +142,11 @@ session() {
     stop_wine
     : > "$LOG"
     x_wait >> "$LOG" 2>&1 || return 1
+    # A 16-bit program's first session (win.sh had no marker yet) is on the unit's or the probe size: switch it now,
+    # unless the X screen already has the size. fit_desktop below then sizes the Wine desktop to it.
+    if [ -n "${W16_SCREEN:-}" ] && [ "$(DISPLAY=:0 xdotool getdisplaygeometry 2>/dev/null | tr ' ' x)" != "$W16_SCREEN" ]; then
+        DISPLAY=:0 xrandr -s "$W16_SCREEN" >> "$LOG" 2>&1 || echo "winsession: $W16_SCREEN is not a display mode, the session keeps the current one" >> "$LOG"
+    fi
     fit_desktop
     DISPLAY=:0 centre_desktops </dev/null >/dev/null 2>&1 &
     drives
@@ -184,6 +189,40 @@ gl_year() {
 snapshot() {
     find "$DRIVE_C" -path "$DRIVE_C/windows" -prune -o \( -iname '*.exe' -o -iname '*.lnk' \) -print 2>/dev/null \
         | sort > "$1"
+}
+
+# is_win16 <file>: success for a 16-bit Windows program, an MZ file whose header at e_lfanew (the 4 bytes at offset 60)
+# starts "NE". A PE, an LE/LX (DOS extender) or a DOS program is not one; a missing file is not one.
+# shellcheck disable=SC2086  # the od output is split into words on purpose
+is_win16() {
+    [ -f "$1" ] || return 1
+    f=$1
+    b=$(od -An -v -tx1 -j0 -N2 "$f" 2>/dev/null)
+    set -- $b
+    [ "$*" = "4d 5a" ] || return 1
+    b=$(od -An -v -tu1 -j60 -N4 "$f" 2>/dev/null)
+    set -- $b
+    [ $# -eq 4 ] || return 1
+    off=$(( $1 + $2 * 256 + $3 * 65536 + $4 * 16777216 ))
+    b=$(od -An -v -tx1 -j"$off" -N2 "$f" 2>/dev/null)
+    set -- $b
+    [ "$*" = "4e 45" ]
+}
+
+# win16_record <id> <program>: <id>.w16 holds "16" while the tile's program is a 16-bit one (read by win.sh, which gives
+# such a tile WIN16_SCREEN when it has no <id>.size) and is absent otherwise. A shortcut tile whose program is not known
+# this session (<program> empty, the answer is cached) keeps its file. Only a tile with no <id>.size of its own is
+# switched here on its first session, before win.sh could know: the display mode changes once, before Wine starts.
+win16_record() {
+    [ -n "$2" ] || return 0
+    if is_win16 "$2"; then
+        echo 16 > "$APPS/$1.w16"
+        if [ ! -f "$APPS/$1.size" ]; then
+            W16_SCREEN=1024x768
+        fi
+    else
+        rm -f "$APPS/$1.w16"
+    fi
 }
 
 # screen_record <id>: the tile's screen for its next sessions, <id>.screen ("<width>x<height>", read by
@@ -445,6 +484,7 @@ play)
     fi
     version_apply "$2" "$prog"
     audio_apply "$2"
+    win16_record "$2" "$prog"
     gl_year "$(cat "$gl")"
     if [ "$kind" = lnk ]; then
         cd "$HOME" && session wine start /wait /unix "$path"

@@ -32,8 +32,9 @@ int main(void) {
 
     /* B */
     CHECK(!strcmp(ws_screen_label(0), "AUTO") && !strcmp(ws_screen_label(1), "640x480"));
-    CHECK(!strcmp(ws_screen_label(4), "1280x768") && !ws_screen_label(5) && !ws_screen_label(-1));
-    CHECK(!ws_screen_text(0, o, sizeof o) && !ws_screen_text(5, o, sizeof o));
+    CHECK(!strcmp(ws_screen_label(4), "1280x768") && !strcmp(ws_screen_label(5), "FULL SCREEN") && !ws_screen_label(6) && !ws_screen_label(-1));
+    CHECK(!ws_screen_text(0, o, sizeof o) && !ws_screen_text(6, o, sizeof o));
+    CHECK(ws_screen_text(5, o, sizeof o) && !strcmp(o, "full\n") && ws_screen_parse("full\n") == 5 && ws_screen_parse("full") == 5 && ws_screen_parse("fullx") == 0);
     CHECK(ws_screen_text(2, o, sizeof o) && !strcmp(o, "800x600\n"));
     CHECK(!ws_screen_text(2, o, 8));                       /* "800x600\n" + NUL needs 9 */
 
@@ -69,9 +70,11 @@ int main(void) {
     CHECK(ws_write_screen(dir, "g1", 2) && ws_read_screen(dir, "g1") == 2);
     ws_path(dir, "g1", "size", p, sizeof p);
     CHECK(slurp(p, o, sizeof o) && !strcmp(o, "800x600\n"));
+    CHECK(ws_write_screen(dir, "g1", 5) && ws_read_screen(dir, "g1") == 5 && slurp(p, o, sizeof o) && !strcmp(o, "full\n"));   /* FULL SCREEN */
+    CHECK(ws_write_screen(dir, "g1", 2) && ws_read_screen(dir, "g1") == 2);
     CHECK(ws_write_screen(dir, "g1", 0) && access(p, F_OK) != 0 && ws_read_screen(dir, "g1") == 0);
     CHECK(ws_write_screen(dir, "g1", 0));                                    /* Auto with no file is fine */
-    CHECK(!ws_write_screen(dir, "g1", 9) && !ws_write_screen(dir, "BAD", 1));
+    CHECK(!ws_write_screen(dir, "g1", 9) && !ws_write_screen(dir, "g1", 6) && !ws_write_screen(dir, "BAD", 1));
     /* the session records .screen (largest desktop seen); the page neither reads nor touches it */
     ws_path(dir, "g1", "screen", p, sizeof p);
     { FILE *sf = fopen(p, "w"); fputs("1000x600\n", sf); fclose(sf); }
