@@ -173,6 +173,58 @@ mkdir -p "$OUT" "$WORK"
 
 JOBS=$(nproc)
 
+# ── ppsspp dialog-text atlas fonts: free fonts (SIL OFL 1.1), pinned by commit and sha256, fetched once into $WORK.
+# PPSSPP's own ppge_atlas.zim is rasterised from proprietary fonts and is never shipped or copied.
+NOTO_CJK_COMMIT=f8d157532fbfaeda587e826d4cd5b21a49186f7c      # github.com/notofonts/noto-cjk
+NOTO_COMMIT=e0ddd89f2ace818daaa29029b6f19374b8ce4d77          # github.com/notofonts/notofonts.github.io
+NOTO_FONTS=(
+    "NotoSansCJK-Regular.ttc|https://raw.githubusercontent.com/notofonts/noto-cjk/$NOTO_CJK_COMMIT/Sans/OTC/NotoSansCJK-Regular.ttc|b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a"
+    "NotoSans-Regular.ttf|https://raw.githubusercontent.com/notofonts/notofonts.github.io/$NOTO_COMMIT/fonts/NotoSans/hinted/ttf/NotoSans-Regular.ttf|478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823"
+    "NotoSansHebrew-Regular.ttf|https://raw.githubusercontent.com/notofonts/notofonts.github.io/$NOTO_COMMIT/fonts/NotoSansHebrew/hinted/ttf/NotoSansHebrew-Regular.ttf|cdefaf8efd47045f6820928eba84db5bed7557539328952b5f828315485e02ee"
+    "NotoSansThai-Regular.ttf|https://raw.githubusercontent.com/notofonts/notofonts.github.io/$NOTO_COMMIT/fonts/NotoSansThai/hinted/ttf/NotoSansThai-Regular.ttf|61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44"
+    "OFL-NotoSansCJK.txt|https://raw.githubusercontent.com/notofonts/noto-cjk/$NOTO_CJK_COMMIT/Sans/LICENSE|6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+    "OFL-NotoSans.txt|https://raw.githubusercontent.com/notofonts/notofonts.github.io/$NOTO_COMMIT/fonts/LICENSE|f2095b08bed08b23a6fe26112fcd679a2bee3f002eef077eb05d215ed1051bd8"
+)
+
+# ppsspp_assets <ppsspp-tree> <out-dir>: the data files the core reads from <system>/PPSSPP/ (libretro.cpp: compat.ini,
+# flash0, ppge_atlas.zim; Config.cpp: langregion.ini; MIPSVFPUUtils.cpp: vfpu/). assets/lang is the desktop UI's and is not needed.
+ppsspp_assets() {
+    local src=$1 dst=$2 fd="$WORK/ppsspp-fonts" ent name url sum
+    rm -rf "$dst"; mkdir -p "$dst/licenses" "$dst/flash0/font" "$fd"
+    for ent in "${NOTO_FONTS[@]}"; do
+        IFS='|' read -r name url sum <<<"$ent"
+        [ -f "$fd/$name" ] && [ "$(sha256sum "$fd/$name" | cut -d' ' -f1)" = "$sum" ] && continue
+        curl -fsSL --retry 3 -o "$fd/$name" "$url" || die "ppsspp: cannot fetch $url"
+        [ "$(sha256sum "$fd/$name" | cut -d' ' -f1)" = "$sum" ] || die "ppsspp: sha256 mismatch for $name"
+    done
+    # make-atlas.sh reads the system font paths of the distro package; point it at the pinned files instead.
+    local scr="$WORK/ppsspp-atlas-script.txt"
+    sed -e "s#/usr/share/fonts/opentype/noto/#$fd/#; s#/usr/share/fonts/truetype/noto/#$fd/#" \
+        "$REPO/retro/ppsspp-atlas/ppge_atlasscript.txt" >"$scr"
+    ATLAS_SCRIPT="$scr" bash "$REPO/retro/ppsspp-atlas/make-atlas.sh" "$src" "$WORK/ppsspp-atlas-out" \
+        "$WORK/ppsspp-atlas-work" >"$WORK/ppsspp-atlas.log" 2>&1 || die "ppsspp: atlas build failed, see $WORK/ppsspp-atlas.log"
+    local w h
+    read -r w h < <(sed -n 's/.*Writing .ZIM \([0-9]*\)x\([0-9]*\).*/\1 \2/p' "$WORK/ppsspp-atlas-out/atlastool.log")
+    { [ "${w:-0}" -le 2048 ] && [ "${h:-9999}" -le 2048 ]; } || die "ppsspp: atlas is ${w}x${h}, over 2048x2048"
+    cp "$WORK/ppsspp-atlas-out/ppge_atlas.zim" "$WORK/ppsspp-atlas-out/ppge_atlas.meta" "$dst/"
+    for ent in compat.ini compatvr.ini langregion.ini knownfuncs.ini; do cp "$src/assets/$ent" "$dst/"; done
+    cp "$src"/assets/flash0/font/*.pgf "$dst/flash0/font/"
+    cp -r "$src/assets/vfpu" "$dst/vfpu"
+    cp "$src/LICENSE.TXT" "$dst/licenses/PPSSPP-LICENSE.TXT"
+    cp /usr/share/common-licenses/GPL-2 "$dst/licenses/GPL-2"
+    cp /usr/share/common-licenses/GPL-3 "$dst/licenses/GPL-3"
+    cp "$fd/OFL-NotoSansCJK.txt" "$fd/OFL-NotoSans.txt" "$dst/licenses/"
+    cat >"$dst/licenses/PGF-FONTS-NOTICE.txt" <<'NOTICE'
+flash0/font/*.pgf are PPSSPP's replacement fonts, converted from free fonts with JPCSP's ttf2pgf (PPSSPP git history,
+Core/Font and assets/flash0/font): Liberation Sans (SIL OFL 1.1), Sazanami Gothic and UnDotum (free licences),
+Ume Gothic / Ume Hy Gothic / Ume P Mincho (Ume Font License, redistribution permitted) and Source Han Sans (SIL OFL 1.1).
+The font names stored inside the files are labels PPSSPP chose so that games accept them; the glyphs are not Sony's.
+ppge_atlas.zim is generated here from Noto Sans, Noto Sans CJK JP, Noto Sans Hebrew and Noto Sans Thai (SIL OFL 1.1);
+the licence texts are OFL-NotoSans.txt and OFL-NotoSansCJK.txt.
+NOTICE
+    echo "ppsspp assets: $dst ($(du -sh "$dst" | cut -f1), atlas ${w}x${h})"
+}
+
 build_core() {
     local core=$1
     local url=${CORE_URL[$core]}
@@ -362,6 +414,8 @@ EOF
     local bytes
     bytes=$(stat -c %s "$dest")
     printf 'RESULT %-16s built  arm-safe PASS  %9s bytes  %s\n' "$core" "$bytes" "$dest"
+
+    [ "$core" != ppsspp ] || ppsspp_assets "$src" "$OUT/ppsspp-assets"
 
     if [ "$core" = vice ]; then
         echo "WARNING: $dest embeds Commodore ROMs. It is for on-device testing only; never ship it." >&2

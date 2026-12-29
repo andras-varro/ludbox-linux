@@ -28,6 +28,12 @@ static const struct retro_opt_row retro_opt_table[] = {
     { "dosbox_pure", "dosbox_pure_memory_size", "Memory (MB)",      "4|8|16|32|64",         true  },
     { "dosbox_pure", "dosbox_pure_machine",     "Graphics chip",    "svga|vga|ega|cga",     true  },
     { "dosbox_pure", "dosbox_pure_sblaster_type", "Sound card",     "sb16|sbpro1|sb2|sb1|gb|none", false },
+    /* keys and values are those of the pinned core's libretro_core_options.h (v1.20.4); the resolution is capped at 4x, which a Pi 4 cannot fill anyway */
+    { "ppsspp", "ppsspp_internal_resolution", "Resolution",      "480x272|960x544|1440x816|1920x1088", false },
+    { "ppsspp", "ppsspp_frameskip",           "Frame skipping",  "disabled|1|2|3|4|5|6|7|8", false },
+    { "ppsspp", "ppsspp_auto_frameskip",      "Auto frame skip", "disabled|enabled", false },
+    { "ppsspp", "ppsspp_cpu_core",            "CPU core",        "JIT|IR JIT|Interpreter", true },
+    { "ppsspp", "ppsspp_fast_memory",         "Fast memory",     "enabled|disabled", true },
 };
 #define RETRO_OPT_N ((int)(sizeof retro_opt_table / sizeof retro_opt_table[0]))
 

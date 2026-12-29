@@ -75,6 +75,7 @@ static const char *builtin_defaults[] = {
     "dosbox_pure_audiorate=44100",        /* our output rate; the core's 48000 default costs a resample */
     /* Cores that hold the CPU at its top clock while they run: <core>_retro_hold=cpu (read in main; a core .opt may add it to another) */
     "dosbox_pure_retro_hold=cpu", "pcsx_rearmed_retro_hold=cpu", "mupen64plus_next_retro_hold=cpu",
+    "ppsspp_retro_hold=cpu",   /* PPSSPP (PSP, Pi 4/400): holds the top clock like the other GPU cores */
     /* Flycast (Dreamcast, Pi 4/400): ~57 fps instead of 30-50 with constant underruns (measured on a Pi 400, Crazy Taxi) */
     "flycast_retro_hold=cpu", "reicast_enable_dsp=disabled", "reicast_threaded_rendering=enabled", "reicast_internal_resolution=640x480",
     "reicast_alpha_sorting=per-strip (fast, least accurate)", "reicast_auto_skip_frame=some",
@@ -305,6 +306,25 @@ static int exts_list_zip(const char *exts)
     return 0;
 }
 
+/* PPSSPP reads its data files from <system dir>/PPSSPP. The shared system dir is user-writable, so arca-update never
+ * writes there: the files ship in /opt/arca/retro/ppsspp and the link below points the core at them. An existing
+ * real directory (a user's own copy) is left alone; a failure is logged and the core starts anyway. */
+#define PPSSPP_DATA "/opt/arca/retro/ppsspp"
+static void ppsspp_link_assets(void)
+{
+    char p[300], cur[300];
+    snprintf(p, sizeof p, "%s/PPSSPP", sysdir);
+    ssize_t n = readlink(p, cur, sizeof cur - 1);
+    if (n >= 0) {
+        cur[n] = 0;
+        if (!strcmp(cur, PPSSPP_DATA)) return;
+        if (unlink(p) != 0) { fprintf(stderr, "retro: WARN: cannot replace the link %s: %s\n", p, strerror(errno)); return; }
+    } else if (errno != ENOENT) {
+        return;   /* a real file or directory of the user's: leave it */
+    }
+    if (symlink(PPSSPP_DATA, p) != 0) fprintf(stderr, "retro: WARN: cannot link %s to %s: %s\n", p, PPSSPP_DATA, strerror(errno));
+}
+
 int main(int argc, char **argv)
 {
     const char *vname = getenv("RETRO_VIDEO");
@@ -337,6 +357,7 @@ int main(int argc, char **argv)
     const char *b = strrchr(core, '/'); b = b ? b + 1 : core;
     snprintf(corename, sizeof corename, "%s", b);
     char *cut = strstr(corename, "_libretro"); if (!cut) cut = strstr(corename, ".so"); if (cut) *cut = 0;
+    if (!strcmp(corename, "ppsspp")) ppsspp_link_assets();
     load_overrides(content);
 
     void *h = dlopen(core, RTLD_NOW);

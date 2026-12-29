@@ -199,6 +199,21 @@ for s in $GPU_SYSTEMS; do
     install -m 0755 "${WORK_DIR}/cores/${core}" "${RD}/cores/${core}"
     install -m 0644 "$sys" "${RD}/systems/${s}"
 done
+# PPSSPP's data files: the core reads them from <system dir>/PPSSPP, which retro_main links to /opt/arca/retro/ppsspp
+# (the shared system/ is user-writable, so arca-update refuses it). build-cores.sh writes them next to the core.
+PA="${WORK_DIR}/cores/ppsspp-assets"
+case " $GPU_CORES " in
+*" ppsspp "*)
+    [ -d "$PA" ] || die "ppsspp is in GPU_CORES but build-cores.sh left no ${PA}"
+    for f in compat.ini langregion.ini; do
+        [ -f "${PA}/${f}" ] || die "${PA} has no ${f}: the PPSSPP assets are incomplete"
+    done
+    ls "${PA}"/flash0/font/*.pgf >/dev/null 2>&1 || die "${PA} has no flash0/font/*.pgf: the PPSSPP assets are incomplete"
+    install -d -m 0755 "${RD}/ppsspp"
+    (cd "$PA" && find . -mindepth 1 -type d ! -path './licenses' ! -path './licenses/*' -exec install -d -m 0755 "${RD}/ppsspp/{}" \;)
+    (cd "$PA" && find . -type f ! -path './licenses/*' -exec install -m 0644 {} "${RD}/ppsspp/{}" \;)
+    ;;
+esac
 # The licence texts: Mesa's and libdrm's are the files Buildroot's mesa3d.mk and libdrm.mk name (of libdrm's
 # data/meson.build only its comment header, the MIT text); the core's are those at the top of its tree.
 LD="${RT}/usr/share/doc/arca-licenses/gpu"
@@ -209,6 +224,15 @@ grep -q 'Permission is hereby granted' "${LD}/libdrm-license.txt" || die "libdrm
 install -m 0644 "${RETRO_WORK}/mupen64plus-next/LICENSE" "${LD}/mupen64plus-next-LICENSE.txt"
 install -m 0644 "${RETRO_WORK}/mupen64plus-next/GLideN64/LICENSE" "${LD}/GLideN64-LICENSE.txt"
 install -m 0644 "${RETRO_WORK}/flycast/LICENSE" "${LD}/flycast-LICENSE.txt"
+install -m 0644 "${RETRO_WORK}/ppsspp/LICENSE.TXT" "${LD}/ppsspp-LICENSE.txt"
+# the PPSSPP asset licences (GPL, the fonts' OFL and attribution texts) sit flat beside the others, ppsspp- prefixed
+if [ -d "${PA}/licenses" ]; then
+    for f in "${PA}"/licenses/*; do
+        [ -f "$f" ] || continue
+        b=$(basename "$f"); case "$b" in ppsspp-*) ;; *) b="ppsspp-${b}" ;; esac
+        install -m 0644 "$f" "${LD}/${b}"
+    done
+fi
 chmod 0644 "${LD}/libdrm-license.txt"
 # usr and opt as members, never ".": an entry for "./" would set the mode and time of p3's root.
 tar --owner=0 --group=0 --numeric-owner --sort=name -cf "${OUT_DIR}/gpu-rpi4.tar" -C "$RT" usr opt

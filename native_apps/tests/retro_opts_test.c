@@ -35,6 +35,16 @@ int main(void)
       const struct retro_opt_row *d2 = retro_opt_nth("dosbox_pure", 2);
       CHECK(d2 && !strcmp(d2->key, "dosbox_pure_memory_size") && d2->restart, "dosbox memory row restart");
       CHECK(!strcmp(retro_opt_cycle(d2, "16", 1, b, sizeof b), "32"), "memory 16 -> 32"); }
+    CHECK(retro_opt_count("ppsspp") == 5, "ppsspp rows %d", retro_opt_count("ppsspp"));
+    CHECK(!retro_opt_nth("ppsspp", 5), "ppsspp row 5 exists");
+    { const struct retro_opt_row *p0 = retro_opt_nth("ppsspp", 0), *p3 = retro_opt_nth("ppsspp", 3);
+      CHECK(p0 && !strcmp(p0->key, "ppsspp_internal_resolution"), "ppsspp row 0 key");
+      CHECK(!strcmp(retro_opt_cycle(p0, "960x544", 1, b, sizeof b), "1440x816"), "ppsspp 2x -> 3x");
+      CHECK(p3 && !strcmp(p3->key, "ppsspp_cpu_core") && p3->restart, "ppsspp cpu core row restart");
+      CHECK(!strcmp(retro_opt_cycle(p3, "JIT", 1, b, sizeof b), "IR JIT"), "JIT -> IR JIT (value with a space)");
+      CHECK(!strcmp(retro_opt_cycle(p3, "Interpreter", 1, b, sizeof b), "JIT"), "Interpreter wraps to JIT");
+      CHECK(!strcmp(retro_opt_cycle(retro_opt_nth("ppsspp", 1), "8", 1, b, sizeof b), "disabled"), "ppsspp frameskip 8 wraps"); }
+    rw("ppsspp_cpu_core=JIT\n", "ppsspp_cpu_core", "IR JIT", "ppsspp_cpu_core=IR JIT\n");
 
     CHECK(!strcmp(retro_opt_cycle(r, "disabled", 1, b, sizeof b), "1"), "disabled -> 1");
     CHECK(!strcmp(retro_opt_cycle(r, "6", 1, b, sizeof b), "disabled"), "6 wraps to disabled");

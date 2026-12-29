@@ -54,3 +54,4 @@ usr/local/bin/*	arca
 */dosbox_pure_libretro.so	retro-dosbox-pure
 */mupen64plus_next_libretro.so	retro-mupen64plus-next
 */flycast_libretro.so	retro-flycast
+*/ppsspp_libretro.so	retro-ppsspp

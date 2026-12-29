@@ -317,8 +317,13 @@ gpuroot() {
     echo x > "$GR/opt/arca/retro/cores/x_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/x_libretro.so"
     printf 'core=x_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/x.sys"; chmod 0644 "$GR/opt/arca/retro/systems/x.sys"
     # the cores and systems the shipped build-gpu.sh names (arca_payload_check requires them)
-    for p in mupen64plus_next flycast; do echo x > "$GR/opt/arca/retro/cores/${p}_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/${p}_libretro.so"; done
+    for p in mupen64plus_next flycast ppsspp; do echo x > "$GR/opt/arca/retro/cores/${p}_libretro.so"; chmod 0755 "$GR/opt/arca/retro/cores/${p}_libretro.so"; done
     printf 'core=mupen64plus_next_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/n64.sys"; printf 'core=flycast_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/dreamcast.sys"
+    printf 'core=ppsspp_libretro.so\nrequires=gles3\n' > "$GR/opt/arca/retro/systems/psp.sys"
+    # PPSSPP's data files (the core reads them through the <system dir>/PPSSPP link retro_main makes), and its licence texts
+    mkdir -p "$GR/opt/arca/retro/ppsspp/flash0/font" "$GR/opt/arca/retro/ppsspp/vfpu"
+    for p in compat.ini langregion.ini flash0/font/f.pgf vfpu/v.dat; do echo x > "$GR/opt/arca/retro/ppsspp/$p"; done
+    echo x > "$GR/usr/share/doc/arca-licenses/gpu/ppsspp-LICENSE.txt"
 }
 gputar() { (cd "$GR" && tar -cf "$1" --sort=name -- *); }
 GPUF="$TMP/gpu.tar"; gpuroot; gputar "$GPUF"
@@ -489,6 +494,10 @@ gpuroot; mkdir -p "$GR/etc"; echo x > "$GR/etc/passwd"; gputar "$TMP/g2.tar"; pi
 refuses_with 1 "outside the gpu payload's directories: etc/" "a payload member outside its directories is refused"
 gpuroot; mkdir -p "$GR/usr/lib/dri/sub"; echo x > "$GR/usr/lib/dri/sub/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "outside the gpu payload's directories: usr/lib/dri/sub/" "a payload member two levels down is refused"
+gpuroot; mkdir -p "$GR/opt/arca/retro/ppsspp/other"; echo x > "$GR/opt/arca/retro/ppsspp/other/x"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "outside the gpu payload's directories: opt/arca/retro/ppsspp/other/" "a PPSSPP directory the payload does not name is refused"
+gpuroot; rm "$GR/opt/arca/retro/ppsspp/compat.ini"; gputar "$TMP/g2.tar"; pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
+refuses_with 1 "has no opt/arca/retro/ppsspp/compat.ini" "a payload without PPSSPP's compat.ini is refused"
 gpuroot; (cd "$GR" && tar -cf "$TMP/g2.tar" --sort=name --transform 's|^usr/lib/libdrm\.so\.2\.124\.0$|usr/lib/../../etc/x|' -- *)
 pi --kernel-out "$KO" --firmware "$FWF" --gpu "$TMP/g2.tar" a.tar "$NEVER"
 refuses_with 1 "has a member with a . or .. component" "a payload member with .. is refused"
@@ -528,7 +537,7 @@ if [ ! -s "$GI" ]; then
 else
     gpuroot; gputar "$TMP/g4.tar"; rootfix; gi "$TMP/g4.tar" "$RR"
     t "C4a the payload installs (rc $GRC: $(cat "$TMP/err"))" test "$GRC" -eq 0
-    t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 16
+    t "C4b it counts the files and links it copied (printed '$GN')" test "$GN" = 23
     t "C4c the V3D driver is there" test -f "$RR/usr/lib/dri/v3d_dri.so"
     t "C4d a library link stays a link to its sibling" test "$(readlink "$RR/usr/lib/libEGL.so.1")" = libEGL.so.1.0.0
     t "C4e the core keeps mode 0755 and the system file 0644" test "$(stat -c %a "$RR/opt/arca/retro/cores/x_libretro.so"):$(stat -c %a "$RR/opt/arca/retro/systems/x.sys")" = 755:644

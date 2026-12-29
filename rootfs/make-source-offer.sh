@@ -396,6 +396,7 @@ retro_licence() {
         a5200) echo "GPL-2.0-or-later;Altirra-OS-permissive (built-in 5200 OS ROM)" ;;
         gpsp) echo "GPL-2.0-or-later;GPL-2.0 (built-in open GBA BIOS)" ;;
         mupen64plus-next|flycast) echo "GPL-2.0" ;;
+        ppsspp) echo "GPL-2.0-or-later;GPL-3.0-or-later (built .so, libkirk);LGPL-2.1-or-later (FFmpeg submodule)" ;;
         *) die "retro core $1 has no licence recorded in make-source-offer.sh" ;;
     esac
 }
@@ -419,6 +420,7 @@ while IFS=$'\t' read -r rid rso rcommit rurl; do
         [ "$(git -C "$rsrc" rev-parse HEAD)" = "$rcommit" ] || die "$rid: HEAD is not $rcommit"
         # The offer ships the tree the build compiled, so submodules are initialised exactly where
         # retro/build-cores.sh initialises them: picodrive (Cyclone, libchdr, emu2413, dr_libs, libpicofe), flycast (the ones its libretro build compiles; the list is the same).
+        # ppsspp: the ones its libretro build compiles, FFmpeg (built from the submodule) included.
         # No other core's build fetches any, and mupen64plus-next carries a gitlink with no .gitmodules
         # entry, so a blanket 'submodule update' fails there.
         if [ "$rid" = flycast ]; then
@@ -426,6 +428,11 @@ while IFS=$'\t' read -r rid rso rcommit rurl; do
                 core/deps/VulkanMemoryAllocator core/deps/asio core/deps/glslang core/deps/libchdr core/deps/libjuice \
                 core/deps/luabridge core/deps/rcheevos core/deps/websocketpp core/deps/xbyak || die "$rid: submodule update failed"
             git -C "$rsrc" submodule update --init --recursive -q -- core/deps/tinygettext || die "$rid: submodule update failed"
+        fi
+        if [ "$rid" = ppsspp ]; then
+            git -C "$rsrc" submodule update --init --recursive -q -- ffmpeg libretro/libretro-common ext/armips ext/glslang \
+                ext/SPIRV-Cross ext/rapidjson ext/miniupnp ext/zstd ext/cpu_features ext/rcheevos ext/naett ext/libchdr \
+                ext/lua ext/freetype ext/nanosvg ext/aemu_postoffice ext/OpenXR-SDK assets/debugger || die "$rid: submodule update failed"
         fi
         if [ "$rid" = picodrive ]; then
             git -C "$rsrc" submodule update --init --recursive -q || die "$rid: submodule update failed"
