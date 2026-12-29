@@ -24,7 +24,10 @@
 # plus -dirty when windows_apps/ had uncommitted changes; build-env/winlab-fresh.sh refuses a release whose windows_apps/ differs from it),
 # packages.list (name, version,
 # source package, source version of each installed package).
-# Usage: build-component.sh --out DIR [--sources DIR]
+# --lav-src DIR is for a network that cannot reach the upstream host of the FFmpeg and libbluray sources: where DIR
+# holds <name>.bundle (a git bundle) for LAVFilters, FFmpeg-LAV or libbluray-LAV, that source is cloned from the
+# bundle (mounted read-only) instead of its URL. The pinned commit must be in the bundle, and the archive is made from it.
+# Usage: build-component.sh --out DIR [--sources DIR] [--lav-src DIR]
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -344,9 +347,22 @@ CROSS
              "libbluray-LAV $LAV_BLURAY_URL $LAV_BLURAY_COMMIT"; do
         # shellcheck disable=SC2086  # three words
         set -- $s
-        git clone -q "$2" "/build/lav-$1"
-        git -C "/build/lav-$1" archive --format=tar --prefix="$1-$3/" "$3" | gzip -9 > "/x86/lav-$1-$3.tar.gz"
+        lav_fetch "$1" "$2" "$3"
     done
+}
+
+# One LAV source at its pinned commit: cloned from /lavsrc/<name>.bundle when --lav-src gave one, else from the URL.
+# The commit is the integrity check, so a bundle that lacks it is refused by name.
+lav_fetch() {
+    local name=$1 from=$2 commit=$3
+    if [ -f "/lavsrc/$name.bundle" ]; then from=/lavsrc/$name.bundle; fi
+    echo "build-component.sh: LAV source $name from $from"
+    git clone -q "$from" "/build/lav-$name"
+    git -C "/build/lav-$name" cat-file -e "$commit^{commit}" || {
+        echo "build-component.sh: $from lacks the pinned commit $commit of $name" >&2
+        exit 1
+    }
+    git -C "/build/lav-$name" archive --format=tar --prefix="$name-$commit/" "$commit" | gzip -9 > "/x86/lav-$name-$commit.tar.gz"
 }
 
 # ---------------------------------------------------------------------------------------------------------
@@ -636,10 +652,12 @@ esac
 
 OUT=
 SOURCES=
+LAV_BUNDLES=
 while [ $# -gt 0 ]; do
     case $1 in
         --out) OUT=${2:?--out needs a directory}; shift 2 ;;
         --sources) SOURCES=${2:?--sources needs a directory}; shift 2 ;;
+        --lav-src) LAV_BUNDLES=${2:?--lav-src needs a directory}; shift 2 ;;
         -h|--help)
             sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
             exit 0 ;;
@@ -647,7 +665,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 if [ -z "$OUT" ]; then
-    echo "usage: build-component.sh --out DIR [--sources DIR]" >&2
+    echo "usage: build-component.sh --out DIR [--sources DIR] [--lav-src DIR]" >&2
     exit 2
 fi
 command -v docker >/dev/null || { echo "build-component.sh: docker is missing" >&2; exit 1; }
@@ -664,6 +682,11 @@ X86=$OUT/.x86
 rm -rf "${X86:?}"
 mkdir -p "$X86"
 MOUNT_SRC=()
+MOUNT_LAV=()
+if [ -n "$LAV_BUNDLES" ]; then
+    [ -d "$LAV_BUNDLES" ] || { echo "build-component.sh: --lav-src $LAV_BUNDLES is not a directory" >&2; exit 2; }
+    MOUNT_LAV=(-v "$(hostpath "$LAV_BUNDLES"):/lavsrc:ro")
+fi
 if [ -n "$SOURCES" ]; then
     mkdir -p "$SOURCES"
     MOUNT_SRC=(-v "$(hostpath "$SOURCES"):/sources")
@@ -679,7 +702,7 @@ echo "build-component.sh: stage 1c (amd64: Mesa d3dadapter9 for armhf)"
 docker run --rm --platform linux/amd64 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
     debian:bookworm bash /src/build-component.sh --inside-mesa
 echo "build-component.sh: stage 1d (i386: Nine bridge)"
-docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \
+docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" "${MOUNT_LAV[@]}" \
     debian:bookworm linux32 bash /src/build-component.sh --inside-nine
 echo "build-component.sh: stage 1e (i386: win32u)"
 docker run --rm --platform linux/386 -v "$(hostpath "$HERE"):/src:ro" -v "$(hostpath "$X86"):/x86" \

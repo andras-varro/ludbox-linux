@@ -223,6 +223,18 @@ check "H install opens /root of the unpacked tree after the tar is extracted" h_
 # shellcheck disable=SC2016  # literal shell text searched for
 check "H the component build opens /root before it packs the tar" h_after "$BC" 'chmod 755 "$RT/root"' 'cf /out/winlab-rpi4.tar'
 check "H run.sh copies otvdm without preserving ownership" test -z "$(grep -E 'cp -a .*otvdm-tree' "$RS")" -a -n "$(grep -E 'cp -R .*otvdm-tree' "$RS")"
+# ---- K  --lav-src: a source is cloned from <name>.bundle when there is one; the pinned commit is still required
+check "K --help lists --lav-src" test -n "$(bash "$BC" --help | grep -F -- '--lav-src DIR')"
+check "K a --lav-src that is not a directory is refused, by name" test -n "$(bash "$BC" --out "$TMP/k-out" --lav-src "$TMP/k-absent" 2>&1 | grep -F "is not a directory")"
+KD="$TMP/lavsrc"; rm -rf "$KD"; mkdir -p "$KD/up" "$KD/bun" "$KD/build" "$KD/x86"
+git -C "$KD/up" init -q . && echo a > "$KD/up/f" && git -C "$KD/up" add f && git -C "$KD/up" -c user.name=t -c user.email=t@t commit -q -m one
+KC=$(git -C "$KD/up" rev-parse HEAD); git -C "$KD/up" bundle create -q "$KD/bun/Fake.bundle" HEAD
+# the function is cut out of the script with its container paths pointed at the fixture
+awk '/^lav_fetch\(\) \{/{p=1} p{print} p&&/^}/{exit}' "$BC" | sed -e "s|/lavsrc|$KD/bun|g" -e "s|/build|$KD/build|g" -e "s|/x86|$KD/x86|g" > "$KD/fn.sh"
+check "K the clone-and-archive function was cut out of the script" test -s "$KD/fn.sh"
+check "K a bundle is cloned and the pinned commit archived" bash -c ". \"$KD/fn.sh\"; lav_fetch Fake /nonexistent-url $KC" > "$KD/ok.out" 2>&1
+check "K the build records the source it took" test -n "$(grep -F "Fake from $KD/bun/Fake.bundle" "$KD/ok.out")" -a -s "$KD/x86/lav-Fake-$KC.tar.gz"
+check "K a bundle without the pinned commit is refused, naming the bundle and the commit" test "$(bash -c ". \"$KD/fn.sh\"; rm -rf \"$KD/build/lav-Fake\"; lav_fetch Fake /nonexistent-url 0123456789012345678901234567890123456789" 2>&1 | grep -c "Fake.bundle lacks the pinned commit 0123456789012345678901234567890123456789")" -eq 1
 # shellcheck disable=SC2016  # literal shell text searched for
 control "H control: the order check fails when the chmod comes first" h_after "$WL" 'chmod 755 "$R/root"' 'tar -x -C "$NEW/root" -f "$TAR"'
 # ---- I  Xorg runs as root on the root side of run.sh; every X client runs as the wine account (text checks)
