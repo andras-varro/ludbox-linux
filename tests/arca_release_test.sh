@@ -284,9 +284,9 @@ STUBOFFER
 PLR="$TMP/plroot"
 plroot() {
     local p
-    rm -rf "$PLR"; mkdir -p "$PLR/usr/lib/dri" "$PLR/usr/share/drirc.d" "$PLR/usr/share/doc/arca-licenses/gpu" "$PLR/opt/arca/retro/cores" "$PLR/opt/arca/retro/systems"
+    rm -rf "$PLR"; mkdir -p "$PLR/usr/lib/dri" "$PLR/usr/share/drirc.d" "$PLR/usr/share/doc/arca-licenses/gpu" "$PLR/opt/arca/retro/cores" "$PLR/opt/arca/retro/systems" "$PLR/opt/arca/retro/ppsspp"
     for p in usr/lib/dri/v3d_dri.so usr/lib/libEGL.so.1.0.0 usr/lib/libGLESv2.so.2.0.0 usr/lib/libdrm.so.2.124.0 usr/share/drirc.d/00-mesa-defaults.conf \
-             usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt; do echo x > "$PLR/$p"; done
+             usr/share/doc/arca-licenses/gpu/mesa-license.rst usr/share/doc/arca-licenses/gpu/libdrm-license.txt opt/arca/retro/ppsspp/compat.ini; do echo x > "$PLR/$p"; done
     ln -s libEGL.so.1.0.0 "$PLR/usr/lib/libEGL.so.1"; ln -s libGLESv2.so.2.0.0 "$PLR/usr/lib/libGLESv2.so.2"; ln -s libdrm.so.2.124.0 "$PLR/usr/lib/libdrm.so.2"
     echo x > "$PLR/opt/arca/retro/cores/x_libretro.so"; chmod 0755 "$PLR/opt/arca/retro/cores/x_libretro.so"
     printf 'core=x_libretro.so\nrequires=gles3\n' > "$PLR/opt/arca/retro/systems/x.sys"
