@@ -80,6 +80,9 @@ WINE_PATCHES=(
     # shell32's Paste in Explorer (DoPaste) builds the absolute source pidls from the clipboard's "Shell IDList Array"
     # without the array's folder pidl, so it bound the source folder to a bare file item, failed, and copied nothing.
     "$SRC/wine-shell32-paste-cida.patch"
+    # shell32's drag-and-drop into a folder: ISFDropTarget_Drop was a FIXME stub, and a folder item handed out its
+    # parent's drop target. The drop now copies (Shift moves) and binds the target folder's own IDropTarget.
+    "$SRC/wine-shell32-dnd.patch"
 )
 # otvdm (a fork of winevdm with its own 16-bit CPU emulator, GPL-2.0): runs the 16-bit (NE) Windows programs
 # that Wine cannot, because box86 has no LDT. Built with MinGW; winevdm-shim.c is the stand-in for

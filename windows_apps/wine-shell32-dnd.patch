@@ -1,0 +1,264 @@
+--- a/dlls/shell32/shfldr_fs.c
++++ b/dlls/shell32/shfldr_fs.c
+@@ -718,8 +718,18 @@
+             ILFree(pidl);
+             hr = S_OK;
+         } else if (IsEqualIID (riid, &IID_IDropTarget) && (cidl >= 1)) {
+-            hr = IShellFolder2_QueryInterface (iface, &IID_IDropTarget,
+-             (LPVOID *) & pObj);
++            IShellFolder *item_folder = NULL;
++
++            /* A folder item takes the drop itself; any other item hands it to this folder. */
++            if (cidl == 1 && _ILIsFolder(apidl[0]) && SUCCEEDED(IShellFolder2_BindToObject(iface, apidl[0], NULL, &IID_IShellFolder,
++                                                                  (LPVOID *)&item_folder)))
++            {
++                hr = IShellFolder_QueryInterface(item_folder, &IID_IDropTarget, (LPVOID *)&pObj);
++                IShellFolder_Release(item_folder);
++            }
++            else
++                hr = IShellFolder2_QueryInterface (iface, &IID_IDropTarget,
++                 (LPVOID *) & pObj);
+         } else if ((IsEqualIID(riid,&IID_IShellLinkW) ||
+          IsEqualIID(riid,&IID_IShellLinkA)) && (cidl == 1)) {
+             pidl = ILCombine (This->pidlRoot, apidl[0]);
+@@ -1706,6 +1716,17 @@
+ #define HIDA_GetPIDLFolder(pida) (LPCITEMIDLIST)(((LPBYTE)pida)+(pida)->aoffset[0])
+ #define HIDA_GetPIDLItem(pida, i) (LPCITEMIDLIST)(((LPBYTE)pida)+(pida)->aoffset[i+1])
+ 
++/* The effect a drag with these keys asks for. Unlike KeyStateToDropEffect, a plain drag copies:
++ * Shift moves, Ctrl+Shift links. */
++static DWORD fs_key_drop_effect(DWORD key_state)
++{
++    if ((key_state & (MK_CONTROL|MK_SHIFT)) == (MK_CONTROL|MK_SHIFT))
++        return DROPEFFECT_LINK;
++    if (key_state & MK_SHIFT)
++        return DROPEFFECT_MOVE;
++    return DROPEFFECT_COPY;
++}
++
+ static HRESULT WINAPI
+ ISFDropTarget_DragEnter (IDropTarget * iface, IDataObject * pDataObject,
+                          DWORD dwKeyState, POINTL pt, DWORD * pdwEffect)
+@@ -1713,6 +1734,7 @@
+     IGenericSFImpl *This = impl_from_IDropTarget(iface);
+     FORMATETC format;
+     STGMEDIUM medium;
++    LPCITEMIDLIST last;
+ 
+     TRACE("(%p)->(%p 0x%08lx {.x=%ld, .y=%ld} %p)\n", This, pDataObject, dwKeyState, pt.x, pt.y, pdwEffect);
+ 
+@@ -1720,25 +1742,26 @@
+         return E_INVALIDARG;
+ 
+     /* Compute a mask of supported drop-effects for this shellfolder object and the given data
+-     * object. Dropping is only supported on folders, which represent filesystem locations. One
+-     * can't drop on file objects. And the 'move' drop effect is only supported, if the source
+-     * folder is not identical to the target folder. */
++     * object. Dropping is only supported on folders and drives, which represent filesystem
++     * locations; one can't drop on file objects. Dropping items on the folder they come from
++     * does nothing. */
+     This->drop_effects_mask = DROPEFFECT_NONE;
+     InitFormatEtc(format, cfShellIDList, TYMED_HGLOBAL);
+-    if (_ILIsFolder(ILFindLastID(This->pidlRoot)) && /* Only drop to folders, not to files */
++    last = ILFindLastID(This->pidlRoot);
++    if (This->sPathTarget && (_ILIsFolder(last) || _ILIsDrive(last)) &&
+         SUCCEEDED(IDataObject_GetData(pDataObject, &format, &medium))) /* Only ShellIDList format */
+     {
+         LPIDA pidaShellIDList = GlobalLock(medium.hGlobal);
+-        This->drop_effects_mask |= DROPEFFECT_COPY|DROPEFFECT_LINK;
+ 
+-        if (pidaShellIDList) { /* Files can only be moved between two different folders */
++        if (pidaShellIDList) {
+             if (!ILIsEqual(HIDA_GetPIDLFolder(pidaShellIDList), This->pidlRoot))
+-                This->drop_effects_mask |= DROPEFFECT_MOVE;
++                This->drop_effects_mask = DROPEFFECT_COPY|DROPEFFECT_MOVE|DROPEFFECT_LINK;
+             GlobalUnlock(medium.hGlobal);
+         }
++        ReleaseStgMedium(&medium);
+     }
+ 
+-    *pdwEffect = KeyStateToDropEffect(dwKeyState) & This->drop_effects_mask;
++    *pdwEffect &= fs_key_drop_effect(dwKeyState) & This->drop_effects_mask;
+ 
+     return S_OK;
+ }
+@@ -1754,7 +1777,7 @@
+     if (!pdwEffect)
+         return E_INVALIDARG;
+ 
+-    *pdwEffect = KeyStateToDropEffect(dwKeyState) & This->drop_effects_mask;
++    *pdwEffect &= fs_key_drop_effect(dwKeyState) & This->drop_effects_mask;
+ 
+     return S_OK;
+ }
+@@ -1769,77 +1792,134 @@
+     return S_OK;
+ }
+ 
++/* Appends a path and its terminating null to a double-null-terminated list; FALSE if it does not fit. */
++static BOOL fs_append_path(WCHAR **list, SIZE_T *used, SIZE_T *size, const WCHAR *path)
++{
++    SIZE_T len = lstrlenW(path) + 1;
++
++    if (*used + len + 1 > *size) {
++        SIZE_T new_size = max(*size * 2, *used + len + 1 + MAX_PATH);
++        WCHAR *grown = realloc(*list, new_size * sizeof(WCHAR));
++
++        if (!grown)
++            return FALSE;
++        *list = grown;
++        *size = new_size;
++    }
++    memcpy(*list + *used, path, len * sizeof(WCHAR));
++    *used += len;
++    (*list)[*used] = 0;
++    return TRUE;
++}
++
+ static HRESULT WINAPI
+ ISFDropTarget_Drop (IDropTarget * iface, IDataObject * pDataObject,
+                     DWORD dwKeyState, POINTL pt, DWORD * pdwEffect)
+ {
+     IGenericSFImpl *This = impl_from_IDropTarget(iface);
++    IShellFolder *psfSourceFolder, *psfDesktopFolder;
+     FORMATETC format;
+     STGMEDIUM medium;
++    LPIDA pidaShellIDList;
++    WCHAR *from = NULL, wszTo[MAX_PATH + 1];
++    SIZE_T used = 0, size = 0;
++    SHFILEOPSTRUCTW op;
++    DWORD effect;
+     HRESULT hr;
++    UINT i;
+ 
+-    TRACE("(%p)->(%p %ld {.x=%ld, .y=%ld} %p) semi-stub\n",
++    TRACE("(%p)->(%p %ld {.x=%ld, .y=%ld} %p)\n",
+         This, pDataObject, dwKeyState, pt.x, pt.y, pdwEffect);
+ 
++    if (!pdwEffect || !pDataObject)
++        return E_INVALIDARG;
++
++    /* On entry *pdwEffect holds every effect the source allows, not the chosen one: choose by the keys. */
++    effect = *pdwEffect & fs_key_drop_effect(dwKeyState) & This->drop_effects_mask;
++    *pdwEffect = DROPEFFECT_NONE;
++    if (effect == DROPEFFECT_LINK) {
++        FIXME("Link to %s not implemented\n", debugstr_w(This->sPathTarget));
++        return S_OK;
++    }
++    if (effect != DROPEFFECT_COPY && effect != DROPEFFECT_MOVE)
++        return S_OK;
++
+     InitFormatEtc(format, cfShellIDList, TYMED_HGLOBAL);
+     hr = IDataObject_GetData(pDataObject, &format, &medium);
+     if (FAILED(hr))
+         return hr;
++    if (medium.tymed != TYMED_HGLOBAL) {
++        ReleaseStgMedium(&medium);
++        return E_NOTIMPL;
++    }
+ 
+-    if (medium.tymed == TYMED_HGLOBAL) {
+-        IShellFolder *psfSourceFolder, *psfDesktopFolder;
+-        LPIDA pidaShellIDList = GlobalLock(medium.hGlobal);
+-        STRRET strret;
+-        UINT i;
+-
+-        if (!pidaShellIDList)
+-            return HRESULT_FROM_WIN32(GetLastError());
+-
+-        hr = SHGetDesktopFolder(&psfDesktopFolder);
+-        if (FAILED(hr)) {
+-            GlobalUnlock(medium.hGlobal);
+-            return hr;
+-        }
++    pidaShellIDList = GlobalLock(medium.hGlobal);
++    if (!pidaShellIDList) {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++        ReleaseStgMedium(&medium);
++        return hr;
++    }
+ 
++    hr = SHGetDesktopFolder(&psfDesktopFolder);
++    if (SUCCEEDED(hr)) {
+         hr = IShellFolder_BindToObject(psfDesktopFolder, HIDA_GetPIDLFolder(pidaShellIDList), NULL,
+                                        &IID_IShellFolder, (LPVOID*)&psfSourceFolder);
+         IShellFolder_Release(psfDesktopFolder);
+-        if (FAILED(hr)) {
+-            GlobalUnlock(medium.hGlobal);
+-            return hr;
+-        }
++    }
++
++    if (SUCCEEDED(hr)) {
++        SIZE_T target_len = lstrlenW(This->sPathTarget);
+ 
+         for (i = 0; i < pidaShellIDList->cidl; i++) {
+             WCHAR wszSourcePath[MAX_PATH];
++            SIZE_T source_len;
++            STRRET strret;
+ 
+             hr = IShellFolder_GetDisplayNameOf(psfSourceFolder, HIDA_GetPIDLItem(pidaShellIDList, i),
+                                                SHGDN_FORPARSING, &strret);
++            if (SUCCEEDED(hr))
++                hr = StrRetToBufW(&strret, NULL, wszSourcePath, MAX_PATH);
+             if (FAILED(hr))
+                 break;
+ 
+-            hr = StrRetToBufW(&strret, NULL, wszSourcePath, MAX_PATH);
+-            if (FAILED(hr))
+-                break;
++            /* A folder cannot go into itself or one of its own subfolders. */
++            source_len = lstrlenW(wszSourcePath);
++            if (source_len <= target_len && !wcsnicmp(wszSourcePath, This->sPathTarget, source_len) &&
++                (source_len == target_len || This->sPathTarget[source_len] == '\\')) {
++                WARN("not dropping %s into itself\n", debugstr_w(wszSourcePath));
++                continue;
++            }
+ 
+-            switch (*pdwEffect) {
+-                case DROPEFFECT_MOVE:
+-                    FIXME("Move %s to %s!\n", debugstr_w(wszSourcePath), debugstr_w(This->sPathTarget));
+-                    break;
+-                case DROPEFFECT_COPY:
+-                    FIXME("Copy %s to %s!\n", debugstr_w(wszSourcePath), debugstr_w(This->sPathTarget));
+-                    break;
+-                case DROPEFFECT_LINK:
+-                    FIXME("Link %s from %s!\n", debugstr_w(wszSourcePath), debugstr_w(This->sPathTarget));
+-                    break;
++            if (!fs_append_path(&from, &used, &size, wszSourcePath)) {
++                hr = E_OUTOFMEMORY;
++                break;
+             }
+         }
+-
+         IShellFolder_Release(psfSourceFolder);
+-        GlobalUnlock(medium.hGlobal);
+-        return hr;
+     }
+ 
+-    return E_NOTIMPL;
++    GlobalUnlock(medium.hGlobal);
++    ReleaseStgMedium(&medium);
++
++    if (SUCCEEDED(hr) && from) {
++        /* The file operation does the copy or move, with its own collision prompts, as Explorer does. */
++        memset(wszTo, 0, sizeof(wszTo));
++        lstrcpynW(wszTo, This->sPathTarget, MAX_PATH);
++        memset(&op, 0, sizeof(op));
++        op.hwnd = GetActiveWindow();
++        op.wFunc = (effect == DROPEFFECT_MOVE) ? FO_MOVE : FO_COPY;
++        op.pFrom = from;
++        op.pTo = wszTo;
++        op.fFlags = FOF_ALLOWUNDO;
++        TRACE("%s %s to %s\n", (effect == DROPEFFECT_MOVE) ? "move" : "copy", debugstr_w(from), debugstr_w(wszTo));
++        if (SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted)
++            *pdwEffect = effect;
++        else
++            WARN("file operation into %s failed or was cancelled\n", debugstr_w(wszTo));
++    }
++
++    free(from);
++    return hr;
+ }
+ 
+ static const IDropTargetVtbl dtvt = {
