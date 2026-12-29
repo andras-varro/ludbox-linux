@@ -214,7 +214,7 @@ printf '#!/bin/sh\necho "$3" >> "%s/su.log"\nshift 4\nc=$1; shift\nexec sh -c "$
 # shellcheck disable=SC1091  # user.sh is written by the fixture at run time
 check "G mk_data_dir makes the folder through su as the default user" test -d "$GD/arcahome/data/windows" -a "$(sed -n 1p "$GD/su.log")" = "$(cd "$GD" && . ./user.sh; echo "$ARCA_USER")"
 # ---- H  the wine account must reach /root/wine and must not preserve owners it cannot set (text checks on the sources)
-BC="$REPO_DIR/windows_apps/build-component.sh"; RS="$REPO_DIR/windows_apps/run.sh"
+BC="$REPO_DIR/windows_apps/build-component.sh"; RS="${ARCA_RUN_SRC:-$REPO_DIR/windows_apps/run.sh}"
 h_after() { # <file> <first-pattern> <second-pattern>: the second matches on a later line than the first
     awk -v a="$2" -v b="$3" 'index($0,a){fa=NR} index($0,b)&&fa{ok=1} END{exit !ok}' "$1"
 }
@@ -420,8 +420,18 @@ check "L cd_mount: a FIFO is refused before root opens it" l_fifo
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
 check "L cd_mount: losetup runs under timeout when the unit has one" test -n "$(grep -F 'cm_t="timeout' "$RS")" -a -n "$(grep -F '$cm_t losetup -r "$cm_free"' "$RS")"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables
-sed 's|backing_file" 2>/dev/null)" != "\$cm_want"|backing_file" 2>/dev/null)" = "$cm_want"|' "$LB/lib.sh" > "$LB/decoy.sh"
+sed -e 's| != "\$cm_want"| = "$cm_want"|' -e 's| != "\$cm_wantl"| = "$cm_wantl"|' "$LB/lib.sh" > "$LB/decoy.sh"
 control "L control: the detach assertion fails against a cd_mount that does not compare the backing file" l_swap "$LB/decoy.sh"
+# cd_mount: vfat/exfat report the CACHED case of a path, so the same file in another letter case is mounted; a different path is not
+LU="$TMP/lcase"; rm -rf "$LU"; mkdir -p "$LU/sys/loop7/loop"
+LU_up=$(readlink -f "$JR/img/a.iso" | tr '[:lower:]' '[:upper:]'); printf '%s' "$LU_up" > "$LU/sys/loop7/loop/backing_file"
+sed "s|^LOOP_SYS=.*|LOOP_SYS=$LU/sys|" "$JD/lib.sh" > "$LU/lib.sh"
+l_case() { rm -f "$JD/log"; [ "$LU_up" != "$(readlink -f "$JR/img/a.iso")" ] && jrun "$1" cd_mount i /img/a.iso > /dev/null 2>&1 && grep -q '^mount ' "$JD/log" && ! grep -q 'losetup -d' "$JD/log"; }
+check "L cd_mount: a backing file reported in another letter case (the vfat/exfat cached name) is mounted" l_case "$LU/lib.sh"
+LD="$TMP/ldiff"; rm -rf "$LD"; mkdir -p "$LD/sys/loop7/loop"; printf '%s' "$(readlink -f "$JR/img/secret.iso")" > "$LD/sys/loop7/loop/backing_file"
+sed "s|^LOOP_SYS=.*|LOOP_SYS=$LD/sys|" "$JD/lib.sh" > "$LD/lib.sh"
+l_other() { rm -f "$JD/log"; ! jrun "$1" cd_mount i /img/a.iso > /dev/null 2>&1 && grep -q 'losetup -d /dev/loop7' "$JD/log" && ! grep -q '^mount ' "$JD/log"; }
+check "L cd_mount: a backing file at a different path is detached and refused" l_other "$LD/lib.sh"
 # the EXIT trap ejects the discs; the watcher ends with its parent
 check "L run.sh ejects the discs and kills the wine account's processes on the EXIT trap, and kills them before Xorg starts" test -n "$(grep -F "trap 'cd_watch_stop; wine_kill; cd_eject;" "$RS")" -a -n "$(grep -B1 -F 'chroot_root "xstart" ||' "$RS" | grep -F wine_kill)"
 # shellcheck disable=SC1090,SC2010,SC2016,SC2030,SC2031  # sourced fixtures, literal text, subshell-local variables

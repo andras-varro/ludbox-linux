@@ -274,14 +274,14 @@ Mesa 24.3.4's Gallium Nine adapter `d3dadapter9.so.1.0.0` with the V3D driver (*
 with the `mesa-*.patch` files) and the Nine bridge `d3d9-nine.dll.so` (wine-nine-standalone 0.10, **LGPL-2.1-or-later**, a 32-bit winelib built by
 `build-component.sh --inside-nine` against Debian's Wine 8.0 headers and import libraries, with the `nine-*.patch` files). For Direct3D 8 it holds d3d8to9 1.16.0's
 `d3d8to9.dll` (**BSD-2-Clause**, the author's release build, fetched by `build-component.sh --inside-nine` and checked against its sha256 in `windows_apps/pins.sh`; the
-licence text is `/usr/share/doc/d3d8to9/copyright` in the tree; no source duty). No Windows program and no part of Windows
+licence text is `/usr/share/doc/d3d8to9/copyright` in the tree; no source duty). For DirectShow video it holds LAV Filters 0.83 x86 (**GPL-2.0-or-later**, [file headers and `COPYING`, not a lawyer's reading] the author's release zip, fetched by `build-component.sh --inside-nine` and checked against its sha256 in `windows_apps/pins.sh`; `COPYING` is `/usr/share/doc/lav-filters/copyright` in the tree): the three `.ax` filters and their FFmpeg DLLs (built with `--enable-gpl`, read from the DLLs' configure strings) and `libbluray.dll` (**LGPL-2.1**), which `run.sh` registers in each bottle. No Windows program and no part of Windows
 is included. It also holds **otvdm** (a fork of winevdm, built from source with MinGW by `build-component.sh --inside-otvdm`), **GPL-2.0**, whose
 CPU core is MAME's i386 emulator (**BSD-3-Clause**) with Bochs/SoftFloat 2b floating-point code (its own free licence; keep the notices) and whose
 `libwine`, `krnl386` and related parts are **LGPL-2.1-or-later** (Wine heritage), combined under the GPL-2.0 [read from the headers and licence
 files in the otvdm tree, not a lawyer's reading]; its `haxmvm`, `gvm` and `whpxvm` hypervisor modules are not built or shipped. `winevdm.exe` in it is built from
 `windows_apps/winevdm-shim.c` (MIT). The source duty is met by a second release asset, `ludbox-update-winlab-rpi4-sources.tar` (with `.sha256`; `release.sh --winlab-sources`),
 which holds the Debian source package of every installed package at its installed version, the box86 and VirtualGL sources at the pinned
-versions, `wine-9.0.tar.xz`, `mesa-24.3.4.tar.xz`, `wine-nine-standalone-0.10.tar.gz`, the otvdm source tarball at its pinned commit and the patches (`otvdm-mingw.patch`, `otvdm-task-curdir.patch`, `otvdm-desktop-hinstance.patch` and `otvdm-modal-activation.patch` among them); `release.sh --tag` refuses `--winlab` without it, and the bundle's `NOTICE` names both
+versions, `wine-9.0.tar.xz`, `mesa-24.3.4.tar.xz`, `wine-nine-standalone-0.10.tar.gz`, the otvdm source tarball at its pinned commit, the LAV Filters source and the FFmpeg and libbluray source it was built from (`lav-*.tar.gz`, at the commits `pins.sh` names) and the patches (`otvdm-mingw.patch`, `otvdm-task-curdir.patch`, `otvdm-desktop-hinstance.patch` and `otvdm-modal-activation.patch` among them); `release.sh --tag` refuses `--winlab` without it, and the bundle's `NOTICE` names both
 files. It is **not** read by `rootfs/make-source-offer.sh` or checked by `rootfs/check-source-offer.sh`, which cover the card image only.
 
 ### Firmware on a Raspberry Pi 4 card (board `rpi4`)

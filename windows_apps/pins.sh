@@ -156,6 +156,20 @@ D3D8TO9_URL=https://github.com/crosire/d3d8to9/releases/download/v1.16.0/d3d8.dl
 D3D8TO9_SHA=122928cfe225c25d30decf7184a5d37e490cecf3b58256ba3206c7e1853f8ab8
 D3D8TO9_LICENSE_URL=https://raw.githubusercontent.com/crosire/d3d8to9/v1.16.0/LICENSE.md
 D3D8TO9_LICENSE_SHA=fa65d158beefa55f270ee0c69c42cf5e92cc607d14336e7d74b8524b59a08902
+# LAV Filters 0.83 x86 (GPL-2.0-or-later): the DirectShow splitter and decoders (LAVSplitter.ax, LAVVideo.ax,
+# LAVAudio.ax) on FFmpeg, the release zip of the author. Wine's winegstreamer has no GStreamer to decode with in
+# the lab, so a program that plays MPEG-1 and other video through DirectShow fails without it. run.sh registers it
+# in each bottle. Its FFmpeg DLLs are built with --enable-gpl; libbluray.dll is LGPL-2.1. The source offer holds
+# the tag's source and the two submodules at the commits the tag names (FFmpeg and libbluray, the author's forks).
+LAV_VER=0.83
+LAV_URL=https://github.com/Nevcairiel/LAVFilters/releases/download/0.83/LAVFilters-0.83-x86.zip
+LAV_SHA=8189505b593f25ff939f4a070135ec09f417d1d505012f79f43cbb247c7f21b2
+LAV_SRC_URL=https://github.com/Nevcairiel/LAVFilters
+LAV_SRC_COMMIT=fefb6987994ed56e4525e8a125f5fbb53707bc52
+LAV_FFMPEG_URL=https://gitea.1f0.de/LAV/FFmpeg.git
+LAV_FFMPEG_COMMIT=599d3a140460e1b57c234fe064db5185fb76ee5b
+LAV_BLURAY_URL=https://gitea.1f0.de/LAV/libbluray.git
+LAV_BLURAY_COMMIT=2df828e7dfef1d8c3fe7ebc2e8b764064a3f69f3
 
 # Needed only while compiling. The shipped lab omits all of it.
 BUILD_PACKAGES=(
