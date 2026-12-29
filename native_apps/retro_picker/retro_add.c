@@ -394,7 +394,7 @@ static int m3u_extra(const char *src)
     fm_path_parent(src, sdir, sizeof sdir);
     const char *q = t;
     while (add_m3u_next(&q, ln, sizeof ln))
-        if (add_rel_safe(ln) && fm_path_join(sdir, ln, p, sizeof p) && is_file(p)) n++;
+        if (add_rel_safe(ln) && fm_path_join_rel(sdir, ln, p, sizeof p) && is_file(p)) n++;
     free(t);
     return n;
 }
@@ -430,8 +430,8 @@ static void bring_m3u_files(Ctx *c, const char *src, const char *roms)
     fm_path_parent(src, sdir, sizeof sdir);
     const char *q = t;
     while (add_m3u_next(&q, ln, sizeof ln)) {
-        if (!add_rel_safe(ln) || !fm_path_join(sdir, ln, from, sizeof from) || !is_file(from)) { g_missing++; continue; }
-        if (!fm_path_join(roms, ln, to, sizeof to)) { g_missing++; continue; }
+        if (!add_rel_safe(ln) || !fm_path_join_rel(sdir, ln, from, sizeof from) || !is_file(from)) { g_missing++; continue; }
+        if (!fm_path_join_rel(roms, ln, to, sizeof to)) { g_missing++; continue; }
         if (access(to, F_OK) == 0) continue;
         char td[FM_PATH_MAX];
         fm_path_parent(to, td, sizeof td);

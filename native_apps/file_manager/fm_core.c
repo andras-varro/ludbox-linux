@@ -61,6 +61,23 @@ bool fm_path_join(const char *dir, const char *name, char *out, size_t n) {
     return fm_path_normalise(tmp, out, n);
 }
 
+bool fm_path_join_rel(const char *dir, const char *rel, char *out, size_t n) {
+    if (!dir || !rel || !*rel || rel[0] == '/') return false;
+    for (const char *p = rel; *p; ) {
+        const char *e = strchr(p, '/');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        if (l == 0) { p++; continue; }                       /* "a//b" */
+        if (l > FM_NAME_MAX - 1 || (l == 2 && p[0] == '.' && p[1] == '.')) return false;
+        for (size_t i = 0; i < l; i++)
+            if ((unsigned char)p[i] < 0x20 || p[i] == 0x7f) return false;
+        p += l;
+        if (*p == '/') p++;
+    }
+    char tmp[FM_PATH_MAX * 2];
+    if (snprintf(tmp, sizeof tmp, "%s/%s", dir, rel) >= (int)sizeof tmp) return false;
+    return fm_path_normalise(tmp, out, n);
+}
+
 bool fm_path_parent(const char *path, char *out, size_t n) {
     char t[FM_PATH_MAX];
     if (!fm_path_normalise(path, t, sizeof t) || !strcmp(t, "/")) return false;

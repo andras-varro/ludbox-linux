@@ -152,6 +152,14 @@ static void group_a(void) {
     CHECK(!fm_path_join("/a", "b/c", o, sizeof o), "A join refuses a slash in the name");
     CHECK(!fm_path_join("/a", "", o, sizeof o), "A join refuses an empty name");
 
+    CHECK(fm_path_join_rel("/a/b", "CD1/g (Disc 1).mdf", o, sizeof o) && !strcmp(o, "/a/b/CD1/g (Disc 1).mdf"), "A join_rel takes a subdirectory entry");
+    CHECK(fm_path_join_rel("/a/b", "c", o, sizeof o) && !strcmp(o, "/a/b/c"), "A join_rel takes a plain name");
+    CHECK(!fm_path_join_rel("/a/b", "../x", o, sizeof o), "A join_rel refuses ../x");
+    CHECK(!fm_path_join_rel("/a/b", "/abs", o, sizeof o), "A join_rel refuses an absolute path");
+    CHECK(!fm_path_join_rel("/a/b", "a/../../x", o, sizeof o), "A join_rel refuses a/../../x");
+    CHECK(!fm_path_join_rel("/a/b", "a/..", o, sizeof o) && !fm_path_join_rel("/a/b", "", o, sizeof o), "A join_rel refuses a trailing .. and empty");
+    CHECK(!fm_path_join_rel("/a/b", "a/b\nc", o, sizeof o), "A join_rel refuses a control character");
+
     CHECK(fm_path_parent("/a/b/c", o, sizeof o) && !strcmp(o, "/a/b"), "A parent");
     CHECK(fm_path_parent("/a", o, sizeof o) && !strcmp(o, "/"), "A parent of /a is /");
     CHECK(!fm_path_parent("/", o, sizeof o), "A / has no parent");

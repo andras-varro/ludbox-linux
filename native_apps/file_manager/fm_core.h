@@ -34,6 +34,9 @@
 bool fm_path_normalise(const char *in, char *out, size_t n);
 /* dir + "/" + name, normalised.  `name` must be a plain component (fm_name_ok). */
 bool fm_path_join(const char *dir, const char *name, char *out, size_t n);
+/* dir + "/" + a RELATIVE path of several components ("CD1/a.bin"), normalised.  False for an absolute path,
+ * any ".." component, a control character or an over-long component.  fm_name_ok stays strict for single names. */
+bool fm_path_join_rel(const char *dir, const char *rel, char *out, size_t n);
 /* The parent of a normalised path.  False for "/" or a relative path. */
 bool fm_path_parent(const char *path, char *out, size_t n);
 /* True when `path` is `root` or lies below it, compared by whole components
