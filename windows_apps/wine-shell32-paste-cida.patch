@@ -1,0 +1,35 @@
+--- a/dlls/shell32/shlview_cmenu.c
++++ b/dlls/shell32/shlview_cmenu.c
+@@ -1180,18 +1180,28 @@
+ 	  if(SUCCEEDED(format_hr))
+ 	  {
+ 	    LPITEMIDLIST * apidl;
+-	    LPITEMIDLIST pidl;
+ 
+ 	    LPIDA lpcida = GlobalLock(medium.hGlobal);
+ 	    TRACE("cida=%p\n", lpcida);
+ 	    if(lpcida)
+ 	    {
+-	      apidl = _ILCopyCidaToaPidl(&pidl, lpcida);
++	      /* paste_pidls wants absolute pidls, and the items of a CIDA are relative to its first pidl, the folder. */
++	      const ITEMIDLIST *parent = (const ITEMIDLIST *)((const BYTE *)lpcida + lpcida->aoffset[0]);
++	      UINT i;
++
++	      apidl = SHAlloc(lpcida->cidl * sizeof(LPITEMIDLIST));
+ 	      if (apidl)
+ 	      {
+-	        hr = paste_pidls(This, apidl, lpcida->cidl);
++	        hr = S_OK;
++	        for (i = 0; i < lpcida->cidl; i++)
++	        {
++	          apidl[i] = ILCombine(parent, (const ITEMIDLIST *)((const BYTE *)lpcida + lpcida->aoffset[i + 1]));
++	          if (!apidl[i])
++	            hr = E_OUTOFMEMORY;
++	        }
++	        if (SUCCEEDED(hr))
++	          hr = paste_pidls(This, apidl, lpcida->cidl);
+ 	        _ILFreeaPidl(apidl, lpcida->cidl);
+-	        SHFree(pidl);
+ 	      }
+ 	      else
+ 	        hr = HRESULT_FROM_WIN32(GetLastError());

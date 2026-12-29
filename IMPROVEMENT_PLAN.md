@@ -87,9 +87,9 @@ The freeze and the no-sound-device exception are fixed (v3.6.0). What remains is
 
 **Done when** a map click and a full-screen redraw have a measured cost and the cheapest fixes are tried or ruled out.
 
-### B145. Wine Cellar: files cannot be dragged or pasted in either Wine explorer — open, reported by the operator 2026-12-28 (Pi 400)
+### B145. Wine Cellar: files cannot be dragged in either Wine explorer — open, reported by the operator 2026-12-28 (Pi 400)
 
-Copying a file from a USB stick into a folder under Program Files fails in the explorer opened by the Wine Cellar Files tile and in `explorer` started from Run: drag-and-drop shows the not-allowed cursor, and copy and paste fail, in the same window and between the two. `copy` at the command line in the same bottle works. Cause not looked at (drop target, clipboard, or permissions on the destination). **Done when** the cause is named and a file copies by drag-and-drop and by copy and paste in the Files explorer.
+Drag-and-drop of a file from a USB stick into a folder under Program Files shows the not-allowed cursor, in the explorer opened by the Wine Cellar Files tile and in `explorer` started from Run. Copy and Paste from the menus is fixed by `windows_apps/wine-shell32-paste-cida.patch` (measured on a Pi 400 with one text file, F: to `C:\Program Files`; a folder, several files, Cut and Ctrl+V are untested). The drop target is not yet looked at. Two checks for the release: the rebuilt `shell32.dll` must reach an existing bottle, whose `system32` holds its own full copy (the test replaced it by hand), and the patched DLL must pass the component build's `mingw-as-load.sh` check. **Done when** a file copies by drag-and-drop in the Files explorer and Paste works from a bottle made before the update.
 
 ### F207. Retro: add games from within Retro — implemented, some paths await a device test (2026-12-25)
 
