@@ -15,7 +15,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define WS_SCREEN_COUNT 5          /* row 0 is Auto */
+#define WS_SCREEN_COUNT 6          /* row 0 is Auto */
 
 /* A tile stem: one or more of [a-z0-9-], nothing else (it becomes part of a path). */
 bool        ws_stem_valid(const char *stem);

@@ -107,10 +107,6 @@ Low priority (operator 2026-12-28): needs a design discussion first (enable, cal
 
 Built like Dreamcast: `retro/build-cores.sh` (CMake, rootfs GCC 13, FFmpeg from the submodule, static), GPU payload with an asset directory (`/opt/arca/retro/ppsspp`), `psp.sys` (`requires=gles3`; `iso`, `cso`, `chd`, `pbp`), option rows, `retro/README.md`, `LICENSE.md` and the source offer. No BIOS. **Known limitation:** the dialog text image is rendered from free fonts (upstream's uses proprietary ones and is not shipped); the first free build did not fit the texture limit, so dialog text may be missing or limited to fewer scripts. Games play regardless. **Not measured:** the core loading on a unit, speed at native resolution on a Pi 400, option defaults, the dialog text. **Done when** a PSP title boots on a Pi 400 from Retro at a measured speed and the save dialog text is checked.
 
-### B143. A Pi update leaves the unit's `hid-xpadneo.ko` different from the one in the asset — open, observed 2026-12-27, cause unproven
-
-The v3.6.0 Pi update asset carries `root/lib/modules/6.12.61-v7/extra/hid-xpadneo.ko` (md5 prefix 03dbb6d8, the same as the v3.6.0 card image's); a Pi 400 updated from v3.5.0 held a file with prefix 91ef3603 there, while the `6.12.61-v7l` copy matched. **Measured:** the asset's contents and the two prefixes. **Not measured:** why the unit's copy was not replaced (the kernel part installs as a trial kernel "at keep", `release.sh` update-kernel notes; the unit may have been read before keep or the extra module may be skipped when its release directory exists). **Next:** repeat an update from v3.5.0, read the module before and after keep, and read the executor's module copy. **Done when** the cause is named and a post-update check compares the unit's modules to the asset's.
-
 ### Potential ideas (not planned)
 
 Recorded so they are not lost; none has an owner or a design.

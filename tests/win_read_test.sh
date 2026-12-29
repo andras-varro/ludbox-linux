@@ -114,6 +114,30 @@ control "D an empty value is refused" sok ""
 control "D 800x is refused" sok 800x
 control "D 8x4x2 is refused" sok 8x4x2
 check "D control: a good value after a bad one still passes (the function keeps no state)" sok 640x480
+# E the tile's screen choice (win.sh play): .size, then 1024x768 for a 16-bit program (<id>.w16), then .screen, then the probe
+awk '/^    screen=\$\(wine_read "\$APPS\/\$2.size"/{p=1} /^    ;;/{p=0} p' "$WS" > "$TMP/pick.sh"
+mkdir -p "$TMP/e"
+pick() { ( APPS="$TMP/e"; PROBE_SCREEN=1280x768; WIN16_SCREEN=1024x768; . "$TMP/scr.sh"
+    wine_read() { [ -f "$1" ] && head -c "$2" "$1"; }; screen=; set -- play t; . "$TMP/pick.sh"; echo "$screen" ); }
+check "E the choice block is extracted from win.sh" test -s "$TMP/pick.sh"
+rm -f "$TMP/e"/t.*
+check "E nothing recorded: the probe size" test "$(pick)" = 1280x768
+printf '1920x1200\n' > "$TMP/e/t.screen"
+check "E a recorded size is used" test "$(pick)" = 1920x1200
+printf '16\n' > "$TMP/e/t.w16"
+check "E a 16-bit program gets 1024x768 over the recorded size" test "$(pick)" = 1024x768
+printf '800x600\n' > "$TMP/e/t.size"
+check "E a 16-bit program keeps the tile's own size" test "$(pick)" = 800x600
+printf 'full\n' > "$TMP/e/t.size"; printf '1920x1200\n' > "$TMP/e/t.screen"
+check "E full: the unit's own size (no size set) over .w16 and .screen" test -z "$(pick)"
+printf 'full' > "$TMP/e/t.size"
+check "E full without a newline is the same" test -z "$(pick)"
+printf 'fullx\n' > "$TMP/e/t.size"
+check "E a word that is not full is no size: falls to the 16-bit size" test "$(pick)" = 1024x768
+printf '800x600\n' > "$TMP/e/t.size"
+rm -f "$TMP/e"/t.*; printf '1920x1200\n' > "$TMP/e/t.screen"; printf '32\n' > "$TMP/e/t.w16"
+control "E a marker that is not 16 changes nothing" test "$(pick)" = 1024x768
+
 echo ""
 echo "win_read_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

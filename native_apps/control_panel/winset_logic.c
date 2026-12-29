@@ -6,7 +6,9 @@
 #include <string.h>
 #include <unistd.h>
 
-static const char *const screens[WS_SCREEN_COUNT] = { "AUTO", "640x480", "800x600", "1024x768", "1280x768" };
+static const char *const screens[WS_SCREEN_COUNT] = { "AUTO", "640x480", "800x600", "1024x768", "1280x768", "FULL SCREEN" };
+/* What <stem>.size holds (windows_apps/win.sh reads it): the size, or "full" for the unit's own size. */
+static const char *const screen_tok[WS_SCREEN_COUNT] = { "", "640x480", "800x600", "1024x768", "1280x768", "full" };
 
 bool ws_stem_valid(const char *s) {
     if (!s || !*s) return false;
@@ -19,14 +21,14 @@ const char *ws_screen_label(int i) { return i >= 0 && i < WS_SCREEN_COUNT ? scre
 
 bool ws_screen_text(int i, char *out, size_t n) {
     if (i < 1 || i >= WS_SCREEN_COUNT) return false;
-    return (size_t)snprintf(out, n, "%s\n", screens[i]) < n;
+    return (size_t)snprintf(out, n, "%s\n", screen_tok[i]) < n;
 }
 
 int ws_screen_parse(const char *text) {
     if (!text) return 0;
     for (int i = 1; i < WS_SCREEN_COUNT; i++) {
-        size_t l = strlen(screens[i]);
-        if (!strncmp(text, screens[i], l) && (text[l] == '\0' || (text[l] == '\n' && text[l + 1] == '\0'))) return i;
+        size_t l = strlen(screen_tok[i]);
+        if (!strncmp(text, screen_tok[i], l) && (text[l] == '\0' || (text[l] == '\n' && text[l + 1] == '\0'))) return i;
     }
     return 0;
 }

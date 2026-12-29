@@ -51,5 +51,25 @@ check "no readable geometry leaves the registry alone" ': > "$T/calls"; play " "
 rm -f "$BIN/xsetroot"
 check "without xsetroot the session still runs" ': > "$T/calls"; play "1280 800"; [ "$(cat "$T/calls")" = 1280x800 ]'
 
+# 16-bit programs: an NE executable gets <id>.w16 and, with no <id>.size, one xrandr to 1024x768 on its first session;
+# a PE (32-bit) program, a DOS one, and a tile with its own size are left alone.
+printf '#!/bin/sh\necho "$*" >> "$XRLOG"\nexit 0\n' > "$BIN/xrandr"; chmod +x "$BIN/xrandr"
+# mkexe <file> <2 bytes at e_lfanew>: MZ, e_lfanew = 0x80, the signature there
+mkexe() { { printf 'MZ'; head -c 58 /dev/zero; printf '\200\000\000\000'; head -c 64 /dev/zero; printf '%s' "$2"; head -c 32 /dev/zero; } > "$1"; }
+mkexe "$D/ne.exe" NE; mkexe "$D/pe.exe" PE; mkexe "$D/le.exe" LE; printf 'not an exe at all' > "$D/dos.exe"
+play16() { printf 'exe\n%s\n' "$D/$1" > "$T/apps/ta.run"; : > "$T/xr"; XRLOG="$T/xr" play "${2:-1920 1200}"; }
+rm -f "$T/apps/ta.size" "$T/apps/ta.w16"
+check "a 16-bit program with no size: marker written" 'play16 ne.exe; [ "$(cat "$T/apps/ta.w16")" = 16 ]'
+check "a 16-bit program with no size: first session goes to 1024x768" '[ "$(cat "$T/xr")" = "-s 1024x768" ]'
+check "a 16-bit program already on 1024x768 makes no xrandr call" 'play16 ne.exe "1024 768"; [ ! -s "$T/xr" ]'
+rm -f "$T/apps/ta.w16"
+check "control: a PE program gets no marker and no xrandr call" 'play16 pe.exe; [ ! -e "$T/apps/ta.w16" ] && [ ! -s "$T/xr" ]'
+check "control: an LE program is not 16-bit Windows" 'play16 le.exe; [ ! -e "$T/apps/ta.w16" ] && [ ! -s "$T/xr" ]'
+check "control: a non-MZ file is not 16-bit" 'play16 dos.exe; [ ! -e "$T/apps/ta.w16" ] && [ ! -s "$T/xr" ]'
+echo 1280x768 > "$T/apps/ta.size"
+check "a 16-bit program with its own size keeps it (marker yes, xrandr no)" 'play16 ne.exe; [ "$(cat "$T/apps/ta.w16")" = 16 ] && [ ! -s "$T/xr" ]'
+rm -f "$T/apps/ta.size"
+check "a program that stops being 16-bit loses its marker" 'play16 pe.exe; [ ! -e "$T/apps/ta.w16" ]'
+
 echo "winsession_fit_test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

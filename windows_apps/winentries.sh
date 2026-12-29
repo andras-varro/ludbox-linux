@@ -258,7 +258,7 @@ make_folder() {
     done
     # Icons, screen sizes (winsession, the settings page), extension years (winsession) and disc lists of tiles
     # that are gone.
-    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.size "$APPS"/w-*.gl "$APPS"/w-*.cd; do
+    for p in "$APPS"/w-*.ppm "$APPS"/w-*.screen "$APPS"/w-*.size "$APPS"/w-*.gl "$APPS"/w-*.w16 "$APPS"/w-*.cd; do
         if [ -f "$p" ] && [ ! -f "${p%.*}.app" ]; then
             rm -f "$p"
         fi
