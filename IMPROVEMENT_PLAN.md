@@ -61,6 +61,14 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 
 
 
+### B147. Dreamcast (Flycast) on the Pi 400: heavy games flash badly and the audio breaks up — open, measured by the operator 2026-12-30 (Pi 400)
+
+**Measured:** the flashing stops while the pause menu is shown; two games flash, a lighter one does not. **Ruled out by measurement:** undervoltage (`rpi_volt` alarm 0 under load), temperature (44 C), CPU clock (1.8 GHz held), memory, a second process drawing, monitor and cable. A diff of v3.6.1..v3.7.0 shows no change to the frontend video path, the Flycast defaults, Mesa (24.0.9) or the Pi kernel and boot config. **Inferred cause:** the default `reicast_auto_skip_frame=some` (`builtin_defaults[]`, `native_apps/retro/retro_main.c:71`) lets the core skip frames when it falls behind, and a skipped frame presents a stale picture; audio underruns at the same moments. **Action:** operator A/B with Game options "Auto frame skip" set to disabled (not yet run in-game); if confirmed, change the default or make a skipped frame re-present the last complete frame, and check the core's frame-dupe callback handling in `retro_main.c`. **Done when** a heavy game runs without flashing or audio break-up on a unit.
+
+### B148. Pi 400: faint ~30 Hz flicker on every screen, the firmware splash too — undiagnosed, reported by the operator 2026-12-30 (Pi 400)
+
+Faint flicker on the launcher, ScummVM and the retro pause menu; the same on a second monitor and cable, and the operator also saw the firmware's rainbow splash flicker. **Two candidates, neither tested:** the board's HDMI output (hardware), or two buffers presenting different pictures alternately (software, inferred). The `video=` mode `1920x1200M@60D` on the kernel command line is the firmware's EDID mode, not ours (`rootfs/board/rpi4/boot/cmdline.txt` has only `video=HDMI-A-1:e`). **Action:** the same card on another Pi 4, or a v3.6.1 card on this Pi 400; a slow-motion phone video shows whether two pictures alternate. **Done when** a measurement names the cause, and the flicker is gone or shown to be the panel.
+
 ---
 
 ## Features
