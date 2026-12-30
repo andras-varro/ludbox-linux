@@ -252,11 +252,11 @@ Pi 4/400 only. Our frontend sets these Flycast options by default (`builtin_defa
 | `reicast_internal_resolution` | `640x480` | the Dreamcast's own size; a larger one is slower |
 | `reicast_alpha_sorting` | `per-strip (fast, least accurate)` | the cheapest sorting of transparent polygons |
 | `reicast_auto_skip_frame` | `some` | the core skips a frame by itself when it falls behind |
-| `reicast_vblank_pacing` | `enabled` | one display refresh per run; without it a game drawing at 30 fps ran twice as fast with its audio buffer full (AeroWings) |
+| `reicast_vblank_pacing` | `enabled` | one display refresh per run; without it a game drawing at 30 fps ran twice as fast with its audio buffer full (a flight game) |
 
 **Game options page.** The pause menu has a "Game options" line (not for a core without rows, and not when started with no game). Up/Down choose a row, Left/Right or OK/A change its value (keyboard, pad or mouse buttons; the menu has no touch input), Back returns. A change goes to the core at once and is written to `<game file>.opt` beside the game (other lines in that file stay; written by temp file and rename). Rows for Flycast: `reicast_frame_skipping` (`disabled`, 1 to 6), `reicast_auto_skip_frame` (`disabled`, `some`, `more`) and `reicast_internal_resolution` (`320x240`, `640x480`; the page says "applies on restart", which is not measured). A new core's rows are one table in `native_apps/retro/retro_opts.h` (core name, option key, label, values); nothing else changes.
 
-**Frame skipping.** Drawing and copying the picture is about half of the cost of one frame on a Pi 400. `reicast_frame_skipping=1` draws every other frame. Measured on a Pi 400: Sega Rally 2 57.3 to 60.4 fps, Crazy Taxi audio underruns 55 to 1 per 30 s. Other games run at 60 without it, so it is not set by default: turn it on in the page for Crazy Taxi and Sega Rally 2.
+**Frame skipping.** Drawing and copying the picture is about half of the cost of one frame on a Pi 400. `reicast_frame_skipping=1` draws every other frame. Measured on a Pi 400: one rally game 57.3 to 60.4 fps, one driving game audio underruns 55 to 1 per 30 s. Other games run at 60 without it, so it is not set by default: turn it on in the page for a game that runs below full speed or stutters its audio.
 
 **Controls.** The left stick is the analog stick and the d-pad is separate. L2 and R2 are analog triggers.
 
