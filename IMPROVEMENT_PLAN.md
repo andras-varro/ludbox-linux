@@ -55,6 +55,11 @@ ScummVM `arca-events.cpp` and `app_launcher`.
 **State:** trigger built (`bt_ping_input`/`bt_ping_pad_gone` in `native_apps/common/input_scan.c`, called from `gamepad.c`, `retro_input.c`, `arca-events.cpp`; `probe_loop` scans once per gap). **Measured 2026-12-29 on a Pi 400 (the hang is not Pi 3 only):** a real controller hang with a headset and a pad connected (HCI tx timeout) was recovered by `bt-recover` through the bluez-error probe path, not the pad-silent trigger; hci0 was back in about 3 s and the pad and headset reconnected in about 10 s. **Left:** a pad-only hang caught by the pad-silent trigger, and the retro and ScummVM hooks on a unit.
 **Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
 
+### B146. USB sticks are listed differently by each app: Retro ADD shows them empty, Wine Cellar Add program lists each twice — open, reported by the operator 2026-12-30 (Pi 400)
+
+**Mounting is central, enumeration is not.** Mounting is one path (`device-files/arca-storage`, reached through the `usb-mount` verb of `arca_priv`, `native_apps/arca_priv/arca_priv_verbs.c`), but each app lists sticks its own way: `file_manager.c`, `control_panel/winadd_page.c`, `retro_picker/retro_add.c` and the backup page. **Retro ADD:** `retro_add.c:108-112` lists the `/media/usb*` directory names and never asks for a mount (no `usb-mount` call, no `usb_disk_sig` refresh in `retro_picker`), so a stick nobody has opened shows empty; **confirmed by the operator** (opening the sticks in Files first, then Retro, shows the content). **Wine Cellar Add program:** `winadd_page.c` `scan_roots` (about 153-167) reads `/proc/mounts` through `wa_usb_from_mounts_line` (`winadd_logic.c:145`) without removing duplicates; `/proc/mounts` on the Pi 400 showed each `/media/usbN` twice plus an extra `/dev/root /media` line (measured). **Inferred, not tested:** `windows_apps/run.sh:191` (`mount --rbind /media /media`, there to make `/media` shared) duplicates the submounts. **Action:** one shared function in a new `native_apps/common` file (for example `usb_roots`: the `usb-mount` verb, read `/proc/mounts`, dedupe by mount point, `/media/usbN` only, return label and path) with a host test that fails on a duplicated line; switch Files, Add program, Retro ADD and the backup page to it, and let Retro refresh `usb_disk_sig`. Separately replace the self-rbind in `run.sh` with a way that does not duplicate submounts. A new `common` file redeploys `native_apps` only; check `scummvm-arca/backend-files/configure.patch` if an existing `common` file is touched. About 100 lines of C plus the test, about 5 of shell. **Done when** all four places list the same sticks once each, and a stick never opened in Files has content in Retro ADD, on a unit.
+
+
 
 ---
 
@@ -100,6 +105,18 @@ Low priority (operator 2026-12-28): needs a design discussion first (enable, cal
 ### F220. Release assets of 2 GiB or more are refused by GitHub — open, found 2026-12-29 (v3.7.0)
 
 GitHub refuses a release asset of 2 GiB or more (HTTP 422). The v3.7.0 Pi source offer was 2.22 GB and was split by hand into two parts, with the joined file's sha256 kept and the join command in the release notes; the RW20 offer is 2.0 GB, near the cap. **Action:** release assembly (`release.sh`, or `rootfs/make-source-offer.sh`) splits any asset over the cap automatically and adds the part hashes (and the joined hash) to `SHA256SUMS`, with a release test that feeds it an oversize fixture. **Done when** an asset over the cap is split, hashed and joinable by the documented command without a hand step, and the test fails against the unsplit behaviour.
+
+### F221. Extraction shows no percentage or bar — open, operator request 2026-12-30
+
+Unpacking an archive (a Dreamcast game over 500 MB takes long) shows only a running count of files, with no total share and no bar. In Retro ADD the line is built at `retro_picker/retro_add.c:283` (`%d OF %d FILES` from `fm_progress_index`, `files_done`/`files_total`; the unpack itself is `file_manager/fm_unpack.c`), so the count is by entries, not bytes. Not checked: whether Wine Cellar Add program draws its own copy of this status text (`control_panel/winadd_page.c`). **Action:** show a percentage and a bar, by bytes (sum of the uncompressed sizes from the archive listing) or, failing that, by entries; one shared drawing in the progress dialog so every caller gets it. **Done when** unpacking a large archive on a unit shows a rising percentage that reaches 100 at the end.
+
+### F222. Wine Cellar: start a program from its settings screen and at the end of install — open, operator request 2026-12-30
+
+After setting a program's parameters (`control_panel/winset_page.c`: screen, pad, Windows version, sound) the operator must step back and tap the tile again to start it; the end of install is the same. **Action:** a Start button on the settings page, and a Start choice when an install finishes. **Done when** one tap starts the program from both places on a unit.
+
+### F223. Bluetooth speaker keep-alive, and Wine picks up a re-connected sink — open, operator request 2026-12-30 (Pi 400)
+
+The operator's speaker powers itself off after about 5 minutes without sound; a Wine game started afterwards has no audio, and restarting Wine does not rebind the audio device. **Action:** (1) an Audio setting (a switch, default off, on `control_panel/audio_page.c`) that keeps the BT sink alive with a periodic near-inaudible signal; pure digital zeros may not count for the speaker's silence detector **[inferred, not tried]**; (2) find why Wine does not rebind to a re-connected BT sink and make it do so (the operator accepts a rebind under Wine). Mechanism unverified for both. **Done when** the speaker stays on during 15 minutes of silence with the switch on, and a Wine game started after a reconnect has sound.
 
 ### Potential ideas (not planned)
 
