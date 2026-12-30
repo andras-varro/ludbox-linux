@@ -76,11 +76,11 @@ static const char *builtin_defaults[] = {
     /* Cores that hold the CPU at its top clock while they run: <core>_retro_hold=cpu (read in main; a core .opt may add it to another) */
     "dosbox_pure_retro_hold=cpu", "pcsx_rearmed_retro_hold=cpu", "mupen64plus_next_retro_hold=cpu",
     "ppsspp_retro_hold=cpu",   /* PPSSPP (PSP, Pi 4/400): holds the top clock like the other GPU cores */
-    /* Flycast (Dreamcast, Pi 4/400): ~57 fps instead of 30-50 with constant underruns (measured on a Pi 400, Crazy Taxi) */
+    /* Flycast (Dreamcast, Pi 4/400): ~57 fps instead of 30-50 with constant underruns (measured on a Pi 400, a driving game) */
     "flycast_retro_hold=cpu", "reicast_enable_dsp=disabled", "reicast_threaded_rendering=enabled", "reicast_internal_resolution=640x480",
     "reicast_alpha_sorting=per-strip (fast, least accurate)", "reicast_auto_skip_frame=some",
     /* one vblank per run: without it a run lasts until the game draws, so a game drawing at 30 fps
-     * ran twice as fast with its audio ring pinned full (AeroWings, measured on a Pi 400) */
+     * ran twice as fast with its audio ring pinned full (a flight game, measured on a Pi 400) */
     "reicast_vblank_pacing=enabled",
     NULL };
 

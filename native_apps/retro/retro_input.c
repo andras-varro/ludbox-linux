@@ -377,7 +377,7 @@ int16_t in_state(unsigned port, unsigned dev, unsigned idx, unsigned id)
     if (port > 1) return 0;
     unsigned bits = joy[port] | (!in_computer ? (unsigned)kjoy[port] : 0);
     /* The left stick also drives the d-pad, for cores that only read digital.  A core that reads the stick
-     * itself gets it once: folded too, a Dreamcast game saw a bank left as a bank plus d-pad left (AeroWings
+     * itself gets it once: folded too, a Dreamcast game saw a bank left as a bank plus d-pad left (a flight game
      * lowered its gear, Flycast on a Pi 400). */
     if (dev == RDEV_ANALOG && idx == 0) core_reads_stick = true;
     int16_t ax = ana[port][0][0], ay = ana[port][0][1];

@@ -14,7 +14,7 @@ index fb78963..95c673c 100644
  	int b;
 +	/* The table depends only on PALRAM[0..15]: a game that polls $2002 or writes
 +	 * PPU registers mid-scanline calls RefreshLine many times a line, and rebuilding
-+	 * 256 entries each time cost 6 ms of a 16.7 ms frame on Prince of Persia. */
++	 * 256 entries each time cost 6 ms of a 16.7 ms frame on a platformer. */
 +	if (fceu_bg_pair_valid && !memcmp(fceu_bg_pair_key, PALRAM, 16))
 +		return;
 +	memcpy(fceu_bg_pair_key, PALRAM, 16);

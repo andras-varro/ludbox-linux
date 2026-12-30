@@ -43,34 +43,34 @@ int main(void) {
 
     /* A */
     char s1[48], s2[48], s3[48];
-    scummvm_pin_stem(s1, sizeof s1, "monkey");
-    scummvm_pin_stem(s2, sizeof s2, "monkey");
-    scummvm_pin_stem(s3, sizeof s3, "monkey2");
+    scummvm_pin_stem(s1, sizeof s1, "pirate");
+    scummvm_pin_stem(s2, sizeof s2, "pirate");
+    scummvm_pin_stem(s3, sizeof s3, "pirate2");
     CHECK(strcmp(s1, s2) == 0 && strcmp(s1, s3) != 0 && strncmp(s1, "sc-scummvm-", 11) == 0);
     CHECK(scummvm_pin_target_ok("sky-cd.1") && !scummvm_pin_target_ok("a b") && !scummvm_pin_target_ok("a'b") && !scummvm_pin_target_ok(""));
 
     /* B + C: pixels */
     unsigned char px[4 * 4 * 3];
     memset(px, 200, sizeof px);
-    CHECK(scummvm_pin_write(dir, "monkey", "Monkey Island", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
-    scummvm_pin__path(p, sizeof p, dir, "monkey", "sh");
-    CHECK(slurp(p) && strcmp(slurp(p), "#!/bin/sh\nexport ARCA_SVM_DIRECT=1\nexec '/opt/games/scummvm' 'monkey'\n") == 0);
+    CHECK(scummvm_pin_write(dir, "pirate", "Pirate Adventure", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
+    scummvm_pin__path(p, sizeof p, dir, "pirate", "sh");
+    CHECK(slurp(p) && strcmp(slurp(p), "#!/bin/sh\nexport ARCA_SVM_DIRECT=1\nexec '/opt/games/scummvm' 'pirate'\n") == 0);
     struct stat st;
     CHECK(stat(p, &st) == 0 && (st.st_mode & 0100));
-    scummvm_pin__path(p, sizeof p, dir, "monkey", "ppm");
+    scummvm_pin__path(p, sizeof p, dir, "pirate", "ppm");
     CHECK(slurp(p) && strncmp(slurp(p), "P6\n4 4\n255\n", 11) == 0);
-    scummvm_pin__path(p, sizeof p, dir, "monkey", "app");
+    scummvm_pin__path(p, sizeof p, dir, "pirate", "app");
     AppManifest m;
     CHECK(app_manifest__load(p, &m, true) == 0 || app_manifest_load(p, &m) == 0);
-    CHECK(strcmp(m.name, "Monkey Island") == 0 && m.shortcut && m.args == ARG_NONE);
-    CHECK(strcmp(m.target, "scummvm:monkey") == 0 && strstr(m.exec_path, ".sh") && strstr(m.icon_path, ".ppm"));
+    CHECK(strcmp(m.name, "Pirate Adventure") == 0 && m.shortcut && m.args == ARG_NONE);
+    CHECK(strcmp(m.target, "scummvm:pirate") == 0 && strstr(m.exec_path, ".sh") && strstr(m.icon_path, ".ppm"));
 
     /* D */
-    CHECK(scummvm_pin_exists(dir, "monkey") && !scummvm_pin_exists(dir, "monkey2"));
+    CHECK(scummvm_pin_exists(dir, "pirate") && !scummvm_pin_exists(dir, "pirate2"));
     CHECK(scummvm_pin_write(dir, "other", "Other", "/opt/games/scummvm", px, 4, 4, NULL) == 0);
-    CHECK(scummvm_pin_remove(dir, "monkey") == 0 && !scummvm_pin_exists(dir, "monkey"));
-    scummvm_pin__path(p, sizeof p, dir, "monkey", "sh"); CHECK(access(p, F_OK) != 0);
-    scummvm_pin__path(p, sizeof p, dir, "monkey", "ppm"); CHECK(access(p, F_OK) != 0);
+    CHECK(scummvm_pin_remove(dir, "pirate") == 0 && !scummvm_pin_exists(dir, "pirate"));
+    scummvm_pin__path(p, sizeof p, dir, "pirate", "sh"); CHECK(access(p, F_OK) != 0);
+    scummvm_pin__path(p, sizeof p, dir, "pirate", "ppm"); CHECK(access(p, F_OK) != 0);
     CHECK(scummvm_pin_exists(dir, "other"));
     CHECK(scummvm_pin_remove(dir, "never-pinned") == 0);
 

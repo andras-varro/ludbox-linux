@@ -78,7 +78,7 @@ declare -A CORE_MAKE_EXTRA=(
     [fceumm]=""
     [vice]="EMUTYPE=x64"
     [mame2003-plus]=""
-    [snes9x2002]="ARM_ASM=1 ASM_CPU=0 ASM_SPC700=0"   # ARM tile/mode7 renderers only: the CPU and SPC700 asm segfault Super Mario Kart
+    [snes9x2002]="ARM_ASM=1 ASM_CPU=0 ASM_SPC700=0"   # ARM tile/mode7 renderers only: the CPU and SPC700 asm segfault a racing game
     [snes9x2002-noasm]="ARM_ASM=0 TARGET_NAME=snes9x2002_noasm"   # the Raspberry Pi 4's core (snes.sys core.rpi4): the ARM renderers segfault there
     [snes9x2005]=""
     [pcsx_rearmed]="-f Makefile.libretro"

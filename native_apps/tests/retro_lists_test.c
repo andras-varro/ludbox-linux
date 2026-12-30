@@ -79,15 +79,15 @@ int main(void)
     check(rl_load(&g, path) == 0 && g.n == 0, "E missing file = empty list");
 
     /* F */
-    check(rl_title_match("Super Mario Bros", "") == 1, "F empty query matches");
-    check(rl_title_match("Super Mario Bros", NULL) == 1, "F NULL query matches");
-    check(rl_title_match("Super Mario Bros", "mario") == 1, "F lower-case query, mixed-case title");
-    check(rl_title_match("super mario bros", "MARIO") == 1, "F upper-case query, lower-case title");
-    check(rl_title_match("Super Mario Bros", "o b") == 1, "F substring across a space");
-    check(rl_title_match("Super Mario Bros", "luigi") == 0, "F no match");
-    check(rl_title_match("Mario", "Mario Bros") == 0, "F query longer than title");
+    check(rl_title_match("Super Plumber Bros", "") == 1, "F empty query matches");
+    check(rl_title_match("Super Plumber Bros", NULL) == 1, "F NULL query matches");
+    check(rl_title_match("Super Plumber Bros", "plumber") == 1, "F lower-case query, mixed-case title");
+    check(rl_title_match("super plumber bros", "PLUMBER") == 1, "F upper-case query, lower-case title");
+    check(rl_title_match("Super Plumber Bros", "r b") == 1, "F substring across a space");
+    check(rl_title_match("Super Plumber Bros", "wizard") == 0, "F no match");
+    check(rl_title_match("Plumber", "Plumber Bros") == 0, "F query longer than title");
     check(rl_title_match("", "a") == 0, "F empty title, non-empty query");
-    check(rl_title_match("Zelda", "z") == 1 && rl_title_match("Zelda", "a") == 1, "F first and last character");
+    check(rl_title_match("Zeta", "z") == 1 && rl_title_match("Zeta", "a") == 1, "F first and last character");
 
     /* G */
     RlList q = {0};

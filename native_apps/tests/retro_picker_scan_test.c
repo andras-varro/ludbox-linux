@@ -185,13 +185,13 @@ int main(void)
 
     /* H: a multi-file disc image one folder down (Dreamcast: Name/Name.gdi + trackNN.bin/raw) is one game titled by the folder */
     reset();
-    mkd("CrazyTaxi");
-    put("CrazyTaxi", "Crazy Taxi (US).gdi", "3\n");
-    put("CrazyTaxi", "track01.bin", "x");
-    put("CrazyTaxi", "track02.raw", "x");
-    put("CrazyTaxi", "track03.bin", "x");
-    put("", "Crazy Taxi (US).zip", "x");
-    expect("cdi,gdi,chd,cue", "CrazyTaxi|Please unzip: Crazy Taxi (US).zip", "H a disc folder is one game titled by the folder; its track files are not listed, a zip beside it is greyed");
+    mkd("RallyGame");
+    put("RallyGame", "Rally Game (US).gdi", "3\n");
+    put("RallyGame", "track01.bin", "x");
+    put("RallyGame", "track02.raw", "x");
+    put("RallyGame", "track03.bin", "x");
+    put("", "Rally Game (US).zip", "x");
+    expect("cdi,gdi,chd,cue", "RallyGame|Please unzip: Rally Game (US).zip", "H a disc folder is one game titled by the folder; its track files are not listed, a zip beside it is greyed");
 
     /* G: the shared folder (games, systems, cores) beside the user's own */
     {

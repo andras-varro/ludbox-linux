@@ -713,7 +713,7 @@ Every option of every emulator, and a settings file for all games of one emulato
 
 The pause menu (Select+Start, F12, or Esc) offers Resume, Save state, Load state (with a "< Slot n >" selector, Left/Right), a disk selector for multi-disk games, "Game options" and Quit. Save states are experimental. Esc is a game key on computer cores; use F12.
 
-**Game options.** "Game options" appears for Dreamcast and DOS (DOSBox Pure: CPU speed, CPU type, memory, graphics chip, sound card). It opens a page of rows; Left/Right or OK cycles a value (picture below, DOS). The change is kept for the game you are playing. For Crazy Taxi and Sega Rally 2 on a Raspberry Pi 400 set "Frame skipping" to 1: the picture is drawn every other frame and the games run smoothly, with the sound no longer breaking up. Other games do not need it. Details: [retro/README.md](retro/README.md#dreamcast-flycast).
+**Game options.** "Game options" appears for Dreamcast and DOS (DOSBox Pure: CPU speed, CPU type, memory, graphics chip, sound card). It opens a page of rows; Left/Right or OK cycles a value (picture below, DOS). The change is kept for the game you are playing. For two Dreamcast racing games on a Raspberry Pi 400 set "Frame skipping" to 1: the picture is drawn every other frame and the games run smoothly, with the sound no longer breaking up. Other games do not need it. Details: [retro/README.md](retro/README.md#dreamcast-flycast).
 
 ![Retro Game options page for a DOS game](docs/manual/retro-game-options.png)
 

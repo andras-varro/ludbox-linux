@@ -78,7 +78,7 @@ int aud_open(double core_rate, double core_fps)
 void aud_push(const int16_t *st, size_t frames)
 {
     if (!live) return;
-    /* A burst far above the target (Flycast at a loading point: +1.2 s in one step, Sonic Adventure,
+    /* A burst far above the target (Flycast at a loading point: +1.2 s in one step, a Dreamcast game,
      * measured on a Pi 400) would take the +-0.5 % correction minutes to drain, with the ring full and
      * new audio dropped meanwhile.  Drop the oldest audio back to the target instead: one skip. */
     if (primed && level() > 3 * target) {

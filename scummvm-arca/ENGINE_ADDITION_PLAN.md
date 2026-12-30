@@ -98,8 +98,8 @@ These engines are still dependency-free but are larger codebases or support more
 | # | Engine | Configure Flag | Games Enabled | Dependencies | Status | Notes |
 |--:|--------|---------------|---------------|:------------:|:------:|-------|
 | 1 | kyra | `--enable-engine=kyra` | Legend of Kyrandia 1–3, Lands of Lore | None | ⬜ | |
-| 2 | sword1 | `--enable-engine=sword1` | Broken Sword: Shadow of the Templars | None | ⬜ | |
-| 3 | sword2 | `--enable-engine=sword2` | Broken Sword II: The Smoking Mirror | None | ⬜ | |
+| 2 | sword1 | `--enable-engine=sword1` | a 2D point-and-click adventure | None | ⬜ | |
+| 3 | sword2 | `--enable-engine=sword2` | its sequel | None | ⬜ | |
 | 4 | tinsel | `--enable-engine=tinsel` | Discworld 1 & 2 | None | ⬜ | |
 | 5 | gob | `--enable-engine=gob` | Gobliiins series, Bargon Attack, others | None | ⬜ | |
 | 6 | saga | `--enable-engine=saga` | Inherit the Earth, I Have No Mouth | None | ⬜ | |
@@ -158,9 +158,9 @@ These engines require ScummVM built-in subsystems to be compiled in. No external
 | # | Engine | Configure Flag | Games Enabled | Dependencies | Status | Notes |
 |--:|--------|---------------|---------------|:------------:|:------:|-------|
 | 1 | hdb | `--enable-engine=hdb` | Hyperspace Delivery Boy | Lua (built-in) | ⬜ | |
-| 2 | mohawk | `--enable-engine=mohawk` | Myst, Riven (base), Living Books | Built-in codecs | ⬜ | |
+| 2 | mohawk | `--enable-engine=mohawk` | Myst-family adventures, Living Books | Built-in codecs | ⬜ | |
 | 3 | twine | `--enable-engine=twine` | Twine interactive fiction | Built-in | ⬜ | |
-| 4 | grim | `--enable-engine=grim` | Grim Fandango, Escape from Monkey Island | TinyGL (software 3D) | ⬜ | ⚠️ CPU-heavy — TinyGL software rendering at 600 MHz will be very slow. May be unplayable. |
+| 4 | grim | `--enable-engine=grim` | 3D-era adventures | TinyGL (software 3D) | ⬜ | ⚠️ CPU-heavy — TinyGL software rendering at 600 MHz will be very slow. May be unplayable. |
 | 5 | director | `--enable-engine=director` | Hundreds of Director/Shockwave titles | Very large codebase | ⬜ | ⚠️ May need to skip — enormous binary size increase, high RAM usage |
 
 ---

@@ -78,7 +78,7 @@ each, against 66–230 MiB for the CD ones.
 
 ## Status
 
-✅ Fully functional — GUI, touch, keyboard, mouse, gamepad, audio (OPL/AdLib music + SFX), virtual keyboard all working. All input verified with EcoQuest and Full Throttle.
+✅ Fully functional — GUI, touch, keyboard, mouse, gamepad, audio (OPL/AdLib music + SFX), virtual keyboard all working. All input verified with a Sierra and a SCUMM game.
 See [SCUMMVM_DEV.md](SCUMMVM_DEV.md) for architecture, audio design, and optimization history.
 
 ## Input Devices

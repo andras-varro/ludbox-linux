@@ -141,7 +141,7 @@ int main(void) {
     probe("ScummVM as shipped", 22050, 1, REQ_CHANNELS_IOCTL);
 
     /* If the shared library standardised on stereo, this is what ScummVM would run: same rate,
-     * double the bytes and double its mixer's work on a core already at ~32% with Full Throttle. */
+     * double the bytes and double its mixer's work on a core already at ~32% with a SCUMM game. */
     probe("ScummVM rate, forced stereo", 22050, 2, REQ_CHANNELS_IOCTL);
 
     printf("\ndone\n");

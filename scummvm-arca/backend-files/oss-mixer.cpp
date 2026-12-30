@@ -60,7 +60,7 @@
 // ⚠️ Loudness is held IDENTICAL: audio_out_set_shift(&_out, 1) is the old `>>1`,
 // and audio_out.h guarantees it is an arithmetic shift rather than a rounding
 // multiply for exactly that reason.  ScummVM audio was verified good on the panel
-// (King's Quest, Full Throttle) and this change must not be audible.
+// (an AGI game, a SCUMM game) and this change must not be audible.
 
 // ---------------------------------------------------------------------------
 // C-linkage thread shim
@@ -139,7 +139,7 @@ void OssMixerManager::init() {
 	audio_out_set_bt_addr(config_audio_bt_addr_stored());   // the headset USE FOR AUDIO pinned
 
 	// ⚠️ channels_req stays 1.  audio_out.h: forcing stereo doubles this mixer's
-	// work and its byte count on a core already at ~32 % with Full Throttle.
+	// work and its byte count on a core already at ~32 % with a SCUMM game.
 	// It is a REQUEST — see fillFromMixer() for what happens when it is not
 	// granted (hw:0,0 is stereo-only; plughw may grant 1 and convert — either
 	// grant is honoured).

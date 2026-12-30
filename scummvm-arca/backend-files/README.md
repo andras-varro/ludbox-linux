@@ -74,9 +74,9 @@ OSystem_Arca (backends/platform/arca/arca.cpp)
 ## Testing
 
 Tested with:
-- Monkey Island 1 & 2
-- Day of the Tentacle
-- King's Quest 1–6 (AGI/SCI)
+- Point-and-click adventures (SCUMM v0-v6)
+- Later SCUMM adventures
+- Interpreted adventure games (AGI/SCI)
 - Leisure Suit Larry 1–5
 - Space Quest 1–5
 - Simon the Sorcerer

@@ -74,8 +74,8 @@ file names are ScummVM's. Two of the old choices were
 `audio_out_service_interval_us()` instead) and the emergency anti-underrun second write.
 `oss-mixer.cpp:45-58` records why for both.
 
-**Verified at the panel 2026-09-01, after that move:** Full Throttle plays correctly, audio and all,
-and King's Quest 2's AdLib synthesis *and* its shore-wave sample both play as expected — two engines
+**Verified at the panel 2026-09-01, after that move:** a SCUMM 7 game plays correctly, audio and all,
+and an AGI game's AdLib synthesis *and* its shore-wave sample both play as expected — two engines
 and two synthesis paths, operator unhedged on both. ScummVM on ALSA was heard again on `.188` 2026-09-29.
 
 ### Mono mixer and the granted rate
@@ -122,7 +122,7 @@ Condensed log of issues found and fixed. Full debugging context is in git histor
 
 ### Input Bug Fixes (12 sub-bugs)
 
-Keyboard, mouse (with cursor), and gamepad all verified working in launcher and in-game (EcoQuest, Full Throttle).
+Keyboard, mouse (with cursor), and gamepad all verified working in launcher and in-game (a Sierra and a SCUMM game).
 
 | Sub-bug | Fix | Files |
 |---|---|---|
