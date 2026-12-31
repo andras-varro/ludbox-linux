@@ -61,6 +61,7 @@ static bool want_video, quit_core, vars_changed;
 static bool ff_on;      /* core asked for fast-forward (VICE warp while loading): unthrottled, sparse picture, no audio */
 static bool no_game_ok;                 /* the core declared SET_SUPPORT_NO_GAME (cmd 18) */
 static unsigned long st_vframes;
+static unsigned st_dupes;   /* video_cb calls with no new frame (data == NULL), per stats interval */
 static bool grab;                       /* video_cb keeps the next frame as RGB565 for the pause menu */
 static uint16_t *bgbuf; static unsigned bg_w, bg_h; static float bg_aspect;
 
@@ -257,6 +258,7 @@ static float cur_aspect(unsigned w, unsigned h)
 static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     st_vframes++;
+    if (!data) st_dupes++;
     if (!data || !want_video) return;
     int fmt = pixfmt;
     if (data == RETRO_HW_FRAME) {
@@ -487,6 +489,7 @@ int main(int argc, char **argv)
                 if (menu_run(vb, &mc, bgbuf, bg_w, bg_h, bg_aspect, sn && *sn ? sn : corename, content,
                              (const volatile int *)&got_sig)) quit_core = true;
                 fprintf(stderr, "retro: menu closed%s\n", quit_core ? " (quit)" : "");
+                video_kms_menu_closed();
             } else { fprintf(stderr, "retro: menu: no background buffer, not opened\n"); in_menu_mode(false); }
             in_release(); aud_pause();
             next = now_s(); st_t = next;               /* no catch-up burst after the pause */
@@ -530,12 +533,13 @@ int main(int argc, char **argv)
             unsigned ru, ds; double lms, rt; aud_stats(&ru, &ds, &lms, &rt);
             static double conv0, pres0, wait0, rd0, swz0;
             fprintf(stderr, "stats[%s] fps %u shown %u late %u | rd %.2f swz %.2f | core %.2f ms (max %.1f) conv %.2f ms present %.2f ms (+vsync wait %.2f)"
-                    " | audio underruns %u starved %u ring %.0f ms ratio %.4f\n", vb->name, st_runs, st_pres, st_late,
+                    " | audio underruns %u starved %u ring %.0f ms ratio %.4f dupes %u\n", vb->name, st_runs, st_pres, st_late,
                     st_pres ? 1000 * (vstat_hwread - rd0) / st_pres : 0, st_pres ? 1000 * (vstat_hwswz - swz0) / st_pres : 0,
                     st_runs ? 1000 * st_core / st_runs : 0, 1000 * st_cmax,
                     st_runs ? 1000 * (vstat_conv - conv0) / (st_pres ? st_pres : 1) : 0,
                     st_pres ? 1000 * (vstat_present - pres0) / st_pres : 0,
-                    st_pres ? 1000 * (vstat_wait - wait0) / st_pres : 0, ru, ds, lms, rt);
+                    st_pres ? 1000 * (vstat_wait - wait0) / st_pres : 0, ru, ds, lms, rt, st_dupes);
+            st_dupes = 0;
             conv0 = vstat_conv; pres0 = vstat_present; wait0 = vstat_wait; rd0 = vstat_hwread; swz0 = vstat_hwswz;
             st_t = t; st_core = st_cmax = 0; st_runs = st_pres = st_late = 0;
         }

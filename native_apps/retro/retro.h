@@ -79,6 +79,7 @@ void hw_close(void);
 int  video_kms_ok(void);
 void video_kms_queue(const void *scanout, unsigned w, unsigned h, float aspect);
 void video_kms_own(void);
+void video_kms_menu_closed(void);
 int  video_kms_retry(void);   /* commit a held zero-copy frame whose turn has come: 1 when one went to the plane */
 bool hw_zc_frame(unsigned w, unsigned h, float aspect);   /* true: the frame went to the plane */
 

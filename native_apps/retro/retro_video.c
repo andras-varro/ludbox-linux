@@ -391,6 +391,8 @@ static int gfb_init(void)
     return g_xmap && g_ymap ? 0 : -1;
 }
 
+static int g_fresh;   /* the surface holds a frame drawn since the last present (the pause menu, a read-back) */
+
 static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, int fmt, float aspect)
 {
     double t0 = now_s();
@@ -406,6 +408,7 @@ static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, in
         ((size_t)g_y * gfb.width + g_x) * gfb.bytes_per_pixel;
     video_blit_nearest(dst, (size_t)gfb.width * gfb.bytes_per_pixel, gfb.bytes_per_pixel,
                        g_dw, g_dh, g_xmap, g_ymap, data, pitch, fmt);
+    g_fresh = 1;
     vstat_conv += now_s() - t0;
 }
 
@@ -415,7 +418,7 @@ static void gfb_frame(const void *data, unsigned w, unsigned h, size_t pitch, in
  * loop's idle wait commits it once that flip is in (video_kms_retry), unless a newer frame replaces it. */
 static const FbDrmScanout *zc_next, *zc_held;
 static unsigned zc_w, zc_h; static float zc_aspect;
-static int zc_shown, zc_broken, zc_drop;   /* zc_drop: this GPU frame had no free scanout buffer */
+static int zc_shown, zc_broken, zc_drop, zc_ever;  /* zc_drop: this GPU frame had no free scanout buffer */
 
 int video_kms_ok(void) { return gfb_open && gfb.kms && !gfb.sw_rotate && !zc_broken; }
 
@@ -428,6 +431,14 @@ void video_kms_own(void)
 {
     zc_next = zc_held = NULL; zc_drop = 0;
     if (zc_shown) { fb_drm_own(); zc_shown = 0; g_w = 0; }
+}
+
+/* The pause menu closed: a GPU core's later fallback to the CPU surface must not show the menu. */
+void video_kms_menu_closed(void)
+{
+    if (!gfb_open || !zc_ever) return;
+    for (int i = 0; i < 2; i++) { fb_clear(&gfb, 0); fb_swap(&gfb); }
+    video_kms_own();
 }
 
 /* s on the plane: 0 committed (counted in vstat_present), 1 held for video_kms_retry, -1 read-back for good */
@@ -447,7 +458,7 @@ static int zc_commit(const FbDrmScanout *s)
     zc_held = NULL;
     vstat_present += now_s() - t0;
     if (!zc_shown) fprintf(stderr, "retro: video %ux%u -> %dx%d at %d,%d (KMS plane, mode %dx%d)\n", zc_w, zc_h, cw, ch, x, y, mw, mh);
-    zc_shown = 1;
+    zc_shown = zc_ever = 1;
     return 0;
 }
 
@@ -469,8 +480,17 @@ static void gfb_present(void)
     if (!gfb_open) return;
     if (zc_drop) { zc_drop = 0; return; }   /* the plane keeps the frame it shows */
     if (zc_next) { zc_present(); return; }
+    if (zc_shown && !g_fresh) {
+        /* A dupe pass (the core gave no new frame): the GPU buffer stays on the plane.  Re-owning it here put
+         * the CPU surface (an older picture, or the pause menu) back and the plane alternated at the core's rate.
+         * A frame drawn on the surface since (the pause menu) is not a dupe and goes out below. */
+        hw_blank_poll();
+        if (!fb_lock_due()) return;
+        video_kms_own(); fb_lock_check();
+    }
     double t0 = now_s();
     fb_swap(&gfb);
+    g_fresh = 0;
     video_kms_own();   /* after the copy: the surface comes back with this frame on it */
     vstat_present += now_s() - t0;
 }
