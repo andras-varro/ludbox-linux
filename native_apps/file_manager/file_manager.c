@@ -1221,9 +1221,9 @@ static void unpack_message(void) {
     if (fmu_phase(&up.u) == 1) snprintf(dlg.message, sizeof dlg.message, "%.70s\nCHECKING THE FILE LIST", nm);
     else if (fmu_kind(&up.u) == FM_ARC_GZ) snprintf(dlg.message, sizeof dlg.message, "%.70s\nINTO A NEW FOLDER", nm);
     else {
-        int pct = fmu_percent(&up.u);
-        if (pct >= 0) snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d%%  %d FILES SO FAR", nm, pct, up.u.count);
-        else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.u.count);
+        char pl[64];
+        fmu_progress_text(&up.u, pl, sizeof pl);
+        snprintf(dlg.message, sizeof dlg.message, "%.70s\n%.40s", nm, pl);
     }
     if (fmu_kind(&up.u) != FM_ARC_GZ) modal_dialog_set_progress(&dlg, fmu_percent(&up.u));   /* the shared bar; empty while the list is read */
 }

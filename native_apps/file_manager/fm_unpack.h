@@ -38,6 +38,9 @@ void fmu_cancel(FmUnpack *u);
 /* Unpack progress for a bar: by bytes written into dest against the listing, by entries when the listing gives no sizes,
  * -1 while listing or for a .gz.  Rises monotonically, 99 at most; the caller shows 100 itself on FMU_DONE. */
 int fmu_percent(const FmUnpack *u);
+/* The progress line under the bar, one wording for Files and the Retro picker: "42%  120 FILES SO FAR", or
+ * "120 FILES SO FAR" while fmu_percent is -1.  The caller puts the archive name on the line above. */
+void fmu_progress_text(const FmUnpack *u, char *buf, size_t n);
 int fmu_phase(const FmUnpack *u);
 FmArcKind fmu_kind(const FmUnpack *u);
 

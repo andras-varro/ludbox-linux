@@ -330,10 +330,10 @@ static int unpack_item(Ctx *c, const char *src, const char *roms, char *err, siz
         int a = modal_dialog_input(&d, &c->in, 0);
         if (a < 0) a = modal_dialog_update(&d, c->ts.x, c->ts.y, c->ts.pressed || c->ts.held, c->now);
         if (a >= 0) { fmu_cancel(&u); snprintf(err, en, "CANCELLED"); return -1; }
-        int pct = fmu_percent(&u);
-        modal_dialog_set_progress(&d, pct);
-        if (pct >= 0) snprintf(d.message, sizeof d.message, "%.60s\n%d%%  %d FILES", fm_base(src), pct, u.count);
-        else snprintf(d.message, sizeof d.message, "%.60s\n%d FILES", fm_base(src), u.count);
+        modal_dialog_set_progress(&d, fmu_percent(&u));
+        char pl[64];
+        fmu_progress_text(&u, pl, sizeof pl);
+        snprintf(d.message, sizeof d.message, "%.60s\n%s", fm_base(src), pl);
         fb_clear(c->fb, COLOR_BG);
         modal_dialog_draw(&d, c->fb);
         present(c);

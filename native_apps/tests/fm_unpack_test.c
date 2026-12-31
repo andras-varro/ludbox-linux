@@ -156,6 +156,17 @@ int main(void) {
         CHECK(!exists(p), "dest absent");
     }
     snprintf(c, sizeof c, "rm -rf %s", root); if (system(c)) {}
+    {   /* 10 the progress line: one wording for Files and the Retro picker */
+        FmUnpack t;
+        char line[64];
+        memset(&t, 0, sizeof t);
+        t.phase = 2; t.kind = FM_ARC_ZIP; t.pct = 42; t.count = 120;
+        fmu_progress_text(&t, line, sizeof line);
+        CHECK(strcmp(line, "42%  120 FILES SO FAR") == 0, "progress line with a percentage: '%s'", line);
+        t.phase = 1;
+        fmu_progress_text(&t, line, sizeof line);
+        CHECK(strcmp(line, "120 FILES SO FAR") == 0, "progress line while listing: '%s'", line);
+    }
     printf("fm_unpack_test: %d checks, %d failed\n", runs, fails);
     return fails ? 1 : 0;
 }

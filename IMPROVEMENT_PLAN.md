@@ -42,19 +42,6 @@ hedge, and a verdict is a weaker answer than a description, so say which one the
 
 ## Bugs
 
-### B101. Bluetooth: a silent controller hang with only a pad connected is never detected — open, 2026-12-14
-
-Measured on the Pi 400 (BCM4345C5 on the UART): the controller hung during play with no kernel error; links stayed "connected"
-in the kernel and in BlueZ (so the Bluetooth page showed them connected), and the pad and speaker retried for minutes unanswered.
-The first HCI command afterwards (a scan) timed out and the existing tx-timeout recovery in `device-files/bluetooth` rebound the
-controller. `probe-watch` in that script now sends that scan when bluez returns `org.bluez.Error.Failed`, which a hang under
-A2DP produces; with only a pad connected nothing fails on the bus, so nothing probes. Workaround: Settings → Bluetooth → SCAN.
-Candidate trigger, not designed: an input client seeing a connected BT pad go silent while the user is touching other inputs; the
-probe would be a `bt_ping` (one HCI command) called from `native_apps/common/gamepad.c`, `native_apps/retro/retro_input.c`,
-ScummVM `arca-events.cpp` and `app_launcher`.
-**State:** trigger built (`bt_ping_input`/`bt_ping_pad_gone` in `native_apps/common/input_scan.c`, called from `gamepad.c`, `retro_input.c`, `arca-events.cpp`; `probe_loop` scans once per gap). **Measured 2026-12-29 on a Pi 400 (the hang is not Pi 3 only):** a real controller hang with a headset and a pad connected (HCI tx timeout) was recovered by `bt-recover` through the bluez-error probe path, not the pad-silent trigger; hci0 was back in about 3 s and the pad and headset reconnected in about 10 s. **Left:** a pad-only hang caught by the pad-silent trigger, and the retro and ScummVM hooks on a unit.
-**Done when** a hang with only a pad connected is recovered without the operator, by an event-driven trigger (no polling).
-
 ### B147. Dreamcast (Flycast) on the Pi 400 over a Bluetooth speaker: audio distorts from time to time and breaks up on core stalls — open, measured 2026-12-30 (Pi 400)
 
 **Measured** (retro `stats[...]` lines in `/home/arca/data/retro/last.log`, two heavy games, output `bluealsa-pin` A2DP SBC 48 kHz stereo, wired network, Wi-Fi down): the frontend reports `underruns 0` in nearly every second; underruns appear only in a second where `core` max reaches 75-124 ms (a core stall), which is the break-up. The distortion heard between stalls has no matching underrun, so it is downstream of the frontend: the level (the core mixes loud and `retro_audio.c` applies only the shared -6 dB, `audio_out_set_shift`) or the Bluetooth link and speaker [inferred]. **Action:** A/B the same game on a non-Bluetooth output; still distorted = lower the retro level (a setting, not a guess), clean = the Bluetooth path. For the stalls, check whether they are disc reads (the core loading) before tuning the ring target. **Done when** a heavy game plays without audible distortion on the operator's speaker, and stall break-ups are either gone or traced to the core.
@@ -81,7 +68,6 @@ this ties to our own root filesystem (`rootfs/`; one rootfs for both boards). A 
 Steelcase RoomWizard stays on omapfb, which the 7.3.4 image keeps (`panel-dpi`, per `kernel/README.md`). **Done when** the first question is answered: which board-specific
 paths a launcher plus one game actually touch, listed from a BBB boot.
 
-
 Future scope, operator-agreed, not scheduled: mouse-only operation of the games, for a unit with no touch and no keyboard or pad (the operator has a RoomWizard whose touch is broken, and a BeagleBone has no touch). Open: the games take no mouse pointer.
 
 ### B113. Wine Cellar: 16-bit programs are slow (map clicks, redraw) — open, measured 2026-12-28 (Pi 400, n=1)
@@ -94,12 +80,6 @@ The freeze and the no-sound-device exception are fixed (v3.6.0). What remains is
 
 **Done when** a map click and a full-screen redraw have a measured cost and the cheapest fixes are tried or ruled out.
 
-### B145. Wine Cellar: drag-and-drop copies nothing in either Wine explorer — fix drafted, not shipped, reported by the operator 2026-12-28 (Pi 400)
-
-Drag-and-drop of a file from a USB stick into a folder under Program Files shows the not-allowed cursor, in the explorer opened by the Wine Cellar Files tile and in `explorer` started from Run. Copy and Paste from the menus works (`windows_apps/wine-shell32-paste-cida.patch`, in v3.7.0; measured on a Pi 400 with one text file, F: to `C:\Program Files`; a folder, several files, Cut and Ctrl+V are untested). **Cause, measured by reading Wine 9.0's source (`dlls/shell32/shfldr_fs.c`):** `ISFDropTarget_Drop` is a FIXME stub (still a stub in upstream master, checked 2026-12-29); a folder item's `GetUIObjectOf(IID_IDropTarget)` returns the parent folder's drop target; and OLE passes `Drop` every allowed effect (0x7), so the effect must be chosen from the key state.
-
-**Fix drafted:** `windows_apps/wine-shell32-dnd.patch`, applied on top of the paste patch. Measured 2026-12-29 on a Pi 400 with scripted drags in the Default bottle: a file and a folder copy between two explorer windows and onto a folder item; Shift moves. **Not yet tested:** a drop on the left tree pane, a drop onto an existing file (overwrite prompt), a build in the release container. **Action:** the patch is listed in `WINE_PATCHES` (`windows_apps/pins.sh`); the Wine Cellar component is not yet rebuilt with it, and it ships in the next release (operator picks 3.7.1 or later). **Done when** a release ships the patch and a file copies by drag-and-drop in the Files explorer on a unit running that release.
-
 ### F215. Gamepad gyro moves the mouse pointer while ZL is held — in work on branch `gyro-pointer`, not merged, operator test 2026-12-27
 
 Low priority (operator 2026-12-28): needs a design discussion first (enable, calibrate, per game). On a pad in Switch mode (hid-nintendo, "Pro Controller" 057e:2009) the gyro moves the shared pointer in `common/pointer.c` while ZL is held; tried on a unit with an 8BitDo Pro 2 and it works (the operator found it fun). The branch also carries a Bluetooth page fix (`bt_ctl.c` evicts the oldest unpaired entry when the table is full). The IMU is a second evdev node with `INPUT_PROP_ACCELEROMETER`, gyro 14247 counts per deg/s, about 300 samples/s, bias up to 0.85 deg/s (measured). **Before merge, in order:** (1) flip `POINTER_GYRO_SIGN_ROLL` so rolling the pad left moves the pointer left (the steering-wheel direction felt unnatural), and change the `pointer_test` assertion `SIGN_ROLL == SIGN_YAW` with it; (2) hid-nintendo's probe on a pad-initiated reconnect intermittently fails ("Failed to get joycon info; ret=-110", no input nodes; 3 failures, then success; a fresh pair probes fine), cause unknown; (3) write the docs (`SYSTEM_ANALYSIS.md`, `native_apps/CLAUDE.md`, `README.md` pad section); (4) verify the `bt_ctl.c` eviction on a unit (a full table is probable, not measured); (5) `CONFIG_HID_NINTENDO=m` is in the branch's `kernel/config-7.3.4` and units have no depmod, so the module must ship in an image. **Later scope (operator: all of it):** the ScummVM pointer, tilt in our own games, a libretro sensor interface for the retro cores. **Done when** a Switch-mode pad moves the pointer by rolling and tilting on a unit after a pad-initiated reconnect, and the docs describe it.
@@ -107,6 +87,10 @@ Low priority (operator 2026-12-28): needs a design discussion first (enable, cal
 ### F220. Release assets of 2 GiB or more are refused by GitHub — open, found 2026-12-29 (v3.7.0)
 
 GitHub refuses a release asset of 2 GiB or more (HTTP 422). The v3.7.0 Pi source offer was 2.22 GB and was split by hand into two parts, with the joined file's sha256 kept and the join command in the release notes; the RW20 offer is 2.0 GB, near the cap. **Action:** release assembly (`release.sh`, or `rootfs/make-source-offer.sh`) splits any asset over the cap automatically and adds the part hashes (and the joined hash) to `SHA256SUMS`, with a release test that feeds it an oversize fixture. **Done when** an asset over the cap is split, hashed and joinable by the documented command without a hand step, and the test fails against the unsplit behaviour.
+
+### F224. Wine Cellar: a Bluetooth speaker switched on after a Windows program started gets no sound — parked, operator test 2026-12-31 (Pi 400)
+
+`audio_setup` in `windows_apps/win.sh` resolves the output once at start (waits up to `AUDIO_BT_WAIT`, 10 s, for a pinned sink) and Wine opens it once and never reopens it. Measured by the operator: the selected speaker off at start and a headset on, the program played through the headset; nothing on at start, the speaker switched on while the program loaded stayed silent. Switched on before the start, it plays. **Operator ruling:** no extra CPU load at run time, so a forwarding helper over a virtual card (`snd-aloop`) is out; the candidate is a Wine patch that reopens the ALSA device when a write fails or the sink comes back (no run-time cost, a Wine rebuild). **Done when** a speaker switched on after the program started plays its sound without restarting it, with no added process.
 
 ### Potential ideas (not planned)
 
@@ -117,7 +101,6 @@ Recorded so they are not lost; none has an owner or a design.
 - Notification display: an HTTP push (for example ntfy) shown on screen with an LED flash.
 - Touch drawing board or whiteboard.
 - Ambient sound or white-noise generator on `common/audio_gen.c`.
-
 
 ## Out of Scope
 

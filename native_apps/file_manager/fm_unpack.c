@@ -130,6 +130,11 @@ void fmu_cancel(FmUnpack *u) {
 
 int fmu_phase(const FmUnpack *u) { return u->phase; }
 int fmu_percent(const FmUnpack *u) { return u->phase == 2 && u->kind != FM_ARC_GZ ? u->pct : -1; }
+void fmu_progress_text(const FmUnpack *u, char *buf, size_t n) {
+    int pct = fmu_percent(u);
+    if (pct >= 0) snprintf(buf, n, "%d%%  %d FILES SO FAR", pct, u->count);
+    else snprintf(buf, n, "%d FILES SO FAR", u->count);
+}
 FmArcKind fmu_kind(const FmUnpack *u) { return u->kind; }
 
 FmuState fmu_step(FmUnpack *u, uint32_t now_ms) {
