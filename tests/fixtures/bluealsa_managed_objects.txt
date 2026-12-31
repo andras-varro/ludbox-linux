@@ -1,0 +1,223 @@
+method return time=1798691162.887896 sender=:1.3 -> destination=:1.217 serial=406 reply_serial=2
+   array [
+      dict entry(
+         object path "/org/bluealsa/hci0/dev_00_11_22_33_44_55/hfpag/sink"
+         array [
+            dict entry(
+               string "org.bluealsa.PCM1"
+               array [
+                  dict entry(
+                     string "Device"
+                     variant                         object path "/org/bluez/hci0/dev_00_11_22_33_44_55"
+                  )
+                  dict entry(
+                     string "Sequence"
+                     variant                         uint32 3
+                  )
+                  dict entry(
+                     string "Transport"
+                     variant                         string "HFP-AG"
+                  )
+                  dict entry(
+                     string "Mode"
+                     variant                         string "sink"
+                  )
+                  dict entry(
+                     string "Running"
+                     variant                         boolean false
+                  )
+                  dict entry(
+                     string "Format"
+                     variant                         uint16 33296
+                  )
+                  dict entry(
+                     string "Channels"
+                     variant                         byte 1
+                  )
+                  dict entry(
+                     string "Sampling"
+                     variant                         uint32 8000
+                  )
+                  dict entry(
+                     string "Codec"
+                     variant                         string "CVSD"
+                  )
+                  dict entry(
+                     string "Delay"
+                     variant                         uint16 10
+                  )
+                  dict entry(
+                     string "DelayAdjustment"
+                     variant                         int16 0
+                  )
+                  dict entry(
+                     string "SoftVolume"
+                     variant                         boolean false
+                  )
+                  dict entry(
+                     string "Volume"
+                     variant                         uint16 2048
+                  )
+               ]
+            )
+         ]
+      )
+      dict entry(
+         object path "/org/bluealsa/hci0/dev_00_11_22_33_44_55/rfcomm"
+         array [
+            dict entry(
+               string "org.bluealsa.RFCOMM1"
+               array [
+                  dict entry(
+                     string "Transport"
+                     variant                         string "HFP-AG"
+                  )
+                  dict entry(
+                     string "Features"
+                     variant                         array [
+                           string "echo-canceling-and-noise-reduction"
+                           string "voice-recognition"
+                           string "volume-control"
+                           string "codec-negotiation"
+                           string "esco-s4-settings"
+                        ]
+                  )
+                  dict entry(
+                     string "Battery"
+                     variant                         byte 100
+                  )
+               ]
+            )
+         ]
+      )
+      dict entry(
+         object path "/org/bluealsa/hci0/dev_00_11_22_33_44_55/hfpag/source"
+         array [
+            dict entry(
+               string "org.bluealsa.PCM1"
+               array [
+                  dict entry(
+                     string "Device"
+                     variant                         object path "/org/bluez/hci0/dev_00_11_22_33_44_55"
+                  )
+                  dict entry(
+                     string "Sequence"
+                     variant                         uint32 3
+                  )
+                  dict entry(
+                     string "Transport"
+                     variant                         string "HFP-AG"
+                  )
+                  dict entry(
+                     string "Mode"
+                     variant                         string "source"
+                  )
+                  dict entry(
+                     string "Running"
+                     variant                         boolean false
+                  )
+                  dict entry(
+                     string "Format"
+                     variant                         uint16 33296
+                  )
+                  dict entry(
+                     string "Channels"
+                     variant                         byte 1
+                  )
+                  dict entry(
+                     string "Sampling"
+                     variant                         uint32 8000
+                  )
+                  dict entry(
+                     string "Codec"
+                     variant                         string "CVSD"
+                  )
+                  dict entry(
+                     string "Delay"
+                     variant                         uint16 10
+                  )
+                  dict entry(
+                     string "DelayAdjustment"
+                     variant                         int16 0
+                  )
+                  dict entry(
+                     string "SoftVolume"
+                     variant                         boolean false
+                  )
+                  dict entry(
+                     string "Volume"
+                     variant                         uint16 2560
+                  )
+               ]
+            )
+         ]
+      )
+      dict entry(
+         object path "/org/bluealsa/hci0/dev_00_11_22_33_44_55/a2dpsrc/sink"
+         array [
+            dict entry(
+               string "org.bluealsa.PCM1"
+               array [
+                  dict entry(
+                     string "Device"
+                     variant                         object path "/org/bluez/hci0/dev_00_11_22_33_44_55"
+                  )
+                  dict entry(
+                     string "Sequence"
+                     variant                         uint32 3
+                  )
+                  dict entry(
+                     string "Transport"
+                     variant                         string "A2DP-source"
+                  )
+                  dict entry(
+                     string "Mode"
+                     variant                         string "sink"
+                  )
+                  dict entry(
+                     string "Running"
+                     variant                         boolean false
+                  )
+                  dict entry(
+                     string "Format"
+                     variant                         uint16 33296
+                  )
+                  dict entry(
+                     string "Channels"
+                     variant                         byte 2
+                  )
+                  dict entry(
+                     string "Sampling"
+                     variant                         uint32 44100
+                  )
+                  dict entry(
+                     string "Codec"
+                     variant                         string "SBC"
+                  )
+                  dict entry(
+                     string "CodecConfiguration"
+                     variant                         array of bytes [
+                           21 15 02 35
+                        ]
+                  )
+                  dict entry(
+                     string "Delay"
+                     variant                         uint16 1801
+                  )
+                  dict entry(
+                     string "DelayAdjustment"
+                     variant                         int16 0
+                  )
+                  dict entry(
+                     string "SoftVolume"
+                     variant                         boolean true
+                  )
+                  dict entry(
+                     string "Volume"
+                     variant                         uint16 32639
+                  )
+               ]
+            )
+         ]
+      )
+   ]

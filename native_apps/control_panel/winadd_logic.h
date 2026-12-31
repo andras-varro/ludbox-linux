@@ -34,9 +34,6 @@ bool wa_last_progress(const char *text, long long *done_kb, long long *total_kb)
 bool wa_last_error(const char *text, char *out, size_t n);
 /* Does the output hold an "added " line? */
 bool wa_has_added(const char *text);
-/* One /proc/mounts line whose mount point is /media/usb<...> (one component): the root
- * path and a label such as "USB stick (usb4)". */
-bool wa_usb_from_mounts_line(const char *line, char *root, size_t rn, char *label, size_t ln);
 
 /* One line of `winadd.sh ls`: "d <name>" or "f <name>" (the wine account's own tree, which the caller cannot read). */
 bool wa_parse_ls_line(const char *line, char *name, size_t n, bool *is_dir);

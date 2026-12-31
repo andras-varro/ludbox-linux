@@ -6,6 +6,7 @@
 #define PRIV_ARGV_H
 
 #include <string.h>
+#include <sys/wait.h>
 
 /* Fills out (NULL-terminated, at most cap entries including the terminator) with
  * "arca_priv", "wine-launch", stem.  Returns the entry count excluding the terminator, or -1 when stem is
@@ -23,6 +24,16 @@ static inline int launcher_priv_argv(const char *stem, const char **out, int cap
  * settings= command, whose choices (Windows version, screen size, pad) are the install session's. */
 static inline int launcher_settings_first(const char *stem, int privileged, const char *settings) {
     return stem && privileged && settings && settings[0] && strcmp(stem, "install") == 0;
+}
+
+/* The Game settings page (`control_panel --game-settings`) has a START button: it ends the process with this code
+ * and the launcher then starts the very tile the settings belong to.  Any other end (the back arrow, 0) is cancel.
+ * 75 is taken (win.sh: a lab job runs). */
+#define LAUNCHER_SETTINGS_START_CODE 76
+
+/* 1 when a raw waitpid status of the settings screen is a clean exit with the START code. */
+static inline int launcher_settings_start(int raw_status) {
+    return raw_status != -1 && WIFEXITED(raw_status) && WEXITSTATUS(raw_status) == LAUNCHER_SETTINGS_START_CODE;
 }
 
 #endif

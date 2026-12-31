@@ -1029,3 +1029,102 @@ FmEditPlan fm_edit_plan(const char *path, bool expert, long long *size_out) {
     if (st.st_size > FM_ROOT_EDIT_MAX) return FM_EDIT_TOO_BIG;
     return FM_EDIT_ROOT_COPY;
 }
+
+/* ── Progress by bytes and by entries ────────────────────────────────────── */
+
+/* The decimal token that starts at the nth (0-based) space-separated token of line, or -1 when it is not all digits. */
+static long long arc_size_tok(const char *line, int n) {
+    const char *q = line;
+    for (int i = 0; i < n; i++) q = arc_tok(q);
+    while (*q == ' ') q++;
+    if (*q < '0' || *q > '9') return -1;
+    long long v = 0;
+    for (; *q >= '0' && *q <= '9'; q++) { v = v * 10 + (*q - '0'); if (v > (1LL << 50)) return -1; }
+    return *q == ' ' || *q == '\0' ? v : -1;
+}
+
+static bool arc_tok_has(const char *p, const char *set) {
+    while (*p == ' ') p++;
+    for (; *p && *p != ' '; p++) if (strchr(set, *p)) return true;
+    return false;
+}
+
+long long fm_archive_list_bytes(FmArcKind kind, const char *listing, int *entries) {
+    long long sum = 0;
+    int n = 0;
+    for (const char *l = listing; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        char line[FM_PATH_MAX + 128];
+        if (len < sizeof line) {
+            memcpy(line, l, len);
+            line[len] = '\0';
+            while (len && line[len - 1] == '\r') line[--len] = '\0';
+            long long sz = -1;
+            bool folder = false;
+            if (kind == FM_ARC_ZIP) {
+                /* "Length Date Time Name": the date has - or /, the time a colon; the footer ("5005   3 files") has neither */
+                const char *d = arc_tok(line), *t = arc_tok(d);
+                if (arc_tok_has(d, "-/") && arc_tok_has(t, ":")) {
+                    sz = arc_size_tok(line, 0);
+                    const char *nm = arc_tok(t);
+                    while (*nm == ' ') nm++;
+                    folder = *nm && nm[strlen(nm) - 1] == '/';
+                }
+            } else if (len && strchr("-dlhcbps", line[0])) {
+                sz = arc_size_tok(line, kind == FM_ARC_BSD ? 4 : 2);   /* GNU and BusyBox: perms owner/group SIZE; bsdtar: perms links owner group SIZE */
+                folder = line[0] == 'd';
+            }
+            if (sz >= 0 && !folder) { sum += sz; n++; }
+        }
+        if (!e) break;
+        l = e + 1;
+    }
+    if (entries) *entries = n;
+    return sum;
+}
+
+static bool stats_walk(const char *path, int depth, int *files, long long *bytes) {
+    struct stat st;
+    if (lstat(path, &st) < 0) return false;
+    if (!S_ISDIR(st.st_mode)) { ++*files; *bytes += (long long)st.st_size; return true; }
+    if (depth >= FM_MAX_DEPTH) return false;
+    DIR *d = opendir(path);
+    if (!d) return false;
+    bool ok = true;
+    struct dirent *de;
+    while (ok && (de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char sub[FM_PATH_MAX];
+        if (!fm_path_join(path, de->d_name, sub, sizeof sub)) { ok = false; break; }
+        ok = stats_walk(sub, depth + 1, files, bytes);
+    }
+    closedir(d);
+    return ok;
+}
+
+bool fm_tree_stats(const char *path, int *files, long long *bytes) {
+    int f = 0;
+    long long b = 0;
+    if (!stats_walk(path, 0, &f, &b)) return false;
+    *files = f; *bytes = b;
+    return true;
+}
+
+int fm_progress_pct(long long done, long long total, int prev, bool finished) {
+    if (finished) return 100;
+    if (total <= 0) return prev > 0 ? (prev > 99 ? 99 : prev) : -1;
+    if (done < 0) done = 0;
+    int p = done >= total ? 99 : (int)(done * 100 / total);
+    if (p > 99) p = 99;
+    if (p < prev) p = prev > 99 ? 99 : prev;
+    return p;
+}
+
+int fm_job_pct(const FmJob *j, int prev, bool finished) {
+    if (finished) return 100;
+    if (j->files_total <= 0) return prev > 0 ? (prev > 99 ? 99 : prev) : -1;
+    long long part = j->in_fd >= 0 && j->cur_total > 0 ? (long long)(j->cur_done * 1000 / j->cur_total) : 0;
+    if (part > 999) part = 999;
+    return fm_progress_pct((long long)j->files_done * 1000 + part, (long long)j->files_total * 1000, prev, false);
+}

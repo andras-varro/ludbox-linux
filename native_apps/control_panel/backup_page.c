@@ -38,6 +38,7 @@
 #include "../common/common.h"
 #include "../common/list_view.h"
 #include "../common/usb_watch.h"
+#include "../common/usb_roots.h"
 #include "../common/pin_gate.h"
 #include "users_logic.h"
 #include "../file_manager/fm_core.h"
@@ -232,11 +233,15 @@ static void find_stick(void) {
         snprintf(stick_note, sizeof stick_note, "NO USB SUPPORT ON THIS SYSTEM");
         return;
     }
-    const char *const argv[] = { "usb-mount", NULL };
-    char err[64];
+    UsbRoot ur[USB_ROOTS_MAX];
+    bool helper;
     out_buf[0] = '\0';
-    (void)err;
-    if (priv_run(argv, NULL, 0, NULL, out_buf, sizeof out_buf) < 0) return;
+    int nu = usb_roots_scan(ur, USB_ROOTS_MAX, out_buf, sizeof out_buf, &helper);
+    if (!helper) return;
+    if (nu > 0) {                                      /* the first stick, from /proc/mounts: the same list every app shows */
+        snprintf(stick_mp, sizeof stick_mp, "%s", ur[0].path);
+        stick_ok = true;
+    }
     for (char *l = out_buf; l && *l; ) {
         char *nl = strchr(l, '\n');
         if (nl) *nl = '\0';

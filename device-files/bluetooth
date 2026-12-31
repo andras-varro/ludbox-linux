@@ -580,6 +580,108 @@ start_probe() {
   echo "  probe watcher started (pid $!)"
 }
 
+# ── keeping a Bluetooth speaker awake ──
+# A speaker that powers itself off after minutes of silence leaves the next game with no sound.
+# With bt_keepalive=on (system key, written by the Audio page; off by default) keepalive-watch
+# wakes every KA_INTERVAL s and, for each BlueALSA A2DP sink whose PCM1 property Running is
+# false (nothing is playing on it), plays one second of a 30 Hz square wave at about -60 dBFS
+# (peak 30 of 32768) through the sink's bluealsa PCM. A sink that is Running is never touched.
+# Whether such a burst keeps a given speaker on is [inferred, not measured on a unit]: digital
+# zeros may not count as sound to its silence detector. The setting is read at every wake-up,
+# so switching it needs no restart. The BT_* variables are for the host test.
+KAPID=${BT_KAPID:-/var/run/bluetooth-keepalive.pid}
+KA_INTERVAL=${BT_KA_INTERVAL:-120}
+KA_BURST_CAP=${BT_KA_BURST_CAP:-15}   # s before a burst that does not end is killed
+if [ -n "${BT_CONFIG:-}" ]; then KACONF=$BT_CONFIG
+else KACONF=/etc/arca/system.conf; [ -f "$KACONF" ] || KACONF=/opt/games/arca_config.conf; fi
+
+ka_enabled() { [ "$(sed -n 's/^bt_keepalive=//p' "$KACONF" 2>/dev/null | tail -n 1)" = on ]; }
+# AUDIO ENABLED off on the Audio page silences the bursts too. The one rule lives in the C resolver: arca-audio-pcm,
+# run as the default user (whose profile file holds the setting), prints "null" then. No resolver: treat audio as on.
+KAPCM=${BT_AUDIO_PCM:-/opt/games/arca-audio-pcm}
+KAUSERSH=${ARCA_USER_SH:-/usr/lib/arca/user.sh}
+ka_audio_on() {
+  [ -x "$KAPCM" ] || return 0
+  [ -r "$KAUSERSH" ] && . "$KAUSERSH"
+  if [ -n "${ARCA_USER:-}" ] && command -v su > /dev/null 2>&1; then
+    p=$(su -s /bin/sh "$ARCA_USER" -c "$KAPCM" 2>/dev/null)
+  else
+    p=$("$KAPCM" 2>/dev/null)
+  fi
+  [ "$p" != null ]
+}
+
+# stdin: a BlueALSA GetManagedObjects reply. Prints the address of every A2DP sink
+# (.../dev_XX_XX_XX_XX_XX_XX/a2dpsrc/sink) whose Running property is false, one per line.
+ka_idle_sinks() {
+  awk '/^ *object path "/ { m = ""
+         if (match($0, /\/dev_[0-9A-Fa-f_]+\/a2dpsrc\/sink"/)) { m = substr($0, RSTART + 5, 17); gsub(/_/, ":", m) } }
+       m != "" && /string "Running"/ { want = 1; next }
+       want { if ($0 ~ /boolean false/) print m; want = 0 }'
+}
+
+# One second of 48 kHz S16_LE stereo on stdout: 30 Hz square wave, 800 frames of +30 then 800
+# of -30 (no other tool is needed to make it; printf octal escapes are POSIX).
+ka_signal() {
+  p=; n=0
+  while [ "$n" -lt 800 ]; do p="$p\\036\\000\\036\\000"; n=$((n + 1)); done
+  n=0
+  while [ "$n" -lt 800 ]; do p="$p\\342\\377\\342\\377"; n=$((n + 1)); done
+  n=0
+  # shellcheck disable=SC2059 # $p is the format on purpose: octal escapes
+  while [ "$n" -lt 30 ]; do printf "$p"; n=$((n + 1)); done
+}
+
+# One burst to sink $1; ended after KA_BURST_CAP s if it stalls (the unit has no timeout).
+ka_burst() {
+  ka_signal | aplay -q -D "bluealsa:DEV=$1,PROFILE=a2dp" -t raw -f S16_LE -r 48000 -c 2 2>/dev/null &
+  bp=$!
+  i=0
+  while kill -0 "$bp" 2>/dev/null; do
+    if [ "$i" -ge "$KA_BURST_CAP" ]; then
+      kill "$bp" 2>/dev/null
+      log "keepalive: burst to $1 did not end, killed"
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  log "keepalive: burst to $1"
+}
+
+ka_pass() {
+  ka_enabled && ka_audio_on || return 0
+  for d in $(DBUS_SYSTEM_BUS_ADDRESS=$BUS dbus-send --system --print-reply --dest=org.bluealsa \
+      /org/bluealsa org.freedesktop.DBus.ObjectManager.GetManagedObjects 2>/dev/null | ka_idle_sinks); do
+    ka_burst "$d"
+  done
+}
+
+keepalive_watch() {
+  echo $$ > "$KAPID"
+  trap 'rm -f "$KAPID"; exit 0' TERM
+  while :; do
+    ka_pass
+    [ -z "$BT_ONESHOT" ] || return 0
+    zz "$KA_INTERVAL"
+  done
+}
+
+keepalive_pid() {
+  p=$(cat "$KAPID" 2>/dev/null) || return 0
+  tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q ' keepalive-watch' && echo "$p"
+}
+
+start_keepalive() {
+  p=$(keepalive_pid)
+  if [ -n "$p" ]; then
+    echo "  keep-alive watcher already running (pid $p)"
+    return 0
+  fi
+  "$0" keepalive-watch </dev/null >/dev/null 2>&1 &
+  echo "  keep-alive watcher started (pid $!)"
+}
+
 is_loaded() { lsmod | cut -d' ' -f1 | grep -qx "$(echo "${1%.ko}" | tr - _)"; }
 
 # uinput: bluetoothd's AVRCP (profiles/audio/avctp.c) creates one input device per connected
@@ -649,9 +751,19 @@ case "$1" in
     start_watch
     start_recover
     start_probe
+    start_keepalive
     ;;
   watch)
     watch
+    ;;
+  keepalive-watch)
+    keepalive_watch
+    ;;
+  keepalive-sinks)
+    ka_idle_sinks
+    ;;
+  keepalive-signal)
+    ka_signal
     ;;
   probe-watch)
     probe_watch
@@ -673,6 +785,9 @@ case "$1" in
     p=$(probe_pid)
     [ -z "$p" ] || kill "$p" 2>/dev/null
     rm -f "$PROBEPID"
+    p=$(keepalive_pid)
+    [ -z "$p" ] || kill "$p" 2>/dev/null
+    rm -f "$KAPID"
     stop_exe bluealsa
     stop_exe bluetoothd
     # Reverse load order, so a redeploy's restart loads the new modules. A module in use
@@ -694,6 +809,8 @@ case "$1" in
     echo "recovery watcher: ${p:-not running}"
     p=$(probe_pid)
     echo "probe watcher: ${p:-not running}"
+    p=$(keepalive_pid)
+    echo "keep-alive watcher: ${p:-not running}"
     for a in /sys/class/bluetooth/hci*; do
       [ -e "$a" ] && echo "adapter: ${a##*/}"
     done

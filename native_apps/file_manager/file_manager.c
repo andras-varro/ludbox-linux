@@ -39,6 +39,7 @@
 #include "../common/ui_zone.h"
 #include "../common/ui_flow.h"
 #include "../common/usb_watch.h"
+#include "../common/usb_roots.h"
 #include "../common/priv_client.h"
 #include "../common/priv_ui.h"
 #include "../common/pin_gate.h"
@@ -194,8 +195,24 @@ static int refresh_roots(void) {
     }
 
     FmStLine lines[16];
-    int n = run_storage("mount", NULL, lines, 16);
-    have_helper = n >= 0;
+    static char vbuf[4096];
+    UsbRoot ur[USB_ROOTS_MAX];
+    int nu = usb_roots_scan(ur, USB_ROOTS_MAX, vbuf, sizeof vbuf, &have_helper);
+    int n = 0;
+    for (int i = 0; i < nu && n < 16; i++) {          /* the mounted sticks: /proc/mounts, once each */
+        memset(&lines[n], 0, sizeof lines[n]);
+        lines[n].kind = FM_ST_ALREADY;
+        snprintf(lines[n].mp, sizeof lines[n].mp, "%.31s", ur[i].path);
+        n++;
+    }
+    for (char *p = vbuf; *p && n < 16;) {              /* the ones that could not be: the verb's UNSUPPORTED / FAILED lines */
+        char *e = strchr(p, '\n');
+        if (e) *e = '\0';
+        FmStLine l = fm_parse_storage_line(p);
+        if (l.kind == FM_ST_UNSUPPORTED || l.kind == FM_ST_FAILED) lines[n++] = l;
+        if (!e) break;
+        p = e + 1;
+    }
     int sticks = 0;
     for (int i = 0; i < n; i++) {
         char label[64], note[96];
@@ -770,6 +787,7 @@ static void dlg_info(const char *title, const char *msg) {
 
 static FmJob job;
 static bool  job_active;
+static int   job_pct = -1;      /* last bar value, so the bar never steps back */
 
 static void show_progress(void) {
     modal_dialog_init(&dlg, job.op == FM_OP_COPY ? "COPYING" : job.op == FM_OP_MOVE ? "MOVING" : "DELETING", "", 1);
@@ -779,6 +797,8 @@ static void show_progress(void) {
 
 static void update_progress(void) {
     char nm[96], l2[48] = "", l3[64];
+    if (job.files_done == 0) job_pct = -1;
+    if (job.op != FM_OP_DELETE) { job_pct = fm_job_pct(&job, job_pct, false); modal_dialog_set_progress(&dlg, job_pct); }
     lv_fit(nm, sizeof nm, fm_base(fm_job_current(&job)), 380, 2);
     if (job.in_fd >= 0 && job.cur_total > 0) {
         char a[16], b[16];
@@ -788,10 +808,12 @@ static void update_progress(void) {
     }
     char t[16];
     fm_format_size(job.bytes_done, t, sizeof t);
+    char pcs[8] = "";
+    if (job_pct >= 0) snprintf(pcs, sizeof pcs, "%d%%  ", job_pct);
     if (job.op == FM_OP_DELETE) snprintf(l3, sizeof l3, "%d DELETED", job.files_done);
-    else if (job.files_total >= 0) snprintf(l3, sizeof l3, "%s  %d OF %d FILES", t, fm_progress_index(job.files_done, job.files_total, true), job.files_total);
+    else if (job.files_total >= 0) snprintf(l3, sizeof l3, "%s%s  %d OF %d FILES", pcs, t, fm_progress_index(job.files_done, job.files_total, true), job.files_total);
     else                        snprintf(l3, sizeof l3, "TOTAL %s  %d FILES", t, job.files_done);
-    snprintf(dlg.message, sizeof dlg.message, "%.70s\n%.20s\n%.30s", nm, l2, l3);
+    snprintf(dlg.message, sizeof dlg.message, "%.70s\n%.20s\n%.38s", nm, l2, l3);
 }
 
 static void open_conflict(void) {
@@ -1198,7 +1220,12 @@ static void unpack_message(void) {
     lv_fit(nm, sizeof nm, up.u.arc_name, 380, 2);
     if (fmu_phase(&up.u) == 1) snprintf(dlg.message, sizeof dlg.message, "%.70s\nCHECKING THE FILE LIST", nm);
     else if (fmu_kind(&up.u) == FM_ARC_GZ) snprintf(dlg.message, sizeof dlg.message, "%.70s\nINTO A NEW FOLDER", nm);
-    else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.u.count);
+    else {
+        int pct = fmu_percent(&up.u);
+        if (pct >= 0) snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d%%  %d FILES SO FAR", nm, pct, up.u.count);
+        else snprintf(dlg.message, sizeof dlg.message, "%.70s\n%d FILES SO FAR", nm, up.u.count);
+    }
+    if (fmu_kind(&up.u) != FM_ARC_GZ) modal_dialog_set_progress(&dlg, fmu_percent(&up.u));   /* the shared bar; empty while the list is read */
 }
 
 static void unpack_fail(const char *what) {

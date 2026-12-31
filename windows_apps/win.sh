@@ -141,7 +141,15 @@ audio_setup() {
     AUDIO_PCM=
     for t in /opt/games/arca-audio-pcm /usr/bin/arca-audio-pcm; do
         if [ -x "$t" ]; then
-            AUDIO_PCM=$("$t" 2>/dev/null)
+            # As the arca account, not as root: the resolver reads the account's settings (fixed device, pinned
+            # headset, profile) from its own home, which for root is another directory, so run as root it knows
+            # none of them and answers an unpinned "plug:bluealsa" (measured on the Pi 400: with two sinks
+            # connected, Wine played through the one the Audio page had not selected).
+            if [ -n "${ARCA_USER:-}" ] && command -v su > /dev/null 2>&1; then
+                AUDIO_PCM=$(su -s /bin/sh "$ARCA_USER" -c "$t" 2>/dev/null)
+            else
+                AUDIO_PCM=$("$t" 2>/dev/null)
+            fi
             break
         fi
     done
@@ -156,7 +164,7 @@ audio_setup() {
     # tried: opening it here would only start the connection early. An older tool without --check ignores the
     # arguments and passes.
     case $AUDIO_PCM in
-    "" | plug:bluealsa | bluealsa) ;;
+    "" | plug:bluealsa | bluealsa | bluealsa:*) ;;
     *) "$t" --check "$AUDIO_PCM" >/dev/null 2>&1 || AUDIO_PCM=null ;;
     esac
     # An HDMI output that opens fine but whose monitor has no speakers (its ELD, the EDID-like block the card exports,
@@ -171,6 +179,53 @@ audio_setup() {
         hd_sad=$(amixer -c "$hd_card" cget iface=PCM,name=ELD 2>/dev/null |
             awk -F'[=,]' '/: values=0x/ { print (substr($7, 3, 1) == "0") ? 0 : 1; exit }')
         [ "$hd_sad" = 0 ] && AUDIO_PCM=null
+        ;;
+    esac
+    # Bluetooth, unpinned: "bluealsa" alone means the first PCM BlueALSA lists, and a speaker that has just come back lists its
+    # A2DP sink a few seconds after the link is up (or lists another paired device first). Name the A2DP sink that is
+    # there, waiting up to AUDIO_BT_WAIT seconds (10) for one, and say which in the session log.
+    # The user's selected sink arrives already pinned ("bluealsa:DEV=<mac>,PROFILE=a2dp"): it is kept, only waited for.
+    case $AUDIO_PCM in
+    bluealsa:DEV=*,PROFILE=a2dp)
+        if command -v bluealsa-aplay > /dev/null 2>&1; then
+            ba_sel=${AUDIO_PCM#bluealsa:DEV=}
+            ba_sel=${ba_sel%%,*}
+            ba_n=0
+            while :; do
+                if bluealsa-aplay -L 2>/dev/null | grep -qi "^bluealsa:DEV=$ba_sel,PROFILE=a2dp"; then
+                    echo "win.sh: audio: Bluetooth sink $ba_sel (A2DP, selected) after ${ba_n}s" >&2
+                    break
+                fi
+                if [ "$ba_n" -ge "${AUDIO_BT_WAIT:-10}" ]; then
+                    echo "win.sh: audio: selected Bluetooth sink $ba_sel not listed after ${ba_n}s, keeping it" >&2
+                    break
+                fi
+                ba_n=$((ba_n + 1))
+                sleep 1
+            done
+        fi
+        ;;
+    esac
+    case $AUDIO_PCM in
+    plug:bluealsa | bluealsa)
+        if command -v bluealsa-aplay > /dev/null 2>&1; then
+            ba_mac=
+            ba_n=0
+            while :; do
+                ba_mac=$(bluealsa-aplay -L 2>/dev/null | sed -n 's/^bluealsa:DEV=\([0-9A-Fa-f:]*\),PROFILE=a2dp.*/\1/p' | head -n 1)
+                if [ -n "$ba_mac" ] || [ "$ba_n" -ge "${AUDIO_BT_WAIT:-10}" ]; then
+                    break
+                fi
+                ba_n=$((ba_n + 1))
+                sleep 1
+            done
+            if [ -n "$ba_mac" ]; then
+                echo "win.sh: audio: Bluetooth sink $ba_mac (A2DP) after ${ba_n}s" >&2
+                AUDIO_PCM="bluealsa:DEV=$ba_mac,PROFILE=a2dp"
+            else
+                echo "win.sh: audio: no A2DP sink listed after ${ba_n}s, leaving the default Bluetooth PCM" >&2
+            fi
+        fi
         ;;
     esac
     case $AUDIO_PCM in

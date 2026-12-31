@@ -26,6 +26,10 @@ static void test_kind(void)
     CHECK(audio_mark_kind(true, AUDIO_VOLUME_MAX) == TB_AUDIO_W3);
     CHECK(audio_mark_kind(false, 0) == TB_AUDIO_NOHW);
     CHECK(audio_mark_kind(false, 9) == TB_AUDIO_NOHW);
+    /* AUDIO ENABLED off shows the red cross whatever the volume step */
+    CHECK(audio_mark_kind(true, audio_mark_level(false, 9)) == TB_AUDIO_MUTE);
+    CHECK(audio_mark_kind(true, audio_mark_level(false, AUDIO_VOLUME_MAX)) == TB_AUDIO_MUTE);
+    CHECK(audio_mark_kind(true, audio_mark_level(true, 9)) == TB_AUDIO_W2);
     CHECK(audio_mark_waves(TB_AUDIO_MUTE) == 0);
     CHECK(audio_mark_waves(TB_AUDIO_NOHW) == 0);
     CHECK(audio_mark_waves(TB_AUDIO_W1) == 1);

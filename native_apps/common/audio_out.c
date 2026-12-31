@@ -1497,8 +1497,22 @@ bool audio_out_bt_is_pinned(int saved_choice, const char *saved_addr,
            strcasecmp(saved_addr, dev_addr) == 0;
 }
 
+bool audio_out_enabled(void)
+{
+    /* The one place the user's AUDIO ENABLED setting (audio_enabled, per-profile user file, the one the
+     * Audio page writes) is applied to a device choice: every client reaches a device through
+     * audio_out_device_path(), so ScummVM, the retro frontend and the Wine Cellar need no check of their
+     * own.  audio.c keeps its own early return (it also skips the clip loading) through the same
+     * config_audio_enabled() rule. */
+    Config cfg;
+    config_init(&cfg);
+    config_load(&cfg);          /* silent if the file is missing: audio is then on */
+    return config_audio_enabled(&cfg);
+}
+
 const char *audio_out_device_path(void)
 {
+    if (!audio_out_enabled()) return NULL;
     /* Bluetooth is asked only under a preference that can pick it: the probe
      * can open a PCM, and "onboard" / "usb" would throw the answer away. */
     bool can_bt = strcmp(audio_dev_pref, "auto") == 0 ||
@@ -1525,7 +1539,8 @@ const char *audio_out_device_pcm(const char *path)
 
 bool audio_out_device_is_onboard(void)
 {
-    return strcmp(audio_out_device_path(), AUDIO_DEV_ONBOARD) == 0;
+    const char *p = audio_out_device_path();
+    return p && strcmp(p, AUDIO_DEV_ONBOARD) == 0;
 }
 
 /* ── The ALSA backend ────────────────────────────────────────────────────────
@@ -2004,6 +2019,7 @@ int audio_out_open_resolved(AudioOut *out, int rate_req, int channels_req,
      * end: nothing is below it. */
     for (int attempt = 0; attempt < 4; attempt++) {
         const char *path = audio_out_device_path();
+        if (!path) return -1;   /* audio disabled by the user: no device for anyone */
         if (open_on(out, path, rate_req, channels_req) == 0) {
             if (path_out) *path_out = out->open_path;
             return 0;
@@ -2064,6 +2080,7 @@ bool audio_out_usb_returned(AudioOut *out)
      * unplugged or reconnected.  Only a move UP counts: the current sink
      * flickering out of a probe is not a reason to leave it. */
     const char *target = audio_out_device_path();
+    if (!target) return false;
     bool better = audio_out_sink_better(target, out->open_path);
     bool before = out->better_seen;
     out->better_seen = better;

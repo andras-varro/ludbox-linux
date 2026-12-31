@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2016,SC2034,SC1090  # script text and a cut-out function are quoted on purpose
+# shellcheck disable=SC2016,SC2034,SC1090,SC2030,SC2031  # script text and a cut-out function are quoted on purpose
 #
 # win_audio_test.sh - windows_apps/win.sh audio_setup() prepares the chroot's ALSA for the wine account. win.sh runs as
 # root under the privilege helper's umask 077, so what it writes is 0600 root, which Wine (the wine account) cannot
@@ -90,5 +90,54 @@ check "D a USB card is not judged by an ELD" grep -q 'slave.pcm "plughw:CARD=Dev
 ELD_FAIL=1; run default:CARD=vc4hdmi0 "$TMP/host/none.conf" 0
 check "D an amixer that fails leaves the HDMI card alone" grep -q 'slave.pcm "plughw:CARD=vc4hdmi0,DEV=0"' "$TMP/r/etc/asound.conf"
 ELD_FAIL=
+# E a Bluetooth sink that has just come back: an unpinned bluealsa answer is pinned to the A2DP sink BlueALSA lists, after a
+# wait for it, and the choice goes to stderr (the session log)
+mkdir -p "$TMP/ba"
+cat > "$TMP/ba/bluealsa-aplay" <<'STUB'
+#!/bin/sh
+n=$(cat "$BA_COUNT" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$BA_COUNT"
+[ "$n" -gt "${BA_AFTER:-0}" ] && printf '%s\n' "$BA_LIST"
+exit 0
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$TMP/ba/sleep"; chmod +x "$TMP/ba/bluealsa-aplay" "$TMP/ba/sleep"
+BA_SCO=$'bluealsa:DEV=00:11:22:33:44:01,PROFILE=sco,SRV=org.bluealsa\n    SPEAKER, playback\nbluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp,SRV=org.bluealsa\n    HEADSET, playback'
+runE() { R="$TMP/r"; rm -rf "$R"; mkdir -p "$R/etc"; echo 0 > "$TMP/ba.count"
+    ( umask 077; . "$TMP/fn.sh"; ANSWER=plug:bluealsa HOST_CONF="$TMP/host/none.conf" R="$R" CHECK_RC=0 BA_LIST="$1" BA_AFTER="${2:-0}" BA_COUNT="$TMP/ba.count" AUDIO_BT_WAIT=5
+      export ANSWER CHECK_RC BA_LIST BA_AFTER BA_COUNT AUDIO_BT_WAIT; PATH="$TMP/ba:$PATH"; audio_setup ) 2> "$TMP/e.err"; }
+runE "$BA_SCO"
+check "E the listed A2DP sink is pinned (a SCO entry listed first is skipped)" grep -q 'slave.pcm "bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp"' "$TMP/r/etc/asound.conf"
+check "E the choice is logged on stderr" grep -q 'win.sh: audio: Bluetooth sink 00:11:22:33:44:55' "$TMP/e.err"
+runE "$BA_SCO" 3
+check "E an A2DP sink that appears on the 4th look is waited for" grep -q 'DEV=00:11:22:33:44:55,PROFILE=a2dp' "$TMP/r/etc/asound.conf"
+runE "$BA_SCO" 99
+check "E no A2DP sink within the wait leaves the default Bluetooth PCM" grep -q 'slave.pcm "bluealsa"' "$TMP/r/etc/asound.conf"
+check "E ... and says so" grep -q 'no A2DP sink listed' "$TMP/e.err"
+# E2 the user's selected Bluetooth sink: arca-audio-pcm run as root cannot see the arca account's settings (its home is
+# root's) and answers an unpinned "plug:bluealsa", so the resolver is run AS the arca account, where it answers the pinned
+# "bluealsa:DEV=<mac>,PROFILE=a2dp". That sink is the one used, however many others BlueALSA lists, and is waited for.
+printf '#!/bin/sh\necho "$*" >> "$SU_LOG"\nwhile [ "$1" != -c ]; do shift; done\nshift\nexec sh -c "$1"\n' > "$TMP/ba/su"
+chmod +x "$TMP/ba/su"
+BA_TWO=$'bluealsa:DEV=00:11:22:33:44:55,PROFILE=a2dp,SRV=org.bluealsa\n    FIRST, playback\nbluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp,SRV=org.bluealsa\n    SECOND, playback'
+runP() { # <answer> <list> [<listed after N looks>]
+    R="$TMP/r"; rm -rf "$R"; mkdir -p "$R/etc"; echo 0 > "$TMP/ba.count"; : > "$TMP/su.log"
+    ( umask 077; . "$TMP/fn.sh"; ANSWER="$1" HOST_CONF="$TMP/host/none.conf" R="$R" CHECK_RC=0 BA_LIST="$2" BA_AFTER="${3:-0}" BA_COUNT="$TMP/ba.count" AUDIO_BT_WAIT=5 ARCA_USER=arca SU_LOG="$TMP/su.log"
+      export ANSWER CHECK_RC BA_LIST BA_AFTER BA_COUNT AUDIO_BT_WAIT SU_LOG; PATH="$TMP/ba:$PATH"; audio_setup ) 2> "$TMP/e.err"; }
+runP "bluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp" "$BA_TWO"
+check "E2 the selected sink (listed second of two) is the one pinned" grep -q 'slave.pcm "bluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp"' "$TMP/r/etc/asound.conf"
+check "E2 the first A2DP sink is not pinned" test -z "$(grep 44:55 "$TMP/r/etc/asound.conf")"
+check "E2 the choice is logged" grep -q 'win.sh: audio: Bluetooth sink 00:11:22:33:44:99' "$TMP/e.err"
+check "E2 the resolver is run as the arca account" grep -q -- '-c .*arca-audio-pcm' "$TMP/su.log"
+check "E2 ... as the account named ARCA_USER" grep -q ' arca -c ' "$TMP/su.log"
+runP "bluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp" "$BA_TWO" 3
+check "E2 the selected sink is waited for (4th look)" test "$(cat "$TMP/ba.count")" = 4
+runP "bluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp" "$BA_SCO" 99
+check "E2 a selected sink never listed stays pinned, not swapped for another" grep -q 'slave.pcm "bluealsa:DEV=00:11:22:33:44:99,PROFILE=a2dp"' "$TMP/r/etc/asound.conf"
+check "E2 ... and says so" grep -q 'selected Bluetooth sink 00:11:22:33:44:99 not listed' "$TMP/e.err"
+runP "plug:bluealsa" "$BA_TWO"
+check "E2 nothing selected: the first A2DP sink is used" grep -q 'DEV=00:11:22:33:44:55,PROFILE=a2dp' "$TMP/r/etc/asound.conf"
+runP "" "$BA_TWO"
+check "E2 a resolver that answers nothing leaves no asound.conf" test ! -e "$TMP/r/etc/asound.conf"
+run bluealsa "$TMP/host/none.conf" 0
+check "E without bluealsa-aplay the default Bluetooth PCM stays" grep -q 'slave.pcm "bluealsa"' "$TMP/r/etc/asound.conf"
 echo "win_audio_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

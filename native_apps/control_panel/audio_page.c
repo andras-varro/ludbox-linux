@@ -19,6 +19,7 @@
 #include "../common/eq_panel.h"
 #include "../common/gamepad.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +47,7 @@ typedef struct {
 
 static AudioPageState audio_state;      /* the values, as saved */
 static bool mark_on = true;             /* topbar_audio: the ICON switch */
+static bool ka_on, ka_avail;            /* bt_keepalive as saved; whether a Bluetooth adapter is present */
 
 /* The page's own bus: open while the page is up, so TEST is a queue and a pump
  * rather than an open, a blocking hold and a close per press. */
@@ -56,6 +58,18 @@ static int   page_audio_idx;            /* the dev_idx it was opened on */
 /* What the last paint showed for "is a USB DAC there" — input() compares the
  * live probe against it, so a DAC plugged in or pulled repaints the OUTPUT field
  * without waiting for an unrelated touch. */
+
+/* Whether a Bluetooth adapter is there (/sys/class/bluetooth/hci*): the keep-alive switch is offered only then. */
+static bool bt_adapter_present(void) {
+    DIR *d = opendir("/sys/class/bluetooth");
+    if (!d) return false;
+    bool found = false;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL)
+        if (!strncmp(e->d_name, "hci", 3)) { found = true; break; }
+    closedir(d);
+    return found;
+}
 
 /* Every value read through config.c's helpers, which are what common/audio.c
  * reads, so the switch on screen cannot disagree with what a game will do —
@@ -72,6 +86,8 @@ static void audio_page_load(const Config *cfg) {
     int v = config_get_int(cfg, AUDIO_VOLUME_KEY, AUDIO_VOLUME_DEFAULT);
     audio_state.volume = v < 0 ? 0 : v > AUDIO_VOLUME_MAX ? AUDIO_VOLUME_MAX : v;
     mark_on = topbar_audio_enabled(cfg);
+    ka_on = !strcmp(config_get(cfg, "bt_keepalive", "off"), "on");
+    ka_avail = bt_adapter_present();
 }
 
 /* Writes the four keys into the FILE by re-reading it, not by saving the
@@ -180,6 +196,7 @@ static void audio_page_reset_defaults(Config *cfg) {
 static ToggleSwitch audio_toggle;
 static ToggleSwitch music_toggle, effects_toggle;
 static ToggleSwitch mark_toggle;          /* ICON: the speaker mark in the top bar (topbar_audio); not part of the audio settings */
+static ToggleSwitch ka_toggle;            /* KEEP BT SPEAKER AWAKE (bt_keepalive, a system key read by device-files/bluetooth); only with a Bluetooth adapter */
 static Button       test_audio_btn;
 static Button       mix_test_btn;
 static EqHSlider    vol_slider;               /* VOL row: label, slider, readout right of it (drawn text) */
@@ -197,6 +214,7 @@ static Config      *eq_cfg;            /* the page's own Config, kept from input
 #define AUD_ROW3_Y     (AUD_ROW2_Y + 54)
 #define AUD_ROW4_Y     (AUD_ROW3_Y + 54)
 #define AUD_ROW5_Y     (AUD_ROW4_Y + 44)
+#define AUD_ROW6_Y     (AUD_ROW5_Y + 44)
 #define AUD_VOL_BTN_W  50
 #define AUD_VOL_BTN_H  30
 #define AUD_TRACK_W    60
@@ -303,6 +321,8 @@ static void audio_page_layout(void) {
 
     toggle_init(&mark_toggle, effects_toggle.x + AUD_TRACK_W + 8 + text_measure_width("EFFECTS", 1) + 40, AUD_ROW2_Y,
                 AUD_TRACK_W, AUD_TRACK_H, "ICON", mark_on);
+    toggle_init(&ka_toggle, CONTENT_LEFT + 5, AUD_ROW6_Y,
+                AUD_TRACK_W, AUD_TRACK_H, "KEEP BT SPEAKER AWAKE", ka_on);
 
     out_sig = -1;                       /* geometry changed: rebuild the OUTPUT field */
     out_refresh();
@@ -352,9 +372,10 @@ static void audio_page_layout(void) {
      * the widgets as placed. */
     {
         int bottom = (out_field.y + out_field.height) - CONTENT_Y;
+        if (ka_avail && ka_toggle.y + ka_toggle.track_h - CONTENT_Y > bottom) bottom = ka_toggle.y + ka_toggle.track_h - CONTENT_Y;
         int right  = out_field.x + out_field.width;
-        const ToggleSwitch *tg[4] = { &audio_toggle, &music_toggle, &effects_toggle, &mark_toggle };
-        for (int i = 0; i < 4; i++)
+        const ToggleSwitch *tg[5] = { &audio_toggle, &music_toggle, &effects_toggle, &mark_toggle, &ka_toggle };
+        for (int i = 0; i < 4 + (ka_avail ? 1 : 0); i++)
             if (toggle_right(tg[i]) > right) right = toggle_right(tg[i]);
         if (test_audio_btn.x + test_audio_btn.width > right)
             right = test_audio_btn.x + test_audio_btn.width;
@@ -378,7 +399,7 @@ static void audio_page_layout(void) {
 /* ── Draw and input ─────────────────────────────────────────────────────── */
 
 /* Derived from the state every time, never cached: with AUDIO ENABLED off,
- * everything on the page except that switch is disabled — MUSIC, EFFECTS, OUT,
+ * everything on the page except that switch is disabled — MUSIC, EFFECTS, OUT, KEEP BT SPEAKER AWAKE,
  * TEST and MIX BUS TEST.  Widget.disabled makes them grey and deaf to every
  * input, so the master is enforced at the control, not only in the paint. */
 static void audio_sync_disabled(void) {
@@ -389,6 +410,7 @@ static void audio_sync_disabled(void) {
     test_audio_btn.disabled = off;
     mix_test_btn.disabled   = off;
     eq_btn.disabled         = off;
+    ka_toggle.disabled      = off;
 }
 
 static void audio_page_draw(Framebuffer *fb) {
@@ -407,6 +429,10 @@ static void audio_page_draw(Framebuffer *fb) {
     toggle_draw(fb, &effects_toggle);
     mark_toggle.state    = mark_on;
     toggle_draw(fb, &mark_toggle);
+    if (ka_avail) {
+        ka_toggle.state = ka_on;
+        toggle_draw(fb, &ka_toggle);
+    }
 
 
     /* VOL readout: derived from the state each frame, between the two buttons. */
@@ -459,6 +485,22 @@ static CpPageResult audio_page_input(Config *cfg, int tx, int ty,
         config_set_bool(&disk, TOPBAR_KEY_AUDIO, mark_on);
         if (config_save(&disk) != 0) cp_status("SAVE FAILED (NEEDS ROOT)", false);
         cp_topbar_sync(cfg);
+        act = CP_PAGE_REDRAW;
+    }
+    ka_toggle.state = ka_on;
+    if (ka_avail && toggle_check_press(&ka_toggle, tx, ty, touching, now)) {
+        /* A system key (device-files/bluetooth reads it): saved through the file, by cp_config_save, which says why on the
+         * status line when it cannot; a refused save puts the switch back to what the file says. */
+        Config disk;
+        config_init(&disk);
+        config_load(&disk);
+        config_set(&disk, "bt_keepalive", ka_toggle.state ? "on" : "off");
+        if (cp_config_save(&disk)) {
+            ka_on = ka_toggle.state;
+            config_set(cfg, "bt_keepalive", ka_on ? "on" : "off");
+        } else {
+            ka_toggle.state = ka_on;
+        }
         act = CP_PAGE_REDRAW;
     }
     if (toggle_check_press(&effects_toggle, tx, ty, touching, now)) {
@@ -655,6 +697,7 @@ static int audio_page_focusables(UiRect *out, int max) {
     n = focus_add_toggle(out, n, max, &music_toggle);
     n = focus_add_toggle(out, n, max, &effects_toggle);
     n = focus_add_toggle(out, n, max, &mark_toggle);
+    if (ka_avail) n = focus_add_toggle(out, n, max, &ka_toggle);
     n = focus_add_button(out, n, max, &out_field);
     n = focus_add_button(out, n, max, &test_audio_btn);
     n = focus_add_button(out, n, max, &mix_test_btn);

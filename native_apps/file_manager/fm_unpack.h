@@ -22,6 +22,9 @@ typedef struct FmUnpack {
     uint32_t count_ms;
     int count_init;
     int count;                       /* files seen so far (non-.gz, about once a second) */
+    long long bytes_total;           /* uncompressed bytes in the listing (0: unknown, a .gz or an all-empty archive) */
+    int entries_total;               /* non-folder members in the listing */
+    int pct;                         /* -1 unknown, else 0..99 while extracting (never backwards); see fmu_percent */
     char err[200];                   /* the sentence, on FMU_FAIL or a failed start */
 } FmUnpack;
 
@@ -32,6 +35,9 @@ int fmu_start(FmUnpack *u, const char *src, const char *arc_name, const char *de
 FmuState fmu_step(FmUnpack *u, uint32_t now_ms);
 /* Kills the group, reaps, removes dest if extraction had begun, releases. */
 void fmu_cancel(FmUnpack *u);
+/* Unpack progress for a bar: by bytes written into dest against the listing, by entries when the listing gives no sizes,
+ * -1 while listing or for a .gz.  Rises monotonically, 99 at most; the caller shows 100 itself on FMU_DONE. */
+int fmu_percent(const FmUnpack *u);
 int fmu_phase(const FmUnpack *u);
 FmArcKind fmu_kind(const FmUnpack *u);
 

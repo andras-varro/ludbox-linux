@@ -259,7 +259,9 @@ static bool grid_mode;                 /* --grid: the Apps page for a launcher g
 static bool winadd_mode;                /* --wine-add: the Add program page, not in home_pages[], so rebuild_ui() lays it out itself */
 static bool winset_mode;                /* --game-settings: the Game settings page, laid out by rebuild_ui() like winadd */
 
+static int cp_exit_code;               /* the process exit status: 0, or LAUNCHER_SETTINGS_START_CODE from the Game settings START button */
 void cp_quit(void) { running = false; }
+void cp_quit_code(int code) { cp_exit_code = code; running = false; }
 
 static void confirm_open(AppState *state, ConfirmAction action, const char *title,
                          const char *message, const char *ok_text, CpConfirmFn on_ok) {
@@ -1975,5 +1977,5 @@ int main(int argc, char *argv[]) {
     gamepad_close(&g_pad);
     touch_close(&touch);
     fb_close(&fb);
-    return 0;
+    return cp_exit_code;
 }

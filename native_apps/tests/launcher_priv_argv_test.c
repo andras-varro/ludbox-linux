@@ -3,6 +3,7 @@
  * so a regression here is a tile that does nothing when tapped. */
 #include "priv_argv.h"
 #include "arca_priv_verbs.h"
+#include <sys/wait.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -36,6 +37,11 @@ int main(void) {
     CHECK(launcher_settings_first("install", 1, "") == 0 && launcher_settings_first("install", 1, NULL) == 0, "no settings command: start at once");
     CHECK(launcher_settings_first("install", 0, "x") == 0, "not a privileged tile: start at once");
     CHECK(launcher_settings_first("uninstall", 1, "x") == 0 && launcher_settings_first("files", 1, "x") == 0 && launcher_settings_first("w-aoe-0a1b", 1, "x") == 0 && launcher_settings_first(NULL, 1, "x") == 0, "every other tile starts at once");
+    /* START on the Game settings page: control_panel exits 76 and the launcher then starts that very tile; any other end is back/cancel */
+    CHECK(launcher_settings_start(76 << 8) == 1, "exit code 76: start the tile");
+    CHECK(launcher_settings_start(0) == 0 && launcher_settings_start(1 << 8) == 0 && launcher_settings_start(75 << 8) == 0, "exit 0, 1 and Wine's 75: no start");
+    CHECK(launcher_settings_start(-1) == 0, "no status (the settings command did not run): no start");
+    CHECK(launcher_settings_start(9) == 0 && launcher_settings_start(76) == 0, "killed by a signal, even number 76: no start");
     printf("launcher_priv_argv_test: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

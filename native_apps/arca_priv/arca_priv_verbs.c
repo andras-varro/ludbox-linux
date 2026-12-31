@@ -115,6 +115,7 @@ int priv_cd_image_ok(const char *s) {
 static const struct { const char *key, *enums, *charset; size_t min, max; } SETTINGS[] = {
     { "wifi", "on|off", NULL, 0, 0 }, { "screen_mirror", "on|off", NULL, 0, 0 },
     { "screen_mirror_control", "on|off", NULL, 0, 0 }, { "remote_tap", "on|off", NULL, 0, 0 },
+    { "bt_keepalive", "on|off", NULL, 0, 0 },
     { "ssh_mode", "off|key|password", NULL, 0, 0 }, { "ssh_root_login", "no|prohibit-password|yes", NULL, 0, 0 },
     { "usb_modules", NULL, "_ -", 0, 128 }, { "update_source", NULL, "._/-", 1, 64 },
     { "update_channel", "stable|beta", NULL, 0, 0 }, { "display_fit", "fit|fill", NULL, 0, 0 },
@@ -382,7 +383,10 @@ int priv_plan(int argc, char *const argv[], PrivPlan *out) {
     }
     if (strcmp(verb, "setting-set") == 0) {
         if (argc != 4 || !priv_setting_ok(argv[2], argv[3])) return refuse(out);
-        out->kind = PRIV_SETTING_SET; out->cls = PRIV_ADMIN; out->a[0] = argv[2]; out->a[1] = argv[3];
+        /* bt_keepalive is a comfort switch for a Bluetooth speaker (on|off only): no admin password, like the other
+         * Audio page settings, which live in the user file. */
+        out->kind = PRIV_SETTING_SET; out->cls = strcmp(argv[2], "bt_keepalive") == 0 ? PRIV_OPEN : PRIV_ADMIN;
+        out->a[0] = argv[2]; out->a[1] = argv[3];
         return 0;
     }
     if (strcmp(verb, "remote-tap-enable") == 0) {

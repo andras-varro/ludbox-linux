@@ -142,20 +142,6 @@ bool wa_has_added(const char *text) {
     return s.added;
 }
 
-bool wa_usb_from_mounts_line(const char *line, char *root, size_t rn, char *label, size_t ln) {
-    const char *sp = strchr(line, ' ');
-    if (!sp) return false;
-    sp++;
-    const char *end = strchr(sp, ' ');
-    if (!end || strncmp(sp, "/media/usb", 10) != 0) return false;
-    size_t len = (size_t)(end - sp);
-    if (len == 10 || memchr(sp + 10, '/', len - 10) || len >= rn) return false;
-    memcpy(root, sp, len);
-    root[len] = '\0';
-    snprintf(label, ln, "USB stick (%s)", root + 7);
-    return true;
-}
-
 bool wa_parse_ls_line(const char *line, char *name, size_t n, bool *is_dir) {
     if ((line[0] != 'd' && line[0] != 'f') || line[1] != ' ') return false;
     size_t len = strcspn(line + 2, "\r\n");

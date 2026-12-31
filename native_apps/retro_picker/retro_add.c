@@ -5,6 +5,8 @@
 #include "../common/list_view.h"
 #include "../common/top_bar.h"
 #include "../common/priv_ui.h"
+#include "../common/usb_roots.h"
+#include "../common/usb_watch.h"
 #include "../common/focus_ring.h"
 #include "../file_manager/fm_core.h"
 #include "../file_manager/fm_unpack.h"
@@ -79,6 +81,8 @@ static bool mk_toggle(const char *p)       /* false when the list is full */
     return true;
 }
 typedef struct { FmDir d; char path[FM_PATH_MAX]; int roots; char rootn[16][64]; int nroot; } Br;
+static unsigned g_usb_sig;                    /* usb_disk_sig() when the roots were last built */
+static uint32_t g_usb_next;                   /* next time to look at /dev while on the roots */
 static int br_count(void *x) { Br *b = x; return (b->path[0] ? 1 : 0) + (b->roots ? b->nroot : b->d.n); }
 static void br_row(void *x, int i, LvRow *o)
 {
@@ -105,12 +109,11 @@ static void br_load(Br *b, ListView *lv, const char *path)
     b->d.n = 0; b->roots = 0;
     copy_str(b->path, sizeof b->path, path);
     if (!path[0]) {                                   /* the roots: plugged-in sticks, else home */
-        DIR *d = opendir("/media");
-        struct dirent *e;
+        UsbRoot usb[USB_ROOTS_MAX];                   /* asks for the mount: a stick nobody opened in Files is listed too */
+        g_usb_sig = usb_disk_sig();                   /* before the mount: a node arriving during it is seen next */
+        int nu = usb_roots_scan(usb, USB_ROOTS_MAX, NULL, 0, NULL);
         b->nroot = 0;
-        while (d && (e = readdir(d)) && b->nroot < 16)
-            if (!strncmp(e->d_name, "usb", 3)) snprintf(b->rootn[b->nroot++], sizeof b->rootn[0], "/media/%.50s", e->d_name);
-        if (d) closedir(d);
+        for (int i = 0; i < nu && b->nroot < 16; i++) copy_str(b->rootn[b->nroot++], sizeof b->rootn[0], usb[i].path);
         if (!b->nroot) { snprintf(b->rootn[0], sizeof b->rootn[0], "%s", getenv("HOME") ? getenv("HOME") : "/"); b->nroot = 1; }
         b->roots = 1;
     } else if (fm_dir_read(path, FM_SORT_NAME, &b->d) != 0) b->d.n = 0;
@@ -264,7 +267,7 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
     modal_dialog_set_focus(&d, 0);
     modal_dialog_show(&d);
     d.keep_open = true;
-    int rc = 0;
+    int rc = 0, pct = -1;
     for (;;) {
         tick(c);
         uint32_t t0 = get_time_ms();
@@ -280,7 +283,11 @@ static int copy_item(Ctx *c, const char *src, const char *dstdir, char *err, siz
         char t[16], nm[96];
         fm_format_size(j.bytes_done, t, sizeof t);
         lv_fit(nm, sizeof nm, fm_base(fm_job_current(&j)), 380, 2);
-        if (j.files_total >= 0) snprintf(d.message, sizeof d.message, "%.70s\n%s  %d OF %d FILES", nm, t, fm_progress_index(j.files_done, j.files_total, true), j.files_total);
+        pct = fm_job_pct(&j, pct, false);
+        modal_dialog_set_progress(&d, pct);
+        char ps[8] = "";
+        if (pct >= 0) snprintf(ps, sizeof ps, "%d%%  ", pct);
+        if (j.files_total >= 0) snprintf(d.message, sizeof d.message, "%.70s\n%s%s  %d OF %d FILES", nm, ps, t, fm_progress_index(j.files_done, j.files_total, true), j.files_total);
         else snprintf(d.message, sizeof d.message, "%.70s\n%s  %d FILES", nm, t, j.files_done);
         fb_clear(c->fb, COLOR_BG);
         modal_dialog_draw(&d, c->fb);
@@ -323,7 +330,10 @@ static int unpack_item(Ctx *c, const char *src, const char *roms, char *err, siz
         int a = modal_dialog_input(&d, &c->in, 0);
         if (a < 0) a = modal_dialog_update(&d, c->ts.x, c->ts.y, c->ts.pressed || c->ts.held, c->now);
         if (a >= 0) { fmu_cancel(&u); snprintf(err, en, "CANCELLED"); return -1; }
-        snprintf(d.message, sizeof d.message, "%.60s\n%d FILES", fm_base(src), u.count);
+        int pct = fmu_percent(&u);
+        modal_dialog_set_progress(&d, pct);
+        if (pct >= 0) snprintf(d.message, sizeof d.message, "%.60s\n%d%%  %d FILES", fm_base(src), pct, u.count);
+        else snprintf(d.message, sizeof d.message, "%.60s\n%d FILES", fm_base(src), u.count);
         fb_clear(c->fb, COLOR_BG);
         modal_dialog_draw(&d, c->fb);
         present(c);
@@ -748,6 +758,10 @@ int retro_add_run(Framebuffer *fb, TouchInput *touch, GamepadManager *gm, Pointe
         lv.active = focus == 0;
         if (c.ts.pressed) press = inside_sel ? 1 : inside_mark ? 2 : 0;
         TbHit bh = top_bar_touch(&bar, &c.ts);
+        if (br.roots && (int32_t)(c.now - g_usb_next) >= 0) {   /* a stick plugged or pulled while the roots are shown */
+            g_usb_next = c.now + 1000;
+            if (usb_disk_sig() != g_usb_sig) br_load(&br, &lv, "");
+        }
         lv.mark_skip = br.path[0] ? 1 : 0;                 /* ".." */
         LvEvent ev = lv_input(&lv, &c.ts, &c.in, c.now);
         bool do_mk = false, do_sel = false, do_open = ev == LV_EV_ACTIVATE;

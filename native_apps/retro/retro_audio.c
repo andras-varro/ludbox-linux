@@ -70,7 +70,8 @@ int aud_open(double core_rate, double core_fps)
     audio_out_set_bt_addr(config_audio_bt_addr_stored());   /* the pinned headset, as audio.c does; without it plug:bluealsa picks the most recently connected sink */
     core_rate_s = core_rate; want = 1;
     if (dev_open() == 0) return 0;
-    fprintf(stderr, "retro: audio open failed, retrying each second\n");
+    if (!audio_out_enabled()) fprintf(stderr, "retro: audio disabled in settings (AUDIO ENABLED off), no sound; re-checked each second\n");
+    else fprintf(stderr, "retro: audio open failed, retrying each second\n");
     retry_at = now_s() + 1.0;
     return -1;
 }

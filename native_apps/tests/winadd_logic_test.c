@@ -3,7 +3,7 @@
  *
  *   A  .exe and visibility     B  sort order     C  default name
  *   D  path join and parent    E  `need .. free .. copy ..`
- *   F  progress and error lines   G  /proc/mounts lines
+ *   F  progress and error lines
  */
 #include "control_panel/winadd_logic.h"
 #include <stdio.h>
@@ -65,16 +65,6 @@ int main(void) {
     CHECK(!wa_last_error("progress 1 10\nadded Foo\n", lab, sizeof lab));
     CHECK(wa_last_error("a\r\nlast one\r\n\n", lab, sizeof lab) && !strcmp(lab, "last one"));
     CHECK(wa_has_added("progress 1 1\nadded Foo\n") && !wa_has_added("progress 1 1\n") && !wa_has_added("not added x\n"));
-
-    /* G */
-    CHECK(wa_usb_from_mounts_line("/dev/sda1 /media/usb4 vfat rw,relatime 0 0", o, sizeof o, lab, sizeof lab) &&
-          !strcmp(o, "/media/usb4") && !strcmp(lab, "USB stick (usb4)"));
-    CHECK(wa_usb_from_mounts_line("/dev/sdb1 /media/usb0 exfat rw 0 0\n", o, sizeof o, lab, sizeof lab) && !strcmp(o, "/media/usb0"));
-    CHECK(!wa_usb_from_mounts_line("/dev/sda1 /media/usb4/sub vfat rw 0 0", o, sizeof o, lab, sizeof lab));
-    CHECK(!wa_usb_from_mounts_line("/dev/mmcblk0p3 / ext4 rw 0 0", o, sizeof o, lab, sizeof lab));
-
-    CHECK(!wa_usb_from_mounts_line("/dev/sda1 /media/usb vfat rw 0 0", o, sizeof o, lab, sizeof lab));
-    CHECK(!wa_usb_from_mounts_line("/dev/sda1 /media/cdrom vfat rw 0 0", o, sizeof o, lab, sizeof lab));
 
     /* H: C: is the wine account's private tree; its listing comes from `winadd.sh ls`, "d name" / "f name" */
     {

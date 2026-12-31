@@ -13,6 +13,8 @@ TbAudio audio_mark_kind(bool has_hw, int volume) {
     return TB_AUDIO_W3;
 }
 
+int audio_mark_level(bool enabled, int volume) { return enabled ? volume : 0; }
+
 bool audio_mark_has_hw(const AudioOutEntry *e, int n) {
     if (!e) return false;
     for (int i = 0; i < n; i++)
@@ -52,7 +54,7 @@ bool audio_mark_tick(AudioMark *m, uint32_t now_ms) {
     bool bt = hw && audio_out_bt_present() &&
               audio_mark_path_is_bt(audio_out_device_for(config_audio_device(&cfg),
                                                          audio_out_usb_present(), true));
-    TbAudio k = audio_mark_kind(hw, v);
+    TbAudio k = audio_mark_kind(hw, audio_mark_level(config_audio_enabled(&cfg), v));
     if (k == m->kind && bt == m->bt) return false;
     m->kind = k;
     m->bt = bt;

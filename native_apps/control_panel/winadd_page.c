@@ -13,6 +13,7 @@
 #include "cp_ui.h"
 #include "cp_exec.h"
 #include "../common/priv_client.h"
+#include "../common/usb_roots.h"
 #include "../common/wine_paths.h"
 #include "winadd_logic.h"
 #include "../common/common.h"
@@ -151,18 +152,16 @@ static void read_dir(const char *path) {
 }
 
 static void scan_roots(void) {
-    const char *const argv[] = { "usb-mount", NULL };
-    (void)priv_run(argv, NULL, 0, NULL, NULL, 0);          /* best effort: mounts the sticks */
     n_roots = 0;
     if (!wine_paths_drive_c(roots[0], sizeof roots[0])) roots[0][0] = '\0';
     snprintf(root_labels[0], sizeof root_labels[0], "C: drive");
     n_roots = 1;
-    FILE *f = fopen("/proc/mounts", "r");
-    char line[512];
-    while (f && fgets(line, sizeof line, f) && n_roots < ROOT_MAX)
-        if (wa_usb_from_mounts_line(line, roots[n_roots], sizeof roots[0], root_labels[n_roots], sizeof root_labels[0]))
-            n_roots++;
-    if (f) fclose(f);
+    UsbRoot usb[USB_ROOTS_MAX];                            /* mounts the sticks (best effort), each listed once */
+    int nu = usb_roots_scan(usb, USB_ROOTS_MAX, NULL, 0, NULL);
+    for (int i = 0; i < nu && n_roots < ROOT_MAX; i++, n_roots++) {
+        snprintf(roots[n_roots], sizeof roots[0], "%.31s", usb[i].path);
+        snprintf(root_labels[n_roots], sizeof root_labels[0], "USB stick (%s)", usb[i].name);
+    }
 }
 
 static void open_dir(const char *path) {

@@ -24,6 +24,8 @@ typedef struct {
  * volume: the step 0..AUDIO_VOLUME_MAX (clamped).  Without hardware the mark is NOHW whatever the
  * level; step 0 is MUTE; 1-4 one wave, 5-9 two, 10-14 three. */
 TbAudio audio_mark_kind(bool has_hw, int volume);
+/* Pure.  The step the mark shows: 0 (MUTE) while AUDIO ENABLED is off, else the volume step. */
+int     audio_mark_level(bool enabled, int volume);
 /* Pure.  True when the entry list (audio_out_entries) holds a real output: any row other than AUTO,
  * which is always listed.  The RW20 amp (SPEAKER), a Pi card, USB and Bluetooth each count. */
 bool    audio_mark_has_hw(const AudioOutEntry *e, int n);

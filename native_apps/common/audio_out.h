@@ -530,6 +530,12 @@ bool        audio_out_usb_present(void);
  */
 const char *audio_out_device_path(void);
 
+/** The user's AUDIO ENABLED setting (`audio_enabled`, default on), read from the same per-profile
+ *  file the Audio page writes.  `audio_out_device_path()` returns NULL while this is false, and
+ *  `audio_out_open_resolved()` then fails: the one gate every client (native apps, ScummVM, the
+ *  retro frontend, `arca-audio-pcm` for Wine) passes through. */
+bool audio_out_enabled(void);
+
 /**
  * The resolution itself, as a pure function of the three inputs.
  *

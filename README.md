@@ -121,7 +121,7 @@ Open **Control Panel** from the launcher. Its pages, from the source:
 
 | Page | What it does |
 |---|---|
-| Audio | Sound on or off, music and effects, output device (speaker, USB audio, a paired Bluetooth headset), a test chime. |
+| Audio | Sound on or off, music and effects, output device (speaker, USB audio, a paired Bluetooth headset), a test chime; KEEP BT SPEAKER AWAKE (off by default; shown only when a Bluetooth adapter is present) plays a near-inaudible one-second tone to an idle Bluetooth speaker every two minutes so that it does not switch itself off. |
 | Display | Backlight, ROTATION 0/90/180/270 (applies at the next app launch; calibrate touch at 0; needs `optargs=omap2fb.vrfb=y` in p1 `uEnv.txt`, which new card images carry), which screen area is visible and which is touchable, display tests. |
 | LED | The two indicator LEDs: on or off, brightness, tests. |
 | USB | The devices on the USB port; RESCAN revives a port that came up dead. |

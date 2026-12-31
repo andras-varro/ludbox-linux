@@ -129,6 +129,7 @@ void fmu_cancel(FmUnpack *u) {
 }
 
 int fmu_phase(const FmUnpack *u) { return u->phase; }
+int fmu_percent(const FmUnpack *u) { return u->phase == 2 && u->kind != FM_ARC_GZ ? u->pct : -1; }
 FmArcKind fmu_kind(const FmUnpack *u) { return u->kind; }
 
 FmuState fmu_step(FmUnpack *u, uint32_t now_ms) {
@@ -165,6 +166,8 @@ FmuState fmu_step(FmUnpack *u, uint32_t now_ms) {
             snprintf(m, sizeof m, "UNSAFE ARCHIVE, NOTHING UNPACKED:\n%.90s", bad);
             return fail(u, m);
         }
+        u->bytes_total = fm_archive_list_bytes(u->kind, u->out ? u->out : "", &u->entries_total);
+        u->pct = -1;
         free(u->out); u->out = NULL; u->len = u->cap = 0;
         close(u->fd); u->fd = -1;
         if (extract_start(u) < 0) { u->phase = 1; release(u); return FMU_FAIL; }
@@ -177,7 +180,12 @@ FmuState fmu_step(FmUnpack *u, uint32_t now_ms) {
         if (u->kind != FM_ARC_GZ && now_ms - u->count_ms >= 1000) {
             const char *nm[1] = { u->count_name };
             int c;
-            if (fm_count_files(u->count_parent, nm, 1, &c)) u->count = c;
+            int fc; long long fb;
+            if (fm_tree_stats(u->dest, &fc, &fb)) {      /* one walk gives the count and the bytes written so far */
+                u->count = fc;
+                u->pct = u->bytes_total > 0 ? fm_progress_pct(fb, u->bytes_total, u->pct, false)
+                       : fm_progress_pct(fc, u->entries_total, u->pct, false);
+            } else if (fm_count_files(u->count_parent, nm, 1, &c)) u->count = c;
             u->count_ms = now_ms;
         }
         return FMU_RUN;

@@ -297,6 +297,8 @@ int main(void) {
     cls("setting-set display_fit fill", PRIV_ADMIN, "setting-set display_fit");
     cls("setting-set display_mode 1920x1080", PRIV_ADMIN, "setting-set display_mode");
     cls("setting-set display_output HDMI-A-2", PRIV_ADMIN, "setting-set display_output");
+    cls("setting-set bt_keepalive on", PRIV_OPEN, "setting-set bt_keepalive on");
+    cls("setting-set bt_keepalive off", PRIV_OPEN, "setting-set bt_keepalive off");
     cls("remote-tap-enable on", PRIV_DEBUG, "remote-tap debug");
     cls("mirror-enable restart", PRIV_DEBUG, "mirror debug");
     cls("users-passwd root", PRIV_ADMIN, "users-passwd admin");
@@ -309,6 +311,7 @@ int main(void) {
         "setting-set ssh_mode on", "setting-set ssh_root_login root", "setting-set update_channel nightly", "setting-set update_source -x;y",
         "setting-set update_source a$b", "setting-set update_source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "setting-set usb_modules UPPER", "setting-set usb_modules a;b", "setting-set screen_mirror ON", "setting-set screen_mirror_control 1",
+        "setting-set bt_keepalive yes", "setting-set bt_keepalive ON",
         "setting-set display_fit stretch", "setting-set display_mode 1920x1080;x", "setting-set display_mode 123456789012", "setting-set display_mode",
         "setting-set display_output HDMI/A", "setting-set display_output ../card0", "setting-set display_output HDMI-A-1-very-long",
         "remote-tap-enable maybe", "users-passwd mallory", "users-passwd", "admin-mode-set maybe", "led 101", "led -1", "led 5x", "led",

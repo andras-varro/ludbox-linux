@@ -188,7 +188,26 @@ fi
 mi_has() { awk -v p="$1" -v t="$2" '$5 == p { for (i = 7; $i != "-"; i++) if (index($i, t) == 1) f = 1 } END { exit !f }' /proc/self/mountinfo; }
 if [ -d /media ]; then
     if ! mi_has /media shared:; then
-        mountpoint -q /media || mount --rbind /media /media
+        if ! mountpoint -q /media; then
+            # /media becomes a mount point of its own WITHOUT --rbind: a recursive self-bind copies every stick
+            # mounted below it and leaves the originals shadowed but listed in /proc/mounts, so each stick showed up
+            # twice in every app that reads it. The sticks are moved aside, /media is bound plainly, they move back.
+            MV="/run/arca-media-mv.$$"
+            mkdir -p "$MV"
+            awk '$2 ~ /^\/media\/usb[0-9]+$/ { print $2 }' /proc/mounts | sort -u > "$MV.list"
+            while read -r m; do
+                mkdir -p "$MV/${m##*/}" && mount --move "$m" "$MV/${m##*/}"
+            done < "$MV.list"
+            rm -f "$MV.list"
+            mount --bind /media /media
+            mount --make-rshared /media
+            for m in "$MV"/*; do
+                [ -d "$m" ] || continue
+                mkdir -p "/media/${m##*/}" && mount --move "$m" "/media/${m##*/}"
+                rmdir "$m"
+            done
+            rmdir "$MV"
+        fi
         mount --make-rshared /media
     fi
     if grep -q " $R/media " /proc/mounts && ! mi_has "$R/media" master:; then

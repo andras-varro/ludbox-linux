@@ -294,6 +294,20 @@ bool fm_archive_member_safe(const char *path);
  * every member name, every link target, and no device or fifo member.  True when all are safe;
  * else false with the offending text in bad. */
 bool fm_archive_list_safe(FmArcKind kind, const char *listing, char *bad, size_t badn);
+/* ── Progress by bytes (archive unpack) and by entries ───────────────────── */
+
+/* Sum of the uncompressed sizes of the non-folder members in a listing (the same listings as fm_archive_list_safe:
+ * `unzip -l`, `tar -tv`, `bsdtar -tv`).  *entries (may be NULL) is the number of non-folder members.  Lines that are
+ * not member lines (headers, the `unzip -l` footer) add nothing. */
+long long fm_archive_list_bytes(FmArcKind kind, const char *listing, int *entries);
+/* Files and bytes (st_size) under path, folders not followed through links.  False when unreadable. */
+bool fm_tree_stats(const char *path, int *files, long long *bytes);
+/* Percent for a bar: done of total, 0..100.  Never above 99 until `finished`, then 100; never below `prev` (pass the last
+ * value, or 0); -1 when total <= 0 and not finished (unknown: the bar shows empty). */
+int fm_progress_pct(long long done, long long total, int prev, bool finished);
+/* Percent of a copy or move job for its bar: files finished plus the share of the open file, over files_total
+ * (-1 when the job has no total, e.g. delete).  Same rules as fm_progress_pct; `finished` is the job being done. */
+int fm_job_pct(const FmJob *j, int prev, bool finished);
 /* ── Simple / Expert mode rules ──────────────────────────────────────────── */
 
 /* Files always starts in Simple mode: Expert is never read from a config key and never saved. */

@@ -168,6 +168,7 @@ void cp_winadd_set(const char *dir);   /* winadd_page.c: the lab directory for -
 void cp_users_first_boot(void);        /* users_page.c: show the first-boot dialog instead of the Users page (--first-boot) */
 void cp_winset_set(const char *apps_dir, const char *tile);   /* winset_page.c: the apps dir and tile stem for --game-settings */
 void cp_quit(void);                    /* control_panel.c: leave the process (the caller resumes) */
+void cp_quit_code(int code);           /* control_panel.c: leave the process with this exit status (winset_page.c START) */
 extern const CpPage cp_apps_page;      /* apps_page.c */
 extern const CpPage cp_cpset_page;     /* apps_page.c: CONTROL PANEL SETTINGS, the Apps page on the Control Panel home tiles */
 

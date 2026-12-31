@@ -161,7 +161,7 @@ static const char *const user_prefixes[] = {
 };
 #ifdef CONFIG_TESTING
 const char *const config_system_keys_documented[] = {
-    "wifi", "screen_mirror", "screen_mirror_control", "remote_tap", "ssh_mode",
+    "wifi", "screen_mirror", "screen_mirror_control", "remote_tap", "bt_keepalive", "ssh_mode",
     "ssh_root_login", "usb_modules", "update_source", "update_channel", "display_output",
     "display_mode", "display_fit", NULL
 };

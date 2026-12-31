@@ -710,8 +710,11 @@ static int handle_gamepad_input(Launcher *l, bool touch_press, uint32_t now) {
 static void launch_app(Launcher *l, const AppManifest *app, const char *stem, const char *const *extra,
                        const char *fb_dev, const char *touch_dev);
 
-/* The tile's settings=<command> [args] screen: run as the tile's exec is, then `[args] <apps dir> <stem>`. */
-static void run_settings(Launcher *l, const AppManifest *tile, const char *stem, const char *fb_dev, const char *touch_dev)
+static int g_child_status = -1;   /* the raw waitpid status of the last launch_app child, -1 when none ran */
+
+/* The tile's settings=<command> [args] screen: run as the tile's exec is, then `[args] <apps dir> <stem>`.
+ * Returns the raw status of that run (launcher_settings_start() reads it), -1 when it did not run. */
+static int run_settings(Launcher *l, const AppManifest *tile, const char *stem, const char *fb_dev, const char *touch_dev)
 {
     AppManifest sm = *tile;
     char cmd[sizeof sm.settings];
@@ -722,7 +725,7 @@ static void run_settings(Launcher *l, const AppManifest *tile, const char *stem,
     struct stat st;
     if (nw == 0 || stat(words[0], &st) != 0 || !(st.st_mode & S_IXUSR)) {
         LOG_WARN(&l->logger, "settings command not runnable for %s: %s", stem, sm.settings);
-        return;
+        return -1;
     }
     snprintf(sm.exec_path, sizeof sm.exec_path, "%s", words[0]);
     snprintf(sm.name, sizeof sm.name, "%.40s settings", tile->name);
@@ -734,7 +737,9 @@ static void run_settings(Launcher *l, const AppManifest *tile, const char *stem,
     extra[ne++] = apps_dir;
     extra[ne++] = stem;
     extra[ne] = NULL;
+    g_child_status = -1;
     launch_app(l, &sm, NULL, extra, fb_dev, touch_dev);
+    return g_child_status;
 }
 
 /* `extra`, a NULL-terminated list or NULL, is passed as the last arguments (control_panel opens
@@ -781,7 +786,9 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
         app = &self;                       /* the settings run re-scans, which can move l->apps */
         snprintf(sbuf, sizeof sbuf, "%s", stem);
         stem = sbuf;                       /* the stem may point into l->apps too */
-        run_settings(l, &self, stem, fb_dev, touch_dev);
+        /* START on the page runs the install; the back arrow cancels (the settings run left the launcher ready). */
+        int rs = run_settings(l, &self, stem, fb_dev, touch_dev);
+        if (rs != -1 && !launcher_settings_start(rs)) return;
     }
     LOG_INFO(&l->logger, "Launching: %s (%s)", app->name, app->exec_path);
 
@@ -849,6 +856,7 @@ static void launch_app(Launcher *l, const AppManifest *app, const char *stem, co
         do {
             ret = waitpid(pid, &status, 0);
         } while (ret == -1 && errno == EINTR);
+        g_child_status = ret > 0 ? status : -1;
 
         if (ret > 0) {
             if (WIFEXITED(status))
@@ -1379,7 +1387,12 @@ static void choose_hide(Launcher *l, int btn, const char *fb_dev, const char *to
         icon_grid_focus_land(&grid, &l->focus, &l->current_page, hide_tile);
         launch_app(l, &l->apps[hide_tile].m, l->apps[hide_tile].stem, NULL, fb_dev, touch_dev);
     } else if (act == HD_SETTINGS) {
-        run_settings(l, &l->apps[hide_tile].m, l->apps[hide_tile].stem, fb_dev, touch_dev);   /* back to the grid after */
+        /* Back to the grid after, unless the page's START asked for the tile: the run re-scans, so keep copies. */
+        AppManifest tm = l->apps[hide_tile].m;
+        char tstem[64];
+        snprintf(tstem, sizeof tstem, "%s", l->apps[hide_tile].stem);
+        if (launcher_settings_start(run_settings(l, &tm, tstem, fb_dev, touch_dev)))
+            launch_app(l, &tm, tstem, NULL, fb_dev, touch_dev);
     } else if (act == HD_ADDHOME) {
         /* The Wine Cellar game's tile becomes a tile of the home grid (shortcut.h); the home rescans below. */
         int si = tile_set_visible_at(&tiles, hide_tile);
