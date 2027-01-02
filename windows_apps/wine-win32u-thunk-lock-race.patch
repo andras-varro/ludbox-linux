@@ -1,0 +1,15 @@
+--- a/dlls/win32u/message.c
++++ b/dlls/win32u/message.c
+@@ -3004,7 +3004,11 @@
+ static DWORD wait_message( DWORD count, const HANDLE *handles, DWORD timeout, DWORD mask, DWORD flags )
+ {
+     LARGE_INTEGER time;
+-    DWORD ret, lock;
++    /* Zero, not unset: user.exe16 turns enable_thunk_lock on for the whole process when any thread first
++     * loads 16-bit USER. If that happens while this thread waits, the restore below runs without the
++     * release above, and an unset count re-enters the Win16 lock an arbitrary number of times, so the
++     * thread never gives it up and every other Win16 thread waits for ever. */
++    DWORD ret, lock = 0;
+     void *ret_ptr;
+     ULONG ret_len;
+

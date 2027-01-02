@@ -125,6 +125,9 @@ WIN32U_PATCHES=(
     "$SRC/wine-win32u-idle-poll.patch"
     # HALFTONE stretching steps through the source in 32.32 fixed point instead of float.
     "$SRC/wine-win32u-halftone-fixed.patch"
+    # A message wait that began before any thread loaded 16-bit USER restores the Win16 lock with a count of 0
+    # instead of an unset one, which re-entered the lock endlessly and hung a 32-bit setup that loads 16-bit code.
+    "$SRC/wine-win32u-thunk-lock-race.patch"
 )
 # Mesa: Gallium Nine's d3dadapter9 for V3D, cross-built for armhf; Debian's armhf adapter has no v3d driver.
 MESA_VER=24.3.4
